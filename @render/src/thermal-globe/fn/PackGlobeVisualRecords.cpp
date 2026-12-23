@@ -13,7 +13,11 @@ void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
     const auto activeVectors = selectPlanetSurfaceMapVectorOverlay(surfaceMap, vectorOverlayMode);
     const bool hasVectors =
         vectorOverlayMode != engine::camera::VectorOverlayMode::None && activeVectors.size() == cellCount;
-    const bool hasReliefGradients = surfaceMap.surfaceReliefGradientsAndElevations.size() == cellCount;
+    const bool useBedrockBathymetryGradients = overlayMode == engine::camera::OrbitalDiagnosticOverlayMode::Elevation &&
+                                               surfaceMap.bedrockReliefGradientsAndElevations.size() == cellCount;
+    const auto& activeReliefGradients = useBedrockBathymetryGradients ? surfaceMap.bedrockReliefGradientsAndElevations
+                                                                      : surfaceMap.surfaceReliefGradientsAndElevations;
+    const bool hasReliefGradients = activeReliefGradients.size() == cellCount;
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         glm::vec4 colorAndScalar{0.12f, 0.12f, 0.12f, 1000.0f};
@@ -26,7 +30,7 @@ void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
             .colorAndScalar = colorAndScalar,
             .tangentVectorAndStrength = hasVectors ? activeVectors[cellIndex] : glm::vec4{0.0f},
             .surfaceElevationGradientAndMeters =
-                hasReliefGradients ? surfaceMap.surfaceReliefGradientsAndElevations[cellIndex] : glm::vec4{0.0f},
+                hasReliefGradients ? activeReliefGradients[cellIndex] : glm::vec4{0.0f},
         };
     }
 

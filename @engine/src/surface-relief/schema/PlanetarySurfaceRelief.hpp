@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
+#include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -26,6 +27,7 @@ struct PlanetarySurfaceRelief {
     std::vector<double> cellHorizonElevationsMeters;
     std::vector<SurfaceVoxelColumn> cellColumns;
     std::vector<float> cellSurfaceTemperaturesKelvin;
+    SurfaceHydrosphereReliefFields hydrosphere;
     std::vector<float> cellMobileFluidDepthMeters;
     std::vector<float> cellLiquidMassFractions;
     std::vector<float> cellSolidusTemperaturesKelvin;
@@ -50,6 +52,8 @@ struct PlanetarySurfaceRelief {
     bool hasImpactCraters = false;
     bool hasAuthoritativeMoltenSurface = false;
     bool hasSolidifiedBasaltCrust = false;
+    bool hasAuthoritativeSurfaceWater = false;
+    bool hasAuthoritativeSeaIce = false;
     bool usesCrustalSurfaceGrid = false;
     bool interpolateDelaunay = true;
 };

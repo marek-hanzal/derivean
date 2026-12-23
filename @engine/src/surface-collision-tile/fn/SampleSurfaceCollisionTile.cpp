@@ -28,7 +28,8 @@ constexpr int width = detail::surfaceCollisionTileWidth;
     if (planetary.isUniformElevation) {
         return planetary.cellColumns.front();
     }
-    if (planetary.hasSurfaceGaps || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust) {
+    if (planetary.hasSurfaceGaps || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust ||
+        planetary.hasAuthoritativeSeaIce) {
         return std::nullopt;
     }
     const auto worldCorner = [&](int east, int south) {

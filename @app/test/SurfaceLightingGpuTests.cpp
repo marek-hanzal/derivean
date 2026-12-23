@@ -584,8 +584,9 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
             statusText = element->GetInnerRML();
         }
         const std::string expectedToken = std::to_string(static_cast<int>(std::lround(hudSkinKelvin))) + " K";
-        // Verify subsurface Inspector depth reading remains hot bulk mantle (> 700 K), while HUD displays the cool
-        // atmospheric surface skin temperature (which sits ~380-450 K under a ~45 bar Hadean greenhouse at 15 Myr).
+        // Verify subsurface Inspector depth reading remains hot bulk mantle (> 700 K), while HUD displays the
+        // atmospheric surface skin temperature (which sits ~480-540 K under a ~48 bar Hadean warm-ocean greenhouse at
+        // 15 Myr, Zahnle et al. 2007, well below the > 700 K subsurface mantle).
         const double deepRadiusMeters = snapshot->reference.meanSurfaceRadiusMeters - 60'000.0;
         const core::Vector3Double deepPositionMeters{
             coolestDirection.coordinateX * deepRadiusMeters,
@@ -593,7 +594,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
             coolestDirection.coordinateZ * deepRadiusMeters,
         };
         const auto deepSelection = engine::planetView::inspectPosition(*snapshot, deepPositionMeters);
-        const bool hudMatchesSkin = hudSkinKelvin > 100.0 && hudSkinKelvin < 500.0 &&
+        const bool hudMatchesSkin = hudSkinKelvin > 100.0 && hudSkinKelvin < 600.0 &&
                                     (deepSelection.temperatureKelvin - hudSkinKelvin) > 300.0 &&
                                     statusText.find(expectedToken) != std::string::npos;
         const bool subsurfaceRemainsHot = deepSelection.occupied && deepSelection.temperatureKelvin > 700.0;

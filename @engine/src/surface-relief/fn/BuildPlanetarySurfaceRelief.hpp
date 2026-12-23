@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
@@ -70,7 +71,38 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         std::ranges::any_of(relief.cellSolidifiedBasaltCrustWeight, [](float weight) noexcept {
             return weight > 1.0e-4f;
         });
+    relief.hasAuthoritativeSurfaceWater =
+        relief.hydrosphere.cellWaterDepthMeters.size() == cellCount &&
+        relief.hydrosphere.cellWaterSurfaceElevationMeters.size() == cellCount &&
+        std::ranges::any_of(relief.hydrosphere.cellWaterDepthMeters, [](float depth) noexcept {
+            return depth > 0.0f;
+        });
+    relief.hasAuthoritativeSeaIce =
+        relief.hasAuthoritativeSurfaceWater && relief.hydrosphere.cellSurfaceIceFraction.size() == cellCount &&
+        relief.hydrosphere.cellSeaIceThicknessMeters.size() == cellCount &&
+        std::ranges::any_of(relief.hydrosphere.cellSurfaceIceFraction, [](float fraction) noexcept {
+            return fraction > 0.0f;
+        });
+    if (relief.hasAuthoritativeSurfaceWater) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (!(relief.hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f)) {
+                continue;
+            }
+            double topSurfaceElevation = relief.hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
+            if (relief.hasAuthoritativeSeaIce && relief.hydrosphere.cellSurfaceIceFraction[cellIndex] > 0.0f) {
+                const double freeboard =
+                    std::min(static_cast<double>(relief.hydrosphere.cellSeaIceThicknessMeters[cellIndex]) *
+                                 simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio,
+                             2.5) *
+                    1.45;
+                topSurfaceElevation += freeboard;
+            }
+            relief.maximumTopLayer =
+                std::max(relief.maximumTopLayer, makeSurfaceVoxelColumn(topSurfaceElevation).topLayer);
+        }
+    }
     relief.isUniformElevation = !hasGaps && !relief.hasImpactCraters && !relief.hasSolidifiedBasaltCrust &&
+                                !relief.hasAuthoritativeSurfaceWater &&
                                 relief.minimumTopLayer == relief.maximumTopLayer;
 
     relief.hasPlasticDamage = relief.cellPlasticDamages.size() == cellCount &&
@@ -101,7 +133,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
-    } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust ||
+    } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust || relief.hasAuthoritativeSurfaceWater ||
                (relief.hasStratigraphy && !relief.isUniformElevation)) {
         relief.isUniformAlbedo = false;
     } else {

@@ -124,6 +124,19 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
                                             static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
             }
             break;
+        case Layer::waterDepth:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                const double depthMeters = static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w);
+                selectedValue = depthMeters >= 1000.0 ? std::format("Selected: {:.2f} km", depthMeters * 1.0e-3)
+                                                      : std::format("Selected: {:.1f} m", depthMeters);
+            }
+            break;
+        case Layer::seaIce:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue =
+                    std::format("Selected: {:.1f}%", static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
         case Layer::natural:
             break;
         }

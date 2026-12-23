@@ -30,8 +30,12 @@ struct PlanetSurfaceMap {
 
     // Natural surface per-column visual data: xyz = matte linear diffuse albedoRGB, w = temperatureKelvin.
     std::vector<glm::vec4> naturalAlbedoAndTemperature;
-    // Authoritative topographic relief per column: xyz = tangent elevation gradient, w = surfaceElevationMeters.
+    // Authoritative visible surface relief per column (water equipotential over wet oceans, bedrock on dry land):
+    // xyz = tangent elevation gradient, w = surfaceElevationMeters.
     std::vector<glm::vec4> surfaceReliefGradientsAndElevations;
+    // Solid bedrock elevation gradients populated when surface water exists so the Elevation diagnostic layer retains
+    // full mid-ocean ridge, trench, and continental-slope bathymetric hillshading while Natural oceans stay flat.
+    std::vector<glm::vec4> bedrockReliefGradientsAndElevations;
     // Equal-solid-angle (longitude x sin(latitude)) coarse area-averaged (albedoLuminance, emissionLuminance) grid
     // for alias-free orbital globe and flat-map exposure metering.
     std::uint32_t coarseExposureLongitudeBins = 0U;
@@ -55,6 +59,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer cratonicKeelLayer;
     PlanetSurfaceMapLayer slabPullLayer;
     PlanetSurfaceMapLayer mantleFlowLayer;
+    PlanetSurfaceMapLayer waterDepthLayer;
+    PlanetSurfaceMapLayer seaIceLayer;
 
     // World-space tangent vector overlays per cell: xyz = unit tangent orthogonal to surface normal, w = strength
     // [0,1].
@@ -122,6 +128,10 @@ struct PlanetSurfaceMap {
         return &surfaceMap.slabPullLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::MantleFlow:
         return &surfaceMap.mantleFlowLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::WaterDepth:
+        return &surfaceMap.waterDepthLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::SeaIce:
+        return &surfaceMap.seaIceLayer;
     }
     return nullptr;
 }

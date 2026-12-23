@@ -23,6 +23,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint8_t {
     CratonicKeel = 15,
     SlabPull = 16,
     MantleFlow = 17,
+    WaterDepth = 18,
+    SeaIce = 19,
 };
 
 } // namespace derivean::engine::camera

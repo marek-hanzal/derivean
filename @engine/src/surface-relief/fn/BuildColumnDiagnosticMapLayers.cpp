@@ -1,3 +1,4 @@
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
@@ -156,6 +158,70 @@ DiagnosticSurfaceLayerData buildCratonicKeelDiagnosticLayer(const simulation::pl
         "Cratonic keel", "km",
         columns != nullptr ? std::span<const double>(columns->cratonicKeelThicknessMeters) : std::span<const double>{},
         cellCount, 1.0e-3, false, ScalarDiagnosticPalette::CratonicKeel);
+}
+
+DiagnosticSurfaceLayerData buildWaterDepthDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
+                                                          std::uint32_t cellCount) {
+    DiagnosticSurfaceLayerData layer{};
+    layer.label = "Water depth";
+    layer.unit = "m";
+    const auto stops = detail::selectPaletteStops(ScalarDiagnosticPalette::WaterDepth);
+    detail::fillLegendSwatchesFromStops(stops, layer.legendSwatchColors);
+    if (cellCount == 0U) {
+        return layer;
+    }
+    layer.colorsAndScalars.assign(cellCount, glm::vec4{stops.front(), 0.0f});
+    if (columns == nullptr || !columns->grid || columns->waterMassKilograms.size() != cellCount ||
+        columns->grid->cellAreasSquareMeters.size() != cellCount) {
+        return layer;
+    }
+    constexpr double waterDensity = simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    double maximumDepthMeters = 0.0;
+    std::vector<double> depthsMeters(cellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double area = columns->grid->cellAreasSquareMeters[cellIndex];
+        const double mass = columns->waterMassKilograms[cellIndex];
+        if (std::isfinite(mass) && mass > 0.0 && std::isfinite(area) && area > 0.0) {
+            const double depth = mass / (area * waterDensity);
+            depthsMeters[cellIndex] = depth;
+            maximumDepthMeters = std::max(maximumDepthMeters, depth);
+        }
+    }
+    layer.minimumValue = 0.0;
+    layer.maximumValue = maximumDepthMeters;
+    if (!(maximumDepthMeters > 1.0e-6)) {
+        return layer;
+    }
+    // Strictly reserve stop 0 (neutral dry charcoal) for exact 0.0 m dry cells; map positive water depths across
+    // wet stops [1..4] on a log10(1 + depth) scale so shallow lakes, shelves, and deep basins all read distinctly.
+    const auto wetStops = stops.subspan(1U);
+    const double maximumLogDepth = std::log10(1.0 + maximumDepthMeters);
+    const double inverseLogSpan = maximumLogDepth > 1.0e-12 ? (1.0 / maximumLogDepth) : 0.0;
+    const std::size_t swatchCount = layer.legendSwatchColors.size();
+    layer.legendSwatchColors[0U] = stops.front();
+    for (std::size_t swatchIndex = 1U; swatchIndex < swatchCount; ++swatchIndex) {
+        const double swatchDepth =
+            maximumDepthMeters * (static_cast<double>(swatchIndex) / static_cast<double>(swatchCount - 1U));
+        const double normalized = std::clamp(std::log10(1.0 + swatchDepth) * inverseLogSpan, 0.0, 1.0);
+        layer.legendSwatchColors[swatchIndex] = detail::sampleColorStops(wetStops, normalized);
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double depth = depthsMeters[cellIndex];
+        if (depth > 0.0) {
+            const double normalized = std::clamp(std::log10(1.0 + depth) * inverseLogSpan, 0.0, 1.0);
+            layer.colorsAndScalars[cellIndex] =
+                glm::vec4{detail::sampleColorStops(wetStops, normalized), static_cast<float>(depth)};
+        }
+    }
+    return layer;
+}
+
+DiagnosticSurfaceLayerData buildSeaIceDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
+                                                      std::uint32_t cellCount) {
+    return buildScaledColumnFieldLayer("Sea ice cover", "%",
+                                       columns != nullptr ? std::span<const double>(columns->surfaceIceFraction)
+                                                          : std::span<const double>{},
+                                       cellCount, 100.0, false, ScalarDiagnosticPalette::SeaIce);
 }
 
 DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,

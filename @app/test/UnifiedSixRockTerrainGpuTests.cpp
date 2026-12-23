@@ -179,6 +179,10 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         const std::uint32_t secondIndex = edge.secondCellIndex;
         const double firstElevation = cells.cellElevationsMeters[firstIndex];
         const double secondElevation = cells.cellElevationsMeters[secondIndex];
+        if (cells.hasAuthoritativeSurfaceWater && cells.hydrosphere.cellWaterDepthMeters[firstIndex] > 0.0f &&
+            cells.hydrosphere.cellWaterDepthMeters[secondIndex] > 0.0f) {
+            continue;
+        }
         const double heightJumpMeters = std::abs(firstElevation - secondElevation);
         if (!(heightJumpMeters > 350.0)) {
             continue;
@@ -1014,15 +1018,15 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                     passed &= (orbitalFramesPerSecond >= 120.0 && flatMapFramesPerSecond >= 120.0);
 
                     // In default fast test mode, evolve an atmospheric refinement-4 planet (2,562 columns) across
-                    // ~250 million years (25 steps of ~10 Myr) so the primordial greenhouse cools below 450 K and
-                    // tectonic escarpments, stratified cliffs, and active vents form cleanly; in proof mode, keep
-                    // the already-evolved 55-million-year refinement-5 planet.
+                    // ~550 million years (55 steps of ~10 Myr) so the early Archean ocean develops emergent felsic
+                    // continents above sea level with tectonic escarpments, stratified cliffs, and active vents; in
+                    // proof mode, keep the already-evolved 55-million-year refinement-5 planet.
                     if (!generateProofs) {
                         engine::planetRun::Configuration evolvedSurfaceConfiguration{};
                         evolvedSurfaceConfiguration.seed = 42U;
                         evolvedSurfaceConfiguration.surfaceRefinements = 4U;
                         evolvedSurfaceConfiguration.stepCount = 457U;
-                        evolvedSurfaceConfiguration.targetStep = 25U;
+                        evolvedSurfaceConfiguration.targetStep = 55U;
                         evolvedSurfaceConfiguration.mixingAmplitude = 0.08;
                         passed &= scene.planet.start(evolvedSurfaceConfiguration) &&
                                   waitPlanetReadyWithTimeout(scene.planet, 60);
@@ -1031,6 +1035,7 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                     const auto surfacePrepared = scene.planet.prepare();
                     const auto surfaceSnapshot = scene.planet.read().snapshot;
                     if (passed && surfacePrepared && surfaceSnapshot) {
+                        logCrustalSurfaceDiagnostics(*surfaceSnapshot);
                         const auto surfaceSun = (*surfacePrepared)->spaceSky.sunDirectionAndIrradianceScale;
                         const glm::dvec3 surfaceSunUnit =
                             glm::normalize(glm::dvec3{surfaceSun.x, surfaceSun.y, surfaceSun.z});

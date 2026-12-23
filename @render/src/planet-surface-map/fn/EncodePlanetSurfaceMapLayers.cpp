@@ -63,6 +63,10 @@ void runSurfaceMapTasks(core::WorkQueue* workQueue, std::size_t taskCount, Callb
         return 15U;
     case OrbitalDiagnosticOverlayMode::MantleFlow:
         return 16U;
+    case OrbitalDiagnosticOverlayMode::WaterDepth:
+        return 17U;
+    case OrbitalDiagnosticOverlayMode::SeaIce:
+        return 18U;
     }
     return std::nullopt;
 }
@@ -136,6 +140,12 @@ void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation
     case 16U:
         surfaceMap.mantleFlowLayer = engine::surfaceExplorer::buildMantleFlowDiagnosticLayer(&columns, cellCount);
         break;
+    case 17U:
+        surfaceMap.waterDepthLayer = engine::surfaceExplorer::buildWaterDepthDiagnosticLayer(&columns, cellCount);
+        break;
+    case 18U:
+        surfaceMap.seaIceLayer = engine::surfaceExplorer::buildSeaIceDiagnosticLayer(&columns, cellCount);
+        break;
     default:
         break;
     }
@@ -162,7 +172,7 @@ bool populatePlanetSurfaceMapDiagnosticLayers(
     };
 
     if (buildOptions.buildAllDiagnosticLayers) {
-        runSurfaceMapTasks(workQueue, 17U, buildDiagnosticLayerTask);
+        runSurfaceMapTasks(workQueue, 19U, buildDiagnosticLayerTask);
     } else if (const auto selectedIndex = mapOverlayModeToDiagnosticLayerIndex(buildOptions.activeOverlayMode);
                selectedIndex.has_value()) {
         buildDiagnosticLayerTask(*selectedIndex);

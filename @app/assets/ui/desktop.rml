@@ -62,6 +62,8 @@
             <div id="mapLayersList">
                 <button id="mapLayer_natural" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Natural</div></button>
                 <button id="mapLayer_elevation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Elevation</div></button>
+                <button id="mapLayer_waterDepth" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Water Depth</div></button>
+                <button id="mapLayer_seaIce" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sea Ice</div></button>
                 <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
                 <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
@@ -130,6 +132,7 @@
             <div id="layerControls">
                 <div class="line layers">
                     <button id="natural">Natural</button><button id="elevation">Elevation</button>
+                    <button id="waterDepth">Water</button><button id="seaIce">Sea Ice</button>
                     <button id="temperature">Temperature</button><button id="heatFlux">Heat Flux</button>
                     <button id="mantleFlow">Mantle</button><button id="crustalMotion">Motion</button>
                     <button id="crustalStrain">Strain</button><button id="plasticDamage">Damage</button>

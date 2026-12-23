@@ -9,6 +9,7 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -85,6 +86,12 @@ struct UnifiedAuthoritativeElevationSampler {
                 matteAlbedoRgbOut != nullptr ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
                 &location.barycentricWeights);
         }
+        if (cachedRelief->hasAuthoritativeSurfaceWater) {
+            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
+                                              location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters,
+                                              cachedRelief->planetSeed, skinKelvin, elevationMeters,
+                                              matteAlbedoRgbOut != nullptr ? &albedo : nullptr, 0.25);
+        }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
         if (liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
@@ -147,6 +154,12 @@ struct AuthoritativeSurfaceDatumSample {
                                                   *cachedRelief->impactSpatialIndex, unitDirection,
                                                   location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr,
                                                   &location.vertexCellIndices, &location.barycentricWeights);
+        }
+        if (cachedRelief->hasAuthoritativeSurfaceWater) {
+            applyOceanAndSeaIceSurfaceOverlay(
+                cachedRelief->hydrosphere, location.vertexCellIndices, location.barycentricWeights,
+                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
+                result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin, elevationMeters, nullptr, 0.25);
         }
     }
     result.elevationMeters = elevationMeters;

@@ -34,8 +34,10 @@
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -2239,6 +2241,303 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
     return true;
 }
 
+[[nodiscard]] bool checkOceanAndSeaIceReliefAndLayerParity(const planetRun::Snapshot& baseSnapshot) {
+    if (!baseSnapshot.sample || !baseSnapshot.sample->columns || !baseSnapshot.sample->columns->grid) {
+        return false;
+    }
+    auto wetColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+    const auto& grid = *wetColumns->grid;
+    const std::uint32_t cellCount = wetColumns->columnCount();
+    constexpr double waterDensity = simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    constexpr double seaIceDensity = simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+
+    // Sculpt three distinct zones:
+    //  - Dry sub-zero depression (x < -0.35): bedrock = -2500 m, waterMass = 0 kg -> MUST render dry rock (zero blue!).
+    //  - Warm liquid ocean (x > +0.35, y < 0.35): bedrock = -2000 m, waterDepth = 2000 m, equipotential = 0.0 m.
+    //  - Frozen polar ocean (x > +0.35, y >= 0.35): bedrock = -2000 m, waterDepth = 2000 m, iceThickness = 4.0 m, 85%
+    //  cover.
+    std::uint32_t drySubZeroCell = cellCount;
+    std::uint32_t warmOceanCell = cellCount;
+    std::uint32_t frozenPolarCell = cellCount;
+    double bestDryX = 1.0;
+    double bestWarmX = -1.0;
+    double bestPolarY = -1.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        wetColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+        wetColumns->waterMassKilograms[cellIndex] = 0.0;
+        wetColumns->surfaceIceMassKilograms[cellIndex] = 0.0;
+        wetColumns->surfaceIceFraction[cellIndex] = 0.0;
+        if (direction.coordinateX < -0.35) {
+            wetColumns->elevationMeters[cellIndex] = -2500.0;
+            wetColumns->surfaceTemperatureKelvin[cellIndex] = 250.0;
+            if (direction.coordinateX < bestDryX) {
+                bestDryX = direction.coordinateX;
+                drySubZeroCell = cellIndex;
+            }
+        } else if (direction.coordinateX > 0.35) {
+            wetColumns->elevationMeters[cellIndex] = -2000.0;
+            wetColumns->waterMassKilograms[cellIndex] = 2000.0 * area * waterDensity;
+            if (direction.coordinateY >= 0.35) {
+                wetColumns->surfaceTemperatureKelvin[cellIndex] = 250.0;
+                wetColumns->surfaceIceMassKilograms[cellIndex] = 4.0 * area * seaIceDensity;
+                wetColumns->surfaceIceFraction[cellIndex] = 0.85;
+                if (direction.coordinateY > bestPolarY) {
+                    bestPolarY = direction.coordinateY;
+                    frozenPolarCell = cellIndex;
+                }
+            } else {
+                wetColumns->surfaceTemperatureKelvin[cellIndex] = 290.0;
+                if (direction.coordinateX > bestWarmX) {
+                    bestWarmX = direction.coordinateX;
+                    warmOceanCell = cellIndex;
+                }
+            }
+        } else {
+            wetColumns->elevationMeters[cellIndex] = 1200.0;
+            wetColumns->surfaceTemperatureKelvin[cellIndex] = 285.0;
+        }
+    }
+    wetColumns->revision += 100U;
+    if (drySubZeroCell >= cellCount || warmOceanCell >= cellCount || frozenPolarCell >= cellCount) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to locate ocean/dry/polar cells\n");
+        return false;
+    }
+
+    auto wetSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    wetSample->columns = wetColumns;
+    planetRun::Snapshot wetSnapshot = baseSnapshot;
+    wetSnapshot.sample = wetSample;
+
+    // 1. Elevation layer must NEVER paint dry sub-zero terrain ocean blue.
+    const auto elevationLayer = surfaceExplorer::buildElevationDiagnosticLayer(wetColumns->elevationMeters);
+    const glm::vec3 dryElevationColor{elevationLayer.colorsAndScalars[drySubZeroCell]};
+    if (dryElevationColor.b > dryElevationColor.r + 0.05f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: dry sub-zero Elevation color is blue (%.3f,%.3f,%.3f)\n",
+                     dryElevationColor.r, dryElevationColor.g, dryElevationColor.b);
+        return false;
+    }
+
+    // 2. Pope & Fry (1997) depth transmittance: shallow transmits turquoise, deep converges to sapphire-navy.
+    const glm::vec3 brightSand{0.42f, 0.36f, 0.28f};
+    const glm::vec3 dryColor = surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(brightSand, 0.0, 0.0, 250.0);
+    const glm::vec3 shallowColor = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(brightSand, 2.0);
+    const glm::vec3 deepColor = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(brightSand, 2000.0);
+    if (glm::length(dryColor - brightSand) > 1.0e-6f || !(shallowColor.g > shallowColor.r) ||
+        !(deepColor.b > deepColor.g && deepColor.g > deepColor.r && deepColor.b < shallowColor.b)) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Pope & Fry water depth optics invalid\n");
+        return false;
+    }
+
+    // 3. Water Depth & Sea Ice diagnostic layers strictly distinguish dry sub-zero, warm ocean, and frozen polar ice.
+    const auto waterDepthLayer = surfaceExplorer::buildWaterDepthDiagnosticLayer(wetColumns.get(), cellCount);
+    const auto seaIceLayer = surfaceExplorer::buildSeaIceDiagnosticLayer(wetColumns.get(), cellCount);
+    if (waterDepthLayer.colorsAndScalars[drySubZeroCell].w != 0.0f ||
+        waterDepthLayer.colorsAndScalars[drySubZeroCell].b >
+            waterDepthLayer.colorsAndScalars[drySubZeroCell].r + 0.05f ||
+        std::abs(waterDepthLayer.colorsAndScalars[warmOceanCell].w - 2000.0f) > 1.0e-2f ||
+        seaIceLayer.colorsAndScalars[drySubZeroCell].w != 0.0f ||
+        seaIceLayer.colorsAndScalars[warmOceanCell].w != 0.0f ||
+        std::abs(seaIceLayer.colorsAndScalars[frozenPolarCell].w - 85.0f) > 1.0e-2f) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Water Depth or Sea Ice diagnostic layer mismatch\n");
+        return false;
+    }
+
+    // 4. Exact 3-sampler + datum parity and resolution-independent LOD seam invariance across dry sub-zero,
+    //    warm equipotential ocean, and 3D polygonal sea-ice floes.
+    const auto relief = surfaceExplorer::prepareSurfaceRelief(wetSnapshot);
+    const auto unifiedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(wetSnapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->hasAuthoritativeSurfaceWater ||
+        !relief->planetaryCells->hasAuthoritativeSeaIce || !unifiedSampler.active) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: water/sea-ice relief extraction inactive\n");
+        return false;
+    }
+
+    const auto verifyDirectionParity = [&](const char* label, const core::Vector3Double& unitVector,
+                                           double& elevationOut, glm::vec3& albedoOut) -> bool {
+        const glm::dvec3 direction{unitVector.coordinateX, unitVector.coordinateY, unitVector.coordinateZ};
+        std::uint32_t hintSingle = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintDual = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintUnified = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintCoarse = surfaceExplorer::invalidDelaunayTriangleHint;
+        double singleElevation = 0.0;
+        double coarseElevation = 0.0;
+        const auto singleSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *relief->planetaryCells, direction, hintSingle, &singleElevation, nullptr, nullptr, false, nullptr, 0.25);
+        const auto coarseSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *relief->planetaryCells, direction, hintCoarse, &coarseElevation, nullptr, nullptr, false, nullptr, 8000.0);
+        const auto dualSample = surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
+            *relief->planetaryCells, direction, hintDual, surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly,
+            true, nullptr, nullptr, false, nullptr, 0.25);
+        glm::vec3 unifiedAlbedo{0.0f};
+        const double unifiedElevation =
+            unifiedSampler.sampleElevationMeters(direction, hintUnified, nullptr, &unifiedAlbedo);
+        const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(wetSnapshot, unitVector);
+        const bool match = std::abs(singleElevation - dualSample.primaryElevationMeters) <= 1.0e-12 &&
+                           std::abs(singleElevation - unifiedElevation) <= 1.0e-12 &&
+                           std::abs(singleElevation - datum.elevationMeters) <= 1.0e-12 &&
+                           std::abs(singleElevation - coarseElevation) <= 1.0e-12 &&
+                           glm::length(singleSample.matteAlbedoRgb - unifiedAlbedo) <= 1.0e-5f;
+        if (!match) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: ocean/ice 3-sampler parity failed on %s "
+                         "(single=%.6f dual=%.6f unified=%.6f datum=%.6f coarse=%.6f)\n",
+                         label, singleElevation, dualSample.primaryElevationMeters, unifiedElevation,
+                         datum.elevationMeters, coarseElevation);
+            return false;
+        }
+        static_cast<void>(coarseSample);
+        elevationOut = singleElevation;
+        albedoOut = singleSample.matteAlbedoRgb;
+        return true;
+    };
+
+    double dryElevation = 0.0;
+    glm::vec3 dryAlbedo{0.0f};
+    double warmElevation = 0.0;
+    glm::vec3 warmAlbedo{0.0f};
+    if (!verifyDirectionParity("dry sub-zero basin", grid.cellDirections[drySubZeroCell], dryElevation, dryAlbedo) ||
+        !verifyDirectionParity("warm open ocean", grid.cellDirections[warmOceanCell], warmElevation, warmAlbedo)) {
+        return false;
+    }
+    if (std::abs(dryElevation - (-2500.0)) > 15.0 || dryAlbedo.b > dryAlbedo.r + 0.03f ||
+        std::abs(warmElevation) > 1.0e-9 || !(warmAlbedo.b > warmAlbedo.g && warmAlbedo.g > warmAlbedo.r)) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: dry sub-zero or open ocean elevation/albedo invalid\n");
+        return false;
+    }
+
+    // Sample multiple points across the frozen polar ocean to confirm positive Archimedes freeboard & Voronoi floes.
+    const auto polarCenter = grid.cellDirections[frozenPolarCell];
+    const double radiusMeters = wetSnapshot.reference.meanSurfaceRadiusMeters;
+    double minimumPolarElevation = 1.0e9;
+    double maximumPolarElevation = -1.0e9;
+    float maximumPolarLuminance = 0.0f;
+    for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
+        const double offsetMeters = static_cast<double>(sampleIndex) * 9.5;
+        const auto probeDirection = core::normalizeVector(
+            core::addVectors(polarCenter, core::scaleVector(grid.cellEastTangents[frozenPolarCell],
+                                                            offsetMeters / std::max(radiusMeters, 1.0))));
+        double polarElevation = 0.0;
+        glm::vec3 polarAlbedo{0.0f};
+        if (!verifyDirectionParity("frozen polar sea ice", probeDirection, polarElevation, polarAlbedo)) {
+            return false;
+        }
+        minimumPolarElevation = std::min(minimumPolarElevation, polarElevation);
+        maximumPolarElevation = std::max(maximumPolarElevation, polarElevation);
+        maximumPolarLuminance = std::max(maximumPolarLuminance, polarAlbedo.r + polarAlbedo.g + polarAlbedo.b);
+    }
+    if (!(maximumPolarElevation > 0.10 && maximumPolarElevation < 1.50 &&
+          (maximumPolarElevation - minimumPolarElevation) > 0.02 && maximumPolarLuminance > 1.2f)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice floe freeboard/variation invalid "
+                     "(min=%.4f m max=%.4f m maxLum=%.3f)\n",
+                     minimumPolarElevation, maximumPolarElevation, maximumPolarLuminance);
+        return false;
+    }
+
+    // 5. Continuous C^0 Delaunay edge transitions:
+    //    (a) Dry coastal edge V1-V2 depressed below H_wet (e.g., crater bowl) tapers smoothly to 0 as wetWeight -> 0;
+    //    (b) Shared wet-dry edge V0-V1 between normal dry V3 and dry sub-water pit V2 agrees bit-for-bit at w2 == w3 ==
+    //    0.
+    {
+        surfaceExplorer::SurfaceHydrosphereReliefFields syntheticHydrosphere{};
+        syntheticHydrosphere.cellWaterDepthMeters = {1000.0f, 0.0f, 0.0f, 0.0f};
+        syntheticHydrosphere.cellWaterSurfaceElevationMeters = {0.0, 50.0, -500.0, 50.0};
+        const glm::dvec3 sampleUnit{1.0, 0.0, 0.0};
+
+        double depressedDryEdgeWetSide = -100.0;
+        double depressedDryEdgeDrySide = -100.0;
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {0U, 1U, 3U},
+                                                           {1.0e-5, 0.5, 0.5 - 1.0e-5}, sampleUnit, radiusMeters, 42U,
+                                                           288.0, depressedDryEdgeWetSide, nullptr, 0.25);
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {1U, 3U, 2U}, {0.5, 0.5, 0.0},
+                                                           sampleUnit, radiusMeters, 42U, 288.0,
+                                                           depressedDryEdgeDrySide, nullptr, 0.25);
+
+        double sharedEdgeWithDryPit = -340.0;
+        double sharedEdgeWithDryCoast = -340.0;
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {0U, 1U, 2U}, {0.4, 0.6, 0.0},
+                                                           sampleUnit, radiusMeters, 42U, 288.0, sharedEdgeWithDryPit,
+                                                           nullptr, 0.25);
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {0U, 1U, 3U}, {0.4, 0.6, 0.0},
+                                                           sampleUnit, radiusMeters, 42U, 288.0, sharedEdgeWithDryCoast,
+                                                           nullptr, 0.25);
+
+        if (std::abs(depressedDryEdgeWetSide - depressedDryEdgeDrySide) > 0.01 ||
+            std::abs(sharedEdgeWithDryPit - sharedEdgeWithDryCoast) > 1.0e-12) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Delaunay water edge discontinuity "
+                         "(dryEdge=%.4f vs %.4f sharedEdge=%.4f vs %.4f)\n",
+                         depressedDryEdgeWetSide, depressedDryEdgeDrySide, sharedEdgeWithDryPit,
+                         sharedEdgeWithDryCoast);
+            return false;
+        }
+
+        // (c) Sea-ice margin cutoff C^0 continuity across localIceFraction == 1.0e-4 (both elevation and albedo).
+        syntheticHydrosphere.cellWaterDepthMeters = {5000.0f, 5000.0f, 5000.0f, 0.0f};
+        syntheticHydrosphere.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0, 50.0};
+        syntheticHydrosphere.cellSurfaceIceFraction = {1.01e-4f, 0.99e-4f, 0.0f, 0.0f};
+        syntheticHydrosphere.cellSeaIceThicknessMeters = {4.0f, 4.0f, 0.0f, 0.0f};
+        for (int probeIndex = 0; probeIndex < 16; ++probeIndex) {
+            const double offsetMeters = static_cast<double>(probeIndex) * 19.0;
+            const glm::dvec3 probeDirection = glm::normalize(
+                glm::dvec3{1.0, offsetMeters / std::max(radiusMeters, 1.0), 0.3 * offsetMeters / radiusMeters});
+            double aboveElevation = -5000.0;
+            double belowElevation = -5000.0;
+            glm::vec3 aboveAlbedo{0.10f, 0.09f, 0.08f};
+            glm::vec3 belowAlbedo{0.10f, 0.09f, 0.08f};
+            surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {0U, 1U, 2U}, {1.0, 0.0, 0.0},
+                                                               probeDirection, radiusMeters, 42U, 260.0, aboveElevation,
+                                                               &aboveAlbedo, 0.25);
+            surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(syntheticHydrosphere, {0U, 1U, 2U}, {0.0, 1.0, 0.0},
+                                                               probeDirection, radiusMeters, 42U, 260.0, belowElevation,
+                                                               &belowAlbedo, 0.25);
+            if (std::abs(aboveElevation - belowElevation) > 1.0e-3 ||
+                glm::length(aboveAlbedo - belowAlbedo) > 1.0e-2f) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: sea-ice margin discontinuity at probe %d "
+                             "(deltaH=%.6f deltaAlbedo=%.6f)\n",
+                             probeIndex, std::abs(aboveElevation - belowElevation),
+                             glm::length(aboveAlbedo - belowAlbedo));
+                return false;
+            }
+        }
+    }
+
+    // 6. Sea-ice Jolt collision tile must not collapse interior floe/lead steps when hasImpactCraters == false and
+    //    hasSolidifiedBasaltCrust == false.
+    {
+        const auto joltLibrary = jolt::acquireSharedJoltLibrary();
+        auto seaIceOnlyRelief = *relief->planetaryCells;
+        seaIceOnlyRelief.hasImpactCraters = false;
+        seaIceOnlyRelief.hasSolidifiedBasaltCrust = false;
+        seaIceOnlyRelief.cellSolidifiedBasaltCrustWeight.clear();
+        auto seaIceSurfaceRelief = std::make_shared<surfaceExplorer::SurfaceRelief>(*relief);
+        seaIceSurfaceRelief->planetaryCells =
+            std::make_shared<const surfaceExplorer::PlanetarySurfaceRelief>(std::move(seaIceOnlyRelief));
+        const surfaceExplorer::SurfaceExplorer polarExplorer = surfaceExplorer::placeSurfaceExplorer(
+            {polarCenter.coordinateX, polarCenter.coordinateY, polarCenter.coordinateZ});
+        constexpr int tileStride = static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide);
+        bool sawMixedSeaIceCollisionShape = false;
+        for (int tileStep = 0; tileStep < 16 && !sawMixedSeaIceCollisionShape; ++tileStep) {
+            const auto tile = surfaceExplorer::readSurfaceCollisionTile(
+                polarExplorer, seaIceSurfaceRelief.get(), radiusMeters, glm::ivec2{tileStep * tileStride, 0});
+            if (const auto* meshShapeReference = std::get_if<JPH::RefConst<JPH::Shape>>(&tile);
+                meshShapeReference != nullptr && *meshShapeReference) {
+                sawMixedSeaIceCollisionShape = true;
+            }
+        }
+        if (!sawMixedSeaIceCollisionShape) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: sea-ice collision tile collapsed interior floe relief\n");
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -2281,7 +2580,7 @@ bool checkUnifiedSurfaceRelief() {
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
            checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics() &&
-           checkBulkCrustPhaseAndRadiativeParity(**snapshot);
+           checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot);
 }
 
 } // namespace derivean::engine::test

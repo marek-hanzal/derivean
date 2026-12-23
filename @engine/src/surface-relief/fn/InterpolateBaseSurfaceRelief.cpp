@@ -1,6 +1,7 @@
 #include "surface-relief/fn/InterpolateBaseSurfaceRelief.hpp"
 
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
@@ -23,6 +24,19 @@ namespace {
     sample.column = relief.cellColumns[cellIndex];
     sample.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
     sample.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
+    elevationMetersOut = relief.cellElevationsMeters[cellIndex];
+    if (relief.hasAuthoritativeSurfaceWater && cellIndex < relief.hydrosphere.cellWaterDepthMeters.size() &&
+        relief.hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f) {
+        const double waterDepthMeters = static_cast<double>(relief.hydrosphere.cellWaterDepthMeters[cellIndex]);
+        const double iceFraction =
+            (relief.hasAuthoritativeSeaIce && cellIndex < relief.hydrosphere.cellSurfaceIceFraction.size())
+                ? static_cast<double>(relief.hydrosphere.cellSurfaceIceFraction[cellIndex])
+                : 0.0;
+        elevationMetersOut = relief.hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
+        sample.column = makeSurfaceVoxelColumn(elevationMetersOut);
+        sample.matteAlbedoRgb = evaluateOrbitalWaterAndIceAlbedoRgb(
+            sample.matteAlbedoRgb, waterDepthMeters, iceFraction, static_cast<double>(sample.surfaceTemperatureKelvin));
+    }
     if (relief.hasAuthoritativeMoltenSurface) {
         sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
         sample.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
@@ -31,7 +45,6 @@ namespace {
         sample.meltPercolationThreshold = relief.cellMeltPercolationThresholds[cellIndex];
         sample.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[cellIndex] != 0U;
     }
-    elevationMetersOut = relief.cellElevationsMeters[cellIndex];
     return sample;
 }
 

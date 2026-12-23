@@ -21,23 +21,26 @@ struct HypsometricColorStop {
     glm::vec3 colorRgb{};
 };
 
-constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{{
-    {0.00, {0.05f, 0.11f, 0.24f}},
-    {0.25, {0.11f, 0.23f, 0.39f}},
-    {0.48, {0.18f, 0.42f, 0.48f}},
-    {0.50, {0.28f, 0.44f, 0.36f}},
-    {0.58, {0.37f, 0.48f, 0.33f}},
-    {0.72, {0.68f, 0.54f, 0.33f}},
+// Pure dry topographic datum-anchored ramp: sub-zero bedrock renders as dark abyssal basalt/umber rather than fake
+// ocean blue so dry sub-zero basins read honestly as dry crustal depressions (water belongs strictly to Natural and
+// Water Depth layers wherever authoritative waterMassKilograms > 0).
+constexpr std::array<HypsometricColorStop, 8U> datumAnchoredDryTopographicStops{{
+    {0.00, {0.09f, 0.09f, 0.11f}},
+    {0.25, {0.18f, 0.16f, 0.15f}},
+    {0.48, {0.30f, 0.26f, 0.21f}},
+    {0.50, {0.39f, 0.37f, 0.27f}},
+    {0.58, {0.50f, 0.47f, 0.32f}},
+    {0.72, {0.69f, 0.55f, 0.34f}},
     {0.88, {0.84f, 0.75f, 0.62f}},
     {1.00, {0.97f, 0.96f, 0.93f}},
 }};
 
-[[nodiscard]] glm::vec3 sampleSeaLevelHypsometricColor(double normalizedPosition) noexcept {
+[[nodiscard]] glm::vec3 sampleDatumAnchoredDryTopographicColor(double normalizedPosition) noexcept {
     const double clamped = std::clamp(normalizedPosition, 0.0, 1.0);
-    for (std::size_t stopIndex = 0U; stopIndex + 1U < seaLevelAnchoredHypsometricStops.size(); ++stopIndex) {
-        const auto& lowerStop = seaLevelAnchoredHypsometricStops[stopIndex];
-        const auto& upperStop = seaLevelAnchoredHypsometricStops[stopIndex + 1U];
-        if (clamped <= upperStop.normalizedPosition || stopIndex + 2U == seaLevelAnchoredHypsometricStops.size()) {
+    for (std::size_t stopIndex = 0U; stopIndex + 1U < datumAnchoredDryTopographicStops.size(); ++stopIndex) {
+        const auto& lowerStop = datumAnchoredDryTopographicStops[stopIndex];
+        const auto& upperStop = datumAnchoredDryTopographicStops[stopIndex + 1U];
+        if (clamped <= upperStop.normalizedPosition || stopIndex + 2U == datumAnchoredDryTopographicStops.size()) {
             const double span = upperStop.normalizedPosition - lowerStop.normalizedPosition;
             const float localFraction =
                 span > 1.0e-12
@@ -46,7 +49,7 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
             return glm::mix(lowerStop.colorRgb, upperStop.colorRgb, localFraction);
         }
     }
-    return seaLevelAnchoredHypsometricStops.back().colorRgb;
+    return datumAnchoredDryTopographicStops.back().colorRgb;
 }
 
 [[nodiscard]] double computeQuantileValue(std::vector<double>& scratchValues, double quantileFraction) noexcept {
@@ -61,25 +64,25 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
     return scratchValues[targetIndex];
 }
 
-[[nodiscard]] double normalizeSeaLevelAnchoredElevation(double elevationMeters, double negativeBoundMeters,
-                                                        double positiveBoundMeters) noexcept {
+[[nodiscard]] double normalizeDatumAnchoredElevation(double elevationMeters, double negativeBoundMeters,
+                                                     double positiveBoundMeters) noexcept {
     if (elevationMeters < 0.0) {
-        const double oceanDepthFraction = std::clamp(elevationMeters / negativeBoundMeters, 0.0, 1.0);
-        return 0.5 * (1.0 - oceanDepthFraction);
+        const double depressionDepthFraction = std::clamp(elevationMeters / negativeBoundMeters, 0.0, 1.0);
+        return 0.5 * (1.0 - depressionDepthFraction);
     }
-    const double landHeightFraction = std::clamp(elevationMeters / positiveBoundMeters, 0.0, 1.0);
-    return 0.5 + 0.5 * landHeightFraction;
+    const double highlandHeightFraction = std::clamp(elevationMeters / positiveBoundMeters, 0.0, 1.0);
+    return 0.5 + 0.5 * highlandHeightFraction;
 }
 
-[[nodiscard]] DiagnosticSurfaceLayerData buildSeaLevelAnchoredHypsometricLayer(std::string label, std::string unit,
-                                                                               std::span<const double> values) {
+[[nodiscard]] DiagnosticSurfaceLayerData buildDatumAnchoredHypsometricLayer(std::string label, std::string unit,
+                                                                            std::span<const double> values) {
     DiagnosticSurfaceLayerData layer{};
     layer.label = std::move(label);
     layer.unit = std::move(unit);
     for (std::size_t swatchIndex = 0U; swatchIndex < diagnosticLegendSwatchCount; ++swatchIndex) {
         const double fraction =
             static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
-        layer.legendSwatchColors[swatchIndex] = sampleSeaLevelHypsometricColor(fraction);
+        layer.legendSwatchColors[swatchIndex] = sampleDatumAnchoredDryTopographicColor(fraction);
     }
     if (values.empty()) {
         return layer;
@@ -115,10 +118,9 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
     layer.colorsAndScalars.resize(values.size());
     for (std::size_t cellIndex = 0U; cellIndex < values.size(); ++cellIndex) {
         const double rawValue = std::isfinite(values[cellIndex]) ? values[cellIndex] : 0.0;
-        const double normalized =
-            normalizeSeaLevelAnchoredElevation(rawValue, negativeBoundMeters, positiveBoundMeters);
+        const double normalized = normalizeDatumAnchoredElevation(rawValue, negativeBoundMeters, positiveBoundMeters);
         layer.colorsAndScalars[cellIndex] =
-            glm::vec4{sampleSeaLevelHypsometricColor(normalized), static_cast<float>(rawValue)};
+            glm::vec4{sampleDatumAnchoredDryTopographicColor(normalized), static_cast<float>(rawValue)};
     }
 
     const double rawSpan = layer.maximumValue - layer.minimumValue;
@@ -128,8 +130,8 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
                 static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
             const double legendElevation = layer.minimumValue + fraction * rawSpan;
             const double normalized =
-                normalizeSeaLevelAnchoredElevation(legendElevation, negativeBoundMeters, positiveBoundMeters);
-            layer.legendSwatchColors[swatchIndex] = sampleSeaLevelHypsometricColor(normalized);
+                normalizeDatumAnchoredElevation(legendElevation, negativeBoundMeters, positiveBoundMeters);
+            layer.legendSwatchColors[swatchIndex] = sampleDatumAnchoredDryTopographicColor(normalized);
         }
     }
     return layer;
@@ -140,7 +142,7 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
 DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
                                                       std::span<const double> values, ScalarDiagnosticPalette palette) {
     if (palette == ScalarDiagnosticPalette::HypsometricElevation) {
-        return buildSeaLevelAnchoredHypsometricLayer(std::move(label), std::move(unit), values);
+        return buildDatumAnchoredHypsometricLayer(std::move(label), std::move(unit), values);
     }
     DiagnosticSurfaceLayerData layer{};
     layer.label = std::move(label);

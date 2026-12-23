@@ -1,5 +1,6 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -46,6 +47,10 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     data.cellElevationsMeters.resize(count, 0.0);
     data.cellHorizonElevationsMeters.resize(count, 0.0);
     data.cellSurfaceTemperaturesKelvin.resize(count, 0.0);
+    data.hydrosphere.cellWaterDepthMeters.resize(count, 0.0f);
+    data.hydrosphere.cellWaterSurfaceElevationMeters.resize(count, 0.0);
+    data.hydrosphere.cellSurfaceIceFraction.resize(count, 0.0f);
+    data.hydrosphere.cellSeaIceThicknessMeters.resize(count, 0.0f);
     data.cellPlasticDamages.resize(count, 0.0f);
     data.cellSlopeMagnitudes.resize(count, 0.0f);
     data.cellTopMatteAlbedosRgb.resize(count);
@@ -61,27 +66,17 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
 
     const std::size_t chunkSize = simulation::planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = simulation::planetColumns::computeDeterministicChunkCount(count, chunkSize);
-    std::array<std::uint8_t, simulation::planetColumns::deterministicStackChunkCapacity> stackAnyMolten{};
-    std::vector<std::uint8_t> heapAnyMolten;
-    std::uint8_t* chunkAnyMolten = stackAnyMolten.data();
-    std::array<std::uint8_t, simulation::planetColumns::deterministicStackChunkCapacity> stackAnySolidifiedBasalt{};
-    std::vector<std::uint8_t> heapAnySolidifiedBasalt;
-    std::uint8_t* chunkAnySolidifiedBasalt = stackAnySolidifiedBasalt.data();
-    std::array<std::uint8_t, simulation::planetColumns::deterministicStackChunkCapacity> stackAnyPartialMelt{};
-    std::vector<std::uint8_t> heapAnyPartialMelt;
-    std::uint8_t* chunkAnyPartialMelt = stackAnyPartialMelt.data();
-    if (chunkCount > simulation::planetColumns::deterministicStackChunkCapacity) {
-        heapAnyMolten.assign(chunkCount, 0U);
-        chunkAnyMolten = heapAnyMolten.data();
-        heapAnySolidifiedBasalt.assign(chunkCount, 0U);
-        chunkAnySolidifiedBasalt = heapAnySolidifiedBasalt.data();
-        heapAnyPartialMelt.assign(chunkCount, 0U);
-        chunkAnyPartialMelt = heapAnyPartialMelt.data();
-    } else {
-        std::fill_n(chunkAnyMolten, chunkCount, std::uint8_t{0U});
-        std::fill_n(chunkAnySolidifiedBasalt, chunkCount, std::uint8_t{0U});
-        std::fill_n(chunkAnyPartialMelt, chunkCount, std::uint8_t{0U});
-    }
+
+    struct ChunkPresenceFlags {
+        std::uint8_t molten = 0U;
+        std::uint8_t partialMelt = 0U;
+        std::uint8_t solidifiedBasalt = 0U;
+        std::uint8_t surfaceWater = 0U;
+        std::uint8_t seaIce = 0U;
+    };
+
+    simulation::planetColumns::DeterministicChunkBuffer<ChunkPresenceFlags> chunkFlagsBuffer(chunkCount);
+    ChunkPresenceFlags* chunkFlags = chunkFlagsBuffer.data();
 
     const auto& basaltEquation = simulation::thermodynamics::basaltEquationOfState;
     const auto& felsicEquation = simulation::thermodynamics::felsicEquationOfState;
@@ -102,10 +97,35 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             std::uint8_t localAnyMolten = 0U;
             std::uint8_t localAnyPartialMelt = 0U;
             std::uint8_t localAnySolidifiedBasalt = 0U;
+            std::uint8_t localAnySurfaceWater = 0U;
+            std::uint8_t localAnySeaIce = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(index);
                 const double elevation = columns.elevationMeters[columnIndex];
                 const double temperature = columns.surfaceTemperatureKelvin[columnIndex];
+                const double cellArea = grid.cellAreasSquareMeters[columnIndex];
+                const double waterDepthMeters =
+                    (cellArea > 0.0 && columns.waterMassKilograms[columnIndex] > 0.0)
+                        ? (columns.waterMassKilograms[columnIndex] /
+                           (cellArea * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
+                        : 0.0;
+                data.hydrosphere.cellWaterDepthMeters[columnIndex] = static_cast<float>(waterDepthMeters);
+                data.hydrosphere.cellWaterSurfaceElevationMeters[columnIndex] = elevation + waterDepthMeters;
+                if (waterDepthMeters > 0.0) {
+                    localAnySurfaceWater = 1U;
+                    const double iceFraction = std::clamp(columns.surfaceIceFraction[columnIndex], 0.0, 1.0);
+                    const double iceThicknessMeters =
+                        columns.surfaceIceMassKilograms[columnIndex] > 0.0
+                            ? (columns.surfaceIceMassKilograms[columnIndex] /
+                               (cellArea * simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter))
+                            : 0.0;
+                    if (iceFraction > 0.0 && iceThicknessMeters > 0.0) {
+                        data.hydrosphere.cellSurfaceIceFraction[columnIndex] = static_cast<float>(iceFraction);
+                        data.hydrosphere.cellSeaIceThicknessMeters[columnIndex] =
+                            static_cast<float>(iceThicknessMeters);
+                        localAnySeaIce = 1U;
+                    }
+                }
                 const auto bulkCrust =
                     simulation::planetColumns::computeColumnCrustBulkProperties(columns, columnIndex);
                 const auto phase = simulation::planetColumns::computeCrustPhaseProperties(bulkCrust.felsicMassFraction,
@@ -158,21 +178,31 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                     }
                 }
             }
-            chunkAnyMolten[chunkIndex] = localAnyMolten;
-            chunkAnyPartialMelt[chunkIndex] = localAnyPartialMelt;
-            chunkAnySolidifiedBasalt[chunkIndex] = localAnySolidifiedBasalt;
+            chunkFlags[chunkIndex] = ChunkPresenceFlags{
+                .molten = localAnyMolten,
+                .partialMelt = localAnyPartialMelt,
+                .solidifiedBasalt = localAnySolidifiedBasalt,
+                .surfaceWater = localAnySurfaceWater,
+                .seaIce = localAnySeaIce,
+            };
         });
 
     bool anyMolten = false;
     bool anyPartialMelt = false;
     bool anySolidifiedBasalt = false;
+    bool anySurfaceWater = false;
+    bool anySeaIce = false;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        anyMolten = anyMolten || (chunkAnyMolten[chunkIndex] != 0U);
-        anyPartialMelt = anyPartialMelt || (chunkAnyPartialMelt[chunkIndex] != 0U);
-        anySolidifiedBasalt = anySolidifiedBasalt || (chunkAnySolidifiedBasalt[chunkIndex] != 0U);
+        anyMolten = anyMolten || (chunkFlags[chunkIndex].molten != 0U);
+        anyPartialMelt = anyPartialMelt || (chunkFlags[chunkIndex].partialMelt != 0U);
+        anySolidifiedBasalt = anySolidifiedBasalt || (chunkFlags[chunkIndex].solidifiedBasalt != 0U);
+        anySurfaceWater = anySurfaceWater || (chunkFlags[chunkIndex].surfaceWater != 0U);
+        anySeaIce = anySeaIce || (chunkFlags[chunkIndex].seaIce != 0U);
     }
     data.hasAnyPartialMelt = anyPartialMelt;
     data.hasSolidifiedBasaltCrust = anySolidifiedBasalt;
+    data.hasAuthoritativeSurfaceWater = anySurfaceWater;
+    data.hasAuthoritativeSeaIce = anySeaIce;
 
     if (anyMolten && grid.cellNeighborIndices.size() == count && grid.cellPolygonVertexCounts.size() == count) {
         std::vector<std::uint8_t> expandedMolten = data.cellHasNearbyMoltenFluid;

@@ -21,6 +21,8 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     LithosphereThickness = 8,
     CratonicKeel = 9,
     SlabPull = 10,
+    WaterDepth = 11,
+    SeaIce = 12,
 };
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -57,6 +59,12 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildMantleFlowDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildWaterDepthDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildSeaIceDiagnosticLayer(
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 } // namespace derivean::engine::surfaceExplorer

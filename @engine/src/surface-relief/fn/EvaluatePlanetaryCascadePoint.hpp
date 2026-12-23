@@ -2,6 +2,7 @@
 
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
@@ -103,6 +104,13 @@ inline void applyImpactCraterCatalogEvaluation(
     }
     applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, evaluated, regionalImpactCraters,
                                        vertexCellIndices, &barycentricWeights, elevationOnly);
+    if (relief.hasAuthoritativeSurfaceWater && vertexCellIndices != nullptr) {
+        applyOceanAndSeaIceSurfaceOverlay(
+            relief.hydrosphere, *vertexCellIndices, barycentricWeights,
+            glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
+            relief.referenceRadiusMeters, relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin),
+            evaluated.elevationMeters, elevationOnly ? nullptr : &evaluated.matteAlbedoRgb, filterWidthMeters);
+    }
     return evaluated;
 }
 
@@ -129,6 +137,13 @@ inline void applyImpactCraterCatalogEvaluation(
     }
     applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, primary, regionalImpactCraters,
                                        vertexCellIndices, &barycentricWeights, elevationOnly);
+    if (relief.hasAuthoritativeSurfaceWater && vertexCellIndices != nullptr) {
+        applyOceanAndSeaIceSurfaceOverlay(
+            relief.hydrosphere, *vertexCellIndices, barycentricWeights,
+            glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
+            relief.referenceRadiusMeters, relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin),
+            primary.elevationMeters, elevationOnly ? nullptr : &primary.matteAlbedoRgb, filterWidthMeters);
+    }
     return DualStagePlanetaryPointEvaluation{
         .primary = primary,
         .secondary = primary,

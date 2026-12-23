@@ -51,6 +51,16 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         }
         needsBoundsRefresh = true;
     }
+    if (extracted->hasAuthoritativeSurfaceWater) {
+        builtPlanetary.hydrosphere.cellWaterDepthMeters = extracted->hydrosphere.cellWaterDepthMeters;
+        builtPlanetary.hydrosphere.cellWaterSurfaceElevationMeters =
+            extracted->hydrosphere.cellWaterSurfaceElevationMeters;
+        if (extracted->hasAuthoritativeSeaIce) {
+            builtPlanetary.hydrosphere.cellSurfaceIceFraction = extracted->hydrosphere.cellSurfaceIceFraction;
+            builtPlanetary.hydrosphere.cellSeaIceThicknessMeters = extracted->hydrosphere.cellSeaIceThicknessMeters;
+        }
+        needsBoundsRefresh = true;
+    }
     if (needsBoundsRefresh) {
         refreshPlanetarySurfaceReliefBounds(builtPlanetary);
     }

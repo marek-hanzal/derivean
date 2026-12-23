@@ -3,6 +3,7 @@
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -28,6 +29,8 @@ struct AuthoritativeCrustalReliefData {
     bool hasAuthoritativeMoltenSurface = false;
     bool hasAnyPartialMelt = false;
     bool hasSolidifiedBasaltCrust = false;
+    bool hasAuthoritativeSurfaceWater = false;
+    bool hasAuthoritativeSeaIce = false;
 
     std::vector<double> cellElevationsMeters;
     std::vector<double> cellHorizonElevationsMeters;
@@ -45,6 +48,7 @@ struct AuthoritativeCrustalReliefData {
     std::vector<CellStratigraphySummary> cellStratigraphy;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
+    SurfaceHydrosphereReliefFields hydrosphere;
 };
 
 [[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,

@@ -11,9 +11,11 @@
 namespace derivean::application {
 
 using PlanetLayerName = std::pair<engine::planetView::Layer, std::string_view>;
-inline constexpr std::array<PlanetLayerName, 18> planetLayers{{
+inline constexpr std::array<PlanetLayerName, 20> planetLayers{{
     {engine::planetView::Layer::natural, "natural"},
     {engine::planetView::Layer::elevation, "elevation"},
+    {engine::planetView::Layer::waterDepth, "waterDepth"},
+    {engine::planetView::Layer::seaIce, "seaIce"},
     {engine::planetView::Layer::temperature, "temperature"},
     {engine::planetView::Layer::heatFlux, "heatFlux"},
     {engine::planetView::Layer::mantleFlow, "mantleFlow"},

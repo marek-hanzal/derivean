@@ -9,6 +9,8 @@ from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, st
 LAYERS = {
     "natural",
     "elevation",
+    "waterDepth",
+    "seaIce",
     "temperature",
     "heatFlux",
     "mantleFlow",

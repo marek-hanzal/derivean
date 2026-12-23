@@ -7,6 +7,7 @@
 #include "planet-surface-map/fn/EncodePlanetSurfaceMapLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapScalarBuffers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -95,8 +96,19 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const std::uint32_t cellIndex = static_cast<std::uint32_t>(index);
                 const double skinKelvin = extracted.cellSurfaceTemperaturesKelvin[cellIndex];
+                glm::vec3 naturalAlbedo = extracted.cellTopMatteAlbedosRgb[cellIndex];
+                if (extracted.hasAuthoritativeSurfaceWater) {
+                    const double waterDepthMeters =
+                        static_cast<double>(extracted.hydrosphere.cellWaterDepthMeters[cellIndex]);
+                    const double iceFraction =
+                        extracted.hasAuthoritativeSeaIce
+                            ? static_cast<double>(extracted.hydrosphere.cellSurfaceIceFraction[cellIndex])
+                            : 0.0;
+                    naturalAlbedo = engine::surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(
+                        naturalAlbedo, waterDepthMeters, iceFraction, skinKelvin);
+                }
                 surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
-                    glm::vec4{extracted.cellTopMatteAlbedosRgb[cellIndex], static_cast<float>(skinKelvin)};
+                    glm::vec4{naturalAlbedo, static_cast<float>(skinKelvin)};
                 if (needTemperatures) {
                     scalarBuffers.temperaturesKelvin[cellIndex] = skinKelvin;
                 }
@@ -153,8 +165,15 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         surfaceMap->atmosphericOptics = AtmosphericOpticalUniforms{};
     }
 
+    const auto& reliefElevationsForGradients = extracted.hasAuthoritativeSurfaceWater
+                                                   ? extracted.hydrosphere.cellWaterSurfaceElevationMeters
+                                                   : extracted.cellElevationsMeters;
     surfaceMap->surfaceReliefGradientsAndElevations = computeGlobeReliefGradients(
-        surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters, workQueue);
+        surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, reliefElevationsForGradients, workQueue);
+    if (extracted.hasAuthoritativeSurfaceWater) {
+        surfaceMap->bedrockReliefGradientsAndElevations = computeGlobeReliefGradients(
+            surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters, workQueue);
+    }
     surfaceMap->coarseExposureLongitudeBins = orbitalExposureGridLongitudeBins;
     surfaceMap->coarseExposureSineLatitudeBins = orbitalExposureGridSineLatitudeBins;
     surfaceMap->coarseExposureLuminanceGrid =

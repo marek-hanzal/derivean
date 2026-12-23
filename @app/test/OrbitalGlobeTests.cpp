@@ -1,5 +1,6 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~360 lines): verifies daylight/flat inspection,
-// volcano anti-strobe exposure, cover framing, Voronoi grid, and all 18 Stage 0-6 layers + 5 vector arrow overlays.
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~490 lines): verifies daylight/flat inspection,
+// volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, and all 20 layers + 5
+// vectors.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -8,8 +9,11 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
+#include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -277,7 +281,7 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             passed = false;
         }
 
-        // 6. Verify all 17 Stage 0-6 scalar layers & 4 vector overlays in HUD DOM, PlanetSurfaceMap, and GPU draw.
+        // 6. Verify all 19 scalar diagnostic layers & 4 vector overlays in HUD DOM, PlanetSurfaceMap, and GPU draw.
         if (desktop.document() != nullptr) {
             for (const auto& [layer, layerKey] : planetLayers) {
                 const bool hasMapButton =
@@ -406,6 +410,73 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         view.layer = engine::planetView::Layer::cratonicKeel;
         view.vectorOverlay = engine::camera::VectorOverlayMode::None;
         passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("cratonic-keel-flat") != nullptr);
+
+        view.layer = engine::planetView::Layer::waterDepth;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("water-depth-flat") != nullptr);
+
+        view.flatMap = false;
+        view.layer = engine::planetView::Layer::seaIce;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("sea-ice-globe") != nullptr);
+
+        // Verify wet ocean packs flat zero gradients in NaturalSurface while retaining seabed bathymetry gradients in
+        // Elevation diagnostic overlay mode.
+        if (const auto baseSnapshot = scene.planet.read().snapshot; baseSnapshot && baseSnapshot->sample &&
+                                                                    baseSnapshot->sample->columns &&
+                                                                    baseSnapshot->sample->columns->grid) {
+            auto bathymetryColumns =
+                std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot->sample->columns);
+            const auto& grid = *bathymetryColumns->grid;
+            const std::uint32_t cellCount = bathymetryColumns->columnCount();
+            constexpr double waterDensity = simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double seabedElevation = grid.cellDirections[cellIndex].coordinateX >= 0.0 ? -500.0 : -9500.0;
+                const double waterDepth = -seabedElevation;
+                bathymetryColumns->elevationMeters[cellIndex] = seabedElevation;
+                bathymetryColumns->surfaceTemperatureKelvin[cellIndex] = 288.0;
+                bathymetryColumns->waterMassKilograms[cellIndex] =
+                    waterDepth * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+            }
+            bathymetryColumns->revision += 77U;
+            auto bathymetrySample =
+                std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot->sample)>>(*baseSnapshot->sample);
+            bathymetrySample->columns = bathymetryColumns;
+            engine::planetRun::Snapshot bathymetrySnapshot = *baseSnapshot;
+            bathymetrySnapshot.sample = bathymetrySample;
+            const auto bathymetryMap = render::world::buildPlanetSurfaceMap(bathymetrySnapshot);
+            if (bathymetryMap) {
+                std::vector<render::world::GlobeCellVisualRecord> naturalRecords;
+                std::vector<render::world::GlobeCellVisualRecord> elevationRecords;
+                std::vector<render::world::GlobeEdgeOverlayRecord> edgeRecords;
+                render::world::packGlobeVisualRecords(
+                    *bathymetryMap, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+                    engine::camera::VectorOverlayMode::None, false, naturalRecords, edgeRecords);
+                render::world::packGlobeVisualRecords(
+                    *bathymetryMap, engine::camera::OrbitalDiagnosticOverlayMode::Elevation,
+                    engine::camera::VectorOverlayMode::None, false, elevationRecords, edgeRecords);
+                float maximumNaturalGradient = 0.0f;
+                float maximumBathymetryGradient = 0.0f;
+                bool matchedSurfaceVsBedrockElevations = true;
+                for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    const glm::vec3 naturalGradient{naturalRecords[cellIndex].surfaceElevationGradientAndMeters};
+                    const glm::vec3 elevationGradient{elevationRecords[cellIndex].surfaceElevationGradientAndMeters};
+                    maximumNaturalGradient = std::max(maximumNaturalGradient, glm::length(naturalGradient));
+                    maximumBathymetryGradient = std::max(maximumBathymetryGradient, glm::length(elevationGradient));
+                    const float expectedSeabed = static_cast<float>(bathymetryColumns->elevationMeters[cellIndex]);
+                    if (std::abs(naturalRecords[cellIndex].surfaceElevationGradientAndMeters.w) > 1.0e-3f ||
+                        std::abs(elevationRecords[cellIndex].surfaceElevationGradientAndMeters.w - expectedSeabed) >
+                            1.0f) {
+                        matchedSurfaceVsBedrockElevations = false;
+                    }
+                }
+                std::printf("[orbital-globe-test] ocean naturalGrad=%.6f elevationBathymetryGrad=%.4f elevOk=%d\n",
+                            maximumNaturalGradient, maximumBathymetryGradient,
+                            matchedSurfaceVsBedrockElevations ? 1 : 0);
+                passed &= (maximumNaturalGradient < 1.0e-5f && maximumBathymetryGradient > 0.02f &&
+                           matchedSurfaceVsBedrockElevations);
+            } else {
+                passed = false;
+            }
+        }
 
         scene.releaseRenderResources();
     }
