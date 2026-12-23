@@ -71,7 +71,7 @@ float evaluateAnalyticFogSunOpticalDepth(
 }
 
 // Integrates dimensionless solar slant columns: (x = rayleighColumn, y = mieColumn, z = fogOpticalDepth,
-// w = visibleSolarFraction). Shared across both 4+4 spectral raymarchers and RGB surface/cloud callers.
+// w = visibleSolarFraction). Shared across both 3+3 spectral raymarchers and RGB surface/cloud callers.
 float4 integrateAtmosphericSunColumns(
     float3 samplePositionMeters, float sampleRadiusSquared, float rayleighDensity, float mieDensity,
     float3 sunDirectionUnit, float solarAngularRadiusRadians, float planetRadiusMeters, float atmosphereRadiusMeters,
@@ -97,7 +97,7 @@ float4 integrateAtmosphericSunColumns(
 
     const float safeFogScaleHeightMeters = max(groundFogScaleHeightMeters, 250.0);
     const float fogVerticalOpticalDepth = max(groundFogExtinctionPerMeter, 0.0) * safeFogScaleHeightMeters;
-    const float safeMieRatio = clamp(mieScaleHeightRatio, 0.05, 1.0);
+    const float safeMieRatio = clamp(mieScaleHeightRatio, 0.05, 0.55);
     const float solarProjectionMeters = max(solarZenithCosine, horizonZenithCosine) * sampleRadiusMeters;
     const float solarProjectionSquared = solarProjectionMeters * solarProjectionMeters;
     const float impactDistanceSquared = max(0.0, safeSampleRadiusSquared - solarProjectionSquared);

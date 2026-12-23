@@ -7,7 +7,7 @@
 
 namespace derivean::render::world {
 
-// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.slang byte-for-byte (352 bytes).
+// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.slang byte-for-byte (384 bytes).
 struct alignas(16) SurfaceClipmapBakeUniforms {
     SurfaceClipmapUniforms surfaceClipmap{};
     // x = ringOriginGridX, y = ringOriginGridY, z = ringIndex, w = anyRingHasOutgoingRadiance (0 or 1).

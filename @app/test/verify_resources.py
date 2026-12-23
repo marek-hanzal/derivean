@@ -42,6 +42,7 @@ if __name__ == "__main__":
             "planet-surface/PlanetSurface.frag",
             "planet-surface/PlanetSurfaceSky.vert",
             "planet-surface/PlanetSurfaceSky.frag",
+            "planet-surface/PlanetSurfaceVacuumSky.frag",
             "planet-surface/VolumetricPlume.vert",
             "planet-surface/VolumetricPlume.frag",
             "space-sky/BakeComputedMilkyWay.comp",

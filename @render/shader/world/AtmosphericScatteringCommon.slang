@@ -54,8 +54,8 @@ UnpackedAtmosphericOptics unpackAtmosphericOptics(AtmosphericOpticalUniforms opt
 float3 resolveLowerThermalShortBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
     const float3 thermalShort = max(optics.lowerBoundaryThermalSpectralShort.xyz, float3(0.0));
     const float3 thermalLong = max(optics.lowerBoundaryThermalSpectralLong.xyz, float3(0.0));
-    const float3 thermalMax = max(thermalShort, thermalLong);
-    return max(thermalMax.x, max(thermalMax.y, thermalMax.z)) > 1.0e-7
+    const float3 maximumThermalBands = max(thermalShort, thermalLong);
+    return max(maximumThermalBands.x, max(maximumThermalBands.y, maximumThermalBands.z)) > 1.0e-7
         ? thermalShort
         : interpolateRgbToShortBands(lowerThermalRadiance);
 }
@@ -63,8 +63,8 @@ float3 resolveLowerThermalShortBands(AtmosphericOpticalUniforms optics, float3 l
 float3 resolveLowerThermalLongBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
     const float3 thermalShort = max(optics.lowerBoundaryThermalSpectralShort.xyz, float3(0.0));
     const float3 thermalLong = max(optics.lowerBoundaryThermalSpectralLong.xyz, float3(0.0));
-    const float3 thermalMax = max(thermalShort, thermalLong);
-    return max(thermalMax.x, max(thermalMax.y, thermalMax.z)) > 1.0e-7
+    const float3 maximumThermalBands = max(thermalShort, thermalLong);
+    return max(maximumThermalBands.x, max(maximumThermalBands.y, maximumThermalBands.z)) > 1.0e-7
         ? thermalLong
         : interpolateRgbToLongBands(lowerThermalRadiance);
 }

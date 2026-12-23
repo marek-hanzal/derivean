@@ -232,13 +232,16 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const float conservativeWhitening = std::clamp(1.0f - std::exp(-rayleigh.x / 1.2f), 0.0f, 1.0f);
     const glm::vec3 multiScatterTint =
         glm::mix(glm::vec3{0.46f, 0.68f, 1.00f}, glm::vec3{0.96f, 0.96f, 0.95f}, conservativeWhitening);
+    const glm::dvec3 fallbackSunTransmittance =
+        evaluateSpectralDirectSolarTransmittanceRgb(1.0, 0.0, 0.0, static_cast<double>(rayleigh.y), glm::dvec3{0.0});
+    const float fallbackDirectSunTransmittance =
+        static_cast<float>(std::clamp(computeRec709LinearLuminance(glm::vec3(fallbackSunTransmittance)), 0.0, 1.0));
     return AtmosphericOpticalUniforms{
         .rayleighOpticalDepthAndMieAsymmetry = {rayleigh, 0.78f},
         .mieOpticalDepthAndMultiScatterWeight = {0.0f, 0.0f, 0.0f, multiScatter},
         .absorptionOpticalDepthAndSkyIrradianceBoost =
             {0.0f, 0.0f, 0.0f, std::clamp(0.08f * std::min(pressure, 1.0f) + 0.78f * multiScatter, 0.0f, 0.86f)},
-        .multiScatterTintAndSurfaceSunTransmittance = {multiScatterTint,
-                                                       std::clamp(std::exp(-meanOpticalDepth), 0.0f, 1.0f)},
+        .multiScatterTintAndSurfaceSunTransmittance = {multiScatterTint, fallbackDirectSunTransmittance},
     };
 }
 

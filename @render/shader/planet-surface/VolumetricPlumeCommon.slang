@@ -4,7 +4,7 @@
 #include "world/AtmosphericOpticalUniforms.slang"
 #include "world/AtmosphericScatteringCommon.slang"
 
-// Matches VolumetricPlumeFrameUniforms in VolumetricPlumeUniforms.hpp byte-for-byte (352 bytes).
+// Matches VolumetricPlumeFrameUniforms in VolumetricPlumeUniforms.hpp byte-for-byte (384 bytes).
 struct VolumetricPlumeFrameUniforms {
     float4x4 viewProjection;
     // xyz: camera look unit direction in chart space, w: reserved.

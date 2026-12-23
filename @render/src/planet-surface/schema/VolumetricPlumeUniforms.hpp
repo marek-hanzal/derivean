@@ -8,7 +8,7 @@
 
 namespace derivean::render::world {
 
-// Matches VolumetricPlumeFrameUniforms in @render/shader/planet-surface/VolumetricPlumeCommon.slang (352 bytes).
+// Matches VolumetricPlumeFrameUniforms in @render/shader/planet-surface/VolumetricPlumeCommon.slang (384 bytes).
 struct alignas(16) VolumetricPlumeFrameUniforms {
     glm::mat4 viewProjection{1.0f};
     glm::vec4 cameraLookAndReserved{0.0f, 0.0f, -1.0f, 0.0f};

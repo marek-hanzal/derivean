@@ -959,6 +959,14 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const glm::dvec3 planck2405Projected = render::world::projectSpectralBandSixRadianceToRgb(
                     {glm::dvec3(planckShortBands), glm::dvec3(planckLongBands)});
                 const glm::vec3 planck2405Reference = render::world::computePhysicalBlackbodyLinearColor(2405.0);
+                glm::vec4 planck1800ShortBands{};
+                glm::vec4 planck1800LongBands{};
+                render::world::computePlanckBlackbodySpectralBands(1800.0, 1.0, planck1800ShortBands,
+                                                                   planck1800LongBands);
+                const glm::dvec3 planck1800Projected = render::world::projectSpectralBandSixRadianceToRgb(
+                    {glm::dvec3(planck1800ShortBands), glm::dvec3(planck1800LongBands)});
+                const double planck1800Luminance =
+                    render::world::computeRec709LinearLuminance(glm::vec3(planck1800Projected));
                 glm::vec4 coldShortBands{};
                 glm::vec4 coldLongBands{};
                 render::world::computePlanckBlackbodySpectralBands(550.0, 1.0, coldShortBands, coldLongBands);
@@ -1488,7 +1496,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                              static_cast<double>(planck2405Reference.y / planck2405Reference.x)) < 0.02 &&
                     std::abs((planck2405Projected.z / planck2405Projected.x) -
                              static_cast<double>(planck2405Reference.z / planck2405Reference.x)) < 0.02 &&
-                    coldShortBands == glm::vec4{0.0f} && coldLongBands == glm::vec4{0.0f};
+                    std::abs(planck2405Projected.x - static_cast<double>(planck2405Reference.x)) <
+                        static_cast<double>(planck2405Reference.x) * 0.02 &&
+                    std::abs(planck1800Luminance - 1.78) < 0.02 && coldShortBands == glm::vec4{0.0f} &&
+                    coldLongBands == glm::vec4{0.0f};
 
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&

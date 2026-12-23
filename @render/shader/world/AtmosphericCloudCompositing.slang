@@ -1,4 +1,4 @@
-// Distance-ordered three-layer in-place cloud compositing helpers for register-minimal 4+4 spectral raymarching.
+// Distance-ordered three-layer in-place cloud compositing helpers for register-minimal 3+3 spectral raymarching.
 #pragma once
 
 #include "world/AtmosphericSpectralRayleigh.slang"

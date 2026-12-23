@@ -32,7 +32,8 @@ struct alignas(16) AtmosphericOpticalUniforms {
     glm::vec4 cloudAlbedoAndPhaseAsymmetry{0.96f, 0.98f, 1.00f, 0.76f};
     // x: high ice-cirrus altitude [m], y: normal optical depth peak, z: coverage [0, 1], w: forward phase asymmetry g.
     glm::vec4 highCirrusAltitudeOpticalDepthCoverageAndAsymmetry{0.0f, 0.0f, 0.0f, 0.78f};
-    // D65-relative Planck thermal radiance across short (410, 450, 490, 530 nm) and long (570, 610, 650, 690 nm) bands.
+    // D65-relative Planck thermal radiance across 6 CIE 1931 visible bands: short (444.5, 494.6, 536.2 nm in xyz)
+    // and long (578.4, 615.5, 651.8 nm in xyz; w reserved padding).
     glm::vec4 lowerBoundaryThermalSpectralShort{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 lowerBoundaryThermalSpectralLong{0.0f, 0.0f, 0.0f, 0.0f};
 };

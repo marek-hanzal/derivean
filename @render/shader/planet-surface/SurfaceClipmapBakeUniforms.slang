@@ -2,7 +2,7 @@
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 
-// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.hpp byte-for-byte (352 bytes).
+// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.hpp byte-for-byte (384 bytes).
 struct SurfaceClipmapBakeUniforms {
     SurfaceClipmapUniforms surfaceClipmap;
     // x = ringOriginGridX, y = ringOriginGridY, z = ringIndex, w = anyRingHasOutgoingRadiance (0 or 1).
