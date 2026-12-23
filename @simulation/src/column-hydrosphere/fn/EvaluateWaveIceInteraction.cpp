@@ -4,7 +4,6 @@
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "math/fn/Smoothstep.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -94,9 +93,7 @@ double evaluateFiniteDepthSeaIceFlexuralBreakupFraction(double waterDepthMeters,
         !(surfaceGravityMetersPerSecondSquared > 0.0)) {
         return 0.0;
     }
-    const double maximumFloatingThicknessMeters =
-        waterDepthMeters /
-        (seaIceDensityKilogramsPerCubicMeter / planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+    const double maximumFloatingThicknessMeters = waterDepthMeters / archimedesSeaIceDraftRatio;
     const double clampedIceThicknessMeters = std::min(inFloeIceThicknessMeters, maximumFloatingThicknessMeters);
     const double peakAngularFrequency = (2.0 * std::numbers::pi) / peakPeriodSeconds;
     const double localPeakWavenumber = solveFentonMcKeeWavenumberRadiansPerMeter(peakAngularFrequency, waterDepthMeters,

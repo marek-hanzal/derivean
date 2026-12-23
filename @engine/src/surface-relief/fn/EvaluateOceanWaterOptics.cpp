@@ -151,21 +151,16 @@ glm::vec3 evaluateOrbitalWaterAndIceAlbedoRgb(const glm::vec3& seabedAlbedoRgb, 
     return glm::mix(waterAlbedo, seaIceAlbedo, static_cast<float>(clampedIceFraction));
 }
 
-void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double localIceFraction, double iceMarginTaper,
-                                       double albedoWeightSum, double totalCascadeAlbedoWeight,
-                                       double combinedAlbedoFloeCoverage, double combinedEdgeMask, double meanRoughness,
-                                       const glm::vec3& waterAlbedoRgb, glm::vec3& matteAlbedoRgbInOut,
+void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double iceMarginTaper, double albedoWeightSum,
+                                       double totalCascadeAlbedoWeight, double resolvedAlbedoFloePresence,
+                                       double combinedEdgeMask, double meanRoughness, const glm::vec3& waterAlbedoRgb,
+                                       glm::vec3& matteAlbedoRgbInOut,
                                        OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept {
     const glm::vec3 seaIceTopAlbedo = evaluateSeaIceTopAlbedoRgb(surfaceTemperatureKelvin);
-    // Smoothly band-limit Voronoi floe albedo toward localIceFraction across far LODs (zero pop or aliasing).
+    // Smoothly band-limit Voronoi floe albedo toward area-conserving localIceFraction across far LODs (zero pop).
     const double albedoVisibility =
         totalCascadeAlbedoWeight > 0.0 ? std::clamp(albedoWeightSum / totalCascadeAlbedoWeight, 0.0, 1.0) : 0.0;
-    const double bandLimitedFloePresence = albedoWeightSum > 1.0e-5
-                                               ? std::clamp(combinedAlbedoFloeCoverage / albedoWeightSum, 0.0, 1.0)
-                                               : localIceFraction;
-    const double resolvedFloeBlend =
-        std::clamp(localIceFraction + albedoVisibility * (bandLimitedFloePresence - localIceFraction), 0.0, 1.0) *
-        iceMarginTaper;
+    const double resolvedFloeBlend = std::clamp(resolvedAlbedoFloePresence, 0.0, 1.0) * iceMarginTaper;
     const float edgeHighlightWeight =
         static_cast<float>(std::clamp(combinedEdgeMask * 0.75 * iceMarginTaper, 0.0, 0.65));
     const float roughnessTone =

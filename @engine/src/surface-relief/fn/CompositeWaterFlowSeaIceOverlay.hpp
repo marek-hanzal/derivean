@@ -31,7 +31,7 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     const double rawFreeboardMeters = std::max(0.0, seaIce.seaIceFreeboardDeltaMeters);
     const double dynamicWaterDepthMeters = std::max(0.0, elevationMetersInOut - seaIce.solidBedElevationMeters);
     constexpr double freeboardToDraftRatio = simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio /
-                                             (1.0 - simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio);
+                                             simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
     const double equilibriumFreeboardToDepthRatio = equilibriumWaterDepthMeters > 1.0e-9
                                                         ? (rawFreeboardMeters / equilibriumWaterDepthMeters)
                                                         : freeboardToDraftRatio;

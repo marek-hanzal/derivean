@@ -2997,7 +2997,7 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
             surfaceExplorer::OceanAndSeaIceSurfaceDecomposition ridgedIce{};
             ridgedIce.solidBedElevationMeters = -1.0;
             ridgedIce.effectiveWaterDepthMeters = 1.0;
-            ridgedIce.seaIceFreeboardDeltaMeters = 0.125; // Exceeds flat 0.0909 ratio due to 1.45x ridge boost
+            ridgedIce.seaIceFreeboardDeltaMeters = 0.125; // Exceeds flat 0.1181 seawater ratio due to 1.45x ridge boost
             ridgedIce.seaIceBlendWeight = 0.85f;
             ridgedIce.dryBedAlbedoRgb = {0.20f, 0.18f, 0.16f};
             ridgedIce.seaIceSurfaceAlbedoRgb = {0.82f, 0.86f, 0.90f};
@@ -4002,6 +4002,275 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                                  "[FAIL] UnifiedSurfaceReliefTests: W4 surf whitecap contrast or zero-foam controls "
                                  "failed (minimumLuminance=%.4f maximumLuminance=%.4f)\n",
                                  minimumSurfLuminance, maximumSurfLuminance);
+                    return false;
+                }
+            }
+
+            // 12. Sea-ice Archimedes seawater buoyancy freeboard regression:
+            //     (a) At 36% ice concentration with 1.6 m true floe thickness (0.576 m cell-average thickness) over
+            //         deep 2000 m seawater at 266 K, floe interior freeboard matches seawater Archimedes buoyancy
+            //         (~0.169 m base, >= 1 voxel on the 0.25 m grid instead of the double-attenuated 0.049 m / 0
+            //         voxels), while consolidated pack pressure ridges reach ~0.20..0.245 m and relief vertical bounds
+            //         cover the tallest floe layer.
+            //     (b) Grounded shallow-water clamping, smooth vanishing at 0% ice / dry-pit transitions, and
+            //         CompositeWaterFlowSeaIceOverlay rest parity & seawater freeboard-to-draft drawdown remain exact.
+            {
+                constexpr double seawaterDraftRatio = simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
+                constexpr double seawaterFreeboardRatio = simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio;
+                constexpr double expectedFreeboardToDraftRatio = seawaterFreeboardRatio / seawaterDraftRatio;
+                constexpr double trueFloeThicknessMeters = 1.6;
+                constexpr double marginalIceFraction = 0.36;
+                constexpr double cellAverageThicknessMeters = marginalIceFraction * trueFloeThicknessMeters;
+                constexpr double expectedBaseArchimedesFreeboardMeters =
+                    trueFloeThicknessMeters * seawaterFreeboardRatio;
+                constexpr double expectedRidgeUpperBoundMeters = expectedBaseArchimedesFreeboardMeters * 1.45;
+                const std::array<std::uint32_t, 3U> uniformVertices{0U, 1U, 2U};
+                const std::array<double, 3U> uniformWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+                const double safeRadiusMeters = std::max(radiusMeters, 10'000.0);
+
+                surfaceExplorer::SurfaceHydrosphereReliefFields marginalFields{};
+                marginalFields.cellWaterDepthMeters = {2000.0f, 2000.0f, 2000.0f};
+                marginalFields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+                marginalFields.cellSurfaceIceFraction = {static_cast<float>(marginalIceFraction),
+                                                         static_cast<float>(marginalIceFraction),
+                                                         static_cast<float>(marginalIceFraction)};
+                marginalFields.cellSeaIceThicknessMeters = {static_cast<float>(cellAverageThicknessMeters),
+                                                            static_cast<float>(cellAverageThicknessMeters),
+                                                            static_cast<float>(cellAverageThicknessMeters)};
+
+                double minimumMarginalFreeboardMeters = 1.0e9;
+                double maximumMarginalFreeboardMeters = -1.0e9;
+                double interiorFreeboardSumMeters = 0.0;
+                std::size_t interiorFloeSamples = 0U;
+                std::size_t elevatedVoxelFloeSamples = 0U;
+                bool matchedPhysicalInFloeThickness = true;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition tallestMarginalDecomposition{};
+                for (int sampleEastIndex = 0; sampleEastIndex < 24; ++sampleEastIndex) {
+                    for (int sampleNorthIndex = 0; sampleNorthIndex < 24; ++sampleNorthIndex) {
+                        const double eastMeters = static_cast<double>(sampleEastIndex) * 7.5;
+                        const double northMeters = static_cast<double>(sampleNorthIndex) * 7.5;
+                        const glm::dvec3 sampleDirectionUnit = glm::normalize(
+                            glm::dvec3{1.0, eastMeters / safeRadiusMeters, northMeters / safeRadiusMeters});
+                        double elevationMeters = -2000.0;
+                        glm::vec3 sampleAlbedo{0.10f, 0.09f, 0.08f};
+                        surfaceExplorer::OceanAndSeaIceSurfaceDecomposition decomposition{};
+                        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                            marginalFields, uniformVertices, uniformWeights, sampleDirectionUnit, safeRadiusMeters, 42U,
+                            266.0, elevationMeters, &sampleAlbedo, 0.25, &decomposition);
+                        if (std::abs(static_cast<double>(decomposition.seaIceThicknessMeters) -
+                                     trueFloeThicknessMeters) > 1.0e-3 ||
+                            std::abs(elevationMeters - decomposition.seaIceFreeboardDeltaMeters) > 1.0e-12) {
+                            matchedPhysicalInFloeThickness = false;
+                        }
+                        minimumMarginalFreeboardMeters = std::min(minimumMarginalFreeboardMeters, elevationMeters);
+                        if (elevationMeters > maximumMarginalFreeboardMeters) {
+                            maximumMarginalFreeboardMeters = elevationMeters;
+                            tallestMarginalDecomposition = decomposition;
+                        }
+                        if (decomposition.seaIceBlendWeight > 0.95f) {
+                            interiorFreeboardSumMeters += elevationMeters;
+                            ++interiorFloeSamples;
+                        }
+                        if (surfaceExplorer::makeSurfaceVoxelColumn(elevationMeters).topLayer >= 1) {
+                            ++elevatedVoxelFloeSamples;
+                        }
+                    }
+                }
+                const double meanInteriorFreeboardMeters =
+                    interiorFloeSamples > 0U ? (interiorFreeboardSumMeters / static_cast<double>(interiorFloeSamples))
+                                             : 0.0;
+                double farDistanceMarginalElevationMeters = -2000.0;
+                glm::vec3 farDistanceMarginalAlbedo{0.10f, 0.09f, 0.08f};
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition farDistanceMarginalDecomposition{};
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    marginalFields, uniformVertices, uniformWeights, glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters, 42U,
+                    266.0, farDistanceMarginalElevationMeters, &farDistanceMarginalAlbedo, 8000.0,
+                    &farDistanceMarginalDecomposition);
+
+                // Consolidated pack ice with the same 1.6 m true floe thickness (0.95 cover -> 1.52 m cell average)
+                // verifies full pressure-ridge freeboard (~0.20..0.245 m) without exceeding the 1.45x ridge bound.
+                surfaceExplorer::SurfaceHydrosphereReliefFields consolidatedPackFields = marginalFields;
+                consolidatedPackFields.cellSurfaceIceFraction = {0.95f, 0.95f, 0.95f};
+                consolidatedPackFields.cellSeaIceThicknessMeters = {static_cast<float>(0.95 * trueFloeThicknessMeters),
+                                                                    static_cast<float>(0.95 * trueFloeThicknessMeters),
+                                                                    static_cast<float>(0.95 * trueFloeThicknessMeters)};
+                double maximumConsolidatedRidgeFreeboardMeters = -1.0e9;
+                for (int sampleEastIndex = 0; sampleEastIndex < 24; ++sampleEastIndex) {
+                    for (int sampleNorthIndex = 0; sampleNorthIndex < 24; ++sampleNorthIndex) {
+                        const double eastMeters = static_cast<double>(sampleEastIndex) * 7.5;
+                        const double northMeters = static_cast<double>(sampleNorthIndex) * 7.5;
+                        const glm::dvec3 sampleDirectionUnit = glm::normalize(
+                            glm::dvec3{1.0, eastMeters / safeRadiusMeters, northMeters / safeRadiusMeters});
+                        double elevationMeters = -2000.0;
+                        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                            consolidatedPackFields, uniformVertices, uniformWeights, sampleDirectionUnit,
+                            safeRadiusMeters, 42U, 260.0, elevationMeters, nullptr, 0.25);
+                        maximumConsolidatedRidgeFreeboardMeters =
+                            std::max(maximumConsolidatedRidgeFreeboardMeters, elevationMeters);
+                    }
+                }
+
+                // Vertical bounding-box refresh must cover the resolved in-floe freeboard of 36%-concentration ice.
+                auto marginalBoundsRelief = *earthWindRelief->planetaryCells;
+                const std::size_t boundsCellCount = marginalBoundsRelief.cellElevationsMeters.size();
+                marginalBoundsRelief.cellElevationsMeters.assign(boundsCellCount, -2000.0);
+                for (std::size_t index = 0U; index < boundsCellCount; ++index) {
+                    marginalBoundsRelief.cellColumns[index] = surfaceExplorer::makeSurfaceVoxelColumn(-2000.0);
+                }
+                marginalBoundsRelief.hydrosphere.cellWaterDepthMeters.assign(boundsCellCount, 2000.0f);
+                marginalBoundsRelief.hydrosphere.cellWaterSurfaceElevationMeters.assign(boundsCellCount, 0.0);
+                marginalBoundsRelief.hydrosphere.cellOceanSignificantWaveHeightMeters.clear();
+                marginalBoundsRelief.hydrosphere.cellSurfaceIceFraction.assign(boundsCellCount,
+                                                                               static_cast<float>(marginalIceFraction));
+                marginalBoundsRelief.hydrosphere.cellSeaIceThicknessMeters.assign(
+                    boundsCellCount, static_cast<float>(cellAverageThicknessMeters));
+                surfaceExplorer::refreshPlanetarySurfaceReliefBounds(marginalBoundsRelief);
+                const std::int32_t expectedTallestVoxelLayer =
+                    surfaceExplorer::makeSurfaceVoxelColumn(maximumMarginalFreeboardMeters).topLayer;
+
+                if (!matchedPhysicalInFloeThickness || !(minimumMarginalFreeboardMeters < 0.01) ||
+                    interiorFloeSamples < 100U ||
+                    !(meanInteriorFreeboardMeters >= 0.155 && meanInteriorFreeboardMeters <= 0.21) ||
+                    !(maximumMarginalFreeboardMeters >= 0.20 &&
+                      maximumMarginalFreeboardMeters <= expectedRidgeUpperBoundMeters + 1.0e-6) ||
+                    elevatedVoxelFloeSamples < 100U ||
+                    std::abs(static_cast<double>(farDistanceMarginalDecomposition.seaIceBlendWeight) -
+                             marginalIceFraction) > 1.0e-5 ||
+                    !(maximumConsolidatedRidgeFreeboardMeters >= 0.20 &&
+                      maximumConsolidatedRidgeFreeboardMeters <= expectedRidgeUpperBoundMeters + 1.0e-6) ||
+                    marginalBoundsRelief.maximumTopLayer < expectedTallestVoxelLayer) {
+                    std::fprintf(
+                        stderr,
+                        "[FAIL] UnifiedSurfaceReliefTests: 36%% 1.6m sea-ice Archimedes freeboard regression failed "
+                        "(minMarginal=%.4f m meanInterior=%.4f m maxMarginal=%.4f m maxPackRidge=%.4f m base=%.4f m "
+                        "interiorHits=%zu voxelHits=%zu farBlend=%.4f boundLayer=%d expectedLayer=%d)\n",
+                        minimumMarginalFreeboardMeters, meanInteriorFreeboardMeters, maximumMarginalFreeboardMeters,
+                        maximumConsolidatedRidgeFreeboardMeters, expectedBaseArchimedesFreeboardMeters,
+                        interiorFloeSamples, elevatedVoxelFloeSamples,
+                        farDistanceMarginalDecomposition.seaIceBlendWeight, marginalBoundsRelief.maximumTopLayer,
+                        expectedTallestVoxelLayer);
+                    return false;
+                }
+
+                // Grounded shallow-water clamping (0.80 m seawater depth with 5.0 m unconstrained floe thickness ->
+                // clamped to 0.80 / archimedesSeaIceDraftRatio ~ 0.8945 m) and shoreline vanishing at 0.04 m depth.
+                constexpr double shallowWaterDepthMeters = 0.80;
+                constexpr double expectedMaximumFloatingThicknessMeters = shallowWaterDepthMeters / seawaterDraftRatio;
+                constexpr double expectedGroundedUpperFreeboardMeters =
+                    shallowWaterDepthMeters * expectedFreeboardToDraftRatio * 1.45;
+                surfaceExplorer::SurfaceHydrosphereReliefFields shallowGroundedFields{};
+                shallowGroundedFields.cellWaterDepthMeters = {static_cast<float>(shallowWaterDepthMeters),
+                                                              static_cast<float>(shallowWaterDepthMeters),
+                                                              static_cast<float>(shallowWaterDepthMeters)};
+                shallowGroundedFields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+                shallowGroundedFields.cellSurfaceIceFraction = {static_cast<float>(marginalIceFraction),
+                                                                static_cast<float>(marginalIceFraction),
+                                                                static_cast<float>(marginalIceFraction)};
+                shallowGroundedFields.cellSeaIceThicknessMeters = {static_cast<float>(marginalIceFraction * 5.0),
+                                                                   static_cast<float>(marginalIceFraction * 5.0),
+                                                                   static_cast<float>(marginalIceFraction * 5.0)};
+                double maximumShallowFreeboardMeters = 0.0;
+                bool matchedGroundedThicknessClamp = true;
+                for (int probeIndex = 0; probeIndex < 32; ++probeIndex) {
+                    const double eastMeters = static_cast<double>(probeIndex) * 9.0;
+                    const glm::dvec3 sampleDirectionUnit =
+                        glm::normalize(glm::dvec3{1.0, eastMeters / safeRadiusMeters, 0.0});
+                    double shallowElevationMeters = -shallowWaterDepthMeters;
+                    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition shallowDecomposition{};
+                    surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                        shallowGroundedFields, uniformVertices, uniformWeights, sampleDirectionUnit, safeRadiusMeters,
+                        42U, 266.0, shallowElevationMeters, nullptr, 0.25, &shallowDecomposition);
+                    if (std::abs(static_cast<double>(shallowDecomposition.seaIceThicknessMeters) -
+                                 expectedMaximumFloatingThicknessMeters) > 1.0e-3) {
+                        matchedGroundedThicknessClamp = false;
+                    }
+                    maximumShallowFreeboardMeters = std::max(maximumShallowFreeboardMeters, shallowElevationMeters);
+                }
+
+                // Ultra-shallow water (< 0.05 m shoreline taper floor), 0% ice cover, and dry-pit wetDomainWeight < 1.0
+                // transition must never amplify in-floe thickness or leak non-zero freeboard.
+                double ultraShallowElevationMeters = -0.04;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition ultraShallowDecomposition{};
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    shallowGroundedFields, uniformVertices, uniformWeights, glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters,
+                    42U, 266.0, ultraShallowElevationMeters, nullptr, 0.25, &ultraShallowDecomposition);
+
+                surfaceExplorer::SurfaceHydrosphereReliefFields zeroIceFields = marginalFields;
+                zeroIceFields.cellSurfaceIceFraction = {0.0f, 0.0f, 0.0f};
+                double zeroIceElevationMeters = -2000.0;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition zeroIceDecomposition{};
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    zeroIceFields, uniformVertices, uniformWeights, glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters, 42U,
+                    266.0, zeroIceElevationMeters, nullptr, 0.25, &zeroIceDecomposition);
+
+                surfaceExplorer::SurfaceHydrosphereReliefFields dryPitTransitionFields{};
+                dryPitTransitionFields.cellWaterDepthMeters = {2000.0f, 0.0f, 0.0f};
+                dryPitTransitionFields.cellWaterSurfaceElevationMeters = {0.0, -50.0, -50.0};
+                dryPitTransitionFields.cellSurfaceIceFraction = {static_cast<float>(marginalIceFraction), 0.0f, 0.0f};
+                dryPitTransitionFields.cellSeaIceThicknessMeters = {static_cast<float>(cellAverageThicknessMeters),
+                                                                    0.0f, 0.0f};
+                double dryPitElevationMeters = -2000.0;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition dryPitDecomposition{};
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    dryPitTransitionFields, uniformVertices, std::array<double, 3U>{0.65, 0.20, 0.15},
+                    glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters, 42U, 266.0, dryPitElevationMeters, nullptr, 0.25,
+                    &dryPitDecomposition);
+
+                if (!matchedGroundedThicknessClamp || !(maximumShallowFreeboardMeters > 0.06) ||
+                    !(maximumShallowFreeboardMeters <= expectedGroundedUpperFreeboardMeters + 1.0e-9) ||
+                    std::abs(ultraShallowDecomposition.seaIceFreeboardDeltaMeters) > 1.0e-12 ||
+                    std::abs(zeroIceElevationMeters) > 1.0e-12 ||
+                    std::abs(zeroIceDecomposition.seaIceFreeboardDeltaMeters) > 1.0e-12 ||
+                    std::abs(static_cast<double>(dryPitDecomposition.seaIceThicknessMeters) - trueFloeThicknessMeters) >
+                        1.0e-3 ||
+                    dryPitDecomposition.seaIceFreeboardDeltaMeters > expectedRidgeUpperBoundMeters + 1.0e-6) {
+                    std::fprintf(
+                        stderr,
+                        "[FAIL] UnifiedSurfaceReliefTests: sea-ice shallow grounding, 0%% ice vanishing, or dry-pit "
+                        "invariance failed (maxShallow=%.4f m bound=%.4f m ultraShallow=%.6f m zeroIce=%.6f m "
+                        "dryPitThickness=%.4f m)\n",
+                        maximumShallowFreeboardMeters, expectedGroundedUpperFreeboardMeters,
+                        ultraShallowDecomposition.seaIceFreeboardDeltaMeters, zeroIceElevationMeters,
+                        dryPitDecomposition.seaIceThicknessMeters);
+                    return false;
+                }
+
+                // CompositeWaterFlowSeaIceOverlay exact rest parity, seawater freeboard-to-draft drawdown clamp, and
+                // dry-seabed grounding on the real 36%-concentration 1.6 m floe decomposition.
+                double overlayRestElevationMeters = 0.0;
+                glm::vec3 overlayRestAlbedo{0.05f, 0.12f, 0.24f};
+                surfaceExplorer::applyFloatingSeaIceOverlayOnDynamicWater(
+                    tallestMarginalDecomposition, overlayRestElevationMeters, &overlayRestAlbedo);
+
+                constexpr double partialDrawdownDepthMeters = 0.50;
+                double overlayPartialElevationMeters =
+                    tallestMarginalDecomposition.solidBedElevationMeters + partialDrawdownDepthMeters;
+                surfaceExplorer::applyFloatingSeaIceOverlayOnDynamicWater(tallestMarginalDecomposition,
+                                                                          overlayPartialElevationMeters, nullptr);
+                const double expectedPartialFreeboardMeters =
+                    partialDrawdownDepthMeters * expectedFreeboardToDraftRatio;
+
+                double overlayDryElevationMeters = tallestMarginalDecomposition.solidBedElevationMeters;
+                glm::vec3 overlayDryAlbedo = tallestMarginalDecomposition.dryBedAlbedoRgb;
+                surfaceExplorer::applyFloatingSeaIceOverlayOnDynamicWater(tallestMarginalDecomposition,
+                                                                          overlayDryElevationMeters, &overlayDryAlbedo);
+
+                if (std::abs(overlayRestElevationMeters - tallestMarginalDecomposition.seaIceFreeboardDeltaMeters) >
+                        1.0e-12 ||
+                    std::abs((overlayPartialElevationMeters -
+                              (tallestMarginalDecomposition.solidBedElevationMeters + partialDrawdownDepthMeters)) -
+                             expectedPartialFreeboardMeters) > 1.0e-12 ||
+                    std::abs(overlayDryElevationMeters - tallestMarginalDecomposition.solidBedElevationMeters) >
+                        1.0e-12 ||
+                    glm::length(overlayDryAlbedo - tallestMarginalDecomposition.dryBedAlbedoRgb) > 1.0e-6f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: CompositeWaterFlowSeaIceOverlay rest parity or "
+                                 "seawater drawdown grounding failed (rest=%.6f expected=%.6f partial=%.6f "
+                                 "expectedPartial=%.6f)\n",
+                                 overlayRestElevationMeters, tallestMarginalDecomposition.seaIceFreeboardDeltaMeters,
+                                 overlayPartialElevationMeters - (tallestMarginalDecomposition.solidBedElevationMeters +
+                                                                  partialDrawdownDepthMeters),
+                                 expectedPartialFreeboardMeters);
                     return false;
                 }
             }

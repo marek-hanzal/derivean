@@ -59,8 +59,9 @@ namespace derivean::simulation::columnHydrosphere {
                                           columns.surfaceTemperatureKelvin[columnIndex]);
 }
 
-// Archimedes floating sea-ice freeboard elevation above the local equipotential water surface [m]
-// (Feistel & Wagner 2006: rho_ice = 916.7 kg/m^3 -> ~8.33% of ice thickness rises above open water).
+// Archimedes floating sea-ice freeboard elevation above the local equipotential seawater surface [m]
+// (Feistel & Wagner 2006 Ice Ih rho_ice = 916.7 kg/m^3 in Millero & Poisson 1981 / TEOS-10 reference seawater
+// rho_sw = 1025.0 kg/m^3 -> ~10.57% of ice thickness rises above open water).
 [[nodiscard]] inline double computeSeaIceFreeboardMeters(double columnIceMassKilograms,
                                                          double cellAreaSquareMeters) noexcept {
     if (!(columnIceMassKilograms > 0.0) || !(cellAreaSquareMeters > 0.0)) {
