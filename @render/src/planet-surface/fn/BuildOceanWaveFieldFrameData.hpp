@@ -11,6 +11,6 @@ namespace derivean::render::world {
 // standing on dry land or shallow surf), exports the 64x64 two-scale JONSWAP GPU tiles, and builds matching uniforms.
 [[nodiscard]] OceanWaveFieldFrameData buildOceanWaveFieldFrameData(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief, double displayTimeSeconds) noexcept;
+    double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
 
 } // namespace derivean::render::world

@@ -32,7 +32,7 @@ float resolveWaterBoundaryCornerElevation(int2 corner, int paddedVerticesPerSide
 // evaluateHeightfieldBlendedCornerNormal identically, eliminating 4 m chunk-border normal creases
 // and 60 m Mixed-to-Heightfield normal jumps.
 float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint elevationBase, float2 chunkOrigin,
-    float spacing, float radius, bool isContinuousWater, float boundaryStepWeight) {
+    float spacing, float radius, bool isContinuousWater, float boundaryStepWeight, float distanceMorph) {
     const int paddedColumn = corner.x + 1;
     const int paddedRow = corner.y + 1;
     const float leftElevation =
@@ -53,8 +53,10 @@ float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint el
         const float3 cornerOutward = normalize(float3(cornerChart.x / radius, 1.0, cornerChart.y / radius));
         const float slopeMagnitude = length(float2(slopeEast, slopeSouth));
         // Physical ocean wave slopes stay below the Miche breaking limit (~0.45); steeper 19x19 finite differences
-        // arise solely from adjacent sea-ice floe steps or coastal cliffs and must not darken boundary water triangles.
-        const float boundaryNormalFlatten = max(boundaryStepWeight, smoothstep(0.35, 0.55, slopeMagnitude));
+        // arise solely from adjacent sea-ice floe steps or coastal cliffs and fade cleanly to 0 at distanceMorph == 1
+        // so the 60 m Mixed-to-Heightfield seam has exact normal parity.
+        const float boundaryNormalFlatten =
+            max(boundaryStepWeight, smoothstep(0.35, 0.55, slopeMagnitude) * (1.0 - distanceMorph));
         continuousNormal = normalize(lerp(continuousNormal, cornerOutward, boundaryNormalFlatten));
     }
     return continuousNormal;
@@ -86,7 +88,6 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
     // Open liquid ocean water and breaking whitecap crests evaluate continuously at every distance (zero 25 cm
     // stair terraces); solid rock, beaches, craters, and floating sea-ice floes remain crisp quantized voxels close up.
     const bool isContinuousWater = unpackSurfaceContinuousWaterMesh(packedAlbedoWord);
-    const float waterContinuousMorphOverride = isContinuousWater ? 1.0 : 0.0;
     const float spacing = chunk.z / float(cellsPerChunkSide);
     const float2 chart = chunk.xy + roofVertex.grid * spacing;
     const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
@@ -119,18 +120,22 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
             ? resolveWaterBoundaryCornerElevation(secondCorner, paddedVerticesPerSide, continuousElevationBase, spacing,
                                                   secondCornerMorph, secondBoundaryStepWeight)
             : rawSecondContinuous;
-        const float effectiveMorph = max(morph, waterContinuousMorphOverride);
-        const float firstMorphed = lerp(quantizedElevation, firstContinuous, effectiveMorph);
-        const float secondMorphed = lerp(quantizedElevation, secondContinuous, effectiveMorph);
+        const bool usePureContinuous = isContinuousWater || morph >= 1.0;
+        const float firstMorphed =
+            usePureContinuous ? firstContinuous : lerp(quantizedElevation, firstContinuous, morph);
+        const float secondMorphed =
+            usePureContinuous ? secondContinuous : lerp(quantizedElevation, secondContinuous, morph);
         const float3 firstPoint = projectElevatedRoof(firstChart, firstMorphed, radius);
         const float3 secondPoint = projectElevatedRoof(secondChart, secondMorphed, radius);
         const float3 continuousNormal = normalize(
             evaluateMixedCornerNormal(firstCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing,
-                                      radius, isContinuousWater, firstBoundaryStepWeight) +
+                                      radius, isContinuousWater, firstBoundaryStepWeight, firstCornerMorph) +
             evaluateMixedCornerNormal(secondCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing,
-                                      radius, isContinuousWater, secondBoundaryStepWeight));
+                                      radius, isContinuousWater, secondBoundaryStepWeight, secondCornerMorph));
+        const float3 finalNormal =
+            usePureContinuous ? continuousNormal : normalize(lerp(outward, continuousNormal, morph));
         return buildHeightfieldVertexOutput(0.5 * (projectSurfaceClip(firstPoint) + projectSurfaceClip(secondPoint)),
-            normalize(lerp(outward, continuousNormal, effectiveMorph)), 0.5 * (firstPoint + secondPoint), chart,
+            finalNormal, 0.5 * (firstPoint + secondPoint), chart,
             0.5 * (firstMorphed + secondMorphed), matteAlbedo, surfaceTemperatureKelvin, radius, liquidWaterFraction);
     }
     const float rawContinuousElevation =
@@ -142,13 +147,16 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
         ? resolveWaterBoundaryCornerElevation(firstCorner, paddedVerticesPerSide, continuousElevationBase, spacing,
                                               morph, cornerBoundaryStepWeight)
         : rawContinuousElevation;
-    const float effectiveMorph = max(morph, waterContinuousMorphOverride);
-    const float elevation = lerp(quantizedElevation, continuousElevation, effectiveMorph);
+    const bool usePureContinuous = isContinuousWater || morph >= 1.0;
+    const float elevation =
+        usePureContinuous ? continuousElevation : lerp(quantizedElevation, continuousElevation, morph);
     const float3 point = projectElevatedRoof(chart, elevation, radius);
     const float3 continuousNormal = evaluateMixedCornerNormal(
         firstCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing, radius, isContinuousWater,
-        cornerBoundaryStepWeight);
+        cornerBoundaryStepWeight, morph);
+    const float3 finalNormal =
+        usePureContinuous ? continuousNormal : normalize(lerp(outward, continuousNormal, morph));
     return buildHeightfieldVertexOutput(projectSurfaceClip(point),
-        normalize(lerp(outward, continuousNormal, effectiveMorph)), point, chart, elevation, matteAlbedo,
+        finalNormal, point, chart, elevation, matteAlbedo,
         surfaceTemperatureKelvin, radius, liquidWaterFraction);
 }

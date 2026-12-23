@@ -71,7 +71,7 @@ using namespace columnHydrosphere;
     return passed;
 }
 
-[[nodiscard]] bool checkZeroMeanUnitVarianceAndSlopeStats() {
+[[nodiscard]] bool checkZeroMeanUnitVarianceAndSlopeStatistics() {
     const DispersiveOceanWaveQuery query = makeOpenOceanWaveQuery();
     const OceanWaveGpuFieldSnapshot snapshot = exportOceanWaveGpuFieldSnapshot(query);
     if (!snapshot.active || snapshot.dominantFaceIndex != 0U || snapshot.planetSeed != 42U ||
@@ -339,7 +339,7 @@ using namespace columnHydrosphere;
 int runOceanWaveGpuFieldCoreTests() {
     bool passed = true;
     passed &= checkZeroCalmAndInvalidInvariance();
-    passed &= checkZeroMeanUnitVarianceAndSlopeStats();
+    passed &= checkZeroMeanUnitVarianceAndSlopeStatistics();
     passed &= checkDerivativesMatchPointwiseOceanWaveField();
     passed &= checkBitwiseDeterminismAcrossThreads();
     return passed ? 0 : 1;

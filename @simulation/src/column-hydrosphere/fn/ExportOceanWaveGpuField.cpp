@@ -177,6 +177,8 @@ OceanWaveGpuFieldSnapshot exportOceanWaveGpuFieldSnapshot(const DispersiveOceanW
     snapshot.chopRootVarianceMeters = blendedGrids.scalePopulated[1U] ? prepared.chopRootVarianceMeters : 0.0;
     snapshot.boundedStokesSteepnessCoefficient = prepared.boundedStokesSteepnessCoefficient;
     snapshot.significantWaveHeightMeters = prepared.effectiveSignificantHeightMeters;
+    snapshot.dominantWindAngleRadians = dominantProjection.windAngleRadians;
+    snapshot.peakWavenumberRadiansPerMeter = prepared.transfer.peakWavenumberRadiansPerMeter;
     snapshot.elapsedSeconds = query.elapsedSeconds;
 
     if (blendedGrids.scalePopulated[0U]) {

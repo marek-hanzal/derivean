@@ -101,6 +101,11 @@ OceanWaveFieldTextures::UploadedWaveFieldKey OceanWaveFieldTextures::buildUpload
     mixHashInteger(windHash, quantizeScaledDouble(snapshot.dominantWindDirectionWorldUnit.coordinateZ, 10000.0));
     mixHashInteger(windHash, quantizeScaledDouble(snapshot.swellRootVarianceMeters, 10000.0));
     mixHashInteger(windHash, quantizeScaledDouble(snapshot.chopRootVarianceMeters, 10000.0));
+    mixHashInteger(windHash, quantizeScaledDouble(snapshot.swellSlopeVariance, 100000.0));
+    mixHashInteger(windHash, quantizeScaledDouble(snapshot.chopSlopeVariance, 100000.0));
+    mixHashInteger(windHash, quantizeScaledDouble(snapshot.capillaryRippleSlopeScale, 100000.0));
+    mixHashInteger(windHash, quantizeScaledDouble(snapshot.dominantWindAngleRadians, 10000.0));
+    mixHashInteger(windHash, quantizeScaledDouble(snapshot.peakWavenumberRadiansPerMeter, 100000.0));
     mixHashInteger(windHash, quantizeScaledDouble(snapshot.boundedStokesSteepnessCoefficient, 10000.0));
     key.quantizedWindHash = windHash;
     return key;
@@ -145,12 +150,16 @@ bool OceanWaveFieldTextures::initialize(SDL_GPUDevice* gpuDevice) {
     SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
-    if (commandBuffer == nullptr ||
-        !uploadWaveFieldPair(commandBuffer, stagingTransferBuffer_, swellFieldTexture_, chopFieldTexture_, false) ||
-        !SDL_SubmitGPUCommandBuffer(commandBuffer)) {
-        if (commandBuffer != nullptr) {
-            SDL_CancelGPUCommandBuffer(commandBuffer);
-        }
+    if (commandBuffer == nullptr) {
+        release();
+        return false;
+    }
+    if (!uploadWaveFieldPair(commandBuffer, stagingTransferBuffer_, swellFieldTexture_, chopFieldTexture_, false)) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        release();
+        return false;
+    }
+    if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
         release();
         return false;
     }

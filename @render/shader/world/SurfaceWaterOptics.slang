@@ -63,11 +63,6 @@ float evaluateToksvigWaterRoughness(float baseMicroRoughness, float unresolvedSl
     );
 }
 
-// Smooth distance-based Cox-Munk unresolved slope variance baseline (upgraded seamlessly when spectral variance is supplied).
-float evaluateDistanceUnresolvedWaterSlopeVariance(float eyeDistanceMeters) {
-    return 0.002 + 0.018 * smoothstep(25.0, 450.0, max(eyeDistanceMeters, 0.0));
-}
-
 float evaluateWaterDielectricFresnel(float cosineIncidence) {
     const float oneMinusCosine = 1.0 - saturate(cosineIncidence);
     const float oneMinusSquared = oneMinusCosine * oneMinusCosine;

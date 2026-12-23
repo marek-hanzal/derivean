@@ -12,7 +12,7 @@ namespace derivean::simulation::columnHydrosphere::detail {
 
 inline constexpr std::size_t oceanWavePatchCacheCapacity = 16U;
 inline constexpr int windAngleQuantizationBinCount = 72;
-inline constexpr double logPeakWavenumberBinWidth = 0.06;
+inline constexpr double logarithmicPeakWavenumberBinWidth = 0.06;
 
 struct QuantizedBinBlend {
     std::array<std::int32_t, 2U> binIndices{};

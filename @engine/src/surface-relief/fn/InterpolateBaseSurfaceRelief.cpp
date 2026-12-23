@@ -37,16 +37,19 @@ namespace {
                 : 0.0;
         elevationMetersOut = relief.hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
         sample.column = makeSurfaceVoxelColumn(elevationMetersOut);
-        sample.matteAlbedoRgb = evaluateOrbitalWaterAndIceAlbedoRgb(
-            dryBedAlbedoRgb, waterDepthMeters, iceFraction, static_cast<double>(sample.surfaceTemperatureKelvin));
+        const glm::vec3 subsurfaceWaterAlbedo = evaluatePopeFryWaterAlbedoRgb(dryBedAlbedoRgb, waterDepthMeters);
+        const glm::vec3 seaIceSurfaceAlbedo =
+            iceFraction > 0.0 ? evaluateSeaIceTopAlbedoRgb(static_cast<double>(sample.surfaceTemperatureKelvin))
+                              : glm::vec3{0.0f};
+        sample.matteAlbedoRgb = iceFraction > 0.0 ? glm::mix(subsurfaceWaterAlbedo, seaIceSurfaceAlbedo,
+                                                             static_cast<float>(std::clamp(iceFraction, 0.0, 1.0)))
+                                                  : subsurfaceWaterAlbedo;
         sample.oceanSurfaceDecomposition = OceanAndSeaIceSurfaceDecomposition{
             .solidBedElevationMeters = solidBedElevationMeters,
             .effectiveWaterDepthMeters = waterDepthMeters,
             .seaIceBlendWeight = static_cast<float>(std::clamp(iceFraction, 0.0, 1.0)),
             .dryBedAlbedoRgb = dryBedAlbedoRgb,
-            .seaIceSurfaceAlbedoRgb =
-                iceFraction > 0.0 ? evaluateSeaIceTopAlbedoRgb(static_cast<double>(sample.surfaceTemperatureKelvin))
-                                  : glm::vec3{0.0f},
+            .seaIceSurfaceAlbedoRgb = seaIceSurfaceAlbedo,
             .hasWater = true,
         };
         populateNearestCellOceanWindWaveDecomposition(relief.hydrosphere, cellIndex, iceFraction,

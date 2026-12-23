@@ -31,6 +31,8 @@ struct OceanWaveGpuFieldSnapshot {
     double capillaryRippleSlopeScale = 0.0;
     double swellSlopeVariance = 0.0;
     double chopSlopeVariance = 0.0;
+    double dominantWindAngleRadians = 0.0;
+    double peakWavenumberRadiansPerMeter = 0.0;
     double seaIceWaveDampingFactor = 1.0;
     double elapsedSeconds = 0.0;
     std::array<std::uint16_t, gridResolution * gridResolution * 4U> swellTileHalfFloatRgba{};

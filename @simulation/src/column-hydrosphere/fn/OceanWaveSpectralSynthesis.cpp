@@ -55,7 +55,7 @@ namespace {
     OceanWavePatchCacheEntry& target = workspace.patchEntries[victimSlot];
     const OceanWaveScaleGeometryTables& geometry = getOceanWaveScaleGeometryTables();
     const double quantizedPeakWavenumber =
-        std::exp(static_cast<double>(key.peakWavenumberBin) * logPeakWavenumberBinWidth);
+        std::exp(static_cast<double>(key.peakWavenumberBin) * logarithmicPeakWavenumberBinWidth);
     const double inverseRootPeakWavenumber = 1.0 / std::sqrt(quantizedPeakWavenumber);
     const double quantizedWindAngleRadians =
         (2.0 * std::numbers::pi) *
@@ -89,7 +89,7 @@ void visitBlendedOceanWaveFacePatches(OceanWaveThreadLocalWorkspace& workspace, 
     if (workspace.cachedPeakWavenumber != peakWavenumberRadiansPerMeter) {
         workspace.cachedPeakWavenumber = peakWavenumberRadiansPerMeter;
         workspace.cachedPeakBlend = computeSmoothQuantizedBinBlend(
-            std::log(std::max(peakWavenumberRadiansPerMeter, 1.0e-6)) / logPeakWavenumberBinWidth, 0);
+            std::log(std::max(peakWavenumberRadiansPerMeter, 1.0e-6)) / logarithmicPeakWavenumberBinWidth, 0);
     }
     const QuantizedBinBlend& peakBlend = workspace.cachedPeakBlend;
     constexpr double inverseWindAngleBinWidth =

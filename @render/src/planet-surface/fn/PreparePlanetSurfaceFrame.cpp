@@ -111,8 +111,9 @@ bool preparePlanetSurfaceFrame(
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
 
     const OceanWaveFieldFrameData oceanWaveFieldData =
-        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief, displayTimeSeconds);
+        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
     if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
+        oceanWaveFieldTextures.finishSubmission(false);
         surfaceClipmap.finishSubmission(false);
         return false;
     }
