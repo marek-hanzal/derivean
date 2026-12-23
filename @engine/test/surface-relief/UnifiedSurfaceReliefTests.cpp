@@ -2332,14 +2332,26 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         return false;
     }
 
-    // 2. Pope & Fry (1997) depth transmittance: shallow transmits turquoise, deep converges to sapphire-navy.
+    // 2. Pope & Fry (1997) depth transmittance + Case-1 subsurface reflectance (Morel & Prieur 1977; Gordon et al.
+    // 1988) vs orbital hemisphere-averaged sky Fresnel (~0.06 open-ocean Bond albedo): shallow transmits turquoise,
+    // deep 3D subsurface stays physically dark (deepColor.b < 0.04f), while orbital retains ~0.06 open-ocean albedo.
     const glm::vec3 brightSand{0.42f, 0.36f, 0.28f};
     const glm::vec3 dryColor = surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(brightSand, 0.0, 0.0, 250.0);
     const glm::vec3 shallowColor = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(brightSand, 2.0);
     const glm::vec3 deepColor = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(brightSand, 2000.0);
+    const glm::vec3 orbitalDeepColor =
+        surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(brightSand, 2000.0, 0.0, 288.0);
+    const float orbitalDeepLuminance =
+        0.2126f * orbitalDeepColor.r + 0.7152f * orbitalDeepColor.g + 0.0722f * orbitalDeepColor.b;
     if (glm::length(dryColor - brightSand) > 1.0e-6f || !(shallowColor.g > shallowColor.r) ||
-        !(deepColor.b > deepColor.g && deepColor.g > deepColor.r && deepColor.b < shallowColor.b)) {
-        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Pope & Fry water depth optics invalid\n");
+        !(deepColor.b > deepColor.g && deepColor.g > deepColor.r && deepColor.b < shallowColor.b) ||
+        !(deepColor.b < 0.04f) || !(orbitalDeepLuminance > 0.045f && orbitalDeepLuminance < 0.075f) ||
+        !(orbitalDeepColor.b > deepColor.b + 0.08f)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: Pope & Fry water depth optics invalid "
+                     "(deep=(%.4f,%.4f,%.4f) orbital=(%.4f,%.4f,%.4f) orbitalY=%.4f)\n",
+                     deepColor.r, deepColor.g, deepColor.b, orbitalDeepColor.r, orbitalDeepColor.g, orbitalDeepColor.b,
+                     orbitalDeepLuminance);
         return false;
     }
 
