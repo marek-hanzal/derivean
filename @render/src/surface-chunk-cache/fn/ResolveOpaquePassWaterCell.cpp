@@ -48,6 +48,8 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
         .seaIceSurfaceAlbedoRgb = decomposition.seaIceSurfaceAlbedoRgb,
         .hasWater = decomposition.hasWater,
         .hasNearbyWaterSurface = decomposition.hasNearbyWaterSurface || decomposition.hasWater,
+        .inSeaIceZone = decomposition.hasWater && (decomposition.seaIceConcentrationFraction > 1.0e-4f ||
+                                                   decomposition.seaIceBlendWeight > 1.0e-4f),
     };
 }
 

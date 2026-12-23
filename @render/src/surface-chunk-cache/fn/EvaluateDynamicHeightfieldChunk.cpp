@@ -121,7 +121,9 @@ void reprojectDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseInOut
 }
 
 void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
-                                              const LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater) {
+                                              const LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater,
+                                              const PlanetarySurfaceRelief* planetary, const SurfaceExplorer* explorer,
+                                              double radiusMeters) {
     output.mixedRoofWords.clear();
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
@@ -230,6 +232,9 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
 
     commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
     if (initializedWaterGrid) {
+        std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+        detectNeighborChunkSeaIceBorders(base.chunk, planetary, explorer, radiusMeters, hintTriangleIndex,
+                                         sideBordersCombinedSeaIce);
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
         appendWaterHeightfieldClosureSkirts(output.wallWords, base.chunk, primaryElevations, primaryTemperatures,
                                             primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);

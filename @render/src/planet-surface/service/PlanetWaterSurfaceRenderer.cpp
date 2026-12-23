@@ -52,18 +52,12 @@ bool PlanetWaterSurfaceRenderer::initialize(const device::GraphicsDevice& graphi
     hdrPipeline_ = acquirePlanetWaterSurfacePipeline(graphicsDevice, hdrSceneTextureFormat);
     sdrPipeline_ = acquirePlanetWaterSurfacePipeline(graphicsDevice, swapchainFormat_);
     depthCopyPipeline_ = acquireOpaqueDepthCopyPipeline(graphicsDevice);
-    SDL_GPUSamplerCreateInfo samplerDescription{};
-    samplerDescription.min_filter = SDL_GPU_FILTER_NEAREST;
-    samplerDescription.mag_filter = SDL_GPU_FILTER_NEAREST;
-    samplerDescription.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    samplerDescription.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerDescription.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerDescription.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    nearestClampSampler_ = SDL_CreateGPUSampler(device_, &samplerDescription);
+    nearestClampSampler_ = createNearestClampWaterSampler(device_);
     const SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     fallbackSceneColorTexture_ = createWaterPassTexture2d(device_, 1U, 1U, hdrSceneTextureFormat, fallbackUsage);
     fallbackDepthTexture_ = createWaterPassTexture2d(device_, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, fallbackUsage);
     fallbackTexturesInitialized_ = false;
+    hasPendingFallbackTextureInitialization_ = false;
     if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || depthCopyPipeline_ == nullptr ||
         nearestClampSampler_ == nullptr || fallbackSceneColorTexture_ == nullptr || fallbackDepthTexture_ == nullptr) {
         release();
@@ -104,14 +98,17 @@ void PlanetWaterSurfaceRenderer::release() noexcept {
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
-    hdrPipeline_ = nullptr;
-    sdrPipeline_ = nullptr;
-    depthCopyPipeline_ = nullptr;
-    linearClampSampler_ = nullptr;
-    nearestClampSampler_ = nullptr;
-    fallbackSceneColorTexture_ = nullptr;
-    fallbackDepthTexture_ = nullptr;
-    fallbackTexturesInitialized_ = false;
+    hdrPipeline_ = sdrPipeline_ = depthCopyPipeline_ = nullptr;
+    linearClampSampler_ = nearestClampSampler_ = nullptr;
+    fallbackSceneColorTexture_ = fallbackDepthTexture_ = nullptr;
+    fallbackTexturesInitialized_ = hasPendingFallbackTextureInitialization_ = false;
+}
+
+void PlanetWaterSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted && hasPendingFallbackTextureInitialization_) {
+        fallbackTexturesInitialized_ = true;
+    }
+    hasPendingFallbackTextureInitialization_ = false;
 }
 
 bool PlanetWaterSurfaceRenderer::ensureOpaqueSceneCopyTextures(std::uint32_t widthPixels, std::uint32_t heightPixels,
@@ -189,7 +186,7 @@ bool PlanetWaterSurfaceRenderer::drawPass(SDL_GPUCommandBuffer* commandBuffer, S
             !clearSinglePixelFallbackTexture(commandBuffer, fallbackDepthTexture_)) {
             return false;
         }
-        fallbackTexturesInitialized_ = true;
+        hasPendingFallbackTextureInitialization_ = true;
     }
 
     const SDL_GPUColorTargetInfo colorTargetInformation{

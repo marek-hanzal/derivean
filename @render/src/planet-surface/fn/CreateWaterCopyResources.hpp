@@ -5,6 +5,17 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] inline SDL_GPUSampler* createNearestClampWaterSampler(SDL_GPUDevice* device) noexcept {
+    SDL_GPUSamplerCreateInfo samplerDescription{};
+    samplerDescription.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerDescription.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerDescription.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerDescription.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerDescription.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerDescription.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    return SDL_CreateGPUSampler(device, &samplerDescription);
+}
+
 [[nodiscard]] inline SDL_GPUTexture* createWaterPassTexture2d(SDL_GPUDevice* device, std::uint32_t widthPixels,
                                                               std::uint32_t heightPixels, SDL_GPUTextureFormat format,
                                                               SDL_GPUTextureUsageFlags usageFlags) noexcept {

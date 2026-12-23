@@ -4,15 +4,20 @@
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
+#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterChunkGrid.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <span>
@@ -27,17 +32,16 @@ namespace derivean::render::world {
     return ocean.hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f);
 }
 
-// Resolves a 4 m Mixed chunk continuous geomorph corner elevation: on chunks containing floating sea-ice floes,
-// open-water corners stay 5 cm below the waterline so 30-56 m geomorphing never plunges floe rims 64 m down or tilts
-// floe top normals horizontal while still keeping Pass 1 strictly behind Pass 2 water.
-[[nodiscard]] inline double resolveMixedChunkOpaqueCornerElevationMeters(double rawElevationMeters,
-                                                                         const TranslucentWaterSample& waterSample,
-                                                                         bool chunkHasFloatingSeaIce) noexcept {
+// Strictly corner-pure 4 m Mixed chunk continuous geomorph target: inside sea-ice zones (continuous planetary ice
+// concentration > 1e-4), open-water corners sit 5 cm below waterline so 30-56 m geomorphing never plunges floe rims
+// 64 m down, tilts floe normals horizontal, or tears adjacent floe/open-lead 4 m chunk edges apart.
+[[nodiscard]] inline double resolveMixedChunkOpaqueCornerElevationMeters(
+    double rawElevationMeters, const TranslucentWaterSample& waterSample) noexcept {
     if (!waterSample.hasWater) {
         return rawElevationMeters;
     }
     double opaqueElevationMeters = resolveOpaquePassElevationForTranslucentWater(rawElevationMeters, waterSample);
-    if (chunkHasFloatingSeaIce && waterSample.effectiveSeaIceBlend < floatingSeaIceOpaquePassThreshold) {
+    if (waterSample.inSeaIceZone && waterSample.effectiveSeaIceBlend < floatingSeaIceOpaquePassThreshold) {
         opaqueElevationMeters = std::max(opaqueElevationMeters, waterSample.liquidWaterElevationMeters - 0.05);
     }
     return opaqueElevationMeters;
@@ -84,9 +88,73 @@ inline void recordGhostBorderSeaIceNeighbor(std::size_t paddedRow, std::size_t p
     return false;
 }
 
-// Emits watertight Pass 1 seabed-to-waterline closure skirts along separated 8-32 m heightfield edges that border
-// either a coarse 64 m combined-pass chunk or an adjacent combined-pass sea-ice heightfield chunk, preventing grazing
-// eye rays from escaping beneath the neighboring single-pass water sheet into the skybox or distant islands.
+// Conservatively probes a neighboring chunk's full chart extent (near corners, far corners, and far midpoint across
+// its neighbor width) against the planetary Delaunay sea-ice field so marginal-ice-zone crossings entering anywhere
+// inside an adjacent 8-32 m chunk reliably trigger a watertight permanent Pass 1 closure skirt.
+[[nodiscard]] inline bool neighborChunkMayContainFloatingSeaIce(
+    glm::vec4 chunk, const SurfaceBorderSideDescriptor& descriptor, bool coarseNeighbor,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    std::uint32_t& hintTriangleIndex) noexcept {
+    if (!planetary.hasAuthoritativeSeaIce || planetary.hydrosphere.cellSurfaceIceFraction.empty() ||
+        planetary.hydrosphere.cellWaterDepthMeters.size() != planetary.hydrosphere.cellSurfaceIceFraction.size()) {
+        return false;
+    }
+    const double spacingMeters =
+        static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+    const double neighborWidthMeters =
+        coarseNeighbor ? (2.0 * static_cast<double>(chunk.z)) : static_cast<double>(chunk.z);
+    const glm::dvec2 originMeters{chunk.x, chunk.y};
+    const glm::dvec2 edgeStartMeters = originMeters + glm::dvec2(descriptor.startVertex) * spacingMeters;
+    const glm::dvec2 edgeSpanMeters = glm::dvec2(descriptor.tangentDirection) * static_cast<double>(chunk.z);
+    const glm::dvec2 outwardOffsetMeters = glm::dvec2(descriptor.outwardDirection) * neighborWidthMeters;
+    const std::array<glm::dvec2, 5U> probeChartPoints{{
+        edgeStartMeters + outwardOffsetMeters,
+        edgeStartMeters + 0.5 * edgeSpanMeters + outwardOffsetMeters,
+        edgeStartMeters + edgeSpanMeters + outwardOffsetMeters,
+        edgeStartMeters + 0.5 * outwardOffsetMeters,
+        edgeStartMeters + edgeSpanMeters + 0.5 * outwardOffsetMeters,
+    }};
+    const std::size_t cellCount = planetary.hydrosphere.cellSurfaceIceFraction.size();
+    for (const glm::dvec2 probePoint : probeChartPoints) {
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, probePoint, radiusMeters);
+        const auto located = engine::surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(planetary, direction,
+                                                                                              hintTriangleIndex, true);
+        for (const std::uint32_t cellIndex : located.vertexCellIndices) {
+            if (cellIndex < cellCount && planetary.hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f &&
+                planetary.hydrosphere.cellSurfaceIceFraction[cellIndex] > 1.0e-4f) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline void detectNeighborChunkSeaIceBorders(glm::vec4 chunk,
+                                             const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+                                             const engine::surfaceExplorer::SurfaceExplorer* explorer,
+                                             double radiusMeters, std::uint32_t& hintTriangleIndex,
+                                             std::array<bool, 4U>& sideBordersCombinedSeaIceInOut) noexcept {
+    if (planetary == nullptr || explorer == nullptr || !planetary->hasAuthoritativeSeaIce) {
+        return;
+    }
+    const unsigned coarseEdges = static_cast<unsigned>(chunk.w);
+    for (std::size_t sideIndex = 0U; sideIndex < surfaceBorderSideDescriptors.size(); ++sideIndex) {
+        if (sideBordersCombinedSeaIceInOut[sideIndex]) {
+            continue;
+        }
+        const auto& descriptor = surfaceBorderSideDescriptors[sideIndex];
+        const bool coarseNeighbor = (coarseEdges & descriptor.sideBit) != 0U;
+        if (neighborChunkMayContainFloatingSeaIce(chunk, descriptor, coarseNeighbor, *planetary, *explorer,
+                                                  radiusMeters, hintTriangleIndex)) {
+            sideBordersCombinedSeaIceInOut[sideIndex] = true;
+        }
+    }
+}
+
+// Emits permanent watertight Pass 1 seabed-to-waterline closure skirts (morph = 0, upward shading normal) along
+// separated 8-32 m heightfield edges that border either a coarse 64 m combined-pass chunk or an adjacent
+// combined-pass sea-ice heightfield chunk.
 inline void appendWaterHeightfieldClosureSkirts(
     std::vector<glm::vec4>& wallWords, glm::vec4 chunk,
     const std::array<float, heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide + 3U>& seabedElevations,
@@ -108,12 +176,12 @@ inline void appendWaterHeightfieldClosureSkirts(
 
     for (std::size_t sideIndex = 0U; sideIndex < surfaceBorderSideDescriptors.size(); ++sideIndex) {
         const auto& descriptor = surfaceBorderSideDescriptors[sideIndex];
-        const bool bordersCoarseCombinedWater =
-            chunk.z >= maximumTranslucentWaterChunkMeters && (coarseEdges & descriptor.sideBit) != 0U;
+        const bool coarseNeighbor = (coarseEdges & descriptor.sideBit) != 0U;
+        const bool bordersCoarseCombinedWater = chunk.z >= maximumTranslucentWaterChunkMeters && coarseNeighbor;
         if (!bordersCoarseCombinedWater && !sideBordersCombinedSeaIce[sideIndex]) {
             continue;
         }
-        const int stepSlots = bordersCoarseCombinedWater ? 2 : 1;
+        const int stepSlots = coarseNeighbor ? 2 : 1;
         for (int offset = 0; offset < cellsPerSide; offset += stepSlots) {
             const glm::ivec2 firstCorner = descriptor.startVertex + offset * descriptor.tangentDirection;
             const glm::ivec2 secondCorner = firstCorner + stepSlots * descriptor.tangentDirection;
@@ -139,10 +207,10 @@ inline void appendWaterHeightfieldClosureSkirts(
             const std::size_t secondVertex = readVertexIndex(secondCorner);
             const float averageTemperature =
                 0.5f * (seabedTemperatures[firstVertex] + seabedTemperatures[secondVertex]);
-            // Reverse endpoint winding faces inward into the separated chunk toward the underwater camera ray.
+            // Permanent closure skirt: bypasses 56 m wall geomorph collapse and uses upward seabed shading normal.
             appendSlopedSurfaceWallPacked(wallWords, chunk, secondCorner, firstCorner, secondSeabed, firstSeabed,
                                           secondTop, firstTop, averageTemperature, seabedAlbedos[firstVertex], false,
-                                          nullptr);
+                                          nullptr, true);
         }
     }
 }

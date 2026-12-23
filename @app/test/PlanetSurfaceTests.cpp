@@ -670,17 +670,60 @@ bool verifyTranslucentWaterPassGeometryContract() {
     }
     const auto midOpenOceanThirtyTwoCoarse =
         bakeChunkOfSize(*openOceanRelief, 32.0f, engine::surfaceExplorer::eastCoarseEdge);
+    bool permanentClosureSkirtBitSet = !midOpenOceanThirtyTwoCoarse.wallWords.empty();
+    for (std::size_t wallIndex = 0U; wallIndex < midOpenOceanThirtyTwoCoarse.wallWords.size() / 4U; ++wallIndex) {
+        const std::uint32_t packedAttributes =
+            std::bit_cast<std::uint32_t>(midOpenOceanThirtyTwoCoarse.wallWords[wallIndex * 4U + 2U].w);
+        if ((packedAttributes & (1U << 22U)) == 0U) {
+            permanentClosureSkirtBitSet = false;
+            break;
+        }
+    }
     const bool openOceanThirtyTwoContract =
         midOpenOceanThirtyTwoCoarse.waterSurfaceWords.size() == render::world::waterSurfaceChunkDrawWords &&
-        !midOpenOceanThirtyTwoCoarse.wallWords.empty();
+        permanentClosureSkirtBitSet;
+
+    // Verify corner-pure sea-ice geomorph parity across adjacent 4 m polar chunks (floe chunk next to open-lead chunk
+    // must produce bitwise-identical shared continuous corner elevations with zero 64 m tear across 30-56 m morph).
+    bool adjacentFourMeterPolarParity = true;
+    const auto bakeChunkAtOrigin = [&](glm::vec2 originMeters) {
+        const glm::vec4 chunk{originMeters.x, originMeters.y, 4.0f, 0.0f};
+        const auto sampling = render::world::planSurfaceChunkSampling(chunk, *polarRelief, *polarRelief->planetaryCells,
+                                                                      explorer, radiusMeters, true);
+        render::world::CachedSurfaceChunkGeometry baked{};
+        render::world::bakePlanetarySurfaceChunk(baked, sampling, *polarRelief, *polarRelief->planetaryCells, explorer,
+                                                 radiusMeters, true);
+        return baked;
+    };
+    const auto readMixedContinuousCorner = [](const render::world::CachedSurfaceChunkGeometry& chunkGeometry,
+                                              std::size_t gridRow, std::size_t gridColumn) noexcept -> float {
+        if (chunkGeometry.roofKind != render::world::SurfaceChunkRoofKind::Mixed) {
+            return chunkGeometry.uniformRoofWords[1U].x;
+        }
+        constexpr std::size_t continuousBaseWord = 1U + 3U * 64U;
+        const std::size_t paddedIndex =
+            (gridRow + 1U) * render::world::heightfieldPaddedVerticesPerSide + (gridColumn + 1U);
+        return chunkGeometry
+            .mixedRoofWords[continuousBaseWord + paddedIndex / 4U][static_cast<glm::length_t>(paddedIndex % 4U)];
+    };
+    const auto polarEastNeighbor = bakeChunkAtOrigin({4.0f, 0.0f});
+    for (std::size_t gridRow = 0U; gridRow < render::world::heightfieldVerticesPerSide; ++gridRow) {
+        const float westSideCorner =
+            readMixedContinuousCorner(fineChunkFourMeters, gridRow, render::world::heightfieldVerticesPerSide - 1U);
+        const float eastSideCorner = readMixedContinuousCorner(polarEastNeighbor, gridRow, 0U);
+        if (std::abs(westSideCorner - eastSideCorner) > 1.0e-4f || westSideCorner < -1.0f) {
+            adjacentFourMeterPolarParity = false;
+            break;
+        }
+    }
     if (!polarWaterlinePureLiquid || !polarHeightfieldFloeFlat || !openOceanThirtyTwoContract ||
-        !farChunkSixtyFourMeters.waterSurfaceWords.empty()) {
+        !adjacentFourMeterPolarParity || !farChunkSixtyFourMeters.waterSurfaceWords.empty()) {
         std::fprintf(stderr,
                      "[FAIL] PlanetSurfaceTests: translucent water chunk contract failed "
-                     "(pure4m=%d polarHfFlat=%d open32Words=%zu open32SkirtWords=%zu far64=%zu)\n",
+                     "(pure4m=%d polarHfFlat=%d open32Words=%zu open32SkirtBit=%d polar4mParity=%d far64=%zu)\n",
                      polarWaterlinePureLiquid ? 1 : 0, polarHeightfieldFloeFlat ? 1 : 0,
-                     midOpenOceanThirtyTwoCoarse.waterSurfaceWords.size(), midOpenOceanThirtyTwoCoarse.wallWords.size(),
-                     farChunkSixtyFourMeters.waterSurfaceWords.size());
+                     midOpenOceanThirtyTwoCoarse.waterSurfaceWords.size(), permanentClosureSkirtBitSet ? 1 : 0,
+                     adjacentFourMeterPolarParity ? 1 : 0, farChunkSixtyFourMeters.waterSurfaceWords.size());
         return false;
     }
 

@@ -150,7 +150,6 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     SampledChunkCells cells{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
     bool initializedWaterGrid = false;
-    bool chunkHasFloatingSeaIce = false;
     const auto ensureWaterGridInitialized = [&]() noexcept {
         if (!initializedWaterGrid) {
             waterGrid = {};
@@ -167,9 +166,6 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         if (separateTranslucentWater && cellWaterSample.hasWater) {
             ensureWaterGridInitialized();
             recordTranslucentWaterInteriorCellPresence(waterGrid, row, column, cellWaterSample);
-            if (cellWaterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold) {
-                chunkHasFloatingSeaIce = true;
-            }
         }
     }
 
@@ -194,8 +190,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                     dualSample.primary.matteAlbedoRgb, dualSample.primary.breakingWaveFoamFraction);
                 ensureWaterGridInitialized();
                 recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
-                cornerElevationMeters = resolveMixedChunkOpaqueCornerElevationMeters(
-                    dualSample.primaryElevationMeters, cornerWaterSample, chunkHasFloatingSeaIce);
+                cornerElevationMeters =
+                    resolveMixedChunkOpaqueCornerElevationMeters(dualSample.primaryElevationMeters, cornerWaterSample);
             }
             continuousGrid.cornerElevationsMeters[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] =
                 static_cast<float>(cornerElevationMeters);

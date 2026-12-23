@@ -166,12 +166,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
     if (staticUploadRequired) {
-        hasUploadedStaticBuffer_ = false;
-        hasPendingStaticUpload_ = false;
+        hasUploadedStaticBuffer_ = hasPendingStaticUpload_ = false;
     }
     if (dynamicUploadRequired) {
-        hasUploadedDynamicBuffer_ = false;
-        hasPendingDynamicUpload_ = false;
+        hasUploadedDynamicBuffer_ = hasPendingDynamicUpload_ = false;
     }
     if (!uploadPlanetSurfaceFrameResources(
             device_, commands, staticUploadRequired, dynamicUploadRequired, staticBuffer_, dynamicBuffer_,
@@ -212,6 +210,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         surfaceClipmap_.finishSubmission(false);
         oceanWaveFieldTextures_.finishSubmission(false);
+        waterSurfaceRenderer_.finishSubmission(false);
         return false;
     }
 
@@ -244,6 +243,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     hasPendingStaticUpload_ = hasPendingDynamicUpload_ = false;
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
+    waterSurfaceRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

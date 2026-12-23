@@ -144,7 +144,8 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
     const bool separateTranslucentWater = hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                           base.chunk.z <= maximumTranslucentWaterChunkMeters;
     if (base.isContinuousHeightfield && !base.continuousHeightfieldTemplates.empty()) {
-        bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow, hasActiveWater);
+        bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow, hasActiveWater, planetary, &explorer,
+                                                 radiusMeters);
         return;
     }
     if (planetary != nullptr && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
@@ -156,7 +157,7 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
     PackedAlbedoCache albedoCache{};
     SampledChunkCells cells{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
-    bool initializedWaterGrid = false, chunkHasFloatingSeaIce = false;
+    bool initializedWaterGrid = false;
     const auto ensureWaterGrid = [&]() noexcept {
         if (!initializedWaterGrid) {
             waterGrid = {};
@@ -189,8 +190,6 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
             ensureWaterGrid();
             recordTranslucentWaterInteriorCellPresence(waterGrid, cellIndex / sideCells, cellIndex % sideCells,
                                                        cellWaterSample);
-            chunkHasFloatingSeaIce =
-                chunkHasFloatingSeaIce || (cellWaterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold);
         }
     }
 
@@ -221,7 +220,7 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                 }
                 continuousGrid.cornerElevationsMeters[cornerIndex] =
                     static_cast<float>(resolveMixedChunkOpaqueCornerElevationMeters(
-                        static_cast<double>(rawElevationMeters), cornerWaterSample, chunkHasFloatingSeaIce));
+                        static_cast<double>(rawElevationMeters), cornerWaterSample));
             } else {
                 continuousGrid.cornerElevationsMeters[cornerIndex] =
                     evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);

@@ -32,6 +32,7 @@ class PlanetWaterSurfaceRenderer final {
 
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] bool drawPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                                 SDL_GPUTextureFormat colorFormat, SDL_GPUTexture* depthTarget,
@@ -72,6 +73,7 @@ class PlanetWaterSurfaceRenderer final {
     SDL_GPUTexture* fallbackSceneColorTexture_ = nullptr;
     SDL_GPUTexture* fallbackDepthTexture_ = nullptr;
     bool fallbackTexturesInitialized_ = false;
+    bool hasPendingFallbackTextureInitialization_ = false;
     SDL_GPUTexture* opaqueSceneCopyTexture_ = nullptr;
     SDL_GPUTexture* opaqueDepthCopyTexture_ = nullptr;
     SDL_GPUTextureFormat copyColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;

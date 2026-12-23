@@ -51,9 +51,10 @@ inline constexpr float maximumWaterSurfaceAttributeOpticalDepthMeters = 256.0f;
         static_cast<std::uint32_t>(std::lround((clampedTemperature - minimumWaterSurfaceAttributeTemperatureKelvin) /
                                                waterSurfaceAttributeTemperatureStepKelvin)) &
         waterSurfaceTemperatureBitMask;
-    const float normalizedSqrtDepth = std::sqrt(clampedDepth / maximumWaterSurfaceAttributeOpticalDepthMeters);
+    const float normalizedSquareRootDepth = std::sqrt(clampedDepth / maximumWaterSurfaceAttributeOpticalDepthMeters);
     const std::uint32_t opticalDepthEncoded =
-        static_cast<std::uint32_t>(std::lround(normalizedSqrtDepth * 63.0f)) & waterSurfaceOpticalDepthHintBitMask;
+        static_cast<std::uint32_t>(std::lround(normalizedSquareRootDepth * 63.0f)) &
+        waterSurfaceOpticalDepthHintBitMask;
     const std::uint32_t packedBits = safeWaterSurfaceAttributeExponentTagBits | foamEncoded |
                                      (presenceEncoded << waterSurfacePresenceWeightBitShift) |
                                      (temperatureEncoded << waterSurfaceTemperatureBitShift) |

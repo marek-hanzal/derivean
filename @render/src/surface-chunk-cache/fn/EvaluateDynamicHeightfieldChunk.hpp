@@ -29,8 +29,10 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
 void reprojectDynamicContinuousHeightfieldBase(
     CachedDynamicChunkBase& baseInOut, const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) noexcept;
 
-void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
-                                              const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                              bool hasActiveWater = true);
+void bakeDynamicContinuousHeightfieldFromBase(
+    CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater = true,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary = nullptr,
+    const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr, double radiusMeters = 0.0);
 
 } // namespace derivean::render::world

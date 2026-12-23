@@ -20,6 +20,7 @@ struct TranslucentWaterSample {
     glm::vec3 seaIceSurfaceAlbedoRgb{0.0f};
     bool hasWater = false;
     bool hasNearbyWaterSurface = false;
+    bool inSeaIceZone = false;
 };
 
 } // namespace derivean::render::world

@@ -63,6 +63,8 @@ namespace derivean::render::world::detail {
         .seaIceSurfaceAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb,
         .hasWater = hasWater,
         .hasNearbyWaterSurface = hasWater || ocean.hasNearbyWaterSurface,
+        .inSeaIceZone = hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f ||
+                                     effectiveSeaIceBlend > 1.0e-4f),
     };
 }
 

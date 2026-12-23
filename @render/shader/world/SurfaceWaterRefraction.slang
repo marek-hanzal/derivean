@@ -180,33 +180,37 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
                 : snellEstimatedViewPathMeters;
         }
 
-        float3 seabedAirTransmittance = airTransmittance;
-        float3 seabedAirInscatter = airInscatter;
-        evaluateExtendedSeabedAerialPerspective(
-            airTransmittance, airInscatter, waterRayDistanceMeters,
-            rawSampleHitSolid || refractedDepthSafe ? selectedOpaqueRayDistanceMeters : waterRayDistanceMeters,
-            seabedAirTransmittance, seabedAirInscatter
-        );
-        const float3 sampledOpaqueRgb = opaqueSceneColorTexture.SampleLevel(selectedSampleCoordinate, 0.0).rgb;
-        const float3 recoveredSeabedRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
-            sampledOpaqueRgb, seabedAirTransmittance, seabedAirInscatter, requestedExposure, useLinearHdrPipeline
-        );
-        seabedLinearRadianceRgb = recoveredSeabedRadianceRgb * surfaceEntryTransmission;
-
-        if (waterPresenceWeight < 1.0 && refractedDepthSafe) {
-            float3 rawAirTransmittance = airTransmittance;
-            float3 rawAirInscatter = airInscatter;
-            evaluateExtendedSeabedAerialPerspective(
-                airTransmittance, airInscatter, waterRayDistanceMeters,
-                rawSampleHitSolid ? rawOpaqueRayDistanceMeters : waterRayDistanceMeters,
-                rawAirTransmittance, rawAirInscatter
-            );
-            const float3 unrefractedOpaqueRgb = opaqueSceneColorTexture.SampleLevel(screenCoordinate, 0.0).rgb;
-            unrefractedSeabedLinearRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
-                unrefractedOpaqueRgb, rawAirTransmittance, rawAirInscatter, requestedExposure, useLinearHdrPipeline
-            );
+        if (!rawSampleHitSolid && !refractedDepthSafe) {
+            seabedLinearRadianceRgb = fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
+            unrefractedSeabedLinearRadianceRgb = seabedLinearRadianceRgb;
         } else {
-            unrefractedSeabedLinearRadianceRgb = recoveredSeabedRadianceRgb;
+            float3 seabedAirTransmittance = airTransmittance;
+            float3 seabedAirInscatter = airInscatter;
+            evaluateExtendedSeabedAerialPerspective(
+                airTransmittance, airInscatter, waterRayDistanceMeters, selectedOpaqueRayDistanceMeters,
+                seabedAirTransmittance, seabedAirInscatter
+            );
+            const float3 sampledOpaqueRgb = opaqueSceneColorTexture.SampleLevel(selectedSampleCoordinate, 0.0).rgb;
+            const float3 recoveredSeabedRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
+                sampledOpaqueRgb, seabedAirTransmittance, seabedAirInscatter, requestedExposure, useLinearHdrPipeline
+            );
+            seabedLinearRadianceRgb = recoveredSeabedRadianceRgb * surfaceEntryTransmission;
+
+            if (waterPresenceWeight < 1.0 && refractedDepthSafe) {
+                float3 rawAirTransmittance = airTransmittance;
+                float3 rawAirInscatter = airInscatter;
+                evaluateExtendedSeabedAerialPerspective(
+                    airTransmittance, airInscatter, waterRayDistanceMeters,
+                    rawSampleHitSolid ? rawOpaqueRayDistanceMeters : waterRayDistanceMeters,
+                    rawAirTransmittance, rawAirInscatter
+                );
+                const float3 unrefractedOpaqueRgb = opaqueSceneColorTexture.SampleLevel(screenCoordinate, 0.0).rgb;
+                unrefractedSeabedLinearRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
+                    unrefractedOpaqueRgb, rawAirTransmittance, rawAirInscatter, requestedExposure, useLinearHdrPipeline
+                );
+            } else {
+                unrefractedSeabedLinearRadianceRgb = recoveredSeabedRadianceRgb;
+            }
         }
     } else {
         submergedDepthMeters = max(opticalDepthHintMeters, 0.0);

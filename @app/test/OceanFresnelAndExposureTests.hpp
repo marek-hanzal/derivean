@@ -613,6 +613,9 @@ namespace derivean::application::test {
     const auto shallowGrazing80Frame =
         renderOceanFrame(makeTestSurfaceExplorer(true, 2.0, 0.0, -0.175), shallowClearShelfRelief, daySun42Sky,
                          earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto shallowGrazingSeamFrame =
+        renderOceanFrame(makeTestSurfaceExplorer(true, 35.0, 0.0, -0.22), shallowClearShelfRelief, daySun42Sky,
+                         earthOneBarState, clearEarthOptics, exposureNightExtra);
     const auto shallowVenus92Frame = renderOceanFrame(steepNadirExplorer, shallowClearShelfRelief, daySun42Sky,
                                                       venus92BarState, venus92Optics, exposureNightExtra);
     const auto deepDayNadirFrame = renderOceanFrame(steepNadirExplorer, oceanRelief, daySun42Sky, earthOneBarState,
@@ -658,7 +661,7 @@ namespace derivean::application::test {
         PresentedFrame::Surface sdrFrame{nullptr, SDL_DestroySurface};
         if (sdrDevice.initialize(nullptr) && sdrRenderer.initialize(sdrDevice) &&
             sdrSkyTextures.initialize(sdrDevice)) {
-            const SDL_GPUTextureCreateInfo standaloneDepthInfo{
+            const SDL_GPUTextureCreateInfo standaloneDepthDescription{
                 .type = SDL_GPU_TEXTURETYPE_2D,
                 .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
                 .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
@@ -668,7 +671,8 @@ namespace derivean::application::test {
                 .num_levels = 1U,
                 .sample_count = SDL_GPU_SAMPLECOUNT_1,
             };
-            SDL_GPUTexture* standaloneDepth = SDL_CreateGPUTexture(sdrDevice.deviceHandle(), &standaloneDepthInfo);
+            SDL_GPUTexture* standaloneDepth =
+                SDL_CreateGPUTexture(sdrDevice.deviceHandle(), &standaloneDepthDescription);
             render::world::PlanetSurfaceDrawOptions sdrFallbackOptions = subViewportOptions;
             sdrFallbackOptions.depthTargetWidthPixels = 0U;
             sdrFallbackOptions.depthTargetHeightPixels = 0U;
@@ -696,8 +700,8 @@ namespace derivean::application::test {
         !vacuumRockSunwardFrame || !nightFlashlightWaterFrame || !nightFlashlightMatteFrame ||
         !moonlessNightEarthFrame || !moonlitAwayEarthFrame || !moonlitGlintEarthFrame || !elevatedCalmHorizonFrame ||
         !elevatedWavyHorizonFrame || !shallowDayNadirFrame || !shallowGrazing75Frame || !shallowGrazing80Frame ||
-        !shallowVenus92Frame || !deepDayNadirFrame || !nightFlashlightShallowFrame || !nightFlashlightDeepFloodFrame ||
-        !polarSeaIceFrame) {
+        !shallowGrazingSeamFrame || !shallowVenus92Frame || !deepDayNadirFrame || !nightFlashlightShallowFrame ||
+        !nightFlashlightDeepFloodFrame || !polarSeaIceFrame) {
         return false;
     }
 
@@ -728,6 +732,7 @@ namespace derivean::application::test {
     const auto shallowDayNadir = measureSurfacePatchColor(*shallowDayNadirFrame, 80, 80, 160, 60);
     const auto shallowGrazing75 = measureSurfacePatchColor(*shallowGrazing75Frame, 80, 120, 160, 48);
     const auto shallowGrazing80 = measureSurfacePatchColor(*shallowGrazing80Frame, 80, 120, 160, 48);
+    const auto shallowGrazingSeam = measureSurfacePatchColor(*shallowGrazingSeamFrame, 80, 118, 160, 48);
     const auto shallowVenus92 = measureSurfacePatchColor(*shallowVenus92Frame, 80, 80, 160, 60);
     const auto deepDayNadir = measureSurfacePatchColor(*deepDayNadirFrame, 80, 80, 160, 60);
     const auto shallowFlashlightOffSpecular = measureSurfacePatchColor(*nightFlashlightShallowFrame, 120, 150, 80, 36);
@@ -787,6 +792,7 @@ namespace derivean::application::test {
         shallowDayNadir.meanLuminance > deepDayNadir.meanLuminance + 25.0 &&
         shallowDayNadir.meanGreen > shallowDayNadir.meanRed + 15.0 &&
         std::abs(shallowGrazing75.meanLuminance - shallowGrazing80.meanLuminance) < 28.0 &&
+        shallowGrazingSeam.meanGreen > shallowGrazingSeam.meanRed + 8.0 && shallowGrazingSeam.meanLuminance > 35.0 &&
         shallowVenus92.meanLuminance < 95.0 &&
         shallowFlashlightOffSpecular.meanLuminance > deepFlashlightOffSpecular.meanLuminance + 15.0 &&
         shallowFlashlightOffSpecular.meanGreen > shallowFlashlightOffSpecular.meanRed + 10.0 &&

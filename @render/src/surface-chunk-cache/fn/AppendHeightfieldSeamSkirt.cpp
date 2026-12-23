@@ -34,7 +34,11 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
     const bool worldHasLiquidWater =
         planetary.hasAuthoritativeSurfaceWater ||
         (usesLocalFlow && relief.localFlow && relief.localFlow->fluidKind == SurfaceFlowFluidKind::Water);
-    const bool separateNeighborWater = worldHasLiquidWater && (chunk.z * 2.0f <= maximumTranslucentWaterChunkMeters);
+    const bool neighborHasCombinedSeaIce =
+        worldHasLiquidWater && neighborChunkMayContainFloatingSeaIce(chunk, descriptor, true, planetary, explorer,
+                                                                     radiusMeters, hintTriangleIndex);
+    const bool separateNeighborWater =
+        worldHasLiquidWater && !neighborHasCombinedSeaIce && (chunk.z * 2.0f <= maximumTranslucentWaterChunkMeters);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
@@ -97,10 +101,14 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                     insideCell.surfaceTemperatureKelvin, insideAlbedo, false, &forwardGeomorph);
             }
             if (std::max(seamStartElevation, seamEndElevation) > roofElevation) {
+                const bool permanentClosureSkirt =
+                    neighborHasCombinedSeaIce &&
+                    (std::max(seamStartElevation, seamEndElevation) - roofElevation > 0.5f);
                 appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation, roofElevation,
                                               std::max(roofElevation, seamEndElevation),
                                               std::max(roofElevation, seamStartElevation), neighborTemperature,
-                                              firstAlbedo, false, &reverseGeomorph);
+                                              permanentClosureSkirt ? insideAlbedo : firstAlbedo, false,
+                                              &reverseGeomorph, permanentClosureSkirt);
             }
         };
         const SampledSurfaceCell& firstInside =
