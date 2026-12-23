@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eclipse-light/schema/EclipseGeometry.hpp"
+#include "planet-surface/schema/OceanWaveFieldUniforms.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
@@ -42,8 +43,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 chartEastWorldAndReserved{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 chartUpWorldAndReserved{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 chartSouthWorldAndReserved{0.0f, 0.0f, 1.0f, 0.0f};
+    OceanWaveFieldUniforms oceanWaveField{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 672U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 816U);
 
 } // namespace derivean::render::world

@@ -17,6 +17,7 @@ namespace world {
 
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
+class OceanWaveFieldTextures;
 struct PlanetSurfaceDrawOptions;
 struct PlanetSurfacePreparedFrame;
 class SpaceSkyTextures;
@@ -43,6 +44,7 @@ struct PlanetSurfacePassInputs {
     const SurfaceLightingClipmap* surfaceClipmap = nullptr;
     const SpaceSkyTextures* skyTextures = nullptr;
     const VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
+    const OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;

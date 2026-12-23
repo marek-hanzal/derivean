@@ -6,6 +6,7 @@
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
+#include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -132,6 +133,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                     useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
         inputs.surfaceClipmap->bind(renderPass);
         inputs.volumetricCloudNoise->bind(renderPass, 3U);
+        inputs.oceanWaveFieldTextures->bind(renderPass, 5U);
         const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
         SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,

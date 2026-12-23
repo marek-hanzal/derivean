@@ -454,20 +454,32 @@ namespace derivean::application::test {
         return state;
     };
 
-    const auto buildDeepOceanOrRockRelief = [&](bool asLiquidWater, std::uint64_t revision) {
+    const auto buildDeepOceanOrRockRelief = [&](bool asLiquidWater, std::uint64_t revision,
+                                                float significantWaveHeightMeters = 0.0f,
+                                                float peakWavePeriodSeconds = 0.0f) {
         const auto grid =
             derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
         const std::size_t cellCount = grid->totalCellCount;
         auto planetary = std::make_shared<PlanetarySurfaceRelief>();
         planetary->grid = grid;
+        planetary->planetSeed = 42U;
         planetary->referenceRadiusMeters = planetRadiusMeters;
         planetary->cellElevationsMeters.assign(cellCount, asLiquidWater ? -2000.0 : 0.0);
         planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(asLiquidWater ? -2000.0 : 0.0));
         planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 300.0f);
-        planetary->cellMatteAlbedoRgb.assign(cellCount, {0.015f, 0.054f, 0.145f});
+        const glm::vec3 deepSubsurfaceAlbedo = evaluatePopeFryWaterAlbedoRgb({0.10f, 0.09f, 0.08f}, 2000.0);
+        planetary->cellMatteAlbedoRgb.assign(cellCount, deepSubsurfaceAlbedo);
         if (asLiquidWater) {
             planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2000.0f);
             planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+            if (significantWaveHeightMeters > 0.0f && peakWavePeriodSeconds > 0.1f) {
+                planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount,
+                                                                                   significantWaveHeightMeters);
+                planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, peakWavePeriodSeconds);
+                planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, 1.0f);
+                planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, 0.0f);
+                planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, 0.0f);
+            }
         }
         refreshPlanetarySurfaceReliefBounds(*planetary);
         SurfaceRelief relief{};
@@ -482,6 +494,7 @@ namespace derivean::application::test {
 
     const auto oceanRelief = buildDeepOceanOrRockRelief(true, 9101U);
     const auto matteRockControlRelief = buildDeepOceanOrRockRelief(false, 9102U);
+    const auto farFieldWavyOceanRelief = buildDeepOceanOrRockRelief(true, 9103U, 2.2f, 8.0f);
     const PlanetAtmosphereState vacuumState{};
     const auto earthOneBarState = makeAtmosphere(0.79, 0.0004, 0.012, 288.0);
     const auto venus92BarState = makeAtmosphere(0.91, 86.0, 5.0, 460.0);
@@ -497,13 +510,15 @@ namespace derivean::application::test {
     const auto renderOceanFrame =
         [&](const SurfaceExplorer& explorer, const SurfaceRelief& relief,
             const render::world::SpaceSkyLayout& skyLayout, const PlanetAtmosphereState& atmosphereState,
-            const render::world::AtmosphericOpticalUniforms& optics, float& exposureScaleOut) {
+            const render::world::AtmosphericOpticalUniforms& optics, float& exposureScaleOut,
+            render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off) {
             constexpr std::uint32_t widthPixels = 320U;
             constexpr std::uint32_t heightPixels = 200U;
             SurfaceChunkStream stream{};
             updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
             options.daylightEnabled = true;
+            options.flashlightMode = flashlightMode;
             options.exposureAdaptationDeltaSeconds = 0.0f;
             options.surfaceAtmosphericPressureScale =
                 static_cast<float>(atmosphereState.surfacePressurePascals / standardAtmospherePascals);
@@ -528,15 +543,20 @@ namespace derivean::application::test {
     const auto daySun42Sky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.74, 0.67, 0.0}));
     const auto lowEastSun20Sky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.94, 0.34, 0.0}));
     const auto deepNightSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.0, -0.80, 0.60}));
+    const auto moonlitEastNightSky = makeNightMoonSkyLayout(
+        glm::normalize(glm::dvec3{0.92, 0.39, 0.0}), glm::normalize(glm::dvec3{-0.92, -0.39, 0.0}), 90'000'000.0);
 
     // Looking East (+X) across water toward horizon (Alt 2.0 m, pitch -0.06 rad places horizon ~row 91, water
     // 105..195).
     const auto grazingEastExplorer = makeTestSurfaceExplorer(true, 2.0, 0.5 * std::numbers::pi, -0.06);
     const auto grazingNorthExplorer = makeTestSurfaceExplorer(true, 2.0, 0.0, -0.06);
+    const auto elevatedHorizonEastExplorer = makeTestSurfaceExplorer(true, 15.0, 0.5 * std::numbers::pi, -0.08);
     const auto steepNadirExplorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -1.25);
+    const auto straightDownFlashlightExplorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -1.52);
 
     float exposureVenus92Ocean = 0.0f, exposureVenus92Rock = 0.0f, exposureVenus92Night = 0.0f;
     float exposureEarthAway = 0.0f, exposureEarthGlint = 0.0f, exposureEarthNadir = 0.0f, exposureVacuumRock = 0.0f;
+    float exposureNightExtra = 0.0f;
     const auto venus92OceanFrame = renderOceanFrame(grazingNorthExplorer, oceanRelief, daySun42Sky, venus92BarState,
                                                     venus92Optics, exposureVenus92Ocean);
     const auto venus92MatteControlFrame = renderOceanFrame(grazingNorthExplorer, matteRockControlRelief, daySun42Sky,
@@ -556,11 +576,55 @@ namespace derivean::application::test {
                                                       vacuumState, vacuumOptics, exposureVacuumRock);
     const auto vacuumRockSunwardFrame = renderOceanFrame(grazingEastExplorer, matteRockControlRelief, lowEastSun20Sky,
                                                          vacuumState, vacuumOptics, exposureVacuumRock);
+    const auto nightFlashlightWaterFrame =
+        renderOceanFrame(straightDownFlashlightExplorer, oceanRelief, deepNightSky, earthOneBarState, clearEarthOptics,
+                         exposureNightExtra, render::world::SurfaceFlashlightMode::Pocket);
+    const auto nightFlashlightMatteFrame =
+        renderOceanFrame(straightDownFlashlightExplorer, matteRockControlRelief, deepNightSky, earthOneBarState,
+                         clearEarthOptics, exposureNightExtra, render::world::SurfaceFlashlightMode::Pocket);
+    const auto moonlessNightEarthFrame = renderOceanFrame(grazingNorthExplorer, oceanRelief, deepNightSky,
+                                                          earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto moonlitAwayEarthFrame = renderOceanFrame(grazingNorthExplorer, oceanRelief, moonlitEastNightSky,
+                                                        earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto moonlitGlintEarthFrame = renderOceanFrame(grazingEastExplorer, oceanRelief, moonlitEastNightSky,
+                                                         earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto elevatedCalmHorizonFrame = renderOceanFrame(elevatedHorizonEastExplorer, oceanRelief, lowEastSun20Sky,
+                                                           earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto elevatedWavyHorizonFrame =
+        renderOceanFrame(elevatedHorizonEastExplorer, farFieldWavyOceanRelief, lowEastSun20Sky, earthOneBarState,
+                         clearEarthOptics, exposureNightExtra);
     if (!venus92OceanFrame || !venus92MatteControlFrame || !venus92NightFrame || !earth1BarMatteControlFrame ||
         !earth1BarAwayFrame || !earth1BarGlintFrame || !earth1BarNadirFrame || !vacuumRockAwayFrame ||
-        !vacuumRockSunwardFrame) {
+        !vacuumRockSunwardFrame || !nightFlashlightWaterFrame || !nightFlashlightMatteFrame ||
+        !moonlessNightEarthFrame || !moonlitAwayEarthFrame || !moonlitGlintEarthFrame || !elevatedCalmHorizonFrame ||
+        !elevatedWavyHorizonFrame) {
         return false;
     }
+
+    const auto measurePatchRowSlopeContrast = [](const SDL_Surface& surface, int startColumn, int startRow, int width,
+                                                 int height) noexcept -> double {
+        double gradientSum = 0.0;
+        std::size_t sampleCount = 0U;
+        const auto readPixelLuminance = [&](int column, int row) noexcept -> double {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            return 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                   0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                   0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+        };
+        const int endRow = std::min(startRow + height, surface.h - 1);
+        const int endColumn = std::min(startColumn + width, surface.w - 1);
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                const double center = readPixelLuminance(column, row);
+                gradientSum += std::abs(readPixelLuminance(column + 1, row) - center) +
+                               std::abs(readPixelLuminance(column, row + 1) - center);
+                ++sampleCount;
+            }
+        }
+        return sampleCount > 0U ? (gradientSum / static_cast<double>(sampleCount)) : 0.0;
+    };
+    const double calmFarHorizonContrast = measurePatchRowSlopeContrast(*elevatedCalmHorizonFrame, 96, 108, 128, 36);
+    const double wavyFarHorizonContrast = measurePatchRowSlopeContrast(*elevatedWavyHorizonFrame, 96, 108, 128, 36);
 
     const auto venus92HorizonWater = measureSurfacePatchColor(*venus92OceanFrame, 80, 104, 160, 26);
     const auto venus92ForegroundWater = measureSurfacePatchColor(*venus92OceanFrame, 80, 150, 160, 40);
@@ -572,11 +636,17 @@ namespace derivean::application::test {
     const auto earth1BarNadirWater = measureSurfacePatchColor(*earth1BarNadirFrame, 80, 80, 160, 60);
     const auto vacuumRockAway = measureSurfacePatchColor(*vacuumRockAwayFrame, 80, 130, 160, 50);
     const auto vacuumRockSunward = measureSurfacePatchColor(*vacuumRockSunwardFrame, 80, 130, 160, 50);
+    const auto flashlightWaterHotspot = measureSurfacePatchColor(*nightFlashlightWaterFrame, 144, 84, 32, 32);
+    const auto flashlightWaterOffSpecular = measureSurfacePatchColor(*nightFlashlightWaterFrame, 120, 150, 80, 36);
+    const auto flashlightMatteCenter = measureSurfacePatchColor(*nightFlashlightMatteFrame, 144, 84, 32, 32);
+    const auto moonlessNightWater = measureSurfacePatchColor(*moonlessNightEarthFrame, 80, 108, 160, 40);
+    const auto moonlitAwayWater = measureSurfacePatchColor(*moonlitAwayEarthFrame, 80, 108, 160, 40);
+    const auto moonlitGlintWater = measureSurfacePatchColor(*moonlitGlintEarthFrame, 110, 112, 100, 48);
 
     const bool venus92WarmAndVisible =
         exposureVenus92Ocean > 1.75f &&
         exposureVenus92Ocean <= render::world::maximumOvercastDaylightCameraExposureScale + 1.0e-4f &&
-        venus92HorizonWater.meanLuminance > 38.0 && venus92ForegroundWater.meanLuminance > 15.0 &&
+        venus92HorizonWater.meanLuminance > 38.0 && venus92ForegroundWater.meanLuminance > 9.0 &&
         venus92HorizonWater.meanLuminance > venus92ForegroundWater.meanLuminance + 8.0 &&
         venus92HorizonWater.meanRed > venus92HorizonWater.meanGreen &&
         venus92HorizonWater.meanGreen > venus92HorizonWater.meanBlue &&
@@ -584,7 +654,8 @@ namespace derivean::application::test {
     const bool earth1BarBlueAndGlint =
         std::abs(exposureEarthAway - render::world::nominalCameraExposureScale) < 1.0e-4f &&
         std::abs(exposureEarthGlint - render::world::nominalCameraExposureScale) < 1.0e-4f &&
-        earth1BarGrazingWater.meanLuminance > 25.0 &&
+        earth1BarGrazingWater.meanLuminance > 18.0 &&
+        earth1BarGrazingWater.meanLuminance > earth1BarMatteGrazing.meanLuminance + 15.0 &&
         earth1BarGrazingWater.meanBlue > earth1BarGrazingWater.meanRed * 1.15 &&
         earth1BarGrazingWater.meanLuminance > earth1BarNadirWater.meanLuminance + 10.0 &&
         earth1BarGlintWater.meanLuminance > earth1BarGrazingWater.meanLuminance + 25.0;
@@ -593,11 +664,21 @@ namespace derivean::application::test {
     const bool vacuumDryRockMatte =
         std::abs(exposureVacuumRock - render::world::nominalCameraExposureScale) < 1.0e-4f &&
         std::abs(vacuumRockSunward.meanLuminance - vacuumRockAway.meanLuminance) < 2.0;
+    const bool flashlightWaterPhysical =
+        flashlightWaterOffSpecular.meanBlue < 25.0 && flashlightWaterOffSpecular.meanLuminance < 15.0 &&
+        flashlightWaterHotspot.meanLuminance > flashlightMatteCenter.meanLuminance + 25.0 &&
+        flashlightWaterHotspot.meanLuminance > flashlightWaterOffSpecular.meanLuminance + 25.0;
+    const bool moonlitOceanReflections = moonlitAwayWater.meanLuminance > moonlessNightWater.meanLuminance + 0.5 &&
+                                         moonlitGlintWater.meanLuminance > moonlitAwayWater.meanLuminance + 8.0;
+    const bool farFieldGpuWavesActive =
+        wavyFarHorizonContrast > calmFarHorizonContrast * 2.2 && wavyFarHorizonContrast > 3.0;
 
     std::printf("[surface-lighting] ocean-fresnel-exposure venus92Exp=%.3f venus92Hor=(%.1f,%.1f,%.1f L=%.1f) "
                 "venus92Fg=(%.1f,%.1f,%.1f L=%.1f) matteRockFgL=%.1f | earth1BarExp=%.3f "
                 "matteGrazingL=%.1f grazing=(%.1f,%.1f,%.1f L=%.1f) nadirL=%.1f glint=(%.1f,%.1f,%.1f L=%.1f) | "
-                "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f\n",
+                "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f | "
+                "flashlightHotL=%.1f flashlightOff=(%.1f,%.1f,%.1f L=%.1f) matteFlashL=%.1f | "
+                "moonlessL=%.2f moonAwayL=%.2f moonGlintL=%.1f | farWaveContrast=%.2f calmContrast=%.2f\n",
                 exposureVenus92Ocean, venus92HorizonWater.meanRed, venus92HorizonWater.meanGreen,
                 venus92HorizonWater.meanBlue, venus92HorizonWater.meanLuminance, venus92ForegroundWater.meanRed,
                 venus92ForegroundWater.meanGreen, venus92ForegroundWater.meanBlue, venus92ForegroundWater.meanLuminance,
@@ -606,9 +687,14 @@ namespace derivean::application::test {
                 earth1BarGrazingWater.meanLuminance, earth1BarNadirWater.meanLuminance, earth1BarGlintWater.meanRed,
                 earth1BarGlintWater.meanGreen, earth1BarGlintWater.meanBlue, earth1BarGlintWater.meanLuminance,
                 exposureVenus92Night, venus92NightWater.meanLuminance, vacuumRockAway.meanLuminance,
-                vacuumRockSunward.meanLuminance);
+                vacuumRockSunward.meanLuminance, flashlightWaterHotspot.meanLuminance,
+                flashlightWaterOffSpecular.meanRed, flashlightWaterOffSpecular.meanGreen,
+                flashlightWaterOffSpecular.meanBlue, flashlightWaterOffSpecular.meanLuminance,
+                flashlightMatteCenter.meanLuminance, moonlessNightWater.meanLuminance, moonlitAwayWater.meanLuminance,
+                moonlitGlintWater.meanLuminance, wavyFarHorizonContrast, calmFarHorizonContrast);
     return verifyWaterPackingAndWallSuppressionUnitChecks() && venus92WarmAndVisible && earth1BarBlueAndGlint &&
-           nightStaysDark && vacuumDryRockMatte;
+           nightStaysDark && vacuumDryRockMatte && flashlightWaterPhysical && moonlitOceanReflections &&
+           farFieldGpuWavesActive;
 }
 
 } // namespace derivean::application::test

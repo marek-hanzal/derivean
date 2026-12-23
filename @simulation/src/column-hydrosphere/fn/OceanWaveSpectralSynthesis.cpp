@@ -1,5 +1,6 @@
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 
+#include "column-hydrosphere/fn/OceanWavePatchCacheInternal.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectrumTileBuilder.hpp"
 
@@ -13,64 +14,6 @@
 #include <span>
 
 namespace derivean::simulation::columnHydrosphere::detail {
-namespace {
-
-inline constexpr std::size_t oceanWavePatchCacheCapacity = 16U;
-inline constexpr int windAngleQuantizationBinCount = 72;
-inline constexpr double logPeakWavenumberBinWidth = 0.06;
-
-struct QuantizedBinBlend {
-    std::array<std::int32_t, 2U> binIndices{};
-    std::array<double, 2U> blendWeights{};
-    std::size_t activeCount = 0U;
-};
-
-[[nodiscard]] QuantizedBinBlend computeSmoothQuantizedBinBlend(double continuousCoordinate,
-                                                               int periodicBinCount) noexcept {
-    const double floorCoordinate = std::floor(continuousCoordinate);
-    const double fraction = continuousCoordinate - floorCoordinate;
-    const auto wrapIndex = [periodicBinCount](std::int32_t rawIndex) noexcept -> std::int32_t {
-        if (periodicBinCount <= 0) {
-            return rawIndex;
-        }
-        const std::int32_t modulo = rawIndex % periodicBinCount;
-        return modulo < 0 ? (modulo + periodicBinCount) : modulo;
-    };
-    const std::int32_t lowerBin = wrapIndex(static_cast<std::int32_t>(floorCoordinate));
-    const std::int32_t upperBin = wrapIndex(static_cast<std::int32_t>(floorCoordinate) + 1);
-    const double upperWeight = math::evaluateSmoothStep(0.35, 0.65, fraction);
-    if (upperWeight <= 0.0) {
-        return QuantizedBinBlend{{lowerBin, lowerBin}, {1.0, 0.0}, 1U};
-    }
-    if (upperWeight >= 1.0) {
-        return QuantizedBinBlend{{upperBin, upperBin}, {1.0, 0.0}, 1U};
-    }
-    return QuantizedBinBlend{{lowerBin, upperBin}, {1.0 - upperWeight, upperWeight}, 2U};
-}
-
-struct OceanWavePatchCacheKey {
-    std::uint64_t planetSeed = 0U;
-    double scaledElapsedTimeRootMeters = 0.0;
-    std::int32_t peakWavenumberBin = 0;
-    std::int32_t windAngleBin = 0;
-    std::uint8_t faceIndex = 0U;
-
-    [[nodiscard]] bool operator==(const OceanWavePatchCacheKey&) const noexcept = default;
-};
-
-struct OceanWaveSynthesizedPatch {
-    std::array<OceanWaveComplexGrid, oceanWaveScaleCount> spatialAnalyticGrids{};
-    std::array<bool, oceanWaveScaleCount> scalePopulated{};
-};
-
-struct OceanWavePatchCacheEntry {
-    bool valid = false;
-    std::uint64_t accessStamp = 0U;
-    OceanWavePatchCacheKey key{};
-    OceanWaveSynthesizedPatch patch{};
-};
-
-} // namespace
 
 struct OceanWaveThreadLocalWorkspace {
     PreparedOceanWaveSeedBasis seedBasis{};
@@ -112,7 +55,7 @@ namespace {
     OceanWavePatchCacheEntry& target = workspace.patchEntries[victimSlot];
     const OceanWaveScaleGeometryTables& geometry = getOceanWaveScaleGeometryTables();
     const double quantizedPeakWavenumber =
-        std::exp(static_cast<double>(key.peakWavenumberBin) * logPeakWavenumberBinWidth);
+        std::exp(static_cast<double>(key.peakWavenumberBin) * logarithmicPeakWavenumberBinWidth);
     const double inverseRootPeakWavenumber = 1.0 / std::sqrt(quantizedPeakWavenumber);
     const double quantizedWindAngleRadians =
         (2.0 * std::numbers::pi) *
@@ -135,6 +78,38 @@ namespace {
     target.accessStamp = ++workspace.accessCounter;
     workspace.lastUsedSlot = victimSlot;
     return target.patch;
+}
+
+template <typename PatchVisitor>
+void visitBlendedOceanWaveFacePatches(OceanWaveThreadLocalWorkspace& workspace, std::uint64_t planetSeed,
+                                      std::uint8_t faceIndex, double faceBlendWeight, double windAngleRadians,
+                                      double peakWavenumberRadiansPerMeter, double scaledElapsedTimeRootMeters,
+                                      PatchVisitor&& patchVisitor) noexcept {
+    ensurePreparedOceanWaveSeedBasis(workspace.seedBasis, planetSeed);
+    if (workspace.cachedPeakWavenumber != peakWavenumberRadiansPerMeter) {
+        workspace.cachedPeakWavenumber = peakWavenumberRadiansPerMeter;
+        workspace.cachedPeakBlend = computeSmoothQuantizedBinBlend(
+            std::log(std::max(peakWavenumberRadiansPerMeter, 1.0e-6)) / logarithmicPeakWavenumberBinWidth, 0);
+    }
+    const QuantizedBinBlend& peakBlend = workspace.cachedPeakBlend;
+    constexpr double inverseWindAngleBinWidth =
+        static_cast<double>(windAngleQuantizationBinCount) / (2.0 * std::numbers::pi);
+    const QuantizedBinBlend windBlend =
+        computeSmoothQuantizedBinBlend(windAngleRadians * inverseWindAngleBinWidth, windAngleQuantizationBinCount);
+    for (std::size_t peakSlot = 0U; peakSlot < peakBlend.activeCount; ++peakSlot) {
+        for (std::size_t windSlot = 0U; windSlot < windBlend.activeCount; ++windSlot) {
+            const double combinedWeight =
+                faceBlendWeight * peakBlend.blendWeights[peakSlot] * windBlend.blendWeights[windSlot];
+            const OceanWavePatchCacheKey cacheKey{
+                .planetSeed = planetSeed,
+                .scaledElapsedTimeRootMeters = scaledElapsedTimeRootMeters,
+                .peakWavenumberBin = peakBlend.binIndices[peakSlot],
+                .windAngleBin = windBlend.binIndices[windSlot],
+                .faceIndex = faceIndex,
+            };
+            patchVisitor(acquireCachedOceanWavePatch(workspace, cacheKey), combinedWeight);
+        }
+    }
 }
 
 } // namespace
@@ -166,32 +141,12 @@ OceanWaveTwoScaleAnalyticSample evaluateTwoScaleDirectionalOceanWaveField(
     if (faceSet.activeFaceCount == 0U || (!sampleSwellScale && !sampleChopScale)) {
         return result;
     }
-    ensurePreparedOceanWaveSeedBasis(workspace.seedBasis, planetSeed);
-    if (workspace.cachedPeakWavenumber != peakWavenumberRadiansPerMeter) {
-        workspace.cachedPeakWavenumber = peakWavenumberRadiansPerMeter;
-        workspace.cachedPeakBlend = computeSmoothQuantizedBinBlend(
-            std::log(std::max(peakWavenumberRadiansPerMeter, 1.0e-6)) / logPeakWavenumberBinWidth, 0);
-    }
-    const QuantizedBinBlend& peakBlend = workspace.cachedPeakBlend;
-    constexpr double inverseWindAngleBinWidth =
-        static_cast<double>(windAngleQuantizationBinCount) / (2.0 * std::numbers::pi);
-
     for (std::size_t faceSlot = 0U; faceSlot < faceSet.activeFaceCount; ++faceSlot) {
         const OceanWaveCubeFaceProjection& projection = faceSet.faces[faceSlot];
-        const QuantizedBinBlend windBlend = computeSmoothQuantizedBinBlend(
-            projection.windAngleRadians * inverseWindAngleBinWidth, windAngleQuantizationBinCount);
-        for (std::size_t peakSlot = 0U; peakSlot < peakBlend.activeCount; ++peakSlot) {
-            for (std::size_t windSlot = 0U; windSlot < windBlend.activeCount; ++windSlot) {
-                const double combinedWeight =
-                    projection.blendWeight * peakBlend.blendWeights[peakSlot] * windBlend.blendWeights[windSlot];
-                const OceanWavePatchCacheKey cacheKey{
-                    .planetSeed = planetSeed,
-                    .scaledElapsedTimeRootMeters = scaledElapsedTimeRootMeters,
-                    .peakWavenumberBin = peakBlend.binIndices[peakSlot],
-                    .windAngleBin = windBlend.binIndices[windSlot],
-                    .faceIndex = static_cast<std::uint8_t>(projection.faceIndex),
-                };
-                const OceanWaveSynthesizedPatch& patch = acquireCachedOceanWavePatch(workspace, cacheKey);
+        visitBlendedOceanWaveFacePatches(
+            workspace, planetSeed, static_cast<std::uint8_t>(projection.faceIndex), projection.blendWeight,
+            projection.windAngleRadians, peakWavenumberRadiansPerMeter, scaledElapsedTimeRootMeters,
+            [&](const OceanWaveSynthesizedPatch& patch, double combinedWeight) noexcept {
                 if (sampleSwellScale && patch.scalePopulated[0U]) {
                     const OceanWaveComplexSample swellSample = samplePeriodicCatmullRomComplexGrid(
                         patch.spatialAnalyticGrids[0U], projection.horizontalCoordinateMeters,
@@ -206,10 +161,53 @@ OceanWaveTwoScaleAnalyticSample evaluateTwoScaleDirectionalOceanWaveField(
                     result.chopElevationNormalized += combinedWeight * static_cast<double>(chopSample.realPart);
                     result.chopHilbertNormalized += combinedWeight * static_cast<double>(chopSample.imaginaryPart);
                 }
-            }
-        }
+            });
     }
     return result;
+}
+
+void synthesizeBlendedOceanWaveFaceGrids(OceanWaveThreadLocalWorkspace& workspace, std::uint64_t planetSeed,
+                                         std::uint8_t faceIndex, double windAngleRadians,
+                                         double peakWavenumberRadiansPerMeter, double scaledElapsedTimeRootMeters,
+                                         bool includeSwellScale, bool includeChopScale,
+                                         OceanWaveTwoScaleBlendedGrids& gridsOut) noexcept {
+    gridsOut.scalePopulated = {false, false};
+    if (faceIndex >= oceanWaveCubeFaceCount || (!includeSwellScale && !includeChopScale)) {
+        return;
+    }
+    const std::array<bool, oceanWaveScaleCount> scaleRequested{includeSwellScale, includeChopScale};
+    std::array<std::array<double, oceanWaveGridCellCount>, oceanWaveScaleCount> accumulatedReal{};
+    std::array<std::array<double, oceanWaveGridCellCount>, oceanWaveScaleCount> accumulatedImaginary{};
+    visitBlendedOceanWaveFacePatches(
+        workspace, planetSeed, faceIndex, 1.0, windAngleRadians, peakWavenumberRadiansPerMeter,
+        scaledElapsedTimeRootMeters, [&](const OceanWaveSynthesizedPatch& patch, double combinedWeight) noexcept {
+            for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
+                if (!scaleRequested[scaleIndex] || !patch.scalePopulated[scaleIndex]) {
+                    continue;
+                }
+                gridsOut.scalePopulated[scaleIndex] = true;
+                const OceanWaveComplexGrid& sourceGrid = patch.spatialAnalyticGrids[scaleIndex];
+                auto& realAccumulator = accumulatedReal[scaleIndex];
+                auto& imaginaryAccumulator = accumulatedImaginary[scaleIndex];
+                for (std::size_t cellIndex = 0U; cellIndex < oceanWaveGridCellCount; ++cellIndex) {
+                    realAccumulator[cellIndex] += combinedWeight * static_cast<double>(sourceGrid[cellIndex].realPart);
+                    imaginaryAccumulator[cellIndex] +=
+                        combinedWeight * static_cast<double>(sourceGrid[cellIndex].imaginaryPart);
+                }
+            }
+        });
+    for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
+        if (!gridsOut.scalePopulated[scaleIndex]) {
+            continue;
+        }
+        OceanWaveComplexGrid& destinationGrid = gridsOut.spatialAnalyticGrids[scaleIndex];
+        for (std::size_t cellIndex = 0U; cellIndex < oceanWaveGridCellCount; ++cellIndex) {
+            destinationGrid[cellIndex] = OceanWaveComplexSample{
+                static_cast<float>(accumulatedReal[scaleIndex][cellIndex]),
+                static_cast<float>(accumulatedImaginary[scaleIndex][cellIndex]),
+            };
+        }
+    }
 }
 
 } // namespace derivean::simulation::columnHydrosphere::detail

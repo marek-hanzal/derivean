@@ -181,10 +181,18 @@ double evaluateSurfaceExposureGroundRayLuminance(
         const glm::dvec3 localHitUpUnit =
             glm::normalize(observerFromCenter + localRayDirectionUnit * hitDistanceMeters);
         const double normalDotView = std::clamp(glm::dot(localHitUpUnit, -localRayDirectionUnit), 0.0, 1.0);
+        const double significantWaveHeightMeters =
+            static_cast<double>(sample.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
+        const double unresolvedSlopeVariance =
+            significantWaveHeightMeters > 1.0e-4
+                ? (0.0015 + 0.018 * simulation::math::evaluateSmoothStep(25.0, 450.0, std::max(hitDistanceMeters, 0.0)))
+                : 0.0015;
+        const double effectiveRoughness = std::clamp(std::sqrt(0.055 * 0.055 + unresolvedSlopeVariance), 0.035, 0.45);
+        const double grazingReflectance = std::max(1.0 - effectiveRoughness, 0.02037);
         const double oneMinusCosine = 1.0 - normalDotView;
         const double oneMinusSquared = oneMinusCosine * oneMinusCosine;
         const double fresnelReflectance =
-            0.02037 + (0.86 - 0.02037) * oneMinusSquared * oneMinusSquared * oneMinusCosine;
+            0.02037 + (grazingReflectance - 0.02037) * oneMinusSquared * oneMinusSquared * oneMinusCosine;
         const double waterLuminance =
             (1.0 - fresnelReflectance) * reflectedLuminance + fresnelReflectance * atmosphereProbe.meteredSkyLuminance;
         reflectedLuminance += static_cast<double>(liquidWaterFraction) * (waterLuminance - reflectedLuminance);

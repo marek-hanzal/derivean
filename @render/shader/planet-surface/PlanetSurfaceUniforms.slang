@@ -2,6 +2,7 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 #include "world/AtmosphericOpticalUniforms.slang"
+#include "world/OceanWaveFieldUniforms.slang"
 
 struct SurfaceClipmapUniforms {
     // Per ring: (minimumValidEastMeters, minimumValidSouthMeters, maximumValidEastMeters, maximumValidSouthMeters).
@@ -43,6 +44,7 @@ struct PlanetSurfaceUniforms {
     float4 chartEastWorldAndReserved;
     float4 chartUpWorldAndReserved;
     float4 chartSouthWorldAndReserved;
+    OceanWaveFieldUniforms oceanWaveField;
 };
 
 struct PlanetSurfaceVertexOutput {
