@@ -2,6 +2,7 @@
 
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
+#include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -30,8 +31,7 @@ void accumulateWaveSuperpositionHighway(const float* phasesRadians, const float*
     for (; index + laneCount <= componentCount; index += laneCount) {
         const auto phaseVector = highway::LoadU(floatTag, phasesRadians + index);
         const auto amplitudeVector = highway::LoadU(floatTag, amplitudesMeters + index);
-        highway::Vec<decltype(floatTag)> sineVector{};
-        highway::Vec<decltype(floatTag)> cosineVector{};
+        highway::Vec<decltype(floatTag)> sineVector{}, cosineVector{};
         highway::SinCos(floatTag, phaseVector, sineVector, cosineVector);
         linearAccumulator = highway::MulAdd(amplitudeVector, cosineVector, linearAccumulator);
         hilbertAccumulator = highway::MulAdd(amplitudeVector, sineVector, hilbertAccumulator);
@@ -81,27 +81,37 @@ DispersiveOceanWaveSample evaluateDispersiveOceanWaveSurface(const DispersiveOce
 
     const double targetDeepVarianceSquareMeters =
         (query.significantWaveHeightMeters * query.significantWaveHeightMeters) / 16.0;
-    std::array<double, oceanWaveSpectralBandCount> bandShoalingGain{};
-    double shoaledVarianceSquareMeters = 0.0;
-    double energyWeightedLocalWavenumber = 0.0;
-    double energyWeightedStokesFactor = 0.0;
+    const bool applyIceAttenuation =
+        std::isfinite(query.seaIceConcentrationFraction) && query.seaIceConcentrationFraction > 1.0e-4 &&
+        std::isfinite(query.marginalIcePenetrationMeters) && query.marginalIcePenetrationMeters > 0.0;
+    const bool applyFloeHeaveTransfer =
+        std::isfinite(query.floatingFloeDiameterMeters) && query.floatingFloeDiameterMeters > 0.0;
+    std::array<double, oceanWaveSpectralBandCount> bandEffectiveGain{};
+    double shoaledVarianceSquareMeters = 0.0, energyWeightedLocalWavenumber = 0.0, energyWeightedStokesFactor = 0.0;
     for (std::size_t bandIndex = 0U; bandIndex < oceanWaveSpectralBandCount; ++bandIndex) {
         const double bandShare = jonswapCache.bandShare[bandIndex];
         if (!(bandShare > 1.0e-9)) {
             continue;
         }
         const double deepWavenumber = frameTable.bandDeepWavenumber[bandIndex];
-        double localWavenumber = deepWavenumber;
-        double shoalingGain = 1.0;
-        double stokesFactor = 1.0;
+        double localWavenumber = deepWavenumber, shoalingGain = 1.0, stokesFactor = 1.0;
         // For k * d >= 12, tanh(k * d) agrees with 1.0 to 10+ digits so deep-water asymptotes are exact.
         if (deepWavenumber * depthMeters < 12.0) {
             localWavenumber = solveFentonMcKeeWavenumberRadiansPerMeter(frameTable.bandAngularFrequency[bandIndex],
                                                                         depthMeters, gravity);
             evaluateShallowBandShoalingAndStokes(localWavenumber, depthMeters, shoalingGain, stokesFactor);
         }
-        bandShoalingGain[bandIndex] = shoalingGain;
-        const double shoaledBandVariance = targetDeepVarianceSquareMeters * bandShare * shoalingGain * shoalingGain;
+        double effectiveGain = shoalingGain;
+        if (applyIceAttenuation) {
+            effectiveGain *= evaluateMeylanIceAmplitudeTransmission(
+                frameTable.bandAngularFrequency[bandIndex], query.seaIceConcentrationFraction,
+                query.seaIceThicknessMeters, query.marginalIcePenetrationMeters);
+        }
+        if (applyFloeHeaveTransfer) {
+            effectiveGain *= evaluateSquireRigidFloeHeaveTransfer(localWavenumber, query.floatingFloeDiameterMeters);
+        }
+        bandEffectiveGain[bandIndex] = effectiveGain;
+        const double shoaledBandVariance = targetDeepVarianceSquareMeters * bandShare * effectiveGain * effectiveGain;
         shoaledVarianceSquareMeters += shoaledBandVariance;
         energyWeightedLocalWavenumber += shoaledBandVariance * localWavenumber;
         energyWeightedStokesFactor += shoaledBandVariance * stokesFactor;
@@ -121,6 +131,17 @@ DispersiveOceanWaveSample evaluateDispersiveOceanWaveSurface(const DispersiveOce
     std::size_t activeDirectionCount = 0U;
     double totalDirectionWeight = 0.0;
 
+    const auto appendActiveDirection = [&](std::size_t directionIndex, double signedNormalDot, double halfCosineSquared,
+                                           double tangentWindowSquared) noexcept {
+        const double weight = tangentWindowSquared * halfCosineSquared * halfCosineSquared;
+        if (weight > 0.0) {
+            activeDirectionIndices[activeDirectionCount] = directionIndex;
+            activeDirectionNormalDots[activeDirectionCount] = signedNormalDot;
+            activeDirectionWeights[activeDirectionCount] = weight;
+            totalDirectionWeight += weight;
+            ++activeDirectionCount;
+        }
+    };
     // Exploit the 6 antipodal pairs of the icosahedral basis (axis[2p + 1] == -axis[2p]) to halve dot products.
     for (std::size_t pairIndex = 0U; pairIndex < detail::icosahedralDirectionCount; pairIndex += 2U) {
         const core::Vector3Double& basisAxis = frameTable.inverseRotatedBasisAxes[pairIndex];
@@ -135,24 +156,8 @@ DispersiveOceanWaveSample evaluateDispersiveOceanWaveSurface(const DispersiveOce
         const double windAxisDot = core::computeDotProduct(normalizedWindUnit, basisAxis);
         const double windCosine = std::clamp((windAxisDot - normalDot * surfaceWindDot) / tangentLength, -1.0, 1.0);
         // Longuet-Higgins, Cartwright & Smith (1963) directional spreading cos^(2s)(theta / 2) with s = 2.
-        const double forwardHalfCosineSquared = 0.5 * (1.0 + windCosine);
-        const double forwardWeight = tangentWindowSquared * forwardHalfCosineSquared * forwardHalfCosineSquared;
-        if (forwardWeight > 0.0) {
-            activeDirectionIndices[activeDirectionCount] = pairIndex;
-            activeDirectionNormalDots[activeDirectionCount] = normalDot;
-            activeDirectionWeights[activeDirectionCount] = forwardWeight;
-            totalDirectionWeight += forwardWeight;
-            ++activeDirectionCount;
-        }
-        const double backwardHalfCosineSquared = 0.5 * (1.0 - windCosine);
-        const double backwardWeight = tangentWindowSquared * backwardHalfCosineSquared * backwardHalfCosineSquared;
-        if (backwardWeight > 0.0) {
-            activeDirectionIndices[activeDirectionCount] = pairIndex + 1U;
-            activeDirectionNormalDots[activeDirectionCount] = -normalDot;
-            activeDirectionWeights[activeDirectionCount] = backwardWeight;
-            totalDirectionWeight += backwardWeight;
-            ++activeDirectionCount;
-        }
+        appendActiveDirection(pairIndex, normalDot, 0.5 * (1.0 + windCosine), tangentWindowSquared);
+        appendActiveDirection(pairIndex + 1U, -normalDot, 0.5 * (1.0 - windCosine), tangentWindowSquared);
     }
     if (!(totalDirectionWeight > 1.0e-12) || activeDirectionCount == 0U) {
         return result;
@@ -175,12 +180,11 @@ DispersiveOceanWaveSample evaluateDispersiveOceanWaveSurface(const DispersiveOce
     for (std::size_t bandIndex = 0U; bandIndex < oceanWaveSpectralBandCount; ++bandIndex) {
         const double bandShare = jonswapCache.bandShare[bandIndex];
         bandAmplitudeMeters[bandIndex] =
-            bandShare > 1.0e-9 ? (commonAmplitudeScale * std::sqrt(bandShare) * bandShoalingGain[bandIndex]) : 0.0;
+            bandShare > 1.0e-9 ? (commonAmplitudeScale * std::sqrt(bandShare) * bandEffectiveGain[bandIndex]) : 0.0;
     }
 
     const double inverseTotalDirectionWeight = 1.0 / totalDirectionWeight;
-    std::array<float, detail::oceanWaveComponentCount> componentPhasesRadians{};
-    std::array<float, detail::oceanWaveComponentCount> componentAmplitudesMeters{};
+    std::array<float, detail::oceanWaveComponentCount> componentPhasesRadians{}, componentAmplitudesMeters{};
     std::size_t componentCount = 0U;
 
     for (std::size_t activeSlot = 0U; activeSlot < activeDirectionCount; ++activeSlot) {
@@ -229,8 +233,12 @@ DispersiveOceanWaveSample evaluateDispersiveOceanWaveSurface(const DispersiveOce
     const double crestAlignment = math::evaluateSmoothStep(
         0.18, 0.72, elevationDeltaMeters / std::max(0.35 * effectiveSignificantHeightMeters, 0.08));
 
+    // Smoothly suppress liquid whitecap breaking on solid floating sea-ice floes while keeping open leads active.
+    const double openSurfaceFactor =
+        applyFloeHeaveTransfer ? (1.0 - math::evaluateSmoothStep(0.5, 4.0, query.floatingFloeDiameterMeters)) : 1.0;
     result.elevationDeltaMeters = elevationDeltaMeters;
-    result.breakingFraction = std::clamp(onsetBreakingStrength * crestAlignment * shorelineDepthTaper, 0.0, 1.0);
+    result.breakingFraction =
+        std::clamp(onsetBreakingStrength * crestAlignment * shorelineDepthTaper * openSurfaceFactor, 0.0, 1.0);
     result.effectiveSignificantHeightMeters = effectiveSignificantHeightMeters;
     result.breakingHeightLimitMeters = breakingLimitMeters;
     return result;

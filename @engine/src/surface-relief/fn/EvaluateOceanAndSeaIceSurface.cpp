@@ -49,13 +49,10 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
             .dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f},
         };
     }
-    const auto& cellWaterDepthMeters = hydrosphere.cellWaterDepthMeters;
-    const auto& cellWaterSurfaceElevationMeters = hydrosphere.cellWaterSurfaceElevationMeters;
-    const auto& cellSurfaceIceFraction = hydrosphere.cellSurfaceIceFraction;
-    const auto& cellSeaIceThicknessMeters = hydrosphere.cellSeaIceThicknessMeters;
-    const std::size_t cellCount = cellWaterDepthMeters.size();
-    if (cellCount == 0U || cellWaterSurfaceElevationMeters.size() != cellCount || vertexCellIndices[0U] >= cellCount ||
-        vertexCellIndices[1U] >= cellCount || vertexCellIndices[2U] >= cellCount) {
+    const std::size_t cellCount = hydrosphere.cellWaterDepthMeters.size();
+    if (cellCount == 0U || hydrosphere.cellWaterSurfaceElevationMeters.size() != cellCount ||
+        vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
+        vertexCellIndices[2U] >= cellCount) {
         return;
     }
 
@@ -63,18 +60,18 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     double weightedWaterSurfaceElevation = 0.0;
     double weightedIceFraction = 0.0;
     double weightedIceThickness = 0.0;
-    const bool hasIceData = cellSurfaceIceFraction.size() == cellCount && cellSeaIceThicknessMeters.size() == cellCount;
+    const bool hasIceData = hydrosphere.cellSurfaceIceFraction.size() == cellCount &&
+                            hydrosphere.cellSeaIceThicknessMeters.size() == cellCount;
 
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCellIndices[corner];
-        const double depth = static_cast<double>(cellWaterDepthMeters[cellIndex]);
-        if (depth > 0.0) {
+        if (static_cast<double>(hydrosphere.cellWaterDepthMeters[cellIndex]) > 0.0) {
             const double weight = std::max(0.0, barycentricWeights[corner]);
             wetWeightSum += weight;
-            weightedWaterSurfaceElevation += weight * cellWaterSurfaceElevationMeters[cellIndex];
+            weightedWaterSurfaceElevation += weight * hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
             if (hasIceData) {
-                weightedIceFraction += weight * static_cast<double>(cellSurfaceIceFraction[cellIndex]);
-                weightedIceThickness += weight * static_cast<double>(cellSeaIceThicknessMeters[cellIndex]);
+                weightedIceFraction += weight * static_cast<double>(hydrosphere.cellSurfaceIceFraction[cellIndex]);
+                weightedIceThickness += weight * static_cast<double>(hydrosphere.cellSeaIceThicknessMeters[cellIndex]);
             }
         }
     }
@@ -96,9 +93,9 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     double dryBelowWaterWeight = 0.0;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCellIndices[corner];
-        if (!(cellWaterDepthMeters[cellIndex] > 0.0)) {
+        if (!(hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f)) {
             const double submergenceMeters =
-                localWaterSurfaceElevationMeters - cellWaterSurfaceElevationMeters[cellIndex];
+                localWaterSurfaceElevationMeters - hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
             if (submergenceMeters > 0.0) {
                 dryBelowWaterWeight +=
                     std::max(0.0, barycentricWeights[corner]) * magmaCrustSmoothRamp(submergenceMeters, 0.0, 1.0);
@@ -120,7 +117,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
         decompositionOut->hasWater = true;
         populateOceanWindWaveDecomposition(hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum,
-                                           wetDomainWeight, localIceFraction, *decompositionOut);
+                                           wetDomainWeight, *decompositionOut);
     }
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     glm::vec3 waterAlbedo{};
@@ -128,12 +125,11 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         waterAlbedo = evaluatePopeFryWaterAlbedoRgb(*matteAlbedoRgbInOut, effectiveWaterDepthMeters);
         *matteAlbedoRgbInOut = waterAlbedo;
     }
-
     if (!hasIceData || !(localIceFraction > 1.0e-4)) {
         return;
     }
 
-    // Clamp grounded shallow coastal ice thickness by available water depth and taper freeboard smoothly at shore.
+    // Clamp grounded coastal ice thickness by available water depth and taper freeboard smoothly at shore.
     const double maximumFloatingThicknessMeters =
         effectiveWaterDepthMeters / (simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter /
                                      simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
@@ -145,25 +141,25 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         std::min(localIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio, 2.5) *
         shorelineIceTaper * iceMarginTaper;
 
-    // Strictly resolution-independent canonical 0.25 m elevation filter width ensures bit-for-bit agreement across
-    // quadtree LOD seams (8 m..8192 m) and all authoritative datum / collision samplers (zero geometric cracks).
+    // Canonical 0.25 m elevation filter width ensures exact agreement across LOD seams and collision samplers.
     constexpr double canonicalElevationFilterWidthMeters = 0.25;
     const double effectiveAlbedoFilterWidthMeters = filterWidthMeters <= 0.55 ? 0.25 : filterWidthMeters;
     const glm::dvec3 worldMeters = surfaceDirectionUnit * std::max(planetRadiusMeters, 10'000.0);
     const std::uint64_t seaIceSeed = derivePlanetarySeaIceFloeSeed(planetSeed);
-    const double openLeadExpansion = 1.0 - localIceFraction;
+    const double localFlexuralBreakup =
+        interpolateSeaIceFlexuralBreakupFraction(hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum);
+    const std::array<double, 3U> flexuralReliefWeights = computeSeaIceFlexuralScaleWeights(localFlexuralBreakup);
+    const double openLeadExpansion = std::clamp((1.0 - localIceFraction) + 0.08 * localFlexuralBreakup, 0.0, 1.0);
 
-    double combinedFloeCoverage = 0.0;
-    double combinedPressureRidge = 0.0;
-    double combinedAlbedoFloeCoverage = 0.0;
-    double combinedEdgeMask = 0.0;
-    double combinedSurfaceRoughness = 0.0;
-    double reliefWeightSum = 0.0;
-    double albedoWeightSum = 0.0;
-    double totalCascadeAlbedoWeight = 0.0;
+    double combinedFloeCoverage = 0.0, combinedFloeDiameterNumerator = 0.0, combinedPressureRidge = 0.0;
+    double combinedAlbedoFloeCoverage = 0.0, combinedEdgeMask = 0.0, combinedSurfaceRoughness = 0.0;
+    double reliefWeightSum = 0.0, albedoWeightSum = 0.0, totalCascadeAlbedoWeight = 0.0;
 
-    for (const SeaIceFloeScaleDescriptor& descriptor : seaIceFloeScaleCascade) {
-        totalCascadeAlbedoWeight += descriptor.albedoWeight;
+    for (std::size_t scaleIndex = 0U; scaleIndex < seaIceFloeScaleCascade.size(); ++scaleIndex) {
+        const SeaIceFloeScaleDescriptor& descriptor = seaIceFloeScaleCascade[scaleIndex];
+        const double reliefScaleWeight = flexuralReliefWeights[scaleIndex];
+        const double effectiveAlbedoWeight = descriptor.albedoWeight * (reliefScaleWeight / descriptor.reliefWeight);
+        totalCascadeAlbedoWeight += effectiveAlbedoWeight;
         const detail::MagmaCrustVoronoiPlateHit hit =
             detail::evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seaIceSeed ^ descriptor.seedSalt);
         const double leadHalfWidth =
@@ -182,18 +178,19 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
             floeInterior * (1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, leadHalfWidth,
                                                        leadHalfWidth + 0.05 * descriptor.cellSizeMeters));
 
-        combinedFloeCoverage += descriptor.reliefWeight * floeInterior;
-        combinedPressureRidge += descriptor.reliefWeight * pressureRidge * localIceFraction;
-        combinedSurfaceRoughness +=
-            descriptor.reliefWeight * (0.12 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness);
-        reliefWeightSum += descriptor.reliefWeight;
+        combinedFloeCoverage += reliefScaleWeight * floeInterior;
+        combinedFloeDiameterNumerator += reliefScaleWeight * floeInterior * descriptor.cellSizeMeters;
+        combinedPressureRidge +=
+            reliefScaleWeight * pressureRidge * localIceFraction * (1.0 - 0.65 * localFlexuralBreakup);
+        combinedSurfaceRoughness += reliefScaleWeight * (0.12 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness);
+        reliefWeightSum += reliefScaleWeight;
 
         if (!elevationOnly) {
             const double albedoFadeOut =
                 1.0 - magmaCrustSmoothRamp(effectiveAlbedoFilterWidthMeters, 0.14 * descriptor.cellSizeMeters,
                                            0.42 * descriptor.cellSizeMeters);
             if (albedoFadeOut > 1.0e-4) {
-                const double scaleWeight = albedoFadeOut * descriptor.albedoWeight;
+                const double scaleWeight = albedoFadeOut * effectiveAlbedoWeight;
                 combinedAlbedoFloeCoverage += scaleWeight * floeInterior;
                 combinedEdgeMask = std::max(combinedEdgeMask, scaleWeight * edgeBand);
                 albedoWeightSum += scaleWeight;
@@ -203,13 +200,21 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
 
     const double floePresence =
         reliefWeightSum > 0.0 ? std::clamp(combinedFloeCoverage / reliefWeightSum, 0.0, 1.0) : localIceFraction;
+    const double dominantFloeDiameterMeters =
+        combinedFloeCoverage > 1.0e-5 ? (combinedFloeDiameterNumerator / combinedFloeCoverage) : 0.0;
     const double meanPressureRidge = reliefWeightSum > 0.0 ? (combinedPressureRidge / reliefWeightSum) : 0.0;
     const double meanRoughness = reliefWeightSum > 0.0 ? (combinedSurfaceRoughness / reliefWeightSum) : 0.0;
     const double freeboardDeltaMeters = archimedesFreeboardMeters * floePresence *
                                         std::clamp(0.84 + meanRoughness + 0.42 * meanPressureRidge, 0.25, 1.45);
     elevationMetersInOut += freeboardDeltaMeters;
     if (decompositionOut != nullptr) {
+        const double inFloeIceThicknessMeters =
+            std::min(localIceThicknessMeters / std::max(localIceFraction, 0.05), maximumFloatingThicknessMeters);
         decompositionOut->seaIceFreeboardDeltaMeters = freeboardDeltaMeters;
+        decompositionOut->seaIceConcentrationFraction = static_cast<float>(localIceFraction);
+        decompositionOut->seaIceThicknessMeters = static_cast<float>(inFloeIceThicknessMeters);
+        decompositionOut->effectiveFloeDiameterMeters =
+            static_cast<float>(floePresence * dominantFloeDiameterMeters * shorelineIceTaper * iceMarginTaper);
     }
 
     if (!elevationOnly) {

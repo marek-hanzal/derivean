@@ -1,9 +1,12 @@
 #include "SimulationTestSupport.hpp"
 
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
+#include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
+#include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -15,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::test {
@@ -195,6 +199,79 @@ bool checkOceanWindWaveCoreLaws() {
     const auto vacuumSample = evaluateDispersiveOceanWaveSurface(vacuumQuery);
     passed &= (vacuumSample.elevationDeltaMeters == 0.0 && vacuumSample.breakingFraction == 0.0);
 
+    // 7. Meylan, Bennetts & Kohout (2014) IC4M2 frequency-dependent wave attenuation in sea ice.
+    const double expectedRateTenSeconds = 2.12e-3 * 0.01 + 4.59e-2 * 1.0e-4;
+    const double evaluatedRateTenSeconds = evaluateMeylanIceEnergyAttenuationRatePerMeter(0.10, 1.0, 1.0);
+    passed &= (std::abs(evaluatedRateTenSeconds - expectedRateTenSeconds) < 1.0e-12);
+    passed &= (std::abs(evaluateMeylanIceEnergyAttenuationRatePerMeter(0.10, 1.0, 4.0) - 2.0 * expectedRateTenSeconds) <
+               1.0e-12);
+    passed &= (std::abs(evaluateMeylanIceEnergyAttenuationRatePerMeter(0.10, 1.0, 0.25) -
+                        0.5 * expectedRateTenSeconds) < 1.0e-12);
+    // Continuous zero-thickness behavior: h = 0 m gives zero attenuation with monotonic increase across thin ice.
+    const double zeroThicknessRate = evaluateMeylanIceEnergyAttenuationRatePerMeter(0.10, 1.0, 0.0);
+    const double thinIceRate = evaluateMeylanIceEnergyAttenuationRatePerMeter(0.10, 1.0, 0.04);
+    passed &= (zeroThicknessRate == 0.0 && thinIceRate > 0.0 && thinIceRate < 0.25 * expectedRateTenSeconds);
+    const double swellAngularFrequencyTenSeconds = (2.0 * std::numbers::pi) / 10.0;
+    const double expectedTransmissionOneHundredKilometers = std::exp(-0.5 * expectedRateTenSeconds * 1.0e5);
+    passed &= (std::abs(evaluateMeylanIceAmplitudeTransmission(swellAngularFrequencyTenSeconds, 1.0, 1.0, 1.0e5) -
+                        expectedTransmissionOneHundredKilometers) < 1.0e-12);
+    passed &= (evaluateMeylanIceAmplitudeTransmission(swellAngularFrequencyTenSeconds, 0.0, 1.0, 1.0e5) == 1.0);
+    passed &= (evaluateMeylanIceAmplitudeTransmission(swellAngularFrequencyTenSeconds, 0.9, 1.0, 0.0) == 1.0);
+    // Short wind chop (T = 4 s) decays dramatically faster than long ocean swell (T = 12 s) across 30 km of pack ice.
+    const double chopTransmissionThirtyKilometers =
+        evaluateMeylanIceAmplitudeTransmission((2.0 * std::numbers::pi) / 4.0, 0.9, 1.0, 3.0e4);
+    const double swellTransmissionThirtyKilometers =
+        evaluateMeylanIceAmplitudeTransmission((2.0 * std::numbers::pi) / 12.0, 0.9, 1.0, 3.0e4);
+    passed &= (chopTransmissionThirtyKilometers < 0.05 && swellTransmissionThirtyKilometers > 0.70);
+
+    // 8. Squire et al. (1995) Archimedean rigid floating-floe heave transfer |sinc(k * D / 2)|.
+    passed &= (evaluateSquireRigidFloeHeaveTransfer(0.001, 420.0) > 0.99);
+    const double chopWavenumber = std::numbers::pi / 10.0; // lambda = 20 m
+    const double brashFloeHeave = evaluateSquireRigidFloeHeaveTransfer(chopWavenumber, 16.0);
+    const double tabularFloeHeave = evaluateSquireRigidFloeHeaveTransfer(chopWavenumber, 420.0);
+    passed &= (brashFloeHeave > 0.20 && tabularFloeHeave < 0.03);
+
+    DispersiveOceanWaveQuery marginalIceOpenLeadQuery = deepQuery;
+    marginalIceOpenLeadQuery.peakWavePeriodSeconds = 6.5;
+    marginalIceOpenLeadQuery.significantWaveHeightMeters = 3.5;
+    marginalIceOpenLeadQuery.seaIceConcentrationFraction = 0.85;
+    marginalIceOpenLeadQuery.seaIceThicknessMeters = 1.2;
+    marginalIceOpenLeadQuery.marginalIcePenetrationMeters = 5.0e3;
+    marginalIceOpenLeadQuery.floatingFloeDiameterMeters = 0.0;
+    DispersiveOceanWaveQuery marginalIceBrashFloeQuery = marginalIceOpenLeadQuery;
+    marginalIceBrashFloeQuery.floatingFloeDiameterMeters = 16.0;
+    DispersiveOceanWaveQuery marginalIceTabularFloeQuery = marginalIceOpenLeadQuery;
+    marginalIceTabularFloeQuery.floatingFloeDiameterMeters = 420.0;
+    DispersiveOceanWaveQuery marginalIceDeepPackQuery = marginalIceOpenLeadQuery;
+    marginalIceDeepPackQuery.marginalIcePenetrationMeters = 2.5e5;
+    const auto openLeadSample = evaluateDispersiveOceanWaveSurface(marginalIceOpenLeadQuery);
+    const auto brashFloeSample = evaluateDispersiveOceanWaveSurface(marginalIceBrashFloeQuery);
+    const auto tabularFloeSample = evaluateDispersiveOceanWaveSurface(marginalIceTabularFloeQuery);
+    const auto deepPackSample = evaluateDispersiveOceanWaveSurface(marginalIceDeepPackQuery);
+    passed &= (openLeadSample.effectiveSignificantHeightMeters > 1.0);
+    passed &=
+        (brashFloeSample.effectiveSignificantHeightMeters < openLeadSample.effectiveSignificantHeightMeters &&
+         tabularFloeSample.effectiveSignificantHeightMeters < 0.35 * brashFloeSample.effectiveSignificantHeightMeters);
+    passed &=
+        (deepPackSample.effectiveSignificantHeightMeters < 0.15 * openLeadSample.effectiveSignificantHeightMeters);
+    passed &= (brashFloeSample.breakingFraction == 0.0 && tabularFloeSample.breakingFraction == 0.0);
+
+    // Non-finite floatingFloeDiameterMeters must never leak NaN into breakingFraction.
+    DispersiveOceanWaveQuery nonFiniteFloeQuery = breakerQuery;
+    nonFiniteFloeQuery.floatingFloeDiameterMeters = std::numeric_limits<double>::quiet_NaN();
+    const auto nonFiniteFloeSample = evaluateDispersiveOceanWaveSurface(nonFiniteFloeQuery);
+    passed &=
+        std::isfinite(nonFiniteFloeSample.elevationDeltaMeters) && std::isfinite(nonFiniteFloeSample.breakingFraction);
+
+    // 9. Timco & Weeks (2010) thin-plate flexural wave-bending strain and storm breakup transition.
+    const double swellWavenumber = ((2.0 * std::numbers::pi) / 10.0) * ((2.0 * std::numbers::pi) / 10.0) / earthGravity;
+    const double calmStrain = evaluateTimcoWeeksFlexuralStrain(1.0, swellWavenumber, 0.08);
+    const double stormStrain = evaluateTimcoWeeksFlexuralStrain(1.0, swellWavenumber, 4.0);
+    passed &= (calmStrain < 0.6 * seaIceCriticalFlexuralStrain &&
+               evaluateSeaIceFlexuralBreakupFraction(1.0, swellWavenumber, 0.08) == 0.0);
+    passed &= (stormStrain > 1.8 * seaIceCriticalFlexuralStrain &&
+               evaluateSeaIceFlexuralBreakupFraction(1.0, swellWavenumber, 4.0) == 1.0);
+
     if (!passed) {
         std::fprintf(
             stderr,
@@ -310,9 +387,162 @@ bool checkPlanetaryOceanWindAndFetchIntegration() {
         passed &= (sample.significantWaveHeightMeters == 0.0f && sample.windSpeedTenMetersPerSecond == 0.0f);
     }
 
+    // Marginal Ice Zone propagation check on a compact L3 mesh whose neighbor spacing (~140 km, matching Earth
+    // L6 ~111 km) resolves both active penetration (< 300 km) and deep interior pack-ice cutoff (> 300 km).
+    planetColumns::PlanetParameters marginalIceParameters{};
+    marginalIceParameters.seed = 42U;
+    marginalIceParameters.subdivisionLevel = 3U;
+    marginalIceParameters.enableAtmosphere = true;
+    auto marginalIceInitialized = planetEvolution::initializePlanetColumns(marginalIceParameters);
+    if (!marginalIceInitialized) {
+        std::fprintf(stderr, "[FAIL] OceanWindWaveTests: marginal ice initializePlanetColumns failed\n");
+        return false;
+    }
+    auto marginalIceColumns = std::move(*marginalIceInitialized);
+    auto scaledGrid = std::make_shared<world::voronoiSphere::VoronoiSphereGrid>(*marginalIceColumns.grid);
+    const double radiusScale = 1.0e6 / std::max(scaledGrid->planetRadiusMeters, 1.0);
+    scaledGrid->planetRadiusMeters = 1.0e6;
+    for (double& area : scaledGrid->cellAreasSquareMeters) {
+        area *= radiusScale * radiusScale;
+    }
+    marginalIceColumns.grid = scaledGrid;
+    const auto& marginalIceGrid = *marginalIceColumns.grid;
+    marginalIceColumns.atmosphere.surfacePressurePascals = 101'325.0;
+    marginalIceColumns.atmosphere.meanMolarMassKilogramsPerMole = 0.02897;
+    marginalIceColumns.atmosphere.effectiveBondAlbedo = 0.30;
+    marginalIceColumns.atmosphere.infraredOpticalDepth = 1.0;
+    const std::uint32_t marginalIceCellCount = marginalIceColumns.columnCount();
+    for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+        const auto& direction = marginalIceGrid.cellDirections[cellIndex];
+        const double area = marginalIceGrid.cellAreasSquareMeters[cellIndex];
+        marginalIceColumns.elevationMeters[cellIndex] = -2000.0;
+        marginalIceColumns.waterMassKilograms[cellIndex] =
+            2000.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        marginalIceColumns.surfaceTemperatureKelvin[cellIndex] = 290.0 - 45.0 * std::abs(direction.coordinateY);
+        if (direction.coordinateY > 0.60) {
+            marginalIceColumns.surfaceIceFraction[cellIndex] = 0.95;
+            marginalIceColumns.surfaceIceMassKilograms[cellIndex] = 1.2 * area * seaIceDensityKilogramsPerCubicMeter;
+        } else {
+            marginalIceColumns.surfaceIceFraction[cellIndex] = 0.0;
+            marginalIceColumns.surfaceIceMassKilograms[cellIndex] = 0.0;
+        }
+    }
+    const auto marginalIceSerial = evaluatePlanetaryOceanWindAndFetch(marginalIceColumns, 1.0e17, nullptr);
+    const auto marginalIceParallel = evaluatePlanetaryOceanWindAndFetch(marginalIceColumns, 1.0e17, &workQueue);
+    passed &= marginalIceSerial.hasAnyWindWaves && marginalIceParallel.hasAnyWindWaves;
+    std::size_t activeMarginalIcePackCells = 0U;
+    std::size_t fracturedMarginalIceCells = 0U;
+    std::size_t deepInteriorPackCells = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+        const auto& first = marginalIceSerial.columnSamples[cellIndex];
+        const auto& second = marginalIceParallel.columnSamples[cellIndex];
+        passed &= (first.significantWaveHeightMeters == second.significantWaveHeightMeters &&
+                   first.peakWavePeriodSeconds == second.peakWavePeriodSeconds &&
+                   first.dominantWaveDirectionX == second.dominantWaveDirectionX &&
+                   first.dominantWaveDirectionY == second.dominantWaveDirectionY &&
+                   first.dominantWaveDirectionZ == second.dominantWaveDirectionZ &&
+                   first.marginalIcePenetrationMeters == second.marginalIcePenetrationMeters &&
+                   first.seaIceFlexuralBreakupFraction == second.seaIceFlexuralBreakupFraction);
+        if (marginalIceColumns.surfaceIceFraction[cellIndex] >= 0.90) {
+            if (first.marginalIcePenetrationMeters > 0.0f &&
+                first.marginalIcePenetrationMeters < static_cast<float>(maximumMarginalIceZonePropagationMeters) &&
+                first.significantWaveHeightMeters > 0.4f) {
+                ++activeMarginalIcePackCells;
+                if (first.seaIceFlexuralBreakupFraction > 0.20f) {
+                    ++fracturedMarginalIceCells;
+                }
+            } else if (first.marginalIcePenetrationMeters ==
+                           static_cast<float>(maximumMarginalIceZonePropagationMeters) &&
+                       first.significantWaveHeightMeters == 0.0f && first.seaIceFlexuralBreakupFraction == 0.0f) {
+                ++deepInteriorPackCells;
+            }
+        } else {
+            passed &= (first.marginalIcePenetrationMeters == 0.0f);
+        }
+    }
+    passed &= (activeMarginalIcePackCells >= 4U && fracturedMarginalIceCells >= 2U && deepInteriorPackCells >= 2U);
+
+    // Shallow coastal shelf check: finite-depth wavenumber k^2 amplification increases flexural breakup over a 6 m
+    // shelf relative to a 2000 m deep ocean under moderate incident swell.
+    auto shallowShelfColumns = marginalIceColumns;
+    for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+        if (shallowShelfColumns.surfaceIceFraction[cellIndex] >= 0.90) {
+            const double area = marginalIceGrid.cellAreasSquareMeters[cellIndex];
+            shallowShelfColumns.elevationMeters[cellIndex] = -6.0;
+            shallowShelfColumns.waterMassKilograms[cellIndex] =
+                6.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            shallowShelfColumns.surfaceIceMassKilograms[cellIndex] = 0.8 * area * seaIceDensityKilogramsPerCubicMeter;
+        }
+    }
+    auto deepShelfControlColumns = shallowShelfColumns;
+    for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+        if (deepShelfControlColumns.surfaceIceFraction[cellIndex] >= 0.90) {
+            const double area = marginalIceGrid.cellAreasSquareMeters[cellIndex];
+            deepShelfControlColumns.elevationMeters[cellIndex] = -2000.0;
+            deepShelfControlColumns.waterMassKilograms[cellIndex] =
+                2000.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        }
+    }
+    const auto shallowShelfField = evaluatePlanetaryOceanWindAndFetch(shallowShelfColumns, 1.0e17, nullptr);
+    const auto deepShelfControlField = evaluatePlanetaryOceanWindAndFetch(deepShelfControlColumns, 1.0e17, nullptr);
+    double shallowBreakupSum = 0.0;
+    double deepBreakupSum = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+        if (shallowShelfColumns.surfaceIceFraction[cellIndex] >= 0.90) {
+            shallowBreakupSum +=
+                static_cast<double>(shallowShelfField.columnSamples[cellIndex].seaIceFlexuralBreakupFraction);
+            deepBreakupSum +=
+                static_cast<double>(deepShelfControlField.columnSamples[cellIndex].seaIceFlexuralBreakupFraction);
+        }
+    }
+    passed &= (shallowBreakupSum > deepBreakupSum + 0.25);
+
+    // Calm-cove anti-shadowing check: a sheltered 0.02 m coastal cove directly adjacent to pack ice must not block a
+    // neighboring 4.0 m open-ocean storm cell from propagating swell into the ice pack.
+    {
+        PlanetaryOceanWindWaveField coveField = marginalIceSerial;
+        std::vector<std::uint8_t> coveOpenWaterMask(marginalIceCellCount, 0U);
+        std::uint32_t testedPackCell = marginalIceCellCount;
+        for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount; ++cellIndex) {
+            if (marginalIceColumns.surfaceIceFraction[cellIndex] < 0.15) {
+                coveOpenWaterMask[cellIndex] = 1U;
+            }
+            coveField.columnSamples[cellIndex] = ColumnOceanWindWaveSample{};
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < marginalIceCellCount && testedPackCell >= marginalIceCellCount;
+             ++cellIndex) {
+            if (marginalIceColumns.surfaceIceFraction[cellIndex] < 0.90) {
+                continue;
+            }
+            std::vector<std::uint32_t> adjacentOpenCells;
+            const std::uint8_t neighborCount = marginalIceGrid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t neighborIndex = marginalIceGrid.cellNeighborIndices[cellIndex][slot];
+                if (neighborIndex < marginalIceCellCount && coveOpenWaterMask[neighborIndex] != 0U) {
+                    adjacentOpenCells.push_back(neighborIndex);
+                }
+            }
+            if (adjacentOpenCells.size() >= 2U) {
+                testedPackCell = cellIndex;
+                coveField.columnSamples[adjacentOpenCells[0U]].significantWaveHeightMeters = 0.02f;
+                coveField.columnSamples[adjacentOpenCells[0U]].peakWavePeriodSeconds = 4.0f;
+                coveField.columnSamples[adjacentOpenCells[0U]].dominantWaveDirectionY = 1.0f;
+                coveField.columnSamples[adjacentOpenCells[1U]].significantWaveHeightMeters = 4.0f;
+                coveField.columnSamples[adjacentOpenCells[1U]].peakWavePeriodSeconds = 10.0f;
+                coveField.columnSamples[adjacentOpenCells[1U]].dominantWaveDirectionY = 1.0f;
+            }
+        }
+        propagateMarginalIceZoneSwell(marginalIceGrid, marginalIceColumns, coveOpenWaterMask, coveField);
+        passed &= (testedPackCell < marginalIceCellCount &&
+                   coveField.columnSamples[testedPackCell].significantWaveHeightMeters > 2.0f);
+    }
+
     if (!passed) {
-        std::fprintf(stderr, "[FAIL] OceanWindWaveTests integration failed (minFetch=%.0f maxFetch=%.0f maxHs=%.3f)\n",
-                     minimumCoastalFetch, maximumOpenOceanFetch, maximumOpenOceanHeight);
+        std::fprintf(stderr,
+                     "[FAIL] OceanWindWaveTests integration failed (minFetch=%.0f maxFetch=%.0f maxHs=%.3f "
+                     "activePack=%zu fractured=%zu deepPack=%zu shallowBreakup=%.3f deepBreakup=%.3f)\n",
+                     minimumCoastalFetch, maximumOpenOceanFetch, maximumOpenOceanHeight, activeMarginalIcePackCells,
+                     fracturedMarginalIceCells, deepInteriorPackCells, shallowBreakupSum, deepBreakupSum);
     }
     return passed;
 }

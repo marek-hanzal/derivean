@@ -15,6 +15,8 @@ struct ColumnOceanWindWaveSample {
     float dominantWaveDirectionX = 0.0f;
     float dominantWaveDirectionY = 0.0f;
     float dominantWaveDirectionZ = 0.0f;
+    float marginalIcePenetrationMeters = 0.0f;
+    float seaIceFlexuralBreakupFraction = 0.0f;
 };
 
 struct PlanetaryOceanWindWaveField {

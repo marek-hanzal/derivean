@@ -17,6 +17,8 @@ struct SurfaceHydrosphereReliefFields {
     std::vector<float> cellOceanWindDirectionX;
     std::vector<float> cellOceanWindDirectionY;
     std::vector<float> cellOceanWindDirectionZ;
+    std::vector<float> cellMarginalIcePenetrationMeters;
+    std::vector<float> cellSeaIceFlexuralBreakupFraction;
 };
 
 } // namespace derivean::engine::surfaceExplorer

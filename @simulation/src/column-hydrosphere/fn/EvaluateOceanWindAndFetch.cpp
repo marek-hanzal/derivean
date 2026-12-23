@@ -4,6 +4,7 @@
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/EvaluatePlanetaryOceanSurfaceWind.hpp"
+#include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -217,6 +218,9 @@ PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(const planetColum
             field.hasAnyWindWaves = true;
             break;
         }
+    }
+    if (field.hasAnyWindWaves) {
+        propagateMarginalIceZoneSwell(grid, columns, openWaterMask, field);
     }
     return field;
 }

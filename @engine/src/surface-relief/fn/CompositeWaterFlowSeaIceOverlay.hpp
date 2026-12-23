@@ -87,6 +87,10 @@ inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapsho
                 .elapsedSeconds = localFlow.sessionElapsedSeconds,
                 .planetSeed = localFlow.worldCrustSeed,
                 .filterWidthMeters = filterWidthMeters,
+                .seaIceConcentrationFraction = static_cast<double>(oceanState.seaIceConcentrationFraction),
+                .seaIceThicknessMeters = static_cast<double>(oceanState.seaIceThicknessMeters),
+                .marginalIcePenetrationMeters = static_cast<double>(oceanState.marginalIcePenetrationMeters),
+                .floatingFloeDiameterMeters = static_cast<double>(oceanState.effectiveFloeDiameterMeters),
             });
     elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
                                     elevationMetersInOut + flowBlendWeight * waveSample.elevationDeltaMeters);

@@ -58,4 +58,18 @@ inline constexpr std::array<double, oceanWaveSpectralBandCount> oceanWaveDeepWav
     220.0, 118.0, 64.0, 35.0, 19.0, 10.5,
 };
 
+// Meylan, Bennetts & Kohout (2014) GRL 41(14) 5046-5051 Antarctic MIZ spectral energy attenuation (WAVEWATCH III
+// IC4M2, docs/credits.md): alpha_E(f) = c_ice * (2.12e-3 * f^2 + 4.59e-2 * f^4) [1/m].
+inline constexpr double meylanIceAttenuationQuadraticCoefficientSecondsSquaredPerMeter = 2.12e-3;
+inline constexpr double meylanIceAttenuationQuarticCoefficientSecondsFourthPerMeter = 4.59e-2;
+inline constexpr double meylanReferenceIceThicknessMeters = 1.0;
+inline constexpr double maximumMarginalIceZonePropagationMeters = 3.0e5;
+
+// Timco & Weeks (2010) Cold Regions Sci. Technol. 60(2) 107-129 first-year sea-ice flexural failure properties
+// (docs/credits.md): nominal flexural strength 0.5 MPa, effective flexural modulus 5.0 GPa -> critical strain 1e-4.
+inline constexpr double seaIceFlexuralStrengthPascals = 5.0e5;
+inline constexpr double seaIceEffectiveFlexuralModulusPascals = 5.0e9;
+inline constexpr double seaIceCriticalFlexuralStrain =
+    seaIceFlexuralStrengthPascals / seaIceEffectiveFlexuralModulusPascals;
+
 } // namespace derivean::simulation::columnHydrosphere

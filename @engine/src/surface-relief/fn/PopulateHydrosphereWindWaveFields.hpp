@@ -35,6 +35,8 @@ inline void populateHydrosphereWindWaveFields(const planetRun::Snapshot& snapsho
     hydrosphereOut.cellOceanWindDirectionX.resize(cellCount, 0.0f);
     hydrosphereOut.cellOceanWindDirectionY.resize(cellCount, 0.0f);
     hydrosphereOut.cellOceanWindDirectionZ.resize(cellCount, 0.0f);
+    hydrosphereOut.cellMarginalIcePenetrationMeters.resize(cellCount, 0.0f);
+    hydrosphereOut.cellSeaIceFlexuralBreakupFraction.resize(cellCount, 0.0f);
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& sample = windWaveField.columnSamples[cellIndex];
         hydrosphereOut.cellOceanSignificantWaveHeightMeters[cellIndex] = sample.significantWaveHeightMeters;
@@ -42,6 +44,8 @@ inline void populateHydrosphereWindWaveFields(const planetRun::Snapshot& snapsho
         hydrosphereOut.cellOceanWindDirectionX[cellIndex] = sample.dominantWaveDirectionX;
         hydrosphereOut.cellOceanWindDirectionY[cellIndex] = sample.dominantWaveDirectionY;
         hydrosphereOut.cellOceanWindDirectionZ[cellIndex] = sample.dominantWaveDirectionZ;
+        hydrosphereOut.cellMarginalIcePenetrationMeters[cellIndex] = sample.marginalIcePenetrationMeters;
+        hydrosphereOut.cellSeaIceFlexuralBreakupFraction[cellIndex] = sample.seaIceFlexuralBreakupFraction;
     }
 }
 

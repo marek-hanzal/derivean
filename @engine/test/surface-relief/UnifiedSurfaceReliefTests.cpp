@@ -3424,6 +3424,214 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                     return false;
                 }
             }
+
+            // 10. Slice W3 Marginal Ice Zone wave-ice interaction: end-to-end prepareSurfaceRelief propagation and
+            // UnifiedAuthoritativeElevationSampler / sampleAuthoritativeSurfaceDatum parity, continuous floe-diameter
+            // taper across localIceFraction = 1e-4, flexural breakup diameter shift, and elevationOnly parity.
+            {
+                // 10a. End-to-end prepareSurfaceRelief propagation on a windy marginal-ice planet must retain both W3
+                // hydrosphere vectors and match UnifiedAuthoritativeElevationSampler + sampleAuthoritativeSurfaceDatum.
+                auto endToEndColumns =
+                    std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+                endToEndColumns->revision += 88U;
+                auto compactGrid = std::make_shared<world::voronoiSphere::VoronoiSphereGrid>(*endToEndColumns->grid);
+                const double compactScale = 3.2e5 / std::max(compactGrid->planetRadiusMeters, 1.0);
+                compactGrid->planetRadiusMeters = 3.2e5;
+                for (double& area : compactGrid->cellAreasSquareMeters) {
+                    area *= compactScale * compactScale;
+                }
+                endToEndColumns->grid = compactGrid;
+                endToEndColumns->parameters.enableAtmosphere = true;
+                endToEndColumns->atmosphere.surfacePressurePascals = 101'325.0;
+                endToEndColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.02897;
+                endToEndColumns->atmosphere.infraredOpticalDepth = 1.0;
+                endToEndColumns->atmosphere.effectiveBondAlbedo = 0.30;
+                const std::size_t endToEndCellCount = endToEndColumns->columnCount();
+                std::size_t marginalIceEdgeCell = endToEndCellCount;
+                for (std::size_t index = 0U; index < endToEndCellCount; ++index) {
+                    const double area = compactGrid->cellAreasSquareMeters[index];
+                    const double coordinateY = compactGrid->cellDirections[index].coordinateY;
+                    endToEndColumns->elevationMeters[index] = -2000.0;
+                    endToEndColumns->waterMassKilograms[index] =
+                        2000.0 * area * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+                    endToEndColumns->surfaceTemperatureKelvin[index] = 295.0 - 50.0 * std::abs(coordinateY);
+                    endToEndColumns->crustTemperatureKelvin[index] = 295.0 - 50.0 * std::abs(coordinateY);
+                    endToEndColumns->surfaceLiquidFraction[index] = 0.0;
+                    if (coordinateY > 0.55) {
+                        endToEndColumns->surfaceIceFraction[index] = 0.88;
+                        endToEndColumns->surfaceIceMassKilograms[index] =
+                            1.0 * area * simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+                    } else {
+                        endToEndColumns->surfaceIceFraction[index] = 0.0;
+                        endToEndColumns->surfaceIceMassKilograms[index] = 0.0;
+                    }
+                }
+                auto endToEndSample =
+                    std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+                endToEndSample->columns = endToEndColumns;
+                endToEndSample->time.elapsedSeconds = simulation::time::ExactSeconds{100'000'000'000'000'000LL};
+                planetRun::Snapshot endToEndSnapshot = baseSnapshot;
+                endToEndSnapshot.sample = endToEndSample;
+                endToEndSnapshot.reference.meanSurfaceRadiusMeters = compactGrid->planetRadiusMeters;
+
+                const auto preparedMarginalIceRelief = surfaceExplorer::prepareSurfaceRelief(endToEndSnapshot);
+                if (!preparedMarginalIceRelief || !preparedMarginalIceRelief->planetaryCells) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: end-to-end prepareSurfaceRelief failed for MIZ\n");
+                    return false;
+                }
+                const auto& preparedHydrosphere = preparedMarginalIceRelief->planetaryCells->hydrosphere;
+                std::size_t nonZeroPenetrationCount = 0U;
+                std::size_t nonZeroBreakupCount = 0U;
+                for (std::size_t index = 0U; index < endToEndCellCount; ++index) {
+                    if (index < preparedHydrosphere.cellMarginalIcePenetrationMeters.size() &&
+                        preparedHydrosphere.cellMarginalIcePenetrationMeters[index] > 0.0f) {
+                        ++nonZeroPenetrationCount;
+                    }
+                    if (index < preparedHydrosphere.cellSeaIceFlexuralBreakupFraction.size() &&
+                        preparedHydrosphere.cellSeaIceFlexuralBreakupFraction[index] > 0.10f) {
+                        ++nonZeroBreakupCount;
+                        if (marginalIceEdgeCell >= endToEndCellCount) {
+                            marginalIceEdgeCell = index;
+                        }
+                    }
+                }
+                if (preparedHydrosphere.cellMarginalIcePenetrationMeters.size() != endToEndCellCount ||
+                    preparedHydrosphere.cellSeaIceFlexuralBreakupFraction.size() != endToEndCellCount ||
+                    nonZeroPenetrationCount == 0U || nonZeroBreakupCount == 0U ||
+                    marginalIceEdgeCell >= endToEndCellCount) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: prepareSurfaceRelief dropped W3 hydrosphere "
+                                 "vectors (penetration=%zu breakup=%zu)\n",
+                                 nonZeroPenetrationCount, nonZeroBreakupCount);
+                    return false;
+                }
+                const auto unifiedMarginalIceSampler =
+                    surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(endToEndSnapshot);
+                const core::Vector3Double edgeDirectionVector = compactGrid->cellDirections[marginalIceEdgeCell];
+                const glm::dvec3 edgeDirection{edgeDirectionVector.coordinateX, edgeDirectionVector.coordinateY,
+                                               edgeDirectionVector.coordinateZ};
+                std::uint32_t edgeHintPlanetary = surfaceExplorer::invalidDelaunayTriangleHint;
+                double edgePlanetaryElevation = 0.0;
+                static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(
+                    *preparedMarginalIceRelief->planetaryCells, edgeDirection, edgeHintPlanetary,
+                    &edgePlanetaryElevation));
+                std::uint32_t edgeHintUnified = surfaceExplorer::invalidDelaunayTriangleHint;
+                const double edgeUnifiedElevation =
+                    unifiedMarginalIceSampler.sampleElevationMeters(edgeDirection, edgeHintUnified);
+                const auto edgeDatum =
+                    surfaceExplorer::sampleAuthoritativeSurfaceDatum(endToEndSnapshot, edgeDirectionVector);
+                if (std::abs(edgePlanetaryElevation - edgeUnifiedElevation) > 1.0e-6 ||
+                    std::abs(edgePlanetaryElevation - edgeDatum.elevationMeters) > 1.0e-6) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: MIZ datum/relief elevation parity failed "
+                                 "(planetary=%.6f unified=%.6f datum=%.6f)\n",
+                                 edgePlanetaryElevation, edgeUnifiedElevation, edgeDatum.elevationMeters);
+                    return false;
+                }
+
+                // 10b. Flexural breakup floe-diameter shift, elevationOnly parity, and 1e-4 margin taper continuity.
+                auto marginalIcePlanetary =
+                    std::make_shared<surfaceExplorer::PlanetarySurfaceRelief>(*earthWindRelief->planetaryCells);
+                const std::size_t cellCount = marginalIcePlanetary->cellElevationsMeters.size();
+                marginalIcePlanetary->cellElevationsMeters.assign(cellCount, -2000.0);
+                for (std::size_t index = 0U; index < cellCount; ++index) {
+                    marginalIcePlanetary->cellColumns[index] = surfaceExplorer::makeSurfaceVoxelColumn(-2000.0);
+                }
+                marginalIcePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2000.0f);
+                marginalIcePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+                marginalIcePlanetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.90f);
+                marginalIcePlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 1.2f);
+                marginalIcePlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 3.8f);
+                marginalIcePlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 7.5f);
+                marginalIcePlanetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, 0.0f);
+                marginalIcePlanetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, 1.0f);
+                marginalIcePlanetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, 0.0f);
+                marginalIcePlanetary->hydrosphere.cellMarginalIcePenetrationMeters.assign(cellCount, 8'000.0f);
+                marginalIcePlanetary->hydrosphere.cellSeaIceFlexuralBreakupFraction.assign(cellCount, 1.0f);
+                marginalIcePlanetary->hydrosphere.surfaceGravityMetersPerSecondSquared =
+                    baseSnapshot.sample->columns->parameters.surfaceGravityMetersPerSecondSquared;
+                marginalIcePlanetary->hasAuthoritativeSurfaceWater = true;
+                marginalIcePlanetary->hasAuthoritativeSeaIce = true;
+
+                auto intactPlanetary = std::make_shared<surfaceExplorer::PlanetarySurfaceRelief>(*marginalIcePlanetary);
+                intactPlanetary->hydrosphere.cellSeaIceFlexuralBreakupFraction.assign(cellCount, 0.0f);
+                intactPlanetary->hydrosphere.cellMarginalIcePenetrationMeters.assign(cellCount, 280'000.0f);
+
+                auto sparseIceMarginPlanetary =
+                    std::make_shared<surfaceExplorer::PlanetarySurfaceRelief>(*marginalIcePlanetary);
+                sparseIceMarginPlanetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 1.1e-4f);
+                sparseIceMarginPlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 0.002f);
+
+                const glm::dvec3 probeCenter = warmDirection;
+                const auto marginalIceExplorer = surfaceExplorer::placeSurfaceExplorer(probeCenter);
+                double fracturedDiameterSum = 0.0;
+                double intactDiameterSum = 0.0;
+                std::size_t fracturedFloeHits = 0U;
+                std::size_t intactFloeHits = 0U;
+                double maximumElevationOnlyDrift = 0.0;
+                double maximumFloeDiameterDrift = 0.0;
+                double maximumSparseMarginDiameter = 0.0;
+                for (int sampleIndex = 0; sampleIndex < 36; ++sampleIndex) {
+                    const double eastMeters = static_cast<double>((sampleIndex % 6) - 3) * 18.0;
+                    const double southMeters = static_cast<double>((sampleIndex / 6) - 3) * 18.0;
+                    const glm::dvec3 direction =
+                        glm::normalize(probeCenter + (marginalIceExplorer.east * eastMeters +
+                                                      marginalIceExplorer.south * southMeters) /
+                                                         std::max(radiusMeters, 1.0));
+                    std::uint32_t hintFull = surfaceExplorer::invalidDelaunayTriangleHint;
+                    std::uint32_t hintElevationOnly = surfaceExplorer::invalidDelaunayTriangleHint;
+                    std::uint32_t hintIntact = surfaceExplorer::invalidDelaunayTriangleHint;
+                    std::uint32_t hintSparseMargin = surfaceExplorer::invalidDelaunayTriangleHint;
+                    double fullElevation = 0.0;
+                    double elevationOnlyElevation = 0.0;
+                    const auto fullSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                        *marginalIcePlanetary, direction, hintFull, &fullElevation);
+                    const auto elevationOnlySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                        *marginalIcePlanetary, direction, hintElevationOnly, &elevationOnlyElevation, nullptr, nullptr,
+                        true);
+                    const auto intactSample =
+                        surfaceExplorer::samplePlanetarySurfaceWithHint(*intactPlanetary, direction, hintIntact);
+                    const auto sparseMarginSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                        *sparseIceMarginPlanetary, direction, hintSparseMargin);
+                    maximumElevationOnlyDrift =
+                        std::max(maximumElevationOnlyDrift, std::abs(fullElevation - elevationOnlyElevation));
+                    maximumFloeDiameterDrift = std::max(
+                        maximumFloeDiameterDrift,
+                        std::abs(static_cast<double>(fullSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters) -
+                                 static_cast<double>(
+                                     elevationOnlySample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters)));
+                    maximumSparseMarginDiameter = std::max(
+                        maximumSparseMarginDiameter,
+                        static_cast<double>(sparseMarginSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters));
+                    if (fullSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters > 4.0f) {
+                        fracturedDiameterSum +=
+                            static_cast<double>(fullSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters);
+                        ++fracturedFloeHits;
+                    }
+                    if (intactSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters > 4.0f) {
+                        intactDiameterSum +=
+                            static_cast<double>(intactSample.oceanSurfaceDecomposition.effectiveFloeDiameterMeters);
+                        ++intactFloeHits;
+                    }
+                }
+                const double meanFracturedDiameter =
+                    fracturedFloeHits > 0U ? (fracturedDiameterSum / static_cast<double>(fracturedFloeHits)) : 0.0;
+                const double meanIntactDiameter =
+                    intactFloeHits > 0U ? (intactDiameterSum / static_cast<double>(intactFloeHits)) : 0.0;
+                if (fracturedFloeHits < 10U || intactFloeHits < 10U ||
+                    !(meanFracturedDiameter < 0.75 * meanIntactDiameter) || maximumElevationOnlyDrift > 1.0e-9 ||
+                    maximumFloeDiameterDrift > 1.0e-6 || maximumSparseMarginDiameter > 0.05) {
+                    std::fprintf(
+                        stderr,
+                        "[FAIL] UnifiedSurfaceReliefTests: W3 marginal ice flexural breakup, elevationOnly, or "
+                        "margin continuity failed (fracturedMean=%.2f m intactMean=%.2f m elevationDrift=%.3e "
+                        "diameterDrift=%.3e sparseMarginDiameter=%.4f m)\n",
+                        meanFracturedDiameter, meanIntactDiameter, maximumElevationOnlyDrift, maximumFloeDiameterDrift,
+                        maximumSparseMarginDiameter);
+                    return false;
+                }
+            }
         }
     }
     return true;

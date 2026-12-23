@@ -17,6 +17,10 @@ struct DispersiveOceanWaveQuery {
     double elapsedSeconds = 0.0;
     std::uint64_t planetSeed = 0U;
     double filterWidthMeters = 0.25;
+    double seaIceConcentrationFraction = 0.0;
+    double seaIceThicknessMeters = 0.0;
+    double marginalIcePenetrationMeters = 0.0;
+    double floatingFloeDiameterMeters = 0.0;
 };
 
 struct DispersiveOceanWaveSample {

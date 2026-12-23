@@ -85,9 +85,18 @@ bool verifyWorkQueueBatchDeterminism(const PlanetControl& planet) {
     return identical;
 }
 
-// Verify @render chunk, clipmap, and dynamic-flow samplers agree with SurfaceRelief over both polar pack ice (crisp
-// 0.25 m floes) and temperate 1-bar windy open ocean (active W2 dispersive wind waves + 0.000 m perimeter seam).
-bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
+enum class WaterParityScenario {
+    PolarPackIce,
+    WindyOpenOcean,
+    MarginalIceZone,
+};
+
+// Verify @render chunk, clipmap, and dynamic-flow samplers agree with SurfaceRelief over polar pack ice (crisp 0.25 m
+// floes), temperate 1-bar windy open ocean (active W2 dispersive wind waves), and marginal ice zone (active W3 Meylan
+// wave attenuation, Timco & Weeks flexural fracturing, and Squire rigid-floe heave).
+bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
+    const bool polarPackIceMode = (scenario == WaterParityScenario::PolarPackIce);
+    const bool marginalIceZoneMode = (scenario == WaterParityScenario::MarginalIceZone);
     core::WorkQueue workQueue(2U);
     engine::planetRun::Configuration configuration{};
     configuration.seed = 42U;
@@ -102,14 +111,14 @@ bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
     }
     const auto& baseSnapshot = **snapshotExpected;
     auto oceanColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
-    oceanColumns->revision += polarPackIceMode ? 1U : 2U;
+    oceanColumns->revision += static_cast<std::uint64_t>(scenario) + 1U;
     const auto& grid = *oceanColumns->grid;
     const std::size_t columnCount = oceanColumns->columnCount();
     std::fill(oceanColumns->elevationMeters.begin(), oceanColumns->elevationMeters.end(), -2000.0);
     std::fill(oceanColumns->surfaceTemperatureKelvin.begin(), oceanColumns->surfaceTemperatureKelvin.end(),
-              polarPackIceMode ? 250.0 : 288.0);
+              (polarPackIceMode || marginalIceZoneMode) ? 250.0 : 288.0);
     std::fill(oceanColumns->crustTemperatureKelvin.begin(), oceanColumns->crustTemperatureKelvin.end(),
-              polarPackIceMode ? 250.0 : 288.0);
+              (polarPackIceMode || marginalIceZoneMode) ? 250.0 : 288.0);
     std::fill(oceanColumns->surfaceLiquidFraction.begin(), oceanColumns->surfaceLiquidFraction.end(), 0.0);
     if (!polarPackIceMode) {
         oceanColumns->parameters.enableAtmosphere = true;
@@ -122,17 +131,34 @@ bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
         const double waterMass = grid.cellAreasSquareMeters[index] * 2000.0 *
                                  simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
         oceanColumns->waterMassKilograms[index] = waterMass;
-        oceanColumns->surfaceIceMassKilograms[index] = polarPackIceMode ? (0.02 * waterMass) : 0.0;
-        oceanColumns->surfaceIceFraction[index] = polarPackIceMode ? 0.85 : 0.0;
+        if (polarPackIceMode) {
+            oceanColumns->surfaceIceMassKilograms[index] = 0.02 * waterMass;
+            oceanColumns->surfaceIceFraction[index] = 0.85;
+        } else if (marginalIceZoneMode) {
+            oceanColumns->surfaceIceMassKilograms[index] = 0.0012 * waterMass;
+            oceanColumns->surfaceIceFraction[index] = 0.55;
+        } else {
+            oceanColumns->surfaceIceMassKilograms[index] = 0.0;
+            oceanColumns->surfaceIceFraction[index] = 0.0;
+        }
     }
     auto oceanSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
     oceanSample->columns = oceanColumns;
     engine::planetRun::Snapshot oceanSnapshot = baseSnapshot;
     oceanSnapshot.sample = oceanSample;
 
-    const auto baseRelief = engine::surfaceExplorer::prepareSurfaceRelief(oceanSnapshot);
+    auto baseRelief = engine::surfaceExplorer::prepareSurfaceRelief(oceanSnapshot);
     if (!baseRelief || !baseRelief->planetaryCells) {
         return false;
+    }
+    if (marginalIceZoneMode) {
+        auto marginalIceReliefCopy = std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*baseRelief);
+        auto marginalIcePlanetary =
+            std::make_shared<engine::surfaceExplorer::PlanetarySurfaceRelief>(*baseRelief->planetaryCells);
+        marginalIcePlanetary->hydrosphere.cellMarginalIcePenetrationMeters.assign(columnCount, 8'000.0f);
+        marginalIcePlanetary->hydrosphere.cellSeaIceFlexuralBreakupFraction.assign(columnCount, 0.85f);
+        marginalIceReliefCopy->planetaryCells = marginalIcePlanetary;
+        baseRelief = marginalIceReliefCopy;
     }
     const double radiusMeters = oceanSnapshot.reference.meanSurfaceRadiusMeters;
     // Select mid-latitude ocean site for temperate wind waves so Roaring Forties swells are strong.
@@ -233,14 +259,14 @@ bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
             std::abs(static_cast<double>(dynamicCornerElevation) - reliefElevation) > 1.0e-3 ||
             glm::length(decodedClipmapAlbedo - reliefSample.matteAlbedoRgb) > 0.03f) {
             std::fprintf(stderr,
-                         "[FAIL] PlanetSurfaceTests: Water render parity mismatch (polar=%d probe=%d relief=%.5f "
+                         "[FAIL] PlanetSurfaceTests: Water render parity mismatch (scenario=%d probe=%d relief=%.5f "
                          "chunk=%.5f dynCorner=%.5f)\n",
-                         static_cast<int>(polarPackIceMode), probeIndex, reliefElevation,
-                         chunkSample.primaryElevationMeters, static_cast<double>(dynamicCornerElevation));
+                         static_cast<int>(scenario), probeIndex, reliefElevation, chunkSample.primaryElevationMeters,
+                         static_cast<double>(dynamicCornerElevation));
             return false;
         }
     }
-    if (!polarPackIceMode) {
+    if (scenario == WaterParityScenario::WindyOpenOcean) {
         // Verify cached dynamic continuous heightfield chunks never emit unpacked 0.0f (pitch-black) vertex albedo on
         // dry coastal vertices inside the 192 m Water patch disk.
         auto dryCoastalSnapshot = std::make_shared<engine::surfaceExplorer::LocalSurfaceFlowSnapshot>(*activeSnapshot);
@@ -273,9 +299,14 @@ bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
             return false;
         }
     }
-    if (!polarPackIceMode && !(maximumWaveElevationDeltaMeters > 0.25)) {
+    if (scenario == WaterParityScenario::WindyOpenOcean && !(maximumWaveElevationDeltaMeters > 0.25)) {
         std::fprintf(stderr,
                      "[FAIL] PlanetSurfaceTests: windy open-ocean render parity had negligible wind waves (%.5f m)\n",
+                     maximumWaveElevationDeltaMeters);
+        return false;
+    }
+    if (marginalIceZoneMode && !(maximumWaveElevationDeltaMeters > 0.05)) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: MIZ render parity had negligible wave heave (%.5f m)\n",
                      maximumWaveElevationDeltaMeters);
         return false;
     }
@@ -285,7 +316,9 @@ bool verifyWaterFlowRenderParity(bool polarPackIceMode) {
 } // namespace
 
 bool verifyPlanetSurface(render::device::GraphicsDevice&) {
-    if (!verifyWaterFlowRenderParity(true) || !verifyWaterFlowRenderParity(false)) {
+    if (!verifyWaterFlowRenderParity(WaterParityScenario::PolarPackIce) ||
+        !verifyWaterFlowRenderParity(WaterParityScenario::WindyOpenOcean) ||
+        !verifyWaterFlowRenderParity(WaterParityScenario::MarginalIceZone)) {
         return false;
     }
     render::device::GraphicsDevice headless;
