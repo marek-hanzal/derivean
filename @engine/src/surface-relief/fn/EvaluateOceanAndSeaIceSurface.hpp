@@ -19,7 +19,8 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] glm::vec3 evaluateSeaIceTopAlbedoRgb(double surfaceTemperatureKelvin) noexcept;
 
 // Physical Pope & Fry (1997) two-way Beer-Lambert pure-water spectral transmittance over Lekner & Dorf (1988) wetted
-// submerged seabed rock paired with deep-ocean pure-water volume backscatter in linear sRGB (docs/credits.md).
+// submerged seabed rock paired with Case-1 pure-water subsurface water-leaving reflectance in linear sRGB (Morel &
+// Prieur 1977; Gordon et al. 1988; Mobley 1994; docs/credits.md).
 [[nodiscard]] glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double waterDepthMeters,
                                                       double seabedWetnessFraction = 1.0) noexcept;
 

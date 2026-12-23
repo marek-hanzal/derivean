@@ -1,56 +1,38 @@
 #pragma once
 
-bool doesMixedCornerTouchNonWaterCell(int2 corner, int cellsPerChunkSide, uint albedoBase) {
-    const int minimumColumn = max(corner.x - 1, 0);
-    const int maximumColumn = min(corner.x, cellsPerChunkSide - 1);
-    const int minimumRow = max(corner.y - 1, 0);
-    const int maximumRow = min(corner.y, cellsPerChunkSide - 1);
-    for (int row = minimumRow; row <= maximumRow; ++row) {
-        for (int column = minimumColumn; column <= maximumColumn; ++column) {
-            const uint neighborIndex = uint(row * cellsPerChunkSide + column);
-            if (!unpackSurfaceContinuousWaterMesh(loadPackedScalar(albedoBase, neighborIndex))) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 float readMixedContinuousCornerElevation(int2 corner, int paddedVerticesPerSide, uint elevationBase) {
     return loadPackedScalar(elevationBase, uint((corner.y + 1) * paddedVerticesPerSide + (corner.x + 1)));
 }
 
-float resolveWaterSafeCornerElevation(int2 corner, int2 cellCoordinates, int cellsPerChunkSide,
-    int paddedVerticesPerSide, uint albedoBase, uint elevationBase, float quantizedElevation, float rawContinuous,
-    float distanceMorph, out bool clippedAtSolidBoundaryOut) {
-    const float corner00 = readMixedContinuousCornerElevation(cellCoordinates, paddedVerticesPerSide, elevationBase);
-    const float corner10 =
-        readMixedContinuousCornerElevation(cellCoordinates + int2(1, 0), paddedVerticesPerSide, elevationBase);
-    const float corner01 =
-        readMixedContinuousCornerElevation(cellCoordinates + int2(0, 1), paddedVerticesPerSide, elevationBase);
-    const float corner11 =
-        readMixedContinuousCornerElevation(cellCoordinates + int2(1, 1), paddedVerticesPerSide, elevationBase);
-    const float cellMinimumCorner = min(min(corner00, corner10), min(corner01, corner11));
-    const float cellCornerSpan = max(max(corner00, corner10), max(corner01, corner11)) - cellMinimumCorner;
-    const bool touchesSolidInChunk = doesMixedCornerTouchNonWaterCell(corner, cellsPerChunkSide, albedoBase);
-    // Steep >0.48 slope (> Miche breaking limit) or solid/ice contact means this corner sampled an elevated rock cliff
-    // or floating sea-ice floe freeboard; keep liquid water flush at the local water plane until distance geomorph.
-    const bool pulledUpBySolidBoundary =
-        touchesSolidInChunk || (rawContinuous > quantizedElevation + 0.135) ||
-        (cellCornerSpan > 0.12 && rawContinuous > cellMinimumCorner + 0.05);
-    clippedAtSolidBoundaryOut = pulledUpBySolidBoundary;
-    if (!pulledUpBySolidBoundary) {
-        return rawContinuous;
-    }
-    const float clampedWaterElevation = min(rawContinuous, min(cellMinimumCorner, quantizedElevation + 0.125));
-    return lerp(clampedWaterElevation, rawContinuous, distanceMorph);
+// Strictly corner-pure water boundary elevation clamp over the symmetric 19x19 padded continuous elevation grid.
+// Every continuous water cell touching a shared corner (including across same-LOD chunk borders) reads identical
+// center and four cardinal neighbor samples, guaranteeing bitwise identical corner elevations and zero mesh tears.
+// Open-ocean waves stay below Miche's breaking slope limit (~0.45), whereas sea-ice floe freeboard steps
+// (>= 0.20 m over 0.25 m spacing -> slope >= 0.80) and coastal rock cliffs smoothly pull down to the local water plane.
+float resolveWaterBoundaryCornerElevation(int2 corner, int paddedVerticesPerSide, uint elevationBase, float spacing,
+    float distanceMorph, out float boundaryStepWeightOut) {
+    const int paddedColumn = corner.x + 1;
+    const int paddedRow = corner.y + 1;
+    const float rawContinuous = loadPackedScalar(elevationBase, uint(paddedRow * paddedVerticesPerSide + paddedColumn));
+    const float leftElevation =
+        loadPackedScalar(elevationBase, uint(paddedRow * paddedVerticesPerSide + (paddedColumn - 1)));
+    const float rightElevation =
+        loadPackedScalar(elevationBase, uint(paddedRow * paddedVerticesPerSide + (paddedColumn + 1)));
+    const float northElevation =
+        loadPackedScalar(elevationBase, uint((paddedRow - 1) * paddedVerticesPerSide + paddedColumn));
+    const float southElevation =
+        loadPackedScalar(elevationBase, uint((paddedRow + 1) * paddedVerticesPerSide + paddedColumn));
+    const float minimumCardinalElevation = min(min(leftElevation, rightElevation), min(northElevation, southElevation));
+    const float stepDropSlope = (rawContinuous - minimumCardinalElevation) / max(spacing, 1.0e-4);
+    boundaryStepWeightOut = smoothstep(0.55, 0.78, stepDropSlope) * (1.0 - distanceMorph);
+    return lerp(rawContinuous, minimumCardinalElevation, boundaryStepWeightOut);
 }
 
 // Symmetric central difference over the 19x19 padded continuous corner grid matches
 // evaluateHeightfieldBlendedCornerNormal identically, eliminating 4 m chunk-border normal creases
 // and 60 m Mixed-to-Heightfield normal jumps.
 float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint elevationBase, float2 chunkOrigin,
-    float spacing, float radius, bool isContinuousWater, bool clippedAtSolidBoundary, float distanceMorph) {
+    float spacing, float radius, bool isContinuousWater, float boundaryStepWeight) {
     const int paddedColumn = corner.x + 1;
     const int paddedRow = corner.y + 1;
     const float leftElevation =
@@ -72,8 +54,7 @@ float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint el
         const float slopeMagnitude = length(float2(slopeEast, slopeSouth));
         // Physical ocean wave slopes stay below the Miche breaking limit (~0.45); steeper 19x19 finite differences
         // arise solely from adjacent sea-ice floe steps or coastal cliffs and must not darken boundary water triangles.
-        const float boundaryNormalFlatten =
-            max(clippedAtSolidBoundary ? (1.0 - distanceMorph) : 0.0, smoothstep(0.35, 0.55, slopeMagnitude));
+        const float boundaryNormalFlatten = max(boundaryStepWeight, smoothstep(0.35, 0.55, slopeMagnitude));
         continuousNormal = normalize(lerp(continuousNormal, cornerOutward, boundaryNormalFlatten));
     }
     return continuousNormal;
@@ -119,22 +100,24 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
             readMixedContinuousCornerElevation(secondCorner, paddedVerticesPerSide, continuousElevationBase);
         const float2 firstChart = chunk.xy + float2(firstCorner) * spacing;
         const float2 secondChart = chunk.xy + float2(secondCorner) * spacing;
-        const float3 continuousMidpoint = 0.5 * (
-            projectElevatedRoof(firstChart, rawFirstContinuous, radius) +
-            projectElevatedRoof(secondChart, rawSecondContinuous, radius));
+        const float3 rawFirstPoint = projectElevatedRoof(firstChart, rawFirstContinuous, radius);
+        const float3 rawSecondPoint = projectElevatedRoof(secondChart, rawSecondContinuous, radius);
+        const float3 continuousMidpoint = 0.5 * (rawFirstPoint + rawSecondPoint);
         const float morph =
             evaluateSurfaceGeomorphFactor(length(continuousMidpoint - uniforms.eyeMetersAndRadius.xyz));
-        bool firstClipped = false;
-        bool secondClipped = false;
+        const float firstCornerMorph =
+            evaluateSurfaceGeomorphFactor(length(rawFirstPoint - uniforms.eyeMetersAndRadius.xyz));
+        const float secondCornerMorph =
+            evaluateSurfaceGeomorphFactor(length(rawSecondPoint - uniforms.eyeMetersAndRadius.xyz));
+        float firstBoundaryStepWeight = 0.0;
+        float secondBoundaryStepWeight = 0.0;
         const float firstContinuous = isContinuousWater
-            ? resolveWaterSafeCornerElevation(firstCorner, roofVertex.cell, cellsPerChunkSide, paddedVerticesPerSide,
-                                              albedoBase, continuousElevationBase, quantizedElevation,
-                                              rawFirstContinuous, morph, firstClipped)
+            ? resolveWaterBoundaryCornerElevation(firstCorner, paddedVerticesPerSide, continuousElevationBase, spacing,
+                                                  firstCornerMorph, firstBoundaryStepWeight)
             : rawFirstContinuous;
         const float secondContinuous = isContinuousWater
-            ? resolveWaterSafeCornerElevation(secondCorner, roofVertex.cell, cellsPerChunkSide, paddedVerticesPerSide,
-                                              albedoBase, continuousElevationBase, quantizedElevation,
-                                              rawSecondContinuous, morph, secondClipped)
+            ? resolveWaterBoundaryCornerElevation(secondCorner, paddedVerticesPerSide, continuousElevationBase, spacing,
+                                                  secondCornerMorph, secondBoundaryStepWeight)
             : rawSecondContinuous;
         const float effectiveMorph = max(morph, waterContinuousMorphOverride);
         const float firstMorphed = lerp(quantizedElevation, firstContinuous, effectiveMorph);
@@ -143,9 +126,9 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
         const float3 secondPoint = projectElevatedRoof(secondChart, secondMorphed, radius);
         const float3 continuousNormal = normalize(
             evaluateMixedCornerNormal(firstCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing,
-                                      radius, isContinuousWater, firstClipped, morph) +
+                                      radius, isContinuousWater, firstBoundaryStepWeight) +
             evaluateMixedCornerNormal(secondCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing,
-                                      radius, isContinuousWater, secondClipped, morph));
+                                      radius, isContinuousWater, secondBoundaryStepWeight));
         return buildHeightfieldVertexOutput(0.5 * (projectSurfaceClip(firstPoint) + projectSurfaceClip(secondPoint)),
             normalize(lerp(outward, continuousNormal, effectiveMorph)), 0.5 * (firstPoint + secondPoint), chart,
             0.5 * (firstMorphed + secondMorphed), matteAlbedo, surfaceTemperatureKelvin, radius, liquidWaterFraction);
@@ -154,18 +137,17 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
         readMixedContinuousCornerElevation(firstCorner, paddedVerticesPerSide, continuousElevationBase);
     const float3 rawContinuousPoint = projectElevatedRoof(chart, rawContinuousElevation, radius);
     const float morph = evaluateSurfaceGeomorphFactor(length(rawContinuousPoint - uniforms.eyeMetersAndRadius.xyz));
-    bool cornerClipped = false;
+    float cornerBoundaryStepWeight = 0.0;
     const float continuousElevation = isContinuousWater
-        ? resolveWaterSafeCornerElevation(firstCorner, roofVertex.cell, cellsPerChunkSide, paddedVerticesPerSide,
-                                          albedoBase, continuousElevationBase, quantizedElevation,
-                                          rawContinuousElevation, morph, cornerClipped)
+        ? resolveWaterBoundaryCornerElevation(firstCorner, paddedVerticesPerSide, continuousElevationBase, spacing,
+                                              morph, cornerBoundaryStepWeight)
         : rawContinuousElevation;
     const float effectiveMorph = max(morph, waterContinuousMorphOverride);
     const float elevation = lerp(quantizedElevation, continuousElevation, effectiveMorph);
     const float3 point = projectElevatedRoof(chart, elevation, radius);
     const float3 continuousNormal = evaluateMixedCornerNormal(
         firstCorner, paddedVerticesPerSide, continuousElevationBase, chunk.xy, spacing, radius, isContinuousWater,
-        cornerClipped, morph);
+        cornerBoundaryStepWeight);
     return buildHeightfieldVertexOutput(projectSurfaceClip(point),
         normalize(lerp(outward, continuousNormal, effectiveMorph)), point, chart, elevation, matteAlbedo,
         surfaceTemperatureKelvin, radius, liquidWaterFraction);
