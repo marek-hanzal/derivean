@@ -46,6 +46,6 @@ struct alignas(16) PlanetSurfaceUniforms {
     OceanWaveFieldUniforms oceanWaveField{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 784U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 800U);
 
 } // namespace derivean::render::world

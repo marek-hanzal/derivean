@@ -162,13 +162,19 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         return frameData;
     }
 
-    glm::dvec3 localFlowCenterWorld = observerDirectionWorld;
+    glm::dvec3 localFlowCenterChartMeters{0.0, 0.0, 0.0};
     float fadeStartMeters = 0.0f;
     float fadeEndMeters = 0.0f;
     if (activeWaterFlow != nullptr) {
         const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
         if (centerLength > 1.0e-9) {
-            localFlowCenterWorld = activeWaterFlow->centerDirectionUnit / centerLength;
+            const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;
+            const glm::dvec3 deltaWorldMeters = (centerWorldUnit - explorer.up) * safeRadiusMeters;
+            localFlowCenterChartMeters = {
+                glm::dot(deltaWorldMeters, explorer.east),
+                glm::dot(deltaWorldMeters, explorer.up),
+                glm::dot(deltaWorldMeters, explorer.south),
+            };
         }
         fadeEndMeters = static_cast<float>(std::max(0.0, activeWaterFlow->halfExtentMeters));
         fadeStartMeters = static_cast<float>(
@@ -176,6 +182,25 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
     }
 
     const auto& snapshot = frameData.snapshot;
+    const glm::dvec3 faceNormalWorld{snapshot.faceNormalWorldUnit.coordinateX, snapshot.faceNormalWorldUnit.coordinateY,
+                                     snapshot.faceNormalWorldUnit.coordinateZ};
+    const glm::dvec3 faceHorizontalWorld{snapshot.faceHorizontalTangentWorldUnit.coordinateX,
+                                         snapshot.faceHorizontalTangentWorldUnit.coordinateY,
+                                         snapshot.faceHorizontalTangentWorldUnit.coordinateZ};
+    const glm::dvec3 faceVerticalWorld{snapshot.faceVerticalTangentWorldUnit.coordinateX,
+                                       snapshot.faceVerticalTangentWorldUnit.coordinateY,
+                                       snapshot.faceVerticalTangentWorldUnit.coordinateZ};
+    const double originDenominator = std::max(1.0 + glm::dot(explorer.up, faceNormalWorld), 0.25);
+    const double originHorizontalMeters =
+        snapshot.stereographicScaledRadiusMeters * (glm::dot(explorer.up, faceHorizontalWorld) / originDenominator);
+    const double originVerticalMeters =
+        snapshot.stereographicScaledRadiusMeters * (glm::dot(explorer.up, faceVerticalWorld) / originDenominator);
+    const auto wrapPhaseCycle = [](double coordinateMeters, double patchLengthMeters) noexcept -> float {
+        const double normalized = coordinateMeters / std::max(patchLengthMeters, 1.0);
+        const double wrapped = normalized - std::floor(normalized);
+        return static_cast<float>(wrapped >= 1.0 ? 0.0 : wrapped);
+    };
+
     frameData.uniforms = OceanWaveFieldUniforms{
         .faceNormalWorldAndScaledRadiusMeters =
             packVector3AndScalar(snapshot.faceNormalWorldUnit, snapshot.stereographicScaledRadiusMeters),
@@ -183,7 +208,7 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
             packVector3AndScalar(snapshot.faceHorizontalTangentWorldUnit, snapshot.swellRootVarianceMeters),
         .faceVerticalWorldAndChopAmplitudeMeters =
             packVector3AndScalar(snapshot.faceVerticalTangentWorldUnit, snapshot.chopRootVarianceMeters),
-        .localFlowCenterWorldAndFadeStartMeters = {glm::vec3(localFlowCenterWorld), fadeStartMeters},
+        .localFlowCenterChartAndFadeStartMeters = {glm::vec3(localFlowCenterChartMeters), fadeStartMeters},
         .dominantWindWorldAndFadeEndMeters =
             packVector3AndScalar(snapshot.dominantWindDirectionWorldUnit, fadeEndMeters),
         .stokesSteepnessCapillaryAndSlopeVariances = {static_cast<float>(snapshot.boundedStokesSteepnessCoefficient),
@@ -193,6 +218,10 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         .elapsedSecondsWaveHeightIceDampingAndActive = {static_cast<float>(snapshot.elapsedSeconds),
                                                         static_cast<float>(snapshot.significantWaveHeightMeters),
                                                         static_cast<float>(snapshot.seaIceWaveDampingFactor), 1.0f},
+        .chartOriginTilePhaseCoordinates = {wrapPhaseCycle(originHorizontalMeters, snapshot.swellPatchLengthMeters),
+                                            wrapPhaseCycle(originVerticalMeters, snapshot.swellPatchLengthMeters),
+                                            wrapPhaseCycle(originHorizontalMeters, snapshot.chopPatchLengthMeters),
+                                            wrapPhaseCycle(originVerticalMeters, snapshot.chopPatchLengthMeters)},
     };
     return frameData;
 }

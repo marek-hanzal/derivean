@@ -7,6 +7,7 @@
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/SurfaceVoxelGrid.slang"
 #include "world/SurfaceWaterOptics.slang"
+#include "world/SurfaceWaterWaveDetail.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -179,11 +180,17 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 reflectedRadiance = matteReflectedRadiance;
     if (waterWeight > 0.0) {
         const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
-        const float waterEffectiveRoughness = evaluateToksvigWaterRoughness(
-            liquidWaterMicroRoughness, evaluateDistanceUnresolvedWaterSlopeVariance(eyeDistanceMeters));
+        float unresolvedWaveSlopeVariance = 0.0015;
+        const float3 waterNormal = evaluateOceanWaveSurfaceNormalAndVariance(
+            oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, surfaceNormal, radialUp,
+            viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz, eyeDistanceMeters,
+            planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance);
+        const float waterEffectiveRoughness =
+            evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
         WaterEnvironmentDome waterEnvironmentDome;
         waterEnvironmentDome.skyDomeReflectionRadianceRgb = evaluateWaterReflectedSkyRadiance(
-            surfacePointMeters, surfaceNormal, radialUp, viewDirectionUnit, sunDirection,
+            surfacePointMeters, waterNormal, radialUp, viewDirectionUnit, sunDirection,
             uniforms.solarIrradianceAndLightingOptions.x, solarEclipseVisibility, horizonFraction,
             directSunTransmittance, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
             directLunarLightTint, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
@@ -195,29 +202,25 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         if (daylightEnabled) {
             accumulateWaterDirectionalLight(
                 waterLights, makeWaterDirectionalLight(sunDirection, directSolarIrradianceOverPi, 0.0),
-                surfaceNormal, viewDirectionUnit, waterEffectiveRoughness);
+                waterNormal, viewDirectionUnit, waterEffectiveRoughness);
             const float lunarOvercastTransmission = atmospherePressureScale > 0.0
                 ? (1.0 - smoothstep(0.35, 0.85, saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w)))
                 : 1.0;
             accumulateWaterDirectionalLight(
                 waterLights,
                 makeWaterDirectionalLight(moonDirectionUnit, directMoonIrradianceOverPi * lunarOvercastTransmission, 0.0),
-                surfaceNormal, viewDirectionUnit, waterEffectiveRoughness);
+                waterNormal, viewDirectionUnit, waterEffectiveRoughness);
         }
         if (flashlightSample.valid > 0.0) {
             accumulateWaterDirectionalLight(
                 waterLights,
                 makeWaterDirectionalLight(flashlightSample.directionToLightUnit, flashlightSample.incidentIrradianceRgb,
                                           0.06),
-                surfaceNormal, viewDirectionUnit, waterEffectiveRoughness);
+                waterNormal, viewDirectionUnit, waterEffectiveRoughness);
         }
         const float3 waterReflectedRadiance = evaluateWaterSurfaceRadiance(
-            matteAlbedo, surfaceNormal, viewDirectionUnit, waterEffectiveRoughness, waterEnvironmentDome, waterLights);
+            matteAlbedo, waterNormal, viewDirectionUnit, waterEffectiveRoughness, waterEnvironmentDome, waterLights);
         reflectedRadiance = lerp(matteReflectedRadiance, waterReflectedRadiance, waterWeight);
-    }
-    if (uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w < -1.0) {
-        reflectedRadiance += (oceanWaveSwellFieldTexture.SampleLevel(float2(0.0, 0.0), 0.0).x +
-                              oceanWaveChopFieldTexture.SampleLevel(float2(0.0, 0.0), 0.0).x) * 1.0e-30;
     }
     // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
     // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.
