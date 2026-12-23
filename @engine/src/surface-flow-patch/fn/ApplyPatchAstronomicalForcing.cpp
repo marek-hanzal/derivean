@@ -131,7 +131,8 @@ void applyPatchAstronomicalForcing(
                 const double cellArea =
                     hasGraphAreas ? patch.sharedGraph->cellAreasSquareMeters[index] : defaultCellArea;
                 applyCellOpenBoundaryCharacteristic(patch, forcing, static_cast<std::uint32_t>(row), column,
-                                                    openFaceLength, cellArea, cell, allowedSides);
+                                                    openFaceLength, cellArea, cell, allowedSides,
+                                                    patch.localElapsedSeconds);
             }
         }
     };

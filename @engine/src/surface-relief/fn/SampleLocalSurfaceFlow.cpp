@@ -26,6 +26,18 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
 
     const std::size_t expectedCells =
         static_cast<std::size_t>(patch.gridSideCells) * static_cast<std::size_t>(patch.gridSideCells);
+    const auto interpolateOptionalField = [&](const std::vector<float>& field, float fallbackValue) noexcept -> float {
+        if (field.size() < expectedCells) {
+            return fallbackValue;
+        }
+        return static_cast<float>(std::clamp(weightSouthWest * static_cast<double>(field[southWestIndex]) +
+                                                 weightSouthEast * static_cast<double>(field[southEastIndex]) +
+                                                 weightNorthWest * static_cast<double>(field[northWestIndex]) +
+                                                 weightNorthEast * static_cast<double>(field[northEastIndex]),
+                                             0.0, 1.0));
+    };
+    const float blendedWaveExposureFraction = interpolateOptionalField(patch.waveExposureFraction, 1.0f);
+    const float blendedBreakingFoamFraction = interpolateOptionalField(patch.breakingFoamFraction, 0.0f);
     if (patch.mobileDepthMeters.size() < expectedCells) {
         const float temperature =
             static_cast<float>(weightSouthWest * static_cast<double>(patch.temperatureKelvin[southWestIndex]) +
@@ -41,6 +53,8 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
             .bulkTemperatureKelvin = temperature,
             .liquidMassFraction = 0.0f,
             .mobileDepthMeters = 0.0f,
+            .waveExposureFraction = blendedWaveExposureFraction,
+            .shallowWaterBreakingFoamFraction = blendedBreakingFoamFraction,
             .matteAlbedoRgb = albedo,
         };
     }
@@ -60,13 +74,17 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
             .wasInitiallyWater = hasInitialWaterMask ? (patch.initialWaterMask[cornerIndex] != 0U) : true,
         };
     };
-    return blendFourCornerShorelineOverlayAttributes({{
-                                                         makeCornerSample(southWestIndex, weightSouthWest),
-                                                         makeCornerSample(southEastIndex, weightSouthEast),
-                                                         makeCornerSample(northWestIndex, weightNorthWest),
-                                                         makeCornerSample(northEastIndex, weightNorthEast),
-                                                     }},
-                                                     patch.fluidKind == SurfaceFlowFluidKind::Water);
+    BlendedShorelineOverlayAttributes result =
+        blendFourCornerShorelineOverlayAttributes({{
+                                                      makeCornerSample(southWestIndex, weightSouthWest),
+                                                      makeCornerSample(southEastIndex, weightSouthEast),
+                                                      makeCornerSample(northWestIndex, weightNorthWest),
+                                                      makeCornerSample(northEastIndex, weightNorthEast),
+                                                  }},
+                                                  patch.fluidKind == SurfaceFlowFluidKind::Water);
+    result.waveExposureFraction = blendedWaveExposureFraction;
+    result.shallowWaterBreakingFoamFraction = blendedBreakingFoamFraction;
+    return result;
 }
 
 bool projectDirectionOntoLocalFlowPatch(const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirection,
@@ -110,7 +128,8 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
                                    double& outElevationMeters, float& outTemperatureKelvin, glm::vec3& outAlbedoRgb,
                                    double filterWidthMeters, bool photometricAreaAverageOnly,
                                    double* flowOverlayBlendWeightOut, glm::vec3* flowOverlayPatchAlbedoOut,
-                                   float* blendedMobileDepthMetersOut) noexcept {
+                                   float* blendedMobileDepthMetersOut, float* blendedWaveExposureFractionOut,
+                                   float* blendedBreakingFoamFractionOut) noexcept {
     glm::dvec2 localMeters{};
     if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
         return false;
@@ -195,6 +214,12 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
     }
     if (blendedMobileDepthMetersOut != nullptr) {
         *blendedMobileDepthMetersOut = blended.mobileDepthMeters;
+    }
+    if (blendedWaveExposureFractionOut != nullptr) {
+        *blendedWaveExposureFractionOut = blended.waveExposureFraction;
+    }
+    if (blendedBreakingFoamFractionOut != nullptr) {
+        *blendedBreakingFoamFractionOut = blended.shallowWaterBreakingFoamFraction;
     }
     return true;
 }

@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodSnapshotGatherTable.hpp"
+#include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
@@ -222,6 +223,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     }
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
+    computeSnapshotWaveExposureAndFoam(referenceWetPatch != nullptr ? *referenceWetPatch : activePatch, *snapshot);
     activePatch.snapshot = snapshot;
     return snapshot;
 }

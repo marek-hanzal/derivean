@@ -38,6 +38,7 @@ struct LocalSurfaceFlowSnapshot {
     bool hasActiveMobileFlow = false;
     bool ambientOnly = false;
     bool useUniformAmbientShaderCooling = false;
+    bool carriesObstacleAwareWaves = false;
 
     // Flat row-major (gridSideCells * gridSideCells) authoritative fluid/crust fields.
     std::vector<double> surfaceElevationMeters;
@@ -50,6 +51,12 @@ struct LocalSurfaceFlowSnapshot {
     // Per-cell flag (1 = initialized as equilibrium liquid ocean water, 0 = dry land) so dynamically drained
     // seabed (tsunami trough, tidal ebb, splash cavity) never snaps back to static sea level.
     std::vector<std::uint8_t> initialWaterMask;
+    // Per-cell open-ocean wave exposure fraction in [0, 1]: 0.0 on dry rock and enclosed rock pools disconnected
+    // from the open ocean perimeter, smoothly attenuated in leeward rock-barrier shadows, and 1.0 on open ocean.
+    std::vector<float> waveExposureFraction;
+    // Per-cell breaking surf and hydraulic bore foam fraction in [0, 1] computed from authoritative shallow-water
+    // wet-only free-surface steepness. Strictly 0.0 on dry rock and calm enclosed pools.
+    std::vector<float> breakingFoamFraction;
 };
 
 } // namespace derivean::engine::surfaceExplorer

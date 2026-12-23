@@ -4,6 +4,7 @@
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
 #include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
+#include "surface-flow-patch/schema/PatchOceanWaveForcingState.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
 #include "surface-flow-patch/schema/TileCoriolisRotationCache.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
@@ -49,6 +50,7 @@ struct LocalSurfaceFlowPatch {
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
+    bool enableOpenBoundaryOceanWaves = true;
     surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     bool hasActiveMobileFlow = false;
     bool hasActiveNeighborhoodFlow = false;
@@ -61,6 +63,7 @@ struct LocalSurfaceFlowPatch {
     std::uint64_t lastCommittedStateDigest = 0U;
 
     QuiescentAmbientOceanReference quiescentAmbientReference{};
+    PatchOceanWaveForcingState oceanWaveForcing{};
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;

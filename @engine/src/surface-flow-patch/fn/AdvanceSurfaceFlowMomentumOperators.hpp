@@ -176,26 +176,29 @@ void advancePatchMomentumPreStep(LocalSurfaceFlowPatch& patch, const LocalAstron
                                                               std::uint32_t row, std::uint32_t column,
                                                               std::uint8_t openSidesMask = 0x0FU) noexcept;
 
+// Computes open-face length-weighted outward normal projection of a 3D tangent vector at a rim cell.
+[[nodiscard]] double computeCellOpenBoundaryOutwardProjection(const LocalSurfaceFlowPatch& patch, std::uint32_t row,
+                                                              std::uint32_t column, std::uint8_t openSidesMask,
+                                                              glm::dvec3 tangentVector) noexcept;
+
 // Computes total physical open boundary face length [m] on a rim cell of a tile graph for openSidesMask.
 [[nodiscard]] double computeTileRimOpenFaceLengthMeters(const simulation::surfaceFlow::SurfaceFlowGraph& graph,
                                                         std::uint32_t row, std::uint32_t column, std::uint32_t side,
                                                         std::uint8_t openSidesMask = 0x0FU) noexcept;
 
 // Updates a rim cell's Flather / Riemann-characteristic open-boundary relaxation rate and prescribed head
-// using explicit internalDischarges (either patch.state or a coupled domain buffer).
-void applyCellOpenBoundaryCharacteristicWithDischarges(const LocalSurfaceFlowPatch& patch,
-                                                       std::span<const double> internalDischarges,
-                                                       const LocalAstronomicalTidalForcing& forcing, std::uint32_t row,
-                                                       std::uint32_t column, double openFaceLengthMeters,
-                                                       double cellAreaSquareMeters,
-                                                       simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
-                                                       std::uint8_t openSidesMask = 0x0FU) noexcept;
+// using explicit internalDischarges (either patch.state or a coupled domain buffer) and effective elapsedSeconds.
+void applyCellOpenBoundaryCharacteristicWithDischarges(
+    const LocalSurfaceFlowPatch& patch, std::span<const double> internalDischarges,
+    const LocalAstronomicalTidalForcing& forcing, std::uint32_t row, std::uint32_t column, double openFaceLengthMeters,
+    double cellAreaSquareMeters, simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
+    std::uint8_t openSidesMask = 0x0FU, double elapsedSeconds = 0.0) noexcept;
 
 // Updates a rim cell's Flather / Riemann-characteristic open-boundary relaxation rate and prescribed head.
 void applyCellOpenBoundaryCharacteristic(const LocalSurfaceFlowPatch& patch,
                                          const LocalAstronomicalTidalForcing& forcing, std::uint32_t row,
                                          std::uint32_t column, double openFaceLengthMeters, double cellAreaSquareMeters,
                                          simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
-                                         std::uint8_t openSidesMask = 0x0FU) noexcept;
+                                         std::uint8_t openSidesMask = 0x0FU, double elapsedSeconds = 0.0) noexcept;
 
 } // namespace derivean::engine::surfaceFlowPatch

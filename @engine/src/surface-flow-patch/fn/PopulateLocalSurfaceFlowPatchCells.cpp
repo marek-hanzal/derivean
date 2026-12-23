@@ -4,6 +4,7 @@
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildSeawaterFlowMixture.hpp"
+#include "surface-flow-patch/fn/EvaluateSurfaceFlowOpenBoundaryWaves.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
@@ -27,6 +28,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.wetCellCount = 0U;
     patch.lastCommittedStateDigest = 0U;
     patch.quiescentAmbientReference = {};
+    patch.oceanWaveForcing = {};
     patch.maximumLiquidFractionInPatch = 0.0;
     patch.meanAvailableLiquidDepthMeters = 0.0;
     patch.surfaceGravityMetersPerSecondSquared = 0.0;
@@ -78,23 +80,18 @@ bool populateInitialLocalSurfaceFlowPatchCells(
     patch.cellInitialBulkTemperaturesKelvin.resize(cellCount);
     patch.cellOpenBoundaryMask.assign(cellCount, 0U);
     patch.cellSubmergedAbyssalDepthsMeters.assign(cellCount, 0.0);
+    patch.oceanWaveForcing = {};
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
 
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
-    double maximumMobileDepth = 0.0;
-    double maximumLiquidFraction = 0.0;
-    std::uint32_t wetCellCount = 0U;
-    std::uint32_t wetWaterCellCount = 0U;
-    bool anyWetWaterCell = false;
-    bool anyWetMagmaCell = false;
+    double maximumMobileDepth = 0.0, maximumLiquidFraction = 0.0;
+    std::uint32_t wetCellCount = 0U, wetWaterCellCount = 0U, oceanWaveSampleCount = 0U;
+    bool anyWetWaterCell = false, anyWetMagmaCell = false;
     std::vector<std::uint8_t> cellIsWetWater(cellCount, 0U);
-    world::CompensatedSum gravitySum{};
-    world::CompensatedSum availableLiquidDepthSum{};
-    world::CompensatedSum waterTemperatureSum{};
-    world::CompensatedSum waterEmissivitySum{};
-    world::CompensatedSum waterAlbedoSum{};
+    world::CompensatedSum gravitySum{}, availableLiquidDepthSum{}, waterTemperatureSum{}, waterEmissivitySum{},
+        waterAlbedoSum{};
 
     for (std::uint32_t row = 0U; row < side; ++row) {
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtentMeters;
@@ -157,6 +154,7 @@ bool populateInitialLocalSurfaceFlowPatchCells(
                 world::accumulate(waterAlbedoSum, interpolated.mixture.surfaceAlbedo);
                 patch.cellSubmergedAbyssalDepthsMeters[index] =
                     std::max(0.0, oceanDecomposition.effectiveWaterDepthMeters - mobileLayer.mobileDepthMeters);
+                accumulatePatchOceanWaveForcingSample(oceanDecomposition, patch.oceanWaveForcing, oceanWaveSampleCount);
             } else if (!isWaterColumn && isWetCell) {
                 anyWetMagmaCell = true;
             }
@@ -214,6 +212,7 @@ bool populateInitialLocalSurfaceFlowPatchCells(
                 patch.cellInitialBulkTemperaturesKelvin[cellIndex] = 0.0f;
             }
         }
+        finalizePatchOceanWaveForcingState(patch.oceanWaveForcing, oceanWaveSampleCount);
     } else {
         if (anyWetWaterCell) {
             // Rare mixed volcanic-coast tile containing both wet magma and wet ocean water: keep ocean cells visually
@@ -236,6 +235,7 @@ bool populateInitialLocalSurfaceFlowPatchCells(
             }
         }
         patch.cellSubmergedAbyssalDepthsMeters.clear();
+        patch.oceanWaveForcing = {};
     }
     patch.wetCellCount = wetCellCount;
     patch.maximumLiquidFractionInPatch = maximumLiquidFraction;

@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
+#include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
@@ -176,6 +177,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
     populateActiveSurfaceFlowSnapshotTelemetry(patch, *snapshot);
+    computeSnapshotWaveExposureAndFoam(patch, *snapshot);
     patch.snapshot = snapshot;
     return snapshot;
 }
