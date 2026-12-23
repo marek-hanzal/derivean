@@ -4,6 +4,7 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/InterpolateOceanWindWaveDecomposition.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
@@ -44,6 +45,8 @@ namespace {
             .dryBedAlbedoRgb = dryBedAlbedoRgb,
             .hasWater = true,
         };
+        populateNearestCellOceanWindWaveDecomposition(relief.hydrosphere, cellIndex, iceFraction,
+                                                      sample.oceanSurfaceDecomposition);
     }
     if (relief.hasAuthoritativeMoltenSurface) {
         sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];

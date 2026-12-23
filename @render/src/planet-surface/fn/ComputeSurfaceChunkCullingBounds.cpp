@@ -139,8 +139,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             }
         }
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
-        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0)
-                                                               : (planetary->hasSolidifiedBasaltCrust ? 16.0 : 4.0);
+        const bool hasOceanWindWaves = planetary->hasAuthoritativeSurfaceWater &&
+                                       !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();
+        const double smoothInteriorFloor = (planetary->hasSolidifiedBasaltCrust || hasOceanWindWaves) ? 16.0 : 4.0;
+        const double interiorReliefPadding =
+            hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : smoothInteriorFloor;
         const double verticalMargin =
             std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);

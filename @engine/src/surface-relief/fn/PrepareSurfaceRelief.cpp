@@ -52,12 +52,24 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         needsBoundsRefresh = true;
     }
     if (extracted->hasAuthoritativeSurfaceWater) {
+        builtPlanetary.hydrosphere.surfaceGravityMetersPerSecondSquared =
+            extracted->hydrosphere.surfaceGravityMetersPerSecondSquared;
         builtPlanetary.hydrosphere.cellWaterDepthMeters = extracted->hydrosphere.cellWaterDepthMeters;
         builtPlanetary.hydrosphere.cellWaterSurfaceElevationMeters =
             extracted->hydrosphere.cellWaterSurfaceElevationMeters;
         if (extracted->hasAuthoritativeSeaIce) {
             builtPlanetary.hydrosphere.cellSurfaceIceFraction = extracted->hydrosphere.cellSurfaceIceFraction;
             builtPlanetary.hydrosphere.cellSeaIceThicknessMeters = extracted->hydrosphere.cellSeaIceThicknessMeters;
+        }
+        if (extracted->hydrosphere.cellOceanSignificantWaveHeightMeters.size() ==
+            extracted->hydrosphere.cellWaterDepthMeters.size()) {
+            builtPlanetary.hydrosphere.cellOceanSignificantWaveHeightMeters =
+                extracted->hydrosphere.cellOceanSignificantWaveHeightMeters;
+            builtPlanetary.hydrosphere.cellOceanPeakWavePeriodSeconds =
+                extracted->hydrosphere.cellOceanPeakWavePeriodSeconds;
+            builtPlanetary.hydrosphere.cellOceanWindDirectionX = extracted->hydrosphere.cellOceanWindDirectionX;
+            builtPlanetary.hydrosphere.cellOceanWindDirectionY = extracted->hydrosphere.cellOceanWindDirectionY;
+            builtPlanetary.hydrosphere.cellOceanWindDirectionZ = extracted->hydrosphere.cellOceanWindDirectionZ;
         }
         needsBoundsRefresh = true;
     }

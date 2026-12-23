@@ -47,6 +47,7 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
 
     const bool hasBulkTemperature = patch.bulkTemperatureKelvin.size() >= expectedCells;
     const bool hasLiquidFraction = patch.liquidMassFraction.size() >= expectedCells;
+    const bool hasInitialWaterMask = patch.initialWaterMask.size() >= expectedCells;
     const auto makeCornerSample = [&](std::size_t cornerIndex, double cornerWeight) noexcept {
         return ShorelineBlendCornerSample{
             .temperatureKelvin = patch.temperatureKelvin[cornerIndex],
@@ -56,6 +57,7 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
             .mobileDepthMeters = patch.mobileDepthMeters[cornerIndex],
             .matteAlbedoRgb = patch.matteAlbedoRgb[cornerIndex],
             .bilinearWeight = cornerWeight,
+            .wasInitiallyWater = hasInitialWaterMask ? (patch.initialWaterMask[cornerIndex] != 0U) : true,
         };
     };
     return blendFourCornerShorelineOverlayAttributes({{
@@ -146,10 +148,15 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
     }
 
     const double radialClearance = patch.halfExtentMeters - radialDistance;
-    double blendWeight = 1.0;
+    double radialBlendWeight = 1.0;
     if (patch.edgeBlendMarginMeters > 0.0 && radialClearance < patch.edgeBlendMarginMeters) {
         const double normalized = std::clamp(radialClearance / patch.edgeBlendMarginMeters, 0.0, 1.0);
-        blendWeight = normalized * normalized * normalized * (10.0 - 15.0 * normalized + 6.0 * normalized * normalized);
+        radialBlendWeight =
+            normalized * normalized * normalized * (10.0 - 15.0 * normalized + 6.0 * normalized * normalized);
+    }
+    const double blendWeight = resolveLocalFlowOverlayBlendWeight(patch, blended, radialBlendWeight);
+    if (!(blendWeight > 0.0)) {
+        return false;
     }
 
     double outerBaseElevation = baseElevationMeters;

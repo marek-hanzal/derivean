@@ -11,6 +11,7 @@ struct ShorelineBlendCornerSample {
     float mobileDepthMeters = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f, 0.0f, 0.0f};
     double bilinearWeight = 0.0;
+    bool wasInitiallyWater = false;
 };
 
 } // namespace derivean::engine::surfaceExplorer

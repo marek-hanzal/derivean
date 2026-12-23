@@ -21,8 +21,15 @@ struct CachedDynamicChunkBase {
         interiorTemplates{};
     std::array<DynamicFlowCellTemplate, heightfieldVerticesPerSide * heightfieldVerticesPerSide> cornerTemplates{};
     std::vector<DynamicFlowBorderTemplate> borderTemplates;
+    std::vector<DynamicFlowCellTemplate> continuousHeightfieldTemplates;
+    std::uint32_t minimumPatchRow = 0U;
+    std::uint32_t maximumPatchRow = 0U;
+    std::uint32_t minimumPatchColumn = 0U;
+    std::uint32_t maximumPatchColumn = 0U;
     bool isContinuousHeightfield = false;
     bool hasAnyBlendedCell = false;
+    bool hasAnyOceanWater = false;
+    bool hasPatchCellBounds = false;
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
     std::uint64_t projectedFlowAnchorGeneration = 0U;

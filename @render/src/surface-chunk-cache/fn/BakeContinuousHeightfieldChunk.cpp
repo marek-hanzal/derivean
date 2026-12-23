@@ -32,6 +32,20 @@ void packScalarGridWords(std::vector<glm::vec4>& destination, const std::array<f
 
 } // namespace
 
+void commitContinuousHeightfieldRoofWords(
+    CachedSurfaceChunkGeometry& output, glm::vec4 chunk,
+    const std::array<float, continuousHeightfieldPaddedElevationCount + 3U>& primaryElevations,
+    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryTemperatures,
+    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos) {
+    output.heightfieldRoofWords.reserve(heightfieldSurfaceChunkDrawWords);
+    output.heightfieldRoofWords.push_back(chunk);
+    output.heightfieldRoofWords.emplace_back(0.0f, 0.0f, 0.0f, 0.0f);
+    packScalarGridWords(output.heightfieldRoofWords, primaryElevations, heightfieldPaddedElevationWords);
+    packScalarGridWords(output.heightfieldRoofWords, primaryTemperatures, heightfieldVertexAttributeWords);
+    packScalarGridWords(output.heightfieldRoofWords, primaryAlbedos, heightfieldVertexAttributeWords);
+    output.heightfieldRoofWords.resize(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+}
+
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
                                     const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
                                     const SurfaceExplorer& explorer, double radiusMeters, bool usesLocalFlow,
@@ -51,23 +65,20 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     std::array<float, vertexCount + 3U> primaryTemperatures{};
     std::array<float, vertexCount + 3U> primaryAlbedos{};
 
-    const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
-    const glm::dvec2 origin(chunk.x, chunk.y);
-    std::uint32_t hintTriangleIndex = hintSeed;
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     bool appliedAnyMagmaCrust = false;
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
-    SingleDelaunayTriangleRegion singleTriangleRegion{};
-    prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, origin - glm::dvec2{spacingMeters},
-                                    origin + glm::dvec2{static_cast<double>(chunk.z) + spacingMeters},
-                                    regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
+    PreparedHeightfieldRegionContext regionContext = prepareContinuousHeightfieldRegionContext(
+        chunk, hintSeed, planetary, explorer, radiusMeters, regionalImpactCraters);
+    const double spacingMeters = regionContext.spacingMeters;
+    const glm::dvec2 origin = regionContext.originMeters;
+    std::uint32_t& hintTriangleIndex = regionContext.hintTriangleIndex;
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
-        regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
-    const SingleDelaunayTriangleRegion* activeSingleTriangle =
-        singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
+        regionContext.activeRegionalCraters;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle = regionContext.activeSingleTriangle;
 
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
@@ -97,13 +108,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         }
     }
 
-    output.heightfieldRoofWords.reserve(heightfieldSurfaceChunkDrawWords);
-    output.heightfieldRoofWords.push_back(chunk);
-    output.heightfieldRoofWords.emplace_back(0.0f, 0.0f, 0.0f, 0.0f);
-    packScalarGridWords(output.heightfieldRoofWords, primaryElevations, heightfieldPaddedElevationWords);
-    packScalarGridWords(output.heightfieldRoofWords, primaryTemperatures, heightfieldVertexAttributeWords);
-    packScalarGridWords(output.heightfieldRoofWords, primaryAlbedos, heightfieldVertexAttributeWords);
-    output.heightfieldRoofWords.resize(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+    commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
 
     // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.
     if (planetary.hasSurfaceGaps && chunk.z < 256.0f) {

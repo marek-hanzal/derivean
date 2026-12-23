@@ -47,6 +47,9 @@ struct LocalSurfaceFlowSnapshot {
     std::vector<float> mobileDepthMeters;
     std::vector<float> accretedBedThicknessMeters;
     std::vector<glm::vec3> matteAlbedoRgb;
+    // Per-cell flag (1 = initialized as equilibrium liquid ocean water, 0 = dry land) so dynamically drained
+    // seabed (tsunami trough, tidal ebb, splash cavity) never snaps back to static sea level.
+    std::vector<std::uint8_t> initialWaterMask;
 };
 
 } // namespace derivean::engine::surfaceExplorer

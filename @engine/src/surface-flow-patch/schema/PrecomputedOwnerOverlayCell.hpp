@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -14,6 +15,7 @@ struct PrecomputedOwnerOverlayCell {
     float mobileDepthMeters = 0.0f;
     float accretedBedThicknessMeters = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f};
+    std::uint8_t initialWaterMask = 0U;
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

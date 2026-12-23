@@ -9,6 +9,7 @@ struct BlendedShorelineOverlayAttributes {
     float bulkTemperatureKelvin = 0.0f;
     float liquidMassFraction = 0.0f;
     float mobileDepthMeters = 0.0f;
+    float wetCornerWeight = 1.0f;
     glm::vec3 matteAlbedoRgb{0.0f, 0.0f, 0.0f};
 };
 

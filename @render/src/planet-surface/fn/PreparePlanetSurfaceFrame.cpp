@@ -40,7 +40,10 @@ void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visible
         const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
                                  static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
         if (engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(activeFlow, explorer, radiusMeters, minimum,
-                                                                        maximum)) {
+                                                                        maximum) &&
+            (activeFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
+             engine::surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(activeFlow, explorer, radiusMeters, minimum,
+                                                                          maximum))) {
             dynamicCandidatesOut.push_back(chunk);
         } else {
             staticChunksOut.push_back(chunk);

@@ -3,6 +3,7 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
@@ -40,8 +41,15 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
     }
     if (!staleAnchorBases.empty()) {
         runParallelChunkRange(staleAnchorBases.size(), workQueue, [&](std::size_t index) {
-            reprojectDynamicChunkBaseForFlowAnchor(*staleAnchorBases[index], localFlow, explorer, radiusMeters);
-            staleAnchorBases[index]->projectedFlowAnchorGeneration = flowAnchorGeneration;
+            CachedDynamicChunkBase& entry = *staleAnchorBases[index];
+            reprojectDynamicChunkBaseForFlowAnchor(entry, localFlow, explorer, radiusMeters);
+            if (entry.isContinuousHeightfield && entry.hasAnyBlendedCell &&
+                entry.continuousHeightfieldTemplates.empty() &&
+                canCacheDynamicContinuousHeightfield(relief, planetary, localFlow, entry.chunk)) {
+                buildDynamicContinuousHeightfieldBase(entry, entry.chunk, *planetary, localFlow, explorer,
+                                                      radiusMeters);
+            }
+            entry.projectedFlowAnchorGeneration = flowAnchorGeneration;
         });
     }
     if (missingChunks.empty()) {

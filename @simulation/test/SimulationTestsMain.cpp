@@ -28,6 +28,8 @@ int runInsolationTests();
 int runIntervalTests();
 int runLunarAstronomyTests();
 int runMaterialPropertiesTests();
+int runOceanWindWaveCoreTests();
+int runOceanWindWaveIntegrationTests();
 int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
 int runPlanetColumnsSecularTests();
@@ -79,6 +81,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "interval", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
+    {.name = "oceanWindWaves", .core = runOceanWindWaveCoreTests, .integration = runOceanWindWaveIntegrationTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},

@@ -7,6 +7,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/PopulateHydrosphereWindWaveFields.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -203,6 +204,7 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     data.hasSolidifiedBasaltCrust = anySolidifiedBasalt;
     data.hasAuthoritativeSurfaceWater = anySurfaceWater;
     data.hasAuthoritativeSeaIce = anySeaIce;
+    populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, workQueue, data.hydrosphere);
 
     if (anyMolten && grid.cellNeighborIndices.size() == count && grid.cellPolygonVertexCounts.size() == count) {
         std::vector<std::uint8_t> expandedMolten = data.cellHasNearbyMoltenFluid;

@@ -25,6 +25,7 @@ struct SampledCellOverlay {
     float mobileDepthMeters = 0.0f;
     float accretedBedThicknessMeters = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f};
+    std::uint8_t initialWaterMask = 0U;
 };
 
 [[nodiscard]] inline double resolveEffectiveMagmaBulkTemperatureKelvin(double currentBulkKelvin,
@@ -90,6 +91,7 @@ struct SampledCellOverlay {
                 .mobileDepthMeters = static_cast<float>(cell.mobileDepthMeters),
                 .accretedBedThicknessMeters = 0.0f,
                 .matteAlbedoRgb = waterOverlay.matteAlbedoRgb,
+                .initialWaterMask = static_cast<std::uint8_t>((initialBulk > 0.0 || submergedAbyssal > 0.0) ? 1U : 0U),
             };
         }
         const double initialBulk = cellIndex < patch.cellInitialBulkTemperaturesKelvin.size()
@@ -133,6 +135,7 @@ struct SampledCellOverlay {
             .mobileDepthMeters = static_cast<float>(archived.cellMobileDepthsMeters[cellIndex]),
             .accretedBedThicknessMeters = 0.0f,
             .matteAlbedoRgb = waterOverlay.matteAlbedoRgb,
+            .initialWaterMask = static_cast<std::uint8_t>((initialBulk > 0.0 || submergedAbyssal > 0.0) ? 1U : 0U),
         };
     }
     const double effectiveBulk =
@@ -209,6 +212,8 @@ template <typename CellType, typename MemberPointer>
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
                           static_cast<float>(weightSouthEast) * southEast.matteAlbedoRgb,
+        .initialWaterMask = static_cast<std::uint8_t>(northWest.initialWaterMask | northEast.initialWaterMask |
+                                                      southWest.initialWaterMask | southEast.initialWaterMask),
     };
 }
 

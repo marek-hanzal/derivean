@@ -41,6 +41,14 @@ namespace derivean::engine::surfaceExplorer {
                                                       glm::dvec2 minimumChartMeters,
                                                       glm::dvec2 maximumChartMeters) noexcept;
 
+// Conservative O(1)-grid check for Water flow patches: returns false strictly when every patch cell in the
+// 2-cell-padded bounding box of [minimumChartMeters, maximumChartMeters] is dry land (mobileDepthMeters <= 1e-3 m
+// and initialWaterMask == 0U), proving the entire chunk is bit-identical to static planetary terrain.
+[[nodiscard]] bool chartBoundsOverlapWetWaterFlowCells(const LocalSurfaceFlowSnapshot& patch,
+                                                       const SurfaceExplorer& explorer, double radiusMeters,
+                                                       glm::dvec2 minimumChartMeters,
+                                                       glm::dvec2 maximumChartMeters) noexcept;
+
 // Bilinearly interpolates authoritative dynamic surface-flow elevation, temperature, and strictly matte
 // diffuse albedo onto any 0.25 m voxel coordinate, preserving crisp 0.5 m wet/dry shoreline separation and
 // composing the world-fixed basaltic magma-ocean crust so Jolt collision, HUD, and chunks agree identically.

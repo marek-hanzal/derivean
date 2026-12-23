@@ -7,13 +7,14 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -27,17 +28,6 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
-[[nodiscard]] bool continuousHeightfieldChunkOverlapsFlow(glm::vec4 chunk, const LocalSurfaceFlowSnapshot& localFlow,
-                                                          const SurfaceExplorer& explorer,
-                                                          double radiusMeters) noexcept {
-    const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
-    const glm::dvec2 minimumChart{static_cast<double>(chunk.x) - spacingMeters,
-                                  static_cast<double>(chunk.y) - spacingMeters};
-    const glm::dvec2 maximumChart{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + spacingMeters,
-                                  static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + spacingMeters};
-    return chartBoundsOverlapLocalSurfaceFlow(localFlow, explorer, radiusMeters, minimumChart, maximumChart);
-}
-
 } // namespace
 
 void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, const SurfaceRelief& relief,
@@ -45,10 +35,14 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
                            const SurfaceExplorer& explorer, double radiusMeters) {
     baseOutput.chunk = chunk;
     baseOutput.borderTemplates.clear();
+    baseOutput.continuousHeightfieldTemplates.clear();
     baseOutput.isContinuousHeightfield = planetary != nullptr && chunk.z >= continuousHeightfieldMinimumChunkMeters;
     baseOutput.hasAnyBlendedCell = false;
     if (baseOutput.isContinuousHeightfield) {
         baseOutput.hasAnyBlendedCell = continuousHeightfieldChunkOverlapsFlow(chunk, localFlow, explorer, radiusMeters);
+        if (baseOutput.hasAnyBlendedCell && canCacheDynamicContinuousHeightfield(relief, planetary, localFlow, chunk)) {
+            buildDynamicContinuousHeightfieldBase(baseOutput, chunk, *planetary, localFlow, explorer, radiusMeters);
+        }
         return;
     }
 
@@ -169,14 +163,20 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             baseOutput.borderTemplates.push_back(borderEntry);
         }
     }
+    refreshDynamicChunkBaseWaterBounds(baseOutput, localFlow.gridSideCells);
 }
 
 void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
                                             const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
                                             double radiusMeters) noexcept {
     if (baseInOut.isContinuousHeightfield) {
+        if (!baseInOut.continuousHeightfieldTemplates.empty()) {
+            reprojectDynamicContinuousHeightfieldBase(baseInOut, localFlow);
+            return;
+        }
         baseInOut.hasAnyBlendedCell =
             continuousHeightfieldChunkOverlapsFlow(baseInOut.chunk, localFlow, explorer, radiusMeters);
+        baseInOut.hasPatchCellBounds = false;
         return;
     }
     baseInOut.hasAnyBlendedCell = false;
@@ -189,12 +189,17 @@ void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
     for (auto& borderEntry : baseInOut.borderTemplates) {
         projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, borderEntry.flowTemplate, baseInOut.hasAnyBlendedCell);
     }
+    refreshDynamicChunkBaseWaterBounds(baseInOut, localFlow.gridSideCells);
 }
 
 void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                   const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
                                   const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
                                   double radiusMeters) {
+    if (base.isContinuousHeightfield && !base.continuousHeightfieldTemplates.empty()) {
+        bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow);
+        return;
+    }
     if (planetary != nullptr && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, base.chunk, invalidDelaunayTriangleHint, relief, *planetary, explorer,
                                        radiusMeters, true);

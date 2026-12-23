@@ -45,6 +45,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->mobileDepthMeters.resize(cellCount);
     snapshot->accretedBedThicknessMeters.resize(cellCount);
     snapshot->matteAlbedoRgb.resize(cellCount);
+    snapshot->initialWaterMask.resize(cellCount, 0U);
     return snapshot;
 }
 
@@ -167,6 +168,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
         snapshot->mobileDepthMeters[index] = overlay.mobileDepthMeters;
         snapshot->accretedBedThicknessMeters[index] = overlay.accretedBedThicknessMeters;
         snapshot->matteAlbedoRgb[index] = overlay.matteAlbedoRgb;
+        snapshot->initialWaterMask[index] = overlay.initialWaterMask;
 
         minimumElevation = std::min(minimumElevation, overlay.surfaceElevationMeters);
         maximumElevation = std::max(maximumElevation, overlay.surfaceElevationMeters);

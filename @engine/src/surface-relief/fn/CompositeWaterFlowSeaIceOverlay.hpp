@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -51,9 +52,53 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     }
 }
 
+// Evaluates and composites authoritative CPU wind-driven dispersive gravity waves (JONSWAP + Fenton & McKee + Airy
+// shoaling + Stokes 2nd-order + McCowan/Miche breaking) onto dynamic liquid ocean water, smoothly tapered by the
+// local flow patch blendWeight so the 192 m disk perimeter has an exact 0.000 m seam.
+inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapshot& localFlow,
+                                                   const OceanAndSeaIceSurfaceDecomposition& oceanState,
+                                                   glm::dvec3 surfaceDirectionUnit, double flowBlendWeight,
+                                                   double filterWidthMeters, double& elevationMetersInOut,
+                                                   float* breakingFractionOut = nullptr) noexcept {
+    if (breakingFractionOut != nullptr) {
+        *breakingFractionOut = 0.0f;
+    }
+    if (localFlow.fluidKind != SurfaceFlowFluidKind::Water || !(flowBlendWeight > 1.0e-5) || !oceanState.hasWater ||
+        !(oceanState.oceanSignificantWaveHeightMeters > 1.0e-4f) || !(oceanState.oceanPeakWavePeriodSeconds > 0.1f)) {
+        return;
+    }
+    const double dynamicWaterDepthMeters = std::max(0.0, elevationMetersInOut - oceanState.solidBedElevationMeters);
+    if (!(dynamicWaterDepthMeters > 0.05)) {
+        return;
+    }
+    const simulation::columnHydrosphere::DispersiveOceanWaveSample waveSample =
+        simulation::columnHydrosphere::evaluateDispersiveOceanWaveSurface(
+            simulation::columnHydrosphere::DispersiveOceanWaveQuery{
+                .surfaceDirectionUnit = {surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
+                .planetRadiusMeters = localFlow.planetRadiusMeters,
+                .surfaceGravityMetersPerSecondSquared =
+                    static_cast<double>(oceanState.oceanSurfaceGravityMetersPerSecondSquared),
+                .localWaterDepthMeters = dynamicWaterDepthMeters,
+                .significantWaveHeightMeters = static_cast<double>(oceanState.oceanSignificantWaveHeightMeters),
+                .peakWavePeriodSeconds = static_cast<double>(oceanState.oceanPeakWavePeriodSeconds),
+                .dominantWaveDirectionUnit = {oceanState.oceanDominantWaveDirectionUnit.x,
+                                              oceanState.oceanDominantWaveDirectionUnit.y,
+                                              oceanState.oceanDominantWaveDirectionUnit.z},
+                .elapsedSeconds = localFlow.sessionElapsedSeconds,
+                .planetSeed = localFlow.worldCrustSeed,
+                .filterWidthMeters = filterWidthMeters,
+            });
+    elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
+                                    elevationMetersInOut + flowBlendWeight * waveSample.elevationDeltaMeters);
+    if (breakingFractionOut != nullptr) {
+        *breakingFractionOut = static_cast<float>(std::clamp(flowBlendWeight * waveSample.breakingFraction, 0.0, 1.0));
+    }
+}
+
 // Single-owner local surface-flow overlay sampler shared across relief samplers, Jolt collision, 3D voxel/heightfield
-// chunk bakers, and clipmap bakers. Strips crisp 0.25 m floating sea ice before liquid-water margin blending and
-// re-applies Archimedes-grounded floes on top so rendering and collision remain bit-consistent everywhere.
+// chunk bakers, and clipmap bakers. Strips crisp 0.25 m floating sea ice before liquid-water margin blending, applies
+// authoritative CPU wind-driven dispersive waves on Water patches, and re-applies Archimedes-grounded floes on top so
+// rendering and collision remain bit-consistent everywhere.
 [[nodiscard]] inline bool sampleLocalSurfaceFlowOverlayWithSeaIce(
     const LocalSurfaceFlowSnapshot& localFlow, const OceanAndSeaIceSurfaceDecomposition& seaIce,
     glm::dvec3 surfaceDirection, double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
@@ -67,12 +112,19 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     const glm::vec3 baseLiquidAlbedoRgb =
         hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(seaIce.dryBedAlbedoRgb, seaIce.effectiveWaterDepthMeters)
                           : baseAlbedoRgb;
+    double localBlendWeight = 0.0;
     if (!sampleLocalSurfaceFlowOverlay(localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin,
                                        baseLiquidAlbedoRgb, outElevationMeters, outTemperatureKelvin, outAlbedoRgb,
-                                       filterWidthMeters, photometricAreaAverageOnly, flowOverlayBlendWeightOut,
+                                       filterWidthMeters, photometricAreaAverageOnly, &localBlendWeight,
                                        flowOverlayPatchAlbedoOut)) {
         return false;
     }
+    if (flowOverlayBlendWeightOut != nullptr) {
+        *flowOverlayBlendWeightOut = localBlendWeight;
+    }
+    // Canonical 0.25 m elevation filter width preserves exact elevation parity across LODs, clipmaps, and collision.
+    applyDispersiveWindWavesOnDynamicWater(localFlow, seaIce, surfaceDirection, localBlendWeight, 0.25,
+                                           outElevationMeters);
     if (hasFloatingSeaIce) {
         applyFloatingSeaIceOverlayOnDynamicWater(seaIce, outElevationMeters, &outAlbedoRgb, flowOverlayPatchAlbedoOut);
     }

@@ -25,6 +25,7 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
             .mobileDepthMeters = northWest.mobileDepthMeters,
             .accretedBedThicknessMeters = northWest.accretedBedThicknessMeters,
             .matteAlbedoRgb = northWest.matteAlbedoRgb,
+            .initialWaterMask = northWest.initialWaterMask,
         };
     }
     const auto& northEast = ownerCells[gatherCell.northEastCellIndex];
@@ -59,6 +60,8 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
                           static_cast<float>(weightSouthEast) * southEast.matteAlbedoRgb,
+        .initialWaterMask = static_cast<std::uint8_t>(northWest.initialWaterMask | northEast.initialWaterMask |
+                                                      southWest.initialWaterMask | southEast.initialWaterMask),
     };
 }
 

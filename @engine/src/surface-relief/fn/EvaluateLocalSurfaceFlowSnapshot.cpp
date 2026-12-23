@@ -9,11 +9,15 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     const std::array<ShorelineBlendCornerSample, 4U>& corners) noexcept {
     constexpr float wettingThresholdMeters = 1.0e-3f;
     double interpolatedDepthMeters = 0.0;
+    double activeWaterWeightSum = 0.0;
     bool allWet = true;
     bool allDry = true;
     for (const auto& corner : corners) {
         interpolatedDepthMeters += corner.bilinearWeight * static_cast<double>(corner.mobileDepthMeters);
         const bool isWet = corner.mobileDepthMeters > wettingThresholdMeters;
+        if (isWet || corner.wasInitiallyWater) {
+            activeWaterWeightSum += corner.bilinearWeight;
+        }
         allWet = allWet && isWet;
         allDry = allDry && !isWet;
     }
@@ -34,6 +38,7 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
             .bulkTemperatureKelvin = static_cast<float>(bulkTemperatureSum),
             .liquidMassFraction = static_cast<float>(liquidFractionSum),
             .mobileDepthMeters = static_cast<float>(interpolatedDepthMeters),
+            .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
             .matteAlbedoRgb = albedoSum,
         };
     }
@@ -98,6 +103,7 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
         .bulkTemperatureKelvin = dryBulkTemperature + shorelineBlend * (wetBulkTemperature - dryBulkTemperature),
         .liquidMassFraction = dryLiquidFraction + shorelineBlend * (wetLiquidFraction - dryLiquidFraction),
         .mobileDepthMeters = shorelineBlend * static_cast<float>(interpolatedDepthMeters),
+        .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
         .matteAlbedoRgb = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo),
     };
 }

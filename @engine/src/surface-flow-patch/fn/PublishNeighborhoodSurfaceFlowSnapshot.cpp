@@ -113,6 +113,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 .mobileDepthMeters = overlay.mobileDepthMeters,
                 .accretedBedThicknessMeters = overlay.accretedBedThicknessMeters,
                 .matteAlbedoRgb = overlay.matteAlbedoRgb,
+                .initialWaterMask = overlay.initialWaterMask,
             };
         }
     };
@@ -163,6 +164,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                         .mobileDepthMeters = base.mobileDepthMeters[index],
                         .accretedBedThicknessMeters = 0.0f,
                         .matteAlbedoRgb = base.matteAlbedoRgb[index],
+                        .initialWaterMask =
+                            static_cast<std::uint8_t>(base.mobileDepthMeters[index] > 1.0e-3f ? 1U : 0U),
                     };
                     blendUnvisitedNeighborhoodApronCell(activePatch, *snapshot, localEast, localSouth,
                                                         sampled.surfaceElevationMeters, sampled.temperatureKelvin,
@@ -194,6 +197,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 snapshot->mobileDepthMeters[index] = sampled.mobileDepthMeters;
                 snapshot->accretedBedThicknessMeters[index] = sampled.accretedBedThicknessMeters;
                 snapshot->matteAlbedoRgb[index] = sampled.matteAlbedoRgb;
+                snapshot->initialWaterMask[index] = sampled.initialWaterMask;
                 localMinimumElevation = std::min(localMinimumElevation, sampled.surfaceElevationMeters);
                 localMaximumElevation = std::max(localMaximumElevation, sampled.surfaceElevationMeters);
             }

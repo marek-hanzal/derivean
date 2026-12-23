@@ -10,6 +10,7 @@
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
 #include "surface-chunk-cache/fn/PopulateMissingDynamicChunkBases.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
+#include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <utility>
@@ -201,18 +202,11 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         }
     }
 
-    if (!hasDynamicBaked_ || lastDynamicPatchRevision_ != localFlow.patchRevision) {
-        dynamicBakedEntries_.clear();
-    }
     std::vector<std::size_t> missingIndices;
-    missingIndices.reserve(activeBases.size());
-    for (std::size_t index = 0U; index < activeKeys.size(); ++index) {
-        if (auto iterator = dynamicBakedEntries_.find(activeKeys[index]); iterator != dynamicBakedEntries_.end()) {
-            iterator->second.lastUsedFrame = frameCounter_;
-        } else {
-            missingIndices.push_back(index);
-        }
-    }
+    std::vector<bool> missingActiveFluidFlags;
+    collectStaleDynamicChunkBakeIndices(activeKeys, activeBases, dynamicBakedEntries_, localFlow, frameCounter_,
+                                        hasDynamicBaked_, lastDynamicPatchRevision_, missingIndices,
+                                        missingActiveFluidFlags);
     if (!missingIndices.empty()) {
         std::vector<CachedSurfaceChunkGeometry> builtChunks(missingIndices.size());
         runParallelChunkRange(missingIndices.size(), workQueue, [&](std::size_t missingSlot) {
@@ -224,6 +218,8 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         for (std::size_t missingSlot = 0U; missingSlot < missingIndices.size(); ++missingSlot) {
             const std::size_t activeIndex = missingIndices[missingSlot];
             builtChunks[missingSlot].lastUsedFrame = frameCounter_;
+            builtChunks[missingSlot].bakedPatchRevision = localFlow.patchRevision;
+            builtChunks[missingSlot].bakedWithActiveMobileFluid = missingActiveFluidFlags[missingSlot];
             dynamicBakedEntries_.insert_or_assign(activeKeys[activeIndex], std::move(builtChunks[missingSlot]));
         }
         evictDynamicBakedSurfaceChunkEntriesIfNeeded(dynamicBakedEntries_, frameCounter_);

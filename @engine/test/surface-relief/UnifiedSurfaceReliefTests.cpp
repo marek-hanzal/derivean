@@ -2613,21 +2613,47 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 glm::normalize(warmDirection + warmPatch.eastAxisUnit * (offsetMeters / std::max(radiusMeters, 1.0)));
             std::uint32_t hintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
             std::uint32_t hintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t hintDual = surfaceExplorer::invalidDelaunayTriangleHint;
             double staticElevation = 0.0;
             double dynamicElevation = 0.0;
             const auto staticSample =
                 surfaceExplorer::sampleSurfaceReliefWithHint(*relief, probeDirection, hintStatic, &staticElevation);
             const auto dynamicSample = surfaceExplorer::sampleSurfaceReliefWithHint(*reliefWithWarmFlow, probeDirection,
                                                                                     hintDynamic, &dynamicElevation);
-            if (std::abs(dynamicElevation - staticElevation) > 1.0e-3 ||
+            const auto dualSample = surfaceExplorer::sampleSurfaceReliefDualStageWithHint(
+                *reliefWithWarmFlow, probeDirection, hintDual,
+                surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, true, nullptr, true, nullptr, false);
+            const auto voxelColumn = surfaceExplorer::sampleSurfaceVoxelColumn(*reliefWithWarmFlow, probeDirection);
+            if (std::abs(dualSample.primaryElevationMeters - dynamicElevation) > 1.0e-9 ||
+                voxelColumn.topLayer != dynamicSample.column.topLayer ||
                 std::abs(dynamicSample.surfaceTemperatureKelvin - staticSample.surfaceTemperatureKelvin) > 0.5f ||
                 glm::length(dynamicSample.matteAlbedoRgb - staticSample.matteAlbedoRgb) > 1.0e-3f) {
                 std::fprintf(stderr,
-                             "[FAIL] UnifiedSurfaceReliefTests: open-ocean Water flow rest parity failed at %.1f m "
-                             "(dH=%.6f dT=%.3f dRgb=%.6f)\n",
-                             offsetMeters, std::abs(dynamicElevation - staticElevation),
+                             "[FAIL] UnifiedSurfaceReliefTests: open-ocean Water flow sampler parity failed at %.1f m "
+                             "(dDual=%.6f dT=%.3f dRgb=%.6f)\n",
+                             offsetMeters, std::abs(dualSample.primaryElevationMeters - dynamicElevation),
                              std::abs(dynamicSample.surfaceTemperatureKelvin - staticSample.surfaceTemperatureKelvin),
                              glm::length(dynamicSample.matteAlbedoRgb - staticSample.matteAlbedoRgb));
+                return false;
+            }
+        }
+        // Perimeter boundary (radius == halfExtentMeters) must have exact 0.000 m seam between dynamic waves & static.
+        {
+            const glm::dvec3 perimeterDirection =
+                glm::normalize(warmDirection + warmPatch.eastAxisUnit * (warmPatch.snapshot->halfExtentMeters /
+                                                                         std::max(radiusMeters, 1.0)));
+            std::uint32_t hintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t hintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+            double staticElevation = 0.0;
+            double dynamicElevation = 0.0;
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*relief, perimeterDirection, hintStatic,
+                                                                           &staticElevation));
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*reliefWithWarmFlow, perimeterDirection,
+                                                                           hintDynamic, &dynamicElevation));
+            if (std::abs(dynamicElevation - staticElevation) > 1.0e-3) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: open-ocean wave perimeter seam non-zero (dH=%.6f)\n",
+                             std::abs(dynamicElevation - staticElevation));
                 return false;
             }
         }
@@ -3121,6 +3147,283 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                          multiTileLedger ? multiTileLedger->relativeVolumeConservationError : -1.0,
                          maximumNeighborWaveMeters);
             return false;
+        }
+
+        // 8. Slice W2: Vacuum ocean has exact 0.000 m wind-wave displacement while atmospheric open ocean exhibits
+        //    real propagating dispersive waves that travel over live time and preserve seabed clearance & 0 m
+        //    perimeter.
+        {
+            auto vacuumColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetColumns);
+            vacuumColumns->revision += 10U;
+            vacuumColumns->parameters.enableAtmosphere = false;
+            auto vacuumSample =
+                std::make_shared<std::remove_cvref_t<decltype(*wetSnapshot.sample)>>(*wetSnapshot.sample);
+            vacuumSample->columns = vacuumColumns;
+            planetRun::Snapshot vacuumSnapshot = wetSnapshot;
+            vacuumSnapshot.sample = vacuumSample;
+            const auto vacuumRelief = surfaceExplorer::prepareSurfaceRelief(vacuumSnapshot);
+            surfaceFlowPatch::LocalSurfaceFlowPatch vacuumPatch{};
+            vacuumPatch.enableAstronomicalForcing = false;
+            surfaceFlowPatch::initializeLocalSurfaceFlowPatch(vacuumPatch, vacuumSnapshot, warmDirection, baseClock);
+            if (!vacuumRelief || !vacuumPatch.snapshot) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: vacuum ocean Water init failed\n");
+                return false;
+            }
+            const auto vacuumReliefWithFlow =
+                surfaceExplorer::attachLocalSurfaceFlowSnapshot(vacuumRelief, vacuumPatch.snapshot);
+            std::uint32_t vacuumHintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t vacuumHintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+            double vacuumStaticElevation = 0.0;
+            double vacuumDynamicElevation = 0.0;
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*vacuumRelief, warmDirection,
+                                                                           vacuumHintStatic, &vacuumStaticElevation));
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*vacuumReliefWithFlow, warmDirection,
+                                                                           vacuumHintDynamic, &vacuumDynamicElevation));
+            if (std::abs(vacuumDynamicElevation - vacuumStaticElevation) > 1.0e-3) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: vacuum ocean had non-zero wind wave (dH=%.6f)\n",
+                             std::abs(vacuumDynamicElevation - vacuumStaticElevation));
+                return false;
+            }
+
+            // Atmospheric wind-wave propagation over time on a 1-bar Earth-like ocean: advance sessionElapsedSeconds
+            // and verify meter-scale dispersive waves propagate cleanly while remaining above the solid seabed.
+            auto earthWindColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetColumns);
+            earthWindColumns->revision += 11U;
+            earthWindColumns->parameters.enableAtmosphere = true;
+            earthWindColumns->atmosphere.surfacePressurePascals = 101'325.0;
+            earthWindColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.02897;
+            earthWindColumns->atmosphere.infraredOpticalDepth = 1.0;
+            earthWindColumns->atmosphere.effectiveBondAlbedo = 0.30;
+            auto earthWindSample =
+                std::make_shared<std::remove_cvref_t<decltype(*wetSnapshot.sample)>>(*wetSnapshot.sample);
+            earthWindSample->columns = earthWindColumns;
+            planetRun::Snapshot earthWindSnapshot = wetSnapshot;
+            earthWindSnapshot.sample = earthWindSample;
+            const auto earthWindRelief = surfaceExplorer::prepareSurfaceRelief(earthWindSnapshot);
+            surfaceFlowPatch::LocalSurfaceFlowPatch earthWindPatch{};
+            earthWindPatch.enableAstronomicalForcing = false;
+            surfaceFlowPatch::initializeLocalSurfaceFlowPatch(earthWindPatch, earthWindSnapshot, warmDirection,
+                                                              baseClock);
+            if (!earthWindRelief || !earthWindPatch.snapshot) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Earth-like windy ocean Water init failed\n");
+                return false;
+            }
+            auto windySnapshot0 = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*earthWindPatch.snapshot);
+            auto windySnapshot1 = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*earthWindPatch.snapshot);
+            windySnapshot0->sessionElapsedSeconds = 0.0;
+            windySnapshot1->sessionElapsedSeconds = 2.5;
+            const auto windyRelief0 = surfaceExplorer::attachLocalSurfaceFlowSnapshot(earthWindRelief, windySnapshot0);
+            const auto windyRelief1 = surfaceExplorer::attachLocalSurfaceFlowSnapshot(earthWindRelief, windySnapshot1);
+            double maximumTemporalWaveDelta = 0.0;
+            double peakSignificantWaveHeightMeters = 0.0;
+            for (int probeIndex = 0; probeIndex < 16; ++probeIndex) {
+                const double offsetMeters = (static_cast<double>(probeIndex) - 7.5) * 3.0;
+                const glm::dvec3 probeDirection = glm::normalize(
+                    warmDirection + earthWindPatch.eastAxisUnit * (offsetMeters / std::max(radiusMeters, 1.0)));
+                std::uint32_t hint0 = surfaceExplorer::invalidDelaunayTriangleHint;
+                std::uint32_t hint1 = surfaceExplorer::invalidDelaunayTriangleHint;
+                std::uint32_t hintDual1 = surfaceExplorer::invalidDelaunayTriangleHint;
+                double elevation0 = 0.0;
+                double elevation1 = 0.0;
+                const auto sample0 =
+                    surfaceExplorer::sampleSurfaceReliefWithHint(*windyRelief0, probeDirection, hint0, &elevation0);
+                const auto sample1 =
+                    surfaceExplorer::sampleSurfaceReliefWithHint(*windyRelief1, probeDirection, hint1, &elevation1);
+                const auto dualSample1 = surfaceExplorer::sampleSurfaceReliefDualStageWithHint(
+                    *windyRelief1, probeDirection, hintDual1, surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly,
+                    true, nullptr, true, nullptr, false);
+                const auto voxelColumn1 = surfaceExplorer::sampleSurfaceVoxelColumn(*windyRelief1, probeDirection);
+                if (elevation0 < sample0.oceanSurfaceDecomposition.solidBedElevationMeters - 1.0e-6 ||
+                    elevation1 < sample1.oceanSurfaceDecomposition.solidBedElevationMeters - 1.0e-6 ||
+                    std::abs(dualSample1.primaryElevationMeters - elevation1) > 1.0e-9 ||
+                    voxelColumn1.topLayer != sample1.column.topLayer) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: windy ocean seabed clearance or sampler parity "
+                                 "failed\n");
+                    return false;
+                }
+                peakSignificantWaveHeightMeters =
+                    std::max(peakSignificantWaveHeightMeters,
+                             static_cast<double>(sample0.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters));
+                maximumTemporalWaveDelta = std::max(maximumTemporalWaveDelta, std::abs(elevation1 - elevation0));
+            }
+            // Verify 0.000 m perimeter seam & Jolt collision tile validity on active 1-bar wind waves.
+            const glm::dvec3 windyPerimeter =
+                glm::normalize(warmDirection + earthWindPatch.eastAxisUnit *
+                                                   (windySnapshot1->halfExtentMeters / std::max(radiusMeters, 1.0)));
+            std::uint32_t perimeterHintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t perimeterHintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+            double perimeterStaticElevation = 0.0;
+            double perimeterDynamicElevation = 0.0;
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(
+                *earthWindRelief, windyPerimeter, perimeterHintStatic, &perimeterStaticElevation));
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(
+                *windyRelief1, windyPerimeter, perimeterHintDynamic, &perimeterDynamicElevation));
+            const auto joltLibrary = jolt::acquireSharedJoltLibrary();
+            const surfaceExplorer::SurfaceExplorer windyExplorer = surfaceExplorer::placeSurfaceExplorer(warmDirection);
+            const auto windyCollisionTile =
+                surfaceExplorer::readSurfaceCollisionTile(windyExplorer, windyRelief1.get(), radiusMeters, {0, 0});
+            const bool hasValidCollisionTile =
+                std::holds_alternative<JPH::RefConst<JPH::Shape>>(windyCollisionTile) ||
+                std::holds_alternative<surfaceExplorer::SurfaceVoxelColumn>(windyCollisionTile);
+            if (!(peakSignificantWaveHeightMeters > 0.50) || !(maximumTemporalWaveDelta > 0.25) ||
+                std::abs(perimeterDynamicElevation - perimeterStaticElevation) > 1.0e-3 || !hasValidCollisionTile) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: 1-bar atmospheric ocean wind waves did not propagate "
+                             "(Hs=%.4f m maxTemporalDelta=%.4f m seam=%.6f m)\n",
+                             peakSignificantWaveHeightMeters, maximumTemporalWaveDelta,
+                             std::abs(perimeterDynamicElevation - perimeterStaticElevation));
+                return false;
+            }
+
+            // 9a. Coastal drawdown parity: drained equilibrium ocean cells (initialWaterMask = 1, mobileDepth = 0)
+            // must expose solid seabed without snapping back to static sea level, while dry land (initialWaterMask = 0,
+            // mobileDepth = 0) keeps static 0.25 m terrain and skips dynamic chunk promotion.
+            {
+                auto drainedRelief = std::make_shared<surfaceExplorer::SurfaceRelief>(*earthWindRelief);
+                auto drainedPlanetary =
+                    std::make_shared<surfaceExplorer::PlanetarySurfaceRelief>(*earthWindRelief->planetaryCells);
+                const std::size_t drainedCells = drainedPlanetary->cellElevationsMeters.size();
+                drainedPlanetary->cellElevationsMeters.assign(drainedCells, -1.0);
+                for (std::size_t index = 0U; index < drainedCells; ++index) {
+                    drainedPlanetary->cellColumns[index] = surfaceExplorer::makeSurfaceVoxelColumn(-1.0);
+                }
+                drainedPlanetary->hydrosphere.cellWaterDepthMeters.assign(drainedCells, 1.0f);
+                drainedPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(drainedCells, 0.0);
+                drainedPlanetary->hydrosphere.cellSurfaceIceFraction.assign(drainedCells, 0.80f);
+                drainedPlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(drainedCells, 1.2f);
+                drainedPlanetary->hasAuthoritativeSurfaceWater = true;
+                drainedPlanetary->hasAuthoritativeSeaIce = true;
+                drainedRelief->planetaryCells = drainedPlanetary;
+
+                auto drawdownSnapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+                drawdownSnapshot->centerDirectionUnit = warmDirection;
+                drawdownSnapshot->eastAxisUnit = windyExplorer.east;
+                drawdownSnapshot->southAxisUnit = windyExplorer.south;
+                drawdownSnapshot->planetRadiusMeters = radiusMeters;
+                drawdownSnapshot->minimumNormalDot = 0.999;
+                drawdownSnapshot->gridSideCells = 16U;
+                drawdownSnapshot->cellSpacingMeters = 2.0;
+                drawdownSnapshot->halfExtentMeters = 16.0;
+                drawdownSnapshot->edgeBlendMarginMeters = 2.0;
+                drawdownSnapshot->fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Water;
+                drawdownSnapshot->hasActiveMobileFlow = true;
+                const std::size_t patchCells = 16U * 16U;
+                const glm::vec3 drySeabedAlbedo{0.31f, 0.24f, 0.16f};
+                drawdownSnapshot->surfaceElevationMeters.assign(patchCells, -1.0);
+                drawdownSnapshot->temperatureKelvin.assign(patchCells, 275.0f);
+                drawdownSnapshot->bulkTemperatureKelvin.assign(patchCells, 275.0f);
+                drawdownSnapshot->liquidMassFraction.assign(patchCells, 0.0f);
+                drawdownSnapshot->mobileDepthMeters.assign(patchCells, 0.0f);
+                drawdownSnapshot->accretedBedThicknessMeters.assign(patchCells, 0.0f);
+                drawdownSnapshot->matteAlbedoRgb.assign(patchCells, drySeabedAlbedo);
+                drawdownSnapshot->initialWaterMask.assign(patchCells, 1U);
+
+                const auto attachedDrawdown =
+                    surfaceExplorer::attachLocalSurfaceFlowSnapshot(drainedRelief, drawdownSnapshot);
+                std::uint32_t drawdownHint = surfaceExplorer::invalidDelaunayTriangleHint;
+                double drawdownElevation = 0.0;
+                const auto drawdownSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+                    *attachedDrawdown, warmDirection, drawdownHint, &drawdownElevation);
+                const bool drainedOverlap = surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(
+                    *drawdownSnapshot, windyExplorer, radiusMeters, glm::dvec2{-4.0, -4.0}, glm::dvec2{4.0, 4.0});
+                drawdownSnapshot->initialWaterMask.assign(patchCells, 0U);
+                const bool dryLandOverlap = surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(
+                    *drawdownSnapshot, windyExplorer, radiusMeters, glm::dvec2{-4.0, -4.0}, glm::dvec2{4.0, 4.0});
+                if (std::abs(drawdownElevation - (-1.0)) > 0.05 ||
+                    glm::length(drawdownSample.matteAlbedoRgb - drySeabedAlbedo) > 0.02f || !drainedOverlap ||
+                    dryLandOverlap) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: coastal drawdown parity failed (elev=%.4f "
+                                 "drainedOverlap=%d dryOverlap=%d)\n",
+                                 drawdownElevation, static_cast<int>(drainedOverlap), static_cast<int>(dryLandOverlap));
+                    return false;
+                }
+            }
+
+            // 9b. Marine impact crater rim uplift through > 510 m basalt-crusted ocean must retain basalt crust and
+            // match SampleAuthoritativeSurfaceElevation identically on the emerging rim island.
+            {
+                auto marineColumns =
+                    std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+                marineColumns->revision += 77U;
+                const std::size_t cellCount = marineColumns->columnCount();
+                std::fill(marineColumns->elevationMeters.begin(), marineColumns->elevationMeters.end(), -600.0);
+                std::fill(marineColumns->surfaceTemperatureKelvin.begin(),
+                          marineColumns->surfaceTemperatureKelvin.end(), 285.0);
+                std::fill(marineColumns->crustTemperatureKelvin.begin(), marineColumns->crustTemperatureKelvin.end(),
+                          285.0);
+                std::fill(marineColumns->surfaceLiquidFraction.begin(), marineColumns->surfaceLiquidFraction.end(),
+                          0.0);
+                for (std::size_t index = 0U; index < cellCount; ++index) {
+                    marineColumns->waterMassKilograms[index] =
+                        marineColumns->grid->cellAreasSquareMeters[index] * 600.0 *
+                        simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+                    marineColumns->surfaceIceMassKilograms[index] = 0.0;
+                    marineColumns->surfaceIceFraction[index] = 0.0;
+                }
+                const double gravity = marineColumns->parameters.surfaceGravityMetersPerSecondSquared;
+                const auto dimensions =
+                    simulation::crustalImpacts::computeVolumeConservingCraterDimensions(60'000.0, gravity);
+                const core::Vector3Double craterCenter = marineColumns->grid->cellDirections[0U];
+                static_cast<void>(
+                    marineColumns->impactCraters.macroCraters.append(simulation::crustalImpacts::ImpactCraterRecord{
+                        .centerDirectionX = static_cast<float>(craterCenter.coordinateX),
+                        .centerDirectionY = static_cast<float>(craterCenter.coordinateY),
+                        .centerDirectionZ = static_cast<float>(craterCenter.coordinateZ),
+                        .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                        .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                        .rimHeightMeters = 800.0F,
+                        .centralUpliftHeightMeters = 900.0F,
+                        .burialFillMeters = 0.0F,
+                        .degradationFraction = 0.0F,
+                        .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                        .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                        .impactAzimuthRadians = 0.0F,
+                        .hostCellIndex = 0U,
+                    }));
+                marineColumns->impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+                marineColumns->impactCraters.elapsedBombardmentSeconds = 1.0e14;
+                marineColumns->impactCraters.elapsedBombardmentWholeSeconds = 100'000'000'000'000LL;
+                auto marineSample =
+                    std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+                marineSample->columns = marineColumns;
+                planetRun::Snapshot marineSnapshot = baseSnapshot;
+                marineSnapshot.sample = marineSample;
+                const auto marineRelief = surfaceExplorer::prepareSurfaceRelief(marineSnapshot);
+                if (!marineRelief || !marineRelief->planetaryCells || !marineRelief->planetaryCells->hasImpactCraters ||
+                    !marineRelief->planetaryCells->hasSolidifiedBasaltCrust) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: marine crater test did not activate both craters "
+                                 "and basalt crust\n");
+                    return false;
+                }
+                const auto unifiedMarineSampler =
+                    surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(marineSnapshot);
+                const core::Vector3Double rimDirectionVector = core::normalizeVector(
+                    core::addVectors(craterCenter, core::scaleVector(marineColumns->grid->cellEastTangents[0U],
+                                                                     dimensions.rimRadiusMeters / radiusMeters)));
+                const glm::dvec3 rimDirection{rimDirectionVector.coordinateX, rimDirectionVector.coordinateY,
+                                              rimDirectionVector.coordinateZ};
+                std::uint32_t hintRim = surfaceExplorer::invalidDelaunayTriangleHint;
+                double rimPlanetaryElevation = 0.0;
+                static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(
+                    *marineRelief->planetaryCells, rimDirection, hintRim, &rimPlanetaryElevation));
+                std::uint32_t hintUnifiedRim = surfaceExplorer::invalidDelaunayTriangleHint;
+                const double rimUnifiedElevation =
+                    unifiedMarineSampler.sampleElevationMeters(rimDirection, hintUnifiedRim);
+                const auto rimDatum =
+                    surfaceExplorer::sampleAuthoritativeSurfaceDatum(marineSnapshot, rimDirectionVector);
+                if (!(rimPlanetaryElevation > 50.0) || std::abs(rimPlanetaryElevation - rimUnifiedElevation) > 1.0e-6 ||
+                    std::abs(rimPlanetaryElevation - rimDatum.elevationMeters) > 1.0e-6) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: marine crater rim basalt parity failed "
+                                 "(planetary=%.6f unified=%.6f authoritative=%.6f)\n",
+                                 rimPlanetaryElevation, rimUnifiedElevation, rimDatum.elevationMeters);
+                    return false;
+                }
+            }
         }
     }
     return true;

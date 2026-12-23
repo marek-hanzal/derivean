@@ -89,6 +89,11 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
                 continue;
             }
             double topSurfaceElevation = relief.hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
+            if (relief.hydrosphere.cellOceanSignificantWaveHeightMeters.size() == cellCount) {
+                // Conservative envelope covering Airy shoaling (<= 2.2x) + constructive Stokes crests.
+                topSurfaceElevation +=
+                    2.2 * static_cast<double>(relief.hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex]);
+            }
             if (relief.hasAuthoritativeSeaIce && relief.hydrosphere.cellSurfaceIceFraction[cellIndex] > 0.0f) {
                 const double freeboard =
                     std::min(static_cast<double>(relief.hydrosphere.cellSeaIceThicknessMeters[cellIndex]) *

@@ -25,6 +25,7 @@ struct CachedSurfaceChunkGeometry {
     std::vector<glm::vec4> gapWords;
     std::vector<glm::vec4> wallWords;
     std::uint64_t bakedMagmaCrustEpoch = 0U;
+    std::uint64_t bakedPatchRevision = 0U;
     std::uint64_t lastUsedFrame = 0U;
     std::size_t estimatedBytes = 0U;
     double transitionStartTimeSeconds = 0.0;
@@ -32,6 +33,7 @@ struct CachedSurfaceChunkGeometry {
     double lastTransitionDisplayTimeSeconds = 0.0;
     bool bakedWithNonBlockingFallback = false;
     bool bakedWithMagmaCrust = false;
+    bool bakedWithActiveMobileFluid = false;
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
     bool transitionActive = false;

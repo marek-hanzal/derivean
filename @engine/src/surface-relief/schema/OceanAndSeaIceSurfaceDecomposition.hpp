@@ -5,14 +5,18 @@
 namespace derivean::engine::surfaceExplorer {
 
 // Decomposes an authoritative planetary ocean/coastline surface point into true solid seabed/land elevation,
-// local liquid water column depth, dry seabed albedo, and optional floating sea-ice freeboard + optical overlay.
+// local liquid water column depth, dry seabed albedo, floating sea-ice overlay, and local JONSWAP wind-wave state.
 struct OceanAndSeaIceSurfaceDecomposition {
     double solidBedElevationMeters = 0.0;
     double effectiveWaterDepthMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;
     float seaIceBlendWeight = 0.0f;
+    float oceanSignificantWaveHeightMeters = 0.0f;
+    float oceanPeakWavePeriodSeconds = 0.0f;
+    float oceanSurfaceGravityMetersPerSecondSquared = 9.80665f;
     glm::vec3 dryBedAlbedoRgb{0.0f};
     glm::vec3 seaIceSurfaceAlbedoRgb{0.0f};
+    glm::vec3 oceanDominantWaveDirectionUnit{0.0f};
     bool hasWater = false;
 };
 

@@ -3,6 +3,7 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
+#include "surface-relief/fn/InterpolateOceanWindWaveDecomposition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -113,9 +114,13 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     }
 
     elevationMetersInOut += effectiveWaterDepthMeters;
+    const double localIceFraction =
+        hasIceData ? (std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) * wetDomainWeight) : 0.0;
     if (decompositionOut != nullptr) {
         decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
         decompositionOut->hasWater = true;
+        populateOceanWindWaveDecomposition(hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum,
+                                           wetDomainWeight, localIceFraction, *decompositionOut);
     }
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     glm::vec3 waterAlbedo{};
@@ -124,11 +129,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         *matteAlbedoRgbInOut = waterAlbedo;
     }
 
-    if (!hasIceData) {
-        return;
-    }
-    const double localIceFraction = std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) * wetDomainWeight;
-    if (!(localIceFraction > 1.0e-4)) {
+    if (!hasIceData || !(localIceFraction > 1.0e-4)) {
         return;
     }
 

@@ -4,9 +4,22 @@
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/ShorelineBlendCornerSample.hpp"
 
+#include <algorithm>
 #include <array>
 
 namespace derivean::engine::surfaceExplorer {
+
+// Single-owner Water patch wet-stencil blend weight: preserves exact 0.25 m static terrain on dry mountain rock
+// (all 4 corners dry -> 0.0) while maintaining exact C^0 continuity across wet/dry shoreline boundaries and exact 1.0
+// everywhere on wet ocean cells and Magma patches.
+[[nodiscard]] inline double resolveLocalFlowOverlayBlendWeight(const LocalSurfaceFlowSnapshot& patch,
+                                                               const BlendedShorelineOverlayAttributes& blended,
+                                                               double radialBlendWeight) noexcept {
+    if (patch.fluidKind != SurfaceFlowFluidKind::Water) {
+        return radialBlendWeight;
+    }
+    return radialBlendWeight * std::clamp(static_cast<double>(blended.wetCornerWeight) * 4.0, 0.0, 1.0);
+}
 
 // Single-owner crisp 0.25 m sub-voxel wet/dry shoreline blender shared by SampleLocalSurfaceFlow and
 // SampleDynamicFlowCell so Jolt collision, HUD temperature, and voxel geometry agree identically at shores.
