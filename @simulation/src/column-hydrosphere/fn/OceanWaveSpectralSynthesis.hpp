@@ -26,7 +26,8 @@ inline constexpr double oceanWaveCrossoverUpperWavenumber = (2.0 * std::numbers:
 }
 
 // Hasselmann, Dunckel & Ewing (1980) JPO 10(8) 1264-1280 Eq. 5.1 frequency-dependent directional spreading exponent
-// s(omega) clamped to [1.5, 16.0] so peak swells form long directional crests while short wind chop spreads broadly.
+// s(omega) (high-frequency exponent mu = -2.33 at JONSWAP mean inverse wave age U_10/c_p = 1.17), clamped to
+// [1.5, 16.0] so peak swells form long directional crests while short wind chop spreads broadly.
 [[nodiscard]] double evaluateHasselmannDirectionalSpreadingExponent(double frequencyRatio) noexcept;
 
 // Exact analytical normalization C(s) = Gamma(s + 1) / (2 * sqrt(pi) * Gamma(s + 0.5)) so int cos^(2s)(theta/2) = 1.

@@ -13,36 +13,43 @@
 
 namespace derivean::render::world {
 
-// Continuous corner elevation grid (17x17 for 16x16 cell chunks) shared between fine voxel roof
-// geomorphing, riser wall geomorphing, and adjacent continuous heightfield chunks.
+// Continuous padded corner elevation grid (19x19 = 17x17 chunk corners plus 1-cell ghost border for symmetric
+// central-difference normals) shared between fine voxel roof geomorphing, riser wall geomorphing, and adjacent
+// continuous heightfield chunks.
 struct SurfaceChunkContinuousGrid {
-    std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U> cornerElevationsMeters{};
+    std::array<float, heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide + 3U>
+        cornerElevationsMeters{};
     float spacingMeters = 0.25f;
 
-    [[nodiscard]] float readCornerElevationMeters(glm::ivec2 corner) const noexcept {
-        constexpr int maximumIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
-        const int clampedColumn = std::clamp(corner.x, 0, maximumIndex);
-        const int clampedRow = std::clamp(corner.y, 0, maximumIndex);
-        return cornerElevationsMeters[static_cast<std::size_t>(clampedRow) * heightfieldVerticesPerSide +
-                                      static_cast<std::size_t>(clampedColumn)];
+    [[nodiscard]] static constexpr std::size_t paddedCornerIndex(int column, int row) noexcept {
+        constexpr int minimumCorner = -1;
+        constexpr int maximumCorner = static_cast<int>(heightfieldVerticesPerSide);
+        const int clampedColumn = std::clamp(column, minimumCorner, maximumCorner);
+        const int clampedRow = std::clamp(row, minimumCorner, maximumCorner);
+        return static_cast<std::size_t>(clampedRow + 1) * heightfieldPaddedVerticesPerSide +
+               static_cast<std::size_t>(clampedColumn + 1);
     }
 
-    // Matches evaluateHeightfieldCornerNormal central/one-sided slope formula identically.
+    [[nodiscard]] float readCornerElevationMeters(glm::ivec2 corner) const noexcept {
+        return cornerElevationsMeters[paddedCornerIndex(corner.x, corner.y)];
+    }
+
+    void writeCornerElevationMeters(glm::ivec2 corner, float elevationMeters) noexcept {
+        cornerElevationsMeters[paddedCornerIndex(corner.x, corner.y)] = elevationMeters;
+    }
+
+    // Matches evaluateHeightfieldBlendedCornerNormal and evaluateMixedCornerNormal symmetric central difference.
     [[nodiscard]] glm::vec2 evaluateCornerSlope(glm::ivec2 corner) const noexcept {
-        constexpr int maximumIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
-        const int clampedColumn = std::clamp(corner.x, 0, maximumIndex);
-        const int clampedRow = std::clamp(corner.y, 0, maximumIndex);
-        const int leftColumn = std::max(clampedColumn - 1, 0);
-        const int rightColumn = std::min(clampedColumn + 1, maximumIndex);
-        const int northRow = std::max(clampedRow - 1, 0);
-        const int southRow = std::min(clampedRow + 1, maximumIndex);
-        const float safeSpacing = std::max(spacingMeters, 1.0e-5f);
-        const float slopeEast = (readCornerElevationMeters({rightColumn, clampedRow}) -
-                                 readCornerElevationMeters({leftColumn, clampedRow})) /
-                                (static_cast<float>(rightColumn - leftColumn) * safeSpacing);
-        const float slopeSouth = (readCornerElevationMeters({clampedColumn, southRow}) -
-                                  readCornerElevationMeters({clampedColumn, northRow})) /
-                                 (static_cast<float>(southRow - northRow) * safeSpacing);
+        constexpr int maximumInteriorIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
+        const int clampedColumn = std::clamp(corner.x, 0, maximumInteriorIndex);
+        const int clampedRow = std::clamp(corner.y, 0, maximumInteriorIndex);
+        const float inverseTwoSpacing = 1.0f / (2.0f * std::max(spacingMeters, 1.0e-5f));
+        const float slopeEast = (readCornerElevationMeters({clampedColumn + 1, clampedRow}) -
+                                 readCornerElevationMeters({clampedColumn - 1, clampedRow})) *
+                                inverseTwoSpacing;
+        const float slopeSouth = (readCornerElevationMeters({clampedColumn, clampedRow + 1}) -
+                                  readCornerElevationMeters({clampedColumn, clampedRow - 1})) *
+                                 inverseTwoSpacing;
         return {slopeEast, slopeSouth};
     }
 
@@ -102,10 +109,19 @@ struct SurfaceChunkContinuousGrid {
                     ++sampleCount;
                 }
             }
-            const std::size_t cornerIndex =
-                static_cast<std::size_t>(row) * heightfieldVerticesPerSide + static_cast<std::size_t>(column);
-            grid.cornerElevationsMeters[cornerIndex] =
-                sampleCount > 0 ? static_cast<float>(elevationSum / static_cast<double>(sampleCount)) : 0.0f;
+            grid.writeCornerElevationMeters(
+                {column, row},
+                sampleCount > 0 ? static_cast<float>(elevationSum / static_cast<double>(sampleCount)) : 0.0f);
+        }
+    }
+    for (int row = -1; row <= cellsPerSide + 1; ++row) {
+        const int clampedRow = std::clamp(row, 0, cellsPerSide);
+        for (int column = -1; column <= cellsPerSide + 1; ++column) {
+            if (row >= 0 && row <= cellsPerSide && column >= 0 && column <= cellsPerSide) {
+                continue;
+            }
+            const int clampedColumn = std::clamp(column, 0, cellsPerSide);
+            grid.writeCornerElevationMeters({column, row}, grid.readCornerElevationMeters({clampedColumn, clampedRow}));
         }
     }
     return grid;

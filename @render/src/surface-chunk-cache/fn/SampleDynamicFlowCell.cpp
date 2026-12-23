@@ -131,9 +131,10 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         }
         SampledSurfaceCell dryCell = baseCell;
         if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo =
-                albedoCache.pack(dryCell.matteAlbedoRgb,
-                                 computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition));
+            dryCell.packedMatteAlbedo = albedoCache.pack(
+                dryCell.matteAlbedoRgb,
+                computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
+                computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition));
         }
         return dryCell;
     }
@@ -176,14 +177,13 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
     }
-    const float liquidWaterFraction =
-        resolveDynamicWaterCellLiquidFraction(localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble,
-                                              blended.mobileDepthMeters, effectiveSeaIceBlend, breakingFoamFraction);
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedo, liquidWaterFraction),
+        .packedMatteAlbedo = packDynamicWaterCellAlbedo(
+            localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
+            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache),
     };
 }
 

@@ -64,6 +64,7 @@ void applyFallbackPlanetaryMagmaOceanCrust(const PlanetarySurfaceRelief& planeta
         sample.surfaceTemperatureKelvin = crust.surfaceTemperatureKelvin;
         sample.matteAlbedoRgb = crust.matteAlbedoRgb;
         sample.stratigraphy.valid = false;
+        clearSurfaceSampleOceanWaterState(sample);
         if (sample.impactCraterOptical.active) {
             sample.impactCraterOptical.overlayBlendWeight = std::clamp(crust.crustActivityWeight, 0.0f, 1.0f);
             sample.impactCraterOptical.overlayAlbedoRgb = crust.matteAlbedoRgb;
@@ -122,17 +123,23 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         float blendedTemperature = sampleInOut.surfaceTemperatureKelvin;
         glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb;
         double flowBlendWeight = 0.0;
+        double dynamicWaterDepthMeters = 0.0;
+        float breakingFoamFraction = 0.0f;
+        float effectiveSeaIceBlend = 0.0f;
         glm::vec3 flowPatchAlbedo{0.0f};
         float crustActivityWeight = 0.0f;
         if (sampleLocalSurfaceFlowOverlayWithSeaIce(
                 *relief.localFlow, sampleInOut.oceanSurfaceDecomposition, surfaceDirection, elevationMetersInOut,
                 sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
-                blendedAlbedo, 0.25, usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo)) {
+                blendedAlbedo, 0.25, usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo,
+                &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters)) {
             elevationMetersInOut = blendedElevation;
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
             sampleInOut.stratigraphy.valid = false;
+            updateSurfaceSampleOceanStateFromFlowOverlay(relief.localFlow->fluidKind, dynamicWaterDepthMeters,
+                                                         effectiveSeaIceBlend, breakingFoamFraction, sampleInOut);
             if (sampleInOut.impactCraterOptical.active) {
                 sampleInOut.impactCraterOptical.overlayBlendWeight =
                     std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
@@ -152,6 +159,7 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
             sampleInOut.stratigraphy.valid = false;
+            clearSurfaceSampleOceanWaterState(sampleInOut);
             if (sampleInOut.impactCraterOptical.active) {
                 sampleInOut.impactCraterOptical.overlayBlendWeight = std::clamp(crustActivityWeight, 0.0f, 1.0f);
                 sampleInOut.impactCraterOptical.overlayAlbedoRgb = blendedAlbedo;
@@ -167,6 +175,7 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
                 sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels, &sampleInOut.impactCraterOptical)) {
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.stratigraphy.valid = false;
+            clearSurfaceSampleOceanWaterState(sampleInOut);
         }
     }
     if (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
@@ -175,6 +184,7 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
                                                             sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels)) {
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.stratigraphy.valid = false;
+            clearSurfaceSampleOceanWaterState(sampleInOut);
         }
     }
 }

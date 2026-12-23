@@ -19,7 +19,8 @@ struct CachedDynamicChunkBase {
     std::array<DynamicFlowCellTemplate,
                engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide>
         interiorTemplates{};
-    std::array<DynamicFlowCellTemplate, heightfieldVerticesPerSide * heightfieldVerticesPerSide> cornerTemplates{};
+    std::array<DynamicFlowCellTemplate, heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide>
+        cornerTemplates{};
     std::vector<DynamicFlowBorderTemplate> borderTemplates;
     std::vector<DynamicFlowCellTemplate> continuousHeightfieldTemplates;
     std::uint32_t minimumPatchRow = 0U;

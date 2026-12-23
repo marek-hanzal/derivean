@@ -57,7 +57,7 @@ float3 evaluateWaterReflectedSkyRadiance(
     // Dense overcast Eddington & Chandrasekhar sky profile matching AtmosphericShellRaymarch.slang.
     const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothReflectedUp, unpackedOptics.multiScatterWeight);
     const float solarAureole = (0.32 + 0.28 * unpackedOptics.mieAsymmetry) *
-        pow(max(0.0, cosineReflectionToSun), lerp(4.0, 2.2, unpackedOptics.multiScatterWeight)) *
+        pow(max(1.0e-5, cosineReflectionToSun), lerp(4.0, 2.2, unpackedOptics.multiScatterWeight)) *
         smoothstep(-0.08, 0.22, solarZenithCosine) * solarEclipseVisibility;
     const float multiScatterScale = unpackedOptics.multiScatterWeight * 0.45 *
         (diffuseSolarVisibility * eddingtonGradient + solarAureole) * referenceSolarIrradianceOverPi;
@@ -81,8 +81,9 @@ float3 evaluateWaterReflectedSkyRadiance(
     const float twilightAfterglowWeight = (1.0 - unpackedOptics.multiScatterWeight) *
         smoothstep(-0.10, 0.06, solarZenithCosine) * (1.0 - smoothstep(0.04, 0.24, solarZenithCosine)) *
         solarEclipseVisibility;
+    const float positiveSunAlignment = max(0.0, cosineReflectionToSun);
     const float3 twilightHorizonGlow = float3(1.0, 0.48, 0.16) *
-        (0.18 * twilightAfterglowWeight * (0.25 + 0.75 * pow(max(0.0, cosineReflectionToSun), 2.0)) *
+        (0.18 * twilightAfterglowWeight * (0.25 + 0.75 * positiveSunAlignment * positiveSunAlignment) *
          (1.0 - 0.65 * reflectedUpCosine));
     const float3 cloudDeckDiffuseSky = max(optics.cloudAlbedoAndPhaseAsymmetry.xyz, float3(0.0, 0.0, 0.0)) *
         ((1.0 - unpackedOptics.multiScatterWeight) * saturate(optics.cloudDeckAltitudeCoverageAndExtinction.z) * 0.16 *

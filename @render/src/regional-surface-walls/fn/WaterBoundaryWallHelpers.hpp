@@ -20,8 +20,8 @@ namespace derivean::render::world {
                                           : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
 }
 
-[[nodiscard]] inline bool isSurfaceCellPureLiquidWater(const SampledSurfaceCell& cell) noexcept {
-    return isPackedSurfacePureLiquidWater(readSurfaceCellPackedAlbedoWord(cell));
+[[nodiscard]] inline bool isSurfaceCellContinuousLiquidWater(const SampledSurfaceCell& cell) noexcept {
+    return isPackedSurfaceContinuousLiquidWaterMesh(readSurfaceCellPackedAlbedoWord(cell));
 }
 
 // Extends solid rock and floating sea-ice walls bordering open continuous liquid water beneath both the quantized
@@ -48,8 +48,8 @@ inline bool tryEmitSlopedPureWaterBoundaryWall(std::vector<glm::vec4>& destinati
                                                const SampledSurfaceCell& rockCell,
                                                const SampledSurfaceCell& neighborCell,
                                                const SurfaceChunkContinuousGrid* continuousGrid) {
-    if (continuousGrid == nullptr || !isSurfaceCellPureLiquidWater(rockCell) ||
-        isSurfaceCellPureLiquidWater(neighborCell)) {
+    if (continuousGrid == nullptr || !isSurfaceCellContinuousLiquidWater(rockCell) ||
+        isSurfaceCellContinuousLiquidWater(neighborCell)) {
         return false;
     }
     const glm::ivec2 startVertex = reverseEndpoints ? secondVertex : firstVertex;

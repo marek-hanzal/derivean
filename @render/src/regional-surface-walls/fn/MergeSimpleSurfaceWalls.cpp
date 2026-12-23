@@ -67,9 +67,9 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
     for (int slot = 0; slot < cellsPerSide; ++slot) {
         const auto& firstCell = cells[firstStartIndex + static_cast<std::size_t>(slot) * slotStride];
         const auto& secondCell = cells[secondStartIndex + static_cast<std::size_t>(slot) * slotStride];
-        const bool firstPureWater = isSurfaceCellPureLiquidWater(firstCell);
-        const bool secondPureWater = isSurfaceCellPureLiquidWater(secondCell);
-        if (firstPureWater && secondPureWater) {
+        const bool firstContinuousWater = isSurfaceCellContinuousLiquidWater(firstCell);
+        const bool secondContinuousWater = isSurfaceCellContinuousLiquidWater(secondCell);
+        if (firstContinuousWater && secondContinuousWater) {
             flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
             continue;
         }
@@ -81,21 +81,36 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
         const SampledSurfaceCell* rockPointer = nullptr;
         std::int32_t bottomLayer = 0;
         std::int32_t topLayer = 0;
-        if (firstPureWater != secondPureWater) {
-            const bool solidIsFirst = !firstPureWater;
+        if (firstContinuousWater != secondContinuousWater) {
+            const bool solidIsFirst = !firstContinuousWater;
             const SampledSurfaceCell& solidCell = solidIsFirst ? firstCell : secondCell;
             const SampledSurfaceCell& waterCell = solidIsFirst ? secondCell : firstCell;
             const bool solidReverse = solidIsFirst ? firstReverseEndpoints : !firstReverseEndpoints;
-            if (solidCell.column.topLayer >= waterCell.column.topLayer) {
+            if (continuousGrid != nullptr) {
+                static_cast<void>(tryEmitSlopedPureWaterBoundaryWall(destination, chunk, firstVertex, secondVertex,
+                                                                     !solidReverse, waterCell, solidCell,
+                                                                     continuousGrid));
+                const float solidTopMeters = static_cast<float>(solidCell.column.topLayer * surfaceVoxelHeightMeters);
+                const bool continuousDipsBelowSolid =
+                    std::min(continuousGrid->readCornerElevationMeters(firstVertex),
+                             continuousGrid->readCornerElevationMeters(secondVertex)) < solidTopMeters - 1.0e-3f;
+                if (solidCell.column.topLayer >= waterCell.column.topLayer || continuousDipsBelowSolid) {
+                    reverseEndpoints = solidReverse;
+                    rockPointer = &solidCell;
+                    bottomLayer =
+                        computeWaterBoundaryBottomLayer(std::min(solidCell.column.topLayer, waterCell.column.topLayer),
+                                                        continuousGrid, firstVertex, secondVertex);
+                    topLayer = solidCell.column.topLayer;
+                } else {
+                    flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
+                    continue;
+                }
+            } else if (solidCell.column.topLayer >= waterCell.column.topLayer) {
                 reverseEndpoints = solidReverse;
                 rockPointer = &solidCell;
-                bottomLayer = computeWaterBoundaryBottomLayer(waterCell.column.topLayer, continuousGrid, firstVertex,
-                                                              secondVertex);
+                bottomLayer =
+                    computeWaterBoundaryBottomLayer(waterCell.column.topLayer, nullptr, firstVertex, secondVertex);
                 topLayer = solidCell.column.topLayer;
-            } else if (tryEmitSlopedPureWaterBoundaryWall(destination, chunk, firstVertex, secondVertex, !solidReverse,
-                                                          waterCell, solidCell, continuousGrid)) {
-                flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
-                continue;
             } else {
                 reverseEndpoints = !solidReverse;
                 rockPointer = &waterCell;
@@ -145,7 +160,9 @@ bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexc
     if (firstBits == secondBits) {
         return true;
     }
-    if (readPackedSurfaceLiquidWaterTag(firstPacked) != readPackedSurfaceLiquidWaterTag(secondPacked)) {
+    if (readPackedSurfaceLiquidWaterTag(firstPacked) != readPackedSurfaceLiquidWaterTag(secondPacked) ||
+        isPackedSurfaceContinuousLiquidWaterMesh(firstPacked) !=
+            isPackedSurfaceContinuousLiquidWaterMesh(secondPacked)) {
         return false;
     }
     const int deltaRed = static_cast<int>(firstBits & 511U) - static_cast<int>(secondBits & 511U);

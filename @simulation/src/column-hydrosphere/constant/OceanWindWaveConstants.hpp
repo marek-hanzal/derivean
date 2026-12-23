@@ -1,8 +1,5 @@
 #pragma once
 
-#include <array>
-#include <cstddef>
-
 namespace derivean::simulation::columnHydrosphere {
 
 // Pierson & Moskowitz (1964) JGR 69(24) 5181-5190 fully developed wind-sea limits (docs/credits.md):
@@ -51,12 +48,6 @@ inline constexpr double packIceWindWaveDampingStartFraction = 0.65;
 inline constexpr double maximumPlanetaryWaveFetchMeters = 1.5e6;
 inline constexpr double maximumOceanWindSpeedMetersPerSecond = 45.0;
 inline constexpr double minimumOceanWaveWaterDepthMeters = 0.05;
-
-// Discrete logarithmic deep-water wavelength basis spanning crisp wind chop (10.5 m) to open-ocean swell (220 m).
-inline constexpr std::size_t oceanWaveSpectralBandCount = 6U;
-inline constexpr std::array<double, oceanWaveSpectralBandCount> oceanWaveDeepWavelengthsMeters{
-    220.0, 118.0, 64.0, 35.0, 19.0, 10.5,
-};
 
 // Meylan, Bennetts & Kohout (2014) GRL 41(14) 5046-5051 Antarctic MIZ spectral energy attenuation (WAVEWATCH III
 // IC4M2, docs/credits.md): alpha_E(f) = c_ice * (2.12e-3 * f^2 + 4.59e-2 * f^4) [1/m].

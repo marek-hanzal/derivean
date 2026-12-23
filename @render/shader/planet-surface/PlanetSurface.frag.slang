@@ -20,11 +20,12 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 
 static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
 
-// Strictly matte Lambertian diffuse reflectance (zero specular glare) driven by authoritative Voronoi albedo,
-// passive matte micro-grain, multi-ring heightfield horizon shadows (Max 1988), direct physical Moonlight
-// (Russell 1916; Kieffer & Stone 2005), world-space horizon ambient occlusion (Jimenez et al. 2016), unified
-// 1-bounce colored global illumination (sunlit rock + moonlit rock + incandescent lava), Planck blackbody
-// emission, matte handheld flashlight, optional atmospheric shell, and 16.5 exposure-value AgX tone mapping.
+// Strictly matte Lambertian diffuse reflectance on solid rock/ice/magma and dielectric water Fresnel + Cox-Munk
+// glitter on open liquid water, driven by authoritative Voronoi albedo, passive matte micro-grain, multi-ring
+// heightfield horizon shadows (Max 1988), direct physical Moonlight (Russell 1916; Kieffer & Stone 2005),
+// world-space horizon ambient occlusion (Jimenez et al. 2016), unified 1-bounce colored global illumination
+// (sunlit rock + moonlit rock + incandescent lava), Planck blackbody emission, matte handheld flashlight,
+// optional atmospheric shell, and 16.5 exposure-value AgX tone mapping.
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
@@ -62,6 +63,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     // Surfaces inside rock overhang cavities receive physical sky and sun roof occlusion while keeping flashlight lighting.
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     const float waterWeight = saturate(input.liquidWaterFraction);
+    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     if (daylightEnabled && directSolarVisibility > 0.0 && (solarFacing > 0.0 || waterWeight > 0.0)) {
@@ -78,7 +80,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         );
         // Fast analytic planetary cloud-deck shadow attenuation (2-octave macro weather lookup, zero raymarch loop,
         // coherent with both sky volumetric clouds and orbital ThermalGlobe cloud shadows).
-        if (uniforms.solarIrradianceAndLightingOptions.z > 0.0) {
+        if (atmospherePressureScale > 0.0) {
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
                 uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, surfaceElevationMeters,
@@ -108,6 +110,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
                 clipmapOuterFadeWeight,
                 baseClipmapRingIndex
             );
+            if (atmospherePressureScale > 0.0) {
+                directMoonVisibility *= evaluateSurfaceChartCloudShadow(
+                    radialUp, moonDirection, uniforms.chartEastWorldAndReserved.xyz,
+                    uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters,
+                    surfaceElevationMeters, uniforms.atmosphericOptics);
+            }
         }
         directMoonIrradiance = directLunarLightTint * (directMoonVisibility * moonFacing * lunarIrradianceScale);
     }
@@ -137,7 +145,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float verticalFaceContrast =
         lerp(1.0, lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
-    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     // Keep airless vacuum and deep night ambient unchanged; under sunlit atmospheres, let physical spectral sky-dome
@@ -183,7 +190,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         matteAlbedo * (directAndSkyIrradiance + unifiedBounceIrradiance + flashlightIrradiance);
     float3 reflectedRadiance = matteReflectedRadiance;
     if (waterWeight > 0.0) {
-        const float3 viewDirectionUnit = normalize(-input.surfaceOffsetFromEyeMeters);
+        const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
         const float fresnelReflectance =
             evaluateWaterRoughFresnelReflectance(dot(surfaceNormal, viewDirectionUnit), liquidWaterCapillaryRoughness);
         const float3 reflectedSkyRadiance = evaluateWaterReflectedSkyRadiance(

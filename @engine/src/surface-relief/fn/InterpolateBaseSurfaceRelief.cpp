@@ -44,6 +44,9 @@ namespace {
             .effectiveWaterDepthMeters = waterDepthMeters,
             .seaIceBlendWeight = static_cast<float>(std::clamp(iceFraction, 0.0, 1.0)),
             .dryBedAlbedoRgb = dryBedAlbedoRgb,
+            .seaIceSurfaceAlbedoRgb =
+                iceFraction > 0.0 ? evaluateSeaIceTopAlbedoRgb(static_cast<double>(sample.surfaceTemperatureKelvin))
+                                  : glm::vec3{0.0f},
             .hasWater = true,
         };
         populateNearestCellOceanWindWaveDecomposition(relief.hydrosphere, cellIndex, iceFraction,

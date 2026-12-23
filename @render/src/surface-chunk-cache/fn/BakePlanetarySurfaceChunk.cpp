@@ -114,8 +114,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             .column = sample.column,
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
             .matteAlbedoRgb = sample.matteAlbedoRgb,
-            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb,
-                                                                   computeSurfaceMaterialLiquidWaterFraction(sample)),
+            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
+                sample.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample),
+                computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
             .stratigraphy =
                 touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
         };
@@ -131,16 +132,18 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
 
     SurfaceChunkContinuousGrid continuousGrid{};
     continuousGrid.spacingMeters = static_cast<float>(spacingMeters);
-    for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
-        for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
-            const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(column) * spacingMeters,
-                                                              static_cast<double>(row) * spacingMeters};
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+        const int gridRow = static_cast<int>(paddedRow) - 1;
+        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+            const int gridColumn = static_cast<int>(paddedColumn) - 1;
+            const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
+                                                              static_cast<double>(gridRow) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
                 *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
                 highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, false, appliedAnyMagmaCrust,
                 activeRegionalCraters, true, activeSingleTriangle);
-            continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
+            continuousGrid.cornerElevationsMeters[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] =
                 static_cast<float>(dualSample.primaryElevationMeters);
         }
     }

@@ -21,10 +21,21 @@ namespace derivean::render::world {
                                              decomposition.seaIceBlendWeight, breakingWaveFoamFraction);
 }
 
+[[nodiscard]] inline bool computeOceanDecompositionContinuousWaterMeshFlag(
+    const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& decomposition) noexcept {
+    return isContinuousLiquidWaterMesh(decomposition.hasWater, decomposition.effectiveWaterDepthMeters,
+                                       decomposition.seaIceBlendWeight);
+}
+
 [[nodiscard]] inline float computeSurfaceMaterialLiquidWaterFraction(
     const engine::surfaceExplorer::SurfaceMaterialSample& sample) noexcept {
     return computeOceanDecompositionLiquidWaterFraction(sample.oceanSurfaceDecomposition,
                                                         sample.breakingWaveFoamFraction);
+}
+
+[[nodiscard]] inline bool computeSurfaceMaterialContinuousWaterMeshFlag(
+    const engine::surfaceExplorer::SurfaceMaterialSample& sample) noexcept {
+    return computeOceanDecompositionContinuousWaterMeshFlag(sample.oceanSurfaceDecomposition);
 }
 
 [[nodiscard]] inline float computeUniformPlanetaryLiquidWaterFraction(
@@ -39,6 +50,20 @@ namespace derivean::render::world {
             ? planetary->hydrosphere.cellSurfaceIceFraction.front()
             : 0.0f;
     return computeLiquidWaterSurfaceFraction(waterDepthMeters > 0.0, waterDepthMeters, seaIceFraction, 0.0f);
+}
+
+[[nodiscard]] inline bool computeUniformPlanetaryContinuousWaterMeshFlag(
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary) noexcept {
+    if (planetary == nullptr || !planetary->hasAuthoritativeSurfaceWater ||
+        planetary->hydrosphere.cellWaterDepthMeters.empty()) {
+        return false;
+    }
+    const double waterDepthMeters = static_cast<double>(planetary->hydrosphere.cellWaterDepthMeters.front());
+    const float seaIceFraction =
+        (planetary->hasAuthoritativeSeaIce && !planetary->hydrosphere.cellSurfaceIceFraction.empty())
+            ? planetary->hydrosphere.cellSurfaceIceFraction.front()
+            : 0.0f;
+    return isContinuousLiquidWaterMesh(waterDepthMeters > 0.0, waterDepthMeters, seaIceFraction);
 }
 
 // Compact per-cell vertical geological stratigraphy profile for splitting cliff wall risers along exact

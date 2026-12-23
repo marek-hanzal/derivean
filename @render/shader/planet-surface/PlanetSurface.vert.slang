@@ -36,6 +36,10 @@ float unpackSurfaceLiquidWaterFraction(float packedWord) {
     return float((asuint(packedWord) >> 27u) & 3u) * (1.0 / 3.0);
 }
 
+bool unpackSurfaceContinuousWaterMesh(float packedWord) {
+    return (asuint(packedWord) & 0x40000000u) != 0u;
+}
+
 float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     float effectiveTemperatureKelvin = surfaceTemperatureKelvin;
     if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&

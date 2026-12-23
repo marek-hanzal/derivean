@@ -156,8 +156,8 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
                 !firstRock.stratigraphy.active && !secondRock.stratigraphy.active &&
                 packedSurfaceAlbedosCompatible(readSurfaceCellPackedAlbedo(firstRock),
                                                readSurfaceCellPackedAlbedo(secondRock)) &&
-                isSurfaceCellPureLiquidWater(firstRock) == isSurfaceCellPureLiquidWater(firstNeighbor) &&
-                isSurfaceCellPureLiquidWater(secondRock) == isSurfaceCellPureLiquidWater(secondNeighbor) &&
+                isSurfaceCellContinuousLiquidWater(firstRock) == isSurfaceCellContinuousLiquidWater(firstNeighbor) &&
+                isSurfaceCellContinuousLiquidWater(secondRock) == isSurfaceCellContinuousLiquidWater(secondNeighbor) &&
                 std::abs(firstRock.surfaceTemperatureKelvin - secondRock.surfaceTemperatureKelvin) <=
                     maximumMergedWallTemperatureSpanKelvin;
             if (pairCanCoalesce) {

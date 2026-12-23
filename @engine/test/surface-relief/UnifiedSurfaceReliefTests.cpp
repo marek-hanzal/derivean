@@ -4279,6 +4279,259 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
     return true;
 }
 
+bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& baseSnapshot) {
+    if (!baseSnapshot.sample || !baseSnapshot.sample->columns || !baseSnapshot.sample->columns->grid) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: missing grid for overlay parity test\n");
+        return false;
+    }
+    const auto grid = baseSnapshot.sample->columns->grid;
+    const double radiusMeters = baseSnapshot.sample->columns->parameters.referenceRadiusMeters;
+    const std::size_t cellCount = grid->totalCellCount;
+    const core::Vector3Double anchorDirection = grid->cellDirections[0U];
+    const core::Vector3Double eastAxis = grid->cellEastTangents[0U];
+    const core::Vector3Double northAxis = grid->cellNorthTangents[0U];
+    const glm::dvec3 anchorVector{anchorDirection.coordinateX, anchorDirection.coordinateY,
+                                  anchorDirection.coordinateZ};
+    const glm::dvec3 eastVector{eastAxis.coordinateX, eastAxis.coordinateY, eastAxis.coordinateZ};
+    const glm::dvec3 southVector{-northAxis.coordinateX, -northAxis.coordinateY, -northAxis.coordinateZ};
+
+    const auto makeOceanPlanetaryRelief = [&](double waterDepthMeters, double seaIceFraction, double seaIceThickness,
+                                              double significantWaveHeightMeters, double surfaceTemperatureKelvin,
+                                              bool interpolateDelaunay) {
+        auto planetary = std::make_shared<surfaceExplorer::PlanetarySurfaceRelief>();
+        planetary->grid = grid;
+        planetary->referenceRadiusMeters = radiusMeters;
+        planetary->planetSeed = 42U;
+        planetary->interpolateDelaunay = interpolateDelaunay;
+        planetary->cellElevationsMeters.assign(cellCount, waterDepthMeters > 0.0 ? -waterDepthMeters : 0.0);
+        planetary->cellColumns.assign(
+            cellCount, surfaceExplorer::makeSurfaceVoxelColumn(waterDepthMeters > 0.0 ? -waterDepthMeters : 0.0));
+        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, static_cast<float>(surfaceTemperatureKelvin));
+        planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.10f, 0.09f, 0.08f});
+        if (waterDepthMeters > 0.0) {
+            planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, static_cast<float>(waterDepthMeters));
+            planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+            if (seaIceFraction > 0.0) {
+                planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, static_cast<float>(seaIceFraction));
+                planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, static_cast<float>(seaIceThickness));
+            }
+            if (significantWaveHeightMeters > 0.0) {
+                planetary->hydrosphere.surfaceGravityMetersPerSecondSquared = 9.80665;
+                planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(
+                    cellCount, static_cast<float>(significantWaveHeightMeters));
+                planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 7.5f);
+                planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, static_cast<float>(eastVector.x));
+                planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, static_cast<float>(eastVector.y));
+                planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, static_cast<float>(eastVector.z));
+            }
+        }
+        surfaceExplorer::refreshPlanetarySurfaceReliefBounds(*planetary);
+        return planetary;
+    };
+
+    const auto makeLocalFlowPatch = [&](surfaceExplorer::SurfaceFlowFluidKind fluidKind, float mobileDepthMeters,
+                                        double surfaceElevationMeters, float temperatureKelvin, bool markInitialWater) {
+        auto patch = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+        patch->fluidKind = fluidKind;
+        patch->centerDirectionUnit = anchorVector;
+        patch->eastAxisUnit = eastVector;
+        patch->southAxisUnit = southVector;
+        patch->planetRadiusMeters = radiusMeters;
+        patch->minimumNormalDot = 0.0;
+        patch->gridSideCells = 16U;
+        patch->cellSpacingMeters = 8.0;
+        patch->halfExtentMeters = 64.0;
+        patch->edgeBlendMarginMeters = 8.0;
+        patch->hasActiveMobileFlow = true;
+        patch->ambientOnly = false;
+        patch->sessionElapsedSeconds = 4.25;
+        patch->worldCrustSeed = 42U;
+        patch->ambientSkinTemperatureKelvin = temperatureKelvin;
+        const std::size_t patchCells = static_cast<std::size_t>(patch->gridSideCells) * patch->gridSideCells;
+        patch->surfaceElevationMeters.assign(patchCells, surfaceElevationMeters);
+        patch->mobileDepthMeters.assign(patchCells, mobileDepthMeters);
+        patch->temperatureKelvin.assign(patchCells, temperatureKelvin);
+        patch->bulkTemperatureKelvin.assign(patchCells, temperatureKelvin);
+        patch->liquidMassFraction.assign(patchCells,
+                                         fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Magma ? 0.9f : 1.0f);
+        patch->matteAlbedoRgb.assign(patchCells, glm::vec3{0.02f, 0.06f, 0.14f});
+        patch->initialWaterMask.assign(patchCells, markInitialWater ? 1U : 0U);
+        return patch;
+    };
+
+    // 1. Breaking surf crests update breakingWaveFoamFraction > 0 and oceanSurfaceDecomposition on Water flow.
+    surfaceExplorer::SurfaceRelief surfRelief{};
+    surfRelief.planetaryCells = makeOceanPlanetaryRelief(1.2, 0.0, 0.0, 2.8, 288.0, true);
+    surfRelief.localFlow = makeLocalFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Water, 1.2f, 0.0, 288.0f, true);
+    float peakBreakingFoamFraction = 0.0f;
+    bool surfHasWaterAndDepth = false;
+    for (int sampleIndex = 0; sampleIndex < 32; ++sampleIndex) {
+        const double offsetMeters = static_cast<double>(sampleIndex) * 1.1;
+        const glm::dvec3 probeDirection = glm::normalize(anchorVector + eastVector * (offsetMeters / radiusMeters));
+        std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto sampled = surfaceExplorer::sampleSurfaceReliefWithHint(surfRelief, probeDirection, hint);
+        if (sampled.breakingWaveFoamFraction > peakBreakingFoamFraction) {
+            peakBreakingFoamFraction = sampled.breakingWaveFoamFraction;
+        }
+        if (sampled.oceanSurfaceDecomposition.hasWater &&
+            std::abs(sampled.oceanSurfaceDecomposition.effectiveWaterDepthMeters - 1.2) < 1.0e-4) {
+            surfHasWaterAndDepth = true;
+        }
+    }
+    if (!(peakBreakingFoamFraction > 0.0f) || !surfHasWaterAndDepth) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: Water surf relief overlay did not propagate breaking foam "
+                     "or dynamic water depth (peakFoam=%.4f hasWaterDepth=%d)\n",
+                     peakBreakingFoamFraction, surfHasWaterAndDepth ? 1 : 0);
+        return false;
+    }
+
+    // 2. Water flow drawdown clears hasWater/seaIceBlendWeight; run-up onto dry shore activates hasWater & depth.
+    surfaceExplorer::SurfaceRelief drawdownRelief{};
+    drawdownRelief.planetaryCells = makeOceanPlanetaryRelief(1.5, 0.90, 1.0, 0.0, 260.0, false);
+    drawdownRelief.localFlow =
+        makeLocalFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Water, 0.0f, -1.5, 260.0f, true);
+    std::uint32_t drawdownHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto drawdownSample =
+        surfaceExplorer::sampleSurfaceReliefWithHint(drawdownRelief, anchorVector, drawdownHint);
+
+    surfaceExplorer::SurfaceRelief runupRelief{};
+    runupRelief.planetaryCells = makeOceanPlanetaryRelief(0.0, 0.0, 0.0, 0.0, 288.0, false);
+    runupRelief.localFlow = makeLocalFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Water, 0.65f, 0.65, 288.0f, true);
+    std::uint32_t runupHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto runupSample = surfaceExplorer::sampleSurfaceReliefWithHint(runupRelief, anchorVector, runupHint);
+
+    if (drawdownSample.oceanSurfaceDecomposition.hasWater ||
+        drawdownSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 1.0e-6 ||
+        drawdownSample.oceanSurfaceDecomposition.seaIceBlendWeight > 1.0e-5f ||
+        !runupSample.oceanSurfaceDecomposition.hasWater ||
+        std::abs(runupSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters - 0.65) > 1.0e-4) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: Water drawdown/run-up ocean decomposition parity failed "
+                     "(drawdownHasWater=%d drawdownIce=%.4f runupHasWater=%d runupDepth=%.4f)\n",
+                     drawdownSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
+                     drawdownSample.oceanSurfaceDecomposition.seaIceBlendWeight,
+                     runupSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
+                     runupSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters);
+        return false;
+    }
+
+    // 3. Magma flow, live bolide crater, and live seismic fissure overlays over ocean must clear oceanDecomposition.
+    surfaceExplorer::SurfaceRelief magmaOverlayRelief{};
+    magmaOverlayRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
+    magmaOverlayRelief.localFlow =
+        makeLocalFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Magma, 1.5f, 1.5, 1450.0f, false);
+    std::uint32_t magmaHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto magmaSample = surfaceExplorer::sampleSurfaceReliefWithHint(magmaOverlayRelief, anchorVector, magmaHint);
+
+    auto bolideLedger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+    bolideLedger->currentTimestamp = surfaceBolides::ExactBolideTimestamp{100LL, 0.0};
+    surfaceBolides::PersistentBolideCraterEdit bolideEdit{};
+    bolideEdit.crater.centerDirectionX = static_cast<float>(anchorVector.x);
+    bolideEdit.crater.centerDirectionY = static_cast<float>(anchorVector.y);
+    bolideEdit.crater.centerDirectionZ = static_cast<float>(anchorVector.z);
+    bolideEdit.crater.rimRadiusMeters = 40.0f;
+    bolideEdit.crater.excavationDepthMeters = 8.0f;
+    bolideEdit.crater.rimHeightMeters = 2.0f;
+    bolideEdit.crater.impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi);
+    bolideEdit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(bolideEdit.crater);
+    bolideEdit.planetRadiusMeters = radiusMeters;
+    bolideEdit.surfaceGravityMetersPerSecondSquared = 9.80665;
+    bolideEdit.outerBoundingRadiusMeters = bolideEdit.preparedGeometry.outerBoundingRadiusMeters;
+    bolideEdit.minimumNormalDot = -1.0;
+    bolideEdit.impactTimestamp = surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
+    bolideEdit.excavationDurationSeconds = 1.0;
+    bolideEdit.analyticalEjectaVolumeScale = 1.0;
+    static_cast<void>(bolideLedger->craters.append(bolideEdit));
+
+    surfaceExplorer::SurfaceRelief bolideOceanRelief{};
+    bolideOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
+    bolideOceanRelief.liveBolideCraters = bolideLedger;
+    std::uint32_t bolideHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto bolideOceanSample =
+        surfaceExplorer::sampleSurfaceReliefWithHint(bolideOceanRelief, anchorVector, bolideHint);
+
+    auto seismicLedger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
+    seismicMechanics::PersistentSeismicFissureEdit fissureEdit{};
+    fissureEdit.centerDirectionUnit = anchorVector;
+    fissureEdit.strikeAxisUnit = eastVector;
+    fissureEdit.crossAxisUnit = southVector;
+    fissureEdit.boundingCenterDirection = anchorDirection;
+    fissureEdit.planetRadiusMeters = radiusMeters;
+    fissureEdit.boundingRadiusMeters = 30.0;
+    fissureEdit.minimumNormalDot = -1.0;
+    fissureEdit.halfLengthMeters = 18.0;
+    fissureEdit.maximumHalfWidthMeters = 4.0;
+    fissureEdit.maximumDepthMeters = 3.0;
+    fissureEdit.roughnessSeed = 1U;
+    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+
+    surfaceExplorer::SurfaceRelief seismicOceanRelief{};
+    seismicOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
+    seismicOceanRelief.liveSeismicEdits = seismicLedger;
+    bool hitSeismicCleftAndClearedWater = false;
+    for (int stepIndex = -8; stepIndex <= 8; ++stepIndex) {
+        const double crossMeters = 0.5 * static_cast<double>(stepIndex);
+        const glm::dvec3 probeDirection = glm::normalize(anchorVector + southVector * (crossMeters / radiusMeters));
+        double probeElevation = 0.0;
+        std::uint32_t seismicHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto seismicSample = surfaceExplorer::sampleSurfaceReliefWithHint(seismicOceanRelief, probeDirection,
+                                                                                seismicHint, &probeElevation);
+        if (probeElevation < -0.2) {
+            hitSeismicCleftAndClearedWater = !seismicSample.oceanSurfaceDecomposition.hasWater &&
+                                             seismicSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters == 0.0 &&
+                                             seismicSample.breakingWaveFoamFraction == 0.0f;
+            break;
+        }
+    }
+    if (magmaSample.oceanSurfaceDecomposition.hasWater || magmaSample.breakingWaveFoamFraction != 0.0f ||
+        bolideOceanSample.oceanSurfaceDecomposition.hasWater || bolideOceanSample.breakingWaveFoamFraction != 0.0f ||
+        !hitSeismicCleftAndClearedWater) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: magma/bolide/seismic overlay over ocean failed to clear "
+                     "oceanSurfaceDecomposition (magmaHasWater=%d bolideHasWater=%d seismicCleared=%d)\n",
+                     magmaSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
+                     bolideOceanSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
+                     hitSeismicCleftAndClearedWater ? 1 : 0);
+        return false;
+    }
+
+    // 4. Non-interpolated relief (sampleNearestPlanetaryCell) populates seaIceSurfaceAlbedoRgb so composing a Water
+    // flow overlay on a 0.95-ice cell preserves evaluateOrbitalWaterAndIceAlbedoRgb reflectance instead of black.
+    const auto nearestIcePlanetary = makeOceanPlanetaryRelief(2000.0, 0.95, 1.5, 0.0, 260.0, false);
+    std::uint32_t nearestHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    double nearestElevationMeters = 0.0;
+    const auto nearestSample = surfaceExplorer::samplePlanetarySurfaceWithHint(*nearestIcePlanetary, anchorVector,
+                                                                               nearestHint, &nearestElevationMeters);
+    const glm::vec3 expectedIceTopAlbedo = surfaceExplorer::evaluateSeaIceTopAlbedoRgb(260.0);
+    const glm::vec3 expectedOrbitalIceAlbedo =
+        surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(glm::vec3{0.10f, 0.09f, 0.08f}, 2000.0, 0.95, 260.0);
+    const auto restWaterFlow =
+        makeLocalFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Water, 2000.0f, 0.0, 260.0f, true);
+    double overlayElevationMeters = nearestElevationMeters;
+    float overlayTemperatureKelvin = nearestSample.surfaceTemperatureKelvin;
+    glm::vec3 overlayAlbedoRgb = nearestSample.matteAlbedoRgb;
+    const bool appliedNearestOverlay = surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
+        *restWaterFlow, nearestSample.oceanSurfaceDecomposition, anchorVector, nearestElevationMeters,
+        nearestSample.surfaceTemperatureKelvin, nearestSample.matteAlbedoRgb, overlayElevationMeters,
+        overlayTemperatureKelvin, overlayAlbedoRgb);
+    if (!appliedNearestOverlay ||
+        glm::length(nearestSample.oceanSurfaceDecomposition.seaIceSurfaceAlbedoRgb - expectedIceTopAlbedo) > 1.0e-5f ||
+        glm::length(overlayAlbedoRgb - expectedOrbitalIceAlbedo) > 0.03f || glm::length(overlayAlbedoRgb) < 0.45f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: non-interpolated 0.95-ice cell lost sea-ice reflectance "
+                     "under Water flow overlay (iceTop=(%.3f,%.3f,%.3f) overlay=(%.3f,%.3f,%.3f) "
+                     "expected=(%.3f,%.3f,%.3f))\n",
+                     nearestSample.oceanSurfaceDecomposition.seaIceSurfaceAlbedoRgb.r,
+                     nearestSample.oceanSurfaceDecomposition.seaIceSurfaceAlbedoRgb.g,
+                     nearestSample.oceanSurfaceDecomposition.seaIceSurfaceAlbedoRgb.b, overlayAlbedoRgb.r,
+                     overlayAlbedoRgb.g, overlayAlbedoRgb.b, expectedOrbitalIceAlbedo.r, expectedOrbitalIceAlbedo.g,
+                     expectedOrbitalIceAlbedo.b);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -4321,7 +4574,8 @@ bool checkUnifiedSurfaceRelief() {
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
            checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics() &&
-           checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot);
+           checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot) &&
+           checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot);
 }
 
 } // namespace derivean::engine::test

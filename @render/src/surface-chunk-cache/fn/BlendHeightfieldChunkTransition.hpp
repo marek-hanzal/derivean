@@ -165,9 +165,13 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
                     const glm::vec3 targetLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(target[lane]);
                     const float sourceWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(source[lane]);
                     const float targetWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(target[lane]);
+                    const bool continuousWaterMesh = blendWeight < 0.5f
+                                                         ? isPackedSurfaceContinuousLiquidWaterMesh(source[lane])
+                                                         : isPackedSurfaceContinuousLiquidWaterMesh(target[lane]);
                     blended[lane] = packSurfaceMatteAlbedoToSafeFloat(
                         sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo),
-                        sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction));
+                        sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction),
+                        continuousWaterMesh);
                 }
             }
             destinationWords[albedoBaseWord + wordOffset] = blended;

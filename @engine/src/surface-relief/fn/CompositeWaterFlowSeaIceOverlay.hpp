@@ -7,6 +7,7 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+#include "surface-relief/schema/SurfaceMaterialSample.hpp"
 
 #include <algorithm>
 #include <glm/common.hpp>
@@ -182,6 +183,24 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
         localFlow, seaIce, surfaceDirection, localBlendWeight, hasFloatingSeaIce, outElevationMeters, &outAlbedoRgb,
         flowOverlayPatchAlbedoOut, breakingFractionOut, effectiveSeaIceBlendOut);
     return true;
+}
+
+inline void clearSurfaceSampleOceanWaterState(SurfaceMaterialSample& sampleInOut) noexcept {
+    sampleInOut.oceanSurfaceDecomposition = {};
+    sampleInOut.breakingWaveFoamFraction = 0.0f;
+}
+
+inline void updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind fluidKind, double dynamicWaterDepthMeters,
+                                                         float effectiveSeaIceBlend, float breakingFoamFraction,
+                                                         SurfaceMaterialSample& sampleInOut) noexcept {
+    if (fluidKind == SurfaceFlowFluidKind::Water) {
+        sampleInOut.oceanSurfaceDecomposition.hasWater = dynamicWaterDepthMeters > 0.0;
+        sampleInOut.oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
+        sampleInOut.oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
+        sampleInOut.breakingWaveFoamFraction = breakingFoamFraction;
+    } else {
+        clearSurfaceSampleOceanWaterState(sampleInOut);
+    }
 }
 
 } // namespace derivean::engine::surfaceExplorer

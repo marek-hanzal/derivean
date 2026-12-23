@@ -18,11 +18,12 @@ inline constexpr std::size_t heightfieldVertexAttributeWords =
 inline constexpr std::size_t heightfieldPaddedElevationWords =
     (heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide + 3U) / 4U;
 // Word 0: chunk header, followed by 16x16 quantized elevations, temperatures, packed albedos,
-// and 17x17 continuous corner elevations for seamless distance-based geomorphing into heightfields.
+// and 19x19 padded continuous corner elevations (1-cell ghost border for symmetric central-difference normals
+// matching heightfield chunks seamlessly across all chunk edges).
 inline constexpr std::size_t mixedSurfaceChunkDrawWords =
     1U +
     3U * (engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide / 4U) +
-    heightfieldVertexAttributeWords;
+    heightfieldPaddedElevationWords;
 // Word 0: chunk header (west, north, edge, encodedEdgeFlags).
 // Word 1: cascade blend parameters (blendStartMeters, blendEndMeters, blendEnabledFlag, 0.0).
 // Followed by primary and secondary stage payloads, each containing 19x19 padded elevations (1-cell ghost border for
@@ -34,6 +35,7 @@ static_assert(heightfieldVerticesPerSide == 17U);
 static_assert(heightfieldPaddedVerticesPerSide == 19U);
 static_assert(heightfieldVertexAttributeWords == 73U);
 static_assert(heightfieldPaddedElevationWords == 91U);
+static_assert(mixedSurfaceChunkDrawWords == 284U);
 static_assert(heightfieldStageWords == 237U);
 static_assert(heightfieldSurfaceChunkDrawWords == 476U);
 // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched heightfield.

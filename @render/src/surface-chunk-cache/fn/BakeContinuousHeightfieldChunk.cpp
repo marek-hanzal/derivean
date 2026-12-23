@@ -104,7 +104,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                                 static_cast<std::size_t>(gridColumn);
                 primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
                 primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
-                    sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary));
+                    sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
+                    computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
             }
         }
     }
@@ -170,8 +171,9 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
             regionalImpactCraters);
         temperatureOut = sample.primary.surfaceTemperatureKelvin;
-        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb,
-                                                            computeSurfaceMaterialLiquidWaterFraction(sample.primary));
+        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(
+            sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
+            computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
         return static_cast<float>(sample.primaryElevationMeters);
     };
 
@@ -195,7 +197,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             const float insideAlbedo = insideCell.packedMatteAlbedo != 0.0f
                                            ? insideCell.packedMatteAlbedo
                                            : packSurfaceMatteAlbedoToSafeFloat(insideCell.matteAlbedoRgb);
-            if (isPackedSurfacePureLiquidWater(insideAlbedo)) {
+            if (isPackedSurfaceContinuousLiquidWaterMesh(insideAlbedo)) {
                 return;
             }
             const glm::vec2 slope = continuousGrid != nullptr
