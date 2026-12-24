@@ -2758,6 +2758,95 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyEdgePreservingHeightfieldSlopeLimiter() {
+    constexpr float planetRadiusMeters = 6'371'000.0f;
+
+    // 1. Gentle slopes (< 15.2 deg angular kink) must be bitwise identical to symmetric central differences.
+    const auto verifyGentleBitExact = [](float backwardElevation, float centerElevation, float forwardElevation,
+                                         float inverseSpacing) noexcept {
+        const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
+        const float slopeForward = (forwardElevation - centerElevation) * inverseSpacing;
+        const float centralSlope = 0.5f * (slopeBackward + slopeForward);
+        const float limitedSlope =
+            evaluateEdgePreservingAxisSlope(backwardElevation, centerElevation, forwardElevation, inverseSpacing);
+        return std::bit_cast<std::uint32_t>(limitedSlope) == std::bit_cast<std::uint32_t>(centralSlope);
+    };
+    const bool gentleFlatBitExact = verifyGentleBitExact(10.0f, 10.0f, 10.0f, 0.5f);
+    const bool gentleDuneLipBitExact = verifyGentleBitExact(10.0f, 10.0f, 10.48f, 0.5f);
+    const bool gentleRampBitExact = verifyGentleBitExact(10.0f, 10.20f, 10.64f, 0.5f);
+
+    // 2. Sharp cliff escarpment lip reduces plateau normal bleed by > 40% (55% at full kink weight).
+    constexpr float cliffInverseSpacing = 0.25f;
+    const float cliffLipCentralSlope =
+        0.5f * ((40.0f - 40.0f) * cliffInverseSpacing + (0.0f - 40.0f) * cliffInverseSpacing);
+    const float cliffLipLimitedSlope = evaluateEdgePreservingAxisSlope(40.0f, 40.0f, 0.0f, cliffInverseSpacing);
+    const float plateauBleedReduction = 1.0f - std::abs(cliffLipLimitedSlope) / std::abs(cliffLipCentralSlope);
+    const bool cliffLipSharpened = plateauBleedReduction > 0.40f && cliffLipLimitedSlope < 0.0f;
+
+    // 3. Planar steep cliff (slopeBackward == slopeForward == 4.0, ~76 deg) preserves exact slope with zero distortion.
+    const float planarSteepCliffSlope = evaluateEdgePreservingAxisSlope(0.0f, 16.0f, 32.0f, cliffInverseSpacing);
+    const bool planarSteepPreserved = std::abs(planarSteepCliffSlope - 4.0f) < 1.0e-6f;
+
+    // 4. Equal-LOD shared border across a steep cliff kink maintains 0.000 deg normal continuity and ignores
+    //    uninitialized diagonal ghost corners (-1,-1), (17,-1), (-1,17), (17,17).
+    const auto buildSyntheticCliffChunk = [](float originWestMeters, float diagonalPoisonMeters) {
+        std::vector<glm::vec4> words(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+        words[0U] = glm::vec4{originWestMeters, 0.0f, 64.0f, 0.0f};
+        constexpr float spacingMeters = 4.0f;
+        const auto writeElevation = [&](int cornerX, int cornerY, float elevationMeters) {
+            const std::size_t paddedIndex = static_cast<std::size_t>(cornerY + 1) * heightfieldPaddedVerticesPerSide +
+                                            static_cast<std::size_t>(cornerX + 1);
+            words[2U + paddedIndex / 4U][static_cast<glm::length_t>(paddedIndex % 4U)] = elevationMeters;
+        };
+        for (int cornerY = -1; cornerY <= static_cast<int>(cellsPerSurfaceChunkSide) + 1; ++cornerY) {
+            for (int cornerX = -1; cornerX <= static_cast<int>(cellsPerSurfaceChunkSide) + 1; ++cornerX) {
+                const bool isDiagonalCorner =
+                    (cornerX == -1 || cornerX == static_cast<int>(cellsPerSurfaceChunkSide) + 1) &&
+                    (cornerY == -1 || cornerY == static_cast<int>(cellsPerSurfaceChunkSide) + 1);
+                if (isDiagonalCorner) {
+                    writeElevation(cornerX, cornerY, diagonalPoisonMeters);
+                    continue;
+                }
+                const float worldEastMeters = originWestMeters + static_cast<float>(cornerX) * spacingMeters;
+                const float worldSouthMeters = static_cast<float>(cornerY) * spacingMeters;
+                const float plateauElevation =
+                    worldEastMeters <= 64.0f ? 42.0f : std::max(0.0f, 42.0f - 4.0f * (worldEastMeters - 64.0f));
+                writeElevation(cornerX, cornerY, plateauElevation + 0.08f * worldSouthMeters);
+            }
+        }
+        return words;
+    };
+
+    const auto westCliffChunk = buildSyntheticCliffChunk(0.0f, 0.0f);
+    const auto eastCliffChunk = buildSyntheticCliffChunk(64.0f, 9'999.0f);
+    constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
+    double maximumBorderNormalAngleDegrees = 0.0;
+    for (int stepY = 0; stepY <= static_cast<int>(cellsPerSurfaceChunkSide); ++stepY) {
+        const glm::vec3 westNormal = evaluateBakedHeightfieldCornerNormal(
+            westCliffChunk, {static_cast<int>(cellsPerSurfaceChunkSide), stepY}, planetRadiusMeters);
+        const glm::vec3 eastNormal =
+            evaluateBakedHeightfieldCornerNormal(eastCliffChunk, {0, stepY}, planetRadiusMeters);
+        const glm::dvec3 westDouble = glm::normalize(glm::dvec3(westNormal));
+        const glm::dvec3 eastDouble = glm::normalize(glm::dvec3(eastNormal));
+        const double angleDegrees =
+            std::atan2(glm::length(glm::cross(westDouble, eastDouble)), glm::dot(westDouble, eastDouble)) *
+            degreesPerRadian;
+        maximumBorderNormalAngleDegrees = std::max(maximumBorderNormalAngleDegrees, angleDegrees);
+    }
+
+    const bool borderContinuous = maximumBorderNormalAngleDegrees <= 1.0e-5;
+    const bool passed = gentleFlatBitExact && gentleDuneLipBitExact && gentleRampBitExact && cliffLipSharpened &&
+                        planarSteepPreserved && borderContinuous;
+    std::printf("  [edge-preserving-normals] gentleBitExact=%d/%d/%d cliffBleedReduction=%.1f%% planar76deg=%.4f "
+                "borderMaxAngleDiff=%.6f deg\n",
+                gentleFlatBitExact ? 1 : 0, gentleDuneLipBitExact ? 1 : 0, gentleRampBitExact ? 1 : 0,
+                plateauBleedReduction * 100.0f, planarSteepCliffSlope, maximumBorderNormalAngleDegrees);
+    if (!passed) {
+        std::fprintf(stderr, "[edge-preserving-normals] FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2848,7 +2937,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
            verifyHeightfieldCompactionAndCachingContracts() && verifyZeroWordSurfaceAttributePackingContract() &&
            verifyVolcanicAndDynamicMagmaOpticalContracts() && verifyWaterShorelinePassContinuityAndWetOnlyElevation() &&
-           verifyProgressiveStreamingAndDecoupledShoreWetting(highReliefFixture);
+           verifyProgressiveStreamingAndDecoupledShoreWetting(highReliefFixture) &&
+           verifyEdgePreservingHeightfieldSlopeLimiter();
 }
 
 } // namespace derivean::application::test

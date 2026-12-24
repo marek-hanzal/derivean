@@ -159,17 +159,22 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float horizontalFootprintMeters =
         max(length(ddx(input.materialCoordinatesMeters)), length(ddy(input.materialCoordinatesMeters)));
     const float verticalFootprintMeters = max(abs(ddx(surfaceElevationMeters)), abs(ddy(surfaceElevationMeters)));
+    const float3 surfacePositionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
+    const float3 surfacePositionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     if (waterWeight < 0.995) {
         float4 resolvedOpticalChannels = input.surfaceOpticalChannels;
+        const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(
+            surfaceNormal, surfacePositionDerivativeX, surfacePositionDerivativeY, viewDirectionUnit,
+            eyeDistanceMeters, resolvedOpticalChannels, mineralGrainScale, waterWeight);
         const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
-            verticalFootprintMeters, surfaceNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
+            verticalFootprintMeters, resolvedMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
             resolvedOpticalChannels, mineralGrainScale);
         const float3 solidSurfaceAlbedo = resolveSolidSurfaceAlbedoWithMicroSnow(
             baseSurfaceAlbedo, microRelief, resolvedOpticalChannels, waterWeight);
         reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-            solidSurfaceAlbedo, microRelief.perturbedNormalUnit, surfaceNormal, viewDirectionUnit,
+            solidSurfaceAlbedo, microRelief.perturbedNormalUnit, resolvedMacroNormal, viewDirectionUnit,
             resolvedOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
             diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
             directMoonIrradianceOverPi, flashlightSample, daylightEnabled);

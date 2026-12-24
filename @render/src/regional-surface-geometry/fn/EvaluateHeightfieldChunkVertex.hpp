@@ -3,6 +3,8 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -26,18 +28,39 @@ namespace derivean::render::world {
     return loadBakedHeightfieldScalar(words, primaryElevationBase, paddedIndex);
 }
 
-// Mirrors SurfaceHeightfieldVertex.slang evaluateHeightfieldCornerNormal using the 19x19 ghost border.
+// Mirrors SurfaceRoofTopology.slang evaluateEdgePreservingAxisSlope (van Leer 1974 harmonic limiter; docs/credits.md).
+[[nodiscard]] inline float evaluateEdgePreservingAxisSlope(float backwardElevation, float centerElevation,
+                                                           float forwardElevation, float inverseSpacing) noexcept {
+    const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
+    const float slopeForward = (forwardElevation - centerElevation) * inverseSpacing;
+    const float slopeCentral = 0.5f * (slopeBackward + slopeForward);
+    const float slopeMagnitudeProduct = (1.0f + slopeBackward * slopeBackward) * (1.0f + slopeForward * slopeForward);
+    const float cosineKink = (1.0f + slopeBackward * slopeForward) / std::sqrt(slopeMagnitudeProduct);
+    const float angularKink = std::clamp(1.0f - cosineKink, 0.0f, 1.0f);
+    const float normalizedKink = std::clamp((angularKink - 0.035f) / (0.20f - 0.035f), 0.0f, 1.0f);
+    const float kinkWeight = normalizedKink * normalizedKink * (3.0f - 2.0f * normalizedKink);
+    const float slopeProduct = slopeBackward * slopeForward;
+    const float slopeSum = slopeBackward + slopeForward;
+    const float slopeHarmonic =
+        (slopeProduct > 0.0f && std::abs(slopeSum) > 1.0e-6f) ? ((2.0f * slopeProduct) / slopeSum) : 0.0f;
+    return slopeCentral + (0.55f * kinkWeight) * (slopeHarmonic - slopeCentral);
+}
+
+// Mirrors SurfaceHeightfieldVertex.slang evaluateHeightfieldCornerNormal using the 5-point cardinal stencil.
 [[nodiscard]] inline glm::vec3 evaluateBakedHeightfieldCornerNormal(std::span<const glm::vec4> words, glm::ivec2 corner,
                                                                     float radiusMeters) noexcept {
     const glm::vec4 chunk = words[0U];
     const float spacingMeters = chunk.z / static_cast<float>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
     const float leftElevation = evaluateBakedHeightfieldElevationMeters(words, {corner.x - 1, corner.y});
+    const float centerElevation = evaluateBakedHeightfieldElevationMeters(words, corner);
     const float rightElevation = evaluateBakedHeightfieldElevationMeters(words, {corner.x + 1, corner.y});
     const float northElevation = evaluateBakedHeightfieldElevationMeters(words, {corner.x, corner.y - 1});
     const float southElevation = evaluateBakedHeightfieldElevationMeters(words, {corner.x, corner.y + 1});
-    const float inverseTwoSpacing = 1.0f / (2.0f * spacingMeters);
-    const float slopeEast = (rightElevation - leftElevation) * inverseTwoSpacing;
-    const float slopeSouth = (southElevation - northElevation) * inverseTwoSpacing;
+    const float inverseSpacing = 1.0f / spacingMeters;
+    const float slopeEast =
+        evaluateEdgePreservingAxisSlope(leftElevation, centerElevation, rightElevation, inverseSpacing);
+    const float slopeSouth =
+        evaluateEdgePreservingAxisSlope(northElevation, centerElevation, southElevation, inverseSpacing);
     const glm::vec2 chartMeters = glm::vec2{chunk.x, chunk.y} + glm::vec2{corner} * spacingMeters;
     const glm::vec3 outward =
         glm::normalize(glm::vec3{chartMeters.x / radiusMeters, 1.0f, chartMeters.y / radiusMeters});

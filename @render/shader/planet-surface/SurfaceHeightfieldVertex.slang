@@ -27,15 +27,18 @@ float evaluateHeightfieldElevation(int2 corner, HeightfieldStageLayout layout) {
     return loadPackedScalar(layout.elevationBase, paddedIndex);
 }
 
-// Symmetric central difference over the 19x19 padded heightfield grid eliminates equal-size border normal creases.
-float3 evaluateHeightfieldCornerNormal(int2 corner, HeightfieldStageLayout layout) {
+// Angular-kink-gated van Leer (1974) harmonic slope limiter over the 5-point cardinal stencil in the 19x19 padded grid
+// preserves equal-size border normal continuity while sharpening cliff escarpment lips (docs/credits.md).
+float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, HeightfieldStageLayout layout) {
     const float leftElevation = evaluateHeightfieldElevation(int2(corner.x - 1, corner.y), layout);
     const float rightElevation = evaluateHeightfieldElevation(int2(corner.x + 1, corner.y), layout);
     const float northElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y - 1), layout);
     const float southElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y + 1), layout);
-    const float inverseTwoSpacing = 1.0 / (2.0 * layout.spacing);
-    const float slopeEast = (rightElevation - leftElevation) * inverseTwoSpacing;
-    const float slopeSouth = (southElevation - northElevation) * inverseTwoSpacing;
+    const float inverseSpacing = 1.0 / layout.spacing;
+    const float slopeEast =
+        evaluateEdgePreservingAxisSlope(leftElevation, centerElevation, rightElevation, inverseSpacing);
+    const float slopeSouth =
+        evaluateEdgePreservingAxisSlope(northElevation, centerElevation, southElevation, inverseSpacing);
     return computeSlopeNormalOnChart(layout.chunkOrigin + float2(corner) * layout.spacing, slopeEast, slopeSouth,
                                      layout.radius);
 }
@@ -70,7 +73,7 @@ HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLay
     sample.surfaceOpticalChannels = unpackSurfaceOpticalChannels(temperatureWord, albedoWord);
     sample.mineralGrainScale = unpackSurfaceMineralGrainScale(temperatureWord);
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
-    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, layout);
+    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout);
     return sample;
 }
 

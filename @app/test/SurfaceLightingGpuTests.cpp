@@ -1374,7 +1374,194 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                 wetFlashlightPatch.meanLuminance, cliffRowStandardDeviation,
                 std::abs(flatWithStrataPatch.meanLuminance - flatNoStrataPatch.meanLuminance),
                 snowAwayPatch.meanLuminance, snowSunwardPatch.meanLuminance);
-    return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen;
+
+    // 4. Faceted rock cleavage contrast on exposed rocky steep cliffs (basalt columnar & bedded sandstone) vs
+    //    strictly 0.000 cleavage leakage on smooth sand, snow, and deep ocean water.
+    const auto measureWithinRowHorizontalStandardDeviation = [](const SDL_Surface& surface, int startColumn,
+                                                                int startRow, int width, int height) {
+        double standardDeviationSum = 0.0;
+        std::size_t rowCount = 0U;
+        const int endRow = std::min(startRow + height, surface.h);
+        const int endColumn = std::min(startColumn + width, surface.w);
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            double sum = 0.0;
+            double squaredSum = 0.0;
+            std::size_t columnCount = 0U;
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                const double luminance = 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                                         0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                                         0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+                sum += luminance;
+                squaredSum += luminance * luminance;
+                ++columnCount;
+            }
+            if (columnCount > 0U) {
+                const double mean = sum / static_cast<double>(columnCount);
+                const double variance = std::max(0.0, squaredSum / static_cast<double>(columnCount) - mean * mean);
+                standardDeviationSum += std::sqrt(variance);
+                ++rowCount;
+            }
+        }
+        return rowCount > 0U ? (standardDeviationSum / static_cast<double>(rowCount)) : 0.0;
+    };
+
+    const auto measureMaximumRgbDelta = [](const SDL_Surface& first, const SDL_Surface& second, int startColumn,
+                                           int startRow, int width, int height) {
+        double maximumDelta = 0.0;
+        const int endRow = std::min({startRow + height, first.h, second.h});
+        const int endColumn = std::min({startColumn + width, first.w, second.w});
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            const auto* firstRow = static_cast<const std::uint8_t*>(first.pixels) + row * first.pitch;
+            const auto* secondRow = static_cast<const std::uint8_t*>(second.pixels) + row * second.pitch;
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                for (int channel = 0; channel < 3; ++channel) {
+                    const double delta = std::abs(static_cast<double>(firstRow[column * 3 + channel]) -
+                                                  static_cast<double>(secondRow[column * 3 + channel]));
+                    maximumDelta = std::max(maximumDelta, delta);
+                }
+            }
+        }
+        return maximumDelta;
+    };
+
+    const SurfaceOpticalProperties basaltCleavageOptical{
+        .roughness = 0.78f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.67f,
+    };
+    const SurfaceOpticalProperties beddedSandstoneOptical{
+        .roughness = 0.86f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.33f,
+    };
+    const SurfaceOpticalProperties smoothSandOptical{
+        .roughness = 0.88f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const auto buildPlanetarySlopeOpticalRelief =
+        [&](double slopeGradient, glm::vec3 albedoRgb, float temperatureKelvin,
+            SurfaceOpticalProperties opticalProperties, std::uint64_t revision) {
+            auto relief = buildUniformOpticalRelief(albedoRgb, temperatureKelvin, opticalProperties, revision);
+            auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double elevationMeters = -slopeGradient * testPlanetRadiusMeters *
+                                               static_cast<double>(grid->cellDirections[cellIndex].coordinateX);
+                mutablePlanetary->cellElevationsMeters[cellIndex] = elevationMeters;
+                mutablePlanetary->cellColumns[cellIndex] = makeSurfaceVoxelColumn(elevationMeters);
+            }
+            refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+            relief.planetaryCells = std::move(mutablePlanetary);
+            return relief;
+        };
+    const auto steepBasaltCliffRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, basaltCleavageOptical, 9607U);
+    const auto steepBeddedSandstoneRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, beddedSandstoneOptical, 9608U);
+    const auto steepSandSlopeRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, smoothSandOptical, 9609U);
+    const auto flatSandRelief = buildUniformOpticalRelief({0.54f, 0.44f, 0.30f}, 288.0f, smoothSandOptical, 9610U);
+
+    // Deep calm ocean with underlying exposed bedrock vs plain seabed must have exact 0.000 cleavage leakage.
+    const SurfaceOpticalProperties submergedBedrockOptical{
+        .roughness = 0.58f,
+        .wetness = 1.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const SurfaceOpticalProperties submergedPlainOptical{
+        .roughness = 0.58f,
+        .wetness = 1.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const auto buildCalmDeepOceanOpticalRelief = [&](SurfaceOpticalProperties seabedOptics, std::uint64_t revision) {
+        auto relief = buildUniformOpticalRelief({0.14f, 0.13f, 0.12f}, 288.0f, seabedOptics, revision);
+        auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+        mutablePlanetary->cellElevationsMeters.assign(cellCount, -2000.0);
+        mutablePlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-2000.0));
+        mutablePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2000.0f);
+        mutablePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+        mutablePlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+        mutablePlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+        refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+        relief.planetaryCells = std::move(mutablePlanetary);
+        return relief;
+    };
+    const auto waterOverRockRelief = buildCalmDeepOceanOpticalRelief(submergedBedrockOptical, 9611U);
+    const auto waterOverSandRelief = buildCalmDeepOceanOpticalRelief(submergedPlainOptical, 9612U);
+
+    const SurfaceOpticalProperties snowOverBedrockOptical{
+        .roughness = 0.34f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.34f,
+    };
+    const SurfaceOpticalProperties snowOverPlainOptical{
+        .roughness = 0.34f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.34f,
+    };
+    const auto flatSnowOverBedrockRelief =
+        buildUniformOpticalRelief({0.62f, 0.66f, 0.72f}, 250.0f, snowOverBedrockOptical, 9613U);
+    const auto flatSnowOverPlainRelief =
+        buildUniformOpticalRelief({0.62f, 0.66f, 0.72f}, 250.0f, snowOverPlainOptical, 9614U);
+
+    const auto slopeFacingExplorer = makeTestSurfaceExplorer(true, 18.0, -0.5 * std::numbers::pi, -0.35, {10.0, 0.0});
+    const auto obliqueSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.48, 0.62, 0.62}));
+    const auto steepBasaltCliffFrame = renderOpticalFrame(slopeFacingExplorer, steepBasaltCliffRelief, obliqueSunSky);
+    const auto steepBeddedSandstoneFrame =
+        renderOpticalFrame(slopeFacingExplorer, steepBeddedSandstoneRelief, obliqueSunSky);
+    const auto steepSandSlopeFrame = renderOpticalFrame(slopeFacingExplorer, steepSandSlopeRelief, obliqueSunSky);
+    const auto flatSandFrame = renderOpticalFrame(flatNadirExplorer, flatSandRelief, daySunSky);
+    const auto flatSnowOverBedrockFrame = renderOpticalFrame(flatNadirExplorer, flatSnowOverBedrockRelief, daySunSky);
+    const auto flatSnowOverPlainFrame = renderOpticalFrame(flatNadirExplorer, flatSnowOverPlainRelief, daySunSky);
+    const auto waterOverRockFrame = renderOpticalFrame(flatNadirExplorer, waterOverRockRelief, daySunSky);
+    const auto waterOverSandFrame = renderOpticalFrame(flatNadirExplorer, waterOverSandRelief, daySunSky);
+    if (!steepBasaltCliffFrame || !steepBeddedSandstoneFrame || !steepSandSlopeFrame || !flatSandFrame ||
+        !flatSnowOverBedrockFrame || !flatSnowOverPlainFrame || !waterOverRockFrame || !waterOverSandFrame) {
+        return false;
+    }
+
+    const double basaltCliffHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepBasaltCliffFrame, 90, 60, 140, 80);
+    const double beddedSandstoneHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepBeddedSandstoneFrame, 90, 60, 140, 80);
+    const double sandSlopeHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepSandSlopeFrame, 90, 60, 140, 80);
+    const double flatSandHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*flatSandFrame, 100, 70, 120, 60);
+    const double flatSnowCleavageMaximumDelta =
+        measureMaximumRgbDelta(*flatSnowOverBedrockFrame, *flatSnowOverPlainFrame, 100, 70, 120, 60);
+    const double waterCleavageMaximumDelta =
+        measureMaximumRgbDelta(*waterOverRockFrame, *waterOverSandFrame, 100, 70, 120, 60);
+
+    const bool rockyCliffsFaceted =
+        basaltCliffHorizontalStandardDeviation > 5.0 && beddedSandstoneHorizontalStandardDeviation > 4.5 &&
+        basaltCliffHorizontalStandardDeviation > sandSlopeHorizontalStandardDeviation * 1.45 &&
+        beddedSandstoneHorizontalStandardDeviation > sandSlopeHorizontalStandardDeviation * 1.35;
+    const bool smoothNonRockNoLeakage = flatSandHorizontalStandardDeviation < 3.5 &&
+                                        flatSnowCleavageMaximumDelta == 0.0 && waterCleavageMaximumDelta == 0.0;
+    std::printf("[surface-lighting] rock-cleavage basaltHorizStdDev=%.2f beddedHorizStdDev=%.2f "
+                "sandSlopeHorizStdDev=%.2f flatSandHorizStdDev=%.2f snowCleavageMaxDelta=%.4f "
+                "waterCleavageMaxDelta=%.4f\n",
+                basaltCliffHorizontalStandardDeviation, beddedSandstoneHorizontalStandardDeviation,
+                sandSlopeHorizontalStandardDeviation, flatSandHorizontalStandardDeviation, flatSnowCleavageMaximumDelta,
+                waterCleavageMaximumDelta);
+    return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen && rockyCliffsFaceted &&
+           smoothNonRockNoLeakage;
 }
 
 } // namespace
