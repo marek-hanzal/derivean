@@ -76,7 +76,8 @@ packBucketedDynamicBoulderInstances(const engine::surfaceExplorer::SurfaceExplor
         writeCursor[0] = glm::vec4(eyeRelativeChartMeters, boulderDiameterMeters);
         writeCursor[1] = glm::vec4(chartOrientation.x, chartOrientation.y, chartOrientation.z, chartOrientation.w);
         writeCursor[2] = glm::vec4(instance.matteAlbedoRgb, instance.temperatureKelvin);
-        writeCursor[3] = glm::vec4(std::bit_cast<float>(instance.materialSeed), 0.0f, 0.0f, 0.0f);
+        const std::uint32_t safeSeedBits = 0x20000000U | (instance.materialSeed & 0x1FFFFFFFU);
+        writeCursor[3] = glm::vec4(std::bit_cast<float>(safeSeedBits), 0.0f, 0.0f, 0.0f);
     }
 
     return buckets;

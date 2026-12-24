@@ -92,6 +92,7 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
     archetypeBuckets_ = {};
     capacityBytes_ = 0U;
     uploadedInstanceCount_ = 0U;
+    hasPendingBoulderAtlasUpload_ = false;
 }
 
 bool DynamicSurfaceVoxelRenderer::ensureBufferCapacity(std::uint32_t requiredBytes) {
@@ -145,6 +146,7 @@ bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* co
     boulderVertexBuffer_ = vertexBuffer;
     boulderIndexBuffer_ = indexBuffer;
     archetypeRanges_ = atlas.archetypeRanges;
+    hasPendingBoulderAtlasUpload_ = true;
     return true;
 }
 
@@ -221,6 +223,27 @@ void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCom
         SDL_PushGPUVertexUniformData(commands, 1U, &batchUniforms, sizeof(batchUniforms));
         SDL_DrawGPUIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
     }
+}
+
+void DynamicSurfaceVoxelRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (!wasSubmitted) {
+        uploadedInstanceCount_ = 0U;
+        archetypeBuckets_ = {};
+        if (hasPendingBoulderAtlasUpload_) {
+            if (device_ != nullptr) {
+                if (boulderVertexBuffer_ != nullptr) {
+                    SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
+                }
+                if (boulderIndexBuffer_ != nullptr) {
+                    SDL_ReleaseGPUBuffer(device_, boulderIndexBuffer_);
+                }
+            }
+            boulderVertexBuffer_ = nullptr;
+            boulderIndexBuffer_ = nullptr;
+            archetypeRanges_ = {};
+        }
+    }
+    hasPendingBoulderAtlasUpload_ = false;
 }
 
 } // namespace derivean::render::world

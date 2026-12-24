@@ -112,7 +112,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
     // Band-limited rebase-invariant object-space 3D mineral micro-grain (zero cube face seams or swimming).
-    const uint materialSeed = asuint(input.matteAlbedoAndSeed.w);
+    const uint materialSeed = input.materialSeed;
     const uint3 seedBaseCell =
         uint3((materialSeed * 2654435761u) & 0x00FFFFFFu,
               ((materialSeed ^ 0x9E3779B9u) * 2246822519u) & 0x00FFFFFFu,
@@ -164,7 +164,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float roughFresnelView =
         evaluateDielectricRoughFresnel(normalDotView, rockPerceptualRoughness, rockNormalReflectance);
     const float skySheenWeight = roughFresnelView * (1.0 - rockPerceptualRoughness) * 0.25;
-    const float3 rockAlbedo = max(input.matteAlbedoAndSeed.xyz, float3(0.0, 0.0, 0.0)) * mineralAlbedoScale;
+    const float3 rockAlbedo = max(input.matteAlbedo, float3(0.0, 0.0, 0.0)) * mineralAlbedoScale;
     const float3 reflectedRadiance = (1.0 - skySheenWeight) * rockAlbedo * (skyDomeIrradiance + directDiffuseIrradiance) +
                                      directSpecularRadiance + skySheenWeight * skyDomeIrradiance;
 

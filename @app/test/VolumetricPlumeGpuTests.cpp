@@ -92,7 +92,17 @@ struct BoulderShadingSpreadStatistics {
     double luminanceStandardDeviation = 0.0;
     double meanRed = 0.0;
     double meanBlue = 0.0;
+    double meanInteriorHighFrequencyDifference = 0.0;
 };
+
+[[nodiscard]] double computeRgbLuminance(const std::uint8_t* pixel) noexcept {
+    return 0.2126 * static_cast<double>(pixel[0]) + 0.7152 * static_cast<double>(pixel[1]) +
+           0.0722 * static_cast<double>(pixel[2]);
+}
+
+[[nodiscard]] bool pixelsDiffer(const std::uint8_t* first, const std::uint8_t* second) noexcept {
+    return first[0] != second[0] || first[1] != second[1] || first[2] != second[2];
+}
 
 [[nodiscard]] BoulderShadingSpreadStatistics measureDifferingBoulderPixels(const SDL_Surface& baseline,
                                                                            const SDL_Surface& rendered) noexcept {
@@ -104,18 +114,19 @@ struct BoulderShadingSpreadStatistics {
     double sumSquaredLuminance = 0.0;
     double sumRed = 0.0;
     double sumBlue = 0.0;
+    double sumHighFrequencyDifference = 0.0;
+    std::size_t interiorPixelCount = 0U;
     for (int row = 0; row < rendered.h; ++row) {
         const auto* baseRow = static_cast<const std::uint8_t*>(baseline.pixels) + row * baseline.pitch;
         const auto* drawnRow = static_cast<const std::uint8_t*>(rendered.pixels) + row * rendered.pitch;
-        for (int column = 0; column < rendered.w * 3; column += 3) {
-            if (baseRow[column] == drawnRow[column] && baseRow[column + 1] == drawnRow[column + 1] &&
-                baseRow[column + 2] == drawnRow[column + 2]) {
+        for (int column = 0; column < rendered.w; ++column) {
+            const int byteOffset = column * 3;
+            if (!pixelsDiffer(baseRow + byteOffset, drawnRow + byteOffset)) {
                 continue;
             }
-            const double red = static_cast<double>(drawnRow[column]);
-            const double green = static_cast<double>(drawnRow[column + 1]);
-            const double blue = static_cast<double>(drawnRow[column + 2]);
-            const double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+            const double red = static_cast<double>(drawnRow[byteOffset]);
+            const double blue = static_cast<double>(drawnRow[byteOffset + 2]);
+            const double luminance = computeRgbLuminance(drawnRow + byteOffset);
             statistics.minimumLuminance = std::min(statistics.minimumLuminance, luminance);
             statistics.maximumLuminance = std::max(statistics.maximumLuminance, luminance);
             sumLuminance += luminance;
@@ -123,6 +134,14 @@ struct BoulderShadingSpreadStatistics {
             sumRed += red;
             sumBlue += blue;
             ++statistics.coveredPixelCount;
+            if (column > 0 && column + 1 < rendered.w &&
+                pixelsDiffer(baseRow + (column - 1) * 3, drawnRow + (column - 1) * 3) &&
+                pixelsDiffer(baseRow + (column + 1) * 3, drawnRow + (column + 1) * 3)) {
+                const double leftLuminance = computeRgbLuminance(drawnRow + (column - 1) * 3);
+                const double rightLuminance = computeRgbLuminance(drawnRow + (column + 1) * 3);
+                sumHighFrequencyDifference += std::abs(luminance - 0.5 * (leftLuminance + rightLuminance));
+                ++interiorPixelCount;
+            }
         }
     }
     if (statistics.coveredPixelCount > 0U) {
@@ -133,6 +152,10 @@ struct BoulderShadingSpreadStatistics {
         statistics.luminanceStandardDeviation = std::sqrt(variance);
         statistics.meanRed = sumRed * inverseCount;
         statistics.meanBlue = sumBlue * inverseCount;
+    }
+    if (interiorPixelCount > 0U) {
+        statistics.meanInteriorHighFrequencyDifference =
+            sumHighFrequencyDifference / static_cast<double>(interiorPixelCount);
     }
     return statistics;
 }
@@ -217,20 +240,111 @@ struct BoulderShadingSpreadStatistics {
     const std::size_t occludedDifferingPixels = countDifferingPixels(wallNightBaseline, *wallOccludedBoulderFrame);
 
     const double daylightLuminanceSpan = daylightStatistics.maximumLuminance - daylightStatistics.minimumLuminance;
+
+    // Flat materialSeed safety check: normal-float (0x3F800001, 0x41234567) and quiet-NaN (0x7FC01234, 0x7FC01231)
+    // seeds must render cleanly without NaN collapse, preserve smooth intra-facet grain, and vary per-seed tone.
+    constexpr std::array<std::uint32_t, 4U> trickyMaterialSeeds{0x3F800001U, 0x41234567U, 0x7FC01234U, 0x7FC01231U};
+    std::array<PresentedFrame::Surface, 4U> trickySeedFrames{
+        PresentedFrame::Surface{nullptr, SDL_DestroySurface},
+        PresentedFrame::Surface{nullptr, SDL_DestroySurface},
+        PresentedFrame::Surface{nullptr, SDL_DestroySurface},
+        PresentedFrame::Surface{nullptr, SDL_DestroySurface},
+    };
+    std::array<BoulderShadingSpreadStatistics, 4U> trickySeedStatistics{};
+    for (std::size_t seedIndex = 0U; seedIndex < trickyMaterialSeeds.size(); ++seedIndex) {
+        const auto testBoulder = makeTestRockBoulder(explorer, 7.2, 9.6, 0.0, 3.8f, 290.0f, {0.42f, 0.39f, 0.35f},
+                                                     trickyMaterialSeeds[seedIndex], 0.35f, 0.25f);
+        trickySeedFrames[seedIndex] =
+            renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, flatRelief, sunlitSky, true, {},
+                                    std::span{&testBoulder, 1U});
+        if (!trickySeedFrames[seedIndex]) {
+            return false;
+        }
+        trickySeedStatistics[seedIndex] = measureDifferingBoulderPixels(daylightBaseline, *trickySeedFrames[seedIndex]);
+    }
+    bool seedEncodingValid = true;
+    for (const auto& statistics : trickySeedStatistics) {
+        seedEncodingValid = seedEncodingValid && statistics.coveredPixelCount > 1'500U &&
+                            statistics.meanLuminance > 25.0 && statistics.meanLuminance < 245.0 &&
+                            statistics.meanInteriorHighFrequencyDifference < 4.0;
+    }
+    const std::size_t sameArchetypeSeedDifference = countDifferingPixels(*trickySeedFrames[0], *trickySeedFrames[3]);
+    const double sameArchetypeToneDelta =
+        std::abs(trickySeedStatistics[0].meanLuminance - trickySeedStatistics[3].meanLuminance);
+    seedEncodingValid = seedEncodingValid && sameArchetypeSeedDifference > 500U && sameArchetypeToneDelta > 0.4;
+
+    // Cancelled-command-buffer rollback check on a fresh renderer whose boulder atlas has not been uploaded yet.
+    bool rollbackRecovered = false;
+    {
+        render::world::PlanetSurfaceRenderer rollbackRenderer;
+        if (rollbackRenderer.initialize(graphicsDevice)) {
+            const SDL_GPUTextureCreateInfo scratchColorInformation{
+                .type = SDL_GPU_TEXTURETYPE_2D,
+                .format = graphicsDevice.swapchainFormat(),
+                .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+                .width = 320U,
+                .height = 200U,
+                .layer_count_or_depth = 1U,
+                .num_levels = 1U,
+                .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            };
+            SDL_GPUTexture* scratchColor =
+                SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &scratchColorInformation);
+            SDL_GPUTexture* scratchDepth = graphicsDevice.prepareDepthTarget(320U, 200U);
+            if (scratchColor != nullptr && scratchDepth != nullptr) {
+                SurfaceChunkStream rollbackStream{};
+                updateSurfaceChunkStream(rollbackStream, explorer.chartMeters, explorer.altitudeMeters);
+                render::world::PlanetSurfaceDrawOptions rollbackOptions{};
+                rollbackOptions.daylightEnabled = true;
+                rollbackOptions.exposureAdaptationDeltaSeconds = 0.0f;
+                rollbackOptions.dynamicVoxels = daylightBoulders;
+                SDL_GPUCommandBuffer* cancelledCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                const bool cancelledDrawn =
+                    cancelledCommands != nullptr &&
+                    rollbackRenderer.draw(cancelledCommands, scratchColor, scratchDepth, skyTextures, explorer,
+                                          rollbackStream, plumeTestPlanetRadiusMeters, 320.0f / 200.0f, sunlitSky,
+                                          &flatRelief, rollbackOptions);
+                if (cancelledCommands != nullptr) {
+                    SDL_CancelGPUCommandBuffer(cancelledCommands);
+                }
+                rollbackRenderer.finishSubmission(false);
+                SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), scratchColor);
+
+                const auto recoveredFrame =
+                    renderSurfaceWithPlumes(graphicsDevice, rollbackRenderer, skyTextures, explorer, flatRelief,
+                                            sunlitSky, true, {}, daylightBoulders);
+                const std::size_t recoveredBaselineDifference =
+                    recoveredFrame ? countDifferingPixels(*daylightBoulderFrame, *recoveredFrame) : 999'999U;
+                rollbackRecovered = cancelledDrawn && recoveredFrame && recoveredBaselineDifference == 0U;
+            } else if (scratchColor != nullptr) {
+                SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), scratchColor);
+            }
+            rollbackRenderer.release();
+        }
+    }
+
     const bool passed = atlasValid && daylightStatistics.coveredPixelCount > 1'500U && daylightLuminanceSpan > 35.0 &&
                         daylightStatistics.luminanceStandardDeviation > 8.0 &&
                         hotEjectaStatistics.coveredPixelCount > 1'500U && hotEjectaStatistics.meanLuminance > 35.0 &&
                         hotEjectaStatistics.meanRed > hotEjectaStatistics.meanBlue + 10.0 &&
-                        occludedDifferingPixels < 32U;
+                        occludedDifferingPixels < 32U && seedEncodingValid && rollbackRecovered;
     std::printf("  [faceted-boulders-gpu] atlas=(verts=%u tris=%u bytes=%zu) | dayPixels=%zu lum=[%.1f..%.1f] "
-                "std=%.1f | hot1800KPixels=%zu lum=%.1f (R=%.1f B=%.1f) | wallOccludedDiff=%zu\n",
+                "std=%.1f | hot1800KPixels=%zu lum=%.1f (R=%.1f B=%.1f) | wallOccludedDiff=%zu | "
+                "trickySeeds=(lum=[%.1f,%.1f,%.1f,%.1f] hfDiff=[%.2f,%.2f,%.2f,%.2f] sameArchDiff=%zu toneDelta=%.2f) "
+                "| cancelRollbackOk=%d\n",
                 atlas.totalVertexCount, atlas.totalTriangleCount,
                 atlas.packedVertexWords.size() * sizeof(glm::vec4) +
                     atlas.triangleIndices.size() * sizeof(std::uint16_t),
                 daylightStatistics.coveredPixelCount, daylightStatistics.minimumLuminance,
                 daylightStatistics.maximumLuminance, daylightStatistics.luminanceStandardDeviation,
                 hotEjectaStatistics.coveredPixelCount, hotEjectaStatistics.meanLuminance, hotEjectaStatistics.meanRed,
-                hotEjectaStatistics.meanBlue, occludedDifferingPixels);
+                hotEjectaStatistics.meanBlue, occludedDifferingPixels, trickySeedStatistics[0].meanLuminance,
+                trickySeedStatistics[1].meanLuminance, trickySeedStatistics[2].meanLuminance,
+                trickySeedStatistics[3].meanLuminance, trickySeedStatistics[0].meanInteriorHighFrequencyDifference,
+                trickySeedStatistics[1].meanInteriorHighFrequencyDifference,
+                trickySeedStatistics[2].meanInteriorHighFrequencyDifference,
+                trickySeedStatistics[3].meanInteriorHighFrequencyDifference, sameArchetypeSeedDifference,
+                sameArchetypeToneDelta, rollbackRecovered ? 1 : 0);
     return passed;
 }
 

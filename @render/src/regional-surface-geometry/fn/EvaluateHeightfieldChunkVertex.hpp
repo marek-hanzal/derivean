@@ -34,8 +34,10 @@ namespace derivean::render::world {
     const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
     const float slopeForward = (forwardElevation - centerElevation) * inverseSpacing;
     const float slopeCentral = 0.5f * (slopeBackward + slopeForward);
-    const float slopeMagnitudeProduct = (1.0f + slopeBackward * slopeBackward) * (1.0f + slopeForward * slopeForward);
-    const float cosineKink = (1.0f + slopeBackward * slopeForward) / std::sqrt(slopeMagnitudeProduct);
+    const float inverseBackwardLength = 1.0f / std::sqrt(1.0f + slopeBackward * slopeBackward);
+    const float inverseForwardLength = 1.0f / std::sqrt(1.0f + slopeForward * slopeForward);
+    const float cosineKink = (inverseBackwardLength * inverseForwardLength) +
+                             (slopeBackward * inverseBackwardLength) * (slopeForward * inverseForwardLength);
     const float angularKink = std::clamp(1.0f - cosineKink, 0.0f, 1.0f);
     const float normalizedKink = std::clamp((angularKink - 0.035f) / (0.20f - 0.035f), 0.0f, 1.0f);
     const float kinkWeight = normalizedKink * normalizedKink * (3.0f - 2.0f * normalizedKink);

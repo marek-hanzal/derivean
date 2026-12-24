@@ -39,6 +39,24 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float horizontalHalfCellMeters = 0.5 / float(uniforms.surfaceGrid.z);
     const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
     const float surfaceElevationMeters = input.materialCoordinatesMeters.y + horizontalSign * horizontalHalfCellMeters;
+    // Keep all screen-space derivatives in strictly uniform control flow before any branch or shadow gating.
+    const float horizontalFootprintMeters =
+        max(length(ddx(input.materialCoordinatesMeters)), length(ddy(input.materialCoordinatesMeters)));
+    const float verticalFootprintMeters = max(abs(ddx(surfaceElevationMeters)), abs(ddy(surfaceElevationMeters)));
+    const float3 surfacePositionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
+    const float3 surfacePositionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
+
+    const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
+    const float flatWaterMask = smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
+    const float waterWeight = saturate(input.liquidWaterAndGrainScale.x) * flatWaterMask;
+    const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
+    const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
+    const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
+    const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(
+        surfaceNormal, surfacePositionDerivativeX, surfacePositionDerivativeY, viewDirectionUnit, eyeDistanceMeters,
+        input.surfaceOpticalChannels, mineralGrainScale, waterWeight);
+    const float3 solidMacroNormal = normalize(lerp(resolvedMacroNormal, surfaceNormal, waterWeight));
+
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
@@ -53,19 +71,14 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
             ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
             : 1.0;
-    const float solarFacing = saturate(dot(surfaceNormal, sunDirection));
+    const float rawSolarFacing = dot(solidMacroNormal, sunDirection);
+    const float solarFacing = saturate(rawSolarFacing);
 
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
-    const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
-    const float flatWaterMask = smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
-    const float waterWeight = saturate(input.liquidWaterAndGrainScale.x) * flatWaterMask;
-    const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
-    const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
-    const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
-    if (daylightEnabled && directSolarVisibility > 0.0 && (solarFacing > 0.0 || waterWeight > 0.0)) {
+    if (daylightEnabled && directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
         directSolarVisibility *= evaluateSurfaceHorizonShadow(
             uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, sunDirection,
             planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
@@ -90,9 +103,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     if (daylightEnabled && lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
         moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
         const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit));
-        const float moonFacing = saturate(dot(surfaceNormal, moonDirectionUnit));
+        const float rawMoonFacing = dot(solidMacroNormal, moonDirectionUnit);
         float directMoonVisibility = moonHorizon * (1.0 - 0.86 * roofOcclusion);
-        if (directMoonVisibility > 0.0 && (moonFacing > 0.0 || waterWeight > 0.0) && sunlight < 0.05) {
+        if (directMoonVisibility > 0.0 && (rawMoonFacing > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
             directMoonVisibility *= evaluateSurfaceHorizonShadow(
                 uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, moonDirectionUnit,
                 planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex);
@@ -116,10 +129,10 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float terrainSkyVisibility = 1.0;
     float3 unifiedBounceIrradiance = float3(0.0, 0.0, 0.0);
     samplePreintegratedTerrainOcclusionAndBounce(
-        uniforms.surfaceClipmap, chartPositionMeters, radialUp, surfaceNormal, clipmapOuterFadeWeight,
+        uniforms.surfaceClipmap, chartPositionMeters, radialUp, solidMacroNormal, clipmapOuterFadeWeight,
         baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
 
-    const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
+    const float upwardFacing = 0.5 + 0.5 * dot(solidMacroNormal, radialUp);
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
@@ -137,7 +150,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
     evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
-        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, surfaceNormal,
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, solidMacroNormal,
         sunDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, horizonSkyVisibility, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
@@ -156,17 +169,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
     const float3 baseSurfaceAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0));
-    const float horizontalFootprintMeters =
-        max(length(ddx(input.materialCoordinatesMeters)), length(ddy(input.materialCoordinatesMeters)));
-    const float verticalFootprintMeters = max(abs(ddx(surfaceElevationMeters)), abs(ddy(surfaceElevationMeters)));
-    const float3 surfacePositionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
-    const float3 surfacePositionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     if (waterWeight < 0.995) {
         float4 resolvedOpticalChannels = input.surfaceOpticalChannels;
-        const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(
-            surfaceNormal, surfacePositionDerivativeX, surfacePositionDerivativeY, viewDirectionUnit,
-            eyeDistanceMeters, resolvedOpticalChannels, mineralGrainScale, waterWeight);
         const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
             verticalFootprintMeters, resolvedMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,

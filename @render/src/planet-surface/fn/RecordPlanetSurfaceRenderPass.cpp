@@ -52,6 +52,7 @@ bool uploadPlanetSurfaceFrameResources(
         if (dynamicUploadRequired) {
             finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
         }
+        dynamicVoxelRenderer.finishSubmission(false);
     };
     if (staticUploadRequired) {
         std::size_t uploadedBytes = 0U;

@@ -1560,8 +1560,149 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                 basaltCliffHorizontalStandardDeviation, beddedSandstoneHorizontalStandardDeviation,
                 sandSlopeHorizontalStandardDeviation, flatSandHorizontalStandardDeviation, flatSnowCleavageMaximumDelta,
                 waterCleavageMaximumDelta);
+
+    // 5. Grazing-angle 32 m <-> 64 m open-ocean border sky-bleed regression (deep ocean & bright 8 m sand shelf).
+    const auto buildUniformOceanRelief = [&](double seabedDepthMeters, glm::vec3 seabedAlbedoRgb,
+                                             std::uint64_t revision) {
+        auto relief = buildUniformOpticalRelief(seabedAlbedoRgb, 288.0f, smoothSandOptical, revision);
+        auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+        mutablePlanetary->cellElevationsMeters.assign(cellCount, -seabedDepthMeters);
+        mutablePlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-seabedDepthMeters));
+        mutablePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, static_cast<float>(seabedDepthMeters));
+        mutablePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+        mutablePlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+        mutablePlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+        refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+        relief.planetaryCells = std::move(mutablePlanetary);
+        return relief;
+    };
+    const auto measureOceanBorderMaximumSpikes = [](const SDL_Surface& surface, double& meanLuminanceOut,
+                                                    double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut) {
+        constexpr int startRow = 92;
+        constexpr int endRow = 182;
+        constexpr int startColumn = 40;
+        constexpr int patchWidth = 240;
+        std::vector<double> rowLuminances(static_cast<std::size_t>(endRow - startRow), 0.0);
+        std::vector<double> rowBlues(static_cast<std::size_t>(endRow - startRow), 0.0);
+        double luminanceSum = 0.0;
+        for (int row = startRow; row < endRow; ++row) {
+            const auto patch = measureSurfacePatchColor(surface, startColumn, row, patchWidth, 1);
+            const std::size_t index = static_cast<std::size_t>(row - startRow);
+            rowLuminances[index] = patch.meanLuminance;
+            rowBlues[index] = patch.meanBlue;
+            luminanceSum += patch.meanLuminance;
+        }
+        meanLuminanceOut = luminanceSum / static_cast<double>(endRow - startRow);
+        maximumLuminanceSpikeOut = 0.0;
+        maximumBlueSpikeOut = 0.0;
+        for (std::size_t index = 2U; index + 2U < rowLuminances.size(); ++index) {
+            const double neighborLuminance = 0.5 * (rowLuminances[index - 2U] + rowLuminances[index + 2U]);
+            const double neighborBlue = 0.5 * (rowBlues[index - 2U] + rowBlues[index + 2U]);
+            maximumLuminanceSpikeOut = std::max(maximumLuminanceSpikeOut, rowLuminances[index] - neighborLuminance);
+            maximumBlueSpikeOut = std::max(maximumBlueSpikeOut, rowBlues[index] - neighborBlue);
+        }
+    };
+    const auto deepOceanBorderRelief = buildUniformOceanRelief(2000.0, {0.14f, 0.13f, 0.12f}, 9615U);
+    const auto sandShelfBorderRelief = buildUniformOceanRelief(8.0, {0.58f, 0.48f, 0.32f}, 9616U);
+    const auto grazingOceanExplorer = makeTestSurfaceExplorer(true, 12.0, 0.5 * std::numbers::pi, -0.08);
+    const auto deepOceanBorderFrame = renderOpticalFrame(grazingOceanExplorer, deepOceanBorderRelief, daySunSky);
+    const auto sandShelfBorderFrame = renderOpticalFrame(grazingOceanExplorer, sandShelfBorderRelief, daySunSky);
+    if (!deepOceanBorderFrame || !sandShelfBorderFrame) {
+        return false;
+    }
+    double deepMeanLuminance = 0.0, deepLuminanceSpike = 0.0, deepBlueSpike = 0.0;
+    double shelfMeanLuminance = 0.0, shelfLuminanceSpike = 0.0, shelfBlueSpike = 0.0;
+    measureOceanBorderMaximumSpikes(*deepOceanBorderFrame, deepMeanLuminance, deepLuminanceSpike, deepBlueSpike);
+    measureOceanBorderMaximumSpikes(*sandShelfBorderFrame, shelfMeanLuminance, shelfLuminanceSpike, shelfBlueSpike);
+    const bool oceanBordersZeroSkyBleed = deepMeanLuminance > 10.0 && deepMeanLuminance < 180.0 &&
+                                          shelfMeanLuminance > 10.0 && shelfMeanLuminance < 180.0 &&
+                                          deepLuminanceSpike < 3.5 && deepBlueSpike < 4.5 &&
+                                          shelfLuminanceSpike < 3.5 && shelfBlueSpike < 4.5;
+    std::printf("[surface-lighting] ocean-border-sky-bleed deep=(meanL=%.1f spikeL=%.2f spikeB=%.2f) "
+                "shelf8m=(meanL=%.1f spikeL=%.2f spikeB=%.2f)\n",
+                deepMeanLuminance, deepLuminanceSpike, deepBlueSpike, shelfMeanLuminance, shelfLuminanceSpike,
+                shelfBlueSpike);
+
+    // 6. Stage B rock-crease shadow-gating check (vacuum sky so any direct-sun leak produces an unmistakable bright
+    //    stripe): crisp +18 m exposed rock cliff lip inside a +90 m East mountain horizon shadow under a 22 deg East
+    //    sun has dot(smoothNormal, sunDir) < 0 and dot(faceNormal, sunDir) > 0, and must stay darkly shadowed.
+    const auto basaltPlanetaryTemplate =
+        buildUniformOpticalRelief({0.26f, 0.24f, 0.22f}, 288.0f, basaltCleavageOptical, 9617U);
+    const auto cliffLipExplorer = makeTestSurfaceExplorer(true, 26.0, 0.5 * std::numbers::pi, -0.85, {-6.0, 0.0});
+    const double lowEastSunAngleRadians = 22.0 * std::numbers::pi / 180.0;
+    const auto lowShadowSunSky =
+        makeDirectionalSunSkyLayout(glm::normalize(cliffLipExplorer.east * std::cos(lowEastSunAngleRadians) +
+                                                   cliffLipExplorer.up * std::sin(lowEastSunAngleRadians)));
+    const auto buildCliffLipRelief = [&](bool withEastMountainShadow, std::uint64_t revision) {
+        auto relief = buildSyntheticSurfaceRelief(
+            cliffLipExplorer, testPlanetRadiusMeters, 2.0, 128U, revision,
+            [withEastMountainShadow](double eastMeters, double, double& elevationMetersOut, float& temperatureKelvinOut,
+                                     glm::vec3& matteAlbedoOut) {
+                temperatureKelvinOut = 288.0f;
+                matteAlbedoOut = {0.26f, 0.24f, 0.22f};
+                if (withEastMountainShadow && eastMeters >= 48.0 && eastMeters <= 108.0) {
+                    elevationMetersOut = 90.0;
+                } else if (eastMeters >= 0.0 && eastMeters <= 12.0) {
+                    elevationMetersOut = 18.0;
+                } else if (eastMeters > -4.0 && eastMeters < 0.0) {
+                    elevationMetersOut = 18.0 * ((eastMeters + 4.0) / 4.0);
+                } else if (eastMeters > 12.0 && eastMeters < 16.0) {
+                    elevationMetersOut = 18.0 * ((16.0 - eastMeters) / 4.0);
+                } else {
+                    elevationMetersOut = 0.0;
+                }
+            });
+        relief.planetaryCells = basaltPlanetaryTemplate.planetaryCells;
+        return relief;
+    };
+    const auto unshadowedCliffLipRelief = buildCliffLipRelief(false, 9618U);
+    const auto shadowedCliffLipRelief = buildCliffLipRelief(true, 9619U);
+    const auto unshadowedCliffLipFrame =
+        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, unshadowedCliffLipRelief,
+                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+    const auto shadowedCliffLipFrame =
+        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, shadowedCliffLipRelief,
+                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+    if (!unshadowedCliffLipFrame || !shadowedCliffLipFrame) {
+        return false;
+    }
+    const auto measureMaximumRowAndPixelLuminance = [](const SDL_Surface& surface, int startColumn, int startRow,
+                                                       int width, int height, double& maximumRowLuminanceOut,
+                                                       double& maximumPixelLuminanceOut) {
+        maximumRowLuminanceOut = 0.0;
+        maximumPixelLuminanceOut = 0.0;
+        for (int row = startRow; row < startRow + height; ++row) {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            double rowLuminanceSum = 0.0;
+            for (int column = startColumn; column < startColumn + width; ++column) {
+                const double luminance = 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                                         0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                                         0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+                rowLuminanceSum += luminance;
+                maximumPixelLuminanceOut = std::max(maximumPixelLuminanceOut, luminance);
+            }
+            maximumRowLuminanceOut = std::max(maximumRowLuminanceOut, rowLuminanceSum / static_cast<double>(width));
+        }
+    };
+    const auto unshadowedLipPatch = measureSurfacePatchColor(*unshadowedCliffLipFrame, 90, 50, 140, 100);
+    const auto shadowedLipPatch = measureSurfacePatchColor(*shadowedCliffLipFrame, 90, 50, 140, 100);
+    double unshadowedLipPeakRow = 0.0, unshadowedLipPeakPixel = 0.0;
+    double shadowedLipPeakRow = 0.0, shadowedLipPeakPixel = 0.0;
+    measureMaximumRowAndPixelLuminance(*unshadowedCliffLipFrame, 90, 50, 140, 100, unshadowedLipPeakRow,
+                                       unshadowedLipPeakPixel);
+    measureMaximumRowAndPixelLuminance(*shadowedCliffLipFrame, 90, 50, 140, 100, shadowedLipPeakRow,
+                                       shadowedLipPeakPixel);
+    const bool cliffLipNoShadowSunLeak = unshadowedLipPeakRow > 60.0 &&
+                                         shadowedLipPeakRow < unshadowedLipPeakRow * 0.30 &&
+                                         shadowedLipPeakPixel < unshadowedLipPeakRow * 0.45 &&
+                                         shadowedLipPatch.meanLuminance < unshadowedLipPatch.meanLuminance * 0.35;
+    std::printf("[surface-lighting] cliff-lip-shadow-gating unshadowed=(meanL=%.1f peakRowL=%.1f peakPxL=%.1f) "
+                "shadowed=(meanL=%.1f peakRowL=%.1f peakPxL=%.1f)\n",
+                unshadowedLipPatch.meanLuminance, unshadowedLipPeakRow, unshadowedLipPeakPixel,
+                shadowedLipPatch.meanLuminance, shadowedLipPeakRow, shadowedLipPeakPixel);
+
     return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen && rockyCliffsFaceted &&
-           smoothNonRockNoLeakage;
+           smoothNonRockNoLeakage && oceanBordersZeroSkyBleed && cliffLipNoShadowSunLeak;
 }
 
 } // namespace
