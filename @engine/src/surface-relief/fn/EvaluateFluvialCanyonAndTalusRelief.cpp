@@ -93,8 +93,13 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         const auto headGate = smoothRampWithSlope(minimumHeadAboveBaseLevelMeters, headActivationUpperMeters, rawHead);
         const auto activity = multiplyPairs(headGate, {powerGate.value, powerGate.slope * powerSlope});
         const double saturation = rawPower + depthHalfSaturationStreamPower;
+        const double reliefDepthCeilingMeters =
+            maximumTrunkIncisionDepthMeters *
+            (flatPlainIncisionDepthFraction +
+             (1.0 - flatPlainIncisionDepthFraction) *
+                 smoothStep(reliefDepthLowerSlopeGradient, reliefDepthUpperSlopeGradient, regionalSlope));
         const auto headCap = smoothCapPowerFourScalar({maximumHeadIncisionRatio * rawHead, maximumHeadIncisionRatio},
-                                                      maximumTrunkIncisionDepthMeters);
+                                                      reliefDepthCeilingMeters);
         const auto depthHead =
             multiplyPairs(multiplyPairs(headCap, {rawPower / saturation, depthHalfSaturationStreamPower * powerSlope /
                                                                              (saturation * saturation)}),
@@ -108,7 +113,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         const double flowSquared =
             (std::isfinite(rawFlow.x) && std::isfinite(rawFlow.y)) ? glm::dot(rawFlow, rawFlow) : 0.0;
         const double flowLength = std::sqrt(flowSquared);
-        const double baseFlowWeight = smoothStep(0.005, 0.15, flowLength);
+        const double baseFlowWeight = smoothStep(0.025, 0.22, flowLength);
         const double flowWeight = baseFlowWeight * frame.polarDirectionGate;
         const glm::dvec2 flowWeightGradient{0.0, baseFlowWeight * frame.polarDirectionGateNorthSlope};
         const glm::dvec2 flowUnit = flowLength > 0.0 ? (rawFlow / flowLength) : glm::dvec2{0.0, 0.0};
@@ -171,14 +176,17 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
             clampedIncision = smoothCapPowerFour(rawIncision, DualScalar{rawHead - baseLevelClearanceMeters, gradient});
             const double profileFraction = profile.value, depthMeters = depthHead.value;
             const double trunkValue = trunkDistance.value, sideValue = sideDistance.value;
-            if (profileFraction > 0.08 && profileFraction < 0.98 && depthMeters > 5.0) {
+            if (profileFraction > 0.08 && profileFraction < 0.98 && depthMeters > wallExposureDepthLowerMeters) {
                 canyonBench = ((1.0 - 0.80 * glacial) * intact) * smoothStep(0.18, 0.36, profile) *
-                              (1.0 - smoothStep(0.84, 0.98, profile)) * smoothStep(18.0, 95.0, activeDepth) *
+                              (1.0 - smoothStep(0.84, 0.98, profile)) *
+                              smoothStep(canyonBenchDepthLowerMeters, canyonBenchDepthUpperMeters, activeDepth) *
                               (0.65 * aridRatio + 0.35);
-                wallExposure = smoothStep(5.0, 28.0, depthMeters) * smoothStep(0.08, 0.22, profileFraction) *
+                wallExposure = smoothStep(wallExposureDepthLowerMeters, wallExposureDepthUpperMeters, depthMeters) *
+                               smoothStep(0.08, 0.22, profileFraction) *
                                (1.0 - smoothStep(0.84, 0.97, profileFraction)) *
-                               smoothStep(0.24, 0.58, glm::length(clampedIncision.gradientEastNorth)) *
-                               (0.75 + 0.25 * aridRatio.value) * (1.0 - 0.35 * glacial);
+                               smoothStep(wallExposureSlopeLowerGradient, wallExposureSlopeUpperGradient,
+                                          glm::length(clampedIncision.gradientEastNorth)) *
+                               (0.55 + 0.45 * aridRatio.value) * (1.0 - 0.35 * glacial);
             }
             if (trunkValue < 0.36 || sideValue < 0.28) {
                 const double floorSlope = glm::length(gradient - clampedIncision.gradientEastNorth);
@@ -195,9 +203,9 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                 alluvialFloor = activity.value * alluvialMask * (0.30 + 0.70 * humid) * (1.0 - 0.55 * aridRatio.value) *
                                 (1.0 - 0.65 * glacial) * (1.0 - smoothStep(0.08, 0.30, floorSlope));
             }
-            canyonTalus = smoothStep(15.0, 60.0, depthMeters) * smoothStep(0.06, 0.16, trunkValue) *
-                          (1.0 - smoothStep(0.32, 0.52, trunkValue)) * (0.55 + 0.45 * aridRatio.value) *
-                          (0.60 + 0.40 * damage) * (1.0 - 0.70 * glacial);
+            canyonTalus = smoothStep(canyonTalusDepthLowerMeters, canyonTalusDepthUpperMeters, depthMeters) *
+                          smoothStep(0.06, 0.16, trunkValue) * (1.0 - smoothStep(0.32, 0.52, trunkValue)) *
+                          (0.55 + 0.45 * aridRatio.value) * (0.60 + 0.40 * damage) * (1.0 - 0.70 * glacial);
         }
     }
 

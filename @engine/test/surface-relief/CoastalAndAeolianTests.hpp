@@ -88,7 +88,7 @@ namespace derivean::engine::test {
         query.wetDomainWeight = 1.0;
         query.hasNearbyWater = true;
         query.hasAtmosphere = true;
-        query.process.macroSlopeMagnitude = 0.045f;
+        query.process.macroSlopeMagnitude = 0.0012f;
         query.process.brittleDamage = 0.55f;
         query.process.sandAccumulationPotential = 0.40f;
         const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
@@ -406,6 +406,65 @@ namespace derivean::engine::test {
                          "[FAIL] CoastalAndAeolianTests: coastal stationary-point stability failed "
                          "(prominence=%.3f m maxSlope=%.1f deg gradErr=%.5f)\n",
                          maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError);
+            return false;
+        }
+
+        // 4b. Planetary L=4 steep high-energy rocky coast (42S 96.43W: macroSlopeMagnitude = 0.0065, waveHeight = 2.6
+        // m)
+        //     must robustly cross cliffRatio > 0.65 and activate headland buttresses & cliff-face strata ledges while
+        //     keeping the plateau top (+35 m) flat and clean.
+        double planetaryMinimumCliffContourMeters = 1.0e9;
+        double planetaryMaximumCliffContourMeters = -1.0e9;
+        float planetaryMaximumCliffRatio = 0.0f;
+        float planetaryMaximumWallExposure = 0.0f;
+        surfaceExplorer::CoastalAndAeolianReliefQuery planetaryCliffWallProbe{};
+        for (int step = 0; step < 120; ++step) {
+            const double northMeters = static_cast<double>(step) * 3.0;
+            surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+            query.surfaceDirectionUnit = glm::normalize(origin + frame.northUnit * (northMeters / radiusMeters));
+            query.planetRadiusMeters = radiusMeters;
+            query.planetSeed = 104729U;
+            query.preCoastalElevationMeters = 6.0;
+            query.waterSurfaceElevationMeters = 0.0;
+            query.preCoastalGradientEast = 0.06;
+            query.significantWaveHeightMeters = 2.6;
+            query.wetDomainWeight = 1.0;
+            query.hasNearbyWater = true;
+            query.hasAtmosphere = true;
+            query.process.macroSlopeMagnitude = 0.0065f;
+            query.process.brittleDamage = 0.10f;
+            query.process.sandAccumulationPotential = 0.0f;
+            const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+            planetaryMinimumCliffContourMeters =
+                std::min(planetaryMinimumCliffContourMeters, result.coastalElevationDeltaMeters);
+            planetaryMaximumCliffContourMeters =
+                std::max(planetaryMaximumCliffContourMeters, result.coastalElevationDeltaMeters);
+            planetaryMaximumCliffRatio = std::max(planetaryMaximumCliffRatio, result.seaCliffRatio);
+            if (result.seaCliffExposureWeight > planetaryMaximumWallExposure) {
+                planetaryMaximumWallExposure = result.seaCliffExposureWeight;
+                planetaryCliffWallProbe = query;
+            }
+        }
+        surfaceExplorer::CoastalAndAeolianReliefQuery planetaryPlateauProbe = planetaryCliffWallProbe;
+        planetaryPlateauProbe.preCoastalElevationMeters = 35.0;
+        planetaryPlateauProbe.preCoastalGradientEast = 0.0065;
+        const auto planetaryPlateauResult = surfaceExplorer::evaluateCoastalAndAeolianRelief(planetaryPlateauProbe);
+        std::printf("[coastal-aeolian-l4-cliff] cliffRatio=%.3f cliffSpan=%.2f m wallExp=%.3f plateauExp=%.3f\n",
+                    static_cast<double>(planetaryMaximumCliffRatio),
+                    planetaryMaximumCliffContourMeters - planetaryMinimumCliffContourMeters,
+                    static_cast<double>(planetaryMaximumWallExposure),
+                    static_cast<double>(planetaryPlateauResult.seaCliffExposureWeight));
+        if (!(planetaryMaximumCliffRatio > 0.65f) ||
+            !((planetaryMaximumCliffContourMeters - planetaryMinimumCliffContourMeters) > 5.0) ||
+            !(planetaryMaximumWallExposure > 0.65f) || !(planetaryPlateauResult.seaCliffExposureWeight < 0.05f) ||
+            !verifyCoastalAndAeolianFiniteDifferenceGradient("planetary-l4-sea-cliff", planetaryCliffWallProbe)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: planetary L=4 rocky sea cliff failed activation "
+                         "(cliffRatio=%.3f span=%.2f m wallExp=%.3f plateauExp=%.3f)\n",
+                         static_cast<double>(planetaryMaximumCliffRatio),
+                         planetaryMaximumCliffContourMeters - planetaryMinimumCliffContourMeters,
+                         static_cast<double>(planetaryMaximumWallExposure),
+                         static_cast<double>(planetaryPlateauResult.seaCliffExposureWeight));
             return false;
         }
     }
@@ -803,7 +862,7 @@ namespace derivean::engine::test {
     shelfQuery.preCoastalGradientEast = 0.045;
     shelfQuery.preCoastalGradientNorth = 0.015;
     shelfQuery.significantWaveHeightMeters = 0.30;
-    shelfQuery.process.macroSlopeMagnitude = static_cast<float>(std::hypot(0.045, 0.015));
+    shelfQuery.process.macroSlopeMagnitude = 0.0014f;
     shelfQuery.process.sandAccumulationPotential = 0.35f;
 
     surfaceExplorer::CoastalAndAeolianReliefQuery bermQuery = shelfQuery;

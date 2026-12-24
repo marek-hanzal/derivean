@@ -63,10 +63,10 @@ struct RegimeWeights {
     const double highlandFactor = ramp(tectonicOrogenHighlandElevationMeters, topographicHeight);
     const double activeTectonicOrReliefContext = std::max({convergence, macroSlopeFactor, damageShear});
     const double highlandBoost = highlandFactor * activeTectonicOrReliefContext;
-    weights.orogen =
-        unit(thickening * activeTectonicOrReliefContext * 0.65 + convergence * 0.55 +
-             damageShear * activeTectonicOrReliefContext * 0.45 + macroSlopeFactor * 0.30 + highlandBoost * 0.16) *
-        envelope;
+    const double damageUpliftContext = std::max(activeTectonicOrReliefContext, highlandFactor);
+    weights.orogen = unit(thickening * activeTectonicOrReliefContext * 0.85 + convergence * 0.55 +
+                          damageShear * damageUpliftContext * 0.55 + macroSlopeFactor * 0.48 + highlandBoost * 0.35) *
+                     envelope;
     weights.rift = extension * ramp(tectonicExtensionDamageBounds, std::max(brittle, 0.60 * edge)) * envelope;
     weights.fault = unit(ramp(tectonicFaultDamageBounds, weights.effectiveDamage) * 0.70 +
                          ramp(tectonicShearRatePerSecond, shearRate) * 0.50) *

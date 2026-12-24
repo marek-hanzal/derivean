@@ -402,6 +402,122 @@ namespace derivean::engine::test {
         }
     }
 
+    // 3b. Planetary L=4 interior plain datum & macro-slope regression: dead-flat humid elevated craton (+5,514 m with
+    //     +3,022 m ocean datum, slope 0.001) must carve only shallow gentle valleys (< 55 m, low wall exposure) rather
+    //     than 240 m flat-topped grey residual mesas, while a sloped arid highland canyon (slope 0.010, aridity 2.8,
+    //     Q = 120 m^3/s) still carves deep (> 90 m) exposed terraced walls, and endorheic basins below sea level do not
+    //     carve ocean-graded canyons.
+    {
+        surfaceExplorer::FluvialCanyonQuery flatCratonQuery{};
+        flatCratonQuery.planetRadiusMeters = earthRadiusMeters;
+        flatCratonQuery.planetSeed = 1337U;
+        flatCratonQuery.preFluvialElevationMeters = 5'514.0;
+        flatCratonQuery.waterSurfaceElevationMeters = 3'022.0;
+        flatCratonQuery.hasNearbyWaterBaseLevel = false;
+        flatCratonQuery.preFluvialGradientEastNorth = glm::dvec2{0.001, 0.0};
+        flatCratonQuery.downhillFlowEastNorth = glm::dvec2{1.0, 0.0};
+        flatCratonQuery.surfaceTemperatureKelvin = 294.0;
+        flatCratonQuery.hasSurfaceHydrosphere = true;
+        flatCratonQuery.processSample.macroSlopeMagnitude = 0.001f;
+        flatCratonQuery.processSample.budykoAridityIndex = 0.60f;
+        flatCratonQuery.processSample.runoffDischargeCubicMetersPerSecond = 20.0f;
+        flatCratonQuery.processSample.grossPrecipitationMetersPerSecond = 2.5e-8f;
+        flatCratonQuery.processSample.felsicSilicateFraction = 0.80f;
+        flatCratonQuery.processSample.brittleDamage = 0.05f;
+
+        double flatCratonMinimumDeltaMeters = 0.0;
+        float flatCratonMaximumWallExposure = 0.0f;
+        double highFlowCratonMinimumDeltaMeters = 0.0;
+        float highFlowCratonMaximumWallExposure = 0.0f;
+        surfaceExplorer::FluvialCanyonQuery highFlowCratonQuery = flatCratonQuery;
+        highFlowCratonQuery.processSample.runoffDischargeCubicMetersPerSecond = 1'000.0f;
+        for (int eastStep = -16; eastStep <= 16; ++eastStep) {
+            for (int northStep = -16; northStep <= 16; ++northStep) {
+                const glm::dvec3 direction =
+                    directionAtMeters(static_cast<double>(eastStep) * 180.0, static_cast<double>(northStep) * 180.0);
+                flatCratonQuery.unitDirection = direction;
+                highFlowCratonQuery.unitDirection = direction;
+                const auto lowFlowResult = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(flatCratonQuery);
+                const auto highFlowResult = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(highFlowCratonQuery);
+                flatCratonMinimumDeltaMeters =
+                    std::min(flatCratonMinimumDeltaMeters, lowFlowResult.elevationDeltaMeters);
+                flatCratonMaximumWallExposure =
+                    std::max(flatCratonMaximumWallExposure, lowFlowResult.canyonWallExposure);
+                highFlowCratonMinimumDeltaMeters =
+                    std::min(highFlowCratonMinimumDeltaMeters, highFlowResult.elevationDeltaMeters);
+                highFlowCratonMaximumWallExposure =
+                    std::max(highFlowCratonMaximumWallExposure, highFlowResult.canyonWallExposure);
+            }
+        }
+
+        surfaceExplorer::FluvialCanyonQuery slopedHighlandCanyonQuery{};
+        slopedHighlandCanyonQuery.planetRadiusMeters = earthRadiusMeters;
+        slopedHighlandCanyonQuery.planetSeed = 1337U;
+        slopedHighlandCanyonQuery.preFluvialElevationMeters = 4'222.0;
+        slopedHighlandCanyonQuery.waterSurfaceElevationMeters = 3'022.0;
+        slopedHighlandCanyonQuery.hasNearbyWaterBaseLevel = false;
+        slopedHighlandCanyonQuery.preFluvialGradientEastNorth = glm::dvec2{0.010, 0.0};
+        slopedHighlandCanyonQuery.downhillFlowEastNorth = glm::dvec2{1.0, 0.15};
+        slopedHighlandCanyonQuery.surfaceTemperatureKelvin = 296.0;
+        slopedHighlandCanyonQuery.hasSurfaceHydrosphere = true;
+        slopedHighlandCanyonQuery.processSample.macroSlopeMagnitude = 0.010f;
+        slopedHighlandCanyonQuery.processSample.budykoAridityIndex = 2.80f;
+        slopedHighlandCanyonQuery.processSample.runoffDischargeCubicMetersPerSecond = 120.0f;
+        slopedHighlandCanyonQuery.processSample.grossPrecipitationMetersPerSecond = 4.0e-9f;
+        slopedHighlandCanyonQuery.processSample.felsicSilicateFraction = 0.78f;
+        slopedHighlandCanyonQuery.processSample.brittleDamage = 0.25f;
+
+        double highlandCanyonMinimumDeltaMeters = 0.0;
+        double highlandCanyonMaximumSlope = 0.0;
+        float highlandCanyonMaximumWallExposure = 0.0f;
+        surfaceExplorer::FluvialCanyonQuery highlandCanyonWallProbe{};
+        for (int eastStep = -18; eastStep <= 18; ++eastStep) {
+            for (int northStep = -18; northStep <= 18; ++northStep) {
+                slopedHighlandCanyonQuery.unitDirection =
+                    directionAtMeters(static_cast<double>(eastStep) * 180.0, static_cast<double>(northStep) * 180.0);
+                const auto result = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(slopedHighlandCanyonQuery);
+                highlandCanyonMinimumDeltaMeters =
+                    std::min(highlandCanyonMinimumDeltaMeters, result.elevationDeltaMeters);
+                highlandCanyonMaximumWallExposure =
+                    std::max(highlandCanyonMaximumWallExposure, result.canyonWallExposure);
+                const double slope = glm::length(slopedHighlandCanyonQuery.preFluvialGradientEastNorth +
+                                                 result.analyticalGradientEastNorth);
+                if (slope > highlandCanyonMaximumSlope) {
+                    highlandCanyonMaximumSlope = slope;
+                    highlandCanyonWallProbe = slopedHighlandCanyonQuery;
+                }
+            }
+        }
+
+        surfaceExplorer::FluvialCanyonQuery endorheicBasinQuery = flatCratonQuery;
+        endorheicBasinQuery.unitDirection = patchCenterUnit;
+        endorheicBasinQuery.preFluvialElevationMeters = 2'900.0;
+        const auto endorheicResult = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(endorheicBasinQuery);
+
+        std::printf("[fluvial-canyon] flatCraton(Q=20)=%.1f m exp=%.3f | flatCraton(Q=1000)=%.1f m exp=%.3f | "
+                    "slopedCanyon(Q=120)=%.1f m slope=%.2f exp=%.2f\n",
+                    flatCratonMinimumDeltaMeters, static_cast<double>(flatCratonMaximumWallExposure),
+                    highFlowCratonMinimumDeltaMeters, static_cast<double>(highFlowCratonMaximumWallExposure),
+                    highlandCanyonMinimumDeltaMeters, highlandCanyonMaximumSlope,
+                    static_cast<double>(highlandCanyonMaximumWallExposure));
+        if (!(flatCratonMinimumDeltaMeters < -5.0) || !(flatCratonMinimumDeltaMeters > -55.0) ||
+            !(flatCratonMaximumWallExposure < 0.05f) || !(highFlowCratonMinimumDeltaMeters > -55.0) ||
+            !(highFlowCratonMaximumWallExposure < 0.05f) || !(highlandCanyonMinimumDeltaMeters < -90.0) ||
+            !(highlandCanyonMaximumSlope > 0.55) || !(highlandCanyonMaximumWallExposure > 0.65f) ||
+            endorheicResult.elevationDeltaMeters != 0.0 ||
+            !verifyFluvialAnalyticalGradientParity("sloped-highland-canyon", highlandCanyonWallProbe)) {
+            std::fprintf(stderr,
+                         "[FAIL] FluvialCanyonTests: planetary macro-slope datum regression failed "
+                         "(flatQ20=%.2f m exp=%.3f flatQ1000=%.2f m exp=%.3f highland=%.2f m slope=%.2f exp=%.3f "
+                         "endorheic=%.4f m)\n",
+                         flatCratonMinimumDeltaMeters, static_cast<double>(flatCratonMaximumWallExposure),
+                         highFlowCratonMinimumDeltaMeters, static_cast<double>(highFlowCratonMaximumWallExposure),
+                         highlandCanyonMinimumDeltaMeters, highlandCanyonMaximumSlope,
+                         static_cast<double>(highlandCanyonMaximumWallExposure), endorheicResult.elevationDeltaMeters);
+            return false;
+        }
+    }
+
     // 4. Dry steep cliff caprock benches & talus scree (Process B) + [R1 P2-6] [-20 m, +20 m] sweep through 0.0 m.
     surfaceExplorer::FluvialCanyonQuery dryCliffProbe{};
     {

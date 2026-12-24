@@ -684,6 +684,66 @@ namespace derivean::engine::test {
             return false;
         }
 
+        // Humid datum-shifted (+3,022 m ocean datum) +5,514 m interior craton through full
+        // applyMultiscaleLandformRelief must route global sea level datum into T3B and produce shallow gentle valleys
+        // (< 70 m combined shield+fluvial, low canyon wall exposure, NEVER a 240 m sheer grey residual mesa).
+        surfaceExplorer::SurfaceProcessReliefFields humidCratonFields = cratonFields;
+        humidCratonFields.hasSurfaceHydrosphere = true;
+        humidCratonFields.deformation.topographicGradientEast = {0.001f, 0.001f, 0.001f};
+        humidCratonFields.drainage.runoffDischargeCubicMetersPerSecond = {20.0f, 20.0f, 20.0f};
+        humidCratonFields.drainage.grossPrecipitationMetersPerSecond = {2.5e-8f, 2.5e-8f, 2.5e-8f};
+        humidCratonFields.drainage.budykoAridityIndex = {0.60f, 0.60f, 0.60f};
+        humidCratonFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+        humidCratonFields.drainage.downhillFlowNorth = {0.0f, 0.0f, 0.0f};
+        double maximumHumidCratonDeltaMeters = 0.0;
+        double minimumHumidCratonDeltaMeters = 0.0;
+        float maximumHumidCratonWallExposure = 0.0f;
+        float maximumHumidCratonBedrock = 0.0f;
+        for (int row = -6; row <= 6; ++row) {
+            for (int column = -6; column <= 6; ++column) {
+                const glm::dvec3 probeDirection = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                    cratonExplorer, {static_cast<double>(column) * 450.0 / radiusMeters, 1.0,
+                                     static_cast<double>(row) * 450.0 / radiusMeters}));
+                double elevationMeters = 5'514.0;
+                const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                    surfaceExplorer::MultiscaleLandformReliefInputs{
+                        .processFields = &humidCratonFields,
+                        .cellPlasticDamages = zeroDamage,
+                        .cellLiquidMassFractions = zeroLiquid,
+                        .hydrosphere = nullptr,
+                        .hasAuthoritativeSurfaceWater = false,
+                        .vertexCellIndices = {0U, 1U, 2U},
+                        .barycentricWeights = {0.34, 0.33, 0.33},
+                        .surfaceDirectionUnit = probeDirection,
+                        .planetRadiusMeters = radiusMeters,
+                        .planetSeed = 42U,
+                        .surfaceTemperatureKelvin = 292.0,
+                    },
+                    elevationMeters);
+                maximumHumidCratonDeltaMeters =
+                    std::max(maximumHumidCratonDeltaMeters, evaluation.elevationDeltaMeters);
+                minimumHumidCratonDeltaMeters =
+                    std::min(minimumHumidCratonDeltaMeters, evaluation.elevationDeltaMeters);
+                maximumHumidCratonWallExposure =
+                    std::max(maximumHumidCratonWallExposure, evaluation.canyonWallExposure);
+                maximumHumidCratonBedrock = std::max(maximumHumidCratonBedrock, evaluation.exposedBedrockBoost);
+            }
+        }
+        std::printf("[multiscale-landform-t3d] humidInteriorCraton delta=[%.1f, %.1f] m wallExp=%.3f bedrock=%.3f\n",
+                    minimumHumidCratonDeltaMeters, maximumHumidCratonDeltaMeters,
+                    static_cast<double>(maximumHumidCratonWallExposure),
+                    static_cast<double>(maximumHumidCratonBedrock));
+        if (!(minimumHumidCratonDeltaMeters > -75.0) || !(maximumHumidCratonDeltaMeters < 50.0) ||
+            !(maximumHumidCratonWallExposure < 0.05f) || !(maximumHumidCratonBedrock < 0.05f)) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: +5514 m humid interior craton carved sheer mesa "
+                         "(delta=[%.2f, %.2f] m wallExp=%.3f bedrock=%.3f)\n",
+                         minimumHumidCratonDeltaMeters, maximumHumidCratonDeltaMeters,
+                         static_cast<double>(maximumHumidCratonWallExposure),
+                         static_cast<double>(maximumHumidCratonBedrock));
+            return false;
+        }
+
         // Full T3A -> T3B -> T3C dense grid sweeps for zero needle spikes across upstream extrema (fluvial + coastal).
         const auto verifyNoNeedleSpikes = [&](const char* label,
                                               const surfaceExplorer::SurfaceProcessReliefFields& fields,
