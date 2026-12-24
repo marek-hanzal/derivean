@@ -245,9 +245,10 @@ void checkClosedFormErosionLaws(int& failures) {
     requireSimulationCondition(failures, windwardIncidence == 1.0 && leewardIncidence == 0.15,
                                "Coastal wave incidence gives 6.67x windward-to-leeward contrast");
     const double shallowShelf = columnErosion::computeCoastalShelfWaveTransmissionFactor(4.0);
-    const double midShelf = columnErosion::computeCoastalShelfWaveTransmissionFactor(150.0);
+    const double middleShelf = columnErosion::computeCoastalShelfWaveTransmissionFactor(150.0);
     const double deepShelf = columnErosion::computeCoastalShelfWaveTransmissionFactor(500.0);
-    requireSimulationCondition(failures, shallowShelf == 0.0 && midShelf > 0.2 && midShelf < 0.8 && deepShelf == 1.0,
+    requireSimulationCondition(failures,
+                               shallowShelf == 0.0 && middleShelf > 0.2 && middleShelf < 0.8 && deepShelf == 1.0,
                                "Anderson bathymetric shelf shoaling self-damps wave attack on shallow shelves");
     const double damagedSutureWeakness = columnErosion::computeCoastalStructuralWeaknessFactor(0.85, 0.90, 0.6, 0.0);
     const double intactKeelWeakness = columnErosion::computeCoastalStructuralWeaknessFactor(0.0, 0.0, -0.5, 100'000.0);
@@ -645,10 +646,11 @@ void checkZeroInvarianceControls(int& failures) {
         std::fill(dryColumns.waterMassKilograms.begin(), dryColumns.waterMassKilograms.end(), 0.0);
         planetColumns::computeColumnIsostasy(dryColumns);
         columnHydrosphere::HydrosphereErosionClimateContext climate{};
-        auto hydro = columnHydrosphere::evolveColumnHydrosphere(dryColumns, interval, {}, nullptr, true, &climate);
+        auto hydrosphereResult =
+            columnHydrosphere::evolveColumnHydrosphere(dryColumns, interval, {}, nullptr, true, &climate);
         auto erosion = columnErosion::evolveColumnSurfaceErosion(dryColumns, interval, climate, {});
         requireSimulationCondition(failures,
-                                   hydro.has_value() && !climate.valid && erosion.has_value() &&
+                                   hydrosphereResult.has_value() && !climate.valid && erosion.has_value() &&
                                        erosion->transportedCrustMassKilograms == 0.0,
                                    "Dry waterless planet produces exact 0.0 fluvial and coastal erosion");
     }
@@ -657,10 +659,11 @@ void checkZeroInvarianceControls(int& failures) {
     if (auto vacuumBuilt = buildSyntheticContinentAndOceanPlanet(3U, false, 290.0, true)) {
         auto vacuumColumns = std::move(*vacuumBuilt);
         columnHydrosphere::HydrosphereErosionClimateContext climate{};
-        auto hydro = columnHydrosphere::evolveColumnHydrosphere(vacuumColumns, interval, {}, nullptr, true, &climate);
+        auto hydrosphereResult =
+            columnHydrosphere::evolveColumnHydrosphere(vacuumColumns, interval, {}, nullptr, true, &climate);
         auto erosion = columnErosion::evolveColumnSurfaceErosion(vacuumColumns, interval, climate, {});
         requireSimulationCondition(failures,
-                                   hydro.has_value() && !climate.valid && erosion.has_value() &&
+                                   hydrosphereResult.has_value() && !climate.valid && erosion.has_value() &&
                                        erosion->transportedCrustMassKilograms == 0.0,
                                    "Vacuum planet (!enableAtmosphere) produces exact 0.0 fluvial and coastal erosion");
     }
@@ -868,12 +871,12 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
 
         const auto controlBegin = std::chrono::steady_clock::now();
         auto timedControl = planetEvolution::advancePlanetColumns(levelFiveState, levelFiveInterval, controlInputs);
-        const double levelFiveControlMs =
+        const double levelFiveControlMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - controlBegin).count();
 
         const auto erodedBegin = std::chrono::steady_clock::now();
         auto timedEroded = planetEvolution::advancePlanetColumns(levelFiveState, levelFiveInterval, erodedInputs);
-        const double levelFiveErodedMs =
+        const double levelFiveErodedMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - erodedBegin).count();
 
         // Also measure standalone evolveColumnSurfaceErosion time directly on L5.
@@ -883,10 +886,11 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
         const auto standaloneBegin = std::chrono::steady_clock::now();
         auto standaloneResult = columnErosion::evolveColumnSurfaceErosion(levelFiveState, levelFiveInterval,
                                                                           levelFiveClimate, {}, &workQueue);
-        const double standaloneErosionMs =
+        const double standaloneErosionMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - standaloneBegin).count();
-        const double overheadPercent =
-            levelFiveControlMs > 0.0 ? (100.0 * standaloneErosionMs / levelFiveControlMs) : 0.0;
+        const double overheadPercent = levelFiveControlMilliseconds > 0.0
+                                           ? (100.0 * standaloneErosionMilliseconds / levelFiveControlMilliseconds)
+                                           : 0.0;
         requireSimulationCondition(failures,
                                    timedControl.has_value() && timedEroded.has_value() &&
                                        standaloneResult.has_value() && overheadPercent < 5.0,
@@ -903,7 +907,8 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
                 totalErosionMassKilograms, totalControlMilliseconds, totalErodedMilliseconds);
             std::printf("  [L5 5 Myr timing] coupledOff=%.2f ms coupledOn=%.2f ms standaloneErosion=%.3f ms "
                         "(overhead=%.2f%%)\n",
-                        levelFiveControlMs, levelFiveErodedMs, standaloneErosionMs, overheadPercent);
+                        levelFiveControlMilliseconds, levelFiveErodedMilliseconds, standaloneErosionMilliseconds,
+                        overheadPercent);
         }
     }
 }
@@ -928,8 +933,8 @@ void checkDeepTimeSecularComparison(int& failures) {
     const double checkpointsMillionYears[] = {10.0, 100.0, 500.0, 1000.0, 1570.0, 3000.0, 4568.0};
 
     double elapsedMillionYears = 0.0;
-    double erodedElapsedMs = 0.0;
-    double controlElapsedMs = 0.0;
+    double erodedElapsedMilliseconds = 0.0;
+    double controlElapsedMilliseconds = 0.0;
     CoastlineMetrics erodedAt1570{};
     CoastlineMetrics controlAt1570{};
 
@@ -945,12 +950,12 @@ void checkDeepTimeSecularComparison(int& failures) {
             };
             const auto controlStart = std::chrono::steady_clock::now();
             auto controlStep = planetEvolution::advancePlanetColumns(controlState, interval, controlInputs);
-            controlElapsedMs +=
+            controlElapsedMilliseconds +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - controlStart).count();
 
             const auto erodedStart = std::chrono::steady_clock::now();
             auto erodedStep = planetEvolution::advancePlanetColumns(erodedState, interval, erodedInputs);
-            erodedElapsedMs +=
+            erodedElapsedMilliseconds +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - erodedStart).count();
 
             requireSimulationCondition(failures, controlStep.has_value() && erodedStep.has_value(),
@@ -971,7 +976,9 @@ void checkDeepTimeSecularComparison(int& failures) {
     const auto erodedAt4568 = computeCoastlineAndHypsometryMetrics(erodedState);
     const auto controlAt4568 = computeCoastlineAndHypsometryMetrics(controlState);
     const double wallClockOverheadPercent =
-        controlElapsedMs > 0.0 ? (100.0 * (erodedElapsedMs - controlElapsedMs) / controlElapsedMs) : 0.0;
+        controlElapsedMilliseconds > 0.0
+            ? (100.0 * (erodedElapsedMilliseconds - controlElapsedMilliseconds) / controlElapsedMilliseconds)
+            : 0.0;
 
     if (currentTest.verbose) {
         std::printf("  [Secular 1.57 Gyr L4] dryArea: off=%.1f%% on=%.1f%% | ruggedness: off=%.3f on=%.3f | "
@@ -983,8 +990,8 @@ void checkDeepTimeSecularComparison(int& failures) {
                     "elevOn=[%.0f..%.0f] m | time off=%.1f s on=%.1f s (overhead=%+.2f%%)\n",
                     100.0 * controlAt4568.dryLandAreaFraction, 100.0 * erodedAt4568.dryLandAreaFraction,
                     controlAt4568.sphericalIsoperimetricRuggedness, erodedAt4568.sphericalIsoperimetricRuggedness,
-                    erodedAt4568.minimumElevationMeters, erodedAt4568.maximumElevationMeters, controlElapsedMs * 1.0e-3,
-                    erodedElapsedMs * 1.0e-3, wallClockOverheadPercent);
+                    erodedAt4568.minimumElevationMeters, erodedAt4568.maximumElevationMeters,
+                    controlElapsedMilliseconds * 1.0e-3, erodedElapsedMilliseconds * 1.0e-3, wallClockOverheadPercent);
     }
 
     requireSimulationCondition(

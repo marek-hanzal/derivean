@@ -12,9 +12,7 @@ namespace derivean::simulation::columnErosion {
 struct ColumnErosionWorkspace {
     std::vector<double> unloadedBedrockElevationMeters;
     std::vector<double> effectiveSurfaceElevationMeters;
-    std::vector<double> netRunoffSurplusMetersPerSecond;
     std::vector<double> fluvialEffectiveErodibilityMetersPerSecond;
-    std::vector<double> catchmentAreaSquareMeters;
     std::vector<double> runoffDischargeCubicMetersPerSecond;
     std::vector<std::uint32_t> downslopeReceiverCellIndices;
     std::vector<double> downslopeCenterDistancesMeters;
@@ -42,9 +40,7 @@ struct ColumnErosionWorkspace {
         if (unloadedBedrockElevationMeters.size() != cellCount) {
             unloadedBedrockElevationMeters.resize(cellCount);
             effectiveSurfaceElevationMeters.resize(cellCount);
-            netRunoffSurplusMetersPerSecond.resize(cellCount);
             fluvialEffectiveErodibilityMetersPerSecond.resize(cellCount);
-            catchmentAreaSquareMeters.resize(cellCount);
             runoffDischargeCubicMetersPerSecond.resize(cellCount);
             downslopeReceiverCellIndices.resize(cellCount);
             downslopeCenterDistancesMeters.resize(cellCount);
