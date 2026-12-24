@@ -21,7 +21,7 @@ struct SymmetricEigenDecomposition {
     };
 };
 
-// Cyclic Jacobi symmetric eigendecomposition following Golub and Van Loan (2013, section 8.5.2).
+// Cyclic Jacobi symmetric eigendecomposition following Golub and Van Loan (2013, sections 8.5.2-8.5.5).
 [[nodiscard]] inline SymmetricEigenDecomposition decomposeSymmetricCovariance(
     const QuadricErrorFunction& quadricErrorFunction) noexcept {
     std::array<std::array<double, 3>, 3> matrix{{

@@ -153,24 +153,30 @@ QuadricSolution solveQuadricErrorFunction(const QuadricErrorFunction& quadricErr
         }
     }
 
+    const glm::dvec3 boundedMassPointMeters =
+        isVectorFinite(massPointWorldMeters)
+            ? (clampToCellBounds ? glm::clamp(massPointWorldMeters, lowerBoundMeters, upperBoundMeters)
+                                 : massPointWorldMeters)
+            : cellCenterMeters;
+
     const glm::dvec3 unclampedPositionMeters = massPointWorldMeters + localOffsetMeters;
     glm::dvec3 selectedPositionMeters = unclampedPositionMeters;
     bool clampedToCellBounds = false;
 
     if (!isVectorFinite(unclampedPositionMeters)) {
-        selectedPositionMeters = massPointWorldMeters;
+        selectedPositionMeters = boundedMassPointMeters;
         clampedToCellBounds = clampToCellBounds;
     } else if (clampToCellBounds && !isInsideBounds(unclampedPositionMeters, lowerBoundMeters, upperBoundMeters)) {
         clampedToCellBounds = true;
-        const glm::dvec3 clampedCandidateMeters =
-            clampRayTowardCellBounds(massPointWorldMeters, unclampedPositionMeters, lowerBoundMeters, upperBoundMeters);
-        const double massPointResidual =
-            evaluateQuadricResidualSquareMeters(quadricErrorFunction, massPointWorldMeters);
+        const glm::dvec3 clampedCandidateMeters = clampRayTowardCellBounds(
+            boundedMassPointMeters, unclampedPositionMeters, lowerBoundMeters, upperBoundMeters);
+        const double boundedMassPointResidual =
+            evaluateQuadricResidualSquareMeters(quadricErrorFunction, boundedMassPointMeters);
         const double clampedResidual =
             evaluateQuadricResidualSquareMeters(quadricErrorFunction, clampedCandidateMeters);
-        selectedPositionMeters = (isVectorFinite(clampedCandidateMeters) && clampedResidual <= massPointResidual)
+        selectedPositionMeters = (isVectorFinite(clampedCandidateMeters) && clampedResidual <= boundedMassPointResidual)
                                      ? clampedCandidateMeters
-                                     : massPointWorldMeters;
+                                     : boundedMassPointMeters;
     }
 
     return QuadricSolution{

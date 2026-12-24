@@ -2,6 +2,7 @@
 
 #include "dual-contouring/fn/ComputeCreasedMeshNormals.hpp"
 #include "dual-contouring/fn/InternalCellSurfaceComponents.hpp"
+#include "dual-contouring/fn/InternalPinchedFaceResolution.hpp"
 #include "dual-contouring/fn/InternalQuadDiagonalSelection.hpp"
 #include "dual-contouring/fn/SolveQuadricErrorFunction.hpp"
 
@@ -10,18 +11,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
-#include <limits>
 #include <vector>
 
 namespace derivean::engine::dualContouring {
 namespace {
 
-inline constexpr std::uint32_t invalidDualIndex = std::numeric_limits<std::uint32_t>::max();
-
-struct QuadCellEndpoint {
-    std::size_t cellLinearIndex = 0U;
-    std::uint8_t localEdgeSlot = 0U;
-};
+using detail::invalidDualVertexIndex;
+using detail::QuadCellEndpoint;
 
 [[nodiscard]] bool hasValidGridStorage(const HermiteSampledGrid& sampledGrid) noexcept {
     const DualContouringGridSpecification& specification = sampledGrid.specification;
@@ -35,47 +31,6 @@ struct QuadCellEndpoint {
            sampledGrid.edgeCrossingsAlongZ.size() == computeEdgeAlongZCount(specification);
 }
 
-void emitOrientedQuad(const std::array<QuadCellEndpoint, 4>& rawEndpoints, bool solidAtLowerEndpoint,
-                      const std::vector<std::uint32_t>& cellToActiveSlot,
-                      const std::vector<std::array<std::uint32_t, 12>>& activeCellEdgeVertices,
-                      const std::vector<glm::dvec3>& sharedVertexPositionsMeters,
-                      const std::vector<QuadricErrorFunction>& dualVertexQuadrics,
-                      std::vector<std::uint32_t>& sharedTriangleIndices, std::uint32_t& emittedQuadCount) {
-    const std::array<QuadCellEndpoint, 4> orderedEndpoints =
-        solidAtLowerEndpoint
-            ? rawEndpoints
-            : std::array<QuadCellEndpoint, 4>{rawEndpoints[0], rawEndpoints[3], rawEndpoints[2], rawEndpoints[1]};
-
-    std::array<std::uint32_t, 4> vertexIndices{};
-    std::array<glm::dvec3, 4> positionsMeters{};
-    std::array<const QuadricErrorFunction*, 4> cellQuadrics{};
-    for (std::size_t cornerSlot = 0U; cornerSlot < 4U; ++cornerSlot) {
-        const std::uint32_t activeSlot = cellToActiveSlot[orderedEndpoints[cornerSlot].cellLinearIndex];
-        if (activeSlot == invalidDualIndex) {
-            return;
-        }
-        const std::uint32_t dualVertexIndex =
-            activeCellEdgeVertices[activeSlot][orderedEndpoints[cornerSlot].localEdgeSlot];
-        if (dualVertexIndex == invalidDualIndex) {
-            return;
-        }
-        vertexIndices[cornerSlot] = dualVertexIndex;
-        positionsMeters[cornerSlot] = sharedVertexPositionsMeters[dualVertexIndex];
-        cellQuadrics[cornerSlot] = &dualVertexQuadrics[dualVertexIndex];
-    }
-
-    if (detail::chooseFirstQuadDiagonal(positionsMeters, cellQuadrics)) {
-        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
-                                     {vertexIndices[0], vertexIndices[1], vertexIndices[2], vertexIndices[0],
-                                      vertexIndices[2], vertexIndices[3]});
-    } else {
-        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
-                                     {vertexIndices[0], vertexIndices[1], vertexIndices[3], vertexIndices[1],
-                                      vertexIndices[2], vertexIndices[3]});
-    }
-    ++emittedQuadCount;
-}
-
 } // namespace
 
 DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGrid) {
@@ -84,7 +39,7 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
     }
 
     const DualContouringGridSpecification& specification = sampledGrid.specification;
-    std::vector<std::uint32_t> cellToActiveSlot(computeCellCount(specification), invalidDualIndex);
+    std::vector<std::uint32_t> cellToActiveSlot(computeCellCount(specification), invalidDualVertexIndex);
     std::vector<std::array<std::uint32_t, 12>> activeCellEdgeVertices;
     std::vector<glm::dvec3> sharedVertexPositionsMeters;
     std::vector<QuadricErrorFunction> dualVertexQuadrics;
@@ -112,7 +67,7 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
                 cellToActiveSlot[computeCellLinearIndex(specification, cellIndexX, cellIndexY, cellIndexZ)] =
                     activeSlot;
                 std::array<std::uint32_t, 12> edgeVertices{};
-                edgeVertices.fill(invalidDualIndex);
+                edgeVertices.fill(invalidDualVertexIndex);
 
                 bool cellClamped = false;
                 for (std::uint8_t componentIndex = 0U; componentIndex < decomposition.componentCount;
@@ -152,6 +107,18 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
         }
     }
 
+    // Pass 1.5: split any pinched four-crossing saddle face whose two arcs share one dual vertex pair.
+    std::vector<detail::PinchedFaceArcEntry> pinchedFaceArcs;
+    detail::PinchedFaceResolutionState resolutionState{
+        .sampledGrid = sampledGrid,
+        .cellToActiveSlot = cellToActiveSlot,
+        .activeCellEdgeVertices = activeCellEdgeVertices,
+        .sharedVertexPositionsMeters = sharedVertexPositionsMeters,
+        .dualVertexQuadrics = dualVertexQuadrics,
+        .pinchedFaceArcs = pinchedFaceArcs,
+    };
+    detail::resolvePinchedFourCrossingFaces(resolutionState);
+
     // Pass 2: emit one outward-oriented quad for every interior sign-changing grid edge.
     std::vector<std::uint32_t> sharedTriangleIndices;
     std::uint32_t emittedQuadCount = 0U;
@@ -168,7 +135,7 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
 
                 if (edgeIndexY >= 1U && edgeIndexZ >= 1U &&
                     lowerSolid != cornerIsSolid(edgeIndexX + 1U, edgeIndexY, edgeIndexZ)) {
-                    emitOrientedQuad(
+                    detail::emitOrientedDualQuad(
                         {
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX, edgeIndexY - 1U, edgeIndexZ - 1U),
@@ -180,13 +147,13 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX, edgeIndexY - 1U, edgeIndexZ), 1U},
                         },
-                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, sharedVertexPositionsMeters,
-                        dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
+                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, pinchedFaceArcs,
+                        sharedVertexPositionsMeters, dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
                 }
 
                 if (edgeIndexX >= 1U && edgeIndexZ >= 1U &&
                     lowerSolid != cornerIsSolid(edgeIndexX, edgeIndexY + 1U, edgeIndexZ)) {
-                    emitOrientedQuad(
+                    detail::emitOrientedDualQuad(
                         {
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX - 1U, edgeIndexY, edgeIndexZ - 1U),
@@ -198,13 +165,13 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX, edgeIndexY, edgeIndexZ - 1U), 6U},
                         },
-                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, sharedVertexPositionsMeters,
-                        dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
+                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, pinchedFaceArcs,
+                        sharedVertexPositionsMeters, dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
                 }
 
                 if (edgeIndexX >= 1U && edgeIndexY >= 1U &&
                     lowerSolid != cornerIsSolid(edgeIndexX, edgeIndexY, edgeIndexZ + 1U)) {
-                    emitOrientedQuad(
+                    detail::emitOrientedDualQuad(
                         {
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX - 1U, edgeIndexY - 1U, edgeIndexZ),
@@ -216,8 +183,8 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
                             QuadCellEndpoint{
                                 computeCellLinearIndex(specification, edgeIndexX - 1U, edgeIndexY, edgeIndexZ), 9U},
                         },
-                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, sharedVertexPositionsMeters,
-                        dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
+                        lowerSolid, cellToActiveSlot, activeCellEdgeVertices, pinchedFaceArcs,
+                        sharedVertexPositionsMeters, dualVertexQuadrics, sharedTriangleIndices, emittedQuadCount);
                 }
             }
         }

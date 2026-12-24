@@ -49,8 +49,8 @@ DualContouringMesh computeCreasedMeshNormals(const std::vector<glm::dvec3>& shar
     mesh.dualCellVertexCount = static_cast<std::uint32_t>(sharedVertexPositionsMeters.size());
 
     const std::size_t sharedVertexCount = sharedVertexPositionsMeters.size();
-    const std::size_t triangleCount = sharedTriangleIndices.size() / 3U;
-    if (sharedVertexCount == 0U || triangleCount == 0U) {
+    const std::size_t inputTriangleCount = sharedTriangleIndices.size() / 3U;
+    if (sharedVertexCount == 0U || inputTriangleCount == 0U) {
         return mesh;
     }
 
@@ -59,42 +59,54 @@ DualContouringMesh computeCreasedMeshNormals(const std::vector<glm::dvec3>& shar
                                            : defaultCreaseNormalSplitAngleDegrees;
     const double cosineThreshold = std::cos(clampedAngleDegrees * (std::numbers::pi / 180.0));
 
-    std::vector<glm::dvec3> areaWeightedFaceNormals(triangleCount, glm::dvec3{0.0, 0.0, 0.0});
-    std::vector<glm::dvec3> unitFaceNormals(triangleCount, glm::dvec3{0.0, 1.0, 0.0});
-    std::vector<bool> faceHasValidNormal(triangleCount, false);
+    std::vector<glm::dvec3> areaWeightedFaceNormals;
+    std::vector<glm::dvec3> unitFaceNormals;
+    std::vector<bool> faceHasValidNormal;
+    areaWeightedFaceNormals.reserve(inputTriangleCount);
+    unitFaceNormals.reserve(inputTriangleCount);
+    faceHasValidNormal.reserve(inputTriangleCount);
     std::vector<std::vector<IncidentTriangleCorner>> incidentCornersPerVertex(sharedVertexCount);
 
-    for (std::size_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
-        const std::uint32_t vertexIndexZero = sharedTriangleIndices[triangleIndex * 3U + 0U];
-        const std::uint32_t vertexIndexOne = sharedTriangleIndices[triangleIndex * 3U + 1U];
-        const std::uint32_t vertexIndexTwo = sharedTriangleIndices[triangleIndex * 3U + 2U];
+    for (std::size_t inputTriangleIndex = 0U; inputTriangleIndex < inputTriangleCount; ++inputTriangleIndex) {
+        const std::uint32_t vertexIndexZero = sharedTriangleIndices[inputTriangleIndex * 3U + 0U];
+        const std::uint32_t vertexIndexOne = sharedTriangleIndices[inputTriangleIndex * 3U + 1U];
+        const std::uint32_t vertexIndexTwo = sharedTriangleIndices[inputTriangleIndex * 3U + 2U];
         if (vertexIndexZero >= sharedVertexCount || vertexIndexOne >= sharedVertexCount ||
             vertexIndexTwo >= sharedVertexCount) {
             continue;
         }
 
+        const auto validTriangleIndex = static_cast<std::uint32_t>(areaWeightedFaceNormals.size());
         const glm::dvec3 positionZero = sharedVertexPositionsMeters[vertexIndexZero];
         const glm::dvec3 positionOne = sharedVertexPositionsMeters[vertexIndexOne];
         const glm::dvec3 positionTwo = sharedVertexPositionsMeters[vertexIndexTwo];
         const glm::dvec3 crossProduct = glm::cross(positionOne - positionZero, positionTwo - positionZero);
         const double crossLengthSquared = glm::dot(crossProduct, crossProduct);
         if (std::isfinite(crossLengthSquared) && crossLengthSquared > 1.0e-30) {
-            areaWeightedFaceNormals[triangleIndex] = crossProduct;
-            unitFaceNormals[triangleIndex] = crossProduct / std::sqrt(crossLengthSquared);
-            faceHasValidNormal[triangleIndex] = true;
+            areaWeightedFaceNormals.push_back(crossProduct);
+            unitFaceNormals.push_back(crossProduct / std::sqrt(crossLengthSquared));
+            faceHasValidNormal.push_back(true);
+        } else {
+            areaWeightedFaceNormals.emplace_back(0.0, 0.0, 0.0);
+            unitFaceNormals.emplace_back(0.0, 1.0, 0.0);
+            faceHasValidNormal.push_back(false);
         }
 
-        const auto triangleIndexValue = static_cast<std::uint32_t>(triangleIndex);
         incidentCornersPerVertex[vertexIndexZero].push_back(
-            IncidentTriangleCorner{.triangleIndex = triangleIndexValue, .cornerSlot = 0U});
+            IncidentTriangleCorner{.triangleIndex = validTriangleIndex, .cornerSlot = 0U});
         incidentCornersPerVertex[vertexIndexOne].push_back(
-            IncidentTriangleCorner{.triangleIndex = triangleIndexValue, .cornerSlot = 1U});
+            IncidentTriangleCorner{.triangleIndex = validTriangleIndex, .cornerSlot = 1U});
         incidentCornersPerVertex[vertexIndexTwo].push_back(
-            IncidentTriangleCorner{.triangleIndex = triangleIndexValue, .cornerSlot = 2U});
+            IncidentTriangleCorner{.triangleIndex = validTriangleIndex, .cornerSlot = 2U});
+    }
+
+    const std::size_t validTriangleCount = areaWeightedFaceNormals.size();
+    if (validTriangleCount == 0U) {
+        return mesh;
     }
 
     mesh.vertices.reserve(sharedVertexCount);
-    mesh.triangleIndices.assign(triangleCount * 3U, 0U);
+    mesh.triangleIndices.assign(validTriangleCount * 3U, 0U);
 
     std::vector<bool> visitedIncident;
     std::vector<std::size_t> componentQueue;
@@ -120,6 +132,8 @@ DualContouringMesh computeCreasedMeshNormals(const std::vector<glm::dvec3>& shar
             componentMembers.clear();
             componentQueue.push_back(seedIndex);
 
+            // Transitive < creaseSplitAngleDegrees chaining across adjacent faces is intentional so gently curved
+            // smooth manifolds remain a single normal cluster while sharp creases above the threshold split cleanly.
             glm::dvec3 accumulatedNormal{0.0, 0.0, 0.0};
             std::size_t queueHeadIndex = 0U;
             while (queueHeadIndex < componentQueue.size()) {

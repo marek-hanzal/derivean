@@ -43,7 +43,8 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 12> cellEdgeCornerPairs
 }};
 
 // Opposite faces of adjacent cells enumerate their four shared grid corners in identical cyclic order so bilinear
-// saddle disambiguation produces matching surface sheet pairings across every shared face (Schaefer and Warren 2004).
+// asymptotic-decider saddle disambiguation (Nielson and Hamann 1991) produces matching surface sheet pairings across
+// every shared face (Schaefer and Warren 2002, TR02-408; Schaefer, Ju, and Warren 2007).
 inline constexpr std::array<CellFaceTopology, 6> cellFaceTopologies{{
     CellFaceTopology{.cornerIndices = {0U, 2U, 6U, 4U}, .edgeIndices = {4U, 10U, 6U, 8U}},
     CellFaceTopology{.cornerIndices = {1U, 3U, 7U, 5U}, .edgeIndices = {5U, 11U, 7U, 9U}},
@@ -53,8 +54,20 @@ inline constexpr std::array<CellFaceTopology, 6> cellFaceTopologies{{
     CellFaceTopology{.cornerIndices = {4U, 5U, 7U, 6U}, .edgeIndices = {2U, 7U, 3U, 6U}},
 }};
 
-// Decompose a grid cell's sign-changing edges into disjoint manifold surface cycles using bilinear saddle
-// disambiguation on four-crossing faces (Schaefer and Warren 2004).
+// Decide the bilinear asymptotic-decider contour pairing on a four-crossing face (Nielson and Hamann 1991): returns
+// true when edges (0, 1) and (2, 3) are linked, or false when edges (3, 0) and (1, 2) are linked.
+[[nodiscard]] inline bool decideFourCrossingFacePairing(double distanceZero, double distanceOne, double distanceTwo,
+                                                        double distanceThree) noexcept {
+    const double denominator = (distanceZero + distanceTwo) - (distanceOne + distanceThree);
+    const double saddleDistance = std::abs(denominator) > 1.0e-30
+                                      ? (distanceZero * distanceTwo - distanceOne * distanceThree) / denominator
+                                      : 0.25 * (distanceZero + distanceOne + distanceTwo + distanceThree);
+    return isSignedDistanceSolid(saddleDistance) == isSignedDistanceSolid(distanceZero);
+}
+
+// Decompose a grid cell's sign-changing edges into disjoint manifold surface cycles using bilinear asymptotic-decider
+// disambiguation on four-crossing faces (Nielson and Hamann 1991; Schaefer and Warren 2002, TR02-408; Schaefer, Ju,
+// and Warren 2007).
 [[nodiscard]] inline CellSurfaceDecomposition decomposeCellSurfaceComponents(const HermiteSampledGrid& sampledGrid,
                                                                              std::uint32_t cellIndexX,
                                                                              std::uint32_t cellIndexY,
@@ -117,11 +130,7 @@ inline constexpr std::array<CellFaceTopology, 6> cellFaceTopologies{{
             const double distanceOne = cornerDistances[face.cornerIndices[1]];
             const double distanceTwo = cornerDistances[face.cornerIndices[2]];
             const double distanceThree = cornerDistances[face.cornerIndices[3]];
-            const double denominator = (distanceZero + distanceTwo) - (distanceOne + distanceThree);
-            const double saddleDistance = std::abs(denominator) > 1.0e-30
-                                              ? (distanceZero * distanceTwo - distanceOne * distanceThree) / denominator
-                                              : 0.25 * (distanceZero + distanceOne + distanceTwo + distanceThree);
-            if (isSignedDistanceSolid(saddleDistance) == cornerSolid[face.cornerIndices[0]]) {
+            if (decideFourCrossingFacePairing(distanceZero, distanceOne, distanceTwo, distanceThree)) {
                 linkEdges(face.edgeIndices[0], face.edgeIndices[1]);
                 linkEdges(face.edgeIndices[2], face.edgeIndices[3]);
             } else {

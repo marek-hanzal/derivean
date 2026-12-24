@@ -21,8 +21,8 @@ void accumulateQuadricPlane(QuadricErrorFunction& quadricErrorFunction, glm::dve
                                                          glm::dvec3 queryPointMeters) noexcept;
 
 // Solve the mass-point-centered quadric error function using cyclic Jacobi symmetric eigendecomposition
-// (Golub and Van Loan 2013, section 8.5.2) and truncated Moore-Penrose pseudoinverse with optional cell-bounds ray
-// clamping (Ju et al. 2002; Schaefer and Warren 2004).
+// (Golub and Van Loan 2013, sections 8.5.2-8.5.5) and truncated Moore-Penrose pseudoinverse with optional cell-bounds
+// ray clamping (Ju et al. 2002; Schaefer and Warren 2002, TR02-408).
 [[nodiscard]] QuadricSolution solveQuadricErrorFunction(
     const QuadricErrorFunction& quadricErrorFunction, glm::dvec3 cellMinimumMeters, glm::dvec3 cellMaximumMeters,
     double relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,

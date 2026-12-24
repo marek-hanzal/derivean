@@ -5,7 +5,8 @@
 namespace derivean::engine::dualContouring {
 
 // Quadric error function minimization and Hermite dual contouring defaults following
-// Ju et al. (2002), Schaefer and Warren (2004), Lindstrom (2000), and Golub and Van Loan (2013, section 8.5.2).
+// Ju et al. (2002), Schaefer and Warren (2002, TR02-408), Lindstrom (2000), and Golub and Van Loan (2013,
+// sections 8.5.2-8.5.5).
 inline constexpr double defaultQuadricRelativeSingularValueThreshold = 0.05;
 inline constexpr std::uint32_t defaultQuadricJacobiMaximumSweeps = 16U;
 inline constexpr double defaultQuadricJacobiOffDiagonalTolerance = 1.0e-12;

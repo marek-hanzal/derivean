@@ -25,6 +25,7 @@ struct UnitQuaternion {
     double vectorZ = 0.0;
 };
 
+// Deterministic SplitMix64 mixing step (Steele, Lea, and Flood 2014, section 4).
 [[nodiscard]] inline std::uint64_t advanceSplitMix64(std::uint64_t& generatorState) noexcept {
     generatorState += 0x9e3779b97f4a7c15ULL;
     std::uint64_t mixedBits = generatorState;
@@ -43,6 +44,7 @@ struct UnitQuaternion {
     return minimumValue + (maximumValue - minimumValue) * sampleUnitInterval(generatorState);
 }
 
+// Sample a Haar-uniform unit rotation quaternion over SO(3) (Shoemake 1992).
 [[nodiscard]] inline UnitQuaternion sampleDeterministicRotation(std::uint64_t& generatorState) noexcept {
     const double firstRandom = sampleUnitInterval(generatorState);
     const double secondAngleRadians = 2.0 * std::numbers::pi * sampleUnitInterval(generatorState);

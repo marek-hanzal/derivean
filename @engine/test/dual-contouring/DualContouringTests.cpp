@@ -2,6 +2,7 @@
 
 #include "dual-contouring/constant/DualContouringConstants.hpp"
 #include "dual-contouring/fn/BuildProceduralRockBoulderMesh.hpp"
+#include "dual-contouring/fn/ComputeCreasedMeshNormals.hpp"
 #include "dual-contouring/fn/ExtractDualContouringMesh.hpp"
 #include "dual-contouring/fn/SampleHermiteScalarField.hpp"
 #include "dual-contouring/fn/SolveQuadricErrorFunction.hpp"
@@ -311,7 +312,41 @@ struct WeldedManifoldMetrics {
         return false;
     }
 
-    std::printf("[dual-contouring] quadric-solver PASS (ranks 0..3, large-origin, singular truncation, ray clamp)\n");
+    // Out-of-cell crossings and mass point: bounded anchor must guarantee final vertex stays inside [lower, upper].
+    const glm::dvec3 unitCellMinimum{0.0, 0.0, 0.0};
+    const glm::dvec3 unitCellMaximum{1.0, 1.0, 1.0};
+    const glm::dvec3 unitCellCenter{0.5, 0.5, 0.5};
+    const glm::dvec3 exteriorNormalOne = glm::normalize(glm::dvec3{1.0, 0.5, 0.0});
+    const glm::dvec3 exteriorNormalTwo = glm::normalize(glm::dvec3{1.0, -0.5, 0.0});
+
+    QuadricErrorFunction exteriorCrossingsQuadric = initializeQuadricErrorFunction(unitCellCenter);
+    accumulateQuadricPlane(exteriorCrossingsQuadric, glm::dvec3{1.5, 0.6, 0.5}, exteriorNormalOne);
+    accumulateQuadricPlane(exteriorCrossingsQuadric, glm::dvec3{1.5, 0.4, 0.5}, exteriorNormalTwo);
+    const QuadricSolution exteriorCrossingsSolution =
+        solveQuadricErrorFunction(exteriorCrossingsQuadric, unitCellMinimum, unitCellMaximum, 0.05, true);
+
+    QuadricErrorFunction exteriorPlanesQuadric = initializeQuadricErrorFunction(unitCellCenter);
+    accumulateQuadricPlane(exteriorPlanesQuadric, glm::dvec3{1.5, 1.5, 0.5}, exteriorNormalOne);
+    accumulateQuadricPlane(exteriorPlanesQuadric, glm::dvec3{1.5, -0.5, 0.5}, exteriorNormalTwo);
+    const QuadricSolution exteriorPlanesSolution =
+        solveQuadricErrorFunction(exteriorPlanesQuadric, unitCellMinimum, unitCellMaximum, 0.05, true);
+
+    const auto isInsideUnitCell = [&](glm::dvec3 pointMeters) noexcept {
+        return pointMeters.x >= unitCellMinimum.x && pointMeters.x <= unitCellMaximum.x &&
+               pointMeters.y >= unitCellMinimum.y && pointMeters.y <= unitCellMaximum.y &&
+               pointMeters.z >= unitCellMinimum.z && pointMeters.z <= unitCellMaximum.z;
+    };
+    if (!exteriorCrossingsSolution.clampedToCellBounds || !isInsideUnitCell(exteriorCrossingsSolution.positionMeters) ||
+        !exteriorPlanesSolution.clampedToCellBounds || !isInsideUnitCell(exteriorPlanesSolution.positionMeters)) {
+        std::printf("[dual-contouring] FAIL exterior mass-point clamping p1=(%.3f,%.3f,%.3f) p2=(%.3f,%.3f,%.3f)\n",
+                    exteriorCrossingsSolution.positionMeters.x, exteriorCrossingsSolution.positionMeters.y,
+                    exteriorCrossingsSolution.positionMeters.z, exteriorPlanesSolution.positionMeters.x,
+                    exteriorPlanesSolution.positionMeters.y, exteriorPlanesSolution.positionMeters.z);
+        return false;
+    }
+
+    std::printf("[dual-contouring] quadric-solver PASS (ranks 0..3, large-origin, singular truncation, ray clamp, "
+                "exterior mass-point clamp)\n");
     return true;
 }
 
@@ -664,11 +699,133 @@ struct WeldedManifoldMetrics {
     return true;
 }
 
+[[nodiscard]] bool checkCreasedNormalsOutOfRangeTriangleFiltering() {
+    const std::vector<glm::dvec3> positions{
+        glm::dvec3{0.0, 0.0, 0.0},
+        glm::dvec3{1.0, 0.0, 0.0},
+        glm::dvec3{0.0, 1.0, 0.0},
+    };
+    const std::vector<std::uint32_t> onlyInvalidTriangles{0U, 1U, 99U, 5U, 6U, 7U};
+    const DualContouringMesh emptyResult = computeCreasedMeshNormals(positions, onlyInvalidTriangles, 32.0);
+    if (!emptyResult.vertices.empty() || !emptyResult.triangleIndices.empty()) {
+        std::printf("[dual-contouring] FAIL creased-normals emitted indices for all-invalid input (%zu/%zu)\n",
+                    emptyResult.vertices.size(), emptyResult.triangleIndices.size());
+        return false;
+    }
+
+    const std::vector<std::uint32_t> mixedTriangles{0U, 1U, 42U, 0U, 1U, 2U, 88U, 0U, 1U};
+    const DualContouringMesh filteredResult = computeCreasedMeshNormals(positions, mixedTriangles, 32.0);
+    if (filteredResult.vertices.size() != 3U || filteredResult.triangleIndices.size() != 3U ||
+        !verifyFiniteUnitNormals(filteredResult)) {
+        std::printf("[dual-contouring] FAIL creased-normals mixed filtering vertices=%zu indices=%zu\n",
+                    filteredResult.vertices.size(), filteredResult.triangleIndices.size());
+        return false;
+    }
+    for (const std::uint32_t indexValue : filteredResult.triangleIndices) {
+        if (indexValue >= filteredResult.vertices.size()) {
+            std::printf("[dual-contouring] FAIL creased-normals out-of-range emitted index %u\n", indexValue);
+            return false;
+        }
+    }
+    std::printf("[dual-contouring] creased-normals-filtering PASS\n");
+    return true;
+}
+
+[[nodiscard]] bool checkSyntheticPinchedFourCrossingSaddleGrids() {
+    const auto buildAndCheckSolidCornerGrid =
+        [](const char* label, const std::vector<std::array<std::uint32_t, 3>>& solidCorners) -> bool {
+        const DualContouringGridSpecification specification{
+            .originMeters = glm::dvec3{0.0, 0.0, 0.0},
+            .cellSpacingMeters = 0.25,
+            .cellCountX = 4U,
+            .cellCountY = 4U,
+            .cellCountZ = 4U,
+            .relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,
+            .creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees,
+            .clampVerticesToCells = true,
+        };
+        HermiteSampledGrid grid{.specification = specification};
+        grid.cornerSignedDistancesMeters.assign(computeCornerCount(specification), 1.0);
+        grid.edgeCrossingsAlongX.resize(computeEdgeAlongXCount(specification));
+        grid.edgeCrossingsAlongY.resize(computeEdgeAlongYCount(specification));
+        grid.edgeCrossingsAlongZ.resize(computeEdgeAlongZCount(specification));
+
+        for (const auto& corner : solidCorners) {
+            grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, corner[0], corner[1], corner[2])] =
+                -2.0;
+        }
+
+        const auto populateEdge = [&](std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+                                      std::uint32_t endX, std::uint32_t endY, std::uint32_t endZ) {
+            const double startDistance =
+                grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, startX, startY, startZ)];
+            const double endDistance =
+                grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, endX, endY, endZ)];
+            if (isSignedDistanceSolid(startDistance) == isSignedDistanceSolid(endDistance)) {
+                return HermiteEdgeCrossing{};
+            }
+            const glm::dvec3 startMeters = computeCornerPositionMeters(specification, startX, startY, startZ);
+            const glm::dvec3 endMeters = computeCornerPositionMeters(specification, endX, endY, endZ);
+            const double fraction = startDistance / (startDistance - endDistance);
+            const glm::dvec3 edgeDirection = glm::normalize(endMeters - startMeters);
+            return HermiteEdgeCrossing{
+                .positionMeters = startMeters + fraction * (endMeters - startMeters),
+                .unitNormal = isSignedDistanceSolid(startDistance) ? edgeDirection : -edgeDirection,
+                .valid = true,
+            };
+        };
+
+        for (std::uint32_t z = 0U; z <= specification.cellCountZ; ++z) {
+            for (std::uint32_t y = 0U; y <= specification.cellCountY; ++y) {
+                for (std::uint32_t x = 0U; x <= specification.cellCountX; ++x) {
+                    if (x < specification.cellCountX) {
+                        grid.edgeCrossingsAlongX[computeEdgeAlongXLinearIndex(specification, x, y, z)] =
+                            populateEdge(x, y, z, x + 1U, y, z);
+                    }
+                    if (y < specification.cellCountY) {
+                        grid.edgeCrossingsAlongY[computeEdgeAlongYLinearIndex(specification, x, y, z)] =
+                            populateEdge(x, y, z, x, y + 1U, z);
+                    }
+                    if (z < specification.cellCountZ) {
+                        grid.edgeCrossingsAlongZ[computeEdgeAlongZLinearIndex(specification, x, y, z)] =
+                            populateEdge(x, y, z, x, y, z + 1U);
+                    }
+                }
+            }
+        }
+
+        const DualContouringMesh mesh = extractDualContouringMesh(grid);
+        if (!verifyFiniteUnitNormals(mesh)) {
+            std::printf("[dual-contouring] FAIL pinched-saddle(%s) non-finite normals\n", label);
+            return false;
+        }
+        const WeldedManifoldMetrics manifold = analyzeWeldedManifold(mesh);
+        if (!manifold.isClosedTwoManifold || manifold.eulerCharacteristic != 2 ||
+            !(manifold.signedVolumeCubicMeters > 0.0)) {
+            std::printf("[dual-contouring] FAIL pinched-saddle(%s) manifold=%d euler=%lld volume=%.6f\n", label,
+                        manifold.isClosedTwoManifold ? 1 : 0, static_cast<long long>(manifold.eulerCharacteristic),
+                        manifold.signedVolumeCubicMeters);
+            return false;
+        }
+        std::printf("[dual-contouring] pinched-saddle(%s) PASS manifold=1 euler=%lld tris=%zu\n", label,
+                    static_cast<long long>(manifold.eulerCharacteristic), manifold.triangleCount);
+        return true;
+    };
+
+    const bool singlePinchedPassed =
+        buildAndCheckSolidCornerGrid("single-pinched-face", {{1U, 2U, 2U}, {2U, 2U, 2U}, {3U, 2U, 2U}, {2U, 3U, 3U}});
+    const bool doublePinchedPassed = buildAndCheckSolidCornerGrid(
+        "double-pinched-quad", {{1U, 2U, 2U}, {2U, 2U, 2U}, {3U, 2U, 2U}, {2U, 3U, 3U}, {2U, 1U, 3U}});
+    return singlePinchedPassed && doublePinchedPassed;
+}
+
 [[nodiscard]] bool checkProceduralRockBoulders() {
     std::vector<DualContouringMesh> generatedArchetypes;
-    generatedArchetypes.reserve(8U);
+    constexpr std::array<std::uint32_t, 18> testedSeeds{0U, 1U,  2U,  3U,  4U,  5U,  6U,  7U,   8U,
+                                                        9U, 10U, 11U, 12U, 13U, 14U, 15U, 129U, 257U};
+    generatedArchetypes.reserve(testedSeeds.size());
 
-    for (std::uint32_t archetypeSeed = 0U; archetypeSeed < 8U; ++archetypeSeed) {
+    for (const std::uint32_t archetypeSeed : testedSeeds) {
         const DualContouringMesh firstBuild = buildProceduralRockBoulderMesh(archetypeSeed, 10U);
         const DualContouringMesh replayBuild = buildProceduralRockBoulderMesh(archetypeSeed, 10U);
         if (!checkMeshesBitwiseIdentical(firstBuild, replayBuild)) {
@@ -710,7 +867,9 @@ struct WeldedManifoldMetrics {
         generatedArchetypes.push_back(firstBuild);
     }
 
-    std::printf("[dual-contouring] rock-boulders seeds=0..7 PASS (8 distinct watertight faceted manifolds)\n");
+    std::printf("[dual-contouring] rock-boulders seeds=0..15,129,257 PASS (%zu distinct watertight faceted "
+                "manifolds)\n",
+                testedSeeds.size());
     return true;
 }
 
@@ -718,11 +877,14 @@ struct WeldedManifoldMetrics {
 
 bool checkDualContouring() {
     const bool solverPassed = checkAnalyticalQuadricSolver();
+    const bool filteringPassed = checkCreasedNormalsOutOfRangeTriangleFiltering();
+    const bool saddlePassed = checkSyntheticPinchedFourCrossingSaddleGrids();
     const bool cubePassed = checkRotatedSharpCube();
     const bool spherePassed = checkSmoothSphere();
     const bool cliffPassed = checkOverhangCliffCavity();
     const bool bouldersPassed = checkProceduralRockBoulders();
-    return solverPassed && cubePassed && spherePassed && cliffPassed && bouldersPassed;
+    return solverPassed && filteringPassed && saddlePassed && cubePassed && spherePassed && cliffPassed &&
+           bouldersPassed;
 }
 
 } // namespace derivean::engine::test

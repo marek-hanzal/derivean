@@ -915,97 +915,119 @@ namespace detail {
         return false;
     }
 
-    // 4. Walking smoothly up and down the sloped 30-degree ramp produces smooth monotonic foot altitude with ZERO
-    //    0.25 m stair quantization jumps across multiple cells and tile seams.
-    SurfaceExplorer walkExplorer = rampExplorer;
-    walkExplorer.flying = false;
-    walkExplorer.yawRadians = 0.5 * std::numbers::pi - walkExplorer.terrainChartYawOffsetRadians.value_or(0.0);
-    walkExplorer.pitchRadians = 0.0;
-    settleSurfaceLanding(walkExplorer, radiusMeters, rampRelief);
+    // 4. Walking smoothly up and down both a 30-degree ramp and a 46-degree steep ramp (near Jolt's 50-degree
+    //    walkable ceiling) produces smooth monotonic foot altitude across 4 m tile seams with ZERO stair jumps.
+    const auto verifyPlanarRampWalk = [&](const char* slopeLabel, double slopeTangent,
+                                          const SurfaceRelief& targetRelief, double maximumStepJumpMeters) -> bool {
+        SurfaceExplorer walkExplorer = rampExplorer;
+        walkExplorer.flying = false;
+        walkExplorer.yawRadians = 0.5 * std::numbers::pi - walkExplorer.terrainChartYawOffsetRadians.value_or(0.0);
+        walkExplorer.pitchRadians = 0.0;
+        settleSurfaceLanding(walkExplorer, radiusMeters, targetRelief);
 
-    SurfacePlayerCollision collision{};
-    constexpr double frameSeconds = 1.0 / 60.0;
-    const auto readFeetElevationMeters = [&](const SurfaceExplorer& explorer) noexcept -> double {
-        return readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &rampRelief) + explorer.altitudeMeters;
+        SurfacePlayerCollision collision{};
+        constexpr double frameSeconds = 1.0 / 60.0;
+        const auto readFeetElevationMeters = [&](const SurfaceExplorer& explorer) noexcept -> double {
+            return readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &targetRelief) +
+                   explorer.altitudeMeters;
+        };
+
+        for (int settleStep = 0; settleStep < 4; ++settleStep) {
+            advanceSurfaceExplorer(collision, walkExplorer, SurfaceMotion{}, radiusMeters, 9.81, 1000.0, frameSeconds,
+                                   &targetRelief);
+        }
+
+        const auto verifyDirectionalLeg = [&](const char* directionLabel, double forwardInput, double& travelMetersOut,
+                                              double& maximumJumpMetersOut,
+                                              double& maximumSlopeDeviationMetersOut) -> bool {
+            const double startEastMeters = walkExplorer.chartMeters.x;
+            double previousFeetMeters = readFeetElevationMeters(walkExplorer);
+            double previousEastMeters = walkExplorer.chartMeters.x;
+            maximumJumpMetersOut = 0.0;
+            maximumSlopeDeviationMetersOut = 0.0;
+
+            for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
+                SurfaceMotion legMotion{};
+                legMotion.forward = forwardInput;
+                advanceSurfaceExplorer(collision, walkExplorer, legMotion, radiusMeters, 9.81, 1000.0, frameSeconds,
+                                       &targetRelief);
+                const double currentFeetMeters = readFeetElevationMeters(walkExplorer);
+                const double currentEastMeters = walkExplorer.chartMeters.x;
+                const double deltaFeetMeters = currentFeetMeters - previousFeetMeters;
+                const double deltaEastMeters = currentEastMeters - previousEastMeters;
+                const double expectedLinearDeltaFeetMeters = deltaEastMeters * slopeTangent;
+                maximumJumpMetersOut = std::max(maximumJumpMetersOut, std::abs(deltaFeetMeters));
+                maximumSlopeDeviationMetersOut =
+                    std::max(maximumSlopeDeviationMetersOut, std::abs(deltaFeetMeters - expectedLinearDeltaFeetMeters));
+                const bool monotonicityViolated =
+                    forwardInput > 0.0 ? (deltaFeetMeters < -1.0e-4) : (frameIndex > 15 && deltaFeetMeters > 1.0e-4);
+                if (!walkExplorer.grounded || monotonicityViolated ||
+                    std::abs(deltaFeetMeters) > maximumStepJumpMeters) {
+                    std::fprintf(stderr,
+                                 "[FAIL] ContinuousRampWalk(%s %s): frame=%d grounded=%d deltaFeet=%.6f "
+                                 "deltaEast=%.6f\n",
+                                 slopeLabel, directionLabel, frameIndex, static_cast<int>(walkExplorer.grounded),
+                                 deltaFeetMeters, deltaEastMeters);
+                    return false;
+                }
+                previousFeetMeters = currentFeetMeters;
+                previousEastMeters = currentEastMeters;
+            }
+            travelMetersOut = forwardInput > 0.0 ? (walkExplorer.chartMeters.x - startEastMeters)
+                                                 : (startEastMeters - walkExplorer.chartMeters.x);
+            if (!(travelMetersOut > 4.5) || !(maximumSlopeDeviationMetersOut < 0.01)) {
+                std::fprintf(
+                    stderr, "[FAIL] ContinuousRampWalk(%s %s): travel=%.3f m maxJump=%.5f m maxSlopeDev=%.5f m\n",
+                    slopeLabel, directionLabel, travelMetersOut, maximumJumpMetersOut, maximumSlopeDeviationMetersOut);
+                return false;
+            }
+            return true;
+        };
+
+        double uphillTravelEastMeters = 0.0;
+        double maximumUphillFrameJumpMeters = 0.0;
+        double maximumUphillSlopeDeviationMeters = 0.0;
+        double downhillTravelEastMeters = 0.0;
+        double maximumDownhillFrameJumpMeters = 0.0;
+        double maximumDownhillSlopeDeviationMeters = 0.0;
+        if (!verifyDirectionalLeg("uphill", 1.0, uphillTravelEastMeters, maximumUphillFrameJumpMeters,
+                                  maximumUphillSlopeDeviationMeters) ||
+            !verifyDirectionalLeg("downhill", -1.0, downhillTravelEastMeters, maximumDownhillFrameJumpMeters,
+                                  maximumDownhillSlopeDeviationMeters)) {
+            return false;
+        }
+        std::printf("[continuous-ramp-walk] %s uphill=%.2f m (maxJump=%.4f m dev=%.5f m) "
+                    "downhill=%.2f m (maxJump=%.4f m dev=%.5f m)\n",
+                    slopeLabel, uphillTravelEastMeters, maximumUphillFrameJumpMeters, maximumUphillSlopeDeviationMeters,
+                    downhillTravelEastMeters, maximumDownhillFrameJumpMeters, maximumDownhillSlopeDeviationMeters);
+        return true;
     };
 
-    // Settle onto the Jolt cylinder contact equilibrium with 4 stationary frames before walking.
-    for (int settleStep = 0; settleStep < 4; ++settleStep) {
-        advanceSurfaceExplorer(collision, walkExplorer, SurfaceMotion{}, radiusMeters, 9.81, 1000.0, frameSeconds,
-                               &rampRelief);
-    }
-    const double uphillStartEastMeters = walkExplorer.chartMeters.x;
-    double previousFeetMeters = readFeetElevationMeters(walkExplorer);
-    double previousEastMeters = walkExplorer.chartMeters.x;
-    double maximumUphillFrameJumpMeters = 0.0;
-    double maximumUphillSlopeDeviationMeters = 0.0;
-    for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
-        SurfaceMotion uphillMotion{};
-        uphillMotion.forward = 1.0;
-        advanceSurfaceExplorer(collision, walkExplorer, uphillMotion, radiusMeters, 9.81, 1000.0, frameSeconds,
-                               &rampRelief);
-        const double currentFeetMeters = readFeetElevationMeters(walkExplorer);
-        const double currentEastMeters = walkExplorer.chartMeters.x;
-        const double deltaFeetMeters = currentFeetMeters - previousFeetMeters;
-        const double deltaEastMeters = currentEastMeters - previousEastMeters;
-        const double expectedLinearDeltaFeetMeters = deltaEastMeters * rampSlopeTangent;
-        maximumUphillFrameJumpMeters = std::max(maximumUphillFrameJumpMeters, std::abs(deltaFeetMeters));
-        maximumUphillSlopeDeviationMeters =
-            std::max(maximumUphillSlopeDeviationMeters, std::abs(deltaFeetMeters - expectedLinearDeltaFeetMeters));
-        if (!walkExplorer.grounded || deltaFeetMeters < -1.0e-4 || std::abs(deltaFeetMeters) > 0.08) {
-            std::fprintf(stderr,
-                         "[FAIL] ContinuousRampWalk(uphill): frame=%d grounded=%d deltaFeet=%.6f deltaEast=%.6f\n",
-                         frameIndex, static_cast<int>(walkExplorer.grounded), deltaFeetMeters, deltaEastMeters);
-            return false;
-        }
-        previousFeetMeters = currentFeetMeters;
-        previousEastMeters = currentEastMeters;
-    }
-    const double uphillTravelEastMeters = walkExplorer.chartMeters.x - uphillStartEastMeters;
-    if (!(uphillTravelEastMeters > 4.5) || !(maximumUphillSlopeDeviationMeters < 0.01)) {
-        std::fprintf(stderr, "[FAIL] ContinuousRampWalk(uphill): travel=%.3f m maxJump=%.5f m maxSlopeDev=%.5f m\n",
-                     uphillTravelEastMeters, maximumUphillFrameJumpMeters, maximumUphillSlopeDeviationMeters);
+    if (!verifyPlanarRampWalk("30deg", rampSlopeTangent, rampRelief, 0.08)) {
         return false;
     }
 
-    // Reverse and walk smoothly downhill across the same 30-degree ramp and tile seam.
-    const double downhillStartEastMeters = walkExplorer.chartMeters.x;
-    double maximumDownhillFrameJumpMeters = 0.0;
-    double maximumDownhillSlopeDeviationMeters = 0.0;
-    for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
-        SurfaceMotion downhillMotion{};
-        downhillMotion.forward = -1.0;
-        advanceSurfaceExplorer(collision, walkExplorer, downhillMotion, radiusMeters, 9.81, 1000.0, frameSeconds,
-                               &rampRelief);
-        const double currentFeetMeters = readFeetElevationMeters(walkExplorer);
-        const double currentEastMeters = walkExplorer.chartMeters.x;
-        const double deltaFeetMeters = currentFeetMeters - previousFeetMeters;
-        const double deltaEastMeters = currentEastMeters - previousEastMeters;
-        const double expectedLinearDeltaFeetMeters = deltaEastMeters * rampSlopeTangent;
-        maximumDownhillFrameJumpMeters = std::max(maximumDownhillFrameJumpMeters, std::abs(deltaFeetMeters));
-        maximumDownhillSlopeDeviationMeters =
-            std::max(maximumDownhillSlopeDeviationMeters, std::abs(deltaFeetMeters - expectedLinearDeltaFeetMeters));
-        // Allow initial momentum deceleration frames before strict downhill monotonicity kicks in.
-        if (!walkExplorer.grounded || (frameIndex > 15 && deltaFeetMeters > 1.0e-4) ||
-            std::abs(deltaFeetMeters) > 0.08) {
-            std::fprintf(stderr,
-                         "[FAIL] ContinuousRampWalk(downhill): frame=%d grounded=%d deltaFeet=%.6f deltaEast=%.6f\n",
-                         frameIndex, static_cast<int>(walkExplorer.grounded), deltaFeetMeters, deltaEastMeters);
-            return false;
-        }
-        previousFeetMeters = currentFeetMeters;
-        previousEastMeters = currentEastMeters;
+    const double steepRampSlopeTangent = std::tan(46.0 * std::numbers::pi / 180.0);
+    std::vector<double> steepRampElevations(sharedGrid->totalCellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+        const auto& cellDirection = sharedGrid->cellDirections[cellIndex];
+        const glm::dvec3 unitDirection{cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
+        const double eastCoordinateMeters = glm::dot(unitDirection, rampExplorer.east) * radiusMeters;
+        steepRampElevations[cellIndex] = eastCoordinateMeters * steepRampSlopeTangent;
     }
-    const double downhillTravelEastMeters = downhillStartEastMeters - walkExplorer.chartMeters.x;
-    if (!(downhillTravelEastMeters > 4.5) || !(maximumDownhillSlopeDeviationMeters < 0.01)) {
-        std::fprintf(stderr, "[FAIL] ContinuousRampWalk(downhill): travel=%.3f m maxJump=%.5f m maxSlopeDev=%.5f m\n",
-                     downhillTravelEastMeters, maximumDownhillFrameJumpMeters, maximumDownhillSlopeDeviationMeters);
+    auto steepRampPlanetary = std::make_shared<PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(sharedGrid, radiusMeters, steepRampElevations, {}, {}, true));
+    SurfaceRelief steepRampRelief{
+        .reference = {},
+        .planetaryCells = steepRampPlanetary,
+        .baseRevision = 13U,
+        .revision = 13U,
+    };
+    if (!verifyPatchVisualToCollisionParity("46deg-steep-ramp", rampExplorer, steepRampRelief, standardProbePoints,
+                                            false) ||
+        !verifyPlanarRampWalk("46deg", steepRampSlopeTangent, steepRampRelief, 0.12)) {
         return false;
     }
-    std::printf("[continuous-ramp-walk] 30deg uphill=%.2f m (maxJump=%.4f m dev=%.5f m) "
-                "downhill=%.2f m (maxJump=%.4f m dev=%.5f m)\n",
-                uphillTravelEastMeters, maximumUphillFrameJumpMeters, maximumUphillSlopeDeviationMeters,
-                downhillTravelEastMeters, maximumDownhillFrameJumpMeters, maximumDownhillSlopeDeviationMeters);
     return true;
 }
 
