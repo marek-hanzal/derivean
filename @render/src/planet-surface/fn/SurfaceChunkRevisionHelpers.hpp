@@ -1,10 +1,12 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceGeometryDrawCounts.hpp"
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <span>
@@ -35,6 +37,25 @@ namespace derivean::render::world {
     if (!entry.waterVoxelRoofWords.empty()) {
         chunkOut = entry.waterVoxelRoofWords[0U];
         return true;
+    }
+    if (entry.waterWallWords.size() >= waterWallDrawWords) {
+        const glm::vec4& wallEndpoints = entry.waterWallWords[0U];
+        const float spacingMeters = entry.waterWallWords[2U].y;
+        if (spacingMeters > 0.0f) {
+            const float chunkEdgeMeters =
+                spacingMeters * static_cast<float>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+            const float midpointEastMeters = 0.5f * (wallEndpoints.x + wallEndpoints.z);
+            const float midpointSouthMeters = 0.5f * (wallEndpoints.y + wallEndpoints.w);
+            const bool verticalWall = std::abs(wallEndpoints.x - wallEndpoints.z) < 0.25f * spacingMeters;
+            const float interiorEastMeters =
+                verticalWall ? (midpointEastMeters - 0.5f * spacingMeters) : midpointEastMeters;
+            const float interiorSouthMeters =
+                verticalWall ? midpointSouthMeters : (midpointSouthMeters - 0.5f * spacingMeters);
+            chunkOut =
+                glm::vec4{std::floor(interiorEastMeters / chunkEdgeMeters) * chunkEdgeMeters,
+                          std::floor(interiorSouthMeters / chunkEdgeMeters) * chunkEdgeMeters, chunkEdgeMeters, 0.0f};
+            return true;
+        }
     }
     return false;
 }

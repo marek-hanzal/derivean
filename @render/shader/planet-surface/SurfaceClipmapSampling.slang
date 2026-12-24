@@ -101,7 +101,7 @@ float computeClipmapRingCrossFadeWeight(SurfaceClipmapUniforms clipmap, float2 c
     const float2 ringCenterMeters = 0.5 * (ringBounds.xy + ringBounds.zw);
     const float2 ringHalfExtentMeters = max(0.5 * (ringBounds.zw - ringBounds.xy), float2(1.0, 1.0));
     const float2 normalizedOffset = (chartMeters - ringCenterMeters) / ringHalfExtentMeters;
-    const float radialDistance = max(length(normalizedOffset), max(abs(normalizedOffset.x), abs(normalizedOffset.y)));
+    const float radialDistance = length(normalizedOffset);
     const float fadeStartFraction = 1.0 - 2.0 * 0.28;
     const float linearFade =
         saturate((radialDistance - fadeStartFraction) / max(1.0 - fadeStartFraction, 1.0e-4));

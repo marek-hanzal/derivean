@@ -31,7 +31,10 @@ namespace derivean::render::world {
     }
     const double cosineHorizonDip = std::clamp(occluderRadiusMeters / observerRadiusMeters, -1.0, 1.0);
     const double horizonArcMeters = std::acos(cosineHorizonDip) * planetRadiusMeters;
-    if (horizonArcMeters >= 0.70 * static_cast<double>(engine::surfaceExplorer::outerSurfaceChartExtentMeters)) {
+    const double maximumChartArcMeters =
+        planetRadiusMeters *
+        std::atan(static_cast<double>(engine::surfaceExplorer::outerSurfaceChartExtentMeters) / planetRadiusMeters);
+    if (horizonArcMeters >= 0.70 * maximumChartArcMeters) {
         return targetHeightPixels;
     }
     const glm::dvec3 observerUpUnit = observerPositionMeters / observerRadiusMeters;

@@ -22,7 +22,7 @@ struct WaterClipmapElevationTrackerEntry {
 };
 
 // Water patches carry zero blackbody thermal emission; skip per-tick Ring 0/1 clipmap flow rebuilds while water
-// elevation stays within 1.0 m of the last clipmap bake (preserving immediate updates for floods, tsunamis, and lava).
+// elevation stays within 1.5 m of the last clipmap bake (preserving immediate updates for floods, tsunamis, and lava).
 [[nodiscard]] inline bool evaluateWaterClipmapElevationRefresh(
     const SurfaceClipmapTrackingState& tracking, const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
     bool resetRequired, bool& fluidKindChangedOut) noexcept {

@@ -71,12 +71,17 @@ inline void bakeMissingStaticChunksProgressively(std::span<const glm::vec4> miss
         elapsedMilliseconds >= staticProgressiveWallBudgetMilliseconds) {
         return;
     }
+    SurfaceChunkKeySet bakedCoarseKeys;
+    bakedCoarseKeys.reserve(coarseCoverKeys.size());
+    for (const SurfaceChunkCacheKey& coarseKey : coarseCoverKeys) {
+        bakedCoarseKeys.insert(coarseKey);
+    }
     std::vector<glm::vec4> remainingChunks;
     std::vector<SurfaceChunkCacheKey> remainingKeys;
     remainingChunks.reserve(missingChunks.size());
     remainingKeys.reserve(missingKeys.size());
     for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-        if (!staticEntries.contains(missingKeys[index]) && !deferredDynamicKeys.contains(missingKeys[index])) {
+        if (!bakedCoarseKeys.contains(missingKeys[index]) && !deferredDynamicKeys.contains(missingKeys[index])) {
             remainingChunks.push_back(missingChunks[index]);
             remainingKeys.push_back(missingKeys[index]);
         }

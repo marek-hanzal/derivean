@@ -165,9 +165,18 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         return true;
     }
 
+    const bool clearAtmosphereTargets =
+        (horizonScissorHeight == 0U) || (!texturesAlreadyResident && horizonScissorHeight < targetHeight);
+    const SDL_GPULoadOp targetLoadOperation = clearAtmosphereTargets ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_DONT_CARE;
     const std::array<SDL_GPUColorTargetInfo, 2U> colorTargets{{
-        {.texture = inscatterTexture_, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
-        {.texture = transmittanceTexture_, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
+        {.texture = inscatterTexture_,
+         .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f},
+         .load_op = targetLoadOperation,
+         .store_op = SDL_GPU_STOREOP_STORE},
+        {.texture = transmittanceTexture_,
+         .clear_color = SDL_FColor{32.0f, 32.0f, 32.0f, 1.0f},
+         .load_op = targetLoadOperation,
+         .store_op = SDL_GPU_STOREOP_STORE},
     }};
     SDL_GPURenderPass* atmospherePass = SDL_BeginGPURenderPass(
         commandBuffer, colorTargets.data(), static_cast<std::uint32_t>(colorTargets.size()), nullptr);

@@ -73,6 +73,9 @@ inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingCh
     constexpr int maximumAncestorEdgeMeters = engine::surfaceExplorer::outerSurfaceChartExtentMeters;
     std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> seenCoverKeys;
     for (const glm::vec4 chunk : missingChunks) {
+        if (staticEntries.contains(makeSurfaceChunkCacheKey(chunk))) {
+            continue;
+        }
         const int westMeters = static_cast<int>(std::lround(chunk.x));
         const int northMeters = static_cast<int>(std::lround(chunk.y));
         const int edgeMeters = static_cast<int>(std::lround(chunk.z));
