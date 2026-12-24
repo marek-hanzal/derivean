@@ -173,7 +173,7 @@ void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& fa
         if (blockHeightFactor == 0.0 && rockInterior == 0.0) {
             return;
         }
-        const double rockHeightMeters = 0.34 * cellCache.actualDiameterMeters * regolithStrength;
+        const double rockHeightMeters = 0.20 * cellCache.actualDiameterMeters * regolithStrength;
         evaluationInOut.elevationDeltaMeters += rockHeightMeters * blockHeightFactor;
         if (!elevationOnly) {
             evaluationInOut.boulderCoverage =

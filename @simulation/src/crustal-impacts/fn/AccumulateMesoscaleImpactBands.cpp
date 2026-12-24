@@ -30,10 +30,21 @@ void accumulateMesoscaleImpactBandsAtDirection(
     const double planetRadiusMeters = spatialIndex.planetRadiusMeters;
     const double inversePlanetRadiusMeters = 1.0 / planetRadiusMeters;
     const double gravityMetersPerSecondSquared = std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
-    const double chordPaddingFactor = spatialIndex.hasAnyMaterialOriginDrift ? 1.18 : 1.02;
+    const double chordPaddingFactor = resolveMesoscaleChordPaddingFactor(spatialIndex.hasAnyMaterialOriginDrift);
     const auto* preNormalizedOrigins = spatialIndex.cellMaterialOriginUnitDirections.empty()
                                            ? nullptr
                                            : &spatialIndex.cellMaterialOriginUnitDirections;
+
+    std::array<std::uint32_t, 3U> vertexCells{};
+    std::array<double, 3U> canonicalWeights{};
+    if (preLocatedVertices != nullptr && preLocatedWeights != nullptr) {
+        vertexCells = *preLocatedVertices;
+        canonicalWeights = canonicalizeDelaunayBarycentricWeights(*preLocatedWeights);
+    } else {
+        std::array<double, 3U> rawWeights{};
+        locateEnclosingDelaunayTriangleFast(surfaceGrid, unitDirection, nearestCellIndex, vertexCells, rawWeights);
+        canonicalWeights = canonicalizeDelaunayBarycentricWeights(rawWeights);
+    }
 
     std::array<std::uint32_t, 8U> activeGenerations{};
     const std::uint32_t generationCount =
@@ -42,9 +53,13 @@ void accumulateMesoscaleImpactBandsAtDirection(
 
     for (std::uint32_t generationSlot = 0U; generationSlot < generationCount; ++generationSlot) {
         const std::uint32_t generationIdentifier = activeGenerations[generationSlot];
-        const core::Vector3Double materialDirection = evaluateWorldToMaterialDirectionForGeneration(
+        if (!hasCoherentTriangleGenerationSupport(catalog, spatialIndex, vertexCells, canonicalWeights,
+                                                  generationIdentifier)) {
+            continue;
+        }
+        const core::Vector3Double materialDirection = evaluateWorldToMaterialDirectionForCanonicalTriangle(
             surfaceGrid, catalog, unitDirection, nearestCellIndex, generationIdentifier,
-            spatialIndex.hasAnyMaterialOriginDrift, preNormalizedOrigins, preLocatedVertices, preLocatedWeights);
+            spatialIndex.hasAnyMaterialOriginDrift, preNormalizedOrigins, vertexCells, canonicalWeights);
         const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(materialDirection);
         const std::uint64_t generationSeed =
             catalog.bombardmentSeed ^ (static_cast<std::uint64_t>(generationIdentifier) * 0xBF58476D1CE4E5B9ULL);
@@ -62,8 +77,8 @@ void accumulateMesoscaleImpactBandsAtDirection(
                 continue;
             }
             const auto tileCoordinate = quantizeCubeSphereFaceCoordinate(faceCoordinate, gridResolution);
-            const std::uint32_t tileCount =
-                collectCubeSphereNeighborTiles(tileCoordinate, gridResolution, neighborTiles);
+            const std::uint32_t tileCount = collectCubeSphereNeighborTiles(
+                tileCoordinate, gridResolution, neighborTiles, spatialIndex.hasAnyMaterialOriginDrift);
             const MesoscaleBandTileMetrics metrics =
                 computeMesoscaleBandTileMetrics(bandIndex, gridResolution, planetRadiusMeters, chordPaddingFactor);
             std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount> activeFluenceBins{};
@@ -87,8 +102,14 @@ void accumulateMesoscaleImpactBandsAtDirection(
                     tile, generationSeed, bandIndex,
                     std::span<const std::uint64_t>(activeFluenceBins.data(), activeFluenceBinCount),
                     metrics.saturationFluence, maximumLocalBandFluence,
-                    [&](std::uint64_t /*binIndex*/, double arrivalFluence, std::uint64_t hashFirst,
-                        std::uint64_t hashThird, double craterScaledU, double craterScaledV) noexcept {
+                    [&](std::uint64_t binIndex, double arrivalFluence, std::uint64_t hashFirst, std::uint64_t hashThird,
+                        double craterScaledU, double craterScaledV) noexcept {
+                        const double triangleWeight = evaluateMesoscaleTriangleCoherenceWeight(
+                            catalog, spatialIndex, vertexCells, canonicalWeights, generationIdentifier, bandIndex,
+                            arrivalFluence, metrics.saturationFluence, binIndex);
+                        if (!(triangleWeight > 0.0)) {
+                            return;
+                        }
                         const double deltaTileU = craterScaledU - queryScaledU;
                         const double deltaTileV = craterScaledV - queryScaledV;
                         const double deltaTileSquared = deltaTileU * deltaTileU + deltaTileV * deltaTileV;
@@ -97,6 +118,22 @@ void accumulateMesoscaleImpactBandsAtDirection(
                                 tile, metrics, materialDirection, 0.0, inversePlanetRadiusMeters, chordPaddingFactor,
                                 sameFaceAsQuery, deltaTileSquared, hashFirst, hashThird, craterScaledU, craterScaledV,
                                 candidate)) {
+                            return;
+                        }
+                        const double materialDeltaX =
+                            materialDirection.coordinateX - candidate.craterMaterialCenter.coordinateX;
+                        const double materialDeltaY =
+                            materialDirection.coordinateY - candidate.craterMaterialCenter.coordinateY;
+                        const double materialDeltaZ =
+                            materialDirection.coordinateZ - candidate.craterMaterialCenter.coordinateZ;
+                        const double materialChordSquared = materialDeltaX * materialDeltaX +
+                                                            materialDeltaY * materialDeltaY +
+                                                            materialDeltaZ * materialDeltaZ;
+                        const double materialEnvelopeWeight = evaluateMesoscaleMaterialChordEnvelopeWeight(
+                            materialChordSquared, candidate.pointMaximumMaterialChord, gridResolution,
+                            spatialIndex.hasAnyMaterialOriginDrift);
+                        const double contributionWeight = triangleWeight * materialEnvelopeWeight;
+                        if (!(contributionWeight > 0.0)) {
                             return;
                         }
 
@@ -125,11 +162,12 @@ void accumulateMesoscaleImpactBandsAtDirection(
                                 gravityMetersPerSecondSquared, synthesized, geometry, burialFillMeters, bandIndex)) {
                             return;
                         }
-                        accumulateSplitCohortPreparedCrater(
-                            synthesized, geometry, burialFillMeters, floodSplitReferenceBurialMeters, unitDirection,
-                            planetRadiusMeters, gravityMetersPerSecondSquared, sampleInOut,
-                            weightedEjectaDepthNumeratorInOut, preFloodSampleOut,
-                            preFloodWeightedEjectaDepthNumeratorOut, computeTangentSlopes, elevationOnly);
+                        accumulateSplitCohortPreparedCrater(synthesized, geometry, burialFillMeters,
+                                                            floodSplitReferenceBurialMeters, unitDirection,
+                                                            planetRadiusMeters, gravityMetersPerSecondSquared,
+                                                            sampleInOut, weightedEjectaDepthNumeratorInOut,
+                                                            preFloodSampleOut, preFloodWeightedEjectaDepthNumeratorOut,
+                                                            computeTangentSlopes, elevationOnly, contributionWeight);
                     });
             }
         }

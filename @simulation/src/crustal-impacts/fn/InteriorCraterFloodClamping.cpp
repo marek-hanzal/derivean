@@ -145,7 +145,10 @@ void accumulateSplitCohortPreparedCrater(
     double floodSplitReferenceBurialMeters, const core::Vector3Double& unitDirection, double planetRadiusMeters,
     double gravityMetersPerSecondSquared, ImpactCraterSample& sampleInOut, double& weightedEjectaDepthNumeratorInOut,
     ImpactCraterSample* preFloodSampleOut, double* preFloodWeightedEjectaDepthNumeratorOut, bool computeTangentSlopes,
-    bool elevationOnly) noexcept {
+    bool elevationOnly, double contributionWeight) noexcept {
+    if (!(contributionWeight > 0.0)) {
+        return;
+    }
     if (preFloodSampleOut != nullptr && preFloodWeightedEjectaDepthNumeratorOut != nullptr &&
         floodSplitReferenceBurialMeters > 0.0 && burialFillMeters > 0.0) {
         const double preFloodWeight =
@@ -154,11 +157,11 @@ void accumulateSplitCohortPreparedCrater(
             accumulatePreparedCraterContribution(crater, geometry, unitDirection, planetRadiusMeters,
                                                  *preFloodSampleOut, *preFloodWeightedEjectaDepthNumeratorOut,
                                                  gravityMetersPerSecondSquared, nullptr, computeTangentSlopes,
-                                                 elevationOnly);
+                                                 elevationOnly, contributionWeight);
         } else if (preFloodWeight <= 0.0) {
             accumulatePreparedCraterContribution(crater, geometry, unitDirection, planetRadiusMeters, sampleInOut,
                                                  weightedEjectaDepthNumeratorInOut, gravityMetersPerSecondSquared,
-                                                 nullptr, computeTangentSlopes, elevationOnly);
+                                                 nullptr, computeTangentSlopes, elevationOnly, contributionWeight);
         } else {
             double radialDistanceMeters = 0.0;
             const CraterProfileEvaluation profile = evaluatePreparedObliqueCraterAtDirection(
@@ -170,16 +173,18 @@ void accumulateSplitCohortPreparedCrater(
                 profile.brecciaDamageBoost != 0.0 || profile.wallTalusFraction != 0.0 ||
                 profile.ejectaThicknessMeters != 0.0 || profile.ejectaRayIntensity != 0.0 ||
                 profile.boulderCoverage != 0.0) {
-                mergeCraterProfileIntoSample(crater, geometry, unitDirection, profile, preFloodWeight,
-                                             *preFloodSampleOut, *preFloodWeightedEjectaDepthNumeratorOut, 1.0);
-                mergeCraterProfileIntoSample(crater, geometry, unitDirection, profile, 1.0 - preFloodWeight,
-                                             sampleInOut, weightedEjectaDepthNumeratorInOut);
+                mergeCraterProfileIntoSample(crater, geometry, unitDirection, profile,
+                                             preFloodWeight * contributionWeight, *preFloodSampleOut,
+                                             *preFloodWeightedEjectaDepthNumeratorOut, contributionWeight);
+                mergeCraterProfileIntoSample(crater, geometry, unitDirection, profile,
+                                             (1.0 - preFloodWeight) * contributionWeight, sampleInOut,
+                                             weightedEjectaDepthNumeratorInOut);
             }
         }
     } else {
         accumulatePreparedCraterContribution(crater, geometry, unitDirection, planetRadiusMeters, sampleInOut,
                                              weightedEjectaDepthNumeratorInOut, gravityMetersPerSecondSquared, nullptr,
-                                             computeTangentSlopes, elevationOnly);
+                                             computeTangentSlopes, elevationOnly, contributionWeight);
     }
 }
 

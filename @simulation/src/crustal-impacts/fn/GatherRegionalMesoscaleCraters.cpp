@@ -145,6 +145,7 @@ std::uint32_t gatherRegionalMesoscaleCraters(
                             .geometry = preparedGeometry,
                             .burialFillMeters = burialFillMeters,
                             .materialCenterDirection = candidate.craterMaterialCenter,
+                            .pointMaximumMaterialChord = candidate.pointMaximumMaterialChord,
                             .maximumMaterialChordSquared =
                                 candidate.pointMaximumMaterialChord * candidate.pointMaximumMaterialChord,
                             .craterScaledU = craterScaledU,

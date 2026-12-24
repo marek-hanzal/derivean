@@ -15,6 +15,7 @@ struct PreparedRegionalCrater {
     PreparedObliqueCraterGeometry geometry{};
     double burialFillMeters = 0.0;
     core::Vector3Double materialCenterDirection{};
+    double pointMaximumMaterialChord = 0.0;
     double maximumMaterialChordSquared = 0.0;
     double craterScaledU = 0.0;
     double craterScaledV = 0.0;

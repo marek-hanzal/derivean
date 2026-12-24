@@ -58,7 +58,7 @@ void accumulateSplitCohortPreparedCrater(
     double floodSplitReferenceBurialMeters, const core::Vector3Double& unitDirection, double planetRadiusMeters,
     double gravityMetersPerSecondSquared, ImpactCraterSample& sampleInOut, double& weightedEjectaDepthNumeratorInOut,
     ImpactCraterSample* preFloodSampleOut, double* preFloodWeightedEjectaDepthNumeratorOut, bool computeTangentSlopes,
-    bool elevationOnly) noexcept;
+    bool elevationOnly, double contributionWeight = 1.0) noexcept;
 
 void finalizeFloodedCraterSample(const FloodedCraterFinalizationRequest& request, ImpactCraterSample& sampleInOut,
                                  double& weightedEjectaDepthNumeratorInOut) noexcept;

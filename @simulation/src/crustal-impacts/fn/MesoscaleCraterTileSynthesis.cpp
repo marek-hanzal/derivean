@@ -144,7 +144,11 @@ bool trySynthesizePreparedMesoscaleCrater(
     double cohortDegradation = 0.0;
     evaluateBurialAndDegradationForBandArrivalFluence(catalog, ownerCell, bandIndex, arrivalFluence, burialFillMeters,
                                                       cohortDegradation);
-    const double totalRetention = (1.0 - cohortDegradation) * gardeningRetention;
+    const double ownerRigidCoherence =
+        (spatialIndex.hasAnyMaterialOriginDrift && ownerCell < spatialIndex.cellMaterialRigidCoherence.size())
+            ? spatialIndex.cellMaterialRigidCoherence[ownerCell]
+            : 1.0;
+    const double totalRetention = (1.0 - cohortDegradation) * gardeningRetention * ownerRigidCoherence;
     if (!(totalRetention > 0.0)) {
         return false;
     }
@@ -156,6 +160,86 @@ bool trySynthesizePreparedMesoscaleCrater(
     geometryOut = prepareObliqueCraterGeometry(synthesizedOut, gravityMetersPerSecondSquared);
     burialFillMetersOut = burialFillMeters;
     return true;
+}
+
+double evaluateMesoscaleTriangleCoherenceWeight(const ImpactCraterCatalog& catalog,
+                                                const ImpactCraterSpatialIndex& spatialIndex,
+                                                const std::array<std::uint32_t, 3U>& vertexCells,
+                                                const std::array<double, 3U>& canonicalWeights,
+                                                std::uint32_t generationIdentifier, std::uint32_t bandIndex,
+                                                double arrivalFluence, double saturationFluence,
+                                                std::uint64_t fluenceBinIndex) noexcept {
+    if (!(saturationFluence > 0.0)) {
+        return 0.0;
+    }
+    const bool useRigidCoherence =
+        spatialIndex.hasAnyMaterialOriginDrift &&
+        spatialIndex.cellMaterialRigidCoherence.size() == catalog.cellImpactFluencePerSquareKilometer.size();
+    const double horizonFluence = mesoscaleGardeningHorizonSaturationMultiple * saturationFluence;
+    double supportWeight = 0.0;
+    double coherentSupportWeight = 0.0;
+    bool allActiveCornersFullSupport = true;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const double weight = canonicalWeights[corner];
+        if (!(weight > 0.0)) {
+            continue;
+        }
+        const std::uint32_t cellIndex = vertexCells[corner];
+        bool cornerSupports = false;
+        if (readCellSurfaceGenerationId(catalog, cellIndex) == generationIdentifier) {
+            const double cellFluence = readCellMesoscaleBandFluence(catalog, cellIndex, bandIndex);
+            if (cellFluence > arrivalFluence) {
+                const double minimumActiveFluence = std::max(0.0, cellFluence - horizonFluence);
+                const std::uint64_t minimumBin =
+                    static_cast<std::uint64_t>(std::floor(minimumActiveFluence / saturationFluence));
+                if (fluenceBinIndex >= minimumBin) {
+                    cornerSupports = true;
+                }
+            }
+        }
+        if (!cornerSupports) {
+            allActiveCornersFullSupport = false;
+            continue;
+        }
+        supportWeight += weight;
+        const double cornerCoherence = useRigidCoherence ? spatialIndex.cellMaterialRigidCoherence[cellIndex] : 1.0;
+        if (cornerCoherence < 1.0) {
+            allActiveCornersFullSupport = false;
+        }
+        coherentSupportWeight += weight * cornerCoherence;
+    }
+    if (allActiveCornersFullSupport && supportWeight > 0.0) {
+        return 1.0;
+    }
+    if (!(supportWeight > 0.0) || !(coherentSupportWeight > 0.0)) {
+        return 0.0;
+    }
+    const double supportEnvelope = evaluateQuinticSmoothstep(0.0, 0.25, supportWeight);
+    const double localRigidCoherence = std::clamp(coherentSupportWeight / supportWeight, 0.0, 1.0);
+    return supportEnvelope * localRigidCoherence;
+}
+
+bool hasCoherentTriangleGenerationSupport(const ImpactCraterCatalog& catalog,
+                                          const ImpactCraterSpatialIndex& spatialIndex,
+                                          const std::array<std::uint32_t, 3U>& vertexCells,
+                                          const std::array<double, 3U>& canonicalWeights,
+                                          std::uint32_t generationIdentifier) noexcept {
+    const bool useRigidCoherence =
+        spatialIndex.hasAnyMaterialOriginDrift &&
+        spatialIndex.cellMaterialRigidCoherence.size() == catalog.cellImpactFluencePerSquareKilometer.size();
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        if (!(canonicalWeights[corner] > 0.0)) {
+            continue;
+        }
+        const std::uint32_t cellIndex = vertexCells[corner];
+        if (readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
+            continue;
+        }
+        if (!useRigidCoherence || spatialIndex.cellMaterialRigidCoherence[cellIndex] > 0.0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace derivean::simulation::crustalImpacts

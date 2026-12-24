@@ -75,7 +75,7 @@ void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSphereGri
         return;
     }
 
-    const double chordPaddingFactor = spatialIndex.hasAnyMaterialOriginDrift ? 1.18 : 1.02;
+    const double chordPaddingFactor = resolveMesoscaleChordPaddingFactor(spatialIndex.hasAnyMaterialOriginDrift);
     const RegionalActiveGenerationTable generationTable = detail::buildRegionalActiveGenerationEnvelopes(
         surfaceGrid, catalog, spatialIndex, coverage, regionCenterUnit, boundaryDirections, safeRegionRadiusMeters,
         planetRadiusMeters, chordPaddingFactor, clampedEndBand);
