@@ -7,6 +7,7 @@
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 namespace derivean::render::world {
 
@@ -68,10 +69,12 @@ void projectDynamicFlowCellTemplateOntoLocalFlow(const engine::surfaceExplorer::
 [[nodiscard]] SampledSurfaceCell evaluateDynamicFlowCell(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache, double* continuousElevationMetersOut = nullptr,
-    TranslucentWaterSample* waterSampleOut = nullptr, bool skipOpenWaterSurfaceWaves = false) noexcept;
+    TranslucentWaterSample* waterSampleOut = nullptr, bool skipOpenWaterSurfaceWaves = false,
+    glm::vec4 patchToChartVelocityBasis = {1.0f, 0.0f, 0.0f, 1.0f}) noexcept;
 
 [[nodiscard]] float evaluateDynamicFlowCornerElevationMeters(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cornerTemplate,
-    TranslucentWaterSample* waterSampleOut = nullptr, bool evaluateBreakingFoam = true) noexcept;
+    TranslucentWaterSample* waterSampleOut = nullptr, bool evaluateBreakingFoam = true,
+    glm::vec4 patchToChartVelocityBasis = {1.0f, 0.0f, 0.0f, 1.0f}) noexcept;
 
 } // namespace derivean::render::world

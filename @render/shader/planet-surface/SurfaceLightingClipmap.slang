@@ -191,3 +191,56 @@ void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap
     terrainSkyVisibilityOut = lerp(1.0, primarySkyVisibility, outerFadeWeight);
     unifiedBounceIrradianceOut = primaryBounceIrradiance * outerFadeWeight;
 }
+
+float evaluateSingleClipmapWaveShelterRay(SurfaceClipmapUniforms clipmap, float2 chartMeters,
+                                          float obstacleThresholdElevationMeters, float2 rayDirectionUnit,
+                                          float inversePlanetRadius) {
+    static const float stepDistancesMeters[6] = { 12.0, 26.0, 55.0, 115.0, 240.0, 480.0 };
+    float rayExposure = 1.0;
+    for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
+        const float stepDistanceMeters = stepDistancesMeters[stepIndex];
+        const float sphericalDropMeters = 0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius;
+        bool sampleValid = false;
+        float sampledSpacingMeters = 0.0;
+        const float4 sampleValue = sampleHeightAndEmissionClipmap(
+            surfaceLightingClipmap, clipmap, chartMeters + rayDirectionUnit * stepDistanceMeters, 0, sampleValid,
+            sampledSpacingMeters);
+        if (!sampleValid) {
+            break;
+        }
+        const float obstacleHeightMeters = (sampleValue.r - sphericalDropMeters) - obstacleThresholdElevationMeters;
+        if (obstacleHeightMeters > 0.0) {
+            rayExposure = min(rayExposure, 1.0 - smoothstep(0.0, 0.65, obstacleHeightMeters));
+            if (rayExposure <= 1.0e-3) {
+                return 0.0;
+            }
+        }
+    }
+    return rayExposure;
+}
+
+// Far-field upwind terrain wave sheltering via 3-ray (0 deg, +-22 deg) 6-step geometric march (12..480 m)
+// across surfaceLightingClipmap (Booij, Ris & Holthuijsen 1999; Holthuijsen 2007 Ch. 7; docs/credits.md).
+float evaluateClipmapWaveShelterFactor(SurfaceClipmapUniforms clipmap, float2 chartMeters,
+                                       float waterElevationMeters, float2 upwindDirectionChartUnit,
+                                       float planetRadiusMeters) {
+    const float outerFadeWeight = computeClipmapOuterFadeWeight(clipmap, chartMeters);
+    const float upwindLength = length(upwindDirectionChartUnit);
+    if (outerFadeWeight <= 1.0e-4 || upwindLength <= 1.0e-5) {
+        return 1.0;
+    }
+    const float2 centerRayUnit = upwindDirectionChartUnit / upwindLength;
+    const float2 leftRayUnit = float2(0.92718385 * centerRayUnit.x - 0.37460659 * centerRayUnit.y,
+                                      0.37460659 * centerRayUnit.x + 0.92718385 * centerRayUnit.y);
+    const float2 rightRayUnit = float2(0.92718385 * centerRayUnit.x + 0.37460659 * centerRayUnit.y,
+                                       -0.37460659 * centerRayUnit.x + 0.92718385 * centerRayUnit.y);
+    const float inversePlanetRadius = 1.0 / max(planetRadiusMeters, 1.0);
+    const float obstacleThresholdElevationMeters = waterElevationMeters + 0.35;
+    const float centerExposure = evaluateSingleClipmapWaveShelterRay(
+        clipmap, chartMeters, obstacleThresholdElevationMeters, centerRayUnit, inversePlanetRadius);
+    const float leftExposure = evaluateSingleClipmapWaveShelterRay(
+        clipmap, chartMeters, obstacleThresholdElevationMeters, leftRayUnit, inversePlanetRadius);
+    const float rightExposure = evaluateSingleClipmapWaveShelterRay(
+        clipmap, chartMeters, obstacleThresholdElevationMeters, rightRayUnit, inversePlanetRadius);
+    return lerp(1.0, 0.50 * centerExposure + 0.25 * leftExposure + 0.25 * rightExposure, outerFadeWeight);
+}

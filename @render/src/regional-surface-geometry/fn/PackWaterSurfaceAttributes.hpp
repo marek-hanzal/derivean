@@ -25,6 +25,19 @@ inline constexpr std::uint32_t waterSurfaceLocalWaveExposureBitMask = 0x3FU;
 inline constexpr std::uint32_t waterSurfaceOpticalDepthHintBitShift = 23U;
 inline constexpr std::uint32_t waterSurfaceOpticalDepthHintBitMask = 0x3FU;
 inline constexpr float maximumWaterSurfaceAttributeOpticalDepthMeters = 256.0f;
+// Signed-sqrt 7-bit velocity component packing over [-8.0, +8.0] m/s (0..126, exact 0.0 at 63):
+//   bits  0..6 : evenVertex velocityEastChartMetersPerSecond
+//   bits  7..13: evenVertex velocitySouthChartMetersPerSecond
+//   bits 14..20: oddVertex velocityEastChartMetersPerSecond
+//   bits 21..27: oddVertex velocitySouthChartMetersPerSecond
+//   bit  28    : 0, bit 29 = 1 (safeWaterSurfaceAttributeExponentTagBits), bits 30..31 = 0 -> exponent in [64, 95].
+inline constexpr float maximumWaterSurfaceVelocityMetersPerSecond = 8.0f;
+inline constexpr std::uint32_t waterSurfaceVelocityComponentBitMask = 0x7FU;
+inline constexpr std::uint32_t waterSurfaceVelocityZeroCode = 63U;
+inline constexpr std::uint32_t waterSurfaceVelocityMaximumCode = 126U;
+inline constexpr std::uint32_t waterSurfaceVelocityEvenSouthBitShift = 7U;
+inline constexpr std::uint32_t waterSurfaceVelocityOddEastBitShift = 14U;
+inline constexpr std::uint32_t waterSurfaceVelocityOddSouthBitShift = 21U;
 
 [[nodiscard]] inline float packWaterSurfaceAttributesToSafeFloat(float breakingWhitecapFoamFraction,
                                                                  float waterPresenceWeight,
@@ -91,6 +104,55 @@ inline constexpr float maximumWaterSurfaceAttributeOpticalDepthMeters = 256.0f;
     const std::uint32_t encoded = (bits >> waterSurfaceOpticalDepthHintBitShift) & waterSurfaceOpticalDepthHintBitMask;
     const float normalized = static_cast<float>(encoded) * (1.0f / 63.0f);
     return normalized * normalized * maximumWaterSurfaceAttributeOpticalDepthMeters;
+}
+
+[[nodiscard]] inline std::uint32_t packWaterSurfaceVelocityComponent7Bit(float velocityMetersPerSecond) noexcept {
+    if (!std::isfinite(velocityMetersPerSecond)) {
+        return waterSurfaceVelocityZeroCode;
+    }
+    const float clampedVelocity = std::clamp(velocityMetersPerSecond, -maximumWaterSurfaceVelocityMetersPerSecond,
+                                             maximumWaterSurfaceVelocityMetersPerSecond);
+    const float normalizedMagnitude = std::sqrt(std::abs(clampedVelocity) / maximumWaterSurfaceVelocityMetersPerSecond);
+    const float signedNormalized = clampedVelocity < 0.0f ? -normalizedMagnitude : normalizedMagnitude;
+    const auto encoded = static_cast<std::int32_t>(std::lround((signedNormalized + 1.0f) * 63.0f));
+    return static_cast<std::uint32_t>(
+        std::clamp(encoded, 0, static_cast<std::int32_t>(waterSurfaceVelocityMaximumCode)));
+}
+
+[[nodiscard]] inline float unpackWaterSurfaceVelocityComponent7Bit(std::uint32_t code) noexcept {
+    const std::uint32_t clampedCode =
+        std::min(code & waterSurfaceVelocityComponentBitMask, waterSurfaceVelocityMaximumCode);
+    const float signedNormalized = static_cast<float>(static_cast<std::int32_t>(clampedCode) -
+                                                      static_cast<std::int32_t>(waterSurfaceVelocityZeroCode)) /
+                                   63.0f;
+    return signedNormalized * std::abs(signedNormalized) * maximumWaterSurfaceVelocityMetersPerSecond;
+}
+
+[[nodiscard]] inline float packWaterSurfaceVelocityPair(float evenEastMetersPerSecond, float evenSouthMetersPerSecond,
+                                                        float oddEastMetersPerSecond,
+                                                        float oddSouthMetersPerSecond) noexcept {
+    const std::uint32_t evenEastCode = packWaterSurfaceVelocityComponent7Bit(evenEastMetersPerSecond);
+    const std::uint32_t evenSouthCode = packWaterSurfaceVelocityComponent7Bit(evenSouthMetersPerSecond);
+    const std::uint32_t oddEastCode = packWaterSurfaceVelocityComponent7Bit(oddEastMetersPerSecond);
+    const std::uint32_t oddSouthCode = packWaterSurfaceVelocityComponent7Bit(oddSouthMetersPerSecond);
+    const std::uint32_t packedBits = safeWaterSurfaceAttributeExponentTagBits | evenEastCode |
+                                     (evenSouthCode << waterSurfaceVelocityEvenSouthBitShift) |
+                                     (oddEastCode << waterSurfaceVelocityOddEastBitShift) |
+                                     (oddSouthCode << waterSurfaceVelocityOddSouthBitShift);
+    return std::bit_cast<float>(packedBits);
+}
+
+[[nodiscard]] inline float unpackWaterSurfaceVelocityEastFromPair(float packedWord, bool oddVertex) noexcept {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
+    const std::uint32_t shift = oddVertex ? waterSurfaceVelocityOddEastBitShift : 0U;
+    return unpackWaterSurfaceVelocityComponent7Bit(bits >> shift);
+}
+
+[[nodiscard]] inline float unpackWaterSurfaceVelocitySouthFromPair(float packedWord, bool oddVertex) noexcept {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
+    const std::uint32_t shift =
+        oddVertex ? waterSurfaceVelocityOddSouthBitShift : waterSurfaceVelocityEvenSouthBitShift;
+    return unpackWaterSurfaceVelocityComponent7Bit(bits >> shift);
 }
 
 } // namespace derivean::render::world

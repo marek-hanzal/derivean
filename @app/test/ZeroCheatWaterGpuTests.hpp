@@ -1,0 +1,391 @@
+#pragma once
+
+#include "SurfaceLightingFixtures.hpp"
+
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
+
+#include <SDL3/SDL_surface.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <numbers>
+
+namespace derivean::application::test {
+
+// Verifies all Krok 2 zero-cheat water shader contracts end-to-end on the real GPU renderer:
+//   1. Zero static fake surf foam on BOTH a calm shallow beach (0.40 m depth) AND a calm vertical cliff wall
+//      (shorelineContactOcclusion > 0.25) when breakingFoam == 0 under active H_s = 2.2 m ocean forcing (matching
+//      the zero-wave baseline), while authoritative breakingFoam = 0.90 renders bright Koepke whitecap foam.
+//   2. Zero micro-capillary ripple animation on a calm sheltered cove (exposure == 0, velocity == 0) in 1-bar air
+//      across time (exact 0.0 temporal RGB delta), contrasting with animated windy open-ocean micro-capillary waves.
+//   3. Active surfaceLightingClipmap upwind terrain sheltering attenuates far-field JONSWAP waves behind a coastal
+//      headland strictly outside the 128 m SWE disk (with zero optical sun shadow confounding).
+[[nodiscard]] inline bool verifyZeroCheatWaterAndClipmapShelteringContract(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace engine::surfaceExplorer;
+    using namespace simulation::columnAtmosphere;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+
+    const double area = earthReferenceSurfaceAreaSquareMeters;
+    const double gravity = earthReferenceSurfaceGravityMetersPerSecondSquared;
+    const double massPerBar = standardAtmospherePascals * (area / gravity);
+    PlanetAtmosphereState earthOneBarState{};
+    earthOneBarState.atmosphericNitrogenMassKilograms = 0.79 * massPerBar;
+    earthOneBarState.atmosphericCarbonDioxideMassKilograms = 0.0004 * massPerBar;
+    earthOneBarState.atmosphericWaterVaporMassKilograms = 0.012 * massPerBar;
+    earthOneBarState.condensedSurfaceWaterMassKilograms = earthReferenceOceanMassKilograms;
+    refreshDerivedAtmosphereState(earthOneBarState, gravity, area, 288.0, 0.08);
+    auto clearEarthOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+        earthOneBarState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
+    clearEarthOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+    clearEarthOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+
+    const auto grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+
+    const auto buildPlanetaryWaterRelief =
+        [&](double seabedElevationMeters, float waterDepthMeters, glm::vec3 drySeabedAlbedoRgb,
+            float significantWaveHeightMeters, float peakWavePeriodSeconds, std::uint64_t revision,
+            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max()) {
+            auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+            planetary->grid = grid;
+            planetary->planetSeed = 42U;
+            planetary->referenceRadiusMeters = planetRadiusMeters;
+            planetary->interpolateDelaunay = (dryCliffNeighborIndex == std::numeric_limits<std::size_t>::max());
+            planetary->cellElevationsMeters.assign(cellCount, seabedElevationMeters);
+            planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(seabedElevationMeters));
+            planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 288.0f);
+            planetary->cellMatteAlbedoRgb.assign(cellCount, drySeabedAlbedoRgb);
+            planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, waterDepthMeters);
+            planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+            planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, significantWaveHeightMeters);
+            planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, peakWavePeriodSeconds);
+            planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, 1.0f);
+            planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, 0.0f);
+            planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, 0.0f);
+            if (dryCliffNeighborIndex < cellCount) {
+                planetary->cellElevationsMeters[dryCliffNeighborIndex] = 6.0;
+                planetary->cellColumns[dryCliffNeighborIndex] = makeSurfaceVoxelColumn(6.0);
+                planetary->hydrosphere.cellWaterDepthMeters[dryCliffNeighborIndex] = 0.0f;
+                planetary->hydrosphere.cellOceanSignificantWaveHeightMeters[dryCliffNeighborIndex] = 0.0f;
+                planetary->hydrosphere.cellOceanPeakWavePeriodSeconds[dryCliffNeighborIndex] = 0.0f;
+            }
+            refreshPlanetarySurfaceReliefBounds(*planetary);
+            SurfaceRelief relief{};
+            relief.reference = makeSurfaceVoxelColumn(seabedElevationMeters);
+            relief.planetaryCells = std::move(planetary);
+            relief.sourceRunIdentity = 94U;
+            relief.sourceMatterRevision = revision;
+            relief.baseRevision = revision;
+            relief.revision = revision;
+            return relief;
+        };
+
+    const auto renderClearEarthWaterFrame = [&](const SurfaceExplorer& explorer, const SurfaceRelief& relief,
+                                                const render::world::SpaceSkyLayout& skyLayout) {
+        constexpr std::uint32_t widthPixels = 320U;
+        constexpr std::uint32_t heightPixels = 200U;
+        SurfaceChunkStream stream{};
+        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
+        render::world::PlanetSurfaceDrawOptions options{};
+        options.daylightEnabled = true;
+        options.exposureAdaptationDeltaSeconds = 0.0f;
+        options.surfaceAtmosphericPressureScale = 1.0f;
+        options.atmosphericScaleHeightMeters = static_cast<float>(earthOneBarState.scaleHeightMeters);
+        options.atmosphericOptics = clearEarthOptics;
+        SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+        const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+        auto image =
+            readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                         [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                                  planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
+                         });
+        renderer.finishSubmission(static_cast<bool>(image));
+        return image;
+    };
+
+    const auto measureHorizontalContrast = [](const SDL_Surface& surface, int startColumn, int startRow, int width,
+                                              int height) noexcept -> double {
+        double gradientSum = 0.0;
+        std::size_t sampleCount = 0U;
+        const auto readLuminance = [&](int column, int row) noexcept -> double {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            return 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                   0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                   0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+        };
+        const int endRow = std::min(startRow + height, surface.h - 1);
+        const int endColumn = std::min(startColumn + width, surface.w - 1);
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                const double center = readLuminance(column, row);
+                gradientSum += std::abs(readLuminance(column + 1, row) - center) +
+                               std::abs(readLuminance(column, row + 1) - center);
+                ++sampleCount;
+            }
+        }
+        return sampleCount > 0U ? (gradientSum / static_cast<double>(sampleCount)) : 0.0;
+    };
+
+    const auto measureMaximumPatchRgbDelta = [](const SDL_Surface& first, const SDL_Surface& second, int startColumn,
+                                                int startRow, int width, int height) noexcept -> double {
+        double maximumDelta = 0.0;
+        const int endRow = std::min({startRow + height, first.h, second.h});
+        const int endColumn = std::min({startColumn + width, first.w, second.w});
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            const auto* firstRow = static_cast<const std::uint8_t*>(first.pixels) + row * first.pitch;
+            const auto* secondRow = static_cast<const std::uint8_t*>(second.pixels) + row * second.pitch;
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                for (int channel = 0; channel < 3; ++channel) {
+                    const double delta = std::abs(static_cast<double>(firstRow[column * 3 + channel]) -
+                                                  static_cast<double>(secondRow[column * 3 + channel]));
+                    maximumDelta = std::max(maximumDelta, delta);
+                }
+            }
+        }
+        return maximumDelta;
+    };
+
+    const auto attachShallowWaterFlowPatch =
+        [&](SurfaceRelief baseRelief, const SurfaceExplorer& patchCenterExplorer, double cellSpacingMeters,
+            std::uint32_t gridSideCells, double sessionElapsedSeconds, float waterDepthMeters, float exposureValue,
+            float foamValue, std::uint64_t revision,
+            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max()) {
+            auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
+            patch->fluidKind = SurfaceFlowFluidKind::Water;
+            patch->centerDirectionUnit = patchCenterExplorer.up;
+            patch->eastAxisUnit = patchCenterExplorer.east;
+            patch->southAxisUnit = patchCenterExplorer.south;
+            patch->planetRadiusMeters = planetRadiusMeters;
+            patch->cellSpacingMeters = cellSpacingMeters;
+            patch->gridSideCells = gridSideCells;
+            patch->halfExtentMeters = 0.5 * static_cast<double>(gridSideCells) * cellSpacingMeters;
+            patch->edgeBlendMarginMeters = 16.0;
+            patch->minimumNormalDot = std::cos((patch->halfExtentMeters * 1.6) / planetRadiusMeters);
+            patch->sessionElapsedSeconds = sessionElapsedSeconds;
+            patch->patchRevision = revision;
+            patch->hasActiveMobileFlow = true;
+            patch->carriesObstacleAwareWaves = true;
+            patch->initializedWithAmbientOceanWaves = true;
+            const std::size_t patchCellCount =
+                static_cast<std::size_t>(gridSideCells) * static_cast<std::size_t>(gridSideCells);
+            patch->surfaceElevationMeters.assign(patchCellCount, 0.0);
+            patch->mobileDepthMeters.assign(patchCellCount, waterDepthMeters);
+            patch->temperatureKelvin.assign(patchCellCount, 288.0f);
+            patch->bulkTemperatureKelvin.assign(patchCellCount, 288.0f);
+            patch->liquidMassFraction.assign(patchCellCount, 1.0f);
+            patch->matteAlbedoRgb.assign(patchCellCount, glm::vec3{0.06f, 0.06f, 0.06f});
+            patch->initialWaterMask.assign(patchCellCount, 1U);
+            patch->waveExposureFraction.assign(patchCellCount, exposureValue);
+            patch->breakingFoamFraction.assign(patchCellCount, foamValue);
+            patch->surfaceVelocityEastMetersPerSecond.assign(patchCellCount, 0.0f);
+            patch->surfaceVelocitySouthMetersPerSecond.assign(patchCellCount, 0.0f);
+            if (dryCliffNeighborIndex < cellCount) {
+                const auto& dryCellRaw = grid->cellDirections[dryCliffNeighborIndex];
+                const glm::dvec3 dryCellDirection =
+                    glm::normalize(glm::dvec3{dryCellRaw.coordinateX, dryCellRaw.coordinateY, dryCellRaw.coordinateZ});
+                const auto& wetCellRaw = grid->cellDirections[0U];
+                const glm::dvec3 wetCellDirection =
+                    glm::normalize(glm::dvec3{wetCellRaw.coordinateX, wetCellRaw.coordinateY, wetCellRaw.coordinateZ});
+                for (std::uint32_t row = 0U; row < gridSideCells; ++row) {
+                    const double southMeters =
+                        (static_cast<double>(row) + 0.5) * cellSpacingMeters - patch->halfExtentMeters;
+                    for (std::uint32_t column = 0U; column < gridSideCells; ++column) {
+                        const double eastMeters =
+                            (static_cast<double>(column) + 0.5) * cellSpacingMeters - patch->halfExtentMeters;
+                        const glm::dvec3 cellDirection =
+                            glm::normalize(patchCenterExplorer.up + (eastMeters * patchCenterExplorer.east +
+                                                                     southMeters * patchCenterExplorer.south) /
+                                                                        planetRadiusMeters);
+                        if (glm::dot(cellDirection, dryCellDirection) >= glm::dot(cellDirection, wetCellDirection)) {
+                            const std::size_t index = static_cast<std::size_t>(row) * gridSideCells + column;
+                            patch->surfaceElevationMeters[index] = 6.0;
+                            patch->mobileDepthMeters[index] = 0.0f;
+                            patch->initialWaterMask[index] = 0U;
+                            patch->breakingFoamFraction[index] = 0.0f;
+                            patch->waveExposureFraction[index] = 0.0f;
+                        }
+                    }
+                }
+            }
+            patch->minimumElevationMeters = 0.0;
+            patch->maximumElevationMeters = (dryCliffNeighborIndex < cellCount) ? 6.0 : 0.0;
+            baseRelief.localFlow = std::move(patch);
+            baseRelief.revision = revision;
+            return baseRelief;
+        };
+
+    const auto lowEastSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.94, 0.34, 0.0}));
+    const auto originExplorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -1.25, {0.0, 0.0});
+
+    // 1a. Zero static fake surf foam on a calm shallow beach (0.40 m depth, H_s = 2.2 m, breakingFoam = 0).
+    const auto shallowBeachNoWavesBase =
+        buildPlanetaryWaterRelief(-0.40, 0.40f, {0.06f, 0.06f, 0.06f}, 0.0f, 0.0f, 9800U);
+    const auto shallowBeachWavyBase = buildPlanetaryWaterRelief(-0.40, 0.40f, {0.06f, 0.06f, 0.06f}, 2.2f, 8.0f, 9801U);
+    const auto calmBeachNoWavesRelief =
+        attachShallowWaterFlowPatch(shallowBeachNoWavesBase, originExplorer, 2.0, 64U, 0.0, 0.40f, 1.0f, 0.0f, 9802U);
+    const auto calmBeachWavyForcingRelief =
+        attachShallowWaterFlowPatch(shallowBeachWavyBase, originExplorer, 2.0, 64U, 0.0, 0.40f, 1.0f, 0.0f, 9803U);
+    const auto activeSurfBeachRelief =
+        attachShallowWaterFlowPatch(shallowBeachWavyBase, originExplorer, 2.0, 64U, 0.0, 0.40f, 1.0f, 0.90f, 9804U);
+
+    // 1b. Zero static fake surf foam on a calm vertical +6 m cliff wall abutting 4 m deep ocean (breakingFoam = 0).
+    const glm::dvec3 wetCellDirection{grid->cellDirections[0U].coordinateX, grid->cellDirections[0U].coordinateY,
+                                      grid->cellDirections[0U].coordinateZ};
+    std::size_t cliffNeighborCellIndex = 1U;
+    double bestNeighborDot = -2.0;
+    for (std::size_t candidateIndex = 1U; candidateIndex < cellCount; ++candidateIndex) {
+        const glm::dvec3 candidateDirection{grid->cellDirections[candidateIndex].coordinateX,
+                                            grid->cellDirections[candidateIndex].coordinateY,
+                                            grid->cellDirections[candidateIndex].coordinateZ};
+        const double alignment = glm::dot(wetCellDirection, candidateDirection);
+        if (alignment > bestNeighborDot) {
+            bestNeighborDot = alignment;
+            cliffNeighborCellIndex = candidateIndex;
+        }
+    }
+    const glm::dvec3 dryCellDirection{grid->cellDirections[cliffNeighborCellIndex].coordinateX,
+                                      grid->cellDirections[cliffNeighborCellIndex].coordinateY,
+                                      grid->cellDirections[cliffNeighborCellIndex].coordinateZ};
+    const glm::dvec3 cliffMidpointDirection = glm::normalize(wetCellDirection + dryCellDirection);
+    SurfaceExplorer cliffCenterExplorer{};
+    const glm::dvec3 towardCliffTangent =
+        glm::normalize(dryCellDirection - glm::dot(dryCellDirection, cliffMidpointDirection) * cliffMidpointDirection);
+    cliffCenterExplorer.up = cliffMidpointDirection;
+    cliffCenterExplorer.east = towardCliffTangent;
+    cliffCenterExplorer.south = glm::normalize(glm::cross(cliffCenterExplorer.up, cliffCenterExplorer.east));
+    cliffCenterExplorer.flying = true;
+    cliffCenterExplorer.altitudeMeters = 12.0;
+    cliffCenterExplorer.yawRadians = 0.5 * std::numbers::pi;
+    cliffCenterExplorer.pitchRadians = -1.20;
+    cliffCenterExplorer.chartMeters = {-3.0, 0.0};
+    const auto cliffSunSky =
+        makeDirectionalSunSkyLayout(glm::normalize(cliffCenterExplorer.up * 0.45 - cliffCenterExplorer.east * 0.89));
+
+    const auto cliffNoWavesBase =
+        buildPlanetaryWaterRelief(-4.0, 4.0f, {0.06f, 0.06f, 0.06f}, 0.0f, 0.0f, 9805U, cliffNeighborCellIndex);
+    const auto cliffWavyBase =
+        buildPlanetaryWaterRelief(-4.0, 4.0f, {0.06f, 0.06f, 0.06f}, 2.2f, 8.0f, 9806U, cliffNeighborCellIndex);
+    const auto calmCliffNoWavesRelief = attachShallowWaterFlowPatch(
+        cliffNoWavesBase, cliffCenterExplorer, 2.0, 64U, 0.0, 4.0f, 1.0f, 0.0f, 9807U, cliffNeighborCellIndex);
+    const auto calmCliffWavyForcingRelief = attachShallowWaterFlowPatch(
+        cliffWavyBase, cliffCenterExplorer, 2.0, 64U, 0.0, 4.0f, 1.0f, 0.0f, 9808U, cliffNeighborCellIndex);
+    const auto activeSurfCliffRelief = attachShallowWaterFlowPatch(cliffWavyBase, cliffCenterExplorer, 2.0, 64U, 0.0,
+                                                                   4.0f, 1.0f, 0.90f, 9809U, cliffNeighborCellIndex);
+
+    const auto calmBeachNoWavesFrame =
+        renderClearEarthWaterFrame(originExplorer, calmBeachNoWavesRelief, lowEastSunSky);
+    const auto calmBeachWavyFrame =
+        renderClearEarthWaterFrame(originExplorer, calmBeachWavyForcingRelief, lowEastSunSky);
+    const auto activeSurfBeachFrame = renderClearEarthWaterFrame(originExplorer, activeSurfBeachRelief, lowEastSunSky);
+    const auto calmCliffNoWavesFrame =
+        renderClearEarthWaterFrame(cliffCenterExplorer, calmCliffNoWavesRelief, cliffSunSky);
+    const auto calmCliffWavyFrame =
+        renderClearEarthWaterFrame(cliffCenterExplorer, calmCliffWavyForcingRelief, cliffSunSky);
+    const auto activeSurfCliffFrame =
+        renderClearEarthWaterFrame(cliffCenterExplorer, activeSurfCliffRelief, cliffSunSky);
+    if (!calmBeachNoWavesFrame || !calmBeachWavyFrame || !activeSurfBeachFrame || !calmCliffNoWavesFrame ||
+        !calmCliffWavyFrame || !activeSurfCliffFrame) {
+        return false;
+    }
+    const auto calmBeachNoWavesPatch = measureSurfacePatchColor(*calmBeachNoWavesFrame, 80, 60, 160, 80);
+    const auto calmBeachWavyPatch = measureSurfacePatchColor(*calmBeachWavyFrame, 80, 60, 160, 80);
+    const auto activeBeachPatch = measureSurfacePatchColor(*activeSurfBeachFrame, 80, 60, 160, 80);
+    const auto calmCliffNoWavesPatch = measureSurfacePatchColor(*calmCliffNoWavesFrame, 80, 100, 160, 70);
+    const auto calmCliffWavyPatch = measureSurfacePatchColor(*calmCliffWavyFrame, 80, 100, 160, 70);
+    const auto activeCliffPatch = measureSurfacePatchColor(*activeSurfCliffFrame, 80, 100, 160, 70);
+    const bool zeroFakeSurfFoamPassed =
+        std::abs(calmBeachWavyPatch.meanLuminance - calmBeachNoWavesPatch.meanLuminance) < 4.0 &&
+        activeBeachPatch.meanLuminance > calmBeachWavyPatch.meanLuminance + 30.0 &&
+        std::abs(calmCliffWavyPatch.meanLuminance - calmCliffNoWavesPatch.meanLuminance) < 4.0 &&
+        activeCliffPatch.meanLuminance > calmCliffWavyPatch.meanLuminance + 20.0;
+
+    // 2. Zero micro-capillary ripple on a calm sheltered cove (exposure == 0, velocity == 0) in 1-bar air across time.
+    //    Camera pitches -0.95 rad from 6 m inside a 128 m SWE patch so 100% of viewport pixels lie inside 0..15 m
+    //    (zero far-field horizon waves or HDR bloom bleed), isolating applySubVoxelAtmosphericMicroCapillaryWavelets.
+    const auto shelteredCoveBase =
+        buildPlanetaryWaterRelief(-2000.0, 2000.0f, {0.10f, 0.09f, 0.08f}, 2.2f, 8.0f, 9810U);
+    const auto shelteredCoveTimeZeroRelief =
+        attachShallowWaterFlowPatch(shelteredCoveBase, originExplorer, 2.0, 128U, 0.0, 2000.0f, 0.0f, 0.0f, 9811U);
+    const auto shelteredCoveTimeThreeFiveRelief =
+        attachShallowWaterFlowPatch(shelteredCoveBase, originExplorer, 2.0, 128U, 3.5, 2000.0f, 0.0f, 0.0f, 9812U);
+    const auto exposedOpenOceanTimeZeroRelief =
+        attachShallowWaterFlowPatch(shelteredCoveBase, originExplorer, 2.0, 128U, 0.0, 2000.0f, 1.0f, 0.0f, 9813U);
+    const auto exposedOpenOceanTimeThreeFiveRelief =
+        attachShallowWaterFlowPatch(shelteredCoveBase, originExplorer, 2.0, 128U, 3.5, 2000.0f, 1.0f, 0.0f, 9814U);
+    const auto nearCoveExplorer = makeTestSurfaceExplorer(true, 6.0, 0.5 * std::numbers::pi, -0.95, {0.0, 0.0});
+    const auto coveGlintSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.58, 0.81, 0.0}));
+    const auto shelteredTimeZeroFrame =
+        renderClearEarthWaterFrame(nearCoveExplorer, shelteredCoveTimeZeroRelief, coveGlintSunSky);
+    const auto shelteredTimeThreeFiveFrame =
+        renderClearEarthWaterFrame(nearCoveExplorer, shelteredCoveTimeThreeFiveRelief, coveGlintSunSky);
+    const auto exposedTimeZeroFrame =
+        renderClearEarthWaterFrame(nearCoveExplorer, exposedOpenOceanTimeZeroRelief, coveGlintSunSky);
+    const auto exposedTimeThreeFiveFrame =
+        renderClearEarthWaterFrame(nearCoveExplorer, exposedOpenOceanTimeThreeFiveRelief, coveGlintSunSky);
+    if (!shelteredTimeZeroFrame || !shelteredTimeThreeFiveFrame || !exposedTimeZeroFrame ||
+        !exposedTimeThreeFiveFrame) {
+        return false;
+    }
+    const double shelteredNearTemporalDelta =
+        measureMaximumPatchRgbDelta(*shelteredTimeZeroFrame, *shelteredTimeThreeFiveFrame, 60, 60, 200, 110);
+    const double shelteredNearContrast = measureHorizontalContrast(*shelteredTimeZeroFrame, 60, 60, 200, 110);
+    const double exposedNearTemporalDelta =
+        measureMaximumPatchRgbDelta(*exposedTimeZeroFrame, *exposedTimeThreeFiveFrame, 60, 60, 200, 110);
+    const double exposedNearContrast = measureHorizontalContrast(*exposedTimeZeroFrame, 60, 60, 200, 110);
+    const bool zeroShelteredMicroCapillaryPassed = shelteredNearTemporalDelta == 0.0 &&
+                                                   exposedNearTemporalDelta > 4.0 &&
+                                                   exposedNearContrast > shelteredNearContrast * 1.4;
+
+    // 3. Active surfaceLightingClipmap upwind terrain sheltering behind a coastal headland strictly outside 128 m.
+    //    Wind blows East (+X) so upwind is West (-X). The +35 m headland sits West of the camera at [-120, +120] m,
+    //    completely behind the camera at east = 135 m looking East (+X) toward the East Sun (zero optical shadow!).
+    const auto farOceanControlRelief =
+        buildPlanetaryWaterRelief(-2000.0, 2000.0f, {0.10f, 0.09f, 0.08f}, 2.5f, 8.5f, 9815U);
+    const auto headlandCenterExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.14, {0.0, 0.0});
+    auto shelteredHeadlandRelief = buildSyntheticSurfaceRelief(
+        headlandCenterExplorer, planetRadiusMeters, 2.0, 128U, 9816U,
+        [](double, double, double& elevationMetersOut, float& temperatureKelvinOut, glm::vec3& matteAlbedoOut) {
+            elevationMetersOut = 35.0;
+            temperatureKelvinOut = 288.0f;
+            matteAlbedoOut = {0.20f, 0.19f, 0.18f};
+        });
+    shelteredHeadlandRelief.planetaryCells = farOceanControlRelief.planetaryCells;
+    const auto leewardOceanCameraExplorer =
+        makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.14, {135.0, 0.0});
+    const auto unshelteredFarOceanFrame =
+        renderClearEarthWaterFrame(leewardOceanCameraExplorer, farOceanControlRelief, lowEastSunSky);
+    const auto shelteredFarOceanFrame =
+        renderClearEarthWaterFrame(leewardOceanCameraExplorer, shelteredHeadlandRelief, lowEastSunSky);
+    if (!unshelteredFarOceanFrame || !shelteredFarOceanFrame) {
+        return false;
+    }
+    const double unshelteredFarWaveContrast = measureHorizontalContrast(*unshelteredFarOceanFrame, 80, 108, 160, 64);
+    const double shelteredFarWaveContrast = measureHorizontalContrast(*shelteredFarOceanFrame, 80, 108, 160, 64);
+    const bool clipmapUpwindShelteringPassed =
+        unshelteredFarWaveContrast > 3.0 && shelteredFarWaveContrast < unshelteredFarWaveContrast * 0.45;
+
+    std::printf("[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
+                "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
+                "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
+                "clipmapShelter=(unshelteredContrast=%.2f shelteredContrast=%.2f)\n",
+                calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
+                calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
+                shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
+                unshelteredFarWaveContrast, shelteredFarWaveContrast);
+    return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed;
+}
+
+} // namespace derivean::application::test

@@ -7,7 +7,9 @@
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -42,6 +44,17 @@ inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f}
         }
     }
     return false;
+}
+
+[[nodiscard]] inline float evaluateFarFieldWaveExposureBaseline(float oceanSignificantWaveHeightMeters) noexcept {
+    if (!std::isfinite(oceanSignificantWaveHeightMeters) || oceanSignificantWaveHeightMeters <= 0.02f) {
+        return 0.0f;
+    }
+    if (oceanSignificantWaveHeightMeters >= 0.25f) {
+        return 1.0f;
+    }
+    const float normalized = (oceanSignificantWaveHeightMeters - 0.02f) / (0.25f - 0.02f);
+    return normalized * normalized * (3.0f - 2.0f * normalized);
 }
 
 [[nodiscard]] TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
@@ -80,7 +93,7 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
 void appendPackedWaterScalarWords(std::vector<glm::vec4>& destinationOut, const float* scalarValues,
                                   std::size_t wordCount);
 
-// Emits a 165-word Pass 2 pure continuous liquid water chunk record when the chunk contains water, or clears
+// Emits a 202-word Pass 2 pure continuous liquid water chunk record when the chunk contains water, or clears
 // destinationOut to 0 bytes when completely dry. Sets hasDryShorelineVertexOut when any interior vertex has
 // waterPresenceWeight < 0.995 so pure-water chunks route to the discard-free Early-Z interior pipeline.
 void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,

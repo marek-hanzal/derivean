@@ -13,6 +13,7 @@
 #include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
 #include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -78,6 +79,7 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
                                            const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
                                            const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
                                            double radiusMeters) {
+    baseOutput.patchToChartVelocityBasis = detail::computePatchToChartVelocityBasis(localFlow, explorer);
     baseOutput.continuousHeightfieldTemplates.assign(continuousHeightfieldPaddedElevationCount,
                                                      DynamicFlowCellTemplate{});
     const bool isMagmaFlow = localFlow.fluidKind == SurfaceFlowFluidKind::Magma;
@@ -146,7 +148,9 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
 }
 
 void reprojectDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseInOut,
-                                               const LocalSurfaceFlowSnapshot& localFlow) noexcept {
+                                               const LocalSurfaceFlowSnapshot& localFlow,
+                                               const SurfaceExplorer& explorer) noexcept {
+    baseInOut.patchToChartVelocityBasis = detail::computePatchToChartVelocityBasis(localFlow, explorer);
     baseInOut.hasAnyBlendedCell = false;
     const bool includeDiagonalGhostCorners = (baseInOut.chunk.z <= maximumTranslucentWaterChunkMeters);
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
@@ -216,17 +220,18 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                     continue;
                 }
                 TranslucentWaterSample ghostWaterSample{};
-                const float rawElevationMeters =
-                    evaluateDynamicFlowCornerElevationMeters(localFlow, vertexTemplate, &ghostWaterSample, false);
+                const float rawElevationMeters = evaluateDynamicFlowCornerElevationMeters(
+                    localFlow, vertexTemplate, &ghostWaterSample, false, base.patchToChartVelocityBasis);
                 recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn,
                                                       ghostWaterSample);
                 primaryElevations[paddedIndex] = static_cast<float>(resolveOpaquePassElevationForTranslucentWater(
                     static_cast<double>(rawElevationMeters), ghostWaterSample));
                 continue;
             }
-            evaluateDynamicHeightfieldInteriorVertex(
-                localFlow, vertexTemplate, separateTranslucentWater, paddedRow, paddedColumn, paddedIndex, albedoCache,
-                waterGrid, initializedWaterGrid, primaryElevations, primaryTemperatures, primaryAlbedos);
+            evaluateDynamicHeightfieldInteriorVertex(localFlow, vertexTemplate, separateTranslucentWater, paddedRow,
+                                                     paddedColumn, paddedIndex, albedoCache, waterGrid,
+                                                     initializedWaterGrid, primaryElevations, primaryTemperatures,
+                                                     primaryAlbedos, base.patchToChartVelocityBasis);
         }
     }
 

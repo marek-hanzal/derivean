@@ -2,12 +2,11 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceDielectricShading.slang"
+#include "planet-surface/SurfaceFarFieldWaterWave.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
-#include "planet-surface/SurfaceLightingClipmap.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "world/SurfaceWaterOptics.slang"
-#include "world/SurfaceWaterWaveDetail.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -185,12 +184,17 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             directMoonIrradianceOverPi, flashlightSample, daylightEnabled);
     }
     if (waterWeight > 0.0) {
+        const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
+        float2 unusedDominantWindChartUnit = float2(1.0, 0.0);
+        const float farFieldWaveExposure = resolveClipmapShelteredWaterWaveExposure(
+            uniforms, waterChartPointMeters, chartPositionMeters, input.materialCoordinatesMeters.y, planetRadiusMeters,
+            1.0, unusedDominantWindChartUnit);
         float unresolvedWaveSlopeVariance = 0.0015;
         const float3 waterNormal = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, surfaceNormal, radialUp,
-            viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz, eyeDistanceMeters,
-            planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-            uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance);
+            viewDirectionUnit, waterChartPointMeters, eyeDistanceMeters, planetRadiusMeters,
+            uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, farFieldWaveExposure);
         const float waterEffectiveRoughness =
             evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
         WaterEnvironmentDome waterEnvironmentDome;

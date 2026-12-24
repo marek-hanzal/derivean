@@ -9,7 +9,7 @@
 namespace derivean::render::world {
 
 // Accumulates pure continuous liquid water surface heights on the 19x19 padded corner grid and water optical
-// attributes on the 17x17 interior vertex grid before baking a 165-word Pass 2 translucent water record.
+// attributes plus chart-space velocities on the 17x17 interior vertex grid before baking a 202-word Pass 2 record.
 struct TranslucentWaterChunkGrid {
     static constexpr std::size_t paddedCornerCount =
         heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
@@ -25,6 +25,8 @@ struct TranslucentWaterChunkGrid {
     std::array<float, interiorVertexCount> breakingFoamFractions{};
     std::array<float, interiorVertexCount> waveExposureFractions{};
     std::array<float, interiorVertexCount> opticalDepthHintsMeters{};
+    std::array<float, interiorVertexCount> velocityEastChartMetersPerSecond{};
+    std::array<float, interiorVertexCount> velocitySouthChartMetersPerSecond{};
     double wetElevationSumMeters = 0.0;
     std::uint32_t wetElevationSampleCount = 0U;
     bool anyInteriorWater = false;

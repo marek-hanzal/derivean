@@ -3,6 +3,7 @@
 #include "OceanFresnelAndExposureTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 #include "SurfaceLightingProofs.hpp"
+#include "ZeroCheatWaterGpuTests.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
@@ -1731,6 +1732,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
             passed &= verifyShallowWaterScanlineAndSeaIceShorelineContract(headless, renderer, skyTextures);
             passed &= verifyDielectricMicrofacetAndStratigraphicBeddingContract(headless, renderer, skyTextures);
+            passed &= verifyZeroCheatWaterAndClipmapShelteringContract(headless, renderer, skyTextures);
         }
         skyTextures.release();
         renderer.release();

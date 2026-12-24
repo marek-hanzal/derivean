@@ -24,15 +24,23 @@ inline constexpr std::size_t heightfieldSurfaceChunkDrawWords = 2U + heightfield
 // Word 0: chunk header (west, north, edge, encodedEdgeFlags).
 // Words 1..91: 19x19 padded pure continuous liquid waterSurfaceElevationMeters.
 // Words 92..164: 17x17 safe-float packed water attributes (PackWaterSurfaceAttributes.hpp).
-inline constexpr std::size_t waterSurfaceChunkDrawWords =
+// Words 165..201: 17x17 dual-vertex safe-float packed chart-space horizontal water velocity (145 pairs -> 37 vec4).
+inline constexpr std::size_t waterSurfaceVelocityOffsetWords =
     1U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords;
+inline constexpr std::size_t waterSurfaceVelocityPairScalars =
+    (heightfieldVerticesPerSide * heightfieldVerticesPerSide + 1U) / 2U;
+inline constexpr std::size_t waterSurfaceVelocityWords = (waterSurfaceVelocityPairScalars + 3U) / 4U;
+inline constexpr std::size_t waterSurfaceChunkDrawWords = waterSurfaceVelocityOffsetWords + waterSurfaceVelocityWords;
 static_assert(heightfieldVerticesPerSide == 17U);
 static_assert(heightfieldPaddedVerticesPerSide == 19U);
 static_assert(heightfieldVertexAttributeWords == 73U);
 static_assert(heightfieldPaddedElevationWords == 91U);
 static_assert(heightfieldStageWords == 237U);
 static_assert(heightfieldSurfaceChunkDrawWords == 239U);
-static_assert(waterSurfaceChunkDrawWords == 165U);
+static_assert(waterSurfaceVelocityOffsetWords == 165U);
+static_assert(waterSurfaceVelocityPairScalars == 145U);
+static_assert(waterSurfaceVelocityWords == 37U);
+static_assert(waterSurfaceChunkDrawWords == 202U);
 // Chunks <= 32 m emit two-pass opaque seabed + pure continuous translucent water overlays;
 // chunks >= 64 m render combined water in Pass 1 identically to Phase 1.
 inline constexpr float maximumTranslucentWaterChunkMeters = 32.0f;

@@ -12,9 +12,11 @@ ConstantBuffer<PlanetWaterPassUniforms> waterPassUniforms;
 StructuredBuffer<float4> surfaceGeometry;
 #endif
 
-static const uint waterSurfaceChunkDrawWords = 165u;
+static const uint waterSurfaceChunkDrawWords = 202u;
 static const uint waterSurfaceElevationOffsetWords = 1u;
 static const uint waterSurfaceAttributeOffsetWords = 92u;
+static const uint waterSurfaceVelocityOffsetWords = 165u;
+static const float maximumWaterSurfaceVelocityMetersPerSecond = 8.0;
 static const uint waterArenaIndirectionFlag = 0x80000000u;
 static const uint waterArenaWordOffsetMask = 0x1FFFFFFFu;
 
@@ -29,7 +31,7 @@ struct WaterSurfaceCornerSample {
     float3 chartPointMeters;
     float3 surfaceNormalChart;
     float4 waterAttributes;
-    float localWaveExposure;
+    float3 localWaveExposureAndVelocityChart;
 };
 
 float4 loadWaterGeometryWord(uint wordIndex) {
@@ -59,6 +61,19 @@ UnpackedWaterAttributes unpackWaterSurfaceAttributes(float packedWord) {
     return unpacked;
 }
 
+float unpackWaterSurfaceVelocityComponent7Bit(uint encoded) {
+    const uint clampedCode = min(encoded & 127u, 126u);
+    const float signedNormalized = float(int(clampedCode) - 63) / 63.0;
+    return signedNormalized * abs(signedNormalized) * maximumWaterSurfaceVelocityMetersPerSecond;
+}
+
+float2 unpackWaterSurfaceVelocityChart(uint velocityBaseWord, uint vertexIndex) {
+    const uint bits = asuint(loadWaterPackedScalar(velocityBaseWord, vertexIndex >> 1u));
+    const uint bitShift = (vertexIndex & 1u) != 0u ? 14u : 0u;
+    return float2(unpackWaterSurfaceVelocityComponent7Bit(bits >> bitShift),
+                  unpackWaterSurfaceVelocityComponent7Bit(bits >> (bitShift + 7u)));
+}
+
 float samplePaddedWaterElevationMeters(int2 corner, uint elevationBaseWord, int paddedVerticesPerSide) {
     return loadWaterPackedScalar(elevationBaseWord, uint((corner.y + 1) * paddedVerticesPerSide + (corner.x + 1)));
 }
@@ -83,19 +98,20 @@ float3 evaluateWaterCornerNormal(int2 corner, uint elevationBaseWord, int padded
 }
 
 WaterSurfaceCornerSample sampleWaterCorner(int2 corner, uint elevationBaseWord, uint attributeBaseWord,
-    int verticesPerSide, int paddedVerticesPerSide, float2 chunkOriginMeters, float spacingMeters,
-    float planetRadiusMeters) {
+    uint velocityBaseWord, int verticesPerSide, int paddedVerticesPerSide, float2 chunkOriginMeters,
+    float spacingMeters, float planetRadiusMeters) {
     const float2 chartMeters = chunkOriginMeters + float2(corner) * spacingMeters;
     const uint attributeIndex = uint(corner.y * verticesPerSide + corner.x);
     const UnpackedWaterAttributes unpacked =
         unpackWaterSurfaceAttributes(loadWaterPackedScalar(attributeBaseWord, attributeIndex));
+    const float2 velocityChart = unpackWaterSurfaceVelocityChart(velocityBaseWord, attributeIndex);
     WaterSurfaceCornerSample sample;
     sample.elevationMeters = samplePaddedWaterElevationMeters(corner, elevationBaseWord, paddedVerticesPerSide);
     sample.chartPointMeters = projectElevatedRoof(chartMeters, sample.elevationMeters, planetRadiusMeters);
     sample.surfaceNormalChart = evaluateWaterCornerNormal(
         corner, elevationBaseWord, paddedVerticesPerSide, chunkOriginMeters, spacingMeters, planetRadiusMeters);
     sample.waterAttributes = unpacked.waterAttributes;
-    sample.localWaveExposure = unpacked.localWaveExposure;
+    sample.localWaveExposureAndVelocityChart = float3(unpacked.localWaveExposure, velocityChart);
     return sample;
 }
 
@@ -105,7 +121,7 @@ float4 projectWaterSurfaceClip(float3 chartPointMeters) {
 
 PlanetWaterSurfaceVertexOutput buildWaterVertexOutput(float4 clipPosition, float3 surfaceNormalChart,
     float3 chartPointMeters, float2 chartMeters, float elevationMeters, float planetRadiusMeters,
-    float4 waterAttributes, float localWaveExposure) {
+    float4 waterAttributes, float3 localWaveExposureAndVelocityChart) {
     PlanetWaterSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.surfaceNormalChart = surfaceNormalChart;
@@ -113,7 +129,7 @@ PlanetWaterSurfaceVertexOutput buildWaterVertexOutput(float4 clipPosition, float
     output.surfaceOffsetFromEyeMeters = chartPointMeters - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = chartPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.waterAttributes = waterAttributes;
-    output.localWaveExposure = localWaveExposure;
+    output.localWaveExposureAndVelocityChart = localWaveExposureAndVelocityChart;
     return output;
 }
 
@@ -140,6 +156,7 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
     const float spacingMeters = chunkHeader.z / float(cellsPerChunkSide);
     const uint elevationBaseWord = recordBaseWord + waterSurfaceElevationOffsetWords;
     const uint attributeBaseWord = recordBaseWord + waterSurfaceAttributeOffsetWords;
+    const uint velocityBaseWord = recordBaseWord + waterSurfaceVelocityOffsetWords;
 
     const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
     const float2 chartMeters = chunkHeader.xy + roofVertex.grid * spacingMeters;
@@ -147,11 +164,11 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
     int2 secondCorner;
     if (resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner)) {
         const WaterSurfaceCornerSample firstSample = sampleWaterCorner(
-            firstCorner, elevationBaseWord, attributeBaseWord, verticesPerSide, paddedVerticesPerSide, chunkHeader.xy,
-            spacingMeters, planetRadiusMeters);
+            firstCorner, elevationBaseWord, attributeBaseWord, velocityBaseWord, verticesPerSide,
+            paddedVerticesPerSide, chunkHeader.xy, spacingMeters, planetRadiusMeters);
         const WaterSurfaceCornerSample secondSample = sampleWaterCorner(
-            secondCorner, elevationBaseWord, attributeBaseWord, verticesPerSide, paddedVerticesPerSide, chunkHeader.xy,
-            spacingMeters, planetRadiusMeters);
+            secondCorner, elevationBaseWord, attributeBaseWord, velocityBaseWord, verticesPerSide,
+            paddedVerticesPerSide, chunkHeader.xy, spacingMeters, planetRadiusMeters);
         return buildWaterVertexOutput(
             0.5 * (projectWaterSurfaceClip(firstSample.chartPointMeters) +
                    projectWaterSurfaceClip(secondSample.chartPointMeters)),
@@ -159,14 +176,14 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
             0.5 * (firstSample.chartPointMeters + secondSample.chartPointMeters), chartMeters,
             0.5 * (firstSample.elevationMeters + secondSample.elevationMeters), planetRadiusMeters,
             0.5 * (firstSample.waterAttributes + secondSample.waterAttributes),
-            0.5 * (firstSample.localWaveExposure + secondSample.localWaveExposure));
+            0.5 * (firstSample.localWaveExposureAndVelocityChart + secondSample.localWaveExposureAndVelocityChart));
     }
 
     const WaterSurfaceCornerSample cornerSample = sampleWaterCorner(
-        firstCorner, elevationBaseWord, attributeBaseWord, verticesPerSide, paddedVerticesPerSide, chunkHeader.xy,
-        spacingMeters, planetRadiusMeters);
+        firstCorner, elevationBaseWord, attributeBaseWord, velocityBaseWord, verticesPerSide, paddedVerticesPerSide,
+        chunkHeader.xy, spacingMeters, planetRadiusMeters);
     return buildWaterVertexOutput(
         projectWaterSurfaceClip(cornerSample.chartPointMeters), cornerSample.surfaceNormalChart,
         cornerSample.chartPointMeters, chartMeters, cornerSample.elevationMeters, planetRadiusMeters,
-        cornerSample.waterAttributes, cornerSample.localWaveExposure);
+        cornerSample.waterAttributes, cornerSample.localWaveExposureAndVelocityChart);
 }

@@ -28,8 +28,9 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                            double radiusMeters);
 
-void reprojectDynamicContinuousHeightfieldBase(
-    CachedDynamicChunkBase& baseInOut, const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) noexcept;
+void reprojectDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseInOut,
+                                               const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                               const engine::surfaceExplorer::SurfaceExplorer& explorer) noexcept;
 
 void bakeDynamicContinuousHeightfieldFromBase(
     CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
