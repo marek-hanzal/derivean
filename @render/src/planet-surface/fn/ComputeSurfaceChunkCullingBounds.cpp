@@ -2,11 +2,10 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
+#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 
 #include <algorithm>
 #include <array>
@@ -103,32 +102,28 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        const bool highSpeedFlight = isHighSpeedSurfaceFlight(*explorer);
+        const bool hasRegionalRelief =
+            planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
+        const std::size_t probeSampleCount = (hasRegionalRelief && chunk.edgeMeters >= 16) ? 9U : 5U;
         thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
-        engine::surfaceExplorer::prepareChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters,
-                                                                 {west, north}, {west + edge, north + edge},
-                                                                 regionalImpactCraters, &triangleHint);
+        prepareRenderChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters, {west, north},
+                                              {west + edge, north + edge}, halfEdge, probeSampleCount,
+                                              regionalImpactCraters, &triangleHint, nullptr);
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
         const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
-            const auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-                *planetary, worldDirection, triangleHint,
-                engine::surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, highSpeedFlight, nullptr,
-                activeRegionalCraters, true);
-            localMinimum = std::min(localMinimum, dualSample.primaryElevationMeters);
-            localMaximum = std::max(localMaximum, dualSample.primaryElevationMeters);
-            if (dualSample.hasDistinctSecondary) {
-                localMinimum = std::min(localMinimum, dualSample.secondaryElevationMeters);
-                localMaximum = std::max(localMaximum, dualSample.secondaryElevationMeters);
-            }
+            double sampledElevationMeters = 0.0;
+            static_cast<void>(engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+                *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters,
+                true));
+            localMinimum = std::min(localMinimum, sampledElevationMeters);
+            localMaximum = std::max(localMaximum, sampledElevationMeters);
         };
         for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
             sampleElevationAtChart(sampleDirections[sampleIndex]);
         }
-        const bool hasRegionalRelief =
-            planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
         if (hasRegionalRelief && chunk.edgeMeters >= 16) {
             const std::array<glm::dvec2, 4U> edgeMidpoints{{
                 {west + halfEdge, north},

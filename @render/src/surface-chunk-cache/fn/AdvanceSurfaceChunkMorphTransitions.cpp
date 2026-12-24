@@ -86,6 +86,7 @@ void advanceStaticChunkTransitionAndAccounting(
         updated = true;
     }
     if (updated) {
+        entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         ++lastFrameTransitionUpdatedCount;
     }
     if (!entry.transitionActive) {
@@ -165,6 +166,7 @@ void commitRebuiltStaticChunksWithMorphTransitions(
     staticEntries.reserve(staticEntries.size() + rebuiltCount);
     for (std::size_t index = 0U; index < rebuiltCount; ++index) {
         builtChunks[index].lastUsedFrame = frameCounter;
+        builtChunks[index].geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         auto existing = staticEntries.find(missingKeys[index]);
         if (existing != staticEntries.end()) {
             totalStaticEstimatedBytes -= std::min(totalStaticEstimatedBytes, existing->second.estimatedBytes);
@@ -179,6 +181,7 @@ void commitRebuiltStaticChunksWithMorphTransitions(
                 existing->second.transitionDurationSeconds = heightfieldTemporalTransitionDurationSeconds;
                 existing->second.lastTransitionDisplayTimeSeconds = currentDisplayTimeSeconds;
                 existing->second.transitionActive = true;
+                existing->second.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
                 updateSurfaceChunkEstimatedBytesWithTransition(existing->second);
                 activeTransitionKeys.insert(missingKeys[index]);
             } else {

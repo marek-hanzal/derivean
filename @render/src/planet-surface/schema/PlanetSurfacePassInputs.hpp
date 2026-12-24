@@ -15,6 +15,7 @@ class GraphicsDevice;
 
 namespace world {
 
+class AtmosphereLookupTextures;
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
 class OceanWaveFieldTextures;
@@ -44,6 +45,7 @@ struct PlanetSurfacePassInputs {
     const SpaceSkyTextures* skyTextures = nullptr;
     const VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
     const OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
+    AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     PlanetWaterSurfaceRenderer* waterSurfaceRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;

@@ -63,13 +63,14 @@ float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint el
 }
 
 PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint instanceIdentifier,
-    int cellsPerChunkSide, float radius) {
+    int cellsPerChunkSide, float radius, bool useIndirectionTable) {
     const uint cellValueWords = uint(cellsPerChunkSide * cellsPerChunkSide) / 4u;
     const int verticesPerSide = cellsPerChunkSide + 1;
     const int paddedVerticesPerSide = verticesPerSide + 2;
     const uint paddedCornerElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
-    const uint record = uniforms.regionalGeometry.z +
-        (1u + 3u * cellValueWords + paddedCornerElevationWords) * instanceIdentifier;
+    const uint record = resolveSurfaceRecordWord(
+        uniforms.regionalGeometry.z, instanceIdentifier, 1u + 3u * cellValueWords + paddedCornerElevationWords,
+        useIndirectionTable);
     const float4 chunk = loadSurfaceGeometryWord(record);
     const uint coarseEdges = uint(chunk.w);
     const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);

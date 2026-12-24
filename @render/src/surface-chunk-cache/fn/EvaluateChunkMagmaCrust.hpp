@@ -45,9 +45,19 @@ struct ChunkMagmaCrustContext {
                                                          engine::surfaceExplorer::SurfaceMaterialSample& sample,
                                                          double& elevationMetersInOut) noexcept;
 
-// Samples planetary relief dual-stage, applies horizon-unified magma-ocean crust strictly to pre-bolide molten
-// planetary state, and then applies active live bolide craters (so fresh 2,200 K night craters on cold continents
-// never trigger basaltic magma-ocean crust darkening).
+// Samples single-stage planetary relief, applies horizon-unified magma-ocean crust strictly to pre-bolide molten
+// planetary state, and then applies active live bolide/seismic overlays without duplicating secondary stage structs.
+[[nodiscard]] engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCrust(
+    const engine::surfaceExplorer::SurfaceRelief& relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, glm::dvec3 surfaceDirectionUnit,
+    std::uint32_t& hintTriangleIndex, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
+    double filterWidthMeters, bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
+    double& elevationMetersOut,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
+    bool elevationOnly = false,
+    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr);
+
+// Compatibility dual-stage wrapper preserving identical primary/secondary output for callers expecting DualStage.
 [[nodiscard]] engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDualStageWithMagmaCrust(
     const engine::surfaceExplorer::SurfaceRelief& relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, glm::dvec3 surfaceDirectionUnit,

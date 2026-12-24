@@ -71,15 +71,17 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         planetary.hasAuthoritativeSurfaceWater ||
         (activeRelief->localFlow && activeRelief->localFlow->fluidKind == SurfaceFlowFluidKind::Water);
     const bool separateTranslucentWater = worldHasLiquidWater && (chunk.z <= maximumTranslucentWaterChunkMeters);
-    if (chunk.z >= continuousHeightfieldMinimumChunkMeters) {
+    if (chunk.z >= continuousHeightfieldMinimumChunkMeters ||
+        canUseHighSpeedFineHeightfield(explorer, &relief, &planetary)) {
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, *activeRelief, planetary, explorer, radiusMeters,
                                        usesReliefOverlay, &magmaCrustContext, separateTranslucentWater);
+        output.bakedAsHighSpeedHeightfield = chunk.z < continuousHeightfieldMinimumChunkMeters;
         return;
     }
 
+    output.bakedAsHighSpeedHeightfield = false;
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
     const bool bordersContinuousHeightfield = chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = hintSeed;
     if (uniformCell) {
         SampledSurfaceCell activeUniformCell = *uniformCell;
@@ -125,15 +127,14 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     const auto readSurfaceCell = [&](glm::dvec2 centerCell, TranslucentWaterSample* waterSampleOut = nullptr) {
         const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-            *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-            highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, true, appliedAnyMagmaCrust,
-            activeRegionalCraters, false, activeSingleTriangle);
-        const auto& sample = dualSample.primary;
+        double primaryElevationMeters = 0.0;
+        const SurfaceMaterialSample sample = sampleStaticPlanetaryWithMagmaCrust(
+            *activeRelief, planetary, direction, hintTriangleIndex, usesReliefOverlay, magmaCrustContext, spacingMeters,
+            true, appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters, false, activeSingleTriangle);
         if (separateTranslucentWater &&
             (sample.oceanSurfaceDecomposition.hasWater || sample.oceanSurfaceDecomposition.hasNearbyWaterSurface)) {
-            return resolveOpaquePassCellFromMaterialSample(sample, dualSample.primaryElevationMeters, !touchesLocalFlow,
-                                                           true, waterSampleOut);
+            return resolveOpaquePassCellFromMaterialSample(sample, primaryElevationMeters, !touchesLocalFlow, true,
+                                                           waterSampleOut);
         }
         return SampledSurfaceCell{
             .column = sample.column,
@@ -176,25 +177,31 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     continuousGrid.spacingMeters = static_cast<float>(spacingMeters);
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
+        const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
             const int gridColumn = static_cast<int>(paddedColumn) - 1;
+            const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
+            if (!separateTranslucentWater && !interiorRow && !interiorColumn) {
+                continue;
+            }
             const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
                                                               static_cast<double>(gridRow) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-                *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-                highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, false, appliedAnyMagmaCrust,
-                activeRegionalCraters, true, activeSingleTriangle);
-            double cornerElevationMeters = dualSample.primaryElevationMeters;
-            const auto& ocean = dualSample.primary.oceanSurfaceDecomposition;
+            double primaryElevationMeters = 0.0;
+            const SurfaceMaterialSample cornerSample = sampleStaticPlanetaryWithMagmaCrust(
+                *activeRelief, planetary, direction, hintTriangleIndex, usesReliefOverlay, magmaCrustContext,
+                spacingMeters, false, appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters, true,
+                activeSingleTriangle);
+            double cornerElevationMeters = primaryElevationMeters;
+            const auto& ocean = cornerSample.oceanSurfaceDecomposition;
             if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
                 const TranslucentWaterSample cornerWaterSample = makeTranslucentWaterSampleFromDecomposition(
-                    ocean, dualSample.primaryElevationMeters, dualSample.primary.surfaceTemperatureKelvin,
-                    dualSample.primary.matteAlbedoRgb, dualSample.primary.breakingWaveFoamFraction);
+                    ocean, primaryElevationMeters, cornerSample.surfaceTemperatureKelvin, cornerSample.matteAlbedoRgb,
+                    cornerSample.breakingWaveFoamFraction);
                 ensureWaterGridInitialized();
                 recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
                 cornerElevationMeters =
-                    resolveMixedChunkOpaqueCornerElevationMeters(dualSample.primaryElevationMeters, cornerWaterSample);
+                    resolveMixedChunkOpaqueCornerElevationMeters(primaryElevationMeters, cornerWaterSample);
             }
             continuousGrid.cornerElevationsMeters[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] =
                 static_cast<float>(cornerElevationMeters);

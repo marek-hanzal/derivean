@@ -16,6 +16,7 @@ class GraphicsDevice;
 
 namespace world {
 
+class AtmosphereLookupTextures;
 class OceanWaveFieldTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
@@ -34,16 +35,14 @@ class PlanetWaterSurfaceRenderer final {
     void release() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool drawPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
-                                SDL_GPUTextureFormat colorFormat, SDL_GPUTexture* depthTarget,
-                                std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
-                                const SurfaceLightingClipmap& surfaceClipmap,
-                                const VolumetricCloudNoiseTextures& volumetricCloudNoise,
-                                const OceanWaveFieldTextures& oceanWaveFieldTextures,
-                                const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters,
-                                float farPlaneMeters, bool useLinearHdrPipeline,
-                                const std::optional<SDL_Rect>& viewport,
-                                std::span<const WaterSurfaceDrawBatch> batches);
+    [[nodiscard]] bool drawPass(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorFormat,
+        SDL_GPUTexture* depthTarget, std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
+        const SurfaceLightingClipmap& surfaceClipmap, const VolumetricCloudNoiseTextures& volumetricCloudNoise,
+        const OceanWaveFieldTextures& oceanWaveFieldTextures, const AtmosphereLookupTextures& atmosphereLookupTextures,
+        const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
+        bool useLinearHdrPipeline, const std::optional<SDL_Rect>& viewport,
+        std::span<const WaterSurfaceDrawBatch> batches);
 
     [[nodiscard]] bool hasOpaqueSceneCopies() const noexcept {
         return opaqueSceneCopyTexture_ != nullptr && opaqueDepthCopyTexture_ != nullptr;
@@ -67,6 +66,8 @@ class PlanetWaterSurfaceRenderer final {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* hdrInteriorPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrInteriorPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* depthCopyPipeline_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;

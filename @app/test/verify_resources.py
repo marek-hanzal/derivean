@@ -31,9 +31,11 @@ if __name__ == "__main__":
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
             "hdr-bloom/HdrBloomComposite.frag",
-            "hdr-bloom/HdrBloomDownsample.frag",
+            "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",
-            "hdr-bloom/HdrBloomUpsample.frag",
+            "hdr-bloom/HdrBloomUpsample.comp",
+            "planet-surface/BakeAerialPerspectiveFroxels.comp",
+            "planet-surface/BakeAtmosphereTransmittance.comp",
             "planet-surface/BakeClipmapOutgoingRadiance.comp",
             "planet-surface/BakeSurfaceClipmapLighting.comp",
             "planet-surface/CopyOpaqueDepth.frag",
@@ -47,6 +49,7 @@ if __name__ == "__main__":
             "planet-surface/PlanetSurfaceSkyAtmosphere.frag",
             "planet-surface/PlanetSurfaceVacuumSky.frag",
             "planet-surface/PlanetWaterSurface.frag",
+            "planet-surface/PlanetWaterSurfaceInterior.frag",
             "planet-surface/PlanetWaterSurface.vert",
             "planet-surface/VolumetricPlume.vert",
             "planet-surface/VolumetricPlume.frag",

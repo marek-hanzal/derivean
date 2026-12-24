@@ -17,6 +17,8 @@ void releaseSurfaceGeometryGpuBuffer(SDL_GPUDevice* device, SurfaceGeometryGpuBu
                                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                                         std::size_t& uploadedBytesOut);
 
+void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, bool wasSubmitted) noexcept;
+
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                                   PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer);
 

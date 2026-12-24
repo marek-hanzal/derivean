@@ -44,20 +44,66 @@ inline void appendWrappedClipmapDirtyRectangles(std::vector<SurfaceClipmapDirtyR
     }
 }
 
-[[nodiscard]] inline bool computeLocalFlowClipmapGridRange(
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
+struct ClipmapGridRectangle {
+    std::int64_t startX = 0;
+    std::int64_t endX = 0;
+    std::int64_t startY = 0;
+    std::int64_t endY = 0;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return endX <= startX || endY <= startY;
+    }
+};
+
+[[nodiscard]] inline ClipmapGridRectangle intersectClipmapGridRectangles(const ClipmapGridRectangle& first,
+                                                                         const ClipmapGridRectangle& second) noexcept {
+    return ClipmapGridRectangle{
+        .startX = std::max(first.startX, second.startX),
+        .endX = std::min(first.endX, second.endX),
+        .startY = std::max(first.startY, second.startY),
+        .endY = std::min(first.endY, second.endY),
+    };
+}
+
+template <typename EmitRectangle>
+inline void forEachDisjointClipmapRectangleDifference(const ClipmapGridRectangle& minuend,
+                                                      const ClipmapGridRectangle& subtrahend,
+                                                      const EmitRectangle& emitRectangle) {
+    if (minuend.empty()) {
+        return;
+    }
+    const ClipmapGridRectangle overlap = intersectClipmapGridRectangles(minuend, subtrahend);
+    if (overlap.empty()) {
+        emitRectangle(minuend);
+        return;
+    }
+    if (minuend.startY < overlap.startY) {
+        emitRectangle(ClipmapGridRectangle{minuend.startX, minuend.endX, minuend.startY, overlap.startY});
+    }
+    if (overlap.endY < minuend.endY) {
+        emitRectangle(ClipmapGridRectangle{minuend.startX, minuend.endX, overlap.endY, minuend.endY});
+    }
+    if (minuend.startX < overlap.startX) {
+        emitRectangle(ClipmapGridRectangle{minuend.startX, overlap.startX, overlap.startY, overlap.endY});
+    }
+    if (overlap.endX < minuend.endX) {
+        emitRectangle(ClipmapGridRectangle{overlap.endX, minuend.endX, overlap.startY, overlap.endY});
+    }
+}
+
+[[nodiscard]] inline bool computeClipmapGridRangeForFlowFootprint(
+    glm::dvec3 centerDirectionUnit, double halfExtentMeters, double cellSpacingMeters,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, const SurfaceClipmapRingState& ring,
     double spacingMeters, std::int64_t& minimumGridXOut, std::int64_t& minimumGridYOut, std::uint32_t& widthOut,
     std::uint32_t& heightOut) noexcept {
-    const double centerUpDot = glm::dot(activeFlow.centerDirectionUnit, explorer.up);
+    const double centerUpDot = glm::dot(centerDirectionUnit, explorer.up);
     if (centerUpDot <= 0.2) {
         return false;
     }
     const double scale = radiusMeters / centerUpDot;
-    const double centerEast = glm::dot(activeFlow.centerDirectionUnit, explorer.east) * scale;
-    const double centerSouth = glm::dot(activeFlow.centerDirectionUnit, explorer.south) * scale;
-    const double radiusMarginMeters =
-        activeFlow.halfExtentMeters + 2.0 * std::max(activeFlow.cellSpacingMeters, spacingMeters);
+    const double centerEast = glm::dot(centerDirectionUnit, explorer.east) * scale;
+    const double centerSouth = glm::dot(centerDirectionUnit, explorer.south) * scale;
+    const double radiusMarginMeters = halfExtentMeters + 2.0 * std::max(cellSpacingMeters, spacingMeters);
 
     const std::int64_t ringEndX = ring.originGridX + static_cast<std::int64_t>(surfaceClipmapResolution);
     const std::int64_t ringEndY = ring.originGridY + static_cast<std::int64_t>(surfaceClipmapResolution);
@@ -82,6 +128,33 @@ inline void appendWrappedClipmapDirtyRectangles(std::vector<SurfaceClipmapDirtyR
     widthOut = static_cast<std::uint32_t>(clippedEndX - clippedStartX);
     heightOut = static_cast<std::uint32_t>(clippedEndY - clippedStartY);
     return true;
+}
+
+[[nodiscard]] inline bool computeLocalFlowClipmapGridRange(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, const SurfaceClipmapRingState& ring,
+    double spacingMeters, std::int64_t& minimumGridXOut, std::int64_t& minimumGridYOut, std::uint32_t& widthOut,
+    std::uint32_t& heightOut) noexcept {
+    return computeClipmapGridRangeForFlowFootprint(
+        activeFlow.centerDirectionUnit, activeFlow.halfExtentMeters, activeFlow.cellSpacingMeters, explorer,
+        radiusMeters, ring, spacingMeters, minimumGridXOut, minimumGridYOut, widthOut, heightOut);
+}
+
+[[nodiscard]] inline ClipmapGridRectangle computeClippedFlowFootprintGridRectangle(
+    glm::dvec3 centerDirectionUnit, double halfExtentMeters, double cellSpacingMeters,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, const SurfaceClipmapRingState& ring,
+    double spacingMeters, const ClipmapGridRectangle& clipBounds) noexcept {
+    std::int64_t startX = 0;
+    std::int64_t startY = 0;
+    std::uint32_t width = 0U;
+    std::uint32_t height = 0U;
+    if (!computeClipmapGridRangeForFlowFootprint(centerDirectionUnit, halfExtentMeters, cellSpacingMeters, explorer,
+                                                 radiusMeters, ring, spacingMeters, startX, startY, width, height)) {
+        return {};
+    }
+    return intersectClipmapGridRectangles(ClipmapGridRectangle{startX, startX + static_cast<std::int64_t>(width),
+                                                               startY, startY + static_cast<std::int64_t>(height)},
+                                          clipBounds);
 }
 
 [[nodiscard]] inline SurfaceClipmapUniforms buildSurfaceClipmapUniforms(

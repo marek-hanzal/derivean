@@ -15,6 +15,8 @@ StructuredBuffer<float4> surfaceGeometry;
 static const uint waterSurfaceChunkDrawWords = 165u;
 static const uint waterSurfaceElevationOffsetWords = 1u;
 static const uint waterSurfaceAttributeOffsetWords = 92u;
+static const uint waterArenaIndirectionFlag = 0x80000000u;
+static const uint waterArenaWordOffsetMask = 0x1FFFFFFFu;
 
 struct UnpackedWaterAttributes {
     // x: breakingWhitecapFoamFraction, y: waterPresenceWeight, z: shorelineContactOcclusion, w: opticalDepthHintMeters.
@@ -116,6 +118,15 @@ PlanetWaterSurfaceVertexOutput buildWaterVertexOutput(float4 clipPosition, float
     return output;
 }
 
+uint resolveWaterRecordWord(uint packedOffsetWords, uint recordWordStride, uint instanceIdentifier) {
+    if ((packedOffsetWords & waterArenaIndirectionFlag) == 0u) {
+        return packedOffsetWords + recordWordStride * instanceIdentifier;
+    }
+    const uint tableBaseWord = packedOffsetWords & ~waterArenaIndirectionFlag;
+    const float4 packedEntry = loadWaterGeometryWord(tableBaseWord + (instanceIdentifier >> 2u));
+    return asuint(packedEntry[instanceIdentifier & 3u]) & waterArenaWordOffsetMask;
+}
+
 #include "planet-surface/WaterVoxelVertex.slang"
 
 [shader("vertex")]
@@ -133,7 +144,8 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
         return drawWaterVoxelWall(vertexIdentifier, instanceIdentifier, planetRadiusMeters);
     }
 
-    const uint recordBaseWord = waterPassUniforms.waterGeometryOffsets.x + waterSurfaceChunkDrawWords * instanceIdentifier;
+    const uint recordBaseWord =
+        resolveWaterRecordWord(waterPassUniforms.waterGeometryOffsets.x, waterSurfaceChunkDrawWords, instanceIdentifier);
     const float4 chunkHeader = loadWaterGeometryWord(recordBaseWord);
     const uint coarseEdges = uint(chunkHeader.w);
     const float spacingMeters = chunkHeader.z / float(cellsPerChunkSide);

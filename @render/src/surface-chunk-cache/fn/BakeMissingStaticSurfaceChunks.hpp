@@ -18,9 +18,10 @@ namespace derivean::render::world {
 
 void collectMissingAndStaleStaticSurfaceChunks(
     std::span<const glm::vec4> staticChunks,
-    const std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
+    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
     const ChunkMagmaCrustContext& magmaCrustContext, std::vector<glm::vec4>& missingChunksOut,
-    std::vector<SurfaceChunkCacheKey>& missingKeysOut);
+    std::vector<SurfaceChunkCacheKey>& missingKeysOut,
+    std::vector<CachedSurfaceChunkGeometry*>* resolvedEntriesOut = nullptr, bool highSpeedFlight = false);
 
 void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
                                     std::span<const SurfaceChunkCacheKey> missingKeys,

@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <vector>
 
 namespace derivean::render::world {
@@ -27,6 +28,10 @@ struct SurfaceClipmapTrackingState {
     std::uint64_t lastLiveBolideLedgerRevision = 0U;
     std::uint64_t lastLiveBolideThermalRevision = 0U;
     double lastBakedAmbientSkinTemperatureKelvin = 0.0;
+    glm::dvec3 lastFlowCenterDirectionUnit{0.0};
+    double lastFlowHalfExtentMeters = 0.0;
+    double lastFlowCellSpacingMeters = 0.0;
+    bool hasLastFlowFootprint = false;
 };
 
 struct SurfaceClipmapUpdateResult {

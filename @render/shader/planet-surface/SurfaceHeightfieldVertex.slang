@@ -69,18 +69,11 @@ HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLay
     return sample;
 }
 
-PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint instanceIdentifier,
-    int cellsPerChunkSide, float radius) {
+HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, int cellsPerChunkSide, float radius) {
     const int verticesPerSide = cellsPerChunkSide + 1;
     const int paddedVerticesPerSide = verticesPerSide + 2;
     const uint vertexAttributeWords = uint((verticesPerSide * verticesPerSide + 3) / 4);
     const uint paddedElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
-    const uint stageWords = paddedElevationWords + 2u * vertexAttributeWords;
-    const uint record = uniforms.heightfieldOffset + (2u + stageWords) * instanceIdentifier;
-    const float4 chunk = loadSurfaceGeometryWord(record);
-    const uint coarseEdges = uint(chunk.w);
-    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
-
     HeightfieldStageLayout layout;
     layout.verticesPerSide = verticesPerSide;
     layout.paddedVerticesPerSide = paddedVerticesPerSide;
@@ -90,21 +83,70 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     layout.chunkOrigin = chunk.xy;
     layout.spacing = chunk.z / float(cellsPerChunkSide);
     layout.radius = radius;
+    return layout;
+}
 
+PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner, int2 secondCorner, float2 chart,
+    HeightfieldStageLayout layout) {
+    const HeightfieldCornerSample firstSample = sampleHeightfieldCorner(firstCorner, layout);
+    const HeightfieldCornerSample secondSample = sampleHeightfieldCorner(secondCorner, layout);
+    return buildHeightfieldVertexOutput(
+        0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
+        normalize(firstSample.radialNormal + secondSample.radialNormal),
+        0.5 * (firstSample.point + secondSample.point), chart,
+        0.5 * (firstSample.elevation + secondSample.elevation),
+        0.5 * (firstSample.matteAlbedo + secondSample.matteAlbedo),
+        0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), layout.radius,
+        0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction));
+}
+
+uint resolveHeightfieldRecordWord(uint instanceIdentifier, int cellsPerChunkSide, bool useIndirectionTable) {
+    const int verticesPerSide = cellsPerChunkSide + 1;
+    const int paddedVerticesPerSide = verticesPerSide + 2;
+    const uint paddedElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
+    const uint vertexAttributeWords = uint((verticesPerSide * verticesPerSide + 3) / 4);
+    const uint heightfieldWords = 2u + paddedElevationWords + 2u * vertexAttributeWords;
+    return resolveSurfaceRecordWord(uniforms.heightfieldOffset, instanceIdentifier, heightfieldWords,
+                                    useIndirectionTable);
+}
+
+PlanetSurfaceVertexOutput drawIndexedRegularHeightfield(uint vertexIdentifier, uint instanceIdentifier,
+    int cellsPerChunkSide, float radius, bool useIndirectionTable) {
+    const uint record = resolveHeightfieldRecordWord(instanceIdentifier, cellsPerChunkSide, useIndirectionTable);
+    const float4 chunk = loadSurfaceGeometryWord(record);
+    const uint coarseEdges = uint(chunk.w);
+    const HeightfieldStageLayout layout = buildHeightfieldStageLayout(record, chunk, cellsPerChunkSide, radius);
+    const int2 gridCorner = int2(int(vertexIdentifier) % layout.verticesPerSide,
+                                 int(vertexIdentifier) / layout.verticesPerSide);
+    const float2 chart = chunk.xy + float2(gridCorner) * layout.spacing;
+    const bool stitchSouth = (gridCorner.y & 1) != 0 &&
+        ((gridCorner.x == 0 && (coarseEdges & 1u) != 0u) ||
+         (gridCorner.x == cellsPerChunkSide && (coarseEdges & 2u) != 0u));
+    const bool stitchEast = (gridCorner.x & 1) != 0 &&
+        ((gridCorner.y == 0 && (coarseEdges & 4u) != 0u) ||
+         (gridCorner.y == cellsPerChunkSide && (coarseEdges & 8u) != 0u));
+    if (stitchSouth || stitchEast) {
+        const int2 delta = int2(stitchEast ? 1 : 0, stitchSouth ? 1 : 0);
+        return buildStitchedHeightfieldVertexOutput(gridCorner - delta, gridCorner + delta, chart, layout);
+    }
+    const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(gridCorner, layout);
+    return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
+        cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
+        radius, cornerSample.liquidWaterFraction);
+}
+
+PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint instanceIdentifier,
+    int cellsPerChunkSide, float radius, bool useIndirectionTable) {
+    const uint record = resolveHeightfieldRecordWord(instanceIdentifier, cellsPerChunkSide, useIndirectionTable);
+    const float4 chunk = loadSurfaceGeometryWord(record);
+    const uint coarseEdges = uint(chunk.w);
+    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
+    const HeightfieldStageLayout layout = buildHeightfieldStageLayout(record, chunk, cellsPerChunkSide, radius);
     const float2 chart = chunk.xy + roofVertex.grid * layout.spacing;
     int2 firstCorner;
     int2 secondCorner;
     if (resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner)) {
-        const HeightfieldCornerSample firstSample = sampleHeightfieldCorner(firstCorner, layout);
-        const HeightfieldCornerSample secondSample = sampleHeightfieldCorner(secondCorner, layout);
-        return buildHeightfieldVertexOutput(
-            0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
-            normalize(firstSample.radialNormal + secondSample.radialNormal),
-            0.5 * (firstSample.point + secondSample.point), chart,
-            0.5 * (firstSample.elevation + secondSample.elevation),
-            0.5 * (firstSample.matteAlbedo + secondSample.matteAlbedo),
-            0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), radius,
-            0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction));
+        return buildStitchedHeightfieldVertexOutput(firstCorner, secondCorner, chart, layout);
     }
     const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(firstCorner, layout);
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,

@@ -3,6 +3,7 @@
 // transforms chart vectors into planetary world space so foreground clouds match PlanetSurfaceSky seamlessly.
 #pragma once
 
+#include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "world/HighCirrusCloudSheet.slang"
 #include "world/SkyAtmosphericShell.slang"
@@ -59,8 +60,30 @@ AtmosphericDualCrossingCloudInputs buildOrderedCloudLayersFromDualCrossings(
     return cloudLayers;
 }
 
-void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, float3 surfacePointMeters,
+void checkSurfaceForegroundCloudIntersection(
+    float3 localObserverPositionMeters, float3 surfacePointMeters, float planetRadiusMeters,
+    AtmosphericOpticalUniforms optics, out bool mayIntersectCumulusOut, out bool mayIntersectCirrusOut
+) {
+    const float maximumEndpointRadiusMeters = max(length(localObserverPositionMeters), length(surfacePointMeters));
+    const float cloudBaseAltitudeMeters = optics.cloudDeckAltitudeCoverageAndExtinction.x;
+    const float cloudThicknessMeters = optics.cloudDeckAltitudeCoverageAndExtinction.y;
+    const float cloudCoverage = saturate(optics.cloudDeckAltitudeCoverageAndExtinction.z);
+    const float cloudPeakExtinction = max(optics.cloudDeckAltitudeCoverageAndExtinction.w, 0.0);
+    const float cloudInnerRadiusMeters = planetRadiusMeters + cloudBaseAltitudeMeters;
+    mayIntersectCumulusOut = cloudCoverage > 1.0e-4 && cloudThicknessMeters > 1.0 &&
+        cloudPeakExtinction > 1.0e-8 && maximumEndpointRadiusMeters > cloudInnerRadiusMeters;
+
+    const float cirrusAltitudeMeters = optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
+    const float cirrusOpticalDepthPeak = max(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.y, 0.0);
+    const float cirrusCoverage = saturate(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z);
+    const float cirrusInnerRadiusMeters = planetRadiusMeters + max(100.0, cirrusAltitudeMeters - 400.0);
+    mayIntersectCirrusOut = cirrusCoverage > 1.0e-4 && cirrusAltitudeMeters > 500.0 &&
+        cirrusOpticalDepthPeak > 1.0e-5 && maximumEndpointRadiusMeters > cirrusInnerRadiusMeters;
+}
+
+void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, Sampler3D aerialInscatterVolume,
+    Sampler3D aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
     float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters, float3 localSunDirectionUnit,
     float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
@@ -78,22 +101,23 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
         return;
     }
     const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
-    const float maximumEndpointRadiusMeters = max(length(localObserverPositionMeters), length(surfacePointMeters));
-
-    const float cloudBaseAltitudeMeters = optics.cloudDeckAltitudeCoverageAndExtinction.x;
-    const float cloudThicknessMeters = optics.cloudDeckAltitudeCoverageAndExtinction.y;
-    const float cloudCoverage = saturate(optics.cloudDeckAltitudeCoverageAndExtinction.z);
-    const float cloudPeakExtinction = max(optics.cloudDeckAltitudeCoverageAndExtinction.w, 0.0);
-    const float cloudInnerRadiusMeters = planetRadiusMeters + cloudBaseAltitudeMeters;
-    const bool mayIntersectCumulus = cloudCoverage > 1.0e-4 && cloudThicknessMeters > 1.0 &&
-        cloudPeakExtinction > 1.0e-8 && maximumEndpointRadiusMeters > cloudInnerRadiusMeters;
-
-    const float cirrusAltitudeMeters = optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
-    const float cirrusOpticalDepthPeak = max(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.y, 0.0);
-    const float cirrusCoverage = saturate(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z);
-    const float cirrusInnerRadiusMeters = planetRadiusMeters + max(100.0, cirrusAltitudeMeters - 400.0);
-    const bool mayIntersectCirrus = cirrusCoverage > 1.0e-4 && cirrusAltitudeMeters > 500.0 &&
-        cirrusOpticalDepthPeak > 1.0e-5 && maximumEndpointRadiusMeters > cirrusInnerRadiusMeters;
+    bool mayIntersectCumulus = false;
+    bool mayIntersectCirrus = false;
+    checkSurfaceForegroundCloudIntersection(
+        localObserverPositionMeters, surfacePointMeters, planetRadiusMeters, optics,
+        mayIntersectCumulus, mayIntersectCirrus
+    );
+    // The 64x36x32 aerial perspective froxel volume integrates both 6-band spectral air and 3D cumulus clouds
+    // continuously up to maximumAerialDistanceMeters; keep exact per-pixel fallback for lunar eclipse umbra edges,
+    // high-altitude cirrus crossings, and far-horizon terrain beyond the froxel frustum.
+    if (!enableLunarEclipse && !mayIntersectCirrus && lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 &&
+        viewDistanceMeters <= lookupUniforms.aerialRangeAndLookupFlags.x) {
+        sampleAerialPerspectiveFroxelVolume(
+            aerialInscatterVolume, aerialOpticalDepthVolume, lookupUniforms, clipPositionPixels, viewDistanceMeters,
+            airTransmittanceOut, airInscatterOut
+        );
+        return;
+    }
 
     AtmosphericDualCrossingCloudInputs cloudLayers = makeEmptyDualCrossingCloudInputs();
     float3 atmosphereViewDirectionUnit = localViewDirectionUnit;
@@ -156,24 +180,25 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
     );
 }
 
-float3 applySurfaceAtmosphericAndCloudAerialPerspective(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, float3 surfaceRadiance, float3 surfacePointMeters,
-    float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters, float3 localSunDirectionUnit,
-    float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
-    float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
-    AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
-    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
-    float lunarEclipseUmbraDepth = 0.0
+float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, Sampler3D aerialInscatterVolume,
+    Sampler3D aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfaceRadiance,
+    float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters,
+    float3 localSunDirectionUnit, float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale,
+    float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
+    float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry,
+    bool enableLunarEclipse, bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
+    float2 clipPositionPixels, float lunarEclipseUmbraDepth = 0.0
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
-    evaluateSurfaceAtmosphericAndCloudAerialPerspective(
-        cloudShapeVolume, cloudDetailVolume, surfacePointMeters, surfaceOffsetFromEyeMeters,
-        localObserverPositionMeters, localSunDirectionUnit, solarLuminosityScale, localMoonDirectionUnit,
-        lunarIrradianceScale, planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
-        solarAngularRadiusRadians, optics, localEclipseGeometry, enableLunarEclipse, daylightEnabled,
-        chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels, airTransmittance, airInscatter,
-        lunarEclipseUmbraDepth
+    evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+        cloudShapeVolume, cloudDetailVolume, aerialInscatterVolume, aerialOpticalDepthVolume, lookupUniforms,
+        surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
+        solarLuminosityScale, localMoonDirectionUnit, lunarIrradianceScale, planetRadiusMeters,
+        densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, localEclipseGeometry,
+        enableLunarEclipse, daylightEnabled, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
+        airTransmittance, airInscatter, lunarEclipseUmbraDepth
     );
     return surfaceRadiance * airTransmittance + airInscatter;
 }

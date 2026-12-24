@@ -5,6 +5,7 @@
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
@@ -44,10 +45,19 @@ bool uploadPlanetSurfaceFrameResources(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     double radiusMeters, const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut) {
     uploadedGeometryBytesOut = 0U;
+    const auto rollbackUploadedGeometry = [&]() noexcept {
+        if (staticUploadRequired) {
+            finishSurfaceGeometryGpuBufferSubmission(staticGeometryBuffer, false);
+        }
+        if (dynamicUploadRequired) {
+            finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
+        }
+    };
     if (staticUploadRequired) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, staticGeometryBuffer, resolvedStaticEntries,
                                                   uploadedBytes)) {
+            rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
@@ -56,15 +66,15 @@ bool uploadPlanetSurfaceFrameResources(
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, dynamicGeometryBuffer, resolvedDynamicEntries,
                                                   uploadedBytes)) {
+            rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
     }
-    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels)) {
-        return false;
-    }
-    if (!volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
+    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels) ||
+        !volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
                                                  options.volumetricPlumes)) {
+        rollbackUploadedGeometry();
         return false;
     }
     return true;
@@ -102,6 +112,15 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f) {
         if (!inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                         skyViewportWidthPixels, skyViewportHeightPixels)) {
+            return false;
+        }
+    }
+    const bool hasSurfaceGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
+                                    inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
+    if (inputs.atmosphereLookupTextures != nullptr) {
+        if (!inputs.atmosphereLookupTextures->prepareFrame(
+                inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
+                resolvedDepthHeightPixels, options.viewport, hasSurfaceGeometry)) {
             return false;
         }
     }
@@ -150,6 +169,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.surfaceClipmap->bind(renderPass);
         inputs.volumetricCloudNoise->bind(renderPass, 3U);
         inputs.oceanWaveFieldTextures->bind(renderPass, 5U);
+        if (inputs.atmosphereLookupTextures != nullptr) {
+            inputs.atmosphereLookupTextures->bind(renderPass, 7U);
+            const AtmosphereLookupSamplingUniforms lookupUniforms = inputs.atmosphereLookupTextures->samplingUniforms();
+            SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 1U, &lookupUniforms, sizeof(lookupUniforms));
+        }
         const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
         SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
@@ -185,8 +209,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
                 useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat, inputs.depthTarget,
                 resolvedDepthWidthPixels, resolvedDepthHeightPixels, *inputs.surfaceClipmap,
-                *inputs.volumetricCloudNoise, *inputs.oceanWaveFieldTextures, preparedFrame.explorerView, 0.06f,
-                farPlaneMeters, useLinearHdrPipeline, options.viewport, waterBatches)) {
+                *inputs.volumetricCloudNoise, *inputs.oceanWaveFieldTextures, *inputs.atmosphereLookupTextures,
+                preparedFrame.explorerView, 0.06f, farPlaneMeters, useLinearHdrPipeline, options.viewport,
+                waterBatches)) {
             return false;
         }
     }

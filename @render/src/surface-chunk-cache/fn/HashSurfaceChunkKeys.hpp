@@ -11,6 +11,7 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,11 @@
 #include <vector>
 
 namespace derivean::render::world {
+
+[[nodiscard]] inline std::uint64_t allocateNextSurfaceChunkGeometryRevision() noexcept {
+    static std::atomic<std::uint64_t> nextGeometryRevision{1U};
+    return nextGeometryRevision.fetch_add(1U, std::memory_order_relaxed);
+}
 
 [[nodiscard]] inline std::uint64_t mixSurfaceChunkHash(std::uint64_t value) noexcept {
     value += 0x9e3779b97f4a7c15ULL;
@@ -115,6 +121,7 @@ inline void evictStaleStaticWaterHeightfieldSkirts(std::span<const glm::vec4> st
                 entry.transitionTargetHeightfieldWords[0U].w = chunk.w;
             }
         }
+        entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         return true;
     }
     if (entry.roofKind == SurfaceChunkRoofKind::Uniform || entry.roofKind == SurfaceChunkRoofKind::Transition) {
@@ -126,6 +133,7 @@ inline void evictStaleStaticWaterHeightfieldSkirts(std::span<const glm::vec4> st
         }
         entry.uniformRoofWords[0U].w = chunk.w;
         entry.roofKind = expectedKind;
+        entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         return true;
     }
     return false;

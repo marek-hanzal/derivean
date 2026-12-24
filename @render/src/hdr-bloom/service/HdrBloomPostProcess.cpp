@@ -50,17 +50,24 @@ bool HdrBloomPostProcess::initialize(const device::GraphicsDevice& graphicsDevic
         return false;
     }
 
-    downsamplePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
-        "hdr-bloom-downsample", hdrSceneTextureFormat, [&](SDL_GPUDevice* gpuDevice) {
-            return buildHdrBloomFullscreenPipeline(graphicsDevice, gpuDevice,
-                                                   "shader/hdr-bloom/HdrBloomDownsample.frag", 1U,
-                                                   hdrSceneTextureFormat, false);
-        });
-    upsamplePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
-        "hdr-bloom-upsample", hdrSceneTextureFormat, [&](SDL_GPUDevice* gpuDevice) {
-            return buildHdrBloomFullscreenPipeline(graphicsDevice, gpuDevice, "shader/hdr-bloom/HdrBloomUpsample.frag",
-                                                   1U, hdrSceneTextureFormat, true);
-        });
+    downsamplePipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/hdr-bloom/HdrBloomDownsample.comp",
+        .readWriteStorageTextureCount = 1U,
+        .uniformBufferCount = 1U,
+        .threadCountX = hdrBloomComputeThreadGroupSize,
+        .threadCountY = hdrBloomComputeThreadGroupSize,
+        .threadCountZ = 1U,
+        .samplerCount = 1U,
+    });
+    upsamplePipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/hdr-bloom/HdrBloomUpsample.comp",
+        .readWriteStorageTextureCount = 1U,
+        .uniformBufferCount = 1U,
+        .threadCountX = hdrBloomComputeThreadGroupSize,
+        .threadCountY = hdrBloomComputeThreadGroupSize,
+        .threadCountZ = 1U,
+        .samplerCount = 1U,
+    });
     if (downsamplePipeline_ == nullptr || upsamplePipeline_ == nullptr) {
         release();
         return false;
@@ -74,8 +81,7 @@ SDL_GPUGraphicsPipeline* HdrBloomPostProcess::acquireCompositePipeline(SDL_GPUTe
     }
     return graphicsDevice_->acquireCachedGraphicsPipeline(
         "hdr-bloom-composite", destinationFormat, [this, destinationFormat](SDL_GPUDevice* gpuDevice) {
-            return buildHdrBloomFullscreenPipeline(
-                *graphicsDevice_, gpuDevice, "shader/hdr-bloom/HdrBloomComposite.frag", 2U, destinationFormat, false);
+            return buildHdrBloomCompositePipeline(*graphicsDevice_, gpuDevice, destinationFormat);
         });
 }
 
@@ -88,7 +94,7 @@ SDL_GPUTexture* HdrBloomPostProcess::prepareSceneTarget(std::uint32_t widthPixel
     }
 
     releaseRenderTargets();
-    hdrSceneTexture_ = createHdrBloomColorTexture(device_, widthPixels, heightPixels);
+    hdrSceneTexture_ = createHdrSceneColorTexture(device_, widthPixels, heightPixels);
     if (hdrSceneTexture_ == nullptr) {
         return nullptr;
     }
@@ -98,7 +104,7 @@ SDL_GPUTexture* HdrBloomPostProcess::prepareSceneTarget(std::uint32_t widthPixel
     for (std::size_t mipIndex = 0U; mipIndex < hdrBloomMipCount; ++mipIndex) {
         mipWidth = std::max(1U, mipWidth / 2U);
         mipHeight = std::max(1U, mipHeight / 2U);
-        SDL_GPUTexture* mipTexture = createHdrBloomColorTexture(device_, mipWidth, mipHeight);
+        SDL_GPUTexture* mipTexture = createHdrBloomMipTexture(device_, mipWidth, mipHeight);
         if (mipTexture == nullptr) {
             releaseRenderTargets();
             return nullptr;
@@ -123,26 +129,20 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
         return false;
     }
 
-    // 1. Progressive 5-mip 13-tap Jimenez (2014) downsample pyramid with Karis average on pass 0.
+    // 1. Progressive 5-mip 13-tap Jimenez (2014) compute downsample pyramid with Karis average on pass 0.
     SDL_GPUTexture* sourceTexture = hdrSceneTexture_;
-    std::uint32_t sourceWidth = sceneWidthPixels_;
-    std::uint32_t sourceHeight = sceneHeightPixels_;
     for (std::size_t mipIndex = 0U; mipIndex < hdrBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips_[mipIndex];
-        const SDL_GPUColorTargetInfo colorTarget{
-            .texture = destinationMip.texture,
-            .load_op = SDL_GPU_LOADOP_DONT_CARE,
-            .store_op = SDL_GPU_STOREOP_STORE,
-        };
-        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &colorTarget, 1U, nullptr);
-        if (pass == nullptr) {
+        const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, false, 0U, 0U, 0U};
+        SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commands, &outputBinding, 1U, nullptr, 0U);
+        if (computePass == nullptr) {
             return false;
         }
         const HdrBloomDownsampleUniforms downsampleUniforms{
-            .texelSizeAndFlags =
+            .inverseDestinationAndFlags =
                 {
-                    1.0f / static_cast<float>(sourceWidth),
-                    1.0f / static_cast<float>(sourceHeight),
+                    1.0f / static_cast<float>(destinationMip.widthPixels),
+                    1.0f / static_cast<float>(destinationMip.heightPixels),
                     mipIndex == 0U ? 1.0f : 0.0f,
                     hdrSceneMaximumHalfFloatRadiance,
                 },
@@ -153,47 +153,45 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
                     2.0f * hdrBloomSoftKneeRadiance,
                     0.25f / hdrBloomSoftKneeRadiance,
                 },
+            .destinationDimensions = {destinationMip.widthPixels, destinationMip.heightPixels, 0U, 0U},
         };
         const SDL_GPUTextureSamplerBinding sourceBinding{sourceTexture, linearClampSampler_};
-        SDL_BindGPUGraphicsPipeline(pass, downsamplePipeline_);
-        SDL_BindGPUFragmentSamplers(pass, 0U, &sourceBinding, 1U);
-        SDL_PushGPUFragmentUniformData(commands, 0U, &downsampleUniforms, sizeof(downsampleUniforms));
-        SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
-        SDL_EndGPURenderPass(pass);
+        SDL_BindGPUComputePipeline(computePass, downsamplePipeline_);
+        SDL_BindGPUComputeSamplers(computePass, 0U, &sourceBinding, 1U);
+        SDL_PushGPUComputeUniformData(commands, 0U, &downsampleUniforms, sizeof(downsampleUniforms));
+        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(destinationMip.widthPixels),
+                               computeHdrBloomDispatchGroupCount(destinationMip.heightPixels), 1U);
+        SDL_EndGPUComputePass(computePass);
 
         sourceTexture = destinationMip.texture;
-        sourceWidth = destinationMip.widthPixels;
-        sourceHeight = destinationMip.heightPixels;
     }
 
-    // 2. Progressive 9-tap tent upsample pyramid with additive optical scatter accumulation.
+    // 2. Progressive 9-tap tent compute upsample pyramid accumulating in-place into each finer mip.
     for (std::size_t mipIndex = hdrBloomMipCount - 1U; mipIndex > 0U; --mipIndex) {
         const BloomMipTarget& coarseMip = bloomMips_[mipIndex];
         const BloomMipTarget& fineMip = bloomMips_[mipIndex - 1U];
-        const SDL_GPUColorTargetInfo colorTarget{
-            .texture = fineMip.texture,
-            .load_op = SDL_GPU_LOADOP_LOAD,
-            .store_op = SDL_GPU_STOREOP_STORE,
-        };
-        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &colorTarget, 1U, nullptr);
-        if (pass == nullptr) {
+        const SDL_GPUStorageTextureReadWriteBinding outputBinding{fineMip.texture, 0U, 0U, false, 0U, 0U, 0U};
+        SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commands, &outputBinding, 1U, nullptr, 0U);
+        if (computePass == nullptr) {
             return false;
         }
         const HdrBloomUpsampleUniforms upsampleUniforms{
-            .texelSizeAndWeights =
+            .inverseDestinationAndScatterWeight =
                 {
-                    1.0f / static_cast<float>(coarseMip.widthPixels),
-                    1.0f / static_cast<float>(coarseMip.heightPixels),
-                    hdrBloomFilterRadiusTexels,
+                    1.0f / static_cast<float>(fineMip.widthPixels),
+                    1.0f / static_cast<float>(fineMip.heightPixels),
                     hdrBloomUpsampleScatterWeight,
+                    0.0f,
                 },
+            .destinationDimensions = {fineMip.widthPixels, fineMip.heightPixels, 0U, 0U},
         };
         const SDL_GPUTextureSamplerBinding coarseBinding{coarseMip.texture, linearClampSampler_};
-        SDL_BindGPUGraphicsPipeline(pass, upsamplePipeline_);
-        SDL_BindGPUFragmentSamplers(pass, 0U, &coarseBinding, 1U);
-        SDL_PushGPUFragmentUniformData(commands, 0U, &upsampleUniforms, sizeof(upsampleUniforms));
-        SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
-        SDL_EndGPURenderPass(pass);
+        SDL_BindGPUComputePipeline(computePass, upsamplePipeline_);
+        SDL_BindGPUComputeSamplers(computePass, 0U, &coarseBinding, 1U);
+        SDL_PushGPUComputeUniformData(commands, 0U, &upsampleUniforms, sizeof(upsampleUniforms));
+        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(fineMip.widthPixels),
+                               computeHdrBloomDispatchGroupCount(fineMip.heightPixels), 1U);
+        SDL_EndGPUComputePass(computePass);
     }
 
     // 3. Composite subtle linear-HDR optical bloom strictly before AgX tone mapping and dithered sRGB encode.

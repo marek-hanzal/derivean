@@ -12,6 +12,8 @@
 #include "hdr-bloom/fn/EvaluateHdrBloomPrefilter.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
+#include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
@@ -1237,26 +1239,28 @@ struct SharedEdgeAuditMetrics {
     const SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout(-explorer.up);
     const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
 
-    const auto runSurfaceFrame = [&](const SurfaceRelief& activeRelief, bool cancelSubmission,
-                                     PresentedFrame::Surface* captureOut) -> bool {
+    const auto runSurfaceFrame = [&](PlanetSurfaceRenderer& targetRenderer, const SurfaceExplorer& activeExplorer,
+                                     const SurfaceChunkStream& activeStream, const SurfaceRelief& activeRelief,
+                                     bool cancelSubmission, PresentedFrame::Surface* captureOut) -> bool {
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
         if (commands == nullptr) {
             return false;
         }
-        const bool drawn = renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                         fixture.radiusMeters, aspectRatio, skyLayout, &activeRelief, options);
+        const bool drawn =
+            targetRenderer.draw(commands, colorTarget, depthTarget, skyTextures, activeExplorer, activeStream,
+                                fixture.radiusMeters, aspectRatio, skyLayout, &activeRelief, options);
         if (!drawn) {
             SDL_CancelGPUCommandBuffer(commands);
-            renderer.finishSubmission(false);
+            targetRenderer.finishSubmission(false);
             return false;
         }
         if (cancelSubmission) {
             SDL_CancelGPUCommandBuffer(commands);
-            renderer.finishSubmission(false);
+            targetRenderer.finishSubmission(false);
             return true;
         }
         const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
-        renderer.finishSubmission(submitted);
+        targetRenderer.finishSubmission(submitted);
         if (!submitted) {
             return false;
         }
@@ -1270,8 +1274,37 @@ struct SharedEdgeAuditMetrics {
         return true;
     };
 
+    const auto surfacesMatchPixelExact = [](const PresentedFrame::Surface& first,
+                                            const PresentedFrame::Surface& second) noexcept -> bool {
+        if (!first || !second || first->w != second->w || first->h != second->h) {
+            return false;
+        }
+        const std::size_t rowBytes = static_cast<std::size_t>(first->w) * 3U;
+        for (int row = 0; row < first->h; ++row) {
+            const auto* firstRow = static_cast<const std::uint8_t*>(first->pixels) + row * first->pitch;
+            const auto* secondRow = static_cast<const std::uint8_t*>(second->pixels) + row * second->pitch;
+            if (std::memcmp(firstRow, secondRow, rowBytes) != 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const auto renderFreshControlImage = [&](const SurfaceExplorer& activeExplorer,
+                                             const SurfaceChunkStream& activeStream, const SurfaceRelief& activeRelief,
+                                             PresentedFrame::Surface& captureOut) -> bool {
+        PlanetSurfaceRenderer freshRenderer;
+        if (!freshRenderer.initialize(graphicsDevice)) {
+            return false;
+        }
+        const bool drawn =
+            runSurfaceFrame(freshRenderer, activeExplorer, activeStream, activeRelief, false, &captureOut);
+        freshRenderer.release();
+        return drawn;
+    };
+
     PresentedFrame::Surface hotImage{nullptr, SDL_DestroySurface};
-    const bool hotDrawn = runSurfaceFrame(*hotRelief, false, &hotImage);
+    const bool hotDrawn = runSurfaceFrame(renderer, explorer, stream, *hotRelief, false, &hotImage);
     const std::size_t hotUploadBytes = renderer.lastUploadedGeometryBytes();
     const std::size_t dynamicChunkCount = renderer.dynamicFlowChunkCount();
     const PatchColorStatistics hotCenter =
@@ -1279,89 +1312,187 @@ struct SharedEdgeAuditMetrics {
             ? measureSurfacePatchColor(*hotImage, 0, 0, static_cast<int>(widthPixels), static_cast<int>(heightPixels))
             : PatchColorStatistics{};
 
-    const bool steadyHotDrawn = hotDrawn && runSurfaceFrame(*hotRelief, false, nullptr);
+    const bool steadyHotDrawn = hotDrawn && runSurfaceFrame(renderer, explorer, stream, *hotRelief, false, nullptr);
     const std::size_t steadyHotUploadBytes = renderer.lastUploadedGeometryBytes();
     const std::size_t steadyHotClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
 
-    const bool failedColdDrawn = steadyHotDrawn && runSurfaceFrame(*coldRelief, true, nullptr);
+    const bool failedColdDrawn =
+        steadyHotDrawn && runSurfaceFrame(renderer, explorer, stream, *coldRelief, true, nullptr);
     const std::size_t failedColdUploadBytes = renderer.lastUploadedGeometryBytes();
     const std::size_t failedColdStaticRemeshed = renderer.lastRemeshedStaticChunkCount();
     const std::size_t failedColdDynamicRemeshed = renderer.lastRemeshedDynamicChunkCount();
 
     PresentedFrame::Surface recoveredImage{nullptr, SDL_DestroySurface};
-    const bool retryColdDrawn = failedColdDrawn && runSurfaceFrame(*coldRelief, false, &recoveredImage);
+    const bool retryColdDrawn =
+        failedColdDrawn && runSurfaceFrame(renderer, explorer, stream, *coldRelief, false, &recoveredImage);
     const std::size_t retryColdUploadBytes = renderer.lastUploadedGeometryBytes();
     const std::size_t retryColdClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
 
-    const bool postRecoverySteadyDrawn = retryColdDrawn && runSurfaceFrame(*coldRelief, false, nullptr);
+    const bool postRecoverySteadyDrawn =
+        retryColdDrawn && runSurfaceFrame(renderer, explorer, stream, *coldRelief, false, nullptr);
     const std::size_t postRecoverySteadyUploadBytes = renderer.lastUploadedGeometryBytes();
     const std::size_t postRecoverySteadyClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
 
     // Render a fresh cold control with a brand-new PlanetSurfaceRenderer so pixel comparison requires zero thresholds.
-    PlanetSurfaceRenderer freshColdRenderer;
     PresentedFrame::Surface freshColdImage{nullptr, SDL_DestroySurface};
-    bool freshColdDrawn = false;
-    if (freshColdRenderer.initialize(graphicsDevice)) {
-        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-        if (commands != nullptr) {
-            const bool drawn =
-                freshColdRenderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                       fixture.radiusMeters, aspectRatio, skyLayout, coldRelief.get(), options);
-            if (!drawn) {
-                SDL_CancelGPUCommandBuffer(commands);
-                freshColdRenderer.finishSubmission(false);
-            } else {
-                const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
-                freshColdRenderer.finishSubmission(submitted);
-                if (submitted) {
-                    frame.publish({});
-                    freshColdImage = frame.download();
-                    freshColdDrawn =
-                        static_cast<bool>(freshColdImage) && freshColdImage->format == SDL_PIXELFORMAT_RGB24;
-                }
-            }
-        }
-        freshColdRenderer.release();
-    }
+    const bool freshColdDrawn = renderFreshControlImage(explorer, stream, *coldRelief, freshColdImage);
     const PatchColorStatistics freshColdCenter =
         freshColdImage ? measureSurfacePatchColor(*freshColdImage, 0, 0, static_cast<int>(widthPixels),
                                                   static_cast<int>(heightPixels))
                        : PatchColorStatistics{};
-    bool recoveredMatchesFreshColdPixelExact = recoveredImage && freshColdImage &&
-                                               recoveredImage->w == freshColdImage->w &&
-                                               recoveredImage->h == freshColdImage->h;
-    if (recoveredMatchesFreshColdPixelExact) {
-        const std::size_t rowBytes = static_cast<std::size_t>(recoveredImage->w) * 3U;
-        for (int row = 0; row < recoveredImage->h; ++row) {
-            const auto* recoveredRow =
-                static_cast<const std::uint8_t*>(recoveredImage->pixels) + row * recoveredImage->pitch;
-            const auto* freshRow =
-                static_cast<const std::uint8_t*>(freshColdImage->pixels) + row * freshColdImage->pitch;
-            if (std::memcmp(recoveredRow, freshRow, rowBytes) != 0) {
-                recoveredMatchesFreshColdPixelExact = false;
-                break;
-            }
+    const bool recoveredMatchesFreshColdPixelExact = surfacesMatchPixelExact(recoveredImage, freshColdImage);
+
+    // Cancel a frame that mutates the persistent GPU arena, then shift camera yaw/position so the retry frame draws a
+    // different visible chunk set overlapping the cancelled chunks plus >= 1 newly streamed chunk.
+    SurfaceExplorer shiftedCancelledExplorer = explorer;
+    shiftedCancelledExplorer.yawRadians = 0.55;
+    shiftedCancelledExplorer.pitchRadians = -0.55;
+    shiftedCancelledExplorer.chartMeters += glm::dvec2{24.0, 0.0};
+    SurfaceChunkStream shiftedCancelledStream{};
+    updateSurfaceChunkStream(shiftedCancelledStream, shiftedCancelledExplorer.chartMeters,
+                             shiftedCancelledExplorer.altitudeMeters);
+    const bool shiftedCancelledDrawn =
+        postRecoverySteadyDrawn &&
+        runSurfaceFrame(renderer, shiftedCancelledExplorer, shiftedCancelledStream, *coldRelief, true, nullptr);
+    const std::size_t shiftedCancelledUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t shiftedCancelledStaticRemeshed = renderer.lastRemeshedStaticChunkCount();
+
+    SurfaceExplorer shiftedRetryExplorer = shiftedCancelledExplorer;
+    shiftedRetryExplorer.yawRadians = 0.72;
+    shiftedRetryExplorer.chartMeters += glm::dvec2{8.0, 4.0};
+    SurfaceChunkStream shiftedRetryStream{};
+    updateSurfaceChunkStream(shiftedRetryStream, shiftedRetryExplorer.chartMeters, shiftedRetryExplorer.altitudeMeters);
+    PresentedFrame::Surface shiftedRecoveredImage{nullptr, SDL_DestroySurface};
+    const bool shiftedRetryDrawn =
+        shiftedCancelledDrawn &&
+        runSurfaceFrame(renderer, shiftedRetryExplorer, shiftedRetryStream, *coldRelief, false, &shiftedRecoveredImage);
+    const std::size_t shiftedRetryUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t shiftedRetryStaticRemeshed = renderer.lastRemeshedStaticChunkCount();
+    const bool postShiftedSteadyDrawn =
+        shiftedRetryDrawn &&
+        runSurfaceFrame(renderer, shiftedRetryExplorer, shiftedRetryStream, *coldRelief, false, nullptr);
+    const std::size_t postShiftedSteadyUploadBytes = renderer.lastUploadedGeometryBytes();
+    PresentedFrame::Surface freshShiftedImage{nullptr, SDL_DestroySurface};
+    const bool freshShiftedDrawn =
+        renderFreshControlImage(shiftedRetryExplorer, shiftedRetryStream, *coldRelief, freshShiftedImage);
+    const bool shiftedMatchesFreshPixelExact = surfacesMatchPixelExact(shiftedRecoveredImage, freshShiftedImage);
+
+    // Directly verify persistent GPU arena transaction rollback, spurious-replay elimination, and roof validation.
+    const auto makeValidHeightfieldChunk = [](std::uint64_t revision, float westMeters) {
+        CachedSurfaceChunkGeometry chunk{};
+        chunk.roofKind = SurfaceChunkRoofKind::Heightfield;
+        chunk.geometryRevision = revision;
+        chunk.heightfieldRoofWords.assign(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+        chunk.heightfieldRoofWords[0U] = {westMeters, 0.0f, 8.0f, 0.0f};
+        return chunk;
+    };
+    const CachedSurfaceChunkGeometry arenaChunkOne = makeValidHeightfieldChunk(101U, 0.0f);
+    const CachedSurfaceChunkGeometry arenaChunkTwo = makeValidHeightfieldChunk(102U, 8.0f);
+    const CachedSurfaceChunkGeometry arenaChunkThree = makeValidHeightfieldChunk(103U, 16.0f);
+    const CachedSurfaceChunkGeometry arenaChunkFour = makeValidHeightfieldChunk(104U, 24.0f);
+    CachedSurfaceChunkGeometry malformedHeightfieldChunk = arenaChunkOne;
+    malformedHeightfieldChunk.heightfieldRoofWords.resize(10U);
+    CachedSurfaceChunkGeometry malformedMixedChunk{};
+    malformedMixedChunk.roofKind = SurfaceChunkRoofKind::Mixed;
+    malformedMixedChunk.geometryRevision = 105U;
+    malformedMixedChunk.mixedRoofWords.resize(10U);
+    const std::array<const CachedSurfaceChunkGeometry*, 1U> malformedHeightfieldSpan{&malformedHeightfieldChunk};
+    const std::array<const CachedSurfaceChunkGeometry*, 1U> malformedMixedSpan{&malformedMixedChunk};
+    const bool rejectedMalformedRoofs = !canUploadSurfaceChunksViaPersistentArena(malformedHeightfieldSpan) &&
+                                        !canUploadSurfaceChunksViaPersistentArena(malformedMixedSpan);
+
+    SurfaceGeometryGpuBuffer arenaBuffer{};
+    const auto runArenaUpload = [&](std::span<const CachedSurfaceChunkGeometry* const> chunkSpan, bool cancelUpload,
+                                    std::size_t& uploadedBytesOut, bool& pendingMutationBeforeFinishOut,
+                                    std::size_t& residentCountBeforeFinishOut) -> bool {
+        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
+        if (commands == nullptr) {
+            return false;
         }
-    }
+        const bool uploaded =
+            uploadCachedSurfaceChunksToGpuBuffer(device, commands, arenaBuffer, chunkSpan, uploadedBytesOut);
+        pendingMutationBeforeFinishOut = arenaBuffer.arenaState.hasPendingArenaMutation;
+        residentCountBeforeFinishOut = arenaBuffer.arenaState.residentSlots.size();
+        if (!uploaded || cancelUpload) {
+            SDL_CancelGPUCommandBuffer(commands);
+            finishSurfaceGeometryGpuBufferSubmission(arenaBuffer, false);
+            return uploaded;
+        }
+        const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+        finishSurfaceGeometryGpuBufferSubmission(arenaBuffer, submitted);
+        return submitted;
+    };
+
+    const std::array<const CachedSurfaceChunkGeometry*, 2U> initialArenaChunks{&arenaChunkOne, &arenaChunkTwo};
+    const std::array<const CachedSurfaceChunkGeometry*, 3U> cancelledArenaChunks{&arenaChunkOne, &arenaChunkTwo,
+                                                                                 &arenaChunkThree};
+    const std::array<const CachedSurfaceChunkGeometry*, 4U> recoveredArenaChunks{&arenaChunkOne, &arenaChunkTwo,
+                                                                                 &arenaChunkThree, &arenaChunkFour};
+    std::size_t initialArenaBytes = 0U;
+    std::size_t identicalReuploadBytes = 0U;
+    std::size_t cancelledDeltaBytes = 0U;
+    std::size_t recoveredArenaBytes = 0U;
+    bool initialPendingMutation = false;
+    bool identicalPendingMutation = false;
+    bool cancelledPendingMutation = false;
+    bool recoveredPendingMutation = false;
+    std::size_t initialResidentBefore = 0U;
+    std::size_t identicalResidentBefore = 0U;
+    std::size_t cancelledResidentBefore = 0U;
+    std::size_t recoveredResidentBefore = 0U;
+
+    const bool arenaInitialSucceeded =
+        runArenaUpload(initialArenaChunks, false, initialArenaBytes, initialPendingMutation, initialResidentBefore) &&
+        initialPendingMutation && initialResidentBefore == 2U && arenaBuffer.arenaState.residentSlots.size() == 2U &&
+        !arenaBuffer.arenaState.hasPendingArenaMutation && !arenaBuffer.arenaState.requiresFullRebuild &&
+        !arenaBuffer.arenaState.hasLastUploadRecord;
+    const bool arenaNoSpuriousReplay = arenaInitialSucceeded &&
+                                       runArenaUpload(initialArenaChunks, false, identicalReuploadBytes,
+                                                      identicalPendingMutation, identicalResidentBefore) &&
+                                       !identicalPendingMutation && identicalReuploadBytes < initialArenaBytes &&
+                                       arenaBuffer.arenaState.residentSlots.size() == 2U &&
+                                       !arenaBuffer.arenaState.hasLastUploadRecord;
+    const bool arenaRollbackCleared =
+        arenaNoSpuriousReplay &&
+        runArenaUpload(cancelledArenaChunks, true, cancelledDeltaBytes, cancelledPendingMutation,
+                       cancelledResidentBefore) &&
+        cancelledPendingMutation && cancelledResidentBefore == 3U && arenaBuffer.arenaState.residentSlots.empty() &&
+        arenaBuffer.arenaState.requiresFullRebuild && !arenaBuffer.arenaState.hasPendingArenaMutation &&
+        !arenaBuffer.arenaState.hasLastUploadRecord;
+    const bool arenaFullRecoverySucceeded =
+        arenaRollbackCleared &&
+        runArenaUpload(recoveredArenaChunks, false, recoveredArenaBytes, recoveredPendingMutation,
+                       recoveredResidentBefore) &&
+        recoveredPendingMutation && recoveredResidentBefore == 4U && recoveredArenaBytes > cancelledDeltaBytes &&
+        arenaBuffer.arenaState.residentSlots.size() == 4U && !arenaBuffer.arenaState.requiresFullRebuild &&
+        !arenaBuffer.arenaState.hasPendingArenaMutation && !arenaBuffer.arenaState.hasLastUploadRecord;
+    releaseSurfaceGeometryGpuBuffer(device, arenaBuffer);
 
     skyTextures.release();
     renderer.release();
 
-    const bool passed = hotDrawn && hotUploadBytes > 0U && dynamicChunkCount > 0U &&
-                        hotCenter.meanRed > freshColdCenter.meanRed + 25.0 && steadyHotDrawn &&
-                        steadyHotUploadBytes == 0U && steadyHotClipmapTexels == 0U && failedColdDrawn &&
-                        failedColdUploadBytes > 0U && failedColdStaticRemeshed > 0U && failedColdDynamicRemeshed > 0U &&
-                        retryColdDrawn && retryColdUploadBytes == failedColdUploadBytes &&
-                        retryColdClipmapTexels > 0U && freshColdDrawn && recoveredMatchesFreshColdPixelExact &&
-                        postRecoverySteadyDrawn && postRecoverySteadyUploadBytes == 0U &&
-                        postRecoverySteadyClipmapTexels == 0U;
+    const bool passed =
+        hotDrawn && hotUploadBytes > 0U && dynamicChunkCount > 0U &&
+        hotCenter.meanRed > freshColdCenter.meanRed + 25.0 && steadyHotDrawn && steadyHotUploadBytes == 0U &&
+        steadyHotClipmapTexels == 0U && failedColdDrawn && failedColdUploadBytes > 0U &&
+        failedColdStaticRemeshed > 0U && failedColdDynamicRemeshed > 0U && retryColdDrawn &&
+        retryColdUploadBytes >= failedColdUploadBytes && retryColdClipmapTexels > 0U && freshColdDrawn &&
+        recoveredMatchesFreshColdPixelExact && postRecoverySteadyDrawn && postRecoverySteadyUploadBytes == 0U &&
+        postRecoverySteadyClipmapTexels == 0U && shiftedCancelledDrawn && shiftedCancelledUploadBytes > 0U &&
+        shiftedCancelledStaticRemeshed > 0U && shiftedRetryDrawn && shiftedRetryUploadBytes > 0U &&
+        shiftedRetryStaticRemeshed > 0U && postShiftedSteadyDrawn && postShiftedSteadyUploadBytes == 0U &&
+        freshShiftedDrawn && shiftedMatchesFreshPixelExact && rejectedMalformedRoofs && arenaFullRecoverySucceeded;
     std::printf("  [submit-retry] hotBytes=%zu dynChunks=%zu hotRed=%.1f coldRed=%.2f | steadyHot=%zu | "
                 "failedCold=%zu (static=%zu dyn=%zu) | retryBytes=%zu retryClipmap=%zu pixelExact=%d | "
-                "postSteady=%zu/%zu\n",
+                "postSteady=%zu/%zu | shiftedCancel=%zu(remesh=%zu) shiftedRetry=%zu(remesh=%zu) pixelExact=%d | "
+                "arenaDirect=%d/%d/%d/%d\n",
                 hotUploadBytes, dynamicChunkCount, hotCenter.meanRed, freshColdCenter.meanRed, steadyHotUploadBytes,
                 failedColdUploadBytes, failedColdStaticRemeshed, failedColdDynamicRemeshed, retryColdUploadBytes,
                 retryColdClipmapTexels, recoveredMatchesFreshColdPixelExact ? 1 : 0, postRecoverySteadyUploadBytes,
-                postRecoverySteadyClipmapTexels);
+                postRecoverySteadyClipmapTexels, shiftedCancelledUploadBytes, shiftedCancelledStaticRemeshed,
+                shiftedRetryUploadBytes, shiftedRetryStaticRemeshed, shiftedMatchesFreshPixelExact ? 1 : 0,
+                rejectedMalformedRoofs ? 1 : 0, arenaNoSpuriousReplay ? 1 : 0, arenaRollbackCleared ? 1 : 0,
+                arenaFullRecoverySucceeded ? 1 : 0);
     if (!passed) {
         std::fprintf(stderr, "[submit-retry] PlanetSurfaceRenderer failed-submission recovery FAILED.\n");
     }
@@ -1873,6 +2004,89 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyHighSpeedFineChunkCoherence(HighReliefColumnFixture& fixture) {
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, fixture.radiusMeters);
+    explorer.flying = true;
+    explorer.altitudeMeters = 25.0;
+    explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
+
+    const std::array<glm::vec4, 3U> fineChunks{
+        glm::vec4{0.0f, 0.0f, 4.0f, 0.0f},
+        glm::vec4{4.0f, 0.0f, 4.0f, 0.0f},
+        glm::vec4{200.0f, 200.0f, 4.0f, 0.0f},
+    };
+    auto baseRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    SurfaceChunkGeometryCache cache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolved;
+    std::size_t remeshed = 0U;
+
+    const auto allHaveRoofKind = [&](SurfaceChunkRoofKind expectedKind, bool expectedHighSpeedFlag) noexcept {
+        if (resolved.size() != fineChunks.size()) {
+            return false;
+        }
+        for (const CachedSurfaceChunkGeometry* entry : resolved) {
+            if (entry == nullptr || entry->roofKind != expectedKind ||
+                entry->bakedAsHighSpeedHeightfield != expectedHighSpeedFlag) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    cache.beginFrame();
+    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
+                              remeshed);
+    const bool hoverMixed = remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
+
+    explorer.lastObservedFlightVelocityMetersPerSecond = {250.0, 0.0};
+    cache.beginFrame();
+    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
+                              remeshed);
+    const bool fastSwitchedTogether =
+        remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Heightfield, true);
+
+    cache.beginFrame();
+    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
+                              remeshed);
+    const bool fastSteadyIdle = remeshed == 0U && allHaveRoofKind(SurfaceChunkRoofKind::Heightfield, true);
+
+    const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    const auto forecast = makeTestBolideCraterForecast(fixture.siteDirection, 9201U, 10.0f, 3.0f, 0.8f,
+                                                       0.25 * std::numbers::pi, 1.5, 13'907.0);
+    auto craterLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    craterLedger->ledgerRevision = 1U;
+    craterLedger->thermalBucketRevision = 1U;
+    craterLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 2.0);
+    if (!craterLedger->craters.append(
+            engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog))) {
+        return false;
+    }
+    auto craterRelief = attachLiveBolideCraterLedger(baseRelief, craterLedger);
+
+    cache.beginFrame();
+    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, craterRelief.get(), nullptr, resolved,
+                              remeshed);
+    const bool fastOverlaySwitchedBackTogether =
+        remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
+
+    cache.beginFrame();
+    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, craterRelief.get(), nullptr, resolved,
+                              remeshed);
+    const bool fastOverlaySteadyIdle = remeshed == 0U && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
+
+    const bool passed = hoverMixed && fastSwitchedTogether && fastSteadyIdle && fastOverlaySwitchedBackTogether &&
+                        fastOverlaySteadyIdle;
+    std::printf("  [high-speed-4m] hoverMixed=%d fastSwitch=%d fastIdle=%d overlaySwitch=%d overlayIdle=%d\n",
+                hoverMixed ? 1 : 0, fastSwitchedTogether ? 1 : 0, fastSteadyIdle ? 1 : 0,
+                fastOverlaySwitchedBackTogether ? 1 : 0, fastOverlaySteadyIdle ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[high-speed-4m] High-speed 4 m chunk coherence verification FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -1961,7 +2175,7 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
-           verifyHeightfieldCompactionAndCachingContracts();
+           verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts();
 }
 
 } // namespace derivean::application::test

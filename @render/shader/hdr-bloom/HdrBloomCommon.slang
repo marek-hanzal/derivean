@@ -10,15 +10,19 @@ struct HdrBloomVertexOutput {
 };
 
 struct HdrBloomDownsampleUniforms {
-    // xy: 1.0 / sourceDimensions, z: applyPrefilterAndKaris (>0.5), w: maximumHalfFloatRadiance.
-    float4 texelSizeAndFlags;
+    // xy: 1.0 / destinationDimensions, z: applyPrefilterAndKaris (>0.5), w: maximumHalfFloatRadiance.
+    float4 inverseDestinationAndFlags;
     // x: threshold, y: threshold - softKnee, z: 2.0 * softKnee, w: 0.25 / softKnee.
     float4 thresholdAndKnee;
+    // x: destinationWidthPixels, y: destinationHeightPixels, zw: reserved.
+    uint4 destinationDimensions;
 };
 
 struct HdrBloomUpsampleUniforms {
-    // xy: 1.0 / sourceDimensions, z: filterRadiusTexels, w: upsampleScatterWeight.
-    float4 texelSizeAndWeights;
+    // xy: 1.0 / destinationDimensions, z: upsampleScatterWeight, w: reserved.
+    float4 inverseDestinationAndScatterWeight;
+    // x: destinationWidthPixels, y: destinationHeightPixels, zw: reserved.
+    uint4 destinationDimensions;
 };
 
 struct HdrBloomCompositeUniforms {
