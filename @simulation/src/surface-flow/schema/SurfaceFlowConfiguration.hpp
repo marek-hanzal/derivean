@@ -15,6 +15,8 @@ struct SurfaceFlowConfiguration {
     double conjugateGradientRelativeTolerance = defaultConjugateGradientRelativeTolerance;
     std::uint32_t maximumConjugateGradientIterations = defaultMaximumConjugateGradientIterations;
     double volumeConservationRelativeTolerance = defaultVolumeConservationRelativeTolerance;
+    // Casulli & Cattani (1994) semi-implicit free-surface weighting theta in [0.5, 1.0]; 1.0 preserves backward Euler.
+    double freeSurfaceImplicitnessTheta = 1.0;
     bool enableThermalEvolution = true;
     bool enablePhaseExchange = true;
     bool enableViscousHeating = true;

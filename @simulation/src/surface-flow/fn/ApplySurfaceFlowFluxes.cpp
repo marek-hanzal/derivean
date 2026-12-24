@@ -44,6 +44,9 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
     workspace.cellOutflowLimiterScales.resize(cellCount);
     workspace.nextMobileVolumesCubicMeters.resize(cellCount);
     workspace.chunkFlags.resize(cellChunkCount);
+    const double freeSurfaceImplicitnessTheta = std::isfinite(configuration.freeSurfaceImplicitnessTheta)
+                                                    ? std::clamp(configuration.freeSurfaceImplicitnessTheta, 0.5, 1.0)
+                                                    : 1.0;
 
     dispatchSurfaceFlowChunks(edgeCount, parallelEdgeChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelEdgeChunkSize;
@@ -51,19 +54,27 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
         for (std::size_t edgeIndex = begin; edgeIndex < end; ++edgeIndex) {
             const auto& edge = graph.edges[edgeIndex];
             if (!(workspace.edgeWetDepthsMeters[edgeIndex] > 0.0)) {
+                workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex] = 0.0;
                 workspace.edgeVolumeFluxesCubicMeters[edgeIndex] = 0.0;
                 continue;
             }
-            const double nextFirstHead =
-                workspace.initialHeadsMeters[edge.firstCellIndex] + workspace.deltaDepthMeters[edge.firstCellIndex];
-            const double nextSecondHead =
-                workspace.initialHeadsMeters[edge.secondCellIndex] + workspace.deltaDepthMeters[edge.secondCellIndex];
-            const double rawDischarge =
-                workspace.edgeDragFactors[edgeIndex] * state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] -
-                workspace.edgeConductivitiesCubicMetersPerSecond[edgeIndex] *
-                    ((nextSecondHead - nextFirstHead) / edge.centerDistanceMeters);
+            const double previousDischarge = state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex];
+            const double weightedFirstHead =
+                workspace.initialHeadsMeters[edge.firstCellIndex] +
+                freeSurfaceImplicitnessTheta * workspace.deltaDepthMeters[edge.firstCellIndex];
+            const double weightedSecondHead =
+                workspace.initialHeadsMeters[edge.secondCellIndex] +
+                freeSurfaceImplicitnessTheta * workspace.deltaDepthMeters[edge.secondCellIndex];
+            const double rawNextDischarge = workspace.edgeDragFactors[edgeIndex] * previousDischarge -
+                                            workspace.edgeConductivitiesCubicMetersPerSecond[edgeIndex] *
+                                                ((weightedSecondHead - weightedFirstHead) / edge.centerDistanceMeters);
+            workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex] = rawNextDischarge;
+            const double fluxDischarge = freeSurfaceImplicitnessTheta < 1.0
+                                             ? (freeSurfaceImplicitnessTheta * rawNextDischarge +
+                                                (1.0 - freeSurfaceImplicitnessTheta) * previousDischarge)
+                                             : rawNextDischarge;
             workspace.edgeVolumeFluxesCubicMeters[edgeIndex] =
-                stepDurationSeconds * edge.edgeLengthMeters * rawDischarge;
+                stepDurationSeconds * edge.edgeLengthMeters * fluxDischarge;
         }
     });
 
@@ -104,7 +115,19 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
             const auto& edge = graph.edges[edgeIndex];
             const double previousDischarge = state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex];
             const double limitedFlux = workspace.edgeVolumeFluxesCubicMeters[edgeIndex];
-            const double finalDischarge = limitedFlux / (stepDurationSeconds * edge.edgeLengthMeters);
+            double finalDischarge = 0.0;
+            if (freeSurfaceImplicitnessTheta == 1.0) {
+                finalDischarge = limitedFlux / (stepDurationSeconds * edge.edgeLengthMeters);
+            } else if (workspace.edgeWetDepthsMeters[edgeIndex] > 0.0) {
+                const double rawNextDischarge = workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex];
+                const double rawFlux = stepDurationSeconds * edge.edgeLengthMeters *
+                                       (freeSurfaceImplicitnessTheta * rawNextDischarge +
+                                        (1.0 - freeSurfaceImplicitnessTheta) * previousDischarge);
+                const double limiterScale = (limitedFlux == rawFlux || !(std::abs(rawFlux) > 1.0e-30))
+                                                ? 1.0
+                                                : std::clamp(limitedFlux / rawFlux, 0.0, 1.0);
+                finalDischarge = rawNextDischarge * limiterScale;
+            }
             state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] = finalDischarge;
             chunkMaximumDischarge = std::max(chunkMaximumDischarge, std::abs(finalDischarge));
 

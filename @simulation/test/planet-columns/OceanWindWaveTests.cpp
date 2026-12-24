@@ -601,6 +601,67 @@ bool checkOceanWindWaveCoreLaws() {
                              fullRootMeanSquare, chopOnlyRootMeanSquare);
                 passed = false;
             }
+
+            // (5) Coastal chop-only fast-path at depth = 40 m (above ~34.4 m threshold, below 489 m swell threshold)
+            //     matches deep-water chop variance within < 1e-4 while skipping shallow tanh dispersion loops.
+            DispersiveOceanWaveQuery coastalChopQuery = chopOnlyQuery;
+            coastalChopQuery.localWaterDepthMeters = 40.0;
+            const auto preparedCoastalChop = detail::prepareDispersiveOceanWaveState(coastalChopQuery);
+            if (!preparedCoastalChop.valid || preparedCoastalChop.swellRootVarianceMeters != 0.0 ||
+                std::abs(preparedCoastalChop.chopRootVarianceMeters - preparedChopOnly.chopRootVarianceMeters) >
+                    1.0e-5) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: coastal chop-only fast-path mismatch at 40 m depth "
+                             "(coastalChop=%.6f deepChop=%.6f)\n",
+                             preparedCoastalChop.chopRootVarianceMeters, preparedChopOnly.chopRootVarianceMeters);
+                passed = false;
+            }
+
+            // (6) True 2D multi-directional wave propagation flux vector from cached 64x64 Hilbert conjugate:
+            //     strong positive along-wind correlation with elevation, genuine non-zero cross-wind oblique flux
+            //     from Hasselmann spreading, and matching total RMS magnitude.
+            DispersiveOceanWaveQuery directionalFluxQuery = deepQuery;
+            directionalFluxQuery.significantWaveHeightMeters = 2.4;
+            directionalFluxQuery.peakWavePeriodSeconds = 7.5;
+            directionalFluxQuery.elapsedSeconds = 18.0;
+            directionalFluxQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+            directionalFluxQuery.filterWidthMeters = 2.5;
+            directionalFluxQuery.computeDirectionalWaveFlux = true;
+            double elevationSquaredTotal = 0.0;
+            double alongFluxSquaredTotal = 0.0;
+            double crossFluxSquaredTotal = 0.0;
+            double alongElevationCrossProduct = 0.0;
+            constexpr std::size_t fluxGridSamples = 16U;
+            for (std::size_t rowIndex = 0U; rowIndex < fluxGridSamples; ++rowIndex) {
+                const double crossMeters = static_cast<double>(rowIndex) * 7.5;
+                for (std::size_t columnIndex = 0U; columnIndex < fluxGridSamples; ++columnIndex) {
+                    const double alongMeters = static_cast<double>(columnIndex) * 7.5;
+                    directionalFluxQuery.surfaceDirectionUnit =
+                        core::normalizeVector({directionalFluxQuery.planetRadiusMeters, crossMeters, alongMeters});
+                    const auto fluxSample = evaluateDispersiveOceanWaveSurface(directionalFluxQuery);
+                    const double alongFluxMeters = fluxSample.wavePropagationFluxWorldMeters.coordinateZ;
+                    const double crossFluxMeters = fluxSample.wavePropagationFluxWorldMeters.coordinateY;
+                    elevationSquaredTotal += fluxSample.elevationDeltaMeters * fluxSample.elevationDeltaMeters;
+                    alongFluxSquaredTotal += alongFluxMeters * alongFluxMeters;
+                    crossFluxSquaredTotal += crossFluxMeters * crossFluxMeters;
+                    alongElevationCrossProduct += fluxSample.elevationDeltaMeters * alongFluxMeters;
+                }
+            }
+            const double alongCorrelation = alongElevationCrossProduct /
+                                            std::sqrt(std::max(elevationSquaredTotal * alongFluxSquaredTotal, 1.0e-18));
+            const double crossToAlongRootMeanSquareRatio =
+                std::sqrt(crossFluxSquaredTotal / std::max(alongFluxSquaredTotal, 1.0e-18));
+            const double totalFluxToElevationRootMeanSquareRatio =
+                std::sqrt((alongFluxSquaredTotal + crossFluxSquaredTotal) / std::max(elevationSquaredTotal, 1.0e-18));
+            if (!(alongCorrelation > 0.80) || !(crossToAlongRootMeanSquareRatio > 0.20) ||
+                !(totalFluxToElevationRootMeanSquareRatio > 0.75 && totalFluxToElevationRootMeanSquareRatio < 1.35)) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: 2D multi-directional wave flux failed "
+                             "(alongCorr=%.4f crossRatio=%.4f totalRatio=%.4f)\n",
+                             alongCorrelation, crossToAlongRootMeanSquareRatio,
+                             totalFluxToElevationRootMeanSquareRatio);
+                passed = false;
+            }
         }
 
         // Intermediate-depth Airy shoaling increase before breaking (depth = 4.5 m vs deep 4000 m, H_s = 1.2 m).

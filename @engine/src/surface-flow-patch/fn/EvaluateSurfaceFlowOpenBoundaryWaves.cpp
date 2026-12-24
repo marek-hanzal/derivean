@@ -16,22 +16,6 @@ constexpr double openBoundaryWaveSmoothRampDurationSeconds = 1.5;
 constexpr double maximumBoundaryWaveTroughDepthFraction = 0.40;
 constexpr double maximumBoundaryWaveCrestDepthFraction = 0.65;
 
-[[nodiscard]] glm::dvec3 computeSphereTangentWaveDirectionUnit(glm::dvec3 surfaceDirectionUnit,
-                                                               glm::dvec3 rawWaveDirectionUnit) noexcept {
-    if (std::isfinite(rawWaveDirectionUnit.x) && std::isfinite(rawWaveDirectionUnit.y) &&
-        std::isfinite(rawWaveDirectionUnit.z)) {
-        const glm::dvec3 tangentWaveDirection =
-            rawWaveDirectionUnit - surfaceDirectionUnit * glm::dot(rawWaveDirectionUnit, surfaceDirectionUnit);
-        const double tangentLength = glm::length(tangentWaveDirection);
-        if (tangentLength > 1.0e-12) {
-            return tangentWaveDirection / tangentLength;
-        }
-    }
-    const glm::dvec3 referenceAxis =
-        std::abs(surfaceDirectionUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-    return glm::normalize(glm::cross(referenceAxis, surfaceDirectionUnit));
-}
-
 } // namespace
 
 void accumulatePatchOceanWaveForcingSample(
@@ -119,7 +103,8 @@ void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& pa
                                                    ? std::max(0.0, patch.cellSubmergedAbyssalDepthsMeters[cellIndex])
                                                    : 0.0;
     const double localTotalWaterDepthMeters = cell.mobileDepthMeters + submergedAbyssalDepthMeters;
-    const double resolvedGridFilterWidthMeters = std::max(2.0 * patch.cellSpacingMeters, 0.25);
+    // 1.25 * cellSpacingMeters (2.5 m on 2 m grid) admits 12..25 m cross-sea wave components cleanly above Nyquist.
+    const double resolvedGridFilterWidthMeters = std::max(1.25 * patch.cellSpacingMeters, 0.25);
 
     const simulation::columnHydrosphere::DispersiveOceanWaveSample waveSample =
         simulation::columnHydrosphere::evaluateDispersiveOceanWaveSurface(
@@ -140,6 +125,7 @@ void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& pa
                 .seaIceThicknessMeters = patch.oceanWaveForcing.seaIceThicknessMeters,
                 .marginalIcePenetrationMeters = patch.oceanWaveForcing.marginalIcePenetrationMeters,
                 .floatingFloeDiameterMeters = 0.0,
+                .computeDirectionalWaveFlux = true,
             });
     if (!std::isfinite(waveSample.elevationDeltaMeters)) {
         return;
@@ -149,13 +135,28 @@ void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& pa
         smoothRamp * std::clamp(waveSample.elevationDeltaMeters,
                                 -maximumBoundaryWaveTroughDepthFraction * cell.mobileDepthMeters,
                                 maximumBoundaryWaveCrestDepthFraction * cell.mobileDepthMeters);
-    const glm::dvec3 tangentWaveDirectionUnit =
-        computeSphereTangentWaveDirectionUnit(surfaceDirectionUnit, patch.oceanWaveForcing.dominantWaveDirectionUnit);
-    const double outwardDirectionProjection =
-        computeCellOpenBoundaryOutwardProjection(patch, row, column, openSidesMask, tangentWaveDirectionUnit);
+    glm::dvec3 boundedWaveFluxWorldMeters{
+        waveSample.wavePropagationFluxWorldMeters.coordinateX,
+        waveSample.wavePropagationFluxWorldMeters.coordinateY,
+        waveSample.wavePropagationFluxWorldMeters.coordinateZ,
+    };
+    const double rawFluxMagnitudeMeters = glm::length(boundedWaveFluxWorldMeters);
+    const double maximumFluxMagnitudeMeters =
+        (waveSample.elevationDeltaMeters < 0.0 ? maximumBoundaryWaveTroughDepthFraction
+                                               : maximumBoundaryWaveCrestDepthFraction) *
+        cell.mobileDepthMeters;
+    if (!std::isfinite(rawFluxMagnitudeMeters)) {
+        boundedWaveFluxWorldMeters = glm::dvec3{0.0, 0.0, 0.0};
+    } else {
+        if (rawFluxMagnitudeMeters > maximumFluxMagnitudeMeters && rawFluxMagnitudeMeters > 1.0e-12) {
+            boundedWaveFluxWorldMeters *= (maximumFluxMagnitudeMeters / rawFluxMagnitudeMeters);
+        }
+        boundedWaveFluxWorldMeters *= smoothRamp;
+    }
+    const double outwardFluxProjectionMeters =
+        computeCellOpenBoundaryOutwardProjection(patch, row, column, openSidesMask, boundedWaveFluxWorldMeters);
     waveElevationMetersOut = boundedWaveElevationMeters;
-    waveOutwardDischargeSquareMetersPerSecondOut =
-        waveCelerityMetersPerSecond * boundedWaveElevationMeters * outwardDirectionProjection;
+    waveOutwardDischargeSquareMetersPerSecondOut = waveCelerityMetersPerSecond * outwardFluxProjectionMeters;
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -2528,6 +2528,43 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 return false;
             }
         }
+
+        // (d) Disconnected wet basins (|H_0 - H_1| > 1.0 m) hold flat dominant basin water level rather than tilting
+        //     across a 110 km Delaunay triangle, and dry sub-sea-level basins never tilt ocean water downward.
+        surfaceExplorer::SurfaceHydrosphereReliefFields disconnectedBasinFields{};
+        disconnectedBasinFields.cellWaterDepthMeters = {2000.0f, 50.0f, 0.0f};
+        disconnectedBasinFields.cellWaterSurfaceElevationMeters = {0.0, 400.0, 600.0};
+        double oceanDominantElevation = -200.0;
+        double alpineLakeDominantElevation = 360.0;
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(disconnectedBasinFields, {0U, 1U, 2U}, {0.60, 0.25, 0.15},
+                                                           sampleUnit, radiusMeters, 42U, 288.0, oceanDominantElevation,
+                                                           nullptr, 0.25);
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(disconnectedBasinFields, {0U, 1U, 2U}, {0.25, 0.60, 0.15},
+                                                           sampleUnit, radiusMeters, 42U, 288.0,
+                                                           alpineLakeDominantElevation, nullptr, 0.25);
+
+        surfaceExplorer::SurfaceHydrosphereReliefFields subSeaDryBasinFields{};
+        subSeaDryBasinFields.cellWaterDepthMeters = {2000.0f, 0.0f, 0.0f};
+        subSeaDryBasinFields.cellWaterSurfaceElevationMeters = {0.0, -500.0, -500.0};
+        double wetSideSubSeaElevation = -400.0;
+        double drySideSubSeaElevation = -400.0;
+        surfaceExplorer::OceanAndSeaIceSurfaceDecomposition drySideSubSeaDecomposition{};
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(subSeaDryBasinFields, {0U, 1U, 2U}, {0.65, 0.20, 0.15},
+                                                           sampleUnit, radiusMeters, 42U, 288.0, wetSideSubSeaElevation,
+                                                           nullptr, 0.25);
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(subSeaDryBasinFields, {0U, 1U, 2U}, {0.45, 0.30, 0.25},
+                                                           sampleUnit, radiusMeters, 42U, 288.0, drySideSubSeaElevation,
+                                                           nullptr, 0.25, &drySideSubSeaDecomposition);
+        if (std::abs(oceanDominantElevation - 0.0) > 1.0e-9 || std::abs(alpineLakeDominantElevation - 400.0) > 1.0e-9 ||
+            std::abs(wetSideSubSeaElevation - 0.0) > 1.0e-9 || std::abs(drySideSubSeaElevation - (-400.0)) > 1.0e-9 ||
+            drySideSubSeaDecomposition.hasWater) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: disconnected/sub-sea basin water tilted "
+                         "(ocean=%.3f lake=%.3f wetSubSea=%.3f drySubSea=%.3f dryHasWater=%d)\n",
+                         oceanDominantElevation, alpineLakeDominantElevation, wetSideSubSeaElevation,
+                         drySideSubSeaElevation, drySideSubSeaDecomposition.hasWater ? 1 : 0);
+            return false;
+        }
     }
 
     // 6. Sea-ice Jolt collision tile must not collapse interior floe/lead steps when hasImpactCraters == false and

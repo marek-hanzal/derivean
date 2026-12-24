@@ -74,8 +74,6 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
         }
     }
     const float2 chartMeters = chunkHeader.xy + roofVertex.grid * spacingMeters;
-    const float3 outwardNormal = normalize(float3(chartMeters.x / planetRadiusMeters, 1.0,
-                                                  chartMeters.y / planetRadiusMeters));
 
     int2 firstCorner;
     int2 secondCorner;
@@ -106,14 +104,12 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
                                       spacingMeters, planetRadiusMeters) +
             evaluateWaterCornerNormal(secondCorner, continuousElevationBaseWord, paddedVerticesPerSide, chunkHeader.xy,
                                       spacingMeters, planetRadiusMeters));
-        const float3 finalNormal =
-            morphOnlyShoreline ? continuousNormal : normalize(lerp(outwardNormal, continuousNormal, morph));
         float4 outputWaterAttributes = cellAttributes.waterAttributes;
         if (morphOnlyShoreline) {
             outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
         }
         return buildWaterVertexOutput(
-            0.5 * (projectWaterSurfaceClip(firstPoint) + projectWaterSurfaceClip(secondPoint)), finalNormal,
+            0.5 * (projectWaterSurfaceClip(firstPoint) + projectWaterSurfaceClip(secondPoint)), continuousNormal,
             0.5 * (firstPoint + secondPoint), chartMeters, 0.5 * (firstMorphed + secondMorphed), planetRadiusMeters,
             outputWaterAttributes, float4(cellAttributes.localWaveExposure, 1.0 - morph, 0.0, 0.0), 1u);
     }
@@ -129,14 +125,12 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
     const float3 continuousNormal = evaluateWaterCornerNormal(
         firstCorner, continuousElevationBaseWord, paddedVerticesPerSide, chunkHeader.xy, spacingMeters,
         planetRadiusMeters);
-    const float3 finalNormal =
-        morphOnlyShoreline ? continuousNormal : normalize(lerp(outwardNormal, continuousNormal, morph));
     float4 outputWaterAttributes = cellAttributes.waterAttributes;
     if (morphOnlyShoreline) {
         outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
     }
     return buildWaterVertexOutput(
-        projectWaterSurfaceClip(chartPointMeters), finalNormal, chartPointMeters, chartMeters, elevationMeters,
+        projectWaterSurfaceClip(chartPointMeters), continuousNormal, chartPointMeters, chartMeters, elevationMeters,
         planetRadiusMeters, outputWaterAttributes,
         float4(cellAttributes.localWaveExposure, 1.0 - morph, 0.0, 0.0), 1u);
 }
@@ -188,7 +182,8 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelWall(uint vertexIdentifier, uint in
     const float3 geometricWallNormal = normalize(cross(tangentVector, outwardNormal));
     const float3 continuousNormal =
         computeSlopeNormalOnChart(chartMeters, morphAttributes.z, morphAttributes.w, planetRadiusMeters);
-    const float3 finalNormal = normalize(lerp(geometricWallNormal, continuousNormal, morph));
+    // Subtle liquid-meniscus bevel preserves crisp 3D stepped wave walls without raw 90-degree flat-mirror artifacts.
+    const float3 finalNormal = normalize(lerp(continuousNormal, geometricWallNormal, 0.20 * (1.0 - morph)));
 
     float3 chartPointMeters;
     const float4 clipPosition =

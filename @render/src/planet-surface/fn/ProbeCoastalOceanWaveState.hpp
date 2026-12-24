@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/fn/OceanWaveFieldCaches.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -13,13 +14,12 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
-#include <numbers>
 
 namespace derivean::render::world {
 
-inline constexpr float minimumActiveOceanWaveHeightMeters = 1.0e-4f;
-inline constexpr float minimumActiveOceanWavePeriodSeconds = 0.1f;
-inline constexpr double offshoreOceanProbeDepthThresholdMeters = 5.0;
+inline constexpr float minimumActiveOceanWaveHeightMeters = detail::cacheMinimumActiveWaveHeightMeters;
+inline constexpr float minimumActiveOceanWavePeriodSeconds = detail::cacheMinimumActiveWavePeriodSeconds;
+inline constexpr double offshoreOceanProbeDepthThresholdMeters = detail::cacheOffshoreProbeDepthThresholdMeters;
 inline constexpr double minimumHorizonOceanProbeDistanceMeters = 4000.0;
 inline constexpr double maximumHorizonOceanProbeDistanceMeters = 180000.0;
 
@@ -29,112 +29,6 @@ inline constexpr double maximumHorizonOceanProbeDistanceMeters = 180000.0;
            decomposition.oceanSignificantWaveHeightMeters > minimumActiveOceanWaveHeightMeters &&
            decomposition.oceanPeakWavePeriodSeconds > minimumActiveOceanWavePeriodSeconds;
 }
-
-namespace detail {
-
-struct NearestActiveOceanCellCacheKey {
-    const void* planetaryPointer = nullptr;
-    const void* waveHeightsDataPointer = nullptr;
-    std::uint64_t planetSeed = 0U;
-    std::uint64_t sourceRunIdentity = 0U;
-    std::uint64_t sourceMatterRevision = 0U;
-    std::size_t cellCount = 0U;
-    std::uint32_t observerTriangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    std::int32_t latitudeBucket = 0;
-    std::int32_t longitudeBucket = 0;
-    std::array<float, 3U> boundaryWaveHeights{};
-    [[nodiscard]] bool operator==(const NearestActiveOceanCellCacheKey&) const noexcept = default;
-};
-
-struct NearestActiveOceanCellCacheEntry {
-    bool populated = false;
-    bool foundCell = false;
-    std::size_t chosenCellIndex = 0U;
-    NearestActiveOceanCellCacheKey key{};
-};
-
-[[nodiscard]] inline bool isHydrosphereCellActiveOcean(
-    const engine::surfaceExplorer::SurfaceHydrosphereReliefFields& hydrosphere, std::size_t cellIndex) noexcept {
-    return hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f &&
-           hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex] > minimumActiveOceanWaveHeightMeters &&
-           hydrosphere.cellOceanPeakWavePeriodSeconds[cellIndex] > minimumActiveOceanWavePeriodSeconds;
-}
-
-[[nodiscard]] inline NearestActiveOceanCellCacheKey buildNearestActiveOceanCellCacheKey(
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, const glm::dvec3& observerDirectionWorld,
-    std::uint32_t observerTriangleHint) noexcept {
-    const std::size_t cellCount = planetary.grid->totalCellCount;
-    const auto& waveHeights = planetary.hydrosphere.cellOceanSignificantWaveHeightMeters;
-    constexpr double radiansToHalfDegreeBuckets = 360.0 / std::numbers::pi;
-    return {
-        &planetary,
-        waveHeights.data(),
-        planetary.planetSeed,
-        planetary.sourceRunIdentity,
-        planetary.sourceMatterRevision,
-        cellCount,
-        observerTriangleHint,
-        static_cast<std::int32_t>(
-            std::floor(std::asin(std::clamp(observerDirectionWorld.y, -1.0, 1.0)) * radiansToHalfDegreeBuckets)),
-        static_cast<std::int32_t>(
-            std::floor(std::atan2(observerDirectionWorld.z, observerDirectionWorld.x) * radiansToHalfDegreeBuckets)),
-        {waveHeights[0U], waveHeights[cellCount / 2U], waveHeights[cellCount - 1U]},
-    };
-}
-
-[[nodiscard]] inline std::size_t resolveCachedNearestActiveOceanCellIndex(
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, const glm::dvec3& observerDirectionWorld,
-    std::uint32_t observerTriangleHint) noexcept {
-    const std::size_t cellCount = planetary.grid->totalCellCount;
-    const auto& hydrosphere = planetary.hydrosphere;
-    constexpr std::size_t cacheSlotCount = 8U;
-    thread_local std::array<NearestActiveOceanCellCacheEntry, cacheSlotCount> nearestOceanCache{};
-    thread_local std::size_t nextCacheEvictionSlot = 0U;
-
-    const auto lookupKey = buildNearestActiveOceanCellCacheKey(planetary, observerDirectionWorld, observerTriangleHint);
-    for (const auto& entry : nearestOceanCache) {
-        if (!entry.populated || !(entry.key == lookupKey)) {
-            continue;
-        }
-        if (!entry.foundCell) {
-            return cellCount;
-        }
-        if (entry.chosenCellIndex < cellCount && isHydrosphereCellActiveOcean(hydrosphere, entry.chosenCellIndex)) {
-            return entry.chosenCellIndex;
-        }
-        break;
-    }
-
-    std::size_t nearestOffshoreCell = cellCount;
-    std::size_t nearestAnyActiveCell = cellCount;
-    double bestOffshoreAlignment = -2.0;
-    double bestAnyAlignment = -2.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (!isHydrosphereCellActiveOcean(hydrosphere, cellIndex)) {
-            continue;
-        }
-        const auto& cellDirection = planetary.grid->cellDirections[cellIndex];
-        const double alignment = cellDirection.coordinateX * observerDirectionWorld.x +
-                                 cellDirection.coordinateY * observerDirectionWorld.y +
-                                 cellDirection.coordinateZ * observerDirectionWorld.z;
-        if (static_cast<double>(hydrosphere.cellWaterDepthMeters[cellIndex]) >=
-                offshoreOceanProbeDepthThresholdMeters &&
-            alignment > bestOffshoreAlignment) {
-            bestOffshoreAlignment = alignment;
-            nearestOffshoreCell = cellIndex;
-        }
-        if (alignment > bestAnyAlignment) {
-            bestAnyAlignment = alignment;
-            nearestAnyActiveCell = cellIndex;
-        }
-    }
-    const std::size_t chosenCell = nearestOffshoreCell < cellCount ? nearestOffshoreCell : nearestAnyActiveCell;
-    nearestOceanCache[nextCacheEvictionSlot] = {true, chosenCell < cellCount, chosenCell, lookupKey};
-    nextCacheEvictionSlot = (nextCacheEvictionSlot + 1U) % cacheSlotCount;
-    return chosenCell;
-}
-
-} // namespace detail
 
 [[nodiscard]] inline bool findNearestActivePlanetaryOceanCell(
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, const glm::dvec3& observerDirectionWorld,
@@ -171,8 +65,7 @@ struct NearestActiveOceanCellCacheEntry {
 }
 
 // Omnidirectionally probes fixed world-aligned 8-compass coastal rings out to the visible horizon (500 m..120 km plus
-// altitude-scaled horizon distance) with 100% camera-yaw invariance, falling back to a cached nearest active ocean
-// cell so inland frames never scan all Voronoi cells every frame and distant seas never snap on camera rotation.
+// altitude-scaled horizon distance) with 100% camera-yaw invariance and quantized observer/revision caching.
 [[nodiscard]] inline bool probeCoastalOceanWaveDirections(
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
@@ -180,8 +73,22 @@ struct NearestActiveOceanCellCacheEntry {
     engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& selectedOceanInOut,
     glm::dvec3& selectedDirectionWorldInOut) noexcept {
     using namespace engine::surfaceExplorer;
-    if (!planetary.hasAuthoritativeSurfaceWater || planetary.hydrosphere.cellOceanSignificantWaveHeightMeters.empty()) {
+    if (!planetary.hasAuthoritativeSurfaceWater || planetary.grid == nullptr || planetary.grid->totalCellCount == 0U ||
+        planetary.hydrosphere.cellOceanSignificantWaveHeightMeters.size() != planetary.grid->totalCellCount) {
         return hasActiveOceanWaveState(selectedOceanInOut);
+    }
+
+    const double eyeAltitude = glm::length(view.eyeMeters + glm::dvec3{0.0, safeRadiusMeters, 0.0}) - safeRadiusMeters;
+    const double effectiveAltitude = std::max({explorer.altitudeMeters, eyeAltitude, 10.0});
+    const double horizonProbeMeters =
+        std::clamp(0.75 * std::sqrt(2.0 * safeRadiusMeters * effectiveAltitude), minimumHorizonOceanProbeDistanceMeters,
+                   maximumHorizonOceanProbeDistanceMeters);
+    const detail::CoastalOceanProbeCacheKey cacheKey =
+        detail::buildCoastalOceanProbeCacheKey(planetary, observerDirectionWorld, safeRadiusMeters, horizonProbeMeters);
+    bool cachedFound = false;
+    if (detail::lookupOrStoreCoastalOceanProbeCache(cacheKey, false, false, selectedOceanInOut,
+                                                    selectedDirectionWorldInOut, cachedFound)) {
+        return cachedFound;
     }
 
     const std::uint32_t observerTriangleHint = triangleHintInOut;
@@ -193,12 +100,6 @@ struct NearestActiveOceanCellCacheEntry {
     const glm::dvec3 northEastAxis = glm::normalize(eastAxis - southAxis);
     const std::array<glm::dvec3, 8U> probeTangents{eastAxis,      -eastAxis,      southAxis,     -southAxis,
                                                    southEastAxis, -southEastAxis, northEastAxis, -northEastAxis};
-
-    const double eyeAltitude = glm::length(view.eyeMeters + glm::dvec3{0.0, safeRadiusMeters, 0.0}) - safeRadiusMeters;
-    const double effectiveAltitude = std::max({explorer.altitudeMeters, eyeAltitude, 10.0});
-    const double horizonProbeMeters =
-        std::clamp(0.75 * std::sqrt(2.0 * safeRadiusMeters * effectiveAltitude), minimumHorizonOceanProbeDistanceMeters,
-                   maximumHorizonOceanProbeDistanceMeters);
     std::array<double, 6U> probeDistancesMeters{500.0, 4000.0, 16000.0, 48000.0, 120000.0, horizonProbeMeters};
     std::sort(probeDistancesMeters.begin(), probeDistancesMeters.end());
 
@@ -239,6 +140,8 @@ struct NearestActiveOceanCellCacheEntry {
             findNearestActivePlanetaryOceanCell(planetary, observerDirectionWorld, observerTriangleHint,
                                                 triangleHintInOut, selectedOceanInOut, selectedDirectionWorldInOut);
     }
+    static_cast<void>(detail::lookupOrStoreCoastalOceanProbeCache(cacheKey, true, foundActive, selectedOceanInOut,
+                                                                  selectedDirectionWorldInOut, cachedFound));
     return foundActive;
 }
 
