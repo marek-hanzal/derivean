@@ -106,21 +106,6 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     if (!elevationOnly) {
         waterAlbedo =
             evaluatePopeFryWaterAlbedoRgb(*matteAlbedoRgbInOut, effectiveWaterDepthMeters, seabedWetnessFraction);
-        const double localWaveHeightMeters = interpolateWetCornerSignificantWaveHeightMeters(
-            hydrosphere, vertexCellIndices, activeBasinWeights, wetWeightSum);
-        const double breakingWaveEnergy = magmaCrustSmoothRamp(localWaveHeightMeters, 0.45, 1.35);
-        if (breakingWaveEnergy > 1.0e-4 && liquidShoreFactor > 1.0e-4) {
-            // McCowan (1894) depth-limited coastal surf breaking zone (H_b / d_b = 0.78) with C^0 shoreline continuity
-            // at depth == 0.0 m and Koepke (1984) aerated sea-foam reflectance for distant Pass 1 rocky coasts.
-            const double surfPlumeDepthMeters = std::clamp(localWaveHeightMeters * 1.60, 0.55, 4.50);
-            const double shoreSurfCoverage =
-                0.78 * breakingWaveEnergy * wetDomainWeight * liquidShoreFactor *
-                magmaCrustSmoothRamp(effectiveWaterDepthMeters, 0.0, 0.18) *
-                (1.0 - magmaCrustSmoothRamp(effectiveWaterDepthMeters, 0.25, surfPlumeDepthMeters));
-            if (shoreSurfCoverage > 1.0e-4) {
-                waterAlbedo = evaluateKoepkeWhitecapFoamAlbedoRgb(waterAlbedo, shoreSurfCoverage);
-            }
-        }
         *matteAlbedoRgbInOut = waterAlbedo;
     }
     if (!hasIceData || !(localIceFraction > 1.0e-4)) {

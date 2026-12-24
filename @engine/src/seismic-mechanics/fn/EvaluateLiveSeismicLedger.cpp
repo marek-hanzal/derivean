@@ -4,7 +4,9 @@
 #include "deposited-voxel-grid/fn/DepositedVoxelChartProjection.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <glm/common.hpp>
 
 namespace derivean::engine::seismicMechanics {
 namespace {
@@ -34,26 +36,38 @@ namespace {
     return nullptr;
 }
 
-[[nodiscard]] double evaluateJaggedFractureCenterlineOffsetMeters(std::uint64_t seed, double alongMeters,
-                                                                  double segmentSpacingMeters,
-                                                                  double amplitudeMeters) noexcept {
-    const double scaled = alongMeters / std::max(segmentSpacingMeters, 0.5);
+[[nodiscard]] double smoothstepUnitInterval(double value, double edgeStart, double edgeEnd) noexcept {
+    const double fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0, 1.0);
+    return fraction * fraction * (3.0 - 2.0 * fraction);
+}
+
+[[nodiscard]] double sampleFractureLatticeOctave(std::uint64_t seed, double alongMeters, double segmentSpacingMeters,
+                                                 std::int64_t strideMultiplier, std::int64_t nodeOffset,
+                                                 bool smoothCubicInterpolation) noexcept {
+    const double scaled = alongMeters / std::max(segmentSpacingMeters, 0.35);
     const auto integerSegment = static_cast<std::int64_t>(std::floor(scaled));
-    const double fraction = scaled - static_cast<double>(integerSegment);
+    const double rawFraction = scaled - static_cast<double>(integerSegment);
+    const double blendFraction =
+        smoothCubicInterpolation ? (rawFraction * rawFraction * (3.0 - 2.0 * rawFraction)) : rawFraction;
     const auto sampleNode = [&](std::int64_t nodeIndex) noexcept -> double {
         const std::uint64_t hash = simulation::crustalImpacts::advanceDeterministicImpactHash(
             seed ^ (static_cast<std::uint64_t>(nodeIndex) * 0x9E3779B97F4A7C15ULL));
         return simulation::crustalImpacts::hashToUnitOpenClosedDouble(hash) * 2.0 - 1.0;
     };
-    const double primaryOffset =
-        (sampleNode(integerSegment) * (1.0 - fraction) + sampleNode(integerSegment + 1) * fraction) * amplitudeMeters;
-    const double fineScaled = alongMeters / std::max(0.35 * segmentSpacingMeters, 0.35);
-    const auto fineSegment = static_cast<std::int64_t>(std::floor(fineScaled));
-    const double fineFraction = fineScaled - static_cast<double>(fineSegment);
-    const double fineOffset = (sampleNode(fineSegment * 13 + 7) * (1.0 - fineFraction) +
-                               sampleNode((fineSegment + 1) * 13 + 7) * fineFraction) *
-                              (0.35 * amplitudeMeters);
-    return primaryOffset + fineOffset;
+    const double startValue = sampleNode(integerSegment * strideMultiplier + nodeOffset);
+    const double endValue = sampleNode((integerSegment + 1) * strideMultiplier + nodeOffset);
+    return startValue * (1.0 - blendFraction) + endValue * blendFraction;
+}
+
+[[nodiscard]] double evaluateMultiOctaveFissureMeanderMeters(std::uint64_t seed, double alongMeters,
+                                                             double halfLengthMeters, double amplitudeMeters) noexcept {
+    const double coarseSpacingMeters = std::clamp(0.55 * halfLengthMeters, 7.0, 18.0);
+    const double mediumSpacingMeters = std::clamp(0.22 * halfLengthMeters, 3.0, 6.5);
+    const double coarseOffset = sampleFractureLatticeOctave(seed, alongMeters, coarseSpacingMeters, 1, 0, true);
+    const double mediumOffset =
+        sampleFractureLatticeOctave(seed ^ 0x3D6F91A5ULL, alongMeters, mediumSpacingMeters, 7, 3, false);
+    const double fineOffset = sampleFractureLatticeOctave(seed ^ 0x9B4C27E3ULL, alongMeters, 1.6, 13, 7, false);
+    return amplitudeMeters * (0.62 * coarseOffset + 0.26 * mediumOffset + 0.12 * fineOffset);
 }
 
 struct FissureSegmentEvaluation {
@@ -73,11 +87,16 @@ struct FissureSegmentEvaluation {
         return result;
     }
     const double tipTaper = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
+    const double meanderAmplitudeMeters = std::clamp(0.11 * halfLengthMeters, 1.2, 3.2);
     const double jaggedCenter =
-        evaluateJaggedFractureCenterlineOffsetMeters(seed, alongMeters, 2.8, 0.85 * maximumHalfWidthMeters) * tipTaper;
-    const double widthJitter =
-        0.78 + 0.36 * std::abs(evaluateJaggedFractureCenterlineOffsetMeters(seed ^ 0x51A7ULL, alongMeters, 2.2, 1.0));
-    const double localHalfWidth = std::max(0.26, maximumHalfWidthMeters * tipTaper * widthJitter);
+        evaluateMultiOctaveFissureMeanderMeters(seed, alongMeters, halfLengthMeters, meanderAmplitudeMeters) * tipTaper;
+    const double widthModulation = 0.74 * sampleFractureLatticeOctave(seed ^ 0x51A7ULL, alongMeters, 3.2, 1, 0, false) +
+                                   0.26 * sampleFractureLatticeOctave(seed ^ 0x51A7ULL, alongMeters, 1.2, 13, 7, false);
+    const double widthJitter = std::clamp(0.76 + 0.42 * std::abs(widthModulation), 0.55, 1.25);
+    const double localHalfWidth = maximumHalfWidthMeters * tipTaper * widthJitter;
+    if (!(localHalfWidth > 1.0e-4)) {
+        return result;
+    }
     const double crossDistance = std::abs(crossMeters - jaggedCenter);
     if (crossDistance >= localHalfWidth) {
         return result;
@@ -139,12 +158,17 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
                                           ? std::max(0.25, best.carveDepthMeters - fissure.emergentMeltFillDepthMeters)
                                           : best.carveDepthMeters;
         elevationMetersInOut -= netDepthMeters;
-        const bool onFloor = best.normalizedCrossDistance < 0.52;
-        matteAlbedoRgbInOut = onFloor ? fissure.floorMatteAlbedoRgb : fissure.fracturedWallMatteAlbedoRgb;
+        const double lipDarkeningBlend = (1.0 - smoothstepUnitInterval(best.normalizedCrossDistance, 0.58, 1.0)) *
+                                         smoothstepUnitInterval(best.carveDepthMeters, 0.12, 0.70);
+        const double floorBlend = 1.0 - smoothstepUnitInterval(best.normalizedCrossDistance, 0.32, 0.62);
+        const glm::vec3 targetCleftAlbedoRgb =
+            glm::mix(fissure.fracturedWallMatteAlbedoRgb, fissure.floorMatteAlbedoRgb, static_cast<float>(floorBlend));
+        matteAlbedoRgbInOut =
+            glm::mix(matteAlbedoRgbInOut, targetCleftAlbedoRgb, static_cast<float>(lipDarkeningBlend));
         if (holdsStaticCleftMelt && best.normalizedCrossDistance < 0.62) {
             const double meltKelvin = evaluateFissureEmergentMeltTemperatureKelvin(fissure, ledger.currentTimestamp);
             if (meltKelvin > static_cast<double>(surfaceTemperatureKelvinInOut)) {
-                const double floorGlowWeight = onFloor ? 1.0 : (1.0 - (best.normalizedCrossDistance - 0.52) / 0.10);
+                const double floorGlowWeight = 1.0 - smoothstepUnitInterval(best.normalizedCrossDistance, 0.52, 0.62);
                 const double blendedKelvin =
                     static_cast<double>(surfaceTemperatureKelvinInOut) +
                     floorGlowWeight * (meltKelvin - static_cast<double>(surfaceTemperatureKelvinInOut));

@@ -86,9 +86,11 @@ namespace derivean::render::world::detail {
     const bool hasWater = resolvedDynamicWaterDepthMeters > 1.0e-4;
     const glm::vec3 dryBedAlbedoRgb = resolveTemplateDryBedAlbedoRgb(cellTemplate);
     const double resolvedLiquidElevation =
-        hasWater ? pureLiquidWaterElevationMeters
-                 : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
-                                                : pureLiquidWaterElevationMeters);
+        hasWater
+            ? pureLiquidWaterElevationMeters
+            : (ocean.hasWater ? std::min(pureLiquidWaterElevationMeters, ocean.waterSurfaceReferenceElevationMeters)
+                              : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
+                                                             : pureLiquidWaterElevationMeters));
     const double stillWaterReferenceElevationMeters =
         ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : resolvedLiquidElevation;
     const float seabedWetnessFraction =
@@ -124,9 +126,15 @@ namespace derivean::render::world::detail {
     double& patchElevationOut) noexcept {
     const std::size_t stride = localFlow.gridSideCells;
     const std::size_t southWestIndex = cellTemplate.southWestIndex;
-    return engine::surfaceExplorer::sampleLocalFlowGridAttributes(
+    const auto blended = engine::surfaceExplorer::sampleLocalFlowGridAttributes(
         localFlow, southWestIndex, southWestIndex + 1U, southWestIndex + stride, southWestIndex + stride + 1U,
         static_cast<double>(cellTemplate.weightEast), static_cast<double>(cellTemplate.weightSouth), patchElevationOut);
+    if (localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water &&
+        localFlow.mobileDepthMeters.size() >= stride * stride && !(blended.mobileDepthMeters > 0.0f)) {
+        const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
+        patchElevationOut = ocean.hasWater ? ocean.solidBedElevationMeters : cellTemplate.baseElevationMeters;
+    }
+    return blended;
 }
 
 // Shared exact finalizers ensuring Word A (temperature + optical attributes) and Word B (albedo + snow/water tags)

@@ -100,9 +100,11 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
     const bool isDryAboveWaterlineCorner = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                            !cornerTemplate.oceanSurfaceDecomposition.hasWater &&
                                            !(resolvedDynamicWaterDepthMeters > 1.0e-4);
+    if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && !(resolvedDynamicWaterDepthMeters > 1.0e-4)) {
+        breakingFoamFraction = 0.0f;
+    }
     if (isDryAboveWaterlineCorner) {
         finalElevation = cornerTemplate.baseElevationMeters;
-        breakingFoamFraction = 0.0f;
     }
     if (waterSampleOut != nullptr) {
         const float finalTemperature =

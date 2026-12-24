@@ -18,24 +18,21 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
     const std::array<double, 4U> cornerWeights{(1.0 - weightEast) * (1.0 - weightSouth),
                                                weightEast * (1.0 - weightSouth), (1.0 - weightEast) * weightSouth,
                                                weightEast * weightSouth};
-    outPatchElevationMeters = cornerWeights[0U] * patch.surfaceElevationMeters[southWestIndex] +
-                              cornerWeights[1U] * patch.surfaceElevationMeters[southEastIndex] +
-                              cornerWeights[2U] * patch.surfaceElevationMeters[northWestIndex] +
-                              cornerWeights[3U] * patch.surfaceElevationMeters[northEastIndex];
+    const auto interpolateScalarField = [&](const auto& field) noexcept -> double {
+        return cornerWeights[0U] * static_cast<double>(field[southWestIndex]) +
+               cornerWeights[1U] * static_cast<double>(field[southEastIndex]) +
+               cornerWeights[2U] * static_cast<double>(field[northWestIndex]) +
+               cornerWeights[3U] * static_cast<double>(field[northEastIndex]);
+    };
+    outPatchElevationMeters = interpolateScalarField(patch.surfaceElevationMeters);
     const std::size_t expectedCells =
         static_cast<std::size_t>(patch.gridSideCells) * static_cast<std::size_t>(patch.gridSideCells);
-    const auto interpolateField = [&](const std::vector<float>& field, float fallbackValue) noexcept -> float {
-        if (field.size() < expectedCells) {
-            return fallbackValue;
-        }
-        const double sum = cornerWeights[0U] * static_cast<double>(field[southWestIndex]) +
-                           cornerWeights[1U] * static_cast<double>(field[southEastIndex]) +
-                           cornerWeights[2U] * static_cast<double>(field[northWestIndex]) +
-                           cornerWeights[3U] * static_cast<double>(field[northEastIndex]);
-        return static_cast<float>(std::clamp(sum, 0.0, 1.0));
+    const auto interpolateUnitField = [&](const std::vector<float>& field, float fallbackValue) noexcept -> float {
+        return field.size() < expectedCells ? fallbackValue
+                                            : static_cast<float>(std::clamp(interpolateScalarField(field), 0.0, 1.0));
     };
-    const float blendedWaveExposureFraction = interpolateField(patch.waveExposureFraction, 1.0f);
-    const float blendedBreakingFoamFraction = interpolateField(patch.breakingFoamFraction, 0.0f);
+    const float blendedWaveExposureFraction = interpolateUnitField(patch.waveExposureFraction, 1.0f);
+    const float blendedBreakingFoamFraction = interpolateUnitField(patch.breakingFoamFraction, 0.0f);
     if (patch.mobileDepthMeters.size() < expectedCells) {
         double temperatureSum = 0.0;
         glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
@@ -59,15 +56,23 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
     const bool hasLiquidFraction = patch.liquidMassFraction.size() >= expectedCells;
     const bool hasInitialWaterMask = patch.initialWaterMask.size() >= expectedCells;
     double wetElevationSum = 0.0, wetWeightSum = 0.0;
+    double initialWaterElevationSum = 0.0, initialWaterWeightSum = 0.0;
     bool allCornersWet = true;
     std::array<ShorelineBlendCornerSample, 4U> cornerSamples{};
     for (std::size_t corner = 0U; corner < 4U; ++corner) {
         const std::size_t cornerIndex = cornerIndices[corner];
+        const double cornerWeight = cornerWeights[corner];
+        const double cornerElevation = patch.surfaceElevationMeters[cornerIndex];
         const float mobileDepthMeters = patch.mobileDepthMeters[cornerIndex];
         const bool cornerIsWet = mobileDepthMeters > 1.0e-3f;
+        const bool wasInitiallyWater = hasInitialWaterMask ? (patch.initialWaterMask[cornerIndex] != 0U) : true;
         if (cornerIsWet) {
-            wetElevationSum += cornerWeights[corner] * patch.surfaceElevationMeters[cornerIndex];
-            wetWeightSum += cornerWeights[corner];
+            wetElevationSum += cornerWeight * cornerElevation;
+            wetWeightSum += cornerWeight;
+        }
+        if (wasInitiallyWater) {
+            initialWaterElevationSum += cornerWeight * cornerElevation;
+            initialWaterWeightSum += cornerWeight;
         }
         allCornersWet = allCornersWet && cornerIsWet;
         cornerSamples[corner] = ShorelineBlendCornerSample{
@@ -77,12 +82,16 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
             .liquidMassFraction = hasLiquidFraction ? patch.liquidMassFraction[cornerIndex] : 1.0f,
             .mobileDepthMeters = mobileDepthMeters,
             .matteAlbedoRgb = patch.matteAlbedoRgb[cornerIndex],
-            .bilinearWeight = cornerWeights[corner],
-            .wasInitiallyWater = hasInitialWaterMask ? (patch.initialWaterMask[cornerIndex] != 0U) : true,
+            .bilinearWeight = cornerWeight,
+            .wasInitiallyWater = wasInitiallyWater,
         };
     }
-    if (isWaterFluid && !allCornersWet && wetWeightSum > 1.0e-9) {
-        outPatchElevationMeters = wetElevationSum / wetWeightSum;
+    if (isWaterFluid && !allCornersWet) {
+        if (wetWeightSum > 1.0e-9) {
+            outPatchElevationMeters = wetElevationSum / wetWeightSum;
+        } else if (initialWaterWeightSum > 1.0e-9) {
+            outPatchElevationMeters = initialWaterElevationSum / initialWaterWeightSum;
+        }
     }
     BlendedShorelineOverlayAttributes result = blendFourCornerShorelineOverlayAttributes(cornerSamples, isWaterFluid);
     result.waveExposureFraction = blendedWaveExposureFraction;
@@ -152,15 +161,12 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
     const std::size_t secondColumnIndex = std::min(firstColumnIndex + 1U, maximumIndex);
     const std::size_t secondRowIndex = std::min(firstRowIndex + 1U, maximumIndex);
     const std::size_t stride = patch.gridSideCells;
-    const std::size_t southWestIndex = firstRowIndex * stride + firstColumnIndex;
-    const std::size_t southEastIndex = firstRowIndex * stride + secondColumnIndex;
-    const std::size_t northWestIndex = secondRowIndex * stride + firstColumnIndex;
-    const std::size_t northEastIndex = secondRowIndex * stride + secondColumnIndex;
     double patchElevation = 0.0;
-    const BlendedShorelineOverlayAttributes blended =
-        sampleLocalFlowGridAttributes(patch, southWestIndex, southEastIndex, northWestIndex, northEastIndex,
-                                      continuousEast - static_cast<double>(firstColumnIndex),
-                                      continuousSouth - static_cast<double>(firstRowIndex), patchElevation);
+    const BlendedShorelineOverlayAttributes blended = sampleLocalFlowGridAttributes(
+        patch, firstRowIndex * stride + firstColumnIndex, firstRowIndex * stride + secondColumnIndex,
+        secondRowIndex * stride + firstColumnIndex, secondRowIndex * stride + secondColumnIndex,
+        continuousEast - static_cast<double>(firstColumnIndex), continuousSouth - static_cast<double>(firstRowIndex),
+        patchElevation);
     float patchTemperature = blended.temperatureKelvin;
     glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
     if (patch.fluidKind == SurfaceFlowFluidKind::Magma) {
@@ -194,36 +200,31 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
             outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true, photometricAreaAverageOnly, 0.0, 0.0, 0.0,
             &outerCrustActivityWeight));
     }
-    const bool hasAnyWetWaterCorner =
-        patch.fluidKind == SurfaceFlowFluidKind::Water && patch.mobileDepthMeters.size() >= stride * stride &&
-        (patch.mobileDepthMeters[southWestIndex] > 1.0e-3f || patch.mobileDepthMeters[southEastIndex] > 1.0e-3f ||
-         patch.mobileDepthMeters[northWestIndex] > 1.0e-3f || patch.mobileDepthMeters[northEastIndex] > 1.0e-3f);
-    outElevationMeters = (hasAnyWetWaterCorner && !(blended.mobileDepthMeters > 0.0f))
-                             ? outerBaseElevation
-                             : (outerBaseElevation + blendWeight * (patchElevation - outerBaseElevation));
+    const bool isDrainedWaterPatch = patch.fluidKind == SurfaceFlowFluidKind::Water &&
+                                     patch.mobileDepthMeters.size() >= stride * stride &&
+                                     !(blended.mobileDepthMeters > 0.0f);
+    const double effectivePatchElevationMeters =
+        isDrainedWaterPatch ? std::min(patchElevation, outerBaseElevation) : patchElevation;
+    outElevationMeters = outerBaseElevation + blendWeight * (effectivePatchElevationMeters - outerBaseElevation);
     outTemperatureKelvin =
         outerBaseTemperature + static_cast<float>(blendWeight) * (patchTemperature - outerBaseTemperature);
     outAlbedoRgb = outerBaseAlbedo + static_cast<float>(blendWeight) * (patchAlbedo - outerBaseAlbedo);
     const double clampedOuterCrustWeight = std::clamp(static_cast<double>(outerCrustActivityWeight), 0.0, 1.0);
     const double effectiveOverlayWeight = blendWeight + (1.0 - blendWeight) * clampedOuterCrustWeight;
-    if (flowOverlayBlendWeightOut != nullptr) {
-        *flowOverlayBlendWeightOut = effectiveOverlayWeight;
-    }
-    if (flowOverlayPatchAlbedoOut != nullptr) {
-        *flowOverlayPatchAlbedoOut = effectiveOverlayWeight > 1.0e-6
-                                         ? (outerBaseAlbedo + static_cast<float>(blendWeight / effectiveOverlayWeight) *
-                                                                  (patchAlbedo - outerBaseAlbedo))
-                                         : patchAlbedo;
-    }
-    if (blendedMobileDepthMetersOut != nullptr) {
-        *blendedMobileDepthMetersOut = blended.mobileDepthMeters;
-    }
-    if (blendedWaveExposureFractionOut != nullptr) {
-        *blendedWaveExposureFractionOut = blended.waveExposureFraction;
-    }
-    if (blendedBreakingFoamFractionOut != nullptr) {
-        *blendedBreakingFoamFractionOut = blended.shallowWaterBreakingFoamFraction;
-    }
+    const auto assignOutput = [](auto* destination, auto value) noexcept {
+        if (destination != nullptr) {
+            *destination = value;
+        }
+    };
+    assignOutput(flowOverlayBlendWeightOut, effectiveOverlayWeight);
+    assignOutput(flowOverlayPatchAlbedoOut,
+                 effectiveOverlayWeight > 1.0e-6
+                     ? (outerBaseAlbedo +
+                        static_cast<float>(blendWeight / effectiveOverlayWeight) * (patchAlbedo - outerBaseAlbedo))
+                     : patchAlbedo);
+    assignOutput(blendedMobileDepthMetersOut, blended.mobileDepthMeters);
+    assignOutput(blendedWaveExposureFractionOut, blended.waveExposureFraction);
+    assignOutput(blendedBreakingFoamFractionOut, blended.shallowWaterBreakingFoamFraction);
     return true;
 }
 
