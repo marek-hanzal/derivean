@@ -110,7 +110,8 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
                 : max(float2(1.0, 1.0) - viewportMinimumCoordinate, inverseDepthSize);
         const float2 viewportMaximumCoordinate =
             min(viewportMinimumCoordinate + viewportExtentCoordinate, float2(1.0, 1.0));
-        const float2 halfTexelMargin = 0.5 * inverseDepthSize;
+        // Half a texel of the half-resolution opaque copy texture equals one full-resolution pixel.
+        const float2 halfTexelMargin = inverseDepthSize;
         const float2 clampedMinimumCoordinate = min(viewportMinimumCoordinate + halfTexelMargin, viewportMaximumCoordinate);
         const float2 clampedMaximumCoordinate = max(viewportMaximumCoordinate - halfTexelMargin, clampedMinimumCoordinate);
 
@@ -122,7 +123,8 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         const float rawOpaqueRayDistanceMeters = reconstructOpaqueSceneRayDistanceMeters(
             opaqueDepthTexture, screenCoordinate, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine
         );
-        const bool rawSampleHitSolid = rawOpaqueRayDistanceMeters < farPlaneMeters * 0.98;
+        const bool rawHitBehindWater = rawOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05;
+        const bool rawSampleHitSolid = rawHitBehindWater && (rawOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
         const float rawUnderwaterViewPathMeters = max(rawOpaqueRayDistanceMeters - waterRayDistanceMeters, 0.0);
         const float3 rawHitOffsetFromEyeMeters = eyeRayUnit * rawOpaqueRayDistanceMeters;
         const float rawVerticalDepthMeters = rawSampleHitSolid

@@ -5,6 +5,7 @@
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
+#include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
@@ -158,11 +159,8 @@ class PlanetSurfaceRenderer {
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* surfacePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* vacuumSkyPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrSurfacePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* sdrSkyPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* sdrVacuumSkyPipeline_ = nullptr;
+    PlanetSurfaceSkyRenderer skyRenderer_{};
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};

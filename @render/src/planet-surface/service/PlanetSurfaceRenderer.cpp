@@ -24,6 +24,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 
 void PlanetSurfaceRenderer::release() noexcept {
     waterSurfaceRenderer_.release();
+    skyRenderer_.release();
     oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
@@ -38,8 +39,7 @@ void PlanetSurfaceRenderer::release() noexcept {
     }
     graphicsDevice_ = nullptr;
     device_ = nullptr;
-    surfacePipeline_ = skyPipeline_ = vacuumSkyPipeline_ = sdrSurfacePipeline_ = sdrSkyPipeline_ =
-        sdrVacuumSkyPipeline_ = nullptr;
+    surfacePipeline_ = sdrSurfacePipeline_ = nullptr;
     cullingCache_ = {};
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
@@ -113,24 +113,19 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
     }
-    const auto acquirePipeline = [&](PlanetSurfacePipelineKind kind, SDL_GPUTextureFormat format) {
-        return acquirePlanetSurfacePipeline(graphicsDevice, kind, format);
-    };
-    surfacePipeline_ = acquirePipeline(PlanetSurfacePipelineKind::Surface, hdrSceneTextureFormat);
-    skyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::AtmosphericSky, hdrSceneTextureFormat);
-    vacuumSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::VacuumSky, hdrSceneTextureFormat);
-    sdrSurfacePipeline_ = acquirePipeline(PlanetSurfacePipelineKind::Surface, swapchainFormat_);
-    sdrSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::AtmosphericSky, swapchainFormat_);
-    sdrVacuumSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::VacuumSky, swapchainFormat_);
+    surfacePipeline_ =
+        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, hdrSceneTextureFormat);
+    sdrSurfacePipeline_ =
+        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
     if (!workQueue_) {
         workQueue_ = createPlanetSurfaceWorkQueue();
     }
-    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || vacuumSkyPipeline_ == nullptr ||
-        sdrSurfacePipeline_ == nullptr || sdrSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr ||
-        indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) || !hdrBloom_.initialize(graphicsDevice) ||
-        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+    if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
+        !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
+        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
         !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
@@ -144,8 +139,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                  const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters,
                                  float aspectRatio, const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
                                  const PlanetSurfaceDrawOptions& options) {
-    if (device_ == nullptr || surfacePipeline_ == nullptr || skyPipeline_ == nullptr || vacuumSkyPipeline_ == nullptr ||
-        colorTarget == nullptr || depthTarget == nullptr) {
+    if (device_ == nullptr || surfacePipeline_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
 
@@ -187,11 +181,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .depthTarget = depthTarget,
         .swapchainFormat = swapchainFormat_,
         .surfacePipeline = surfacePipeline_,
-        .skyPipeline = skyPipeline_,
-        .vacuumSkyPipeline = vacuumSkyPipeline_,
         .sdrSurfacePipeline = sdrSurfacePipeline_,
-        .sdrSkyPipeline = sdrSkyPipeline_,
-        .sdrVacuumSkyPipeline = sdrVacuumSkyPipeline_,
+        .skyRenderer = &skyRenderer_,
         .indexBuffer = indices_,
         .staticGeometryBuffer = &staticBuffer_,
         .dynamicGeometryBuffer = &dynamicBuffer_,
