@@ -14,7 +14,7 @@ inline constexpr double reattachLocalFlowAltitudeMeters = 160.0;
 inline constexpr double detachLocalFlowHorizontalSpeedMetersPerSecond = 100.0;
 inline constexpr double reattachLocalFlowHorizontalSpeedMetersPerSecond = 60.0;
 inline constexpr double synchronousCatchUpThresholdSeconds = 0.25;
-inline constexpr double maximumPollSynchronousTopUpSeconds = 1.0;
+inline constexpr double maximumPollSynchronousTopUpSeconds = 0.10;
 inline constexpr double horizontalMotionDecaySeconds = 0.12;
 inline constexpr double minimumHorizontalSpeedWindowSeconds = 1.0 / 240.0;
 inline constexpr double horizontalSpeedSmoothingTimeConstantSeconds = 0.10;
@@ -82,7 +82,7 @@ inline constexpr double horizontalSpeedSmoothingTimeConstantSeconds = 0.10;
         }
     }
     return referenceTile != nullptr && referenceTile->hasActiveMobileFlow &&
-           (sessionElapsedSeconds - referenceTile->localElapsedSeconds) > maximumPollSynchronousTopUpSeconds;
+           (sessionElapsedSeconds - referenceTile->localElapsedSeconds) > (maximumPollSynchronousTopUpSeconds + 1.0e-6);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

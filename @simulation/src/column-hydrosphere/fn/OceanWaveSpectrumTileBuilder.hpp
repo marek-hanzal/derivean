@@ -3,6 +3,7 @@
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
+#include "column-hydrosphere/fn/OceanWavePatchCacheInternal.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
@@ -33,15 +35,17 @@ inline constexpr double maximumSpreadingExponent = 16.0;
     return inverseTwoRootPi * std::exp(std::lgamma(clampedExponent + 1.0) - std::lgamma(clampedExponent + 0.5));
 }
 
-// Synthesizes a single scale's unit-variance one-sided analytic wave field (Re = eta, Im = Hilbert conjugate).
-// Restricting nonzero Fourier modes strictly to the forward wind hemisphere k . w > 0 ensures Z(k) * Z(-k) == 0
-// identically, yielding exact zero spatial mean for both eta and Stokes 2nd-order (eta^2 - hilbert^2).
-inline void synthesizeSingleOceanWaveScaleGrid(std::span<const OceanWaveSpectralModeGeometry> activeModes,
-                                               std::span<const OceanWaveComplexSample> gaussianDraws,
-                                               double inverseRootPeakWavenumber, double windCosine, double windSine,
-                                               double scaledElapsedTimeRootMeters, OceanWaveComplexGrid& gridOut,
-                                               bool& populatedOut) noexcept {
-    gridOut.fill(OceanWaveComplexSample{});
+// Precomputes the time-independent forward-hemisphere modal amplitudes and Parseval normalization factor for a single
+// scale and quantized (peakWavenumberBin, windAngleBin, faceIndex) tile so per-tick time evolution skips pow/lgamma/exp
+// while remaining bitwise identical to full-spectrum synthesis.
+inline void buildTimeIndependentOceanWaveModalSpectrum(std::span<const OceanWaveSpectralModeGeometry> activeModes,
+                                                       std::span<const OceanWaveComplexSample> gaussianDraws,
+                                                       double inverseRootPeakWavenumber, double windCosine,
+                                                       double windSine,
+                                                       std::vector<OceanWaveActiveModalEntry>& modalEntriesOut,
+                                                       float& normalizationScaleOut, bool& populatedOut) {
+    modalEntriesOut.clear();
+    modalEntriesOut.reserve(activeModes.size() / 2U + 16U);
     double totalModalSquaredMagnitude = 0.0;
     for (std::size_t modeIndex = 0U; modeIndex < activeModes.size(); ++modeIndex) {
         const OceanWaveSpectralModeGeometry& mode = activeModes[modeIndex];
@@ -72,29 +76,48 @@ inline void synthesizeSingleOceanWaveScaleGrid(std::span<const OceanWaveSpectral
         const double baseReal = amplitudeScale * static_cast<double>(draw.realPart);
         const double baseImaginary = amplitudeScale * static_cast<double>(draw.imaginaryPart);
         totalModalSquaredMagnitude += baseReal * baseReal + baseImaginary * baseImaginary;
-
-        // Modular double-precision phase reduction prevents precision loss at large elapsed simulation times.
-        const double phaseRadians =
-            reduceWavePhaseRadians(-static_cast<double>(mode.rootWavenumber) * scaledElapsedTimeRootMeters);
-        const double phaseCosine = std::cos(phaseRadians);
-        const double phaseSine = std::sin(phaseRadians);
-        gridOut[mode.gridFlatIndex] = OceanWaveComplexSample{
-            static_cast<float>(baseReal * phaseCosine - baseImaginary * phaseSine),
-            static_cast<float>(baseReal * phaseSine + baseImaginary * phaseCosine),
-        };
+        modalEntriesOut.push_back(OceanWaveActiveModalEntry{
+            .gridFlatIndex = mode.gridFlatIndex,
+            .rootWavenumber = mode.rootWavenumber,
+            .baseReal = baseReal,
+            .baseImaginary = baseImaginary,
+        });
     }
 
     if (!(totalModalSquaredMagnitude > 1.0e-24)) {
+        modalEntriesOut.clear();
+        normalizationScaleOut = 0.0f;
         populatedOut = false;
         return;
     }
     // Parseval identity for one-sided analytic signal: Var(Re) == Var(Im) == 0.5 * sum |Z(k)|^2 -> scale by sqrt(2 /
     // sum).
-    const float normalizationScale = static_cast<float>(std::sqrt(2.0 / totalModalSquaredMagnitude));
-    for (const OceanWaveSpectralModeGeometry& mode : activeModes) {
-        OceanWaveComplexSample& sample = gridOut[mode.gridFlatIndex];
-        sample.realPart *= normalizationScale;
-        sample.imaginaryPart *= normalizationScale;
+    normalizationScaleOut = static_cast<float>(std::sqrt(2.0 / totalModalSquaredMagnitude));
+    populatedOut = true;
+}
+
+// Evolves precomputed forward-hemisphere modal amplitudes to scaledElapsedTimeRootMeters and runs the 64x64 2D IFFT.
+// Restricting nonzero Fourier modes strictly to the forward wind hemisphere k . w > 0 ensures Z(k) * Z(-k) == 0
+// identically, yielding exact zero spatial mean for both eta and Stokes 2nd-order (eta^2 - hilbert^2).
+inline void synthesizeOceanWaveScaleGridFromModalSpectrum(std::span<const OceanWaveActiveModalEntry> modalEntries,
+                                                          float normalizationScale, bool spectrumPopulated,
+                                                          double scaledElapsedTimeRootMeters,
+                                                          OceanWaveComplexGrid& gridOut, bool& populatedOut) noexcept {
+    gridOut.fill(OceanWaveComplexSample{});
+    if (!spectrumPopulated || modalEntries.empty()) {
+        populatedOut = false;
+        return;
+    }
+    for (const OceanWaveActiveModalEntry& entry : modalEntries) {
+        // Modular double-precision phase reduction prevents precision loss at large elapsed simulation times.
+        const double phaseRadians =
+            reduceWavePhaseRadians(-static_cast<double>(entry.rootWavenumber) * scaledElapsedTimeRootMeters);
+        const double phaseCosine = std::cos(phaseRadians);
+        const double phaseSine = std::sin(phaseRadians);
+        gridOut[entry.gridFlatIndex] = OceanWaveComplexSample{
+            static_cast<float>(entry.baseReal * phaseCosine - entry.baseImaginary * phaseSine) * normalizationScale,
+            static_cast<float>(entry.baseReal * phaseSine + entry.baseImaginary * phaseCosine) * normalizationScale,
+        };
     }
     computeInverseFastFourierTransformTwoDimensional64(gridOut);
     populatedOut = true;

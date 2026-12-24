@@ -3,6 +3,7 @@
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
+#include "column-hydrosphere/fn/OceanWaveShallowTransferTable.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 #include "column-hydrosphere/schema/DispersiveOceanWaveEvaluation.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -14,39 +15,6 @@
 #include <numbers>
 
 namespace derivean::simulation::columnHydrosphere::detail {
-
-inline constexpr std::size_t spectralQuadratureBandCount = 16U;
-inline constexpr double longestSpectralWavelengthMeters = 256.0;
-inline constexpr double shortestSpectralWavelengthMeters = 1.8;
-inline constexpr double minimumSpectralDeepWavenumberRadiansPerMeter =
-    (2.0 * std::numbers::pi) / longestSpectralWavelengthMeters;
-
-struct SpectralQuadratureGeometry {
-    std::array<double, spectralQuadratureBandCount> deepWavelengthMeters{};
-    std::array<double, spectralQuadratureBandCount> deepWavenumberRadiansPerMeter{};
-    std::array<double, spectralQuadratureBandCount> swellPartitionWeight{};
-    std::array<double, spectralQuadratureBandCount> chopPartitionWeight{};
-};
-
-[[nodiscard]] inline const SpectralQuadratureGeometry& getSpectralQuadratureGeometry() noexcept {
-    static const SpectralQuadratureGeometry geometry = []() {
-        SpectralQuadratureGeometry built{};
-        const double logRatio = std::log(shortestSpectralWavelengthMeters / longestSpectralWavelengthMeters);
-        for (std::size_t bandIndex = 0U; bandIndex < spectralQuadratureBandCount; ++bandIndex) {
-            const double fraction =
-                static_cast<double>(bandIndex) / static_cast<double>(spectralQuadratureBandCount - 1U);
-            const double wavelengthMeters = longestSpectralWavelengthMeters * std::exp(fraction * logRatio);
-            const double deepWavenumber = (2.0 * std::numbers::pi) / wavelengthMeters;
-            const double chopWeight = evaluateOceanWaveScalePartitionWeight(1U, deepWavenumber);
-            built.deepWavelengthMeters[bandIndex] = wavelengthMeters;
-            built.deepWavenumberRadiansPerMeter[bandIndex] = deepWavenumber;
-            built.swellPartitionWeight[bandIndex] = 1.0 - chopWeight;
-            built.chopPartitionWeight[bandIndex] = chopWeight;
-        }
-        return built;
-    }();
-    return geometry;
-}
 
 struct PreparedJonswapQuadratureCache {
     bool initialized = false;
@@ -62,6 +30,7 @@ struct PreparedJonswapQuadratureCache {
     double deepFilteredRootShare = 0.0;
     double deepMeanWavenumber = 0.0;
     double deepSteepnessBreakingLimitMeters = 0.0;
+    PreparedShallowDepthTransferTable shallowTransferTable{};
 };
 
 struct OceanWaveSpectralTransferResult {
@@ -139,7 +108,63 @@ inline void ensurePreparedJonswapQuadratureCache(PreparedJonswapQuadratureCache&
         cache.deepMeanWavenumber > 1.0e-12
             ? ((2.0 * std::numbers::pi * micheSteepnessBreakingCoefficient) / cache.deepMeanWavenumber)
             : 0.0;
+    cache.shallowTransferTable.populatedKnots.fill(0U);
     cache.initialized = true;
+}
+
+[[nodiscard]] inline bool evaluateExactBandQuadratureSpectralTransfer(
+    const PreparedJonswapQuadratureCache& quadratureCache, const DispersiveOceanWaveQuery& query,
+    bool applyIceAttenuation, bool applyFloeHeaveTransfer, OceanWaveSpectralTransferResult& transferInOut) noexcept {
+    const SpectralQuadratureGeometry& geometry = getSpectralQuadratureGeometry();
+    const double gravity = query.surfaceGravityMetersPerSecondSquared;
+    const double depthMeters = query.localWaterDepthMeters;
+    const double targetDeepVarianceSquareMeters =
+        (query.significantWaveHeightMeters * query.significantWaveHeightMeters) / 16.0;
+    double swellVarianceSquareMeters = 0.0;
+    double chopVarianceSquareMeters = 0.0;
+    double energyWeightedLocalWavenumber = 0.0;
+    double energyWeightedStokesFactor = 0.0;
+    for (std::size_t bandIndex = 0U; bandIndex < spectralQuadratureBandCount; ++bandIndex) {
+        const double bandShare = quadratureCache.filteredBandShare[bandIndex];
+        if (!(bandShare > 1.0e-12)) {
+            continue;
+        }
+        const double deepWavenumber = geometry.deepWavenumberRadiansPerMeter[bandIndex];
+        const double angularFrequency = quadratureCache.bandAngularFrequency[bandIndex];
+        double localWavenumber = deepWavenumber;
+        double shoalingGain = 1.0;
+        double stokesFactor = 1.0;
+        if (deepWavenumber * depthMeters < 12.0) {
+            localWavenumber = solveFentonMcKeeWavenumberRadiansPerMeter(angularFrequency, depthMeters, gravity);
+            evaluateShallowBandShoalingAndStokes(localWavenumber, depthMeters, shoalingGain, stokesFactor);
+        }
+        double effectiveGain = shoalingGain;
+        if (applyIceAttenuation) {
+            effectiveGain *=
+                evaluateMeylanIceAmplitudeTransmission(angularFrequency, query.seaIceConcentrationFraction,
+                                                       query.seaIceThicknessMeters, query.marginalIcePenetrationMeters);
+        }
+        if (applyFloeHeaveTransfer) {
+            effectiveGain *= evaluateSquireRigidFloeHeaveTransfer(localWavenumber, query.floatingFloeDiameterMeters);
+        }
+        const double bandVariance = targetDeepVarianceSquareMeters * bandShare * effectiveGain * effectiveGain;
+        swellVarianceSquareMeters += bandVariance * geometry.swellPartitionWeight[bandIndex];
+        chopVarianceSquareMeters += bandVariance * geometry.chopPartitionWeight[bandIndex];
+        energyWeightedLocalWavenumber += bandVariance * localWavenumber;
+        energyWeightedStokesFactor += bandVariance * stokesFactor;
+    }
+    const double totalVarianceSquareMeters = swellVarianceSquareMeters + chopVarianceSquareMeters;
+    if (!(totalVarianceSquareMeters > 1.0e-12)) {
+        return false;
+    }
+    transferInOut.meanLocalWavenumber = energyWeightedLocalWavenumber / totalVarianceSquareMeters;
+    transferInOut.meanStokesFactor = energyWeightedStokesFactor / totalVarianceSquareMeters;
+    transferInOut.rawShoaledSignificantHeightMeters = 4.0 * std::sqrt(totalVarianceSquareMeters);
+    transferInOut.swellRootVarianceMeters = std::sqrt(std::max(swellVarianceSquareMeters, 0.0));
+    transferInOut.chopRootVarianceMeters = std::sqrt(std::max(chopVarianceSquareMeters, 0.0));
+    transferInOut.breakingLimitMeters =
+        evaluateMcCowanMicheBreakingHeightMeters(transferInOut.meanLocalWavenumber, depthMeters);
+    return true;
 }
 
 [[nodiscard]] inline OceanWaveSpectralTransferResult evaluateOceanWaveSpectralTransfer(
@@ -172,55 +197,29 @@ inline void ensurePreparedJonswapQuadratureCache(PreparedJonswapQuadratureCache&
         transfer.meanLocalWavenumber = quadratureCache.deepMeanWavenumber;
         transfer.breakingLimitMeters =
             std::min(mccowanDepthBreakingRatio * depthMeters, quadratureCache.deepSteepnessBreakingLimitMeters);
-    } else {
-        const SpectralQuadratureGeometry& geometry = getSpectralQuadratureGeometry();
+    } else if (!applyIceAttenuation && !applyFloeHeaveTransfer && depthMeters >= minimumShallowLookupDepthMeters &&
+               depthMeters <= maximumShallowLookupDepthMeters) {
+        const OceanWaveShallowTransferKnot interpolated = interpolateShallowTransferFromLookupTable(
+            quadratureCache.shallowTransferTable, quadratureCache.filteredBandShare, depthMeters);
+        const double totalShare = interpolated.swellShare + interpolated.chopShare;
         const double targetDeepVarianceSquareMeters =
             (query.significantWaveHeightMeters * query.significantWaveHeightMeters) / 16.0;
-        double swellVarianceSquareMeters = 0.0;
-        double chopVarianceSquareMeters = 0.0;
-        double energyWeightedLocalWavenumber = 0.0;
-        double energyWeightedStokesFactor = 0.0;
-        for (std::size_t bandIndex = 0U; bandIndex < spectralQuadratureBandCount; ++bandIndex) {
-            const double bandShare = quadratureCache.filteredBandShare[bandIndex];
-            if (!(bandShare > 1.0e-12)) {
-                continue;
-            }
-            const double deepWavenumber = geometry.deepWavenumberRadiansPerMeter[bandIndex];
-            const double angularFrequency = quadratureCache.bandAngularFrequency[bandIndex];
-            double localWavenumber = deepWavenumber;
-            double shoalingGain = 1.0;
-            double stokesFactor = 1.0;
-            if (deepWavenumber * depthMeters < 12.0) {
-                localWavenumber = solveFentonMcKeeWavenumberRadiansPerMeter(angularFrequency, depthMeters, gravity);
-                evaluateShallowBandShoalingAndStokes(localWavenumber, depthMeters, shoalingGain, stokesFactor);
-            }
-            double effectiveGain = shoalingGain;
-            if (applyIceAttenuation) {
-                effectiveGain *= evaluateMeylanIceAmplitudeTransmission(
-                    angularFrequency, query.seaIceConcentrationFraction, query.seaIceThicknessMeters,
-                    query.marginalIcePenetrationMeters);
-            }
-            if (applyFloeHeaveTransfer) {
-                effectiveGain *=
-                    evaluateSquireRigidFloeHeaveTransfer(localWavenumber, query.floatingFloeDiameterMeters);
-            }
-            const double bandVariance = targetDeepVarianceSquareMeters * bandShare * effectiveGain * effectiveGain;
-            swellVarianceSquareMeters += bandVariance * geometry.swellPartitionWeight[bandIndex];
-            chopVarianceSquareMeters += bandVariance * geometry.chopPartitionWeight[bandIndex];
-            energyWeightedLocalWavenumber += bandVariance * localWavenumber;
-            energyWeightedStokesFactor += bandVariance * stokesFactor;
-        }
-        const double totalVarianceSquareMeters = swellVarianceSquareMeters + chopVarianceSquareMeters;
+        const double totalVarianceSquareMeters = targetDeepVarianceSquareMeters * totalShare;
         if (!(totalVarianceSquareMeters > 1.0e-12)) {
             return transfer;
         }
-        transfer.meanLocalWavenumber = energyWeightedLocalWavenumber / totalVarianceSquareMeters;
-        transfer.meanStokesFactor = energyWeightedStokesFactor / totalVarianceSquareMeters;
-        transfer.rawShoaledSignificantHeightMeters = 4.0 * std::sqrt(totalVarianceSquareMeters);
-        transfer.swellRootVarianceMeters = std::sqrt(std::max(swellVarianceSquareMeters, 0.0));
-        transfer.chopRootVarianceMeters = std::sqrt(std::max(chopVarianceSquareMeters, 0.0));
+        const double rootDeepVarianceMeters = 0.25 * query.significantWaveHeightMeters;
+        transfer.meanLocalWavenumber = interpolated.wavenumberShare / totalShare;
+        transfer.meanStokesFactor = interpolated.stokesShare / totalShare;
+        transfer.rawShoaledSignificantHeightMeters =
+            query.significantWaveHeightMeters * std::sqrt(std::max(totalShare, 0.0));
+        transfer.swellRootVarianceMeters = rootDeepVarianceMeters * std::sqrt(std::max(interpolated.swellShare, 0.0));
+        transfer.chopRootVarianceMeters = rootDeepVarianceMeters * std::sqrt(std::max(interpolated.chopShare, 0.0));
         transfer.breakingLimitMeters =
-            evaluateMcCowanMicheBreakingHeightMeters(transfer.meanLocalWavenumber, depthMeters);
+            std::max(0.0, std::min(mccowanDepthBreakingRatio * depthMeters, interpolated.steepnessBreakingLimitMeters));
+    } else if (!evaluateExactBandQuadratureSpectralTransfer(quadratureCache, query, applyIceAttenuation,
+                                                            applyFloeHeaveTransfer, transfer)) {
+        return transfer;
     }
 
     transfer.breakingAmplitudeScale = (transfer.breakingLimitMeters > 0.0 &&

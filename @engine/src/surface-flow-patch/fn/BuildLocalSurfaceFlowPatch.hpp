@@ -9,6 +9,10 @@
 #include <glm/vec3.hpp>
 #include <memory>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 struct UnifiedAuthoritativeElevationSampler;
 } // namespace derivean::engine::surfaceExplorer
@@ -23,6 +27,7 @@ void initializeLocalSurfaceFlowPatch(
     const simulation::time::SimulationClock& initialClock,
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph = nullptr,
     std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true, bool populateBaseOverlay = true,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -7,17 +7,23 @@
 #include <cstdint>
 #include <map>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 struct UnifiedAuthoritativeElevationSampler;
 } // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Populates patch.neighborhoodBaseOverlay with authoritative planetary surface samples across the
-// 128 x 128 neighborhood snapshot window around patch, reusing columnCache and sharedElevationSampler when provided.
+// Populates patch.neighborhoodBaseOverlay with authoritative planetary surface samples across the 128 x 128
+// neighborhood snapshot window around patch, reusing columnCache and sharedElevationSampler when provided and
+// dispatching disjoint row strips deterministically across workQueue when non-null.
 bool populateNeighborhoodBaseOverlay(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

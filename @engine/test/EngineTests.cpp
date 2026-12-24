@@ -7,6 +7,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
+#include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -207,7 +208,8 @@ int main(int argumentCount, char** argumentValues) {
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
     const bool shorelineSwash =
-        !shouldRunSuite("shorelineSwash") || derivean::engine::test::checkShorelineSwashOverlayContracts();
+        !shouldRunSuite("shorelineSwash") || (derivean::engine::test::checkShorelineSwashOverlayContracts() &&
+                                              derivean::engine::test::checkWaveFlowAndCollisionPerformanceContracts());
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",

@@ -53,8 +53,8 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
         if (populateBaseOverlay && existingPatch.hasActiveMobileFlow && existingPatch.usesCubeFaceLattice &&
             existingPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-            static_cast<void>(
-                populateNeighborhoodBaseOverlay(existingPatch, planetSnapshot, columnCache, sharedElevationSampler));
+            static_cast<void>(populateNeighborhoodBaseOverlay(existingPatch, planetSnapshot, columnCache,
+                                                              sharedElevationSampler, workQueue));
         }
         return &existingPatch;
     }
@@ -71,7 +71,7 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
     } else {
         const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(tileKey, planetRadiusMeters);
         initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                        populateBaseOverlay, sharedElevationSampler);
+                                        populateBaseOverlay, sharedElevationSampler, workQueue);
         newEntry.patch.localElapsedSeconds = 0.0;
         newEntry.patch.completedCanonicalSubsteps = 0U;
         synchronizeTilePhysicalApplyWatermarksOnAcquire(store, tileKey, nullptr);
@@ -121,8 +121,8 @@ std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestore
         if (primaryNeedsOverlay) {
             auto& primaryPatch = store.tiles.at(primaryTileKey).patch;
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-            static_cast<void>(
-                populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, &sharedElevationSampler));
+            static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache,
+                                                              &sharedElevationSampler, workQueue));
         }
         const auto buildTask = [&](std::size_t taskIndex) {
             PendingBuildTask& task = pendingTasks[taskIndex];

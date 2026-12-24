@@ -182,8 +182,8 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
                                           projectedSouth);
 
     thread_local detail::CachedWaveExposureTopology cache{};
-    if (detail::matchesCachedWaveExposureTopology(cache, side, cellCount, hasWaveDirection, projectedEast,
-                                                  projectedSouth, snapshotInOut.mobileDepthMeters)) {
+    if (detail::matchesCachedWaveExposureTopology(cache, snapshotInOut, cellCount, hasWaveDirection, projectedEast,
+                                                  projectedSouth)) {
         snapshotInOut.waveExposureFraction.assign(cache.waveExposureFraction.begin(), cache.waveExposureFraction.end());
     } else {
         detail::populateWaveExposureWetMask(snapshotInOut.mobileDepthMeters, cellCount, cache.wetMask);
@@ -191,7 +191,14 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
                                                             cache.frontierQueue);
         computeDirectionalWaveExposureField(hasWaveDirection, projectedEast, projectedSouth, cache.connectedMask,
                                             snapshotInOut);
+        cache.valid = true;
         cache.gridSideCells = side;
+        cache.cellSpacingMeters = snapshotInOut.cellSpacingMeters;
+        cache.worldCrustSeed = snapshotInOut.worldCrustSeed;
+        cache.centerDirectionUnit = snapshotInOut.centerDirectionUnit;
+        cache.eastAxisUnit = snapshotInOut.eastAxisUnit;
+        cache.southAxisUnit = snapshotInOut.southAxisUnit;
+        cache.lastComputedSessionElapsedSeconds = snapshotInOut.sessionElapsedSeconds;
         cache.hasWaveDirection = hasWaveDirection;
         cache.projectedEast = projectedEast;
         cache.projectedSouth = projectedSouth;
