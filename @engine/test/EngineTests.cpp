@@ -1,6 +1,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
+#include "dual-contouring/DualContouringTests.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
@@ -211,10 +212,14 @@ int main(int argumentCount, char** argumentValues) {
         !shouldRunSuite("shorelineSwash") || (derivean::engine::test::checkShorelineSwashOverlayContracts() &&
                                               derivean::engine::test::checkWaveFlowAndCollisionPerformanceContracts());
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
-    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s\n",
+    const bool dualContouring = !shouldRunSuite("dualContouring") || derivean::engine::test::checkDualContouring();
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
+                "dualContouring=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
-                pointsOfInterest ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest) ? 0
-                                                                                                                    : 1;
+                pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
+            dualContouring)
+               ? 0
+               : 1;
 }
