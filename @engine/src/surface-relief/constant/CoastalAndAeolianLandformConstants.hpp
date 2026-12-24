@@ -33,7 +33,7 @@ struct AeolianDuneScaleParameters {
 // Coastal littoral geomorphology bounds & continuous physical parameters (Dean 1991, J. Coastal Res. 7(1):53-84;
 // Sunamura 1992, Geomorphology of Rocky Coasts, Wiley; docs/credits.md).
 inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0};
-inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 65.0, 88.0};
+inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 32.0, 58.0};
 inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
 inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 12.5, 16.0, 88.0};
 inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.2, 11.5, 17.0};
@@ -46,6 +46,8 @@ inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9
 inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.0015, 0.012};
 inline constexpr SmoothRampBounds cliffWaveEnergyRamp{0.6, 3.2};
 inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.0018, 0.012};
+inline constexpr SmoothRampBounds cliffForcingWaveRamp{0.35, 0.85};
+inline constexpr SmoothRampBounds cliffForcingSlopeRamp{0.004, 0.012};
 inline constexpr SmoothRampBounds cliffWaveHeightBonusRamp{0.6, 3.5};
 inline constexpr SmoothRampBounds seaCliffCragGateRamp{0.25, 0.55};
 inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};
@@ -53,7 +55,10 @@ inline constexpr SmoothRampBounds moltenTemperatureRamp{950.0, 1'100.0};
 inline constexpr SmoothRampBounds moltenLiquidFractionRamp{0.01, 0.05};
 inline constexpr SmoothRampBounds aeolianSnowSuppressionRamp{0.35, 0.70};
 inline constexpr SmoothRampBounds aeolianSubaerialRamp{0.5, 4.0};
-inline constexpr SmoothRampBounds aeolianActivationRamp{1.0e-4, 0.20};
+inline constexpr SmoothRampBounds aeolianDuneActivationRamp{0.18, 0.52};
+inline constexpr SmoothRampBounds aeolianYardangActivationRamp{0.22, 0.58};
+inline constexpr SmoothRampBounds aeolianErgPatchNoiseRamp{-0.06, 0.22};
+inline constexpr SmoothRampBounds aeolianSandSeaSaturationRamp{0.72, 0.90};
 
 inline constexpr double planformCoarseWavelengthMeters = 2'800.0;
 inline constexpr double planformMediumWavelengthMeters = 720.0;
@@ -99,6 +104,8 @@ inline constexpr double beachBermForeduneMeters = 0.50;
 inline constexpr double duneMinimumWavelengthMeters = 22.0;
 inline constexpr double duneMaximumWavelengthMeters = 240.0;
 inline constexpr double dunePhasorRegularizationSquared = 0.09;
+inline constexpr double aeolianErgEnvelopeWavelengthMeters = 14'000.0;
+inline constexpr double aeolianErgAlongWindOffsetMeters = 4'200.0;
 inline constexpr double yardangCrossWindWavelengthMeters = 45.0;
 inline constexpr double yardangMinimumAmplitudeMeters = 1.5;
 inline constexpr double yardangAdditionalAmplitudeMeters = 6.0;
@@ -160,6 +167,7 @@ inline constexpr std::uint64_t planformFineSalt = 0xC618F3A52E97D40BULL;
 inline constexpr std::uint64_t seaCliffButtressSalt = 0x2B9F6E41C083D5A7ULL;
 inline constexpr std::uint64_t seaCliffFractureSalt = 0x8C4D17A3E952F06BULL;
 inline constexpr std::uint64_t yardangNoiseSalt = 0xE19A53C7406D8B25ULL;
+inline constexpr std::uint64_t aeolianErgEnvelopeSeedSalt = 0x6F2A8C14D905E3B7ULL;
 inline constexpr std::uint64_t coastalAeolianDefaultSeed = 0x434F41535441454FULL;
 
 } // namespace derivean::engine::surfaceExplorer

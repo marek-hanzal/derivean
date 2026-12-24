@@ -69,6 +69,39 @@ struct MultiscaleLandformReliefInputs {
     return (minimumWaterElevation - bedElevationMeters) > deepAbyssalCrustSkipDepthMeters;
 }
 
+namespace detail {
+
+[[nodiscard]] inline double evaluateBedrockRoughnessBurialScale(const SurfaceProcessPointSample& processSample,
+                                                                bool hasAtmosphere,
+                                                                bool hasSurfaceHydrosphere) noexcept {
+    const auto smoothUnit = [](double lowerEdge, double upperEdge, double value) noexcept -> double {
+        const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
+        return fraction * fraction * (3.0 - 2.0 * fraction);
+    };
+    const double macroFlatness =
+        1.0 - smoothUnit(0.004, 0.018, std::max<double>(0.0, processSample.macroSlopeMagnitude));
+    const double sandBurial =
+        hasAtmosphere ? smoothUnit(0.35, 0.72, std::clamp<double>(processSample.sandAccumulationPotential, 0.0, 1.0)) *
+                            macroFlatness
+                      : 0.0;
+    const double evaporiteBurial =
+        (hasAtmosphere && hasSurfaceHydrosphere)
+            ? smoothUnit(0.20, 0.60, std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0))
+            : 0.0;
+    return 1.0 - 0.85 * std::max(sandBurial, evaporiteBurial);
+}
+
+[[nodiscard]] inline double interpolateClampedUnitTriangleField(
+    std::span<const float> cellValues, const std::array<std::uint32_t, 3U>& vertexCellIndices,
+    const std::array<double, 3U>& barycentricWeights) noexcept {
+    return std::clamp(barycentricWeights[0U] * static_cast<double>(cellValues[vertexCellIndices[0U]]) +
+                          barycentricWeights[1U] * static_cast<double>(cellValues[vertexCellIndices[1U]]) +
+                          barycentricWeights[2U] * static_cast<double>(cellValues[vertexCellIndices[2U]]),
+                      0.0, 1.0);
+}
+
+} // namespace detail
+
 // Single-owner shared multiscale landform evaluator called identically by EvaluatePlanetaryCascadePoint,
 // UnifiedAuthoritativeElevationSampler, and sampleAuthoritativeSurfaceDatum.
 [[nodiscard]] MultiscaleLandformEvaluation applyMultiscaleLandformRelief(

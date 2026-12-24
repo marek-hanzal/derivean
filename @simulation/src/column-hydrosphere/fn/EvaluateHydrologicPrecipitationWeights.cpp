@@ -137,7 +137,8 @@ void distributeAtmosphericPrecipitationMass(
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond,
+    HydrosphereErosionClimateContext* erosionClimateOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double globalCondensateFlux = globalCondensateMassKilograms / std::max(totalSubBoilingArea, 1.0);
@@ -146,6 +147,24 @@ void distributeAtmosphericPrecipitationMass(
     const double totalGrossWeight = computeGrossPrecipitationWeights(
         columns, unloadedBedrockElevationMeters, subBoilingMask, evaporativeFluxKilogramsPerSquareMeter,
         totalEvaporatedMassKilograms > 0.0, globalCondensateFlux, grossPrecipitationWeight, workQueue);
+    if (erosionClimateOut != nullptr && steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0 &&
+        totalSubBoilingArea > 0.0) {
+        erosionClimateOut->subBoilingMask.assign(subBoilingMask.begin(), subBoilingMask.end());
+        erosionClimateOut->potentialEvaporationMetersPerSecond.assign(potentialEvaporationMetersPerSecond.begin(),
+                                                                      potentialEvaporationMetersPerSecond.end());
+        erosionClimateOut->grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (subBoilingMask[cellIndex] == 0U) {
+                continue;
+            }
+            const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+            const double share = totalGrossWeight > 0.0 ? (grossPrecipitationWeight[cellIndex] / totalGrossWeight)
+                                                        : (area / totalSubBoilingArea);
+            erosionClimateOut->grossPrecipitationMetersPerSecond[cellIndex] =
+                (steadyPrecipitationVolumeRateCubicMetersPerSecond * share) / area;
+        }
+        erosionClimateOut->valid = true;
+    }
     if (!(totalGrossWeight > 0.0)) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] != 0U) {

@@ -48,8 +48,12 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
                              cliffSlopeWeight * quinticStep(cliffSlopeGradientRamp, macroCoastalSlope) +
                              0.10 * (1.0 - damage) - 0.12 * clampUnit(process.sandAccumulationPotential) -
                              0.05 * clampUnit(process.felsicSilicateFraction) * damage;
-    const auto cliffRatio =
-        quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) * (1.85 * cliffHeadlandWeight));
+    const double cliffForcingContext = std::clamp(quinticStep(cliffForcingWaveRamp, waveHeight) +
+                                                      quinticStep(cliffForcingSlopeRamp, macroCoastalSlope),
+                                                  0.0, 1.0);
+    const auto cliffRatio = quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) *
+                                                                                (1.85 * cliffHeadlandWeight)) *
+                            cliffForcingContext;
     // Sunamura (1992) wave-cut shore platform, horizontally shifted headland buttresses/clefts, and cliff strata
     // ledges.
     const auto cliffCragGate = quinticRamp(seaCliffCragGateRamp, cliffRatio);
@@ -132,29 +136,36 @@ void accumulateAeolianLandforms(const CoastalAndAeolianReliefQuery& query, const
         windUnit.x * frame.eastDerivativeAlongEast + windUnit.y * frame.northDerivativeAlongEast,
         windUnit.x * frame.eastDerivativeAlongNorth + windUnit.y * frame.northDerivativeAlongNorth, windUnit};
     TangentJet unmasked{};
-    if (sandPotential > aeolianActivationRamp.lowerEdge) {
-        const double strength = quinticStep(aeolianActivationRamp, sandPotential) * (0.30 + 0.70 * sandPotential);
-        const double baseWavelength =
-            std::clamp(simulation::columnAeolian::andreottiElementaryDuneWavelengthDragLengthRatio *
-                           std::max(query.aerodynamicDragLengthMeters, 0.0),
-                       duneMinimumWavelengthMeters, duneMaximumWavelengthMeters);
-        double primaryWave = 0.0;
-        for (const auto& band : aeolianDuneScaleCascade) {
-            const double wavelength = band.wavelengthMultiplier * baseWavelength;
-            const auto warp = sampleProjectedNoise(worldMeters, band.warpWavelengthMeters, seed ^ band.warpSeedSalt,
-                                                   frame.eastUnit, frame.northUnit);
-            const auto wave =
-                evaluateDunePhasorBand(worldMeters, frame, wind, wavelength, band, warp * band.warpPhaseRadians, seed);
-            const double weight = band.strengthExponent == 1.0 ? strength : (strength * std::sqrt(std::sqrt(strength))),
-                         limit = std::min(band.amplitudeSlopeFactor * wavelength, band.maximumHalfAmplitudeMeters);
-            unmasked = unmasked + wave * (limit * weight);
-            primaryWave = (&band == aeolianDuneScaleCascade.data()) ? wave.value : primaryWave;
+    if (sandPotential > aeolianDuneActivationRamp.lowerEdge) {
+        const TangentJet ergEnvelope = evaluateAeolianErgPatchEnvelope(worldMeters, frame, wind, sandPotential, seed);
+        if (ergEnvelope.value > 0.0) {
+            const double strength =
+                quinticStep(aeolianDuneActivationRamp, sandPotential) * (0.30 + 0.70 * sandPotential);
+            const double baseWavelength =
+                std::clamp(simulation::columnAeolian::andreottiElementaryDuneWavelengthDragLengthRatio *
+                               std::max(query.aerodynamicDragLengthMeters, 0.0),
+                           duneMinimumWavelengthMeters, duneMaximumWavelengthMeters);
+            double primaryWave = 0.0;
+            TangentJet duneBandSum{};
+            for (const auto& band : aeolianDuneScaleCascade) {
+                const double wavelength = band.wavelengthMultiplier * baseWavelength;
+                const auto warp = sampleProjectedNoise(worldMeters, band.warpWavelengthMeters, seed ^ band.warpSeedSalt,
+                                                       frame.eastUnit, frame.northUnit);
+                const auto wave = evaluateDunePhasorBand(worldMeters, frame, wind, wavelength, band,
+                                                         warp * band.warpPhaseRadians, seed);
+                const double weight =
+                    band.strengthExponent == 1.0 ? strength : (strength * std::sqrt(std::sqrt(strength)));
+                const double limit = std::min(band.amplitudeSlopeFactor * wavelength, band.maximumHalfAmplitudeMeters);
+                duneBandSum = duneBandSum + wave * (limit * weight);
+                primaryWave = (&band == aeolianDuneScaleCascade.data()) ? wave.value : primaryWave;
+            }
+            unmasked = unmasked + ergEnvelope * duneBandSum;
+            sample.duneSandWeight = clampUnitFloat(
+                strength * ergEnvelope.value * (0.65 + 0.35 * quinticStep({-0.8, 0.8}, primaryWave)) * envelope.value);
         }
-        sample.duneSandWeight =
-            clampUnitFloat(strength * (0.65 + 0.35 * quinticStep({-0.8, 0.8}, primaryWave)) * envelope.value);
     }
-    if (deflationPotential > aeolianActivationRamp.lowerEdge) {
-        const double activation = quinticStep(aeolianActivationRamp, deflationPotential);
+    if (deflationPotential > aeolianYardangActivationRamp.lowerEdge) {
+        const double activation = quinticStep(aeolianYardangActivationRamp, deflationPotential);
         TangentJet filtered{};
         for (std::size_t index = 0U; index < yardangAlongWindOffsetsMeters.size(); ++index) {
             const double offset = yardangAlongWindOffsetsMeters[index], weight = yardangAlongWindWeights[index] * 1.85;
@@ -190,10 +201,11 @@ CoastalAndAeolianLandformSample evaluateCoastalAndAeolianRelief(const CoastalAnd
     const bool coastalActive = query.hasNearbyWater && query.wetDomainWeight > 0.0 &&
                                relativeElevation > littoralElevationBand.lowerStart &&
                                relativeElevation < littoralElevationBand.upperEnd;
-    const bool aeolianActive =
-        query.hasAtmosphere && (!query.hasNearbyWater || relativeElevation > aeolianSubaerialRamp.lowerEdge) &&
-        snowCover < aeolianSnowSuppressionRamp.upperEdge &&
-        (sandPotential > aeolianActivationRamp.lowerEdge || deflationPotential > aeolianActivationRamp.lowerEdge);
+    const bool aeolianActive = query.hasAtmosphere &&
+                               (!query.hasNearbyWater || relativeElevation > aeolianSubaerialRamp.lowerEdge) &&
+                               snowCover < aeolianSnowSuppressionRamp.upperEdge &&
+                               (sandPotential > aeolianDuneActivationRamp.lowerEdge ||
+                                deflationPotential > aeolianYardangActivationRamp.lowerEdge);
     if ((!coastalActive && !aeolianActive) || !std::isfinite(relativeElevation) ||
         !std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.liquidMassFraction)) {
         return sample;

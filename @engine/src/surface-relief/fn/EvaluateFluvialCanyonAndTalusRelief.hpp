@@ -32,6 +32,8 @@ struct FluvialCanyonQuery {
     double liquidMassFraction = 0.0;
     SurfaceProcessPointSample processSample{};
     bool hasSurfaceHydrosphere = false;
+    double aggradableLocalTectonicMeters = 0.0;
+    glm::dvec2 aggradableLocalTectonicGradientEastNorth{0.0, 0.0};
 };
 
 // Evaluates continuous physics-driven multiscale 3D fluvial canyons, branching valleys, parabolic glacial troughs,
@@ -207,33 +209,21 @@ struct QuinticLatticeBasis {
     return evaluateQuinticChannel(buildQuinticLatticeBasis(point.value, inverseWavelength, seed), 0U, point);
 }
 
-// Branchless 1D cross-section profile p(u) in [0, 1] blending arid terraced canyons, humid floodplains, and U-troughs.
-[[nodiscard]] inline DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
-                                                      double glacialRatio) noexcept {
-    if (distance.value >= (glacialRatio > 0.0 ? fluvialCanyon::glacialWidthExpansionFactor : 0.98)) {
-        return {1.0, {0.0, 0.0}};
-    }
-    const auto apron = smoothRampWithSlope(0.04, 0.48, distance.value);
-    const auto cliff = smoothRampWithSlope(0.38, 0.86, distance.value);
-    const auto bank = smoothRampWithSlope(0.20, 0.98, distance.value);
-    const auto neutral = smoothRampWithSlope(0.05, 0.92, distance.value);
-    const double aridValue = 0.42 * apron.value * (0.40 + 0.60 * apron.value) + 0.58 * cliff.value;
-    const double aridSlope = 0.42 * (0.40 + 1.20 * apron.value) * apron.slope + 0.58 * cliff.slope;
-    const double mildValue = humidRatio * bank.value * (0.45 + 0.55 * bank.value) + (1.0 - humidRatio) * neutral.value;
-    const double mildSlope = humidRatio * (0.45 + 1.10 * bank.value) * bank.slope + (1.0 - humidRatio) * neutral.slope;
-    const double fluvialValue = aridRatio.value * aridValue + (1.0 - aridRatio.value) * mildValue;
-    const glm::dvec2 fluvialGradient =
-        (aridRatio.value * aridSlope + (1.0 - aridRatio.value) * mildSlope) * distance.gradientEastNorth +
-        (aridValue - mildValue) * aridRatio.gradientEastNorth;
-    if (!(glacialRatio > 0.0)) {
-        return {fluvialValue, fluvialGradient};
-    }
-    const double scaled = distance.value * fluvialCanyon::inverseGlacialWidthExpansion, squared = scaled * scaled;
-    const double glacialValue = 0.25 * squared * (2.0 - squared) + 0.75 * squared * squared * (3.0 - 2.0 * squared);
-    const double glacialSlope =
-        (1.0 + 9.0 * squared) * (1.0 - squared) * scaled * fluvialCanyon::inverseGlacialWidthExpansion;
-    return {(1.0 - glacialRatio) * fluvialValue + glacialRatio * glacialValue,
-            (1.0 - glacialRatio) * fluvialGradient + (glacialRatio * glacialSlope) * distance.gradientEastNorth};
+inline void evaluateCliffBenchAndTalus(double headMeters, const glm::dvec2& wallGradient, bool hasNearbyWaterBaseLevel,
+                                       double intact, double damage, DualScalar& cliffBenchOut,
+                                       double& macroTalusOut) noexcept {
+    const double wallSlope = glm::length(wallGradient);
+    const auto shore = hasNearbyWaterBaseLevel
+                           ? smoothRampWithSlope(0.0, fluvialCanyon::subaerialShoreRampUpperMeters, headMeters)
+                           : ScalarSlopePair{1.0, 0.0};
+    const double cliffScale =
+        smoothStep(fluvialCanyon::cliffCaprockLowerSlope, fluvialCanyon::cliffCaprockUpperSlope, wallSlope) * intact;
+    cliffBenchOut = {cliffScale * shore.value, (cliffScale * shore.slope) * wallGradient};
+    macroTalusOut =
+        shore.value * smoothStep(fluvialCanyon::cliffTalusLowerSlope, fluvialCanyon::cliffTalusPeakSlope, wallSlope) *
+        (1.0 -
+         0.55 * smoothStep(fluvialCanyon::cliffTalusCriticalSlope, fluvialCanyon::cliffTalusSheerSlope, wallSlope)) *
+        (0.45 + 0.55 * damage);
 }
 
 } // namespace detail::fluvial

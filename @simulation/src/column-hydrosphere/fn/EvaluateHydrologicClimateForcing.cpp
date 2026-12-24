@@ -19,7 +19,8 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
                                                                 double durationSeconds, bool applyClimateWeatherCycle,
                                                                 std::vector<double>& routedColumnWaterMassOut,
                                                                 std::vector<std::uint8_t>& subBoilingMaskOut,
-                                                                core::WorkQueue* workQueue) {
+                                                                core::WorkQueue* workQueue,
+                                                                HydrosphereErosionClimateContext* erosionClimateOut) {
     HydrologicClimateForcingResult result{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -51,6 +52,7 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
     std::vector<double> potentialEvaporationMetersPerSecond(cellCount, 0.0);
     std::vector<double> evaporativeFluxKilogramsPerSquareMeter(cellCount, 0.0);
     world::CompensatedSum totalEvaporatedMassSum{};
+    world::CompensatedSum steadyWetEvaporationVolumeRateSum{};
     world::CompensatedSum weightedPotentialEvaporationSum{};
     world::CompensatedSum potentialEvaporationAreaSum{};
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -71,6 +73,7 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
         if (!(columnWaterMass > 0.0)) {
             continue;
         }
+        world::accumulate(steadyWetEvaporationVolumeRateSum, area * potentialRate);
         const double workingDepthMeters = columnWaterMass / (area * waterDensity);
         const double rawFraction = -std::expm1(-(potentialRate * durationSeconds) / workingDepthMeters);
         const double deepOceanCap =
@@ -96,10 +99,25 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
     }
     const double meanPotentialRate =
         world::combined(weightedPotentialEvaporationSum) / std::max(world::combined(potentialEvaporationAreaSum), 1.0);
+    double steadyPrecipitationVolumeRateCubicMetersPerSecond = world::combined(steadyWetEvaporationVolumeRateSum);
+    if (!(steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0) && globalCondensateMass > 0.0 &&
+        boiling.totalSubBoilingAreaSquareMeters > 0.0) {
+        const double condensateDepthMeters =
+            globalCondensateMass / (boiling.totalSubBoilingAreaSquareMeters * waterDensity);
+        const double condensateFluxRate =
+            std::min(condensateDepthMeters / atmosphericMoistureResidenceTimeSeconds, meanPotentialRate);
+        steadyPrecipitationVolumeRateCubicMetersPerSecond =
+            boiling.totalSubBoilingAreaSquareMeters * condensateFluxRate;
+    }
+    HydrosphereErosionClimateContext* activeErosionClimateOut =
+        (applyClimateWeatherCycle && atmosphereActive && steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0)
+            ? erosionClimateOut
+            : nullptr;
     detail::distributeAtmosphericPrecipitationMass(
         columns, unloadedBedrockElevationMeters, subBoilingMaskOut, evaporativeFluxKilogramsPerSquareMeter,
         potentialEvaporationMetersPerSecond, meanPotentialRate, boiling.totalSubBoilingAreaSquareMeters,
-        totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass, routedColumnWaterMassOut, workQueue);
+        totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass, routedColumnWaterMassOut, workQueue,
+        steadyPrecipitationVolumeRateCubicMetersPerSecond, activeErosionClimateOut);
     result.precipitatedWaterMassKilograms = totalPrecipitableWaterMass;
     return result;
 }

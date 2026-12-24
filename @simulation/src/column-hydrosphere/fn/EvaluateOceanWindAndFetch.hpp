@@ -11,4 +11,10 @@ namespace derivean::simulation::columnHydrosphere {
 [[nodiscard]] PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(
     const planetColumns::PlanetColumns& columns, double elapsedSeconds, core::WorkQueue* workQueue = nullptr);
 
+// Evaluates surface wind, 48-step upwind Voronoi fetch across all open water, and JONSWAP / Pierson-Moskowitz sea
+// state strictly on coastal open-water cells adjacent to dry land (skipping interior ocean and pack-ice swell).
+[[nodiscard]] PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(const planetColumns::PlanetColumns& columns,
+                                                                           double elapsedSeconds,
+                                                                           core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::columnHydrosphere

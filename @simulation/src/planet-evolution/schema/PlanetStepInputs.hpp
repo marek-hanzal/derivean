@@ -23,6 +23,8 @@ struct PlanetStepInputs {
     std::uint64_t historyPublishSequence = 0U;
     // Optional pre-validated balance of committedColumns (e.g. cached on PlanetModel) to avoid redundant re-scanning.
     const planetColumns::PlanetColumnBalance* precomputedCommittedBalance = nullptr;
+    // Coupled deep-time fluvial and coastal surface erosion toggle (true by default; false for ablation controls).
+    bool enableSurfaceErosion = true;
 };
 
 } // namespace derivean::simulation::planetEvolution

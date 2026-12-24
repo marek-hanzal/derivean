@@ -28,6 +28,24 @@ struct TectonicRampBounds {
     return clamped * clamped * (3.0 - 2.0 * clamped);
 }
 
+struct TectonicRampValueAndSlope {
+    double value = 0.0;
+    double slope = 0.0;
+};
+
+[[nodiscard]] constexpr TectonicRampValueAndSlope evaluateTectonicRampWithSlope(TectonicRampBounds bounds,
+                                                                                double value) noexcept {
+    const double normalized = (value - bounds.lowerBound) * bounds.inverseSpan;
+    if (normalized <= 0.0) {
+        return {0.0, 0.0};
+    }
+    if (normalized >= 1.0) {
+        return {1.0, 0.0};
+    }
+    return {normalized * normalized * (3.0 - 2.0 * normalized),
+            6.0 * normalized * (1.0 - normalized) * bounds.inverseSpan};
+}
+
 struct TectonicOrogenOctaveDescriptor {
     double wavelengthMeters = 1'000.0;
     double inverseWavelengthMeters = 1.0 / 1'000.0;
@@ -60,7 +78,11 @@ inline constexpr double tectonicMinimumPlanetRadiusMeters = 10'000.0;
 inline constexpr double tectonicPerlinNormalizationGain = 2.0;
 inline constexpr double tectonicInverseSquareRootTwo = 0.70710678118654752440;
 inline constexpr double tectonicInverseSquareRootThree = 0.57735026918962576451;
-inline constexpr double tectonicStrikeFilterOffsetRatio = 0.44;
+inline constexpr double tectonicStrikeInnerOffsetRatio = 0.40;
+inline constexpr double tectonicStrikeOuterOffsetRatio = 1.10;
+inline constexpr double tectonicStrikeInnerTapWeight = 0.30;
+inline constexpr double tectonicStrikeOuterTapWeight = 0.20;
+inline constexpr double tectonicStrikeFullCoherenceGain = 1.9611613513818404; // 1 / sqrt(2 * 0.30^2 + 2 * 0.20^2)
 inline constexpr double tectonicMacroSlopeRegularization = 0.008;
 inline constexpr double tectonicMacroSlopeRegularizationSquared =
     tectonicMacroSlopeRegularization * tectonicMacroSlopeRegularization;
@@ -95,12 +117,19 @@ inline constexpr TectonicRampBounds tectonicSubmergedElevationMeters = makeTecto
 inline constexpr TectonicRampBounds tectonicSubaerialElevationMeters = makeTectonicRampBounds(-60.0, 40.0);
 inline constexpr TectonicRampBounds tectonicShieldSubaerialElevationMeters = makeTectonicRampBounds(-25.0, 35.0);
 inline constexpr TectonicRampBounds tectonicCoastalPlainElevationMeters = makeTectonicRampBounds(5.0, 65.0);
-inline constexpr TectonicRampBounds tectonicStrikeCoherenceBounds = makeTectonicRampBounds(0.05, 0.75);
-inline constexpr TectonicRampBounds tectonicOrogenCrustalThicknessMeters = makeTectonicRampBounds(26'000.0, 44'000.0);
+inline constexpr TectonicRampBounds tectonicStrikeCoherenceBounds = makeTectonicRampBounds(0.05, 0.95);
+inline constexpr TectonicRampBounds tectonicOrogenCrustalThicknessMeters = makeTectonicRampBounds(28'000.0, 44'000.0);
 inline constexpr TectonicRampBounds tectonicOrogenHighlandElevationMeters = makeTectonicRampBounds(1'400.0, 3'400.0);
+inline constexpr TectonicRampBounds tectonicOrogenThickenedElevationMeters = makeTectonicRampBounds(1'000.0, 2'200.0);
 inline constexpr TectonicRampBounds tectonicAlpineCordilleraElevationMeters = makeTectonicRampBounds(2'760.0, 3'160.0);
 inline constexpr TectonicRampBounds tectonicOrogenConvergencePerSecond = makeTectonicRampBounds(5.0e-17, 1.5e-15);
-inline constexpr TectonicRampBounds tectonicOrogenMacroSlopeGradient = makeTectonicRampBounds(0.0015, 0.0080);
+inline constexpr TectonicRampBounds tectonicOrogenMacroSlopeGradient = makeTectonicRampBounds(0.0035, 0.0140);
+inline constexpr TectonicRampBounds tectonicHighlandOrogenSlopeGradient = makeTectonicRampBounds(0.0035, 0.0070);
+inline constexpr TectonicRampBounds tectonicConvexMassifLaplacianPerMeter = makeTectonicRampBounds(3.0e-9, 2.5e-8);
+inline constexpr TectonicRampBounds tectonicConcaveBasinLaplacianPerMeter = makeTectonicRampBounds(2.5e-9, 1.8e-8);
+inline constexpr TectonicRampBounds tectonicRockyShieldElevationMeters = makeTectonicRampBounds(120.0, 400.0);
+inline constexpr TectonicRampBounds tectonicPlayaSuppressionBounds = makeTectonicRampBounds(0.15, 0.55);
+inline constexpr TectonicRampBounds tectonicShieldSandBurialBounds = makeTectonicRampBounds(0.25, 0.65);
 inline constexpr TectonicRampBounds tectonicOrogenDamageBounds = makeTectonicRampBounds(0.22, 0.72);
 inline constexpr TectonicRampBounds tectonicGlacierSharpeningFraction = makeTectonicRampBounds(0.15, 0.75);
 inline constexpr TectonicRampBounds tectonicExtensionRatePerSecond = makeTectonicRampBounds(5.0e-17, 2.0e-15);
@@ -117,27 +146,34 @@ inline constexpr TectonicRampBounds tectonicFlankUpperSlopeBounds = makeTectonic
 inline constexpr TectonicRampBounds tectonicLowerApronElevationMeters = makeTectonicRampBounds(-80.0, 60.0);
 inline constexpr TectonicRampBounds tectonicDamageBrecciaBounds = makeTectonicRampBounds(0.20, 0.75);
 
-// Four-octave orogenic fold-and-thrust ridge descriptors (Davis, Suppe & Dahlen 1983; Dahlen 1984).
+// Four-octave orogenic fold-and-thrust ridge descriptors with macro massif clustering (Davis, Suppe & Dahlen 1983;
+// Dahlen 1984; Perlin 2002; docs/credits.md).
+inline constexpr double tectonicMassifEnvelopeWavelengthMeters = 36'000.0;
+inline constexpr double tectonicMassifEnvelopeInverseWavelengthMeters = 1.0 / tectonicMassifEnvelopeWavelengthMeters;
+inline constexpr TectonicRampBounds tectonicMassifEnvelopeBounds = makeTectonicRampBounds(-0.22, 0.26);
+inline constexpr std::uint64_t tectonicMassifEnvelopeSeedSalt = 0x4E81C63A9F05B217ULL;
 inline constexpr std::array<TectonicOrogenOctaveDescriptor, 4U> tectonicOrogenOctaves{{
-    {14'000.0, 1.0 / 14'000.0, 560.0, 0.0, 1.0, 0.0, 0xA1E37C95B4D20111ULL},
-    {4'200.0, 1.0 / 4'200.0, 310.0, 0.28, 0.55, 0.75, 0xC748F1029E3B6222ULL},
-    {1'250.0, 1.0 / 1'250.0, 150.0, 0.24, 0.45, 0.85, 0x5B92D6E4108A4333ULL},
-    {340.0, 1.0 / 340.0, 62.0, 0.18, 0.40, 0.90, 0xE3107A8C5F29D444ULL},
+    {16'000.0, 1.0 / 16'000.0, 780.0, 0.0, 1.0, 0.0, 0xA1E37C95B4D20111ULL},
+    {4'600.0, 1.0 / 4'600.0, 380.0, 0.28, 0.10, 0.90, 0xC748F1029E3B6222ULL},
+    {1'350.0, 1.0 / 1'350.0, 235.0, 0.24, 0.05, 0.95, 0x5B92D6E4108A4333ULL},
+    {340.0, 1.0 / 340.0, 118.0, 0.18, 0.0, 1.0, 0xE3107A8C5F29D444ULL},
 }};
 inline constexpr double tectonicOrogenBaseRidgeSharpness = 9.0;
 inline constexpr double tectonicOrogenGlacierSharpnessBoost = 9.0;
-inline constexpr double tectonicRidgeCreaseFloor = 0.22;
+inline constexpr double tectonicRidgeCreaseFloor = 0.09;
 inline constexpr double tectonicRidgeCreaseFloorSquared = tectonicRidgeCreaseFloor * tectonicRidgeCreaseFloor;
-inline constexpr double tectonicRidgeAngularWeight = 0.45;
-inline constexpr double tectonicOrogenBaseRidgeMean = 0.562;
-inline constexpr double tectonicOrogenGlacierRidgeMeanShift = 0.130;
+inline constexpr double tectonicRidgeAngularWeight = 0.72;
+inline constexpr double tectonicRidgeExponentialScale = 0.76;
+inline constexpr double tectonicOrogenBaseMeanMeters = 445.0;
+inline constexpr double tectonicOrogenGlacierMeanShiftMeters = 98.0;
+inline constexpr double tectonicOrogenSubaerialMeanShiftMeters = 12.0;
 inline constexpr double tectonicFaultShearRidgeSharpness = 10.0;
 inline constexpr double tectonicFaultShearRidgeMean = 0.540;
 
 // Sharp angular faceted rock-crag octave strictly gated on active alpine ridges and brittle fault escarpments.
 inline constexpr double tectonicCragWavelengthMeters = 95.0;
 inline constexpr double tectonicCragInverseWavelengthMeters = 1.0 / tectonicCragWavelengthMeters;
-inline constexpr double tectonicCragAmplitudeMeters = 28.0;
+inline constexpr double tectonicCragAmplitudeMeters = 42.0;
 inline constexpr double tectonicCragCreaseFloorSquared = 0.015;
 inline constexpr double tectonicCragMeanOffset = 0.585;
 inline constexpr double tectonicCragFacetBevelWeight = 0.28;
@@ -153,7 +189,7 @@ inline constexpr TectonicSteppedScarpDescriptor tectonicRiftScarpDescriptor{
     130.0,
     24.0,
     3.8,
-    0.22,
+    0.08,
     3.2,
     0.25,
     0.0,
@@ -169,7 +205,7 @@ inline constexpr TectonicSteppedScarpDescriptor tectonicFaultScarpDescriptor{
     124.0,
     38.0,
     6.2,
-    0.14,
+    0.06,
     4.8,
     0.28,
     0.35,
@@ -178,14 +214,14 @@ inline constexpr TectonicSteppedScarpDescriptor tectonicFaultScarpDescriptor{
     0x94A173DE285FB888ULL,
 };
 
-// Four-octave continental shield, foothill, and bedrock-outcrop reciprocals [1/m], amplitudes [m], and salts.
+// Broad continental plain/craton swells (octaves 0-1) plus exposed rocky-shield micro-relief (octaves 2-3).
 inline constexpr std::array<double, 4U> tectonicShieldInverseWavelengthsMeters{
-    1.0 / 4'800.0,
-    1.0 / 1'100.0,
-    1.0 / 240.0,
-    1.0 / 55.0,
+    1.0 / 9'000.0,
+    1.0 / 2'800.0,
+    1.0 / 480.0,
+    1.0 / 110.0,
 };
-inline constexpr std::array<double, 4U> tectonicShieldAmplitudesMeters{36.0, 15.5, 5.2, 1.45};
+inline constexpr std::array<double, 4U> tectonicShieldAmplitudesMeters{8.0, 2.6, 0.75, 0.22};
 inline constexpr std::array<std::uint64_t, 4U> tectonicShieldSeedSalts{
     0x1D74C8A360F29999ULL,
     0x7E3B5912C48A0AAAULL,

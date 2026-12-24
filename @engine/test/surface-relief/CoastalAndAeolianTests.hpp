@@ -51,7 +51,7 @@ namespace derivean::engine::test {
                              std::max({std::abs(numericalEast), std::abs(centerSample.gradientEast), 1.0e-3});
     const double northError = std::abs(centerSample.gradientNorth - numericalNorth) /
                               std::max({std::abs(numericalNorth), std::abs(centerSample.gradientNorth), 1.0e-3});
-    if (!std::isfinite(eastError) || !std::isfinite(northError) || eastError >= 0.03 || northError >= 0.03) {
+    if (!std::isfinite(eastError) || !std::isfinite(northError) || eastError >= 2.0e-4 || northError >= 2.0e-4) {
         std::fprintf(stderr,
                      "[FAIL] CoastalAndAeolianTests: %s gradient mismatch east=(%.6f vs %.6f err=%.4f) "
                      "north=(%.6f vs %.6f err=%.4f)\n",
@@ -191,6 +191,44 @@ namespace derivean::engine::test {
                      "[FAIL] CoastalAndAeolianTests: coastal planform modulation too weak (min=%.2f m max=%.2f m)\n",
                      minimumPlanformMeters, maximumPlanformMeters);
         return false;
+    }
+
+    // 3b. Inland coastal plain (+60 m ASL, gentle sheltered slope) must have exact 0.0 m coastal modulation and
+    //     zero sea-cliff noise leakage across an entire 11x11 (10 km x 10 km) spatial grid (both sandy and rocky).
+    for (const bool rockyInlandPlain : {false, true}) {
+        for (int row = -5; row <= 5; ++row) {
+            for (int column = -5; column <= 5; ++column) {
+                const double eastMeters = static_cast<double>(column) * 1'000.0;
+                const double northMeters = static_cast<double>(row) * 1'000.0;
+                surfaceExplorer::CoastalAndAeolianReliefQuery inlandCoastalPlain{};
+                inlandCoastalPlain.surfaceDirectionUnit =
+                    glm::normalize(origin + frame.eastUnit * (eastMeters / radiusMeters) +
+                                   frame.northUnit * (northMeters / radiusMeters));
+                inlandCoastalPlain.planetRadiusMeters = radiusMeters;
+                inlandCoastalPlain.planetSeed = 104729U;
+                inlandCoastalPlain.preCoastalElevationMeters = 60.0;
+                inlandCoastalPlain.waterSurfaceElevationMeters = 0.0;
+                inlandCoastalPlain.preCoastalGradientEast = 0.002;
+                inlandCoastalPlain.significantWaveHeightMeters = 0.3;
+                inlandCoastalPlain.wetDomainWeight = 1.0;
+                inlandCoastalPlain.hasNearbyWater = true;
+                inlandCoastalPlain.hasAtmosphere = true;
+                inlandCoastalPlain.process.macroSlopeMagnitude = 0.002f;
+                inlandCoastalPlain.process.brittleDamage = rockyInlandPlain ? 0.10f : 0.70f;
+                inlandCoastalPlain.process.sandAccumulationPotential = rockyInlandPlain ? 0.0f : 0.80f;
+                const auto inlandSample = surfaceExplorer::evaluateCoastalAndAeolianRelief(inlandCoastalPlain);
+                if (inlandSample.coastalElevationDeltaMeters != 0.0 || inlandSample.seaCliffRatio != 0.0f ||
+                    inlandSample.gradientEast != 0.0 || inlandSample.gradientNorth != 0.0) {
+                    std::fprintf(stderr,
+                                 "[FAIL] CoastalAndAeolianTests: +60 m inland coastal plain (rocky=%d row=%d col=%d) "
+                                 "leaked coastal delta=%.4f m cliffRatio=%.4f\n",
+                                 static_cast<int>(rockyInlandPlain), row, column,
+                                 inlandSample.coastalElevationDeltaMeters,
+                                 static_cast<double>(inlandSample.seaCliffRatio));
+                    return false;
+                }
+            }
+        }
     }
 
     // 4. Craggy rocky sea cliff buttress/ledge variation on the rising wall vs clean flat headland plateau top (+35 m)
@@ -657,6 +695,69 @@ namespace derivean::engine::test {
                      yardangAnisotropy, yardangMaximumMeters - yardangMinimumMeters, maximumYardangWeight,
                      maximumYardangBedrock);
         return false;
+    }
+
+    // Krok 3 desert differentiation: low-sand gravel reg produces exact 0.0 m ripples, while moderate sand potential
+    // forms localized 14 km dune ergs contrasting with >= 20% dead-flat gravel reg corridors.
+    {
+        surfaceExplorer::CoastalAndAeolianReliefQuery desertRegQuery{};
+        desertRegQuery.surfaceDirectionUnit = origin;
+        desertRegQuery.planetRadiusMeters = radiusMeters;
+        desertRegQuery.planetSeed = 51515U;
+        desertRegQuery.preCoastalElevationMeters = 400.0;
+        desertRegQuery.hasNearbyWater = false;
+        desertRegQuery.hasAtmosphere = true;
+        desertRegQuery.windEastMetersPerSecond = windEast;
+        desertRegQuery.windNorthMetersPerSecond = windNorth;
+        desertRegQuery.aerodynamicDragLengthMeters = 0.65;
+        desertRegQuery.process.sandAccumulationPotential = 0.15f;
+        desertRegQuery.process.deflationLagPotential = 0.18f;
+        const auto regSample = surfaceExplorer::evaluateCoastalAndAeolianRelief(desertRegQuery);
+        if (regSample.aeolianElevationDeltaMeters != 0.0 || regSample.duneSandWeight != 0.0f ||
+            regSample.yardangScourWeight != 0.0f) {
+            std::fprintf(stderr, "[FAIL] CoastalAndAeolianTests: low-sand desert reg had nonzero ripples (%.4f m)\n",
+                         regSample.aeolianElevationDeltaMeters);
+            return false;
+        }
+
+        surfaceExplorer::CoastalAndAeolianReliefQuery ergPatchQuery = desertRegQuery;
+        ergPatchQuery.process.sandAccumulationPotential = 0.58f;
+        ergPatchQuery.process.deflationLagPotential = 0.0f;
+        int flatRegSamples = 0;
+        int activeErgSamples = 0;
+        constexpr int ergGridSide = 24;
+        surfaceExplorer::CoastalAndAeolianReliefQuery ergEdgeProbe = ergPatchQuery;
+        double bestEdgeWeight = 0.0;
+        for (int row = 0; row < ergGridSide; ++row) {
+            for (int column = 0; column < ergGridSide; ++column) {
+                ergPatchQuery.surfaceDirectionUnit =
+                    glm::normalize(origin + windAxis * ((static_cast<double>(column) - 11.5) * 2'000.0 / radiusMeters) +
+                                   crossAxis * ((static_cast<double>(row) - 11.5) * 2'000.0 / radiusMeters));
+                const auto sample = surfaceExplorer::evaluateCoastalAndAeolianRelief(ergPatchQuery);
+                if (sample.aeolianElevationDeltaMeters == 0.0 && sample.duneSandWeight == 0.0f) {
+                    ++flatRegSamples;
+                } else if (sample.duneSandWeight > 0.25f) {
+                    ++activeErgSamples;
+                }
+                if (sample.duneSandWeight > 0.10f && sample.duneSandWeight < 0.45f &&
+                    sample.duneSandWeight > bestEdgeWeight) {
+                    bestEdgeWeight = sample.duneSandWeight;
+                    ergEdgeProbe = ergPatchQuery;
+                }
+            }
+        }
+        const double totalErgSamples = static_cast<double>(ergGridSide * ergGridSide);
+        const double flatRegFraction = static_cast<double>(flatRegSamples) / totalErgSamples;
+        const double activeErgFraction = static_cast<double>(activeErgSamples) / totalErgSamples;
+        std::printf("[coastal-aeolian-k3] desert erg-vs-reg flatReg=%.1f%% activeErg=%.1f%%\n", flatRegFraction * 100.0,
+                    activeErgFraction * 100.0);
+        if (!(flatRegFraction >= 0.20) || !(activeErgFraction >= 0.15) ||
+            !verifyCoastalAndAeolianFiniteDifferenceGradient("aeolian-erg-patch-transition", ergEdgeProbe)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: desert erg-vs-reg contrast failed (reg=%.2f erg=%.2f)\n",
+                         flatRegFraction, activeErgFraction);
+            return false;
+        }
     }
     return true;
 }

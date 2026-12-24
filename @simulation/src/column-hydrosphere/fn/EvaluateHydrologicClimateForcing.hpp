@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-hydrosphere/schema/HydrologicClimateForcingResult.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <cstdint>
@@ -26,6 +27,7 @@ namespace derivean::simulation::columnHydrosphere {
 [[nodiscard]] HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
     double durationSeconds, bool applyClimateWeatherCycle, std::vector<double>& routedColumnWaterMassOut,
-    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue = nullptr);
+    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue = nullptr,
+    HydrosphereErosionClimateContext* erosionClimateOut = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere
