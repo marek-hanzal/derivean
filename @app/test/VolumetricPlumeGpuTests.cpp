@@ -1,14 +1,17 @@
-// Cohesive volumetric plume GPU and static-chunk magma crust parity tests (383 lines): verifies zero-leakage idle
-// invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed fissure plume rendering,
-// cold dry fissure zero-radiance emission, depth occlusion, GPU budget, and static-chunk magma crust seed/dry gating.
+// Cohesive volumetric plume, faceted dual-contoured rock boulder, and static-chunk magma crust GPU parity tests:
+// verifies zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed
+// fissure plume rendering, cold dry fissure zero-radiance emission, depth occlusion, GPU budget, 8-archetype faceted
+// dual-contoured boulder shading & 1800 K hot ejecta emission, and static-chunk magma crust seed/dry gating.
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
+#include "planet-surface/fn/BuildDynamicBoulderAtlas.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "runner/fn/ReadGpuImage.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -16,11 +19,14 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -37,13 +43,15 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures, const SurfaceExplorer& explorer, const SurfaceRelief& relief,
     const render::world::SpaceSkyLayout& skyLayout, bool daylightEnabled,
-    std::span<const VolumetricPlumeInstance> plumes) {
+    std::span<const VolumetricPlumeInstance> plumes,
+    std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels = {}) {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
     options.daylightEnabled = daylightEnabled;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.volumetricPlumes = plumes;
+    options.dynamicVoxels = dynamicVoxels;
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(320U, 200U);
     if (depthTarget == nullptr) {
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
@@ -74,6 +82,156 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
         }
     }
     return differingCount;
+}
+
+struct BoulderShadingSpreadStatistics {
+    std::size_t coveredPixelCount = 0U;
+    double meanLuminance = 0.0;
+    double minimumLuminance = 255.0;
+    double maximumLuminance = 0.0;
+    double luminanceStandardDeviation = 0.0;
+    double meanRed = 0.0;
+    double meanBlue = 0.0;
+};
+
+[[nodiscard]] BoulderShadingSpreadStatistics measureDifferingBoulderPixels(const SDL_Surface& baseline,
+                                                                           const SDL_Surface& rendered) noexcept {
+    BoulderShadingSpreadStatistics statistics{};
+    if (baseline.w != rendered.w || baseline.h != rendered.h) {
+        return statistics;
+    }
+    double sumLuminance = 0.0;
+    double sumSquaredLuminance = 0.0;
+    double sumRed = 0.0;
+    double sumBlue = 0.0;
+    for (int row = 0; row < rendered.h; ++row) {
+        const auto* baseRow = static_cast<const std::uint8_t*>(baseline.pixels) + row * baseline.pitch;
+        const auto* drawnRow = static_cast<const std::uint8_t*>(rendered.pixels) + row * rendered.pitch;
+        for (int column = 0; column < rendered.w * 3; column += 3) {
+            if (baseRow[column] == drawnRow[column] && baseRow[column + 1] == drawnRow[column + 1] &&
+                baseRow[column + 2] == drawnRow[column + 2]) {
+                continue;
+            }
+            const double red = static_cast<double>(drawnRow[column]);
+            const double green = static_cast<double>(drawnRow[column + 1]);
+            const double blue = static_cast<double>(drawnRow[column + 2]);
+            const double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+            statistics.minimumLuminance = std::min(statistics.minimumLuminance, luminance);
+            statistics.maximumLuminance = std::max(statistics.maximumLuminance, luminance);
+            sumLuminance += luminance;
+            sumSquaredLuminance += luminance * luminance;
+            sumRed += red;
+            sumBlue += blue;
+            ++statistics.coveredPixelCount;
+        }
+    }
+    if (statistics.coveredPixelCount > 0U) {
+        const double inverseCount = 1.0 / static_cast<double>(statistics.coveredPixelCount);
+        statistics.meanLuminance = sumLuminance * inverseCount;
+        const double variance =
+            std::max(0.0, sumSquaredLuminance * inverseCount - statistics.meanLuminance * statistics.meanLuminance);
+        statistics.luminanceStandardDeviation = std::sqrt(variance);
+        statistics.meanRed = sumRed * inverseCount;
+        statistics.meanBlue = sumBlue * inverseCount;
+    }
+    return statistics;
+}
+
+[[nodiscard]] engine::surfaceBolides::DynamicSurfaceVoxelInstance makeTestRockBoulder(
+    const SurfaceExplorer& explorer, double eastMeters, double upMeters, double southMeters, float diameterMeters,
+    float temperatureKelvin, glm::vec3 matteAlbedoRgb, std::uint32_t materialSeed, float yawRadians,
+    float pitchRadians) noexcept {
+    const glm::dvec3 chartPositionMeters = explorer.east * eastMeters +
+                                           explorer.up * (plumeTestPlanetRadiusMeters + upMeters) +
+                                           explorer.south * southMeters;
+    const glm::quat orientation = glm::angleAxis(yawRadians, glm::vec3{0.0f, 1.0f, 0.0f}) *
+                                  glm::angleAxis(pitchRadians, glm::vec3{1.0f, 0.0f, 0.0f});
+    return engine::surfaceBolides::DynamicSurfaceVoxelInstance{
+        .worldPositionMeters = chartPositionMeters,
+        .worldOrientation = glm::normalize(orientation),
+        .voxelEdgeMeters = diameterMeters,
+        .matteAlbedoRgb = matteAlbedoRgb,
+        .temperatureKelvin = temperatureKelvin,
+        .materialSeed = materialSeed,
+    };
+}
+
+[[nodiscard]] bool verifyFacetedRockBouldersGpu(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures, const SurfaceExplorer& explorer,
+    const SurfaceRelief& flatRelief, const SurfaceRelief& wallRelief, const render::world::SpaceSkyLayout& sunlitSky,
+    const SDL_Surface& daylightBaseline, const SDL_Surface& nightBaseline, const SDL_Surface& wallNightBaseline) {
+    const render::world::DynamicBoulderAtlasData& atlas = render::world::acquireSharedDynamicBoulderAtlas();
+    bool atlasValid = atlas.totalVertexCount > 0U &&
+                      atlas.totalVertexCount < std::numeric_limits<std::uint16_t>::max() &&
+                      atlas.totalTriangleCount > 0U;
+    for (const auto& range : atlas.archetypeRanges) {
+        atlasValid = atlasValid && range.indexCount > 0U && (range.indexCount % 3U) == 0U;
+    }
+
+    // Daylight cold rockfall showcase across all 8 archetypes in scrambled order with duplicate archetype instances
+    // (verifies stable bucketing, nonzero firstInstanceOffset + instanceIdentifier, back-face culling, and faceting).
+    constexpr std::array<std::uint32_t, 10U> boulderArchetypeSeeds{7U, 2U, 5U, 0U, 3U, 6U, 1U, 4U, 3U, 7U};
+    std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance> daylightBoulders;
+    daylightBoulders.reserve(boulderArchetypeSeeds.size());
+    for (std::size_t boulderIndex = 0U; boulderIndex < boulderArchetypeSeeds.size(); ++boulderIndex) {
+        const double laneSouthMeters = (static_cast<double>(boulderIndex % 5U) - 2.0) * 3.6;
+        const double depthEastMeters = (boulderIndex < 5U) ? 10.5 : 15.5;
+        const double heightUpMeters = (boulderIndex < 5U) ? 9.6 : 11.2;
+        daylightBoulders.push_back(
+            makeTestRockBoulder(explorer, depthEastMeters, heightUpMeters, laneSouthMeters, 3.0f, 290.0f,
+                                {0.42f, 0.39f, 0.35f}, boulderArchetypeSeeds[boulderIndex],
+                                0.45f * static_cast<float>(boulderIndex), 0.31f * static_cast<float>(boulderIndex)));
+    }
+    const auto daylightBoulderFrame = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
+                                                              flatRelief, sunlitSky, true, {}, daylightBoulders);
+    if (!daylightBoulderFrame) {
+        return false;
+    }
+    const BoulderShadingSpreadStatistics daylightStatistics =
+        measureDifferingBoulderPixels(daylightBaseline, *daylightBoulderFrame);
+
+    // Night glowing 1800 K hot ejecta across all 8 archetypes (verifies all 8 buckets + warm Planck emission).
+    std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance> hotEjectaBoulders = daylightBoulders;
+    for (auto& boulder : hotEjectaBoulders) {
+        boulder.temperatureKelvin = 1'800.0f;
+        boulder.materialSeed += 16U;
+    }
+    const auto nightHotBoulderFrame = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
+                                                              flatRelief, sunlitSky, false, {}, hotEjectaBoulders);
+    if (!nightHotBoulderFrame) {
+        return false;
+    }
+    const BoulderShadingSpreadStatistics hotEjectaStatistics =
+        measureDifferingBoulderPixels(nightBaseline, *nightHotBoulderFrame);
+
+    // Depth occlusion check: a hot glowing boulder behind the +28 m rock wall must stay occluded.
+    const auto occludedBoulder =
+        makeTestRockBoulder(explorer, 42.0, 8.0, 0.0, 4.0f, 1'800.0f, {0.35f, 0.32f, 0.30f}, 3U, 0.2f, 0.4f);
+    const auto wallOccludedBoulderFrame =
+        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, wallRelief, sunlitSky, false, {},
+                                std::span{&occludedBoulder, 1U});
+    if (!wallOccludedBoulderFrame) {
+        return false;
+    }
+    const std::size_t occludedDifferingPixels = countDifferingPixels(wallNightBaseline, *wallOccludedBoulderFrame);
+
+    const double daylightLuminanceSpan = daylightStatistics.maximumLuminance - daylightStatistics.minimumLuminance;
+    const bool passed = atlasValid && daylightStatistics.coveredPixelCount > 1'500U && daylightLuminanceSpan > 35.0 &&
+                        daylightStatistics.luminanceStandardDeviation > 8.0 &&
+                        hotEjectaStatistics.coveredPixelCount > 1'500U && hotEjectaStatistics.meanLuminance > 35.0 &&
+                        hotEjectaStatistics.meanRed > hotEjectaStatistics.meanBlue + 10.0 &&
+                        occludedDifferingPixels < 32U;
+    std::printf("  [faceted-boulders-gpu] atlas=(verts=%u tris=%u bytes=%zu) | dayPixels=%zu lum=[%.1f..%.1f] "
+                "std=%.1f | hot1800KPixels=%zu lum=%.1f (R=%.1f B=%.1f) | wallOccludedDiff=%zu\n",
+                atlas.totalVertexCount, atlas.totalTriangleCount,
+                atlas.packedVertexWords.size() * sizeof(glm::vec4) +
+                    atlas.triangleIndices.size() * sizeof(std::uint16_t),
+                daylightStatistics.coveredPixelCount, daylightStatistics.minimumLuminance,
+                daylightStatistics.maximumLuminance, daylightStatistics.luminanceStandardDeviation,
+                hotEjectaStatistics.coveredPixelCount, hotEjectaStatistics.meanLuminance, hotEjectaStatistics.meanRed,
+                hotEjectaStatistics.meanBlue, occludedDifferingPixels);
+    return passed;
 }
 
 [[nodiscard]] VolumetricPlumeInstance makeTestPlume(const SurfaceExplorer& explorer, double eastOffsetMeters,
@@ -329,6 +487,11 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
                                  moltenSampleOne.matteAlbedoRgb == moltenSampleTwo.matteAlbedoRgb;
     }
 
+    // 3d. Dual-contoured 8-archetype faceted rock boulders (daylight faceted shading, 1800 K hot ejecta, occlusion).
+    const bool facetedBouldersPassed =
+        verifyFacetedRockBouldersGpu(graphicsDevice, renderer, skyTextures, explorer, flatRelief, wallRelief, sunlitSky,
+                                     *idleBaseline, *nightIdle, *wallIdle);
+
     // 4. Incremental GPU render budget for an active impact plume (< 0.5 ms target on warm shared target).
     const VolumetricPlumeInstance benchmarkPlume =
         makeTestPlume(explorer, 58.0, VolumetricPlumeKind::ImpactPlasmaAndCurtain, 0.35f, 4.5f, 9.0f, 18.0f, 2400.0f,
@@ -367,7 +530,8 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
                         nightPlasmaCenter.meanRed > nightPlasmaCenter.meanBlue &&
                         std::abs(dayDustCenter.meanLuminance - dayIdleCenter.meanLuminance) > 3.0 &&
                         wallOccludedCore.meanLuminance < wallIdleCore.meanLuminance + 4.0 && insideBoxFissureVisible &&
-                        coldNightFissureZeroGlow && staticChunkCrustParity && incrementalPlumeMs < 0.50;
+                        coldNightFissureZeroGlow && staticChunkCrustParity && facetedBouldersPassed &&
+                        incrementalPlumeMs < 0.50;
     std::printf("  [volumetric-plume-gpu] idleDiff=%zu expiredDiff=%zu | nightPlasmaLum=%.1f->%.1f (R=%.1f B=%.1f) | "
                 "dayDustLum=%.1f->%.1f | wallOccludedLum=%.1f->%.1f | insideFissureLum=%.1f->%.1f(cold=%.1f ok=%d) | "
                 "chunkCrustParity=%d | gpuMs=(idle=%.3f active=%.3f delta=%.3f)\n",
