@@ -102,8 +102,8 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        const bool hasRegionalRelief =
-            planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
+        const bool hasRegionalRelief = planetary->hasImpactCraters || planetary->processFields.valid ||
+                                       (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
         const std::size_t probeSampleCount = (hasRegionalRelief && chunk.edgeMeters >= 16) ? 9U : 5U;
         thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
         prepareRenderChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters, {west, north},
@@ -140,7 +140,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                                        !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();
         const double smoothInteriorFloor = (planetary->hasSolidifiedBasaltCrust || hasOceanWindWaves) ? 16.0 : 4.0;
         const double interiorReliefPadding =
-            hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : smoothInteriorFloor;
+            hasRegionalRelief ? std::clamp(0.65 * edge, 48.0, 1'200.0) : smoothInteriorFloor;
         const double verticalMargin =
             std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit

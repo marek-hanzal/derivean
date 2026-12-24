@@ -6,7 +6,7 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-using namespace detail;
+using namespace detail::fluvial;
 using namespace fluvialCanyon;
 
 [[nodiscard]] float clampUnitFloat(double value) noexcept {

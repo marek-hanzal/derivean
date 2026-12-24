@@ -52,10 +52,12 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             planetary = &*relief->planetaryCells;
             const bool hasRegionalMargins =
                 planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
-            const double craterAndCascadeLowerMargin =
-                hasRegionalMargins ? 4'000.0 : (planetary->hasSolidifiedBasaltCrust ? 12.0 : 0.0);
-            const double craterAndCascadeUpperMargin =
-                hasRegionalMargins ? 2'500.0 : (planetary->hasSolidifiedBasaltCrust ? 12.0 : 0.0);
+            const double landformLowerMargin =
+                planetary->processFields.valid ? 1'250.0 : (planetary->hasSolidifiedBasaltCrust ? 12.0 : 0.0);
+            const double landformUpperMargin =
+                planetary->processFields.valid ? 1'100.0 : (planetary->hasSolidifiedBasaltCrust ? 12.0 : 0.0);
+            const double craterAndCascadeLowerMargin = hasRegionalMargins ? 4'000.0 : landformLowerMargin;
+            const double craterAndCascadeUpperMargin = hasRegionalMargins ? 2'500.0 : landformUpperMargin;
             staticGlobalMinimumElevation =
                 std::min(staticGlobalMinimumElevation,
                          planetary->minimumTopLayer * surfaceVoxelHeightMeters - craterAndCascadeLowerMargin);

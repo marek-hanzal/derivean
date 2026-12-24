@@ -1,6 +1,5 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 
-#include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -85,6 +84,9 @@ LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
             located.vertexCellIndices = singleTriangleRegion->vertexCellIndices;
             located.barycentricWeights = {firstWeight, secondWeight, thirdWeight};
             located.vertexElevations = singleTriangleRegion->vertexElevations;
+            if (singleTriangleRegion->hasProcessSamples) {
+                located.cachedProcessCorners = &singleTriangleRegion->vertexProcessSamples;
+            }
             if (!elevationOnly) {
                 located.vertexDamages = singleTriangleRegion->vertexDamages;
                 located.vertexHorizons = singleTriangleRegion->vertexHorizons;
@@ -95,11 +97,6 @@ LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
                         static_cast<float>(firstWeight) * singleTriangleRegion->vertexMatteAlbedoRgb[0U] +
                         static_cast<float>(secondWeight) * singleTriangleRegion->vertexMatteAlbedoRgb[1U] +
                         static_cast<float>(thirdWeight) * singleTriangleRegion->vertexMatteAlbedoRgb[2U];
-                }
-                if (singleTriangleRegion->hasProcessSamples) {
-                    located.processSample = interpolateSurfaceProcessCornerSamples(
-                        singleTriangleRegion->vertexProcessSamples, located.barycentricWeights);
-                    located.hasProcessSample = true;
                 }
             }
             if (singleTriangleRegion->hasTemperatures) {
@@ -163,11 +160,6 @@ LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
             located.fallbackAlbedo = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
                                      static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
                                      static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
-        }
-        if (relief.processFields.valid && relief.processFields.columnCount() == relief.grid->totalCellCount) {
-            located.processSample = interpolateSurfaceProcessPoint(
-                relief.processFields, relief.cellPlasticDamages, located.vertexCellIndices, located.barycentricWeights);
-            located.hasProcessSample = true;
         }
     }
     if (!relief.cellSurfaceTemperaturesKelvin.empty()) {

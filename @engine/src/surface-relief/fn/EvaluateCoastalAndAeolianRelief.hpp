@@ -36,7 +36,7 @@ struct CoastalAndAeolianReliefQuery {
     SurfaceProcessPointSample process{};
 };
 
-namespace detail {
+namespace detail::coastalAeolian {
 
 struct TangentJet {
     double value = 0.0;
@@ -238,7 +238,7 @@ struct SphericalTangentFrame {
     return {unitNormal, eastUnit, northUnit, eastAlongEast, eastAlongNorth, northAlongEast, northAlongNorth};
 }
 
-} // namespace detail
+} // namespace detail::coastalAeolian
 
 // Evaluates canonical LOD-independent coastal (Dean 1991; Sunamura 1992) and aeolian (Bagnold 1941; Andreotti, Claudin
 // & Douady 2002; Claudin & Andreotti 2006) relief together with exact analytical tangent gradients.

@@ -10,6 +10,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -21,6 +22,36 @@
 #include <memory>
 
 namespace derivean::engine::surfaceExplorer {
+
+namespace detail {
+
+[[nodiscard]] inline MultiscaleLandformEvaluation applyCachedAuthoritativeLandformRelief(
+    const AuthoritativeCrustalReliefData& cachedRelief, const std::array<std::uint32_t, 3U>& vertexCellIndices,
+    const std::array<double, 3U>& barycentricWeights, glm::dvec3 unitDirection, double planetRadiusMeters,
+    double surfaceTemperatureKelvin, double& elevationMetersInOut,
+    SurfaceProcessPointSample* resolvedProcessSampleOut = nullptr,
+    bool* resolvedProcessSampleValidOut = nullptr) noexcept {
+    if (!cachedRelief.processFields.valid) {
+        return {};
+    }
+    return applyMultiscaleLandformRelief(
+        MultiscaleLandformReliefInputs{
+            .processFields = &cachedRelief.processFields,
+            .cellPlasticDamages = cachedRelief.cellPlasticDamages,
+            .cellLiquidMassFractions = cachedRelief.cellLiquidMassFractions,
+            .hydrosphere = &cachedRelief.hydrosphere,
+            .hasAuthoritativeSurfaceWater = cachedRelief.hasAuthoritativeSurfaceWater,
+            .vertexCellIndices = vertexCellIndices,
+            .barycentricWeights = barycentricWeights,
+            .surfaceDirectionUnit = unitDirection,
+            .planetRadiusMeters = planetRadiusMeters,
+            .planetSeed = cachedRelief.planetSeed,
+            .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
+        },
+        elevationMetersInOut, resolvedProcessSampleOut, resolvedProcessSampleValidOut);
+}
+
+} // namespace detail
 
 // Zero-drift single-point evaluator reading authoritative Delaunay-interpolated 2D column elevations and temperatures.
 struct UnifiedAuthoritativeElevationSampler {
@@ -76,6 +107,12 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        const double macroBaseElevationMeters = elevationMeters;
+        SurfaceProcessPointSample resolvedProcessSample{};
+        bool hasResolvedProcessSample = false;
+        const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(
+            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, unitDirection,
+            meanSurfaceRadiusMeters, skinKelvin, elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
         SurfaceOpticalProperties sampledOpticalProperties{};
         if (evaluateSurfaceAlbedo && cachedRelief->processFields.valid) {
@@ -83,7 +120,9 @@ struct UnifiedAuthoritativeElevationSampler {
                 cachedRelief->processFields, cachedRelief->cellPlasticDamages, cachedRelief->cellLiquidMassFractions,
                 &cachedRelief->hydrosphere, cachedRelief->hasAuthoritativeSurfaceWater, location.vertexCellIndices,
                 location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed,
-                elevationMeters, elevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties);
+                elevationMeters, macroBaseElevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties,
+                hasResolvedProcessSample ? &resolvedProcessSample : nullptr, landformEvaluation.combinedSlopeMagnitude,
+                landformEvaluation.applied ? &landformEvaluation : nullptr);
         }
         if (cachedRelief->hasSolidifiedBasaltCrust) {
             const glm::vec3 preBasaltAlbedo = albedo;
@@ -173,12 +212,16 @@ struct AuthoritativeSurfaceDatumSample {
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
     }
     if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
+        const glm::dvec3 unitDirectionGlm{unitDirection.coordinateX, unitDirection.coordinateY,
+                                          unitDirection.coordinateZ};
+        static_cast<void>(detail::applyCachedAuthoritativeLandformRelief(
+            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, unitDirectionGlm,
+            result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters));
         if (cachedRelief->hasSolidifiedBasaltCrust) {
             applySolidifiedBasaltCrustOverlay(
                 cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
-                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
-                result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters, nullptr, 0.25,
-                cachedRelief->cellLiquidMassFractions, cachedRelief->cellMeltPercolationThresholds);
+                unitDirectionGlm, result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters, nullptr,
+                0.25, cachedRelief->cellLiquidMassFractions, cachedRelief->cellMeltPercolationThresholds);
         }
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
             applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
@@ -188,8 +231,7 @@ struct AuthoritativeSurfaceDatumSample {
         }
         if (cachedRelief->hasAuthoritativeSurfaceWater) {
             applyOceanAndSeaIceSurfaceOverlay(
-                cachedRelief->hydrosphere, location.vertexCellIndices, location.barycentricWeights,
-                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
+                cachedRelief->hydrosphere, location.vertexCellIndices, location.barycentricWeights, unitDirectionGlm,
                 result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin, elevationMeters, nullptr, 0.25);
         }
     }

@@ -69,7 +69,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
 
     if (chunk.z >= continuousHeightfieldMinimumChunkMeters ||
         ((planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust || planetary.hasAuthoritativeSeaIce ||
-          (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
+          planetary.processFields.valid || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
          chunk.z >= static_cast<float>(smallestSurfaceChunkMeters))) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }

@@ -18,8 +18,8 @@ namespace derivean::engine::test {
     const char* label, const surfaceExplorer::CoastalAndAeolianReliefQuery& baseQuery) {
     const auto centerSample = surfaceExplorer::evaluateCoastalAndAeolianRelief(baseQuery);
     const double radiusMeters = std::max(baseQuery.planetRadiusMeters, 10'000.0);
-    const auto frame =
-        surfaceExplorer::detail::buildSphericalTangentFrame(baseQuery.surfaceDirectionUnit, radiusMeters);
+    const auto frame = surfaceExplorer::detail::coastalAeolian::buildSphericalTangentFrame(
+        baseQuery.surfaceDirectionUnit, radiusMeters);
     constexpr double stepMeters = 0.05;
     const auto sampleShifted = [&](const glm::dvec3& axis, double baseGradient, double signedStepMeters) {
         surfaceExplorer::CoastalAndAeolianReliefQuery shifted = baseQuery;
@@ -51,7 +51,7 @@ namespace derivean::engine::test {
 [[nodiscard]] inline bool verifyDeanBeachAndSunamuraCliffProfiles() {
     constexpr double radiusMeters = 6'371'000.0;
     const glm::dvec3 origin = glm::normalize(glm::dvec3{0.42, 0.35, 0.837});
-    const auto frame = surfaceExplorer::detail::buildSphericalTangentFrame(origin, radiusMeters);
+    const auto frame = surfaceExplorer::detail::coastalAeolian::buildSphericalTangentFrame(origin, radiusMeters);
 
     // 1. Sheltered low-slope coast -> Dean (1991) shallow turquoise sandy shelf & gentle sandy beach berm.
     int shallowShelfCount = 0;
@@ -181,7 +181,7 @@ namespace derivean::engine::test {
 [[nodiscard]] inline bool verifyAeolianOrientationAsymmetryAndWavelengthScaling() {
     constexpr double radiusMeters = 6'371'000.0;
     const glm::dvec3 origin = glm::normalize(glm::dvec3{0.58, 0.27, 0.768});
-    const auto frame = surfaceExplorer::detail::buildSphericalTangentFrame(origin, radiusMeters);
+    const auto frame = surfaceExplorer::detail::coastalAeolian::buildSphericalTangentFrame(origin, radiusMeters);
     const double windEast = 8.0;
     const double windNorth = 6.0;
     const double windSpeed = std::hypot(windEast, windNorth);
@@ -403,7 +403,7 @@ namespace derivean::engine::test {
 
     // 2. Stepped flood-basalt terraces & cooling joints (Goehring et al. 2009): strong relief, < 12 m flight ceiling,
     //    bit-exact LOD invariance across filter widths.
-    const auto frame = surfaceExplorer::detail::buildSphericalTangentFrame(probe, radiusMeters);
+    const auto frame = surfaceExplorer::detail::coastalAeolian::buildSphericalTangentFrame(probe, radiusMeters);
     double basaltMinimum = 1.0e9;
     double basaltMaximum = -1.0e9;
     float albedoMinimum = 1.0f;

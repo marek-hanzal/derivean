@@ -19,7 +19,8 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     double& snowIceCoverOut) noexcept {
     surfaceWetnessOut = 0.0;
     snowIceCoverOut = 0.0;
-    if (!query.hasSurfaceHydrosphere || !hasActiveRainfall) {
+    const double riparianBoost = std::clamp(static_cast<double>(query.landform.riparianWetnessBoost), 0.0, 1.0);
+    if (!query.hasSurfaceHydrosphere || (!hasActiveRainfall && !(riparianBoost > 1.0e-4))) {
         return;
     }
 
@@ -31,14 +32,22 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         (query.hasNearbyWetBasin && query.heightAboveWaterlineMeters < 3.5)
             ? simulation::math::evaluateSmoothStep(0.5, 3.5, query.heightAboveWaterlineMeters)
             : 1.0;
-    const double riparianWetness =
-        std::clamp(riparianMaximumGroundWetness * humidFactor * (0.20 + 0.80 * runoffNormalized) *
-                       (0.35 + 0.65 * flatness) * (1.0 - evaporiteWeight) * shoreSwashAvoidance,
-                   0.0, riparianMaximumGroundWetness);
+    const double baseRiparianWetness =
+        hasActiveRainfall ? std::clamp(riparianMaximumGroundWetness * humidFactor * (0.20 + 0.80 * runoffNormalized) *
+                                           (0.35 + 0.65 * flatness) * (1.0 - evaporiteWeight) * shoreSwashAvoidance,
+                                       0.0, riparianMaximumGroundWetness)
+                          : 0.0;
+    const double streamBedWetness = 0.65 * riparianBoost * (1.0 - evaporiteWeight) * shoreSwashAvoidance;
+    const double riparianWetness = std::clamp(std::max(baseRiparianWetness, streamBedWetness), 0.0, 0.65);
     if (riparianWetness > 1.0e-4) {
-        surfaceAlbedoInOut = evaluateLeknerDorfWetRockAlbedoRgb(surfaceAlbedoInOut, riparianWetness * 0.65);
-        surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, riparianDampSoilRoughness, riparianWetness);
+        const double darkeningStrength = std::clamp(riparianWetness * (0.65 + 0.25 * riparianBoost), 0.0, 0.85);
+        const double targetWetRoughness = mixDouble(riparianDampSoilRoughness, 0.24, riparianBoost);
+        surfaceAlbedoInOut = evaluateLeknerDorfWetRockAlbedoRgb(surfaceAlbedoInOut, darkeningStrength);
+        surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, targetWetRoughness, riparianWetness);
         surfaceWetnessOut = riparianWetness;
+    }
+    if (!hasActiveRainfall) {
+        return;
     }
 
     const double baseLocalTemperatureKelvin =

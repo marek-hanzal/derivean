@@ -3,6 +3,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/InternalGeologicalCryosphereOptics.hpp"
+#include "surface-relief/fn/InternalGeologicalLandformOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalMineralNoise.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
@@ -83,33 +84,9 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
         mixDouble(maficVolcanicBlackSandGrainScale, quartzArkosicSandGrainScale, felsicOpticalWeight);
 
     if (query.isSubmerged) {
-        const double waterDepthMeters = std::max(0.0, -query.heightAboveWaterlineMeters);
-        const double shallowDepthFactor =
-            1.0 - simulation::math::evaluateSmoothStep(2.0, shallowShelfSandMaximumDepthMeters, waterDepthMeters);
-        const double gentleSeabedFactor = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.70, effectiveSlope);
-        const double coastalSandWeight =
-            0.82 * shallowDepthFactor * gentleSeabedFactor * std::clamp(query.wetDomainWeight, 0.0, 1.0);
-        const double exposedBedrock =
-            simulation::math::evaluateSmoothStep(bedrockExposureSlopeLowerGradient, bedrockExposureSlopeUpperGradient,
-                                                 effectiveSlope) *
-            (1.0 - 0.80 * coastalSandWeight);
-        output.matteAlbedoRgb =
-            glm::clamp(glm::mix(baseBedrockAlbedo, waveSortedSandAlbedo, static_cast<float>(coastalSandWeight)),
-                       glm::vec3{0.015f}, glm::vec3{0.95f});
-        output.opticalProperties = sanitizeSurfaceOpticalProperties(
-            SurfaceOpticalProperties{
-                .roughness =
-                    static_cast<float>(mixDouble(baseBedrockRoughness, waveSortedSandRoughness, coastalSandWeight)),
-                .wetness = 0.0f,
-                .exposedBedrockStrata = static_cast<float>(exposedBedrock),
-                .snowIceCover = 0.0f,
-                .mineralGrainScale =
-                    static_cast<float>(mixDouble(baseBedrockGrainScale, waveSortedSandGrainScale, coastalSandWeight)),
-            },
-            static_cast<float>(query.surfaceTemperatureKelvin));
-        output.blendWeight = static_cast<float>(solidGeologyWeight);
-        output.applied = true;
-        return output;
+        return detail::evaluateSubmergedGeologicalOptics(
+            query, effectiveSlope, solidGeologyWeight, baseBedrockAlbedo, baseBedrockRoughness, baseBedrockGrainScale,
+            waveSortedSandAlbedo, waveSortedSandRoughness, waveSortedSandGrainScale);
     }
 
     const double precipitation = query.hasSurfaceHydrosphere
@@ -152,7 +129,13 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     const double burialSuppression =
         flatness *
         std::clamp(0.85 * sandPotential + 0.90 * evaporiteIndex + 0.45 * humidFactor * runoffNormalized, 0.0, 0.92);
-    double exposedBedrockStrata = std::clamp(rawBedrockExposure * (1.0 - burialSuppression), 0.0, 1.0);
+    const double landformBedrockBoost = std::clamp(static_cast<double>(query.landform.exposedBedrockBoost), 0.0, 1.0);
+    const double landformYardangScour = std::clamp(static_cast<double>(query.landform.yardangScourWeight), 0.0, 1.0);
+    const double landformShorePlatform = std::clamp(static_cast<double>(query.landform.shorePlatformWeight), 0.0, 1.0);
+    double exposedBedrockStrata =
+        std::clamp(std::max({rawBedrockExposure * (1.0 - burialSuppression), landformBedrockBoost,
+                             0.85 * landformShorePlatform, 0.80 * landformYardangScour}),
+                   0.0, 1.0);
 
     const double weatheringIntensity =
         query.hasAtmosphere ? std::clamp(0.40 + 0.45 * humidFactor + 0.35 * aridFactor, 0.0, 0.90) : 0.25;
@@ -199,7 +182,10 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     mantleRoughness = mixDouble(mantleRoughness, aridEvaporitePlayaRoughness, evaporiteWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, aridEvaporitePlayaGrainScale, evaporiteWeight);
 
-    glm::vec3 surfaceAlbedo = glm::mix(mantleAlbedo, baseBedrockAlbedo, static_cast<float>(exposedBedrockStrata));
+    const double aridCliffOchreShare = 0.55 * aridFactor * felsicSedimentFraction * landformBedrockBoost;
+    const glm::vec3 cliffBedrockAlbedo = glm::mix(baseBedrockAlbedo, aridSandstoneOchreAlbedoRgb * mineralTintRgb,
+                                                  static_cast<float>(aridCliffOchreShare));
+    glm::vec3 surfaceAlbedo = glm::mix(mantleAlbedo, cliffBedrockAlbedo, static_cast<float>(exposedBedrockStrata));
     double surfaceRoughness = mixDouble(mantleRoughness, baseBedrockRoughness, exposedBedrockStrata);
     double surfaceGrainScale = mixDouble(mantleGrainScale, baseBedrockGrainScale, exposedBedrockStrata);
 
@@ -209,13 +195,17 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
             1.0 - simulation::math::evaluateSmoothStep(0.5, coastalBeachSandUpperHeightMeters,
                                                        query.heightAboveWaterlineMeters);
         const double beachSlopeFactor = 1.0 - simulation::math::evaluateSmoothStep(0.18, 0.55, effectiveSlope);
-        const double coastalBeachWeight =
-            0.88 * beachElevationFactor * beachSlopeFactor * std::clamp(query.wetDomainWeight, 0.0, 1.0);
+        const double coastalBeachWeight = 0.88 * beachElevationFactor * beachSlopeFactor *
+                                          std::clamp(query.wetDomainWeight, 0.0, 1.0) * (1.0 - landformShorePlatform);
         surfaceAlbedo = glm::mix(surfaceAlbedo, waveSortedSandAlbedo, static_cast<float>(coastalBeachWeight));
         surfaceRoughness = mixDouble(surfaceRoughness, waveSortedSandRoughness, coastalBeachWeight);
         surfaceGrainScale = mixDouble(surfaceGrainScale, waveSortedSandGrainScale, coastalBeachWeight);
         exposedBedrockStrata *= (1.0 - 0.85 * coastalBeachWeight);
     }
+
+    detail::applyMultiscaleLandformSubaerialOptics(
+        query, baseBedrockAlbedo, baseBedrockGrainScale, waveSortedSandAlbedo, waveSortedSandRoughness, humidLoamTarget,
+        surfaceAlbedo, surfaceRoughness, surfaceGrainScale, exposedBedrockStrata);
 
     double surfaceWetness = 0.0;
     double snowIceCover = 0.0;

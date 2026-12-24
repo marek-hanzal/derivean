@@ -157,59 +157,6 @@ struct NoiseValueAndGradient {
 
 } // namespace detail
 
-// Interpolates three Delaunay-corner tangent strike directions nematically using the double-angle orientation tensor
-// (cos 2*theta, sin 2*theta) so 180-degree strike sign flips across symmetric ridge crests produce zero discontinuities
-// (Bigun & Granlund 1987; docs/credits.md).
-[[nodiscard]] inline glm::dvec2 interpolateNematicStrikeDirection(
-    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth,
-    const std::array<double, 3U>& barycentricWeights) noexcept {
-    double cosineSum = 0.0;
-    double sineSum = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double weight = std::max(0.0, barycentricWeights[corner]);
-        const glm::dvec2 strike = cornerStrikeEastNorth[corner];
-        const double lengthSquared = glm::dot(strike, strike);
-        if (weight > 0.0 && std::isfinite(lengthSquared) && lengthSquared > 1.0e-24) {
-            const double scale = weight / lengthSquared;
-            cosineSum += scale * (strike.x * strike.x - strike.y * strike.y);
-            sineSum += scale * (2.0 * strike.x * strike.y);
-        }
-    }
-    const double tensorSquared = cosineSum * cosineSum + sineSum * sineSum;
-    if (!std::isfinite(tensorSquared) || !(tensorSquared > 1.0e-24)) {
-        return {1.0, 0.0};
-    }
-    const double angleRadians = 0.5 * std::atan2(sineSum, cosineSum);
-    return {std::cos(angleRadians), std::sin(angleRadians)};
-}
-
-// Interpolates signed cross-strike scarp polarity across three Delaunay corners by blending the 180-degree-invariant
-// asymmetry vector polarity * (strikeNorth, -strikeEast) and projecting onto the resolved nematic cross-strike normal.
-[[nodiscard]] inline double interpolateSignInvariantScarpPolarity(
-    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth, const std::array<double, 3U>& cornerScarpPolarities,
-    const std::array<double, 3U>& barycentricWeights, glm::dvec2 resolvedStrikeEastNorth) noexcept {
-    double asymmetryEast = 0.0;
-    double asymmetryNorth = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double weight = std::max(0.0, barycentricWeights[corner]);
-        const double polarity = cornerScarpPolarities[corner];
-        const glm::dvec2 strike = cornerStrikeEastNorth[corner];
-        const double lengthSquared = glm::dot(strike, strike);
-        if (weight > 0.0 && std::isfinite(polarity) && std::isfinite(lengthSquared) && lengthSquared > 1.0e-24) {
-            const double scale = (weight * std::clamp(polarity, -1.0, 1.0)) / std::sqrt(lengthSquared);
-            asymmetryEast += scale * strike.y;
-            asymmetryNorth -= scale * strike.x;
-        }
-    }
-    const double strikeSquared = glm::dot(resolvedStrikeEastNorth, resolvedStrikeEastNorth);
-    if (!std::isfinite(strikeSquared) || !(strikeSquared > 1.0e-24)) {
-        return 0.0;
-    }
-    const double projected = (asymmetryEast * resolvedStrikeEastNorth.y - asymmetryNorth * resolvedStrikeEastNorth.x) /
-                             std::sqrt(strikeSquared);
-    return std::isfinite(projected) ? std::clamp(projected, -1.0, 1.0) : 0.0;
-}
-
 // Populates tectonic deformation, nematically interpolated strike, sign-invariant scarp polarity, and macro gradients
 // of a TectonicLandformQuery from authoritative SurfaceProcessReliefFields across a Delaunay triangle.
 inline void populateTectonicQueryDeformationFields(const SurfaceProcessReliefFields& processFields,

@@ -1,0 +1,117 @@
+#pragma once
+
+#include "math/fn/Smoothstep.hpp"
+#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "surface-relief/schema/GeologicalSurfaceOpticsQuery.hpp"
+#include "surface-relief/schema/GeologicalSurfaceOpticsSample.hpp"
+
+#include <algorithm>
+#include <glm/common.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceExplorer::detail {
+
+[[nodiscard]] inline GeologicalSurfaceOpticsSample evaluateSubmergedGeologicalOptics(
+    const GeologicalSurfaceOpticsQuery& query, double effectiveSlope, double solidGeologyWeight,
+    const glm::vec3& baseBedrockAlbedo, double baseBedrockRoughness, double baseBedrockGrainScale,
+    const glm::vec3& waveSortedSandAlbedo, double waveSortedSandRoughness, double waveSortedSandGrainScale) noexcept {
+    const auto mixScalar = [](double first, double second, double weight) noexcept -> double {
+        return first + weight * (second - first);
+    };
+    const double waterDepthMeters = std::max(0.0, -query.heightAboveWaterlineMeters);
+    const double shallowDepthFactor =
+        1.0 - simulation::math::evaluateSmoothStep(2.0, shallowShelfSandMaximumDepthMeters, waterDepthMeters);
+    const double gentleSeabedFactor = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.70, effectiveSlope);
+    const double beachSandBoost = std::clamp(static_cast<double>(query.landform.beachSandWeight), 0.0, 1.0);
+    const double shorePlatformBoost = std::clamp(static_cast<double>(query.landform.shorePlatformWeight), 0.0, 1.0);
+    const double bedrockBoost = std::clamp(static_cast<double>(query.landform.exposedBedrockBoost), 0.0, 1.0);
+    const double coastalSandWeight =
+        std::max(0.82 * shallowDepthFactor * gentleSeabedFactor * std::clamp(query.wetDomainWeight, 0.0, 1.0),
+                 0.90 * beachSandBoost) *
+        (1.0 - 0.90 * shorePlatformBoost);
+    const double exposedBedrock =
+        std::max({simulation::math::evaluateSmoothStep(bedrockExposureSlopeLowerGradient,
+                                                       bedrockExposureSlopeUpperGradient, effectiveSlope),
+                  0.85 * shorePlatformBoost, 0.85 * bedrockBoost}) *
+        (1.0 - 0.80 * coastalSandWeight);
+    return GeologicalSurfaceOpticsSample{
+        .matteAlbedoRgb =
+            glm::clamp(glm::mix(baseBedrockAlbedo, waveSortedSandAlbedo, static_cast<float>(coastalSandWeight)),
+                       glm::vec3{0.015f}, glm::vec3{0.95f}),
+        .opticalProperties = sanitizeSurfaceOpticalProperties(
+            SurfaceOpticalProperties{
+                .roughness =
+                    static_cast<float>(mixScalar(baseBedrockRoughness, waveSortedSandRoughness, coastalSandWeight)),
+                .wetness = 0.0f,
+                .exposedBedrockStrata = static_cast<float>(exposedBedrock),
+                .snowIceCover = 0.0f,
+                .mineralGrainScale =
+                    static_cast<float>(mixScalar(baseBedrockGrainScale, waveSortedSandGrainScale, coastalSandWeight)),
+            },
+            static_cast<float>(query.surfaceTemperatureKelvin)),
+        .blendWeight = static_cast<float>(solidGeologyWeight),
+        .applied = true,
+    };
+}
+
+// Couples multiscale landform surface-exposure weights (talus scree, fracture breccia, alluvial valley floors,
+// lithology-matched coastal/dune sand, and rocky wave-cut shore platforms) into geological albedo & micro-optics.
+inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOpticsQuery& query,
+                                                   const glm::vec3& baseBedrockAlbedo, double baseBedrockGrainScale,
+                                                   const glm::vec3& waveSortedSandAlbedo,
+                                                   double waveSortedSandRoughness, const glm::vec3& humidLoamTarget,
+                                                   glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
+                                                   double& surfaceGrainScaleInOut,
+                                                   double& exposedBedrockStrataInOut) noexcept {
+    const MultiscaleLandformEvaluation& landform = query.landform;
+    const double talusWeight = std::clamp(static_cast<double>(landform.talusApronWeight), 0.0, 1.0);
+    const double brecciaWeight = std::clamp(static_cast<double>(landform.fractureBrecciaWeight), 0.0, 1.0);
+    const double alluvialWeight = std::clamp(static_cast<double>(landform.alluvialFloorWeight), 0.0, 1.0);
+    const double beachSandWeight = std::clamp(static_cast<double>(landform.beachSandWeight), 0.0, 1.0);
+    const double duneSandWeight = std::clamp(static_cast<double>(landform.duneSandWeight), 0.0, 1.0);
+    const double shorePlatformWeight = std::clamp(static_cast<double>(landform.shorePlatformWeight), 0.0, 1.0);
+
+    const auto mixScalar = [](double first, double second, double weight) noexcept -> double {
+        return first + weight * (second - first);
+    };
+
+    const double rubbleWeight = std::clamp(std::max(talusWeight, 0.85 * brecciaWeight), 0.0, 1.0);
+    if (rubbleWeight > 1.0e-4) {
+        const glm::vec3 rubbleAlbedo = glm::mix(baseBedrockAlbedo * 0.90f, baseBedrockAlbedo * 1.12f,
+                                                static_cast<float>(0.30 + 0.70 * brecciaWeight));
+        surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, rubbleAlbedo, static_cast<float>(0.45 * rubbleWeight));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.88, 0.55 * rubbleWeight);
+        surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, 0.92, rubbleWeight);
+        exposedBedrockStrataInOut *= (1.0 - 0.35 * talusWeight);
+    }
+
+    if (alluvialWeight > 1.0e-4) {
+        const double blend = 0.70 * alluvialWeight;
+        surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, humidLoamTarget * 0.88f, static_cast<float>(blend));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, humidAlluvialLoamRoughness, blend);
+        surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, humidAlluvialLoamGrainScale, blend);
+        exposedBedrockStrataInOut *= (1.0 - 0.75 * alluvialWeight);
+    }
+
+    const double sandOverlayWeight =
+        std::clamp(std::max(0.92 * duneSandWeight, 0.92 * beachSandWeight * (1.0 - shorePlatformWeight)), 0.0, 0.94);
+    if (sandOverlayWeight > 1.0e-4) {
+        surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, waveSortedSandAlbedo, static_cast<float>(sandOverlayWeight));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, waveSortedSandRoughness, sandOverlayWeight);
+        surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, 0.08, sandOverlayWeight);
+        exposedBedrockStrataInOut *= (1.0 - 0.85 * sandOverlayWeight);
+    }
+
+    // Wave-cut shore platform strips regolith/sand to dark bare bedrock near waterline; coastal swash wet darkening
+    // runs once downstream in applyOceanAndSeaIceSurfaceOverlay without double-darkening dryBedAlbedoRgb.
+    if (shorePlatformWeight > 1.0e-4) {
+        surfaceAlbedoInOut =
+            glm::mix(surfaceAlbedoInOut, baseBedrockAlbedo * 0.85f, static_cast<float>(0.85 * shorePlatformWeight));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.42, 0.70 * shorePlatformWeight);
+        surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, baseBedrockGrainScale, 0.80 * shorePlatformWeight);
+        exposedBedrockStrataInOut = std::max(exposedBedrockStrataInOut, 0.88 * shorePlatformWeight);
+    }
+}
+
+} // namespace derivean::engine::surfaceExplorer::detail

@@ -5,7 +5,7 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-using namespace detail;
+using namespace detail::coastalAeolian;
 
 struct WindTangentBasis {
     glm::dvec3 directionUnit{1.0, 0.0, 0.0}, derivativeEast{0.0, 0.0, 0.0}, derivativeNorth{0.0, 0.0, 0.0};

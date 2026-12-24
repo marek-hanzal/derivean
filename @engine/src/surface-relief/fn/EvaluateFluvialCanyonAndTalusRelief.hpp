@@ -36,7 +36,7 @@ struct FluvialCanyonQuery {
 // stratigraphic caprock ledges, Roering (1999) talus aprons, and exact analytical east/north tangent gradients.
 [[nodiscard]] FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery& query) noexcept;
 
-namespace detail {
+namespace detail::fluvial {
 
 struct ScalarSlopePair {
     double value = 0.0;
@@ -241,5 +241,5 @@ struct QuinticLatticeBasis {
     return evaluateQuinticChannel(buildQuinticLatticeBasis(point.positionMeters, inverseWavelength, seed), 0U, point);
 }
 
-} // namespace detail
+} // namespace detail::fluvial
 } // namespace derivean::engine::surfaceExplorer

@@ -1,11 +1,9 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
 // consistency, and external bolide momentum diagnostics regression suite (2,287 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
-<<<<<<< HEAD
-#include "surface-relief/TectonicLandformTests.hpp"
-=======
 #include "surface-relief/CoastalAndAeolianTests.hpp"
->>>>>>> terrain/t3c-coastal-aeolian
+#include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
+#include "surface-relief/TectonicLandformTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -1766,9 +1764,24 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
         return false;
     }
     const auto felsicDatum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(felsicSnapshot, origin);
-    if (std::abs(felsicDatum.elevationMeters) > 1.0e-9) {
-        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: felsic continent elevation perturbed (%.6f m)\n",
-                     felsicDatum.elevationMeters);
+    auto felsicNoLandformsPlanetary = *felsicRelief->planetaryCells;
+    felsicNoLandformsPlanetary.processFields.valid = false;
+    std::uint32_t felsicHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    double felsicNoLandformsElevation = 0.0;
+    static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(
+        felsicNoLandformsPlanetary, glm::dvec3{origin.coordinateX, origin.coordinateY, origin.coordinateZ}, felsicHint,
+        &felsicNoLandformsElevation));
+    std::uint32_t felsicFullHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    double felsicFullElevation = 0.0;
+    static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(
+        *felsicRelief->planetaryCells, glm::dvec3{origin.coordinateX, origin.coordinateY, origin.coordinateZ},
+        felsicFullHint, &felsicFullElevation));
+    if (std::abs(felsicNoLandformsElevation) > 1.0e-9 ||
+        std::abs(felsicDatum.elevationMeters - felsicFullElevation) > 1.0e-12) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: felsic continent basalt suppression or parity failed "
+                     "(noLandforms=%.6f m datum=%.6f m full=%.6f m)\n",
+                     felsicNoLandformsElevation, felsicDatum.elevationMeters, felsicFullElevation);
         return false;
     }
     return true;
@@ -3371,6 +3384,7 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 drainedPlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(drainedCells, 1.2f);
                 drainedPlanetary->hasAuthoritativeSurfaceWater = true;
                 drainedPlanetary->hasAuthoritativeSeaIce = true;
+                drainedPlanetary->processFields.valid = false;
                 drainedRelief->planetaryCells = drainedPlanetary;
 
                 auto drawdownSnapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
@@ -5726,7 +5740,7 @@ bool checkUnifiedSurfaceRelief() {
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
            checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
            checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runTectonicLandformTests() &&
-           runFluvialCanyonTests() && runCoastalAndAeolianTests();
+           runFluvialCanyonTests() && runCoastalAndAeolianTests() && runMultiscaleLandformIntegrationTests(**snapshot);
 }
 
 } // namespace derivean::engine::test

@@ -19,6 +19,18 @@ struct SurfaceProcessPointSample {
     float sandAccumulationPotential = 0.0f;
     float deflationLagPotential = 0.0f;
     float windSpeedTenMetersPerSecond = 0.0f;
+    float crustalThicknessMeters = 7'000.0f;
+    float deviatoricShearRatePerSecond = 0.0f;
+    float principalStrikeEast = 1.0f;
+    float principalStrikeNorth = 0.0f;
+    float scarpPolarityCrossStrike = 0.0f;
+    float topographicGradientEast = 0.0f;
+    float topographicGradientNorth = 0.0f;
+    float downhillFlowEast = 0.0f;
+    float downhillFlowNorth = 0.0f;
+    float windEastMetersPerSecond = 0.0f;
+    float windNorthMetersPerSecond = 0.0f;
+    float aerodynamicDragLengthMeters = 0.5f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

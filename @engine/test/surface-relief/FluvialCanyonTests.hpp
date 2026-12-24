@@ -17,7 +17,7 @@ namespace derivean::engine::test {
                                                                 const surfaceExplorer::FluvialCanyonQuery& probe) {
     const auto centerSample = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(probe);
     const auto frame =
-        surfaceExplorer::detail::buildSphericalTangentFrame(probe.unitDirection, probe.planetRadiusMeters);
+        surfaceExplorer::detail::fluvial::buildSphericalTangentFrame(probe.unitDirection, probe.planetRadiusMeters);
     constexpr double finiteDifferenceStepMeters = 0.05;
 
     const auto evaluateShifted = [&](double eastMeters, double northMeters) -> double {
@@ -58,7 +58,8 @@ namespace derivean::engine::test {
 [[nodiscard]] inline bool runFluvialCanyonTests() {
     constexpr double earthRadiusMeters = 6'371'000.0;
     const glm::dvec3 patchCenterUnit = glm::normalize(glm::dvec3{0.62, 0.48, 0.62});
-    const auto patchFrame = surfaceExplorer::detail::buildSphericalTangentFrame(patchCenterUnit, earthRadiusMeters);
+    const auto patchFrame =
+        surfaceExplorer::detail::fluvial::buildSphericalTangentFrame(patchCenterUnit, earthRadiusMeters);
 
     const auto directionAtMeters = [&](double eastMeters, double northMeters) -> glm::dvec3 {
         return glm::normalize(patchFrame.normalUnit + (eastMeters / earthRadiusMeters) * patchFrame.eastUnit +
