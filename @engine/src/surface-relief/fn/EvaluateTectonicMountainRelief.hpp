@@ -87,16 +87,15 @@ struct ScalarTangentGradient {
     };
 
     const auto mixCorner = [](const CornerBlend& start, const CornerBlend& end, double weight) noexcept -> CornerBlend {
-        return {std::fma(weight, end.gradientX - start.gradientX, start.gradientX),
-                std::fma(weight, end.gradientY - start.gradientY, start.gradientY),
-                std::fma(weight, end.gradientZ - start.gradientZ, start.gradientZ),
-                std::fma(weight, end.dotValue - start.dotValue, start.dotValue)};
+        return {start.gradientX + weight * (end.gradientX - start.gradientX),
+                start.gradientY + weight * (end.gradientY - start.gradientY),
+                start.gradientZ + weight * (end.gradientZ - start.gradientZ),
+                start.dotValue + weight * (end.dotValue - start.dotValue)};
     };
     const auto sampleCorner = [](std::uint32_t hashX, std::uint32_t hashY, std::uint32_t hashZ, double offsetX,
                                  double offsetY, double offsetZ) noexcept -> CornerBlend {
         const auto& entry = tectonicPerlinGradientTable[(((hashX + hashY) ^ hashZ) * 0x2C1B3C6DU) >> 28U];
-        return {entry[0U], entry[1U], entry[2U],
-                std::fma(entry[0U], offsetX, std::fma(entry[1U], offsetY, entry[2U] * offsetZ))};
+        return {entry[0U], entry[1U], entry[2U], entry[0U] * offsetX + entry[1U] * offsetY + entry[2U] * offsetZ};
     };
     const auto sampleSlice = [&](std::uint32_t hashZ, double offsetZ, double& differenceXOutput,
                                  double& differenceYOutput) noexcept -> CornerBlend {
@@ -109,7 +108,7 @@ struct ScalarTangentGradient {
         const CornerBlend mixX0 = mixCorner(corner00, corner10, fadeX);
         const CornerBlend mixX1 = mixCorner(corner01, corner11, fadeX);
         const double deltaX0 = corner10.dotValue - corner00.dotValue;
-        differenceXOutput = std::fma(fadeY, (corner11.dotValue - corner01.dotValue) - deltaX0, deltaX0);
+        differenceXOutput = deltaX0 + fadeY * ((corner11.dotValue - corner01.dotValue) - deltaX0);
         differenceYOutput = mixX1.dotValue - mixX0.dotValue;
         return mixCorner(mixX0, mixX1, fadeY);
     };
@@ -125,13 +124,12 @@ struct ScalarTangentGradient {
         const double shifted = value - 1.0;
         return 30.0 * value * value * shifted * shifted;
     };
-    return {blended.dotValue * tectonicPerlinNormalizationGain,
-            glm::dvec3{std::fma(fadeSlope(fractionX), std::fma(fadeZ, differenceX1 - differenceX0, differenceX0),
-                                blended.gradientX),
-                       std::fma(fadeSlope(fractionY), std::fma(fadeZ, differenceY1 - differenceY0, differenceY0),
-                                blended.gradientY),
-                       std::fma(fadeSlope(fractionZ), sliceOne.dotValue - sliceZero.dotValue, blended.gradientZ)} *
-                (inverseWavelengthMeters * tectonicPerlinNormalizationGain)};
+    return {
+        blended.dotValue * tectonicPerlinNormalizationGain,
+        glm::dvec3{blended.gradientX + fadeSlope(fractionX) * (differenceX0 + fadeZ * (differenceX1 - differenceX0)),
+                   blended.gradientY + fadeSlope(fractionY) * (differenceY0 + fadeZ * (differenceY1 - differenceY0)),
+                   blended.gradientZ + fadeSlope(fractionZ) * (sliceOne.dotValue - sliceZero.dotValue)} *
+            (inverseWavelengthMeters * tectonicPerlinNormalizationGain)};
 }
 
 [[nodiscard]] inline ScalarTangentGradient evaluateProjectedQuinticNoise(const SphericalTangentVector& point,
@@ -144,9 +142,9 @@ struct ScalarTangentGradient {
              glm::dot(sample.gradientPerMeter, point.northDerivative)}};
 }
 
-// Symmetric coherence-gated two-tap strike filter: invariant under strikeAxis -> -strikeAxis, exact spherical
-// Christoffel derivatives, and C^2 smooth reduction to isotropic noise as effectiveCoherence -> 0 at disclinations
-// or poles.
+// Symmetric coherence-gated four-tap strike filter: invariant under strikeAxis -> -strikeAxis, exact spherical
+// Christoffel derivatives via algebraic sum/difference projection, and C^2 smooth reduction to isotropic noise as
+// effectiveCoherence -> 0 at disclinations or poles.
 [[nodiscard]] inline ScalarTangentGradient evaluateStrikeAlignedNoise(
     const SphericalTangentVector& worldPoint, double wavelengthMeters, double inverseWavelengthMeters,
     const SphericalTangentVector& strikeAxis, double effectiveCoherence, glm::dvec2 effectiveCoherenceGradient,
@@ -154,35 +152,59 @@ struct ScalarTangentGradient {
     if (!(effectiveCoherence > 0.0)) {
         return evaluateProjectedQuinticNoise(worldPoint, inverseWavelengthMeters, seedSalt);
     }
-    const double baseOffset = tectonicStrikeFilterOffsetRatio * wavelengthMeters;
-    const double offsetScale = baseOffset * effectiveCoherence;
-    const glm::dvec2 offsetGradient = baseOffset * effectiveCoherenceGradient;
-    const SphericalTangentVector positivePoint =
-        offsetSpatialPoint(worldPoint, strikeAxis, offsetScale, offsetGradient);
-    const SphericalTangentVector negativePoint =
-        offsetSpatialPoint(worldPoint, strikeAxis, -offsetScale, -offsetGradient);
-    const ScalarTangentGradient positive =
-        evaluateProjectedQuinticNoise(positivePoint, inverseWavelengthMeters, seedSalt);
-    const ScalarTangentGradient negative =
-        evaluateProjectedQuinticNoise(negativePoint, inverseWavelengthMeters, seedSalt);
-    const double gainDelta = tectonicInverseSquareRootTwo - 0.5;
-    const double gain = 0.5 + gainDelta * effectiveCoherence;
-    const double sumValue = positive.value + negative.value;
-    return {gain * sumValue, gain * (positive.gradientEastNorth + negative.gradientEastNorth) +
-                                 (gainDelta * sumValue) * effectiveCoherenceGradient};
+    const double innerBaseOffset = tectonicStrikeInnerOffsetRatio * wavelengthMeters;
+    const double outerBaseOffset = tectonicStrikeOuterOffsetRatio * wavelengthMeters;
+    const double innerOffset = innerBaseOffset * effectiveCoherence;
+    const double outerOffset = outerBaseOffset * effectiveCoherence;
+    const glm::dvec3 innerDelta = innerOffset * strikeAxis.value;
+    const glm::dvec3 outerDelta = outerOffset * strikeAxis.value;
+    const glm::dvec3 center = worldPoint.value;
+    const NoiseValueAndGradient innerPositive = evaluateQuinticNoiseWithGradient(
+        center.x + innerDelta.x, center.y + innerDelta.y, center.z + innerDelta.z, inverseWavelengthMeters, seedSalt);
+    const NoiseValueAndGradient innerNegative = evaluateQuinticNoiseWithGradient(
+        center.x - innerDelta.x, center.y - innerDelta.y, center.z - innerDelta.z, inverseWavelengthMeters, seedSalt);
+    const NoiseValueAndGradient outerPositive = evaluateQuinticNoiseWithGradient(
+        center.x + outerDelta.x, center.y + outerDelta.y, center.z + outerDelta.z, inverseWavelengthMeters, seedSalt);
+    const NoiseValueAndGradient outerNegative = evaluateQuinticNoiseWithGradient(
+        center.x - outerDelta.x, center.y - outerDelta.y, center.z - outerDelta.z, inverseWavelengthMeters, seedSalt);
+
+    const double weightedValue = tectonicStrikeInnerTapWeight * (innerPositive.value + innerNegative.value) +
+                                 tectonicStrikeOuterTapWeight * (outerPositive.value + outerNegative.value);
+    const glm::dvec3 sumGradient =
+        tectonicStrikeInnerTapWeight * (innerPositive.gradientPerMeter + innerNegative.gradientPerMeter) +
+        tectonicStrikeOuterTapWeight * (outerPositive.gradientPerMeter + outerNegative.gradientPerMeter);
+    const glm::dvec3 weightedDifferenceGradient =
+        (tectonicStrikeInnerTapWeight * innerBaseOffset) *
+            (innerPositive.gradientPerMeter - innerNegative.gradientPerMeter) +
+        (tectonicStrikeOuterTapWeight * outerBaseOffset) *
+            (outerPositive.gradientPerMeter - outerNegative.gradientPerMeter);
+    const double strikeDifferenceProjection = glm::dot(weightedDifferenceGradient, strikeAxis.value);
+    const glm::dvec2 weightedTangentGradient{
+        glm::dot(sumGradient, worldPoint.eastDerivative) +
+            effectiveCoherence * glm::dot(weightedDifferenceGradient, strikeAxis.eastDerivative) +
+            strikeDifferenceProjection * effectiveCoherenceGradient.x,
+        glm::dot(sumGradient, worldPoint.northDerivative) +
+            effectiveCoherence * glm::dot(weightedDifferenceGradient, strikeAxis.northDerivative) +
+            strikeDifferenceProjection * effectiveCoherenceGradient.y};
+    const double gainDelta = tectonicStrikeFullCoherenceGain - 1.0;
+    const double gain = 1.0 + gainDelta * effectiveCoherence;
+    return {gain * weightedValue,
+            gain * weightedTangentGradient + (gainDelta * weightedValue) * effectiveCoherenceGradient};
 }
 
-// Exact C-infinity hybrid Lorentzian + squared angular ridge crease in (0, 1] for crisp faceted alpine crests.
-[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal,
-                                                               double sharpness) noexcept {
-    const double scaledSquared = sharpness * signal.value * signal.value;
+// Exact C-infinity hybrid Lorentzian + rational-exponential faceted ridge crease in (0, 1] for crisp sustained alpine
+// flanks without transcendental exp() overhead.
+[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal, double sharpness,
+                                                               double decayRate) noexcept {
+    const double signalSquared = signal.value * signal.value;
+    const double scaledSquared = sharpness * signalSquared;
     const double lorentzian = 1.0 / (1.0 + scaledSquared);
     const double lorentzianSlope = -2.0 * sharpness * signal.value * lorentzian * lorentzian;
-    const double creaseRoot = std::sqrt(scaledSquared + tectonicRidgeCreaseFloorSquared);
-    const double inverseOnePlusRoot = 1.0 / (1.0 + creaseRoot);
-    const double angularBase = (1.0 + tectonicRidgeCreaseFloor) * inverseOnePlusRoot;
-    const double angular = angularBase * angularBase;
-    const double angularSlope = -2.0 * angular * (sharpness * signal.value) * inverseOnePlusRoot / creaseRoot;
+    const double creaseRoot = std::sqrt(signalSquared + tectonicRidgeCreaseFloorSquared);
+    const double inverseBase = 1.0 / (1.0 + 0.25 * decayRate * (creaseRoot - tectonicRidgeCreaseFloor));
+    const double inverseSquared = inverseBase * inverseBase;
+    const double angular = inverseSquared * inverseSquared;
+    const double angularSlope = -decayRate * angular * inverseBase * (signal.value / creaseRoot);
     constexpr double angularWeight = tectonicRidgeAngularWeight;
     constexpr double lorentzianWeight = 1.0 - angularWeight;
     return {lorentzianWeight * lorentzian + angularWeight * angular,

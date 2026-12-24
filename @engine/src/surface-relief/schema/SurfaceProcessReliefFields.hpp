@@ -25,6 +25,8 @@ struct SurfaceProcessReliefFields {
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::vector<float> cellSurfaceIronMassFraction;
     std::vector<float> cellTopographicReliefSlope;
+    std::vector<float> cellTopographicLaplacianPerMeter;
+    std::vector<float> cellDrainageAreaRatio;
 
     [[nodiscard]] std::size_t columnCount() const noexcept {
         return deformation.columnCount();

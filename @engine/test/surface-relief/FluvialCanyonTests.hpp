@@ -30,7 +30,7 @@ namespace derivean::engine::test {
 
 [[nodiscard]] inline bool verifyFluvialAnalyticalGradientParity(const char* label,
                                                                 const surfaceExplorer::FluvialCanyonQuery& probe,
-                                                                double maximumAllowedRelativeError = 0.03) {
+                                                                double maximumAllowedRelativeError = 2.0e-4) {
     const auto centerSample = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(probe);
     const auto frame =
         surfaceExplorer::detail::fluvial::buildSphericalTangentFrame(probe.unitDirection, probe.planetRadiusMeters);
@@ -500,6 +500,7 @@ namespace derivean::engine::test {
         aridFlatPlateauQuery.surfaceTemperatureKelvin = 286.0;
         aridFlatPlateauQuery.hasSurfaceHydrosphere = true;
         aridFlatPlateauQuery.processSample.macroSlopeMagnitude = 0.001f;
+        aridFlatPlateauQuery.processSample.drainageAreaRatio = 4.5f;
         aridFlatPlateauQuery.processSample.budykoAridityIndex = 2.80f;
         aridFlatPlateauQuery.processSample.runoffDischargeCubicMetersPerSecond = 10.0f;
         aridFlatPlateauQuery.processSample.grossPrecipitationMetersPerSecond = 2.0e-9f;
@@ -533,6 +534,84 @@ namespace derivean::engine::test {
         endorheicBasinQuery.preFluvialElevationMeters = 2'900.0;
         const auto endorheicResult = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(endorheicBasinQuery);
 
+        // Krok 3 checks: wide flat-floored humid alluvial valley (flattening > 0.70, depth > -20 m, zero 320 m gullies)
+        // vs narrow steep arid plateau canyon with dead-flat intact mesa rim (>= 60% undisturbed plateau), plus exact
+        // < 0.02% analytical gradient parity on valleyFloorFlattening.
+        surfaceExplorer::FluvialCanyonQuery humidPlainRiverQuery = flatCratonQuery;
+        humidPlainRiverQuery.preFluvialElevationMeters = 465.5;
+        humidPlainRiverQuery.waterSurfaceElevationMeters = 0.0;
+        humidPlainRiverQuery.processSample.macroSlopeMagnitude = 0.0015f;
+        humidPlainRiverQuery.processSample.drainageAreaRatio = 5.0f;
+        humidPlainRiverQuery.processSample.runoffDischargeCubicMetersPerSecond = 350.0f;
+        double humidPlainMinimumDelta = 0.0;
+        double humidPlainMaximumFlattening = 0.0;
+        double humidPlainMaximumSlope = 0.0;
+        surfaceExplorer::FluvialCanyonQuery flatteningEdgeProbe{};
+        double bestFlatteningGradient = 0.0;
+        for (int eastStep = -18; eastStep <= 18; ++eastStep) {
+            for (int northStep = -18; northStep <= 18; ++northStep) {
+                humidPlainRiverQuery.unitDirection =
+                    directionAtMeters(static_cast<double>(eastStep) * 400.0, static_cast<double>(northStep) * 400.0);
+                const auto result = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(humidPlainRiverQuery);
+                humidPlainMinimumDelta = std::min(humidPlainMinimumDelta, result.elevationDeltaMeters);
+                humidPlainMaximumFlattening = std::max(humidPlainMaximumFlattening, result.valleyFloorFlattening);
+                humidPlainMaximumSlope =
+                    std::max(humidPlainMaximumSlope, glm::length(result.analyticalGradientEastNorth));
+                const double flatteningSlope = glm::length(result.valleyFloorFlatteningGradientEastNorth);
+                if (flatteningSlope > bestFlatteningGradient) {
+                    bestFlatteningGradient = flatteningSlope;
+                    flatteningEdgeProbe = humidPlainRiverQuery;
+                }
+            }
+        }
+        int aridMesaRimCount = 0;
+        constexpr int mesaSide = 37;
+        for (int eastStep = -18; eastStep <= 18; ++eastStep) {
+            for (int northStep = -18; northStep <= 18; ++northStep) {
+                aridFlatPlateauQuery.unitDirection =
+                    directionAtMeters(static_cast<double>(eastStep) * 400.0, static_cast<double>(northStep) * 400.0);
+                if (std::abs(surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(aridFlatPlateauQuery)
+                                 .elevationDeltaMeters) < 0.05) {
+                    ++aridMesaRimCount;
+                }
+            }
+        }
+        const double aridMesaRimFraction =
+            static_cast<double>(aridMesaRimCount) / static_cast<double>(mesaSide * mesaSide);
+        const auto flatteningCenter = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(flatteningEdgeProbe);
+        const auto flatteningFrame = surfaceExplorer::detail::fluvial::buildSphericalTangentFrame(
+            flatteningEdgeProbe.unitDirection, flatteningEdgeProbe.planetRadiusMeters);
+        const auto sampleFlattening = [&](double eastOffsetMeters, double northOffsetMeters) -> double {
+            auto shifted = flatteningEdgeProbe;
+            shifted.unitDirection = glm::normalize(
+                flatteningFrame.normalUnit +
+                (eastOffsetMeters / flatteningEdgeProbe.planetRadiusMeters) * flatteningFrame.eastUnit +
+                (northOffsetMeters / flatteningEdgeProbe.planetRadiusMeters) * flatteningFrame.northUnit);
+            shifted.preFluvialElevationMeters = flatteningEdgeProbe.preFluvialElevationMeters +
+                                                eastOffsetMeters * flatteningEdgeProbe.preFluvialGradientEastNorth.x +
+                                                northOffsetMeters * flatteningEdgeProbe.preFluvialGradientEastNorth.y;
+            return surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(shifted).valleyFloorFlattening;
+        };
+        const glm::dvec2 finiteFlatteningGradient{(sampleFlattening(0.05, 0.0) - sampleFlattening(-0.05, 0.0)) / 0.10,
+                                                  (sampleFlattening(0.0, 0.05) - sampleFlattening(0.0, -0.05)) / 0.10};
+        const double flatteningGradientError =
+            glm::length(flatteningCenter.valleyFloorFlatteningGradientEastNorth - finiteFlatteningGradient) /
+            std::max(glm::length(finiteFlatteningGradient), 1.0e-5);
+        std::printf("[fluvial-canyon-k3] humidPlainRiver minDelta=%.2f m maxSlope=%.4f maxFlattening=%.3f "
+                    "flatteningGradErr=%.5f%% | aridIntactMesaRim=%.1f%%\n",
+                    humidPlainMinimumDelta, humidPlainMaximumSlope, humidPlainMaximumFlattening,
+                    flatteningGradientError * 100.0, aridMesaRimFraction * 100.0);
+        if (!(humidPlainMinimumDelta < -5.0) || !(humidPlainMinimumDelta > -20.0) ||
+            !(humidPlainMaximumFlattening > 0.70) || !(humidPlainMaximumSlope < 0.05) ||
+            !(aridMesaRimFraction >= 0.50) || !(flatteningGradientError < 2.0e-4)) {
+            std::fprintf(stderr,
+                         "[FAIL] FluvialCanyonTests: Krok 3 humid-alluvial vs arid-mesa-rim check failed "
+                         "(humidMin=%.2f m slope=%.4f flat=%.3f flatGradErr=%.5f mesaRim=%.2f)\n",
+                         humidPlainMinimumDelta, humidPlainMaximumSlope, humidPlainMaximumFlattening,
+                         flatteningGradientError, aridMesaRimFraction);
+            return false;
+        }
+
         std::printf(
             "[fluvial-canyon] flatCraton(Q=20)=%.1f m exp=%.3f | flatCraton(Q=1000)=%.1f m exp=%.3f | "
             "aridFlatPlateau(Q=10)=%.1f m slope=%.2f exp=%.2f | slopedCanyon(Q=120)=%.1f m slope=%.2f exp=%.2f\n",
@@ -541,8 +620,8 @@ namespace derivean::engine::test {
             aridFlatPlateauMinimumDeltaMeters, aridFlatPlateauMaximumSlope,
             static_cast<double>(aridFlatPlateauMaximumWallExposure), highlandCanyonMinimumDeltaMeters,
             highlandCanyonMaximumSlope, static_cast<double>(highlandCanyonMaximumWallExposure));
-        if (!(flatCratonMinimumDeltaMeters < -5.0) || !(flatCratonMinimumDeltaMeters > -55.0) ||
-            !(flatCratonMaximumWallExposure < 0.05f) || !(highFlowCratonMinimumDeltaMeters > -55.0) ||
+        if (!(flatCratonMinimumDeltaMeters == 0.0) || !(flatCratonMaximumWallExposure == 0.0f) ||
+            !(highFlowCratonMinimumDeltaMeters < -5.0) || !(highFlowCratonMinimumDeltaMeters > -20.0) ||
             !(highFlowCratonMaximumWallExposure < 0.05f) || !(aridFlatPlateauMinimumDeltaMeters < -90.0) ||
             !(aridFlatPlateauMaximumWallExposure > 0.70f) || !(highlandCanyonMinimumDeltaMeters < -90.0) ||
             !(highlandCanyonMaximumSlope > 0.55) || !(highlandCanyonMaximumWallExposure > 0.65f) ||

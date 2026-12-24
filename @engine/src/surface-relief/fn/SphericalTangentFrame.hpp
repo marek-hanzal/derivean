@@ -10,9 +10,10 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 // Smooth polar direction-taper bounds on horizontal radius sin(colatitude) = sqrt(x^2 + z^2).
 // Strictly zero across the near-pole basis switch (1e-6 -> 6.37 m on Earth) up to ~127 m, and strictly 1.0 by
-// ~956 m (latitude <= 89.991 deg), eliminating polar coordinate jumps and whirlpools with C^2 analytical derivatives.
+// ~4.78 km (latitude <= 89.957 deg), keeping 16-36 km strike-filtered massifs free of polar ring cliffs with exact
+// C^2 analytical derivatives.
 inline constexpr double sphericalPolarDirectionLowerSine = 2.0e-5;
-inline constexpr double sphericalPolarDirectionUpperSine = 1.5e-4;
+inline constexpr double sphericalPolarDirectionUpperSine = 7.5e-4;
 inline constexpr double sphericalMinimumPlanetRadiusMeters = 10'000.0;
 
 // 3D tangent-space position or vector field on S^2 together with its exact derivatives along local (east, north).

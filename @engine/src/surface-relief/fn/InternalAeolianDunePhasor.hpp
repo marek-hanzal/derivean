@@ -61,4 +61,27 @@ struct WindTangentBasis {
     return envelope * warpedUnit.x + TangentJet{0.0, gradient} * (-warpedUnit.y * (1.0 + band.skewness * phaseUnit.y));
 }
 
+// Wind-aligned 14 km erg patch envelope separating discrete dune ergs from flat gravel reg, smoothly saturating to a
+// continuous sand sea as sand accumulation potential approaches full supply (Bagnold 1941; docs/credits.md).
+[[nodiscard]] inline TangentJet evaluateAeolianErgPatchEnvelope(const glm::dvec3& worldMeters,
+                                                                const SphericalTangentFrame& frame,
+                                                                const WindTangentBasis& wind, double sandPotential,
+                                                                std::uint64_t seed) noexcept {
+    const double sandSeaSaturation = quinticStep(aeolianSandSeaSaturationRamp, sandPotential);
+    if (sandSeaSaturation >= 1.0) {
+        return {1.0, {0.0, 0.0}};
+    }
+    const double offset = aeolianErgAlongWindOffsetMeters;
+    const TangentJet positive =
+        sampleProjectedNoise(worldMeters + offset * wind.directionUnit, aeolianErgEnvelopeWavelengthMeters,
+                             seed ^ aeolianErgEnvelopeSeedSalt, frame.eastUnit + offset * wind.derivativeEast,
+                             frame.northUnit + offset * wind.derivativeNorth);
+    const TangentJet negative =
+        sampleProjectedNoise(worldMeters - offset * wind.directionUnit, aeolianErgEnvelopeWavelengthMeters,
+                             seed ^ aeolianErgEnvelopeSeedSalt, frame.eastUnit - offset * wind.derivativeEast,
+                             frame.northUnit - offset * wind.derivativeNorth);
+    const TangentJet patch = quinticRamp(aeolianErgPatchNoiseRamp, (positive + negative) * 0.7071067811865475);
+    return TangentJet{sandSeaSaturation, {0.0, 0.0}} + patch * (1.0 - sandSeaSaturation);
+}
+
 } // namespace derivean::engine::surfaceExplorer::detail::coastalAeolian

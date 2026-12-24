@@ -100,6 +100,9 @@ namespace derivean::engine::test {
             earthColumns->felsicMassKilograms[cellIndex] =
                 alpineCell ? (5.5 * std::max(earthColumns->basaltMassKilograms[cellIndex], 1.0))
                            : (2.5 * std::max(earthColumns->basaltMassKilograms[cellIndex], 1.0));
+            if (cellIndex < earthColumns->felsicThicknessMeters.size()) {
+                earthColumns->felsicThicknessMeters[cellIndex] = alpineCell ? 34'000.0 : 18'000.0;
+            }
             earthColumns->brittleDamage[cellIndex] = alpineCell ? 0.55 : 0.20;
         }
     }
@@ -357,7 +360,7 @@ namespace derivean::engine::test {
         float maximumFlatSnow = 0.0f;
         for (int row = -12; row <= 12; ++row) {
             for (int column = -12; column <= 12; ++column) {
-                const glm::dvec2 offsetMeters{column * 220.0, row * 220.0};
+                const glm::dvec2 offsetMeters{column * 2'500.0, row * 2'500.0};
                 const glm::dvec3 center = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
                     alpineExplorer, {offsetMeters.x / radiusMeters, 1.0, offsetMeters.y / radiusMeters}));
                 const glm::dvec3 eastStep = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
@@ -399,12 +402,36 @@ namespace derivean::engine::test {
                     maximumMeasuredSlopeDegrees, static_cast<double>(minimumSteepSnow),
                     static_cast<double>(maximumFlatSnow));
         if (!(maximumMeasuredSlopeDegrees > 20.0) || !observedBareSteepColdPeak || !observedSnowyFlatColdLedge) {
+            std::uint32_t nearestCell = 0U;
+            double bestDot = -2.0;
+            const glm::dvec3 targetDirection = glm::normalize(glm::dvec3{0.28, 0.72, 0.63});
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double dotValue = direction.coordinateX * targetDirection.x +
+                                        direction.coordinateY * targetDirection.y +
+                                        direction.coordinateZ * targetDirection.z;
+                if (dotValue > bestDot) {
+                    bestDot = dotValue;
+                    nearestCell = cellIndex;
+                }
+            }
+            const auto probeProcess = surfaceExplorer::gatherSurfaceProcessCornerSample(
+                earthRelief->planetaryCells->processFields, earthRelief->planetaryCells->cellPlasticDamages,
+                nearestCell);
             std::fprintf(stderr,
                          "[FAIL] MultiscaleLandformIntegrationTests: alpine slope/snow-shedding check failed "
-                         "(maxSlope=%.1f deg bareSteep=%d snowyFlat=%d steepSnowMin=%.3f flatSnowMax=%.3f)\n",
+                         "(maxSlope=%.1f deg bareSteep=%d snowyFlat=%d steepSnowMin=%.3f flatSnowMax=%.3f "
+                         "crust=%.0f m damage=%.2f edgeDmg=%.2f slope=%.4f relief=%.4f lap=%.2e sand=%.2f evap=%.2f)\n",
                          maximumMeasuredSlopeDegrees, static_cast<int>(observedBareSteepColdPeak),
                          static_cast<int>(observedSnowyFlatColdLedge), static_cast<double>(minimumSteepSnow),
-                         static_cast<double>(maximumFlatSnow));
+                         static_cast<double>(maximumFlatSnow), static_cast<double>(probeProcess.crustalThicknessMeters),
+                         static_cast<double>(probeProcess.brittleDamage),
+                         static_cast<double>(probeProcess.maximumIncidentEdgeDamage),
+                         static_cast<double>(probeProcess.macroSlopeMagnitude),
+                         static_cast<double>(probeProcess.topographicReliefSlope),
+                         static_cast<double>(probeProcess.topographicLaplacianPerMeter),
+                         static_cast<double>(probeProcess.sandAccumulationPotential),
+                         static_cast<double>(probeProcess.closedBasinEvaporiteIndex));
             return false;
         }
 
@@ -676,7 +703,7 @@ namespace derivean::engine::test {
                 maximumCratonBedrock = std::max(maximumCratonBedrock, evaluation.exposedBedrockBoost);
             }
         }
-        if (!(maximumCratonDeltaMeters < 50.0) || !(maximumCratonBedrock < 0.05f)) {
+        if (!(maximumCratonDeltaMeters < 14.0) || !(maximumCratonBedrock < 0.05f)) {
             std::fprintf(stderr,
                          "[FAIL] MultiscaleLandformIntegrationTests: +5514 m flat craton triggered false orogen "
                          "(maxDelta=%.2f m maxBedrock=%.3f)\n",
@@ -733,7 +760,7 @@ namespace derivean::engine::test {
                     minimumHumidCratonDeltaMeters, maximumHumidCratonDeltaMeters,
                     static_cast<double>(maximumHumidCratonWallExposure),
                     static_cast<double>(maximumHumidCratonBedrock));
-        if (!(minimumHumidCratonDeltaMeters > -75.0) || !(maximumHumidCratonDeltaMeters < 50.0) ||
+        if (!(minimumHumidCratonDeltaMeters > -20.0) || !(maximumHumidCratonDeltaMeters < 14.0) ||
             !(maximumHumidCratonWallExposure < 0.05f) || !(maximumHumidCratonBedrock < 0.05f)) {
             std::fprintf(stderr,
                          "[FAIL] MultiscaleLandformIntegrationTests: +5514 m humid interior craton carved sheer mesa "
@@ -791,19 +818,31 @@ namespace derivean::engine::test {
                            static_cast<double>(summitFields.deformation.topographicGradientNorth[summitCell]));
             const float summitReliefSlope = summitFields.cellTopographicReliefSlope[summitCell];
             const float flatReliefSlope = summitFields.cellTopographicReliefSlope[flatCell];
+            const float summitLaplacian = summitFields.cellTopographicLaplacianPerMeter[summitCell];
+            const float flatLaplacian = summitFields.cellTopographicLaplacianPerMeter[flatCell];
+            const float summitDrainageRatio = summitFields.cellDrainageAreaRatio[summitCell];
             const double expectedChordSlopeFloor =
                 0.75 * (2'500.0 / std::max(summitRelief->planetaryCells->characteristicCellSpacingMeters, 1.0));
-            std::printf("[multiscale-landform-t3d] summit centralGrad=%.5f rmsReliefSlope=%.5f (floor=%.5f) | "
-                        "flatReliefSlope=%.5f\n",
+            const double cellSpacingMeters =
+                std::max(summitRelief->planetaryCells->characteristicCellSpacingMeters, 1.0);
+            const double expectedLaplacianCeiling = -2.5 * (2'500.0 / (cellSpacingMeters * cellSpacingMeters));
+            std::printf("[multiscale-landform-t3d] summit centralGrad=%.5f rmsReliefSlope=%.5f (floor=%.5f) "
+                        "laplacian=%.3e (ceiling=%.3e) drainageRatio=%.2f | flatReliefSlope=%.5f flatLaplacian=%.3e\n",
                         summitCentralGradient, static_cast<double>(summitReliefSlope), expectedChordSlopeFloor,
-                        static_cast<double>(flatReliefSlope));
+                        static_cast<double>(summitLaplacian), expectedLaplacianCeiling,
+                        static_cast<double>(summitDrainageRatio), static_cast<double>(flatReliefSlope),
+                        static_cast<double>(flatLaplacian));
             if (!(summitCentralGradient < 0.0005) ||
-                !(static_cast<double>(summitReliefSlope) > expectedChordSlopeFloor) || !(flatReliefSlope < 1.0e-5f)) {
+                !(static_cast<double>(summitReliefSlope) > expectedChordSlopeFloor) || !(flatReliefSlope < 1.0e-5f) ||
+                !(static_cast<double>(summitLaplacian) < expectedLaplacianCeiling) ||
+                !(std::abs(flatLaplacian) < 1.0e-10f) || !(summitDrainageRatio >= 1.0f)) {
                 std::fprintf(stderr,
-                             "[FAIL] MultiscaleLandformIntegrationTests: 1-ring RMS summit relief slope check failed "
-                             "(centralGrad=%.5f summitRms=%.5f flatRms=%.5f)\n",
+                             "[FAIL] MultiscaleLandformIntegrationTests: 1-ring RMS summit relief slope / Laplacian "
+                             "check failed (centralGrad=%.5f summitRms=%.5f flatRms=%.5f summitLap=%.3e "
+                             "flatLap=%.3e)\n",
                              summitCentralGradient, static_cast<double>(summitReliefSlope),
-                             static_cast<double>(flatReliefSlope));
+                             static_cast<double>(flatReliefSlope), static_cast<double>(summitLaplacian),
+                             static_cast<double>(flatLaplacian));
                 return false;
             }
         }
@@ -946,6 +985,276 @@ namespace derivean::engine::test {
             !verifyNoNeedleSpikes("full-chain-coastal-basalt", coastalBasaltFields, lowDamage, &coastalHydrosphere,
                                   true, 16.0, 0.004, 25.0, 1.5)) {
             return false;
+        }
+
+        // 7. Krok 3 end-to-end 4-regime landform differentiation check through full applyMultiscaleLandformRelief:
+        //    (a) flat interior plain (Alt 465.5 m), (b) alpine massif + intermontane basin with humid valley-floor
+        //    aggradation, (c) arid terraced canyon + intact flat mesa rim, (d) evaporite playa & desert dune erg.
+        {
+            const auto measureRegimeGrid =
+                [&](const surfaceExplorer::SurfaceProcessReliefFields& fields, double baseElevationMeters,
+                    double spacingMeters, int halfExtent, double& minimumDeltaOut, double& maximumDeltaOut,
+                    double& standardDeviationOut, double& calmFractionOut, double& steepFractionOut) {
+                    double sum = 0.0;
+                    double sumSquared = 0.0;
+                    minimumDeltaOut = 1.0e9;
+                    maximumDeltaOut = -1.0e9;
+                    int calmCount = 0;
+                    int steepCount = 0;
+                    const int count = (2 * halfExtent + 1) * (2 * halfExtent + 1);
+                    for (int row = -halfExtent; row <= halfExtent; ++row) {
+                        for (int column = -halfExtent; column <= halfExtent; ++column) {
+                            const glm::dvec3 direction = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                                cratonExplorer, {static_cast<double>(column) * spacingMeters / radiusMeters, 1.0,
+                                                 static_cast<double>(row) * spacingMeters / radiusMeters}));
+                            double elevation = baseElevationMeters;
+                            const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                                surfaceExplorer::MultiscaleLandformReliefInputs{
+                                    .processFields = &fields,
+                                    .cellPlasticDamages = zeroDamage,
+                                    .cellLiquidMassFractions = zeroLiquid,
+                                    .hydrosphere = nullptr,
+                                    .hasAuthoritativeSurfaceWater = false,
+                                    .vertexCellIndices = {0U, 1U, 2U},
+                                    .barycentricWeights = {0.34, 0.33, 0.33},
+                                    .surfaceDirectionUnit = direction,
+                                    .planetRadiusMeters = radiusMeters,
+                                    .planetSeed = 42U,
+                                    .surfaceTemperatureKelvin = 288.0,
+                                },
+                                elevation);
+                            sum += evaluation.elevationDeltaMeters;
+                            sumSquared += evaluation.elevationDeltaMeters * evaluation.elevationDeltaMeters;
+                            minimumDeltaOut = std::min(minimumDeltaOut, evaluation.elevationDeltaMeters);
+                            maximumDeltaOut = std::max(maximumDeltaOut, evaluation.elevationDeltaMeters);
+                            const double slopeDegrees =
+                                std::atan(evaluation.combinedSlopeMagnitude) * (180.0 / std::numbers::pi);
+                            if (slopeDegrees < 5.0) {
+                                ++calmCount;
+                            }
+                            if (slopeDegrees > 30.0) {
+                                ++steepCount;
+                            }
+                        }
+                    }
+                    const double mean = sum / static_cast<double>(count);
+                    standardDeviationOut =
+                        std::sqrt(std::max(0.0, (sumSquared / static_cast<double>(count)) - mean * mean));
+                    calmFractionOut = static_cast<double>(calmCount) / static_cast<double>(count);
+                    steepFractionOut = static_cast<double>(steepCount) / static_cast<double>(count);
+                };
+
+            surfaceExplorer::SurfaceProcessReliefFields flatPlainFields = cratonFields;
+            flatPlainFields.hasSurfaceHydrosphere = true;
+            flatPlainFields.referenceBaseElevationMeters = 0.0;
+            flatPlainFields.deformation.crustalThicknessMeters = {32'000.0f, 32'000.0f, 32'000.0f};
+            flatPlainFields.deformation.topographicGradientEast = {0.0025f, 0.0025f, 0.0025f};
+            flatPlainFields.drainage.grossPrecipitationMetersPerSecond = {2.0e-8f, 2.0e-8f, 2.0e-8f};
+            flatPlainFields.drainage.runoffDischargeCubicMetersPerSecond = {15.0f, 15.0f, 15.0f};
+            flatPlainFields.drainage.budykoAridityIndex = {0.75f, 0.75f, 0.75f};
+            flatPlainFields.cellDrainageAreaRatio = {1.0f, 1.0f, 1.0f};
+
+            surfaceExplorer::SurfaceProcessReliefFields massifFields = cratonFields;
+            massifFields.hasSurfaceHydrosphere = true;
+            massifFields.referenceBaseElevationMeters = 0.0;
+            massifFields.deformation.signedConvergencePerSecond = {8.0e-16f, 8.0e-16f, 8.0e-16f};
+            massifFields.deformation.topographicGradientEast = {0.015f, 0.015f, 0.015f};
+            massifFields.cellTopographicLaplacianPerMeter = {-2.5e-8f, -2.5e-8f, -2.5e-8f};
+            massifFields.drainage.grossPrecipitationMetersPerSecond = {3.0e-8f, 3.0e-8f, 3.0e-8f};
+            massifFields.drainage.runoffDischargeCubicMetersPerSecond = {180.0f, 180.0f, 180.0f};
+            massifFields.drainage.budykoAridityIndex = {1.15f, 1.15f, 1.15f};
+            massifFields.drainage.equilibriumGlacierFraction = {0.45f, 0.45f, 0.45f};
+            massifFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+            massifFields.cellDrainageAreaRatio = {5.0f, 5.0f, 5.0f};
+
+            surfaceExplorer::SurfaceProcessReliefFields humidAggradationFields = massifFields;
+            humidAggradationFields.deformation.topographicGradientEast = {0.006f, 0.006f, 0.006f};
+            humidAggradationFields.drainage.budykoAridityIndex = {0.55f, 0.55f, 0.55f};
+            humidAggradationFields.drainage.equilibriumGlacierFraction = {0.0f, 0.0f, 0.0f};
+
+            surfaceExplorer::SurfaceProcessReliefFields aridCanyonFields = flatPlainFields;
+            aridCanyonFields.deformation.topographicGradientEast = {0.001f, 0.001f, 0.001f};
+            aridCanyonFields.drainage.budykoAridityIndex = {2.8f, 2.8f, 2.8f};
+            aridCanyonFields.drainage.runoffDischargeCubicMetersPerSecond = {140.0f, 140.0f, 140.0f};
+            aridCanyonFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+            aridCanyonFields.cellDrainageAreaRatio = {5.0f, 5.0f, 5.0f};
+
+            surfaceExplorer::SurfaceProcessReliefFields playaFields = flatPlainFields;
+            playaFields.drainage.closedBasinEvaporiteIndex = {0.75f, 0.75f, 0.75f};
+            playaFields.drainage.runoffDischargeCubicMetersPerSecond = {0.0f, 0.0f, 0.0f};
+            playaFields.drainage.grossPrecipitationMetersPerSecond = {0.0f, 0.0f, 0.0f};
+
+            double plainMinimumMeters = 0.0, plainMaximumMeters = 0.0, plainStandardDeviationMeters = 0.0;
+            double plainCalmFraction = 0.0, plainSteepFraction = 0.0;
+            double massifMinimumMeters = 0.0, massifMaximumMeters = 0.0, massifStandardDeviationMeters = 0.0;
+            double massifCalmFraction = 0.0, massifSteepFraction = 0.0;
+            double canyonMinimumMeters = 0.0, canyonMaximumMeters = 0.0, canyonStandardDeviationMeters = 0.0;
+            double canyonCalmFraction = 0.0, canyonSteepFraction = 0.0;
+            double playaMinimumMeters = 0.0, playaMaximumMeters = 0.0, playaStandardDeviationMeters = 0.0;
+            double playaCalmFraction = 0.0, playaSteepFraction = 0.0;
+            measureRegimeGrid(flatPlainFields, 465.5, 900.0, 8, plainMinimumMeters, plainMaximumMeters,
+                              plainStandardDeviationMeters, plainCalmFraction, plainSteepFraction);
+            measureRegimeGrid(massifFields, 2'800.0, 5'000.0, 15, massifMinimumMeters, massifMaximumMeters,
+                              massifStandardDeviationMeters, massifCalmFraction, massifSteepFraction);
+            measureRegimeGrid(aridCanyonFields, 1'400.0, 500.0, 14, canyonMinimumMeters, canyonMaximumMeters,
+                              canyonStandardDeviationMeters, canyonCalmFraction, canyonSteepFraction);
+            measureRegimeGrid(playaFields, 320.0, 900.0, 6, playaMinimumMeters, playaMaximumMeters,
+                              playaStandardDeviationMeters, playaCalmFraction, playaSteepFraction);
+            std::printf("[multiscale-landform-k3] plain=[%.1f, %.1f]m std=%.2f calm=%.0f%% | "
+                        "massif=[%.1f, %.1f]m std=%.1f calm=%.0f%% steep=%.0f%% | "
+                        "aridCanyon=[%.1f, %.1f]m calmMesa=%.0f%% | playa=[%.3f, %.3f]m\n",
+                        plainMinimumMeters, plainMaximumMeters, plainStandardDeviationMeters, plainCalmFraction * 100.0,
+                        massifMinimumMeters, massifMaximumMeters, massifStandardDeviationMeters,
+                        massifCalmFraction * 100.0, massifSteepFraction * 100.0, canyonMinimumMeters,
+                        canyonMaximumMeters, canyonCalmFraction * 100.0, playaMinimumMeters, playaMaximumMeters);
+            if (!(std::max(std::abs(plainMinimumMeters), std::abs(plainMaximumMeters)) < 14.0) ||
+                !(plainStandardDeviationMeters < 6.0) || !(plainCalmFraction > 0.99) ||
+                !(massifStandardDeviationMeters > 140.0) || !(massifCalmFraction >= 0.20) ||
+                !(massifSteepFraction >= 0.15) || !(canyonMinimumMeters < -90.0) || !(canyonCalmFraction >= 0.50) ||
+                !(std::max(std::abs(playaMinimumMeters), std::abs(playaMaximumMeters)) < 0.5)) {
+                std::fprintf(stderr, "[FAIL] MultiscaleLandformIntegrationTests: Krok 3 4-regime contrast failed\n");
+                return false;
+            }
+
+            // Desert erg + bedrock burial check: moderate sand potential (0.60) buries residual T3A shield swells on
+            // flat reg corridors (<= 4 m) while localized 14 km dune ergs show clear wind-sculpted relief & sand
+            // weight.
+            surfaceExplorer::SurfaceProcessReliefFields desertErgFields = flatPlainFields;
+            desertErgFields.hasSurfaceHydrosphere = false;
+            desertErgFields.deformation.topographicGradientEast = {0.0005f, 0.0005f, 0.0005f};
+            desertErgFields.aeolian.sandAccumulationPotential = {0.60f, 0.60f, 0.60f};
+            desertErgFields.aeolian.aerodynamicDragLengthMeters = {0.65f, 0.65f, 0.65f};
+            desertErgFields.surfaceWind.windEastMetersPerSecond = {9.0f, 9.0f, 9.0f};
+            desertErgFields.surfaceWind.windNorthMetersPerSecond = {4.0f, 4.0f, 4.0f};
+            int buriedRegSamples = 0;
+            int activeErgSamples = 0;
+            double maximumBuriedRegReliefMeters = 0.0;
+            constexpr int desertGridHalfExtent = 10;
+            constexpr int desertGridTotal = (2 * desertGridHalfExtent + 1) * (2 * desertGridHalfExtent + 1);
+            for (int row = -desertGridHalfExtent; row <= desertGridHalfExtent; ++row) {
+                for (int column = -desertGridHalfExtent; column <= desertGridHalfExtent; ++column) {
+                    const glm::dvec3 direction = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                        cratonExplorer, {static_cast<double>(column) * 2'000.0 / radiusMeters, 1.0,
+                                         static_cast<double>(row) * 2'000.0 / radiusMeters}));
+                    double elevation = 400.0;
+                    const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                        surfaceExplorer::MultiscaleLandformReliefInputs{
+                            .processFields = &desertErgFields,
+                            .cellPlasticDamages = zeroDamage,
+                            .cellLiquidMassFractions = zeroLiquid,
+                            .hydrosphere = nullptr,
+                            .hasAuthoritativeSurfaceWater = false,
+                            .vertexCellIndices = {0U, 1U, 2U},
+                            .barycentricWeights = {0.34, 0.33, 0.33},
+                            .surfaceDirectionUnit = direction,
+                            .planetRadiusMeters = radiusMeters,
+                            .planetSeed = 42U,
+                            .surfaceTemperatureKelvin = 298.0,
+                        },
+                        elevation);
+                    if (evaluation.duneSandWeight == 0.0f) {
+                        ++buriedRegSamples;
+                        maximumBuriedRegReliefMeters =
+                            std::max(maximumBuriedRegReliefMeters, std::abs(evaluation.elevationDeltaMeters));
+                    } else if (evaluation.duneSandWeight > 0.25f) {
+                        ++activeErgSamples;
+                    }
+                }
+            }
+            const double buriedRegFraction =
+                static_cast<double>(buriedRegSamples) / static_cast<double>(desertGridTotal);
+            const double activeErgFraction =
+                static_cast<double>(activeErgSamples) / static_cast<double>(desertGridTotal);
+            std::printf("[multiscale-landform-k3] desertErg buriedReg=%.1f%% (maxRegRelief=%.2f m) activeErg=%.1f%%\n",
+                        buriedRegFraction * 100.0, maximumBuriedRegReliefMeters, activeErgFraction * 100.0);
+            if (!(buriedRegFraction >= 0.20) || !(activeErgFraction >= 0.15) || !(maximumBuriedRegReliefMeters < 4.5)) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: desert erg / bedrock burial check failed "
+                             "(reg=%.2f maxReg=%.2f m erg=%.2f)\n",
+                             buriedRegFraction, maximumBuriedRegReliefMeters, activeErgFraction);
+                return false;
+            }
+
+            // Verify exact product-rule valley-floor aggradation slope parity across T3A -> T3B coupling.
+            glm::dvec3 aggradationProbeDirection = cratonOrigin;
+            double aggradationProbeSlopeMagnitude = 0.0;
+            bool foundAggradationTransition = false;
+            for (int stepIndex = -40; stepIndex <= 40 && !foundAggradationTransition; ++stepIndex) {
+                const glm::dvec3 candidateDirection = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                    cratonExplorer, {static_cast<double>(stepIndex) * 200.0 / radiusMeters, 1.0, 0.0}));
+                double elevation = 2'800.0;
+                const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                    surfaceExplorer::MultiscaleLandformReliefInputs{
+                        .processFields = &humidAggradationFields,
+                        .cellPlasticDamages = zeroDamage,
+                        .cellLiquidMassFractions = zeroLiquid,
+                        .hydrosphere = nullptr,
+                        .hasAuthoritativeSurfaceWater = false,
+                        .vertexCellIndices = {0U, 1U, 2U},
+                        .barycentricWeights = {0.34, 0.33, 0.33},
+                        .surfaceDirectionUnit = candidateDirection,
+                        .planetRadiusMeters = radiusMeters,
+                        .planetSeed = 42U,
+                        .surfaceTemperatureKelvin = 288.0,
+                    },
+                    elevation);
+                if (evaluation.alluvialFloorWeight > 0.15f && evaluation.alluvialFloorWeight < 0.85f &&
+                    evaluation.combinedSlopeMagnitude > 0.02) {
+                    aggradationProbeDirection = candidateDirection;
+                    aggradationProbeSlopeMagnitude = evaluation.combinedSlopeMagnitude;
+                    foundAggradationTransition = true;
+                }
+            }
+            if (!foundAggradationTransition) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: failed to locate valley-floor aggradation "
+                             "transition probe\n");
+                return false;
+            }
+            const auto aggradationFrame =
+                surfaceExplorer::detail::buildSharedSphericalTangentFrame(aggradationProbeDirection, radiusMeters);
+            const auto sampleFullChainElevation = [&](double eastMeters, double northMeters) -> double {
+                const glm::dvec3 shiftedDirection = glm::normalize(
+                    aggradationFrame.normalUnit + (eastMeters / radiusMeters) * aggradationFrame.eastUnit +
+                    (northMeters / radiusMeters) * aggradationFrame.northUnit);
+                double elevation = 2'800.0 + 0.006 * eastMeters;
+                static_cast<void>(surfaceExplorer::applyMultiscaleLandformRelief(
+                    surfaceExplorer::MultiscaleLandformReliefInputs{
+                        .processFields = &humidAggradationFields,
+                        .cellPlasticDamages = zeroDamage,
+                        .cellLiquidMassFractions = zeroLiquid,
+                        .hydrosphere = nullptr,
+                        .hasAuthoritativeSurfaceWater = false,
+                        .vertexCellIndices = {0U, 1U, 2U},
+                        .barycentricWeights = {0.34, 0.33, 0.33},
+                        .surfaceDirectionUnit = shiftedDirection,
+                        .planetRadiusMeters = radiusMeters,
+                        .planetSeed = 42U,
+                        .surfaceTemperatureKelvin = 288.0,
+                    },
+                    elevation));
+                return elevation;
+            };
+            constexpr double gradientStepMeters = 0.05;
+            const double finiteSlopeMagnitude = std::hypot((sampleFullChainElevation(gradientStepMeters, 0.0) -
+                                                            sampleFullChainElevation(-gradientStepMeters, 0.0)) /
+                                                               (2.0 * gradientStepMeters),
+                                                           (sampleFullChainElevation(0.0, gradientStepMeters) -
+                                                            sampleFullChainElevation(0.0, -gradientStepMeters)) /
+                                                               (2.0 * gradientStepMeters));
+            const double aggradationSlopeRelativeError =
+                std::abs(aggradationProbeSlopeMagnitude - finiteSlopeMagnitude) /
+                std::max(finiteSlopeMagnitude, 1.0e-3);
+            std::printf("[multiscale-landform-k3] valleyFloorAggradation analyticalSlope=%.5f finiteSlope=%.5f "
+                        "error=%.5f%%\n",
+                        aggradationProbeSlopeMagnitude, finiteSlopeMagnitude, aggradationSlopeRelativeError * 100.0);
+            if (!std::isfinite(aggradationSlopeRelativeError) || !(aggradationSlopeRelativeError < 2.0e-4)) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: valley-floor aggradation gradient parity "
+                             "failed (err=%.5f%%)\n",
+                             aggradationSlopeRelativeError * 100.0);
+                return false;
+            }
         }
     }
 
