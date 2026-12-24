@@ -48,6 +48,7 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
+#include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -71,6 +72,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -2426,9 +2428,24 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         !verifyDirectionParity("warm open ocean", grid.cellDirections[warmOceanCell], warmElevation, warmAlbedo)) {
         return false;
     }
-    if (std::abs(dryElevation - (-2500.0)) > 15.0 || dryAlbedo.b > dryAlbedo.r + 0.03f ||
-        std::abs(warmElevation) > 1.0e-9 || !(warmAlbedo.b > warmAlbedo.g && warmAlbedo.g > warmAlbedo.r)) {
-        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: dry sub-zero or open ocean elevation/albedo invalid\n");
+    std::uint32_t dryCheckHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto& dryDirectionVector = grid.cellDirections[drySubZeroCell];
+    const auto drySubZeroSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+        *relief->planetaryCells,
+        glm::dvec3{dryDirectionVector.coordinateX, dryDirectionVector.coordinateY, dryDirectionVector.coordinateZ},
+        dryCheckHint);
+    const bool drySubZeroOpticsValid =
+        !drySubZeroSample.oceanSurfaceDecomposition.hasWater &&
+        (dryAlbedo.b <= dryAlbedo.r + 0.03f ||
+         (drySubZeroSample.opticalProperties.snowIceCover > 0.5f && dryAlbedo.r > 0.35f));
+    if (std::abs(dryElevation - (-2500.0)) > 15.0 || !drySubZeroOpticsValid || std::abs(warmElevation) > 1.0e-9 ||
+        !(warmAlbedo.b > warmAlbedo.g && warmAlbedo.g > warmAlbedo.r)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: dry sub-zero or open ocean elevation/albedo invalid "
+                     "(dryElev=%.2f dryAlbedo=(%.3f,%.3f,%.3f) drySnow=%.3f dryHasWater=%d)\n",
+                     dryElevation, dryAlbedo.r, dryAlbedo.g, dryAlbedo.b,
+                     drySubZeroSample.opticalProperties.snowIceCover,
+                     drySubZeroSample.oceanSurfaceDecomposition.hasWater ? 1 : 0);
         return false;
     }
 
@@ -5169,6 +5186,493 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
     return true;
 }
 
+bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& baseSnapshot) {
+    // 1. Cold wet polar/alpine flat snowpack vs steep cliff snow shedding vs cold dry waterless planet (zero snow).
+    {
+        surfaceExplorer::GeologicalSurfaceOpticsQuery coldWetFlat{};
+        coldWetFlat.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.2, 0.95, 0.24});
+        coldWetFlat.planetSeed = 42U;
+        coldWetFlat.surfaceTemperatureKelvin = 251.0;
+        coldWetFlat.hasAtmosphere = true;
+        coldWetFlat.hasSurfaceHydrosphere = true;
+        coldWetFlat.environmentalLapseRateKelvinPerMeter = 0.0061;
+        coldWetFlat.localSlopeMagnitudeOverride = 0.05;
+        coldWetFlat.process.felsicSilicateFraction = 0.65f;
+        coldWetFlat.process.grossPrecipitationMetersPerSecond = 2.0e-8f;
+        coldWetFlat.process.budykoAridityIndex = 0.6f;
+        coldWetFlat.process.equilibriumSnowIceFraction = 0.92f;
+        coldWetFlat.process.equilibriumGlacierFraction = 0.20f;
+
+        const auto flatSnow = surfaceExplorer::evaluateGeologicalSurfaceOptics(coldWetFlat);
+        auto coldWetCliff = coldWetFlat;
+        coldWetCliff.localSlopeMagnitudeOverride = 1.6;
+        const auto cliffRock = surfaceExplorer::evaluateGeologicalSurfaceOptics(coldWetCliff);
+
+        auto coldDryPlanet = coldWetFlat;
+        coldDryPlanet.hasSurfaceHydrosphere = false;
+        coldDryPlanet.process.grossPrecipitationMetersPerSecond = 0.0f;
+        coldDryPlanet.process.equilibriumSnowIceFraction = 0.0f;
+        coldDryPlanet.process.equilibriumGlacierFraction = 0.0f;
+        const auto dryColdRock = surfaceExplorer::evaluateGeologicalSurfaceOptics(coldDryPlanet);
+
+        if (!flatSnow.applied || !(flatSnow.matteAlbedoRgb.b > 0.65f) ||
+            !(flatSnow.opticalProperties.snowIceCover > 0.7f) || !cliffRock.applied ||
+            !(cliffRock.opticalProperties.snowIceCover < 0.1f) ||
+            !(cliffRock.opticalProperties.exposedBedrockStrata > 0.6f) || !dryColdRock.applied ||
+            dryColdRock.opticalProperties.snowIceCover != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: cryosphere/cliff/dry-cold optics failed "
+                         "(flatB=%.3f flatSnow=%.3f cliffSnow=%.3f cliffStrata=%.3f drySnow=%.3f)\n",
+                         flatSnow.matteAlbedoRgb.b, flatSnow.opticalProperties.snowIceCover,
+                         cliffRock.opticalProperties.snowIceCover, cliffRock.opticalProperties.exposedBedrockStrata,
+                         dryColdRock.opticalProperties.snowIceCover);
+            return false;
+        }
+    }
+
+    // 2. Basalt-dominated (62% basalt -> felsic=0.38) dark volcanic rock vs bright felsic granite/sand.
+    {
+        surfaceExplorer::GeologicalSurfaceOpticsQuery basaltQuery{};
+        basaltQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.8, 0.3, 0.5});
+        basaltQuery.planetSeed = 42U;
+        basaltQuery.surfaceTemperatureKelvin = 290.0;
+        basaltQuery.hasAtmosphere = true;
+        basaltQuery.hasSurfaceHydrosphere = true;
+        basaltQuery.localSlopeMagnitudeOverride = 0.08;
+        basaltQuery.process.felsicSilicateFraction = 0.38f;
+        basaltQuery.process.grossPrecipitationMetersPerSecond = 1.2e-8f;
+        basaltQuery.process.budykoAridityIndex = 1.6f;
+
+        auto felsicQuery = basaltQuery;
+        felsicQuery.process.felsicSilicateFraction = 0.92f;
+        felsicQuery.process.budykoAridityIndex = 2.8f;
+
+        const auto basaltSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(basaltQuery);
+        const auto felsicSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(felsicQuery);
+        if (!basaltSample.applied || !felsicSample.applied || !(basaltSample.matteAlbedoRgb.r < 0.18f) ||
+            !(felsicSample.matteAlbedoRgb.r > 0.25f) ||
+            !(felsicSample.matteAlbedoRgb.r > basaltSample.matteAlbedoRgb.r + 0.08f)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: basalt vs felsic contrast failed "
+                         "(basaltR=%.3f felsicR=%.3f)\n",
+                         basaltSample.matteAlbedoRgb.r, felsicSample.matteAlbedoRgb.r);
+            return false;
+        }
+    }
+
+    // 3. Arid evaporite playa, humid high-runoff damp loam, mafic vs felsic sandy beaches, and hot magma guard.
+    {
+        surfaceExplorer::GeologicalSurfaceOpticsQuery evaporiteQuery{};
+        evaporiteQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{-0.5, 0.6, 0.6});
+        evaporiteQuery.planetSeed = 42U;
+        evaporiteQuery.surfaceTemperatureKelvin = 302.0;
+        evaporiteQuery.hasAtmosphere = true;
+        evaporiteQuery.hasSurfaceHydrosphere = true;
+        evaporiteQuery.localSlopeMagnitudeOverride = 0.01;
+        evaporiteQuery.process.felsicSilicateFraction = 0.70f;
+        evaporiteQuery.process.grossPrecipitationMetersPerSecond = 2.0e-9f;
+        evaporiteQuery.process.budykoAridityIndex = 6.0f;
+        evaporiteQuery.process.closedBasinEvaporiteIndex = 0.92f;
+        const auto evaporite = surfaceExplorer::evaluateGeologicalSurfaceOptics(evaporiteQuery);
+
+        surfaceExplorer::GeologicalSurfaceOpticsQuery humidQuery{};
+        humidQuery.surfaceDirectionUnit = evaporiteQuery.surfaceDirectionUnit;
+        humidQuery.planetSeed = 42U;
+        humidQuery.surfaceTemperatureKelvin = 292.0;
+        humidQuery.hasAtmosphere = true;
+        humidQuery.hasSurfaceHydrosphere = true;
+        humidQuery.localSlopeMagnitudeOverride = 0.02;
+        humidQuery.process.felsicSilicateFraction = 0.80f;
+        humidQuery.process.grossPrecipitationMetersPerSecond = 3.5e-8f;
+        humidQuery.process.budykoAridityIndex = 0.45f;
+        humidQuery.process.runoffDischargeCubicMetersPerSecond = 4000.0f;
+        const auto humidLoam = surfaceExplorer::evaluateGeologicalSurfaceOptics(humidQuery);
+
+        surfaceExplorer::GeologicalSurfaceOpticsQuery beachBase{};
+        beachBase.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.4, -0.5, 0.75});
+        beachBase.planetSeed = 42U;
+        beachBase.surfaceTemperatureKelvin = 290.0;
+        beachBase.hasAtmosphere = true;
+        beachBase.hasSurfaceHydrosphere = true;
+        beachBase.hasNearbyWetBasin = true;
+        beachBase.isSubmerged = false;
+        beachBase.heightAboveWaterlineMeters = 1.5;
+        beachBase.wetDomainWeight = 1.0;
+        beachBase.localSlopeMagnitudeOverride = 0.03;
+        beachBase.process.grossPrecipitationMetersPerSecond = 1.5e-8f;
+        beachBase.process.budykoAridityIndex = 1.1f;
+
+        auto felsicBeachQuery = beachBase;
+        felsicBeachQuery.process.felsicSilicateFraction = 0.95f;
+        auto maficBeachQuery = beachBase;
+        maficBeachQuery.process.felsicSilicateFraction = 0.02f;
+        const auto felsicBeach = surfaceExplorer::evaluateGeologicalSurfaceOptics(felsicBeachQuery);
+        const auto maficBeach = surfaceExplorer::evaluateGeologicalSurfaceOptics(maficBeachQuery);
+
+        auto hotMagmaQuery = humidQuery;
+        hotMagmaQuery.surfaceTemperatureKelvin = 1800.0;
+        hotMagmaQuery.liquidMassFraction = 0.85;
+        const auto hotMagma = surfaceExplorer::evaluateGeologicalSurfaceOptics(hotMagmaQuery);
+
+        const float minimumEvaporiteChannel =
+            std::min({evaporite.matteAlbedoRgb.r, evaporite.matteAlbedoRgb.g, evaporite.matteAlbedoRgb.b});
+        if (!evaporite.applied || !(minimumEvaporiteChannel > 0.55f) || !humidLoam.applied ||
+            !(humidLoam.opticalProperties.wetness > 0.1f) || !felsicBeach.applied || !maficBeach.applied ||
+            !(felsicBeach.matteAlbedoRgb.r > maficBeach.matteAlbedoRgb.r + 0.22f) ||
+            !(felsicBeach.matteAlbedoRgb.r > felsicBeach.matteAlbedoRgb.b + 0.10f) || hotMagma.applied ||
+            hotMagma.opticalProperties.snowIceCover != 0.0f || hotMagma.opticalProperties.wetness != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: evaporite/humid/beach/magma optics failed "
+                         "(evapMin=%.3f humidWet=%.3f felsicBeachR=%.3f maficBeachR=%.3f hotApplied=%d)\n",
+                         minimumEvaporiteChannel, humidLoam.opticalProperties.wetness, felsicBeach.matteAlbedoRgb.r,
+                         maficBeach.matteAlbedoRgb.r, hotMagma.applied ? 1 : 0);
+            return false;
+        }
+    }
+
+    // 4. End-to-end Slice T1C wiring on a cooled planetary snapshot: processFields populated, lapse rate > 0 with
+    //    atmosphere and == 0 in vacuum, and exact parity with UnifiedAuthoritativeElevationSampler.
+    if (baseSnapshot.sample && baseSnapshot.sample->columns) {
+        auto cooledColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+        cooledColumns->revision += 211U;
+        cooledColumns->parameters.enableAtmosphere = true;
+        cooledColumns->atmosphere.surfacePressurePascals = 101'325.0;
+        cooledColumns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+        cooledColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.028;
+        const auto& grid = *cooledColumns->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cooledColumns->columnCount(); ++cellIndex) {
+            const double latitudeSine = grid.cellDirections[cellIndex].coordinateY;
+            const bool oceanCell = grid.cellDirections[cellIndex].coordinateX < 0.0;
+            cooledColumns->elevationMeters[cellIndex] = oceanCell ? -1500.0 : (300.0 + 1800.0 * std::abs(latitudeSine));
+            cooledColumns->surfaceTemperatureKelvin[cellIndex] = 294.0 - 45.0 * latitudeSine * latitudeSine;
+            cooledColumns->crustTemperatureKelvin[cellIndex] = cooledColumns->surfaceTemperatureKelvin[cellIndex];
+            cooledColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            cooledColumns->waterMassKilograms[cellIndex] =
+                oceanCell ? (1500.0 * grid.cellAreasSquareMeters[cellIndex] *
+                             simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                          : 0.0;
+            cooledColumns->felsicMassKilograms[cellIndex] =
+                oceanCell ? 0.0 : (2.0 * cooledColumns->basaltMassKilograms[cellIndex]);
+        }
+        auto cooledSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        cooledSample->columns = cooledColumns;
+        planetRun::Snapshot cooledSnapshot = baseSnapshot;
+        cooledSnapshot.sample = cooledSample;
+
+        const auto cooledRelief = surfaceExplorer::prepareSurfaceRelief(cooledSnapshot);
+        const auto unifiedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(cooledSnapshot);
+        if (!cooledRelief || !cooledRelief->planetaryCells || !cooledRelief->planetaryCells->processFields.valid ||
+            !cooledRelief->planetaryCells->processFields.hasAtmosphere ||
+            !cooledRelief->planetaryCells->processFields.hasSurfaceHydrosphere ||
+            !(cooledRelief->planetaryCells->processFields.environmentalLapseRateKelvinPerMeter > 0.004) ||
+            !(cooledRelief->planetaryCells->processFields.environmentalLapseRateKelvinPerMeter < 0.010)) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Slice T1C processFields wiring invalid\n");
+            return false;
+        }
+        const glm::dvec3 polarLandDirection = glm::normalize(glm::dvec3{0.25, 0.96, 0.12});
+        std::uint32_t hintRelief = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintUnified = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto reliefSample = surfaceExplorer::samplePlanetarySurfaceWithHint(*cooledRelief->planetaryCells,
+                                                                                  polarLandDirection, hintRelief);
+        glm::vec3 unifiedAlbedo{0.0f};
+        static_cast<void>(
+            unifiedSampler.sampleElevationMeters(polarLandDirection, hintUnified, nullptr, &unifiedAlbedo));
+        if (glm::length(reliefSample.matteAlbedoRgb - unifiedAlbedo) > 1.0e-5f ||
+            !(reliefSample.opticalProperties.snowIceCover > 0.5f)) {
+            std::fprintf(
+                stderr, "[FAIL] UnifiedSurfaceReliefTests: Slice T1C polar snow parity failed (diff=%.6f snow=%.3f)\n",
+                glm::length(reliefSample.matteAlbedoRgb - unifiedAlbedo), reliefSample.opticalProperties.snowIceCover);
+            return false;
+        }
+
+        // Vacuum world must strictly zero environmentalLapseRateKelvinPerMeter and snowIceCover.
+        auto vacuumColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*cooledColumns);
+        vacuumColumns->revision += 1U;
+        vacuumColumns->parameters.enableAtmosphere = false;
+        vacuumColumns->atmosphere.surfacePressurePascals = 0.0;
+        std::fill(vacuumColumns->waterMassKilograms.begin(), vacuumColumns->waterMassKilograms.end(), 0.0);
+        auto vacuumSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        vacuumSample->columns = vacuumColumns;
+        planetRun::Snapshot vacuumSnapshot = baseSnapshot;
+        vacuumSnapshot.sample = vacuumSample;
+        const auto vacuumRelief = surfaceExplorer::prepareSurfaceRelief(vacuumSnapshot);
+        std::uint32_t hintVacuum = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto vacuumPoint = surfaceExplorer::samplePlanetarySurfaceWithHint(*vacuumRelief->planetaryCells,
+                                                                                 polarLandDirection, hintVacuum);
+        if (!vacuumRelief || !vacuumRelief->planetaryCells ||
+            vacuumRelief->planetaryCells->processFields.hasAtmosphere ||
+            vacuumRelief->planetaryCells->processFields.hasSurfaceHydrosphere ||
+            vacuumRelief->planetaryCells->processFields.environmentalLapseRateKelvinPerMeter != 0.0 ||
+            vacuumPoint.opticalProperties.snowIceCover != 0.0f) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: vacuum lapse/snow zero guard failed\n");
+            return false;
+        }
+
+        // SingleDelaunayTriangleRegion process-field fast path must match general Delaunay path bit-identically.
+        const auto triangleExplorer = surfaceExplorer::placeSurfaceExplorer(polarLandDirection);
+        simulation::crustalImpacts::RegionalImpactCraterSet regionCraters{};
+        surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
+        std::uint32_t hintRegion = surfaceExplorer::invalidDelaunayTriangleHint;
+        surfaceExplorer::prepareChartRegionImpactCraters(
+            *cooledRelief->planetaryCells, triangleExplorer, cooledRelief->planetaryCells->referenceRadiusMeters,
+            glm::dvec2{-16.0, -16.0}, glm::dvec2{16.0, 16.0}, regionCraters, &hintRegion, &singleTriangle);
+        if (!singleTriangle.valid || !singleTriangle.hasProcessSamples) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: SingleDelaunayTriangleRegion process cache invalid\n");
+            return false;
+        }
+        std::uint32_t hintFast = singleTriangle.triangleIndex;
+        const auto fastSample =
+            surfaceExplorer::samplePlanetarySurfaceWithHint(*cooledRelief->planetaryCells, polarLandDirection, hintFast,
+                                                            nullptr, nullptr, nullptr, false, &singleTriangle);
+        if (fastSample.matteAlbedoRgb != reliefSample.matteAlbedoRgb ||
+            !surfaceExplorer::surfaceOpticalPropertiesEqual(fastSample.opticalProperties,
+                                                            reliefSample.opticalProperties)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: SingleDelaunayTriangleRegion process parity drift\n");
+            return false;
+        }
+
+        // Fix 4 [T2 P2-2] (a): Exact single-blend parity at T = 860 K (blendWeight = 0.5) between orbital
+        // cellTopMatteAlbedosRgb and 3D samplePlanetarySurfaceWithHint (zero double-blending).
+        auto transitionColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*cooledColumns);
+        transitionColumns->revision += 1U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < transitionColumns->columnCount(); ++cellIndex) {
+            transitionColumns->surfaceTemperatureKelvin[cellIndex] = 860.0;
+            transitionColumns->crustTemperatureKelvin[cellIndex] = 860.0;
+            transitionColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            transitionColumns->waterMassKilograms[cellIndex] = 0.0;
+            transitionColumns->felsicMassKilograms[cellIndex] = 4.0 * transitionColumns->basaltMassKilograms[cellIndex];
+        }
+        auto transitionSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        transitionSample->columns = transitionColumns;
+        planetRun::Snapshot transitionSnapshot = baseSnapshot;
+        transitionSnapshot.sample = transitionSample;
+        const auto transitionRelief = surfaceExplorer::prepareSurfaceRelief(transitionSnapshot);
+        const auto transitionExtracted = surfaceExplorer::acquireAuthoritativeCrustalReliefData(transitionSnapshot);
+        if (!transitionRelief || !transitionRelief->planetaryCells || !transitionExtracted) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: transition 860 K relief preparation failed\n");
+            return false;
+        }
+        const auto& transitionVertexDirection = transitionColumns->grid->cellDirections[0U];
+        const glm::dvec3 vertexDirectionGlm{transitionVertexDirection.coordinateX,
+                                            transitionVertexDirection.coordinateY,
+                                            transitionVertexDirection.coordinateZ};
+        std::uint32_t transitionHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto transitionPointSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *transitionRelief->planetaryCells, vertexDirectionGlm, transitionHint, nullptr, nullptr, nullptr, false,
+            nullptr, transitionRelief->planetaryCells->characteristicCellSpacingMeters);
+        const glm::vec3 orbitalTransitionAlbedo = transitionExtracted->cellTopMatteAlbedosRgb[0U];
+        if (glm::length(transitionPointSample.matteAlbedoRgb - orbitalTransitionAlbedo) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: 860 K single-blend parity mismatch "
+                         "(orbital=(%.4f,%.4f,%.4f) sampled=(%.4f,%.4f,%.4f) diff=%.6f)\n",
+                         orbitalTransitionAlbedo.r, orbitalTransitionAlbedo.g, orbitalTransitionAlbedo.b,
+                         transitionPointSample.matteAlbedoRgb.r, transitionPointSample.matteAlbedoRgb.g,
+                         transitionPointSample.matteAlbedoRgb.b,
+                         glm::length(transitionPointSample.matteAlbedoRgb - orbitalTransitionAlbedo));
+            return false;
+        }
+
+        // Fix 4 [T2 P2-2] (b): Zero snow-albedo halo bleed at T = 950 K on a triangle spanning a 250 K snowy vertex
+        // and a 1400 K basalt vertex.
+        auto hotColdBoundaryColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*cooledColumns);
+        hotColdBoundaryColumns->revision += 1U;
+        const auto& boundaryGrid = *hotColdBoundaryColumns->grid;
+        std::uint32_t coldVertexIndex = 0U;
+        std::uint32_t hotVertexIndex = 0U;
+        bool foundBoundaryEdge = false;
+        for (std::uint32_t cellIndex = 0U; cellIndex < hotColdBoundaryColumns->columnCount() && !foundBoundaryEdge;
+             ++cellIndex) {
+            if (hotColdBoundaryColumns->waterMassKilograms[cellIndex] > 0.0 ||
+                boundaryGrid.cellDirections[cellIndex].coordinateY < 0.70) {
+                continue;
+            }
+            const std::uint8_t neighborCount = boundaryGrid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t neighbor = boundaryGrid.cellNeighborIndices[cellIndex][slot];
+                if (neighbor < hotColdBoundaryColumns->columnCount() &&
+                    hotColdBoundaryColumns->waterMassKilograms[neighbor] == 0.0) {
+                    coldVertexIndex = cellIndex;
+                    hotVertexIndex = neighbor;
+                    foundBoundaryEdge = true;
+                    break;
+                }
+            }
+        }
+        if (!foundBoundaryEdge) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to locate polar land edge for halo test\n");
+            return false;
+        }
+        hotColdBoundaryColumns->surfaceTemperatureKelvin[coldVertexIndex] = 250.0;
+        hotColdBoundaryColumns->crustTemperatureKelvin[coldVertexIndex] = 250.0;
+        hotColdBoundaryColumns->surfaceLiquidFraction[coldVertexIndex] = 0.0;
+        hotColdBoundaryColumns->felsicMassKilograms[coldVertexIndex] = 0.0;
+        hotColdBoundaryColumns->surfaceIronMassKilograms[coldVertexIndex] = 0.0;
+        hotColdBoundaryColumns->surfaceTemperatureKelvin[hotVertexIndex] = 1400.0;
+        hotColdBoundaryColumns->crustTemperatureKelvin[hotVertexIndex] = 1400.0;
+        hotColdBoundaryColumns->surfaceLiquidFraction[hotVertexIndex] = 0.0;
+        hotColdBoundaryColumns->felsicMassKilograms[hotVertexIndex] = 0.0;
+        hotColdBoundaryColumns->surfaceIronMassKilograms[hotVertexIndex] = 0.0;
+        for (std::uint8_t slot = 0U; slot < boundaryGrid.cellPolygonVertexCounts[hotVertexIndex]; ++slot) {
+            const std::uint32_t neighbor = boundaryGrid.cellNeighborIndices[hotVertexIndex][slot];
+            if (neighbor < hotColdBoundaryColumns->columnCount() && neighbor != coldVertexIndex &&
+                hotColdBoundaryColumns->waterMassKilograms[neighbor] == 0.0) {
+                hotColdBoundaryColumns->surfaceTemperatureKelvin[neighbor] = 1400.0;
+                hotColdBoundaryColumns->crustTemperatureKelvin[neighbor] = 1400.0;
+                hotColdBoundaryColumns->surfaceLiquidFraction[neighbor] = 0.0;
+                hotColdBoundaryColumns->felsicMassKilograms[neighbor] = 0.0;
+                hotColdBoundaryColumns->surfaceIronMassKilograms[neighbor] = 0.0;
+            }
+        }
+        auto hotColdSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        hotColdSample->columns = hotColdBoundaryColumns;
+        planetRun::Snapshot hotColdSnapshot = baseSnapshot;
+        hotColdSnapshot.sample = hotColdSample;
+        const auto hotColdRelief = surfaceExplorer::prepareSurfaceRelief(hotColdSnapshot);
+        const auto hotColdExtracted = surfaceExplorer::acquireAuthoritativeCrustalReliefData(hotColdSnapshot);
+        if (!hotColdRelief || !hotColdRelief->planetaryCells || !hotColdExtracted) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: hot-cold halo relief preparation failed\n");
+            return false;
+        }
+        // Interpolate along the edge from cold (250 K) to hot (1400 K) at fraction t = (950 - 250) / (1400 - 250) so
+        // interpolated skin temperature is ~950 K (> 900 K hot guard) despite coldVertexIndex carrying bright snow.
+        const double hotWeight = (950.0 - 250.0) / (1400.0 - 250.0);
+        const auto& coldDirection = boundaryGrid.cellDirections[coldVertexIndex];
+        const auto& hotDirection = boundaryGrid.cellDirections[hotVertexIndex];
+        const glm::dvec3 boundaryProbeDirection = glm::normalize(
+            (1.0 - hotWeight) *
+                glm::dvec3{coldDirection.coordinateX, coldDirection.coordinateY, coldDirection.coordinateZ} +
+            hotWeight * glm::dvec3{hotDirection.coordinateX, hotDirection.coordinateY, hotDirection.coordinateZ});
+        std::uint32_t boundaryHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto boundaryPoint = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *hotColdRelief->planetaryCells, boundaryProbeDirection, boundaryHint);
+        auto hotControlColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*hotColdBoundaryColumns);
+        hotControlColumns->revision += 1U;
+        hotControlColumns->surfaceTemperatureKelvin[coldVertexIndex] = 950.0;
+        hotControlColumns->crustTemperatureKelvin[coldVertexIndex] = 950.0;
+        auto hotControlSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        hotControlSample->columns = hotControlColumns;
+        planetRun::Snapshot hotControlSnapshot = baseSnapshot;
+        hotControlSnapshot.sample = hotControlSample;
+        const auto hotControlRelief = surfaceExplorer::prepareSurfaceRelief(hotControlSnapshot);
+        if (!hotControlRelief || !hotControlRelief->planetaryCells) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: hot-control relief preparation failed\n");
+            return false;
+        }
+        std::uint32_t controlHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto controlPoint = surfaceExplorer::samplePlanetarySurfaceWithHint(*hotControlRelief->planetaryCells,
+                                                                                  boundaryProbeDirection, controlHint);
+        if (!(hotColdExtracted->cellTopMatteAlbedosRgb[coldVertexIndex].b > 0.65f) ||
+            !(boundaryPoint.surfaceTemperatureKelvin > 910.0f && boundaryPoint.surfaceTemperatureKelvin < 1050.0f) ||
+            glm::length(boundaryPoint.matteAlbedoRgb - controlPoint.matteAlbedoRgb) > 1.0e-5f ||
+            boundaryPoint.matteAlbedoRgb.b > 0.10f || boundaryPoint.opticalProperties.snowIceCover != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: 950 K snow-albedo halo bleed check failed "
+                         "(coldB=%.3f probeT=%.1f K probeAlbedo=(%.3f,%.3f,%.3f) control=(%.3f,%.3f,%.3f) snow=%.3f)\n",
+                         hotColdExtracted->cellTopMatteAlbedosRgb[coldVertexIndex].b,
+                         boundaryPoint.surfaceTemperatureKelvin, boundaryPoint.matteAlbedoRgb.r,
+                         boundaryPoint.matteAlbedoRgb.g, boundaryPoint.matteAlbedoRgb.b, controlPoint.matteAlbedoRgb.r,
+                         controlPoint.matteAlbedoRgb.g, controlPoint.matteAlbedoRgb.b,
+                         boundaryPoint.opticalProperties.snowIceCover);
+            return false;
+        }
+
+        // Fix 4 (c) [T2 Advisory 3]: Direct altitude lapse-rate snowline cooling when localElevationMeters >
+        // macroBaseElevationMeters.
+        surfaceExplorer::GeologicalSurfaceOpticsQuery lapseBaseQuery{};
+        lapseBaseQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.35, 0.72, 0.60});
+        lapseBaseQuery.planetSeed = 42U;
+        lapseBaseQuery.macroBaseElevationMeters = 1000.0;
+        lapseBaseQuery.localElevationMeters = 1000.0;
+        lapseBaseQuery.surfaceTemperatureKelvin = 276.5;
+        lapseBaseQuery.hasAtmosphere = true;
+        lapseBaseQuery.hasSurfaceHydrosphere = true;
+        lapseBaseQuery.environmentalLapseRateKelvinPerMeter = 0.0065;
+        lapseBaseQuery.localSlopeMagnitudeOverride = 0.08;
+        lapseBaseQuery.process.felsicSilicateFraction = 0.75f;
+        lapseBaseQuery.process.grossPrecipitationMetersPerSecond = 2.0e-8f;
+        lapseBaseQuery.process.budykoAridityIndex = 0.8f;
+        lapseBaseQuery.process.equilibriumSnowIceFraction = 0.0f;
+        auto lapseSummitQuery = lapseBaseQuery;
+        lapseSummitQuery.localElevationMeters = 2800.0;
+        const auto lapseValley = surfaceExplorer::evaluateGeologicalSurfaceOptics(lapseBaseQuery);
+        const auto lapseSummit = surfaceExplorer::evaluateGeologicalSurfaceOptics(lapseSummitQuery);
+        if (!lapseValley.applied || !lapseSummit.applied || !(lapseValley.opticalProperties.snowIceCover < 0.05f) ||
+            !(lapseSummit.opticalProperties.snowIceCover > 0.70f)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: altitude lapse-rate snowline cooling failed "
+                         "(valleySnow=%.3f summitSnow=%.3f)\n",
+                         lapseValley.opticalProperties.snowIceCover, lapseSummit.opticalProperties.snowIceCover);
+            return false;
+        }
+
+        // Measure BuildAuthoritativeCrustalReliefData latency on L4 (2,562 cells) and L5 (10,242 cells).
+        core::WorkQueue benchmarkQueue(4U);
+        for (const std::uint32_t subdivisionLevel : {4U, 5U}) {
+            planetRun::Configuration levelConfiguration{};
+            levelConfiguration.seed = 42U;
+            levelConfiguration.surfaceRefinements = subdivisionLevel;
+            levelConfiguration.stepCount = 4568U;
+            levelConfiguration.targetStep = 0U;
+            const auto levelSnapshot =
+                planetRun::PlanetModel::initialize(levelConfiguration, 1U, std::stop_token{}, benchmarkQueue);
+            if (!levelSnapshot || !*levelSnapshot || !(*levelSnapshot)->sample || !(*levelSnapshot)->sample->columns) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to initialize L%u benchmark snapshot\n",
+                             subdivisionLevel);
+                return false;
+            }
+            auto cooledLevelColumns =
+                std::make_shared<simulation::planetColumns::PlanetColumns>(*(*levelSnapshot)->sample->columns);
+            cooledLevelColumns->revision += 1U;
+            cooledLevelColumns->parameters.enableAtmosphere = true;
+            cooledLevelColumns->atmosphere.surfacePressurePascals = 101'325.0;
+            cooledLevelColumns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+            cooledLevelColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.028;
+            const auto& levelGrid = *cooledLevelColumns->grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cooledLevelColumns->columnCount(); ++cellIndex) {
+                const bool oceanCell = levelGrid.cellDirections[cellIndex].coordinateX < 0.0;
+                const double latitudeSine = levelGrid.cellDirections[cellIndex].coordinateY;
+                cooledLevelColumns->elevationMeters[cellIndex] = oceanCell ? -1500.0 : 500.0;
+                cooledLevelColumns->surfaceTemperatureKelvin[cellIndex] = 288.0 - 40.0 * latitudeSine * latitudeSine;
+                cooledLevelColumns->crustTemperatureKelvin[cellIndex] =
+                    cooledLevelColumns->surfaceTemperatureKelvin[cellIndex];
+                cooledLevelColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+                cooledLevelColumns->waterMassKilograms[cellIndex] =
+                    oceanCell ? (1500.0 * levelGrid.cellAreasSquareMeters[cellIndex] *
+                                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                              : 0.0;
+            }
+            auto cooledLevelSample =
+                std::make_shared<std::remove_cvref_t<decltype(*(*levelSnapshot)->sample)>>(*(*levelSnapshot)->sample);
+            cooledLevelSample->columns = cooledLevelColumns;
+            planetRun::Snapshot cooledLevelSnapshot = **levelSnapshot;
+            cooledLevelSnapshot.sample = cooledLevelSample;
+
+            static_cast<void>(
+                surfaceExplorer::buildAuthoritativeCrustalReliefData(cooledLevelSnapshot, &benchmarkQueue, true));
+            const auto startTime = std::chrono::steady_clock::now();
+            const auto builtReliefData =
+                surfaceExplorer::buildAuthoritativeCrustalReliefData(cooledLevelSnapshot, &benchmarkQueue, true);
+            const double elapsedMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startTime).count();
+            std::printf("[surface-relief-bench] L%u (%u cells) buildAuthoritativeCrustalReliefData=%.2f ms\n",
+                        subdivisionLevel, cooledLevelColumns->columnCount(), elapsedMilliseconds);
+            if (!builtReliefData.processFields.valid ||
+                builtReliefData.cellOpticalProperties.size() != cooledLevelColumns->columnCount()) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: L%u process fields missing\n",
+                             subdivisionLevel);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -5214,7 +5718,8 @@ bool checkUnifiedSurfaceRelief() {
            checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot) &&
            checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot) &&
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
-           checkObstacleAwareCoastalShallowWaterWaves(**snapshot);
+           checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
+           checkSurfaceProcessReliefAndGeologicalOptics(**snapshot);
 }
 
 } // namespace derivean::engine::test

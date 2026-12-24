@@ -4,6 +4,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -103,7 +104,8 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         }
         SampledSurfaceCell dryCell = originalCell;
         if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryCell.matteAlbedoRgb, 0.0f, false);
+            dryCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryCell.matteAlbedoRgb, 0.0f, false,
+                                                                          dryCell.opticalProperties.snowIceCover);
         }
         return dryCell;
     }
@@ -135,13 +137,20 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         if (opaqueElevationMetersOut != nullptr) {
             *opaqueElevationMetersOut = iceTopElevationMeters;
         }
+        SurfaceOpticalProperties iceOpticalProperties = originalCell.opticalProperties;
+        applySeaIceSurfaceOpticalProperties(iceOpticalProperties, waterSample.effectiveSeaIceBlend,
+                                            static_cast<double>(originalCell.surfaceTemperatureKelvin));
+        iceOpticalProperties =
+            sanitizeSurfaceOpticalProperties(iceOpticalProperties, originalCell.surfaceTemperatureKelvin);
         return SampledSurfaceCell{
             .column = iceColumn,
             .surfaceTemperatureKelvin = originalCell.surfaceTemperatureKelvin,
             .matteAlbedoRgb = seaIceAlbedoRgb,
-            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seaIceAlbedoRgb, 0.0f, false),
+            .packedMatteAlbedo =
+                packSurfaceMatteAlbedoToSafeFloat(seaIceAlbedoRgb, 0.0f, false, iceOpticalProperties.snowIceCover),
             .stratigraphy = StratigraphicWallProfile{},
             .packedGapFloorAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f, false),
+            .opticalProperties = iceOpticalProperties,
         };
     }
 
@@ -153,12 +162,16 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
     if (opaqueElevationMetersOut != nullptr) {
         *opaqueElevationMetersOut = clampedSeabedElevationMeters;
     }
+    SurfaceOpticalProperties seabedOpticalProperties =
+        sanitizeSurfaceOpticalProperties(originalCell.opticalProperties, originalCell.surfaceTemperatureKelvin);
+    seabedOpticalProperties.snowIceCover = 0.0f;
     return SampledSurfaceCell{
         .column = seabedColumn,
         .surfaceTemperatureKelvin = originalCell.surfaceTemperatureKelvin,
         .matteAlbedoRgb = seabedAlbedoRgb,
         .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f, false),
         .stratigraphy = StratigraphicWallProfile{},
+        .opticalProperties = seabedOpticalProperties,
     };
 }
 
@@ -177,9 +190,11 @@ SampledSurfaceCell resolveOpaquePassCellFromMaterialSample(const SurfaceMaterial
         .column = materialSample.column,
         .surfaceTemperatureKelvin = materialSample.surfaceTemperatureKelvin,
         .matteAlbedoRgb = materialSample.matteAlbedoRgb,
-        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(materialSample.matteAlbedoRgb, 0.0f, false),
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(materialSample.matteAlbedoRgb, 0.0f, false,
+                                                               materialSample.opticalProperties.snowIceCover),
         .stratigraphy = includeStratigraphy ? makeStratigraphicWallProfile(materialSample.stratigraphy)
                                             : StratigraphicWallProfile{},
+        .opticalProperties = materialSample.opticalProperties,
     };
     return resolveOpaquePassSolidCellForTranslucentWater(rawCell, originalElevationMeters, waterSample,
                                                          emitFloatingIceKeelGap, opaqueElevationMetersOut);

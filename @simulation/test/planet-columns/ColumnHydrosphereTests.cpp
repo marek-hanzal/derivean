@@ -16,7 +16,10 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
+#include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
+#include "column-hydrosphere/fn/EvaluatePlanetarySurfaceWindField.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
@@ -1322,6 +1325,629 @@ int runColumnHydrosphereCoreTests() {
                              expectedRemainingVolatileEnergy) <= 1.0e-12 * expectedRemainingVolatileEnergy,
                 "Secular XUV water escape from frozen sea ice deducts exact stored ice enthalpy (h_cond - L_f) with "
                 "zero spurious crust latent-heat siphon");
+        }
+    }
+
+    // 16. Slice T1B all-column surface wind field (land + ocean + vacuum control + 1T == 4T bitwise parity).
+    {
+        auto windPlanet = buildTemperateSolidPlanet(2U, true, false);
+        if (windPlanet) {
+            auto& columns = *windPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (grid.cellDirections[cellIndex].coordinateX > 0.25) {
+                    columns.waterMassKilograms[cellIndex] =
+                        1000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                }
+            }
+            const auto beforeColumns = columns;
+            core::WorkQueue workQueue(4U);
+            const auto windSingle = columnHydrosphere::evaluatePlanetarySurfaceWindField(columns);
+            const auto windMulti = columnHydrosphere::evaluatePlanetarySurfaceWindField(
+                columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), &workQueue);
+            const auto oceanWindField = columnHydrosphere::evaluatePlanetaryOceanWindAndFetch(
+                columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), nullptr);
+
+            bool allWindConsistent = windSingle.windSpeedTenMetersPerSecond.size() == cellCount &&
+                                     windSingle.windEastMetersPerSecond == windMulti.windEastMetersPerSecond &&
+                                     windSingle.windNorthMetersPerSecond == windMulti.windNorthMetersPerSecond &&
+                                     windSingle.windSpeedTenMetersPerSecond == windMulti.windSpeedTenMetersPerSecond;
+            std::uint32_t positiveLandCount = 0U;
+            std::uint32_t positiveOceanCount = 0U;
+            bool sawTradeEasterlies = false;
+            bool sawMidLatitudeWesterlies = false;
+            double maximumOceanSpeedDifference = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double east = static_cast<double>(windSingle.windEastMetersPerSecond[cellIndex]);
+                const double north = static_cast<double>(windSingle.windNorthMetersPerSecond[cellIndex]);
+                const double speed = static_cast<double>(windSingle.windSpeedTenMetersPerSecond[cellIndex]);
+                if (!std::isfinite(speed) || std::abs(std::hypot(east, north) - speed) > 1.0e-4) {
+                    allWindConsistent = false;
+                }
+                if (columns.waterMassKilograms[cellIndex] > 0.0) {
+                    if (speed > 0.5) {
+                        ++positiveOceanCount;
+                    }
+                    maximumOceanSpeedDifference = std::max(
+                        maximumOceanSpeedDifference,
+                        std::abs(speed - static_cast<double>(
+                                             oceanWindField.columnSamples[cellIndex].windSpeedTenMetersPerSecond)));
+                } else if (speed > 0.5) {
+                    ++positiveLandCount;
+                }
+                const double absoluteLatitudeDegrees =
+                    std::asin(std::clamp(std::abs(grid.cellDirections[cellIndex].coordinateY), 0.0, 1.0)) *
+                    (180.0 / std::numbers::pi);
+                if (absoluteLatitudeDegrees < 18.0 && east < -1.0) {
+                    sawTradeEasterlies = true;
+                }
+                if (absoluteLatitudeDegrees > 42.0 && absoluteLatitudeDegrees < 56.0 && east > 1.0) {
+                    sawMidLatitudeWesterlies = true;
+                }
+            }
+
+            auto vacuumPlanet = columns;
+            vacuumPlanet.atmosphere.surfacePressurePascals = 0.0;
+            const auto vacuumWind = columnHydrosphere::evaluatePlanetarySurfaceWindField(vacuumPlanet);
+            bool vacuumStrictlyZero = vacuumWind.windSpeedTenMetersPerSecond.size() == cellCount;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (vacuumWind.windEastMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumWind.windNorthMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumWind.windSpeedTenMetersPerSecond[cellIndex] != 0.0f) {
+                    vacuumStrictlyZero = false;
+                }
+            }
+
+            requireSimulationCondition(
+                failures,
+                allWindConsistent && bitwiseColumnsWaterAndElevationEqual(beforeColumns, columns) &&
+                    positiveLandCount > 50U && positiveOceanCount > 30U && sawTradeEasterlies &&
+                    sawMidLatitudeWesterlies && maximumOceanSpeedDifference < 1.0e-4 && vacuumStrictlyZero,
+                "All-column planetary surface wind field evaluates land & ocean winds with trade/westerly belts, "
+                "matches ocean wind field, preserves 1T == 4T parity without mutation, and zeroes cleanly in vacuum");
+        }
+    }
+
+    // 17. Slice T1B exact drainage conservation on a sloped planet + overflowing humid closed basin spill routing.
+    {
+        auto slopedPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (slopedPlanet) {
+            auto& columns = *slopedPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+
+            std::uint32_t lowestCellIndex = 0U;
+            double lowestElevationMeters = std::numeric_limits<double>::infinity();
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                columns.elevationMeters[cellIndex] = 4000.0 * (1.0 - grid.cellDirections[cellIndex].coordinateX);
+                columns.waterMassKilograms[cellIndex] = 0.0;
+                if (columns.elevationMeters[cellIndex] < lowestElevationMeters) {
+                    lowestElevationMeters = columns.elevationMeters[cellIndex];
+                    lowestCellIndex = cellIndex;
+                }
+            }
+            // Flood the bottom ocean basin (lowest ~10% of the sphere) so uniform humid rain drains into it.
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (grid.cellDirections[cellIndex].coordinateX > 0.72 || cellIndex == lowestCellIndex) {
+                    columns.waterMassKilograms[cellIndex] =
+                        500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                }
+            }
+
+            const auto beforeColumns = columns;
+            core::WorkQueue workQueue(4U);
+            const auto drainageSingle = columnHydrosphere::evaluateColumnHydrologicDrainage(columns, nullptr);
+            const auto drainageMulti = columnHydrosphere::evaluateColumnHydrologicDrainage(columns, &workQueue);
+            const auto mergeTree = columnHydrosphere::buildDepressionMergeTree(grid, columns.elevationMeters);
+
+            std::vector<double> incomingCatchmentArea(cellCount, 0.0);
+            std::vector<double> incomingRunoffDischarge(cellCount, 0.0);
+            world::CompensatedSum totalSubaerialNetRunoffSum{};
+            world::CompensatedSum totalStandingWaterSinkSum{};
+            bool flowVectorsValid = true;
+            bool allPositiveNetRunoff = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const bool standingWater = columns.waterMassKilograms[cellIndex] > 0.0;
+                const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+                const double netRunoff = static_cast<double>(drainageSingle.netRunoffSurplusMetersPerSecond[cellIndex]);
+                const double flowEast = static_cast<double>(drainageSingle.downhillFlowEast[cellIndex]);
+                const double flowNorth = static_cast<double>(drainageSingle.downhillFlowNorth[cellIndex]);
+                const double flowLength = std::hypot(flowEast, flowNorth);
+                if (standingWater) {
+                    world::accumulate(
+                        totalStandingWaterSinkSum,
+                        static_cast<double>(drainageSingle.runoffDischargeCubicMetersPerSecond[cellIndex]));
+                    if (flowEast != 0.0 || flowNorth != 0.0) {
+                        flowVectorsValid = false;
+                    }
+                } else {
+                    if (!(netRunoff > 0.0)) {
+                        allPositiveNetRunoff = false;
+                    }
+                    world::accumulate(totalSubaerialNetRunoffSum, cellArea * netRunoff);
+                    const std::uint32_t receiver = mergeTree.downslopeReceiverCellIndices[cellIndex];
+                    if (receiver != cellIndex) {
+                        incomingCatchmentArea[receiver] +=
+                            static_cast<double>(drainageSingle.catchmentAreaSquareMeters[cellIndex]);
+                        incomingRunoffDischarge[receiver] +=
+                            static_cast<double>(drainageSingle.runoffDischargeCubicMetersPerSecond[cellIndex]);
+                        if (std::abs(flowLength - 1.0) > 1.0e-5) {
+                            flowVectorsValid = false;
+                        }
+                    } else if (flowEast != 0.0 || flowNorth != 0.0) {
+                        flowVectorsValid = false;
+                    }
+                }
+            }
+
+            bool allDrainageInequalitiesHold = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+                const double expectedMinimumArea = cellArea + incomingCatchmentArea[cellIndex];
+                const double localRunoff =
+                    columns.waterMassKilograms[cellIndex] > 0.0
+                        ? 0.0
+                        : (cellArea * static_cast<double>(drainageSingle.netRunoffSurplusMetersPerSecond[cellIndex]));
+                const double expectedMinimumDischarge = localRunoff + incomingRunoffDischarge[cellIndex];
+                const double actualArea = static_cast<double>(drainageSingle.catchmentAreaSquareMeters[cellIndex]);
+                const double actualDischarge =
+                    static_cast<double>(drainageSingle.runoffDischargeCubicMetersPerSecond[cellIndex]);
+                if (actualArea < expectedMinimumArea * (1.0 - 1.0e-5) ||
+                    actualDischarge < expectedMinimumDischarge * (1.0 - 1.0e-5)) {
+                    allDrainageInequalitiesHold = false;
+                }
+            }
+
+            const double totalSubaerialNetRunoff = world::combined(totalSubaerialNetRunoffSum);
+            const double totalSinkDischarge = world::combined(totalStandingWaterSinkSum);
+            const double conservationRelativeError =
+                std::abs(totalSinkDischarge - totalSubaerialNetRunoff) / std::max(totalSubaerialNetRunoff, 1.0e-12);
+
+            // Carve a perched humid closed depression on the wet coastal flank (near the ocean so P_gross > E_pot)
+            // and verify spill-saddle overflow transfers 100% of its runoff into the ocean with 0.0 evaporite.
+            auto perchedBasinPlanet = columns;
+            std::uint32_t perchedPitCell = 0U;
+            double bestPerchedCoordinate = -2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.waterMassKilograms[cellIndex] == 0.0 &&
+                    grid.cellDirections[cellIndex].coordinateX > bestPerchedCoordinate &&
+                    grid.cellDirections[cellIndex].coordinateX < 0.65) {
+                    bestPerchedCoordinate = grid.cellDirections[cellIndex].coordinateX;
+                    perchedPitCell = cellIndex;
+                }
+            }
+            perchedBasinPlanet.elevationMeters[perchedPitCell] -= 900.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.waterMassKilograms[cellIndex] == 0.0) {
+                    perchedBasinPlanet.surfaceTemperatureKelvin[cellIndex] = 274.0;
+                } else {
+                    perchedBasinPlanet.surfaceTemperatureKelvin[cellIndex] = 305.0;
+                }
+            }
+            const auto perchedDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(perchedBasinPlanet);
+            world::CompensatedSum perchedNetRunoffSum{};
+            world::CompensatedSum perchedOceanSinkSum{};
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (perchedBasinPlanet.waterMassKilograms[cellIndex] > 0.0) {
+                    world::accumulate(
+                        perchedOceanSinkSum,
+                        static_cast<double>(perchedDrainage.runoffDischargeCubicMetersPerSecond[cellIndex]));
+                } else {
+                    world::accumulate(
+                        perchedNetRunoffSum,
+                        grid.cellAreasSquareMeters[cellIndex] *
+                            static_cast<double>(perchedDrainage.netRunoffSurplusMetersPerSecond[cellIndex]));
+                }
+            }
+            const double perchedNetRunoff = world::combined(perchedNetRunoffSum);
+            const double perchedOceanSink = world::combined(perchedOceanSinkSum);
+            const double perchedSpillRelativeError =
+                std::abs(perchedOceanSink - perchedNetRunoff) / std::max(perchedNetRunoff, 1.0e-12);
+            if (currentTest.verbose) {
+                std::printf("  [t1b-drainage] posNet=%d flowOk=%d ineqOk=%d err=%.2e perchedErr=%.2e perchedPhi=%.2f "
+                            "perchedEvap=%.2f\n",
+                            static_cast<int>(allPositiveNetRunoff), static_cast<int>(flowVectorsValid),
+                            static_cast<int>(allDrainageInequalitiesHold), conservationRelativeError,
+                            perchedSpillRelativeError, perchedDrainage.budykoAridityIndex[perchedPitCell],
+                            perchedDrainage.closedBasinEvaporiteIndex[perchedPitCell]);
+            }
+
+            requireSimulationCondition(
+                failures,
+                bitwiseColumnsWaterAndElevationEqual(beforeColumns, columns) &&
+                    drainageSingle.catchmentAreaSquareMeters == drainageMulti.catchmentAreaSquareMeters &&
+                    drainageSingle.runoffDischargeCubicMetersPerSecond ==
+                        drainageMulti.runoffDischargeCubicMetersPerSecond &&
+                    allPositiveNetRunoff && flowVectorsValid && allDrainageInequalitiesHold &&
+                    totalSubaerialNetRunoff > 0.0 && conservationRelativeError < 1.0e-4 &&
+                    perchedSpillRelativeError < 1.0e-4 &&
+                    perchedDrainage.closedBasinEvaporiteIndex[perchedPitCell] == 0.0f,
+                "Sloped planet satisfies exact steepest-descent drainage inequalities, unit flow vectors, 1T == 4T "
+                "parity, zero mutation, and overflowing humid closed-basin spill conservation");
+        }
+    }
+
+    // 18. Slice T1B orographic rain shadow (windward > leeward P_gross & leeward > windward Budyko aridity) and
+    //     subtropical closed-basin evaporite index vs dry/vacuum controls.
+    {
+        auto orographicPlanet = buildTemperateSolidPlanet(3U, true, false);
+        if (orographicPlanet) {
+            auto& columns = *orographicPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            // Sculpt a meridional mountain ridge along x == 0, z > 0 in mid-latitude westerlies (35..58 deg) with
+            // uniform warm wet ocean away from the ridge.
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double longitudeOffset =
+                    std::atan2(direction.coordinateX, std::max(direction.coordinateZ, 1.0e-6));
+                const double absoluteLatitudeDegrees =
+                    std::asin(std::clamp(std::abs(direction.coordinateY), 0.0, 1.0)) * (180.0 / std::numbers::pi);
+                if (direction.coordinateZ > 0.2 && absoluteLatitudeDegrees > 30.0 && absoluteLatitudeDegrees < 62.0 &&
+                    std::abs(longitudeOffset) < 0.45) {
+                    const double ridgeProfile = std::exp(-0.5 * (longitudeOffset / 0.14) * (longitudeOffset / 0.14));
+                    columns.elevationMeters[cellIndex] = 4500.0 * ridgeProfile;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                } else {
+                    columns.elevationMeters[cellIndex] = -1000.0;
+                    columns.waterMassKilograms[cellIndex] =
+                        1000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                }
+                columns.surfaceTemperatureKelvin[cellIndex] = 285.0;
+            }
+            const auto drainage = columnHydrosphere::evaluateColumnHydrologicDrainage(columns);
+            double windwardPrecipitationSum = 0.0;
+            double windwardAriditySum = 0.0;
+            std::uint32_t windwardCount = 0U;
+            double leewardPrecipitationSum = 0.0;
+            double leewardAriditySum = 0.0;
+            std::uint32_t leewardCount = 0U;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.waterMassKilograms[cellIndex] > 0.0) {
+                    continue;
+                }
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double absoluteLatitudeDegrees =
+                    std::asin(std::clamp(std::abs(direction.coordinateY), 0.0, 1.0)) * (180.0 / std::numbers::pi);
+                if (absoluteLatitudeDegrees < 38.0 || absoluteLatitudeDegrees > 56.0) {
+                    continue;
+                }
+                // In Northern/Southern mid-latitudes (z > 0), east tangent points toward -x (northPole x (0,0,1) =
+                // (1,0,0), wait: check east coordinate sign directly via dot(eastTangent, ridgeCenter - cell)!).
+                const core::Vector3Double towardCrest =
+                    core::subtractVectors(core::Vector3Double{0.0, direction.coordinateY, 1.0}, direction);
+                const double crestIsEastward = core::computeDotProduct(towardCrest, grid.cellEastTangents[cellIndex]);
+                if (crestIsEastward > 0.08) {
+                    windwardPrecipitationSum += drainage.grossPrecipitationMetersPerSecond[cellIndex];
+                    windwardAriditySum += drainage.budykoAridityIndex[cellIndex];
+                    ++windwardCount;
+                } else if (crestIsEastward < -0.08) {
+                    leewardPrecipitationSum += drainage.grossPrecipitationMetersPerSecond[cellIndex];
+                    leewardAriditySum += drainage.budykoAridityIndex[cellIndex];
+                    ++leewardCount;
+                }
+            }
+            const double meanWindwardPrecipitation =
+                windwardCount > 0U ? (windwardPrecipitationSum / static_cast<double>(windwardCount)) : 0.0;
+            const double meanLeewardPrecipitation =
+                leewardCount > 0U ? (leewardPrecipitationSum / static_cast<double>(leewardCount)) : 0.0;
+            const double meanWindwardAridity =
+                windwardCount > 0U ? (windwardAriditySum / static_cast<double>(windwardCount)) : 0.0;
+            const double meanLeewardAridity =
+                leewardCount > 0U ? (leewardAriditySum / static_cast<double>(leewardCount)) : 0.0;
+            if (currentTest.verbose) {
+                std::printf("  [t1b-orographic] windwardN=%u P=%.3e Phi=%.2f leewardN=%u P=%.3e Phi=%.2f\n",
+                            windwardCount, meanWindwardPrecipitation, meanWindwardAridity, leewardCount,
+                            meanLeewardPrecipitation, meanLeewardAridity);
+            }
+
+            requireSimulationCondition(
+                failures,
+                windwardCount > 4U && leewardCount > 4U &&
+                    meanWindwardPrecipitation > 1.35 * meanLeewardPrecipitation &&
+                    meanLeewardAridity > 1.35 * meanWindwardAridity && meanWindwardAridity < 1.0 &&
+                    meanLeewardAridity > 1.1,
+                "Orographic mid-latitude ridge delivers strictly higher windward precipitation and higher leeward "
+                "Budyko rain-shadow aridity");
+        }
+
+        // Subtropical closed arid depression produces high evaporite index; dry waterless and vacuum planets return 0.
+        auto aridEvaporitePlanet = buildTemperateSolidPlanet(2U, true, false);
+        if (aridEvaporitePlanet) {
+            auto& columns = *aridEvaporitePlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            std::uint32_t subtropicalPitCell = 0U;
+            double bestDistance = std::numeric_limits<double>::infinity();
+            const double targetSine = std::sin(27.0 * std::numbers::pi / 180.0);
+            const double targetCosine = std::cos(27.0 * std::numbers::pi / 180.0);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double distance =
+                    std::hypot(direction.coordinateX - targetCosine, direction.coordinateY - targetSine) +
+                    std::abs(direction.coordinateZ);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    subtropicalPitCell = cellIndex;
+                }
+            }
+            const auto& pitDirection = grid.cellDirections[subtropicalPitCell];
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double angle = std::acos(std::clamp(core::computeDotProduct(direction, pitDirection), -1.0, 1.0));
+                if (cellIndex == subtropicalPitCell) {
+                    columns.elevationMeters[cellIndex] = -800.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                } else if (angle < 0.45) {
+                    columns.elevationMeters[cellIndex] = 1800.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                } else {
+                    columns.elevationMeters[cellIndex] = -2000.0;
+                    columns.waterMassKilograms[cellIndex] =
+                        1500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                }
+                columns.surfaceTemperatureKelvin[cellIndex] = 295.0;
+            }
+            const auto evaporiteDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(columns);
+
+            auto dryWaterlessPlanet = columns;
+            std::fill(dryWaterlessPlanet.waterMassKilograms.begin(), dryWaterlessPlanet.waterMassKilograms.end(), 0.0);
+            dryWaterlessPlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            dryWaterlessPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            const auto dryDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(dryWaterlessPlanet);
+
+            auto vacuumPlanet = columns;
+            vacuumPlanet.atmosphere.surfacePressurePascals = 0.0;
+            const auto vacuumDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(vacuumPlanet);
+
+            bool dryStrictlyZero = true;
+            bool vacuumStrictlyZero = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (dryDrainage.grossPrecipitationMetersPerSecond[cellIndex] != 0.0f ||
+                    dryDrainage.netRunoffSurplusMetersPerSecond[cellIndex] != 0.0f ||
+                    dryDrainage.runoffDischargeCubicMetersPerSecond[cellIndex] != 0.0f ||
+                    dryDrainage.closedBasinEvaporiteIndex[cellIndex] != 0.0f ||
+                    dryDrainage.equilibriumSnowIceFraction[cellIndex] != 0.0f ||
+                    dryDrainage.equilibriumGlacierFraction[cellIndex] != 0.0f ||
+                    dryDrainage.catchmentAreaSquareMeters[cellIndex] <
+                        static_cast<float>(grid.cellAreasSquareMeters[cellIndex]) * 0.9999f) {
+                    dryStrictlyZero = false;
+                }
+                if (vacuumDrainage.grossPrecipitationMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumDrainage.potentialEvaporationMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumDrainage.netRunoffSurplusMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumDrainage.runoffDischargeCubicMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumDrainage.closedBasinEvaporiteIndex[cellIndex] != 0.0f ||
+                    vacuumDrainage.equilibriumSnowIceFraction[cellIndex] != 0.0f ||
+                    vacuumDrainage.equilibriumGlacierFraction[cellIndex] != 0.0f) {
+                    vacuumStrictlyZero = false;
+                }
+            }
+            requireSimulationCondition(
+                failures,
+                evaporiteDrainage.budykoAridityIndex[subtropicalPitCell] > 2.0f &&
+                    evaporiteDrainage.closedBasinEvaporiteIndex[subtropicalPitCell] > 0.5f && dryStrictlyZero &&
+                    vacuumStrictlyZero,
+                "Arid subtropical endorheic sink produces strong closed-basin evaporite index while dry waterless "
+                "and vacuum planets return exact 0.0 hydrologic, evaporite, snow, and glacier fields");
+        }
+
+        // Compound two-pit arid endorheic basin (deep sub-pit -600 m spilling across internal saddle into shallower
+        // sub-pit -100 m): when the merged compound basin does NOT overflow its outer rim, the true deepest floor
+        // (-600 m) retains closedBasinEvaporiteIndex > 0.5f; once the outer rim overflows to ocean, it drops to 0.0f.
+        // Also verify Budyko asymptotic limits (+inf -> 1.0, -inf/NaN -> 0.0).
+        {
+            const double positiveInfinityEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(std::numeric_limits<double>::infinity());
+            const double negativeInfinityEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(-std::numeric_limits<double>::infinity());
+            const double notANumberEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(std::numeric_limits<double>::quiet_NaN());
+            requireSimulationCondition(failures,
+                                       positiveInfinityEvaporativeIndex == 1.0 &&
+                                           negativeInfinityEvaporativeIndex == 0.0 && notANumberEvaporativeIndex == 0.0,
+                                       "Budyko evaporative index returns 1.0 at +infinity and 0.0 at -infinity/NaN");
+        }
+        auto compoundBasinPlanet = buildTemperateSolidPlanet(3U, true, false);
+        if (compoundBasinPlanet) {
+            auto& columns = *compoundBasinPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            std::uint32_t deepPitCell = 0U;
+            double bestDistance = std::numeric_limits<double>::infinity();
+            const double targetSine = std::sin(27.0 * std::numbers::pi / 180.0);
+            const double targetCosine = std::cos(27.0 * std::numbers::pi / 180.0);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double distance =
+                    std::hypot(direction.coordinateX - targetCosine, direction.coordinateY - targetSine) +
+                    std::abs(direction.coordinateZ);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    deepPitCell = cellIndex;
+                }
+            }
+            const auto areDirectNeighbors = [&](std::uint32_t firstCell, std::uint32_t secondCell) noexcept {
+                const std::uint8_t count = grid.cellPolygonVertexCounts[firstCell];
+                for (std::uint8_t slot = 0U; slot < count; ++slot) {
+                    if (grid.cellNeighborIndices[firstCell][slot] == secondCell) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            std::uint32_t internalSaddleCell = cellCount;
+            std::uint32_t shallowPitCell = cellCount;
+            const std::uint8_t deepNeighborCount = grid.cellPolygonVertexCounts[deepPitCell];
+            for (std::uint8_t slot = 0U; slot < deepNeighborCount && shallowPitCell == cellCount; ++slot) {
+                const std::uint32_t candidateSaddle = grid.cellNeighborIndices[deepPitCell][slot];
+                if (candidateSaddle >= cellCount) {
+                    continue;
+                }
+                const std::uint8_t saddleNeighborCount = grid.cellPolygonVertexCounts[candidateSaddle];
+                for (std::uint8_t secondSlot = 0U; secondSlot < saddleNeighborCount; ++secondSlot) {
+                    const std::uint32_t candidateShallow = grid.cellNeighborIndices[candidateSaddle][secondSlot];
+                    if (candidateShallow < cellCount && candidateShallow != deepPitCell &&
+                        !areDirectNeighbors(deepPitCell, candidateShallow)) {
+                        internalSaddleCell = candidateSaddle;
+                        shallowPitCell = candidateShallow;
+                        break;
+                    }
+                }
+            }
+            const auto& pitDirection = grid.cellDirections[deepPitCell];
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double angle = std::acos(std::clamp(core::computeDotProduct(direction, pitDirection), -1.0, 1.0));
+                if (cellIndex == deepPitCell) {
+                    columns.elevationMeters[cellIndex] = -600.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (cellIndex == shallowPitCell) {
+                    columns.elevationMeters[cellIndex] = -100.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (cellIndex == internalSaddleCell) {
+                    columns.elevationMeters[cellIndex] = 150.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (areDirectNeighbors(deepPitCell, cellIndex)) {
+                    columns.elevationMeters[cellIndex] = 450.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 274.0;
+                } else if (angle < 0.48) {
+                    columns.elevationMeters[cellIndex] = 500.0 + 900.0 * (angle / 0.48);
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 302.0;
+                } else if (angle < 0.60) {
+                    columns.elevationMeters[cellIndex] = 1800.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 274.0;
+                } else {
+                    columns.elevationMeters[cellIndex] = -2000.0;
+                    columns.waterMassKilograms[cellIndex] =
+                        1500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 296.0;
+                }
+            }
+            const auto closedCompoundDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(columns);
+            const bool deepPitSpilledIntoShallowPit = closedCompoundDrainage.catchmentAreaSquareMeters[shallowPitCell] >
+                                                      closedCompoundDrainage.catchmentAreaSquareMeters[deepPitCell];
+
+            // Now cool surrounding compound-basin rim/bowl slopes (leaving deepPitCell warm & arid at 294 K) and warm
+            // the ocean so the merged compound basin overflows its outer rim saddle into the ocean -> evaporite == 0.0.
+            auto overflowingCompoundPlanet = columns;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (cellIndex == deepPitCell) {
+                    continue;
+                }
+                if (overflowingCompoundPlanet.waterMassKilograms[cellIndex] > 0.0) {
+                    overflowingCompoundPlanet.surfaceTemperatureKelvin[cellIndex] = 310.0;
+                } else {
+                    overflowingCompoundPlanet.surfaceTemperatureKelvin[cellIndex] = 273.5;
+                }
+            }
+            const auto overflowingCompoundDrainage =
+                columnHydrosphere::evaluateColumnHydrologicDrainage(overflowingCompoundPlanet);
+            if (currentTest.verbose) {
+                std::printf("  [t1b-compound-basin] deepArea=%.2e shallowArea=%.2e spilled=%d closedPhi=%.2f "
+                            "closedEvap=%.3f overflowPhi=%.2f overflowEvap=%.3f\n",
+                            closedCompoundDrainage.catchmentAreaSquareMeters[deepPitCell],
+                            closedCompoundDrainage.catchmentAreaSquareMeters[shallowPitCell],
+                            static_cast<int>(deepPitSpilledIntoShallowPit),
+                            closedCompoundDrainage.budykoAridityIndex[deepPitCell],
+                            closedCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell],
+                            overflowingCompoundDrainage.budykoAridityIndex[deepPitCell],
+                            overflowingCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell]);
+            }
+            requireSimulationCondition(
+                failures,
+                internalSaddleCell < cellCount && shallowPitCell < cellCount && deepPitSpilledIntoShallowPit &&
+                    closedCompoundDrainage.budykoAridityIndex[deepPitCell] > 2.0f &&
+                    closedCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell] > 0.5f &&
+                    overflowingCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell] == 0.0f,
+                "Merged non-overflowing compound endorheic basin retains evaporite > 0.5 on its deepest (-600 m) floor "
+                "after spilling into its shallower (-100 m) sub-pit, and drops to 0.0 once the outer rim overflows");
+        }
+    }
+
+    // 19. Slice T1B cold wet vs cold dry vs warm wet terrestrial snow & glacier equilibrium.
+    {
+        auto cryospherePlanet = buildTemperateSolidPlanet(2U, true, false);
+        if (cryospherePlanet) {
+            auto& columns = *cryospherePlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            std::uint32_t coldWetLandCell = 0U;
+            std::uint32_t warmWetLandCell = 0U;
+            std::uint32_t oceanCell = 0U;
+            bool foundColdLand = false;
+            bool foundWarmLand = false;
+            bool foundOcean = false;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double absoluteSineLatitude = std::abs(direction.coordinateY);
+                if (direction.coordinateX > 0.15 && absoluteSineLatitude < 0.65) {
+                    columns.elevationMeters[cellIndex] = -1500.0;
+                    columns.waterMassKilograms[cellIndex] =
+                        1500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                    if (!foundOcean) {
+                        oceanCell = cellIndex;
+                        foundOcean = true;
+                    }
+                } else {
+                    columns.elevationMeters[cellIndex] = 1200.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    if (absoluteSineLatitude > 0.65) {
+                        columns.surfaceTemperatureKelvin[cellIndex] = 252.0;
+                        if (!foundColdLand) {
+                            coldWetLandCell = cellIndex;
+                            foundColdLand = true;
+                        }
+                    } else {
+                        columns.surfaceTemperatureKelvin[cellIndex] = 290.0;
+                        if (!foundWarmLand) {
+                            warmWetLandCell = cellIndex;
+                            foundWarmLand = true;
+                        }
+                    }
+                }
+            }
+            const auto wetDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(columns);
+
+            auto coldDryPlanet = columns;
+            std::fill(coldDryPlanet.waterMassKilograms.begin(), coldDryPlanet.waterMassKilograms.end(), 0.0);
+            coldDryPlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            coldDryPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            const auto coldDryDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(coldDryPlanet);
+
+            bool warmAndDryStrictlyZero = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.surfaceTemperatureKelvin[cellIndex] > 276.0 &&
+                    (wetDrainage.equilibriumSnowIceFraction[cellIndex] != 0.0f ||
+                     wetDrainage.equilibriumGlacierFraction[cellIndex] != 0.0f)) {
+                    warmAndDryStrictlyZero = false;
+                }
+                if (coldDryDrainage.equilibriumSnowIceFraction[cellIndex] != 0.0f ||
+                    coldDryDrainage.equilibriumGlacierFraction[cellIndex] != 0.0f) {
+                    warmAndDryStrictlyZero = false;
+                }
+            }
+            requireSimulationCondition(
+                failures,
+                foundColdLand && foundWarmLand && foundOcean &&
+                    wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] > 0.5f &&
+                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] > 0.2f &&
+                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] <=
+                        wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] &&
+                    wetDrainage.equilibriumSnowIceFraction[warmWetLandCell] == 0.0f &&
+                    wetDrainage.equilibriumGlacierFraction[warmWetLandCell] == 0.0f &&
+                    wetDrainage.equilibriumSnowIceFraction[oceanCell] == 0.0f &&
+                    wetDrainage.equilibriumGlacierFraction[oceanCell] == 0.0f && warmAndDryStrictlyZero,
+                "Terrestrial cryosphere equilibrium produces positive snow & glacier fractions strictly on cold wet "
+                "subaerial land and exact 0.0 on warm land, oceans, and cold waterless planets");
         }
     }
 

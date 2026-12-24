@@ -7,6 +7,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateOceanWindWaveDecomposition.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -26,6 +27,9 @@ namespace {
     sample.column = relief.cellColumns[cellIndex];
     sample.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
     sample.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
+    if (cellIndex < relief.cellOpticalProperties.size()) {
+        sample.opticalProperties = relief.cellOpticalProperties[cellIndex];
+    }
     elevationMetersOut = relief.cellElevationsMeters[cellIndex];
     if (relief.hasAuthoritativeSurfaceWater && cellIndex < relief.hydrosphere.cellWaterDepthMeters.size() &&
         relief.hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f) {
@@ -74,6 +78,10 @@ namespace {
         };
         populateNearestCellOceanWindWaveDecomposition(relief.hydrosphere, cellIndex, iceFraction,
                                                       sample.oceanSurfaceDecomposition);
+        if (clampedIceFraction > 0.0) {
+            applySeaIceSurfaceOpticalProperties(sample.opticalProperties, static_cast<float>(clampedIceFraction),
+                                                static_cast<double>(sample.surfaceTemperatureKelvin));
+        }
     }
     if (relief.hasAuthoritativeMoltenSurface) {
         sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
@@ -83,6 +91,8 @@ namespace {
         sample.meltPercolationThreshold = relief.cellMeltPercolationThresholds[cellIndex];
         sample.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[cellIndex] != 0U;
     }
+    sample.opticalProperties =
+        sanitizeSurfaceOpticalProperties(sample.opticalProperties, sample.surfaceTemperatureKelvin);
     return sample;
 }
 
@@ -106,6 +116,8 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
     sample.hasNearbyMoltenFluid = located.hasNearbyMoltenFluid;
     sample.impactCraterOptical = evaluated.impactCraterOptical;
     sample.oceanSurfaceDecomposition = evaluated.oceanSurfaceDecomposition;
+    sample.opticalProperties =
+        sanitizeSurfaceOpticalProperties(evaluated.opticalProperties, sample.surfaceTemperatureKelvin);
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =
@@ -156,7 +168,8 @@ SurfaceMaterialSample samplePlanetarySurfaceWithHint(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, cascadeOptions, regionalImpactCraters,
-        &located.vertexCellIndices, elevationOnly, filterWidthMeters);
+        &located.vertexCellIndices, elevationOnly, filterWidthMeters,
+        located.hasProcessSample ? &located.processSample : nullptr);
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
@@ -184,7 +197,8 @@ DualStageSurfaceMaterialSample samplePlanetarySurfaceDualStageWithHint(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint,
-        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters);
+        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters,
+        located.hasProcessSample ? &located.processSample : nullptr);
     output.primaryElevationMeters = evaluated.primary.elevationMeters;
     output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
     output.primary = buildPlanetaryMaterialSample(relief, evaluated.primary, located);

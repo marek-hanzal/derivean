@@ -16,13 +16,17 @@
 #include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicFlowPassHelpers.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
@@ -1791,10 +1795,12 @@ struct SharedEdgeAuditMetrics {
         const float cachedElevation = evaluateBakedHeightfieldElevationMeters(cachedBaked.heightfieldRoofWords, {8, 8});
         const float uncachedElevation =
             evaluateBakedHeightfieldElevationMeters(uncachedBaked.heightfieldRoofWords, {8, 8});
-        const float cachedTemperature =
+        const float cachedPackedTemperature =
             loadBakedHeightfieldScalar(cachedBaked.heightfieldRoofWords, temperatureBaseWord, probeVertexIndex);
-        const float uncachedTemperature =
+        const float uncachedPackedTemperature =
             loadBakedHeightfieldScalar(uncachedBaked.heightfieldRoofWords, temperatureBaseWord, probeVertexIndex);
+        const float cachedTemperature = unpackSurfaceTemperatureKelvinFromSafeFloat(cachedPackedTemperature);
+        const float uncachedTemperature = unpackSurfaceTemperatureKelvinFromSafeFloat(uncachedPackedTemperature);
         const float cachedPackedAlbedo =
             loadBakedHeightfieldScalar(cachedBaked.heightfieldRoofWords, albedoBaseWord, probeVertexIndex);
         const float uncachedPackedAlbedo =
@@ -1802,8 +1808,9 @@ struct SharedEdgeAuditMetrics {
         cachedTemperatureOut = cachedTemperature;
         return std::abs(cachedElevation - uncachedElevation) <= 1.0e-5f &&
                std::abs(cachedElevation - static_cast<float>(directElevationMeters)) <= 1.0e-5f &&
+               cachedPackedTemperature == uncachedPackedTemperature &&
                std::abs(cachedTemperature - uncachedTemperature) <= 1.0e-3f &&
-               std::abs(cachedTemperature - directCell.surfaceTemperatureKelvin) <= 1.0e-3f &&
+               std::abs(cachedTemperature - directCell.surfaceTemperatureKelvin) <= 0.125f + 1.0e-4f &&
                cachedPackedAlbedo == uncachedPackedAlbedo && cachedPackedAlbedo == directCell.packedMatteAlbedo;
     };
 
@@ -2087,6 +2094,272 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyZeroWordSurfaceAttributePackingContract() {
+    // 1. Exact GPU record word budgets must remain strictly unchanged (zero extra GPU words).
+    const bool wordBudgetsUnchanged = heightfieldSurfaceChunkDrawWords == 239U && mixedSurfaceChunkDrawWords == 284U &&
+                                      surfaceWallDrawWords == 4U && surfaceChunkDrawWords == 2U &&
+                                      surfaceGapDrawWords == 3U;
+
+    // 2. Piecewise-linear temperature round-trip: exact 0 K, <= 0.125 K across [0 .. 4,095.75 K], and <= 0.5 K across
+    //    [4,096 .. 20,479 K], with safe-float bit 29 == 1 and bits 30..31 == 0 everywhere.
+    bool temperaturePrecisionValid =
+        unpackSurfaceTemperatureKelvinFromSafeFloat(packSurfaceTemperatureAndAttributesToSafeFloat(0.0f)) == 0.0f;
+    float maximumLowRangeErrorKelvin = 0.0f;
+    for (int step = 0; step <= 40957; step += 7) {
+        const float temperatureKelvin = static_cast<float>(step) * 0.1f;
+        const float packed = packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin);
+        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
+        const float unpacked = unpackSurfaceTemperatureKelvinFromSafeFloat(packed);
+        const float errorKelvin = std::abs(unpacked - temperatureKelvin);
+        maximumLowRangeErrorKelvin = std::max(maximumLowRangeErrorKelvin, errorKelvin);
+        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
+            (bits & 0xE0000000U) != 0x20000000U || errorKelvin > 0.125f + 1.0e-5f) {
+            temperaturePrecisionValid = false;
+            break;
+        }
+    }
+    float maximumHighRangeErrorKelvin = 0.0f;
+    for (float temperatureKelvin = 4096.0f; temperatureKelvin <= 20479.0f && temperaturePrecisionValid;
+         temperatureKelvin += 13.37f) {
+        const float packed = packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin);
+        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
+        const float unpacked = unpackSurfaceTemperatureKelvinFromSafeFloat(packed);
+        const float errorKelvin = std::abs(unpacked - temperatureKelvin);
+        maximumHighRangeErrorKelvin = std::max(maximumHighRangeErrorKelvin, errorKelvin);
+        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
+            (bits & 0xE0000000U) != 0x20000000U || errorKelvin > 0.5f + 1.0e-4f) {
+            temperaturePrecisionValid = false;
+            break;
+        }
+    }
+    const float maximumBoundaryUnpacked =
+        unpackSurfaceTemperatureKelvinFromSafeFloat(packSurfaceTemperatureAndAttributesToSafeFloat(20479.0f));
+    temperaturePrecisionValid = temperaturePrecisionValid && std::abs(maximumBoundaryUnpacked - 20479.0f) < 1.0e-3f;
+
+    // 3. Exhaustive bit-safety & exact quantized round-trip across all 14 bits of Word A optical channels.
+    bool opticalBitPackingValid = true;
+    constexpr std::array<float, 3U> probeTemperatures{0.0f, 288.25f, 4095.75f};
+    for (const float probeTemperature : probeTemperatures) {
+        for (std::uint32_t grainCode = 0U; grainCode < 4U && opticalBitPackingValid; ++grainCode) {
+            for (std::uint32_t strataCode = 0U; strataCode < 16U && opticalBitPackingValid; strataCode += 3U) {
+                for (std::uint32_t wetnessCode = 0U; wetnessCode < 16U && opticalBitPackingValid; wetnessCode += 3U) {
+                    for (std::uint32_t roughnessCode = 0U; roughnessCode < 16U && opticalBitPackingValid;
+                         roughnessCode += 3U) {
+                        const SurfaceOpticalProperties inputOpticalProperties{
+                            .roughness = 0.08f + static_cast<float>(roughnessCode) * (0.90f / 15.0f),
+                            .wetness = static_cast<float>(wetnessCode) / 15.0f,
+                            .exposedBedrockStrata = static_cast<float>(strataCode) / 15.0f,
+                            .snowIceCover = 0.0f,
+                            .mineralGrainScale = static_cast<float>(grainCode) / 3.0f,
+                        };
+                        const float packed =
+                            packSurfaceTemperatureAndAttributesToSafeFloat(probeTemperature, inputOpticalProperties);
+                        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
+                        const std::uint32_t exponentBits = (bits >> 23U) & 255U;
+                        const auto unpacked = unpackSurfaceOpticalAttributesFromTemperatureWord(packed);
+                        const float expectedWetness =
+                            probeTemperature > 1100.0f ? 0.0f : inputOpticalProperties.wetness;
+                        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
+                            (bits & 0xE0000000U) != 0x20000000U || exponentBits < 64U || exponentBits > 127U ||
+                            std::abs(unpacked.roughness - inputOpticalProperties.roughness) > 1.0e-5f ||
+                            std::abs(unpacked.wetness - expectedWetness) > 1.0e-5f ||
+                            std::abs(unpacked.exposedBedrockStrata - inputOpticalProperties.exposedBedrockStrata) >
+                                1.0e-5f ||
+                            std::abs(unpacked.mineralGrainScale - inputOpticalProperties.mineralGrainScale) > 1.0e-5f) {
+                            opticalBitPackingValid = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Verify heightfield LOD transition blending unpacks -> interpolates -> repacks Word A & Word B cleanly.
+    const SurfaceOpticalProperties dryOpticalProperties{.roughness = 0.86f,
+                                                        .wetness = 0.0f,
+                                                        .exposedBedrockStrata = 0.0f,
+                                                        .snowIceCover = 0.0f,
+                                                        .mineralGrainScale = 0.0f};
+    const SurfaceOpticalProperties wetSnowOpticalProperties{.roughness = 0.20f,
+                                                            .wetness = 1.0f,
+                                                            .exposedBedrockStrata = 1.0f,
+                                                            .snowIceCover = 1.0f,
+                                                            .mineralGrainScale = 1.0f};
+    std::vector<glm::vec4> sourceWords(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+    std::vector<glm::vec4> targetWords(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
+    constexpr std::size_t temperatureBaseWord = 2U + heightfieldPaddedElevationWords;
+    constexpr std::size_t albedoBaseWord = temperatureBaseWord + heightfieldVertexAttributeWords;
+    sourceWords[temperatureBaseWord] =
+        glm::vec4{packSurfaceTemperatureAndAttributesToSafeFloat(260.0f, dryOpticalProperties)};
+    targetWords[temperatureBaseWord] =
+        glm::vec4{packSurfaceTemperatureAndAttributesToSafeFloat(340.0f, wetSnowOpticalProperties)};
+    sourceWords[albedoBaseWord] =
+        glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.10f, 0.10f, 0.10f}, 0.0f, false, 0.0f)};
+    targetWords[albedoBaseWord] =
+        glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.70f, 0.70f, 0.70f}, 0.0f, false, 1.0f)};
+    std::vector<glm::vec4> blendedWords;
+    blendHeightfieldRoofWords(sourceWords, targetWords, 0.5f, blendedWords);
+    const float midpointTemperature = unpackSurfaceTemperatureKelvinFromSafeFloat(blendedWords[temperatureBaseWord].x);
+    const float midpointSnowIce = unpackSurfaceSnowIceCoverFromSafeFloat(blendedWords[albedoBaseWord].x);
+    const auto midpointOpticalProperties =
+        unpackSurfaceOpticalAttributesFromTemperatureWord(blendedWords[temperatureBaseWord].x, midpointSnowIce);
+    const bool transitionBlendValid = std::abs(midpointTemperature - 300.0f) <= 0.25f &&
+                                      std::abs(midpointOpticalProperties.roughness - 0.53f) <= 0.04f &&
+                                      std::abs(midpointOpticalProperties.wetness - 0.50f) <= 0.07f &&
+                                      std::abs(midpointOpticalProperties.exposedBedrockStrata - 0.50f) <= 0.07f &&
+                                      std::abs(midpointOpticalProperties.snowIceCover - 0.50f) <= 0.10f;
+
+    const bool passed =
+        wordBudgetsUnchanged && temperaturePrecisionValid && opticalBitPackingValid && transitionBlendValid;
+    std::printf("  [zero-word-pack] words=%d tempErr=(low=%.4fK high=%.4fK) opticalBits=%d transitionBlend=%d\n",
+                wordBudgetsUnchanged ? 1 : 0, maximumLowRangeErrorKelvin, maximumHighRangeErrorKelvin,
+                opticalBitPackingValid ? 1 : 0, transitionBlendValid ? 1 : 0);
+    return passed;
+}
+
+// Verifies Fix 3 [T2 P2-1]: molten (1500 K) and quenched basalt crust (750 K) magma overlays over a snowy wet base cell
+// (snowIceCover=1.0, wetness=0.35) clear snow/wetness across Word A and Word B, and evaluateFastDynamicMagmaCell stays
+// bit-for-bit identical in both Word A and Word B to evaluateDynamicFlowCell across outer, dry, and blended cells.
+[[nodiscard]] bool verifyVolcanicAndDynamicMagmaOpticalContracts() {
+    constexpr double radiusMeters = 6'371'000.0;
+    const glm::dvec3 siteDirection = glm::normalize(glm::dvec3{0.25, 0.92, 0.30});
+    const SurfaceExplorer frame = placeSurfaceExplorer(siteDirection);
+
+    LocalSurfaceFlowSnapshot magmaFlow{};
+    magmaFlow.fluidKind = SurfaceFlowFluidKind::Magma;
+    magmaFlow.centerDirectionUnit = frame.up;
+    magmaFlow.eastAxisUnit = frame.east;
+    magmaFlow.southAxisUnit = frame.south;
+    magmaFlow.planetRadiusMeters = radiusMeters;
+    magmaFlow.gridSideCells = 2U;
+    magmaFlow.cellSpacingMeters = 2.0;
+    magmaFlow.halfExtentMeters = 2.0;
+    magmaFlow.hasActiveMobileFlow = true;
+    magmaFlow.useUniformAmbientShaderCooling = false;
+    magmaFlow.ambientSkinSolidusKelvin = 1280.0;
+    magmaFlow.ambientSkinLiquidusKelvin = 1480.0;
+    magmaFlow.ambientSkinPercolationThreshold = 0.40;
+    magmaFlow.sessionElapsedSeconds = 12.0;
+    magmaFlow.worldCrustSeed = 4242U;
+    magmaFlow.surfaceElevationMeters = {100.0, 100.0, 100.0, 100.0};
+    magmaFlow.mobileDepthMeters = {1.5f, 1.5f, 1.5f, 1.5f};
+    magmaFlow.temperatureKelvin = {1500.0f, 1500.0f, 1500.0f, 1500.0f};
+    magmaFlow.bulkTemperatureKelvin = {1500.0f, 1500.0f, 1500.0f, 1500.0f};
+    magmaFlow.liquidMassFraction = {0.85f, 0.85f, 0.85f, 0.85f};
+    magmaFlow.matteAlbedoRgb = {
+        {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}};
+
+    const SurfaceOpticalProperties snowyBaseOptical{
+        .roughness = 0.52f,
+        .wetness = 0.35f,
+        .exposedBedrockStrata = 0.60f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.05f,
+    };
+    const glm::vec3 snowyBaseAlbedo{0.82f, 0.85f, 0.90f};
+    const SampledSurfaceCell snowyBaseCell{
+        .column = makeSurfaceVoxelColumn(100.0),
+        .surfaceTemperatureKelvin = 250.0f,
+        .matteAlbedoRgb = snowyBaseAlbedo,
+        .packedMatteAlbedo = 0.0f,
+        .opticalProperties = snowyBaseOptical,
+    };
+
+    const CachedMagmaCrustVoronoiHits cachedHits =
+        precomputeMagmaCrustVoronoiHits(siteDirection, radiusMeters, magmaFlow.worldCrustSeed, 0.25);
+
+    const auto compareFastAndGeneral = [&](const LocalSurfaceFlowSnapshot& flow,
+                                           const DynamicFlowCellTemplate& cellTemplate,
+                                           const SampledSurfaceCell& baseCell, SampledSurfaceCell& generalOut,
+                                           SampledSurfaceCell& fastOut) noexcept -> bool {
+        PackedAlbedoCache generalCache{};
+        PackedAlbedoCache fastCache{};
+        generalOut = evaluateDynamicFlowCell(flow, cellTemplate, baseCell, generalCache);
+        fastOut = evaluateFastDynamicMagmaCell(flow, cellTemplate, baseCell, cachedHits, fastCache);
+        const std::uint32_t generalWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(generalOut));
+        const std::uint32_t fastWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(fastOut));
+        const std::uint32_t generalWordB = std::bit_cast<std::uint32_t>(generalOut.packedMatteAlbedo);
+        const std::uint32_t fastWordB = std::bit_cast<std::uint32_t>(fastOut.packedMatteAlbedo);
+        return generalWordA == fastWordA && generalWordB == fastWordB &&
+               surfaceOpticalPropertiesEqual(generalOut.opticalProperties, fastOut.opticalProperties);
+    };
+
+    // 1. Hot 1500 K magma flow interior over snowy base cell.
+    const DynamicFlowCellTemplate hotInteriorTemplate{
+        .southWestIndex = 0U,
+        .weightEast = 0.5f,
+        .weightSouth = 0.5f,
+        .blendWeight = 1.0f,
+        .baseElevationMeters = 100.0,
+        .baseTemperatureKelvin = 250.0f,
+        .baseMoltenBulkTemperatureKelvin = 250.0f,
+        .baseMatteAlbedoRgb = snowyBaseAlbedo,
+        .surfaceDirectionUnit = siteDirection,
+        .baseOpticalProperties = snowyBaseOptical,
+    };
+    SampledSurfaceCell hotGeneral{};
+    SampledSurfaceCell hotFast{};
+    const bool hotParity = compareFastAndGeneral(magmaFlow, hotInteriorTemplate, snowyBaseCell, hotGeneral, hotFast);
+    const bool hotCleared = unpackSurfaceSnowIceCoverFromSafeFloat(hotGeneral.packedMatteAlbedo) == 0.0f &&
+                            hotGeneral.opticalProperties.snowIceCover == 0.0f &&
+                            hotGeneral.opticalProperties.wetness == 0.0f;
+
+    // 2. Quenched 750 K basalt crust magma flow (both interior blend=1 and partial edge blend=0.5) over snowy base
+    // cell.
+    LocalSurfaceFlowSnapshot quenchedFlow = magmaFlow;
+    quenchedFlow.temperatureKelvin = {750.0f, 750.0f, 750.0f, 750.0f};
+    quenchedFlow.bulkTemperatureKelvin = {750.0f, 750.0f, 750.0f, 750.0f};
+    quenchedFlow.liquidMassFraction = {0.0f, 0.0f, 0.0f, 0.0f};
+    SampledSurfaceCell quenchedGeneral{};
+    SampledSurfaceCell quenchedFast{};
+    const bool quenchedParity =
+        compareFastAndGeneral(quenchedFlow, hotInteriorTemplate, snowyBaseCell, quenchedGeneral, quenchedFast);
+    const bool quenchedCleared = unpackSurfaceSnowIceCoverFromSafeFloat(quenchedGeneral.packedMatteAlbedo) == 0.0f &&
+                                 quenchedGeneral.opticalProperties.snowIceCover == 0.0f &&
+                                 quenchedGeneral.opticalProperties.wetness == 0.0f &&
+                                 std::abs(quenchedGeneral.opticalProperties.roughness - 0.78f) < 1.0e-5f;
+
+    DynamicFlowCellTemplate partialEdgeTemplate = hotInteriorTemplate;
+    partialEdgeTemplate.blendWeight = 0.5f;
+    SampledSurfaceCell edgeGeneral{};
+    SampledSurfaceCell edgeFast{};
+    const bool edgeParity =
+        compareFastAndGeneral(quenchedFlow, partialEdgeTemplate, snowyBaseCell, edgeGeneral, edgeFast);
+    const bool edgeCleared = unpackSurfaceSnowIceCoverFromSafeFloat(edgeGeneral.packedMatteAlbedo) == 0.0f &&
+                             edgeGeneral.opticalProperties.wetness == 0.0f;
+
+    // 3. Outer magma crust cell (southWestIndex == invalid) over snowy base cell.
+    DynamicFlowCellTemplate outerTemplate = hotInteriorTemplate;
+    outerTemplate.southWestIndex = invalidLocalFlowCellIndex;
+    outerTemplate.baseMoltenBulkTemperatureKelvin = 1480.0f;
+    SampledSurfaceCell outerGeneral{};
+    SampledSurfaceCell outerFast{};
+    const bool outerParity = compareFastAndGeneral(magmaFlow, outerTemplate, snowyBaseCell, outerGeneral, outerFast);
+    const bool outerCleared = unpackSurfaceSnowIceCoverFromSafeFloat(outerGeneral.packedMatteAlbedo) == 0.0f &&
+                              outerGeneral.opticalProperties.wetness == 0.0f;
+
+    // 4. Dry fallback cell (!(effectiveBlend > 0.0)) preserves base snowIceCover bit-for-bit across both paths.
+    LocalSurfaceFlowSnapshot dryFlow = magmaFlow;
+    dryFlow.mobileDepthMeters = {0.0f, 0.0f, 0.0f, 0.0f};
+    dryFlow.hasActiveMobileFlow = false;
+    DynamicFlowCellTemplate dryTemplate = hotInteriorTemplate;
+    dryTemplate.blendWeight = 0.0f;
+    SampledSurfaceCell dryGeneral{};
+    SampledSurfaceCell dryFast{};
+    const bool dryParity = compareFastAndGeneral(dryFlow, dryTemplate, snowyBaseCell, dryGeneral, dryFast);
+    const bool dryPreserved = unpackSurfaceSnowIceCoverFromSafeFloat(dryGeneral.packedMatteAlbedo) == 1.0f &&
+                              dryGeneral.opticalProperties.snowIceCover == 1.0f;
+
+    const bool passed = hotParity && hotCleared && quenchedParity && quenchedCleared && edgeParity && edgeCleared &&
+                        outerParity && outerCleared && dryParity && dryPreserved;
+    std::printf("  [magma-optics-parity] hot=%d/%d quenched750K=%d/%d edge=%d/%d outer=%d/%d dry=%d/%d\n",
+                hotParity ? 1 : 0, hotCleared ? 1 : 0, quenchedParity ? 1 : 0, quenchedCleared ? 1 : 0,
+                edgeParity ? 1 : 0, edgeCleared ? 1 : 0, outerParity ? 1 : 0, outerCleared ? 1 : 0, dryParity ? 1 : 0,
+                dryPreserved ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2175,7 +2448,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
-           verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts();
+           verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts() &&
+           verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts();
 }
 
 } // namespace derivean::application::test

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 
@@ -76,5 +77,22 @@ inline constexpr double aeolianRegolithSaturationFluencePerSquareKilometer =
 inline constexpr double aeolianExplicitStabilityNumber = 0.20;
 inline constexpr double maximumAeolianDonorCrustFractionPerSubstep = 0.10;
 inline constexpr std::uint32_t maximumAeolianSubstepCount = 32U;
+
+// Fecan, Marticorena & Bergametti (1999) Ann. Geophys. 17(1) 149-157 Eqs. 14-15 soil-moisture threshold cohesion:
+//   u_*ft_wet / u_*ft_dry = sqrt(1 + 1.21 * (w - w')^0.68) for w > w' (gravimetric moisture w, w' in percent).
+// Reference sandy silicate regolith (~3% clay -> w' = 0.0014 * 3^2 + 0.17 * 3 = 0.5226%), paired with Budyko (1974)
+// steady-state topsoil wetness closure (field capacity ~18% gravimetric water content in humid climates).
+inline constexpr double fecanMoistureCohesionCoefficient = 1.21;
+inline constexpr double fecanMoistureCohesionExponent = 0.68;
+inline constexpr double fecanSilicateSandThresholdMoisturePercent = 0.5226;
+inline constexpr double topsoilFieldCapacityMoisturePercent = 18.0;
+inline constexpr double topsoilWetnessHalfAridityIndex = 0.75;
+inline constexpr double topsoilWettingPrecipitationScaleMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
+
+// Andreotti, Claudin & Douady (2002) EPJB 28:321-352 & Claudin & Andreotti (2006) EPSL 252:30-44 aerodynamic drag
+// length L_drag = (rho_p / rho_a) * d_opt governing elementary dune wavelength lambda_dune ~ 53 * L_drag, plus
+// reference saltation flux floor for normalized erg/deflation bedform diagnostics across thin and dense atmospheres.
+inline constexpr double andreottiElementaryDuneWavelengthDragLengthRatio = 53.0;
+inline constexpr double minimumReferenceSaltationMassFluxKilogramsPerMeterSecond = 1.0e-6;
 
 } // namespace derivean::simulation::columnAeolian

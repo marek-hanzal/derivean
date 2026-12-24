@@ -62,7 +62,7 @@ inline void sampleSurfaceClipmapTexel(
     if (planetary != nullptr) {
         const bool hasAlbedos = planetary->cellMatteAlbedoRgb.size() == planetary->cellElevationsMeters.size();
         if (planetary->isUniformElevation && planetary->isUniformTemperature && !hasAlbedos &&
-            !planetary->hasImpactCraters && !planetary->hasSolidifiedBasaltCrust) {
+            !planetary->hasImpactCraters && !planetary->hasSolidifiedBasaltCrust && !planetary->processFields.valid) {
             elevationMeters = planetary->cellElevationsMeters.front();
             skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, 0U);
         } else {

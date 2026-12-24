@@ -16,6 +16,8 @@ struct HeightfieldCornerSample {
     float temperatureKelvin;
     float3 matteAlbedo;
     float liquidWaterFraction;
+    float4 surfaceOpticalChannels;
+    float mineralGrainScale;
     float3 point;
     float3 radialNormal;
 };
@@ -40,7 +42,7 @@ float3 evaluateHeightfieldCornerNormal(int2 corner, HeightfieldStageLayout layou
 
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,
     float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
-    float liquidWaterFraction) {
+    float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -48,7 +50,8 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.materialCoordinatesMeters = float3(chart.x, elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.matteAlbedoAndOcclusion = float4(matteAlbedo, 0.0);
-    output.liquidWaterFraction = liquidWaterFraction;
+    output.liquidWaterAndGrainScale = float2(liquidWaterFraction, mineralGrainScale);
+    output.surfaceOpticalChannels = surfaceOpticalChannels;
     output.materialFaceAxis = 1u;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(temperatureKelvin), temperatureKelvin);
@@ -60,10 +63,13 @@ HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLay
     const uint vertexIndex = uint(corner.y * layout.verticesPerSide + corner.x);
     HeightfieldCornerSample sample;
     sample.elevation = evaluateHeightfieldElevation(corner, layout);
-    sample.temperatureKelvin = loadPackedScalar(layout.temperatureBase, vertexIndex);
+    const float temperatureWord = loadPackedScalar(layout.temperatureBase, vertexIndex);
     const float albedoWord = loadPackedScalar(layout.albedoBase, vertexIndex);
+    sample.temperatureKelvin = unpackSurfaceTemperatureKelvin(temperatureWord);
     sample.matteAlbedo = unpackSurfaceMatteAlbedo(albedoWord);
     sample.liquidWaterFraction = unpackSurfaceLiquidWaterFraction(albedoWord);
+    sample.surfaceOpticalChannels = unpackSurfaceOpticalChannels(temperatureWord, albedoWord);
+    sample.mineralGrainScale = unpackSurfaceMineralGrainScale(temperatureWord);
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
     sample.radialNormal = evaluateHeightfieldCornerNormal(corner, layout);
     return sample;
@@ -97,7 +103,9 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
         0.5 * (firstSample.elevation + secondSample.elevation),
         0.5 * (firstSample.matteAlbedo + secondSample.matteAlbedo),
         0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), layout.radius,
-        0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction));
+        0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction),
+        0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels),
+        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale));
 }
 
 uint resolveHeightfieldRecordWord(uint instanceIdentifier, int cellsPerChunkSide, bool useIndirectionTable) {
@@ -132,7 +140,7 @@ PlanetSurfaceVertexOutput drawIndexedRegularHeightfield(uint vertexIdentifier, u
     const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(gridCorner, layout);
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
-        radius, cornerSample.liquidWaterFraction);
+        radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels, cornerSample.mineralGrainScale);
 }
 
 PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint instanceIdentifier,
@@ -151,5 +159,5 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(firstCorner, layout);
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
-        radius, cornerSample.liquidWaterFraction);
+        radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels, cornerSample.mineralGrainScale);
 }

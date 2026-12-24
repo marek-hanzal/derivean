@@ -167,8 +167,8 @@ PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(const planetColum
                     continue;
                 }
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(index);
-                const core::Vector3Double windVector = detail::computeSurfaceWindVectorMetersPerSecond(
-                    grid, columns, columnIndex, referenceOceanWindSpeed);
+                const core::Vector3Double windVector =
+                    computeSurfaceWindVectorMetersPerSecond(grid, columns, columnIndex, referenceOceanWindSpeed);
                 const double windSpeed = core::computeVectorLength(windVector);
                 if (!(windSpeed > 1.0e-4)) {
                     continue;

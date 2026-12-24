@@ -1,5 +1,7 @@
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -60,27 +62,50 @@ namespace {
 
 } // namespace
 
-void distributeAtmosphericPrecipitationMass(
-    const planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
-    std::span<const std::uint8_t> subBoilingMask, std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
-    std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
-    double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
-    double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
-    core::WorkQueue* workQueue) {
+double computeEvaporationAerodynamicWindFactor(double surfacePressurePascals) noexcept {
+    const double surfacePressure = std::max(0.0, surfacePressurePascals);
+    return 0.25 + 0.75 * (surfacePressure / (surfacePressure + 0.1 * columnAtmosphere::standardAtmospherePascals));
+}
+
+double evaluatePotentialEvaporationMetersPerSecond(double surfaceTemperatureKelvin, double surfaceIceFraction,
+                                                   double aerodynamicWindFactor,
+                                                   double referenceSaturationPressurePascals) noexcept {
+    const double clampedTemperature =
+        std::clamp(surfaceTemperatureKelvin, 110.0, columnAtmosphere::waterCriticalPointTemperatureKelvin - 1.0e-3);
+    const double saturationPressure = columnAtmosphere::computeWaterSaturationVaporPressurePascals(clampedTemperature);
+    const double rawSaturationRatio = saturationPressure / std::max(referenceSaturationPressurePascals, 1.0);
+    const double boundedSaturationRatio =
+        rawSaturationRatio / (1.0 + rawSaturationRatio / maximumEvaporationSaturationMultiplier);
+    const double temperaturePhaseFactor =
+        frozenSublimationRateRatio +
+        (1.0 - frozenSublimationRateRatio) * math::evaluateSmoothStep(sublimationPhaseTransitionLowerKelvin,
+                                                                      sublimationPhaseTransitionUpperKelvin,
+                                                                      clampedTemperature);
+    const double seaIceCoverFactor =
+        1.0 - std::clamp(surfaceIceFraction, 0.0, 1.0) * (1.0 - frozenSublimationRateRatio);
+    return referenceEarthEvaporationMetersPerSecond * boundedSaturationRatio *
+           std::min(temperaturePhaseFactor, seaIceCoverFactor) * aerodynamicWindFactor;
+}
+
+double computeGrossPrecipitationWeights(const planetColumns::PlanetColumns& columns,
+                                        std::span<const double> bedrockElevationMeters,
+                                        std::span<const std::uint8_t> subBoilingMask,
+                                        std::span<const double> evaporativeSourceField,
+                                        bool hasSpatialEvaporativeSource, double globalCondensateFlux,
+                                        std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
 
     // 1. Finite-length horizontal moisture transport (L_moist = 2,500 km; Trenberth 1998).
     std::vector<double> transportedMoisture(cellCount, 0.0);
-    if (totalEvaporatedMassKilograms > 0.0) {
+    if (hasSpatialEvaporativeSource) {
         static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(
-            grid, atmosphericMoistureTransportLengthMeters, evaporativeFluxKilogramsPerSquareMeter, transportedMoisture,
-            false, workQueue));
+            grid, atmosphericMoistureTransportLengthMeters, evaporativeSourceField, transportedMoisture, false,
+            workQueue));
     }
-    const double globalCondensateFlux = globalCondensateMassKilograms / std::max(totalSubBoilingArea, 1.0);
 
     // 2. Hadley/Ferrel/Polar zonal convergence belts + zonal trade/westerly orographic uplift & rain shadow.
-    std::vector<double> grossPrecipitationWeight(cellCount, 0.0);
+    grossPrecipitationWeightOut.assign(cellCount, 0.0);
     world::CompensatedSum grossWeightSum{};
     const bool uniformInsolation = columns.parameters.uniformInsolationControl;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -95,16 +120,32 @@ void distributeAtmosphericPrecipitationMass(
                 std::clamp(std::abs(grid.cellDirections[cellIndex].coordinateY), 0.0, 1.0);
             const double absoluteLatitudeDegrees = std::asin(absoluteSineLatitude) * (180.0 / std::numbers::pi);
             const double zonalFactor = evaluateZonalClimateBeltFactor(absoluteLatitudeDegrees);
-            const double orographicFactor = evaluateOrographicPrecipitationFactor(grid, unloadedBedrockElevationMeters,
-                                                                                  cellIndex, absoluteLatitudeDegrees);
+            const double orographicFactor =
+                evaluateOrographicPrecipitationFactor(grid, bedrockElevationMeters, cellIndex, absoluteLatitudeDegrees);
             climateEfficiency = zonalFactor * orographicFactor;
         }
         const double weight = area * moistureSupply * climateEfficiency;
-        grossPrecipitationWeight[cellIndex] = weight;
+        grossPrecipitationWeightOut[cellIndex] = weight;
         world::accumulate(grossWeightSum, weight);
     }
+    return world::combined(grossWeightSum);
+}
 
-    const double totalGrossWeight = world::combined(grossWeightSum);
+void distributeAtmosphericPrecipitationMass(
+    const planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
+    std::span<const std::uint8_t> subBoilingMask, std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
+    std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
+    double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
+    double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
+    core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const double globalCondensateFlux = globalCondensateMassKilograms / std::max(totalSubBoilingArea, 1.0);
+
+    std::vector<double> grossPrecipitationWeight;
+    const double totalGrossWeight = computeGrossPrecipitationWeights(
+        columns, unloadedBedrockElevationMeters, subBoilingMask, evaporativeFluxKilogramsPerSquareMeter,
+        totalEvaporatedMassKilograms > 0.0, globalCondensateFlux, grossPrecipitationWeight, workQueue);
     if (!(totalGrossWeight > 0.0)) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] != 0U) {
@@ -118,6 +159,7 @@ void distributeAtmosphericPrecipitationMass(
     // 3. Dimensionless Budyko (1974) aridity closure (P_gross - w * E_pot_scaled): subtropical descending belts and
     //    leeward rain shadows act as net evaporative sources (0.0 net rain), leaving arid sub-zero basins bone dry
     //    while conserving 100% of condensed water mass into humid surplus belts.
+    const bool uniformInsolation = columns.parameters.uniformInsolationControl;
     const double meanPrecipitationFlux = totalPrecipitableWaterMassKilograms / totalSubBoilingArea;
     std::vector<double> netPrecipitationWeight(cellCount, 0.0);
     world::CompensatedSum netWeightSum{};

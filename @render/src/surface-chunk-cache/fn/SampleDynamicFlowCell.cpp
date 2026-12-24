@@ -5,6 +5,7 @@
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -63,13 +64,15 @@ void projectDynamicFlowCellTemplateOntoLocalFlow(const LocalSurfaceFlowSnapshot&
 DynamicFlowCellTemplate buildDynamicFlowCellTemplate(const LocalSurfaceFlowSnapshot& localFlow,
                                                      glm::dvec3 surfaceDirection, double baseElevationMeters,
                                                      float baseTemperatureKelvin, glm::vec3 baseMatteAlbedoRgb,
-                                                     bool& hasAnyBlendedCell) noexcept {
+                                                     bool& hasAnyBlendedCell,
+                                                     SurfaceOpticalProperties baseOpticalProperties) noexcept {
     DynamicFlowCellTemplate result{
         .baseElevationMeters = baseElevationMeters,
         .baseTemperatureKelvin = baseTemperatureKelvin,
         .baseMoltenBulkTemperatureKelvin = baseTemperatureKelvin,
         .baseMatteAlbedoRgb = baseMatteAlbedoRgb,
         .surfaceDirectionUnit = surfaceDirection,
+        .baseOpticalProperties = baseOpticalProperties,
     };
     projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, result, hasAnyBlendedCell);
     return result;
@@ -85,12 +88,12 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         double outerElevation = cellTemplate.baseElevationMeters;
         const double outerBulkTemperatureKelvin =
             detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerCell.surfaceTemperatureKelvin);
+        float outerCrustActivityWeight = 0.0f;
         if (applyMagmaOceanCrustToFlowOverlay(localFlow, cellTemplate.surfaceDirectionUnit, 0.25,
                                               outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation,
-                                              outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true)) {
-            outerCell.column = makeSurfaceVoxelColumn(outerElevation);
-            outerCell.packedMatteAlbedo = albedoCache.pack(outerCell.matteAlbedoRgb);
-            outerCell.stratigraphy = StratigraphicWallProfile{};
+                                              outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true, false,
+                                              0.0, 0.0, 0.0, &outerCrustActivityWeight)) {
+            detail::finalizeOuterMagmaCrustCell(outerCell, outerElevation, outerCrustActivityWeight, albedoCache);
         } else if (localFlow.useUniformAmbientShaderCooling) {
             outerCell.surfaceTemperatureKelvin =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, baseCell.surfaceTemperatureKelvin);
@@ -129,14 +132,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             *waterSampleOut =
                 detail::makeOuterDynamicWaterSample(localFlow, cellTemplate, baseCell.surfaceTemperatureKelvin);
         }
-        SampledSurfaceCell dryCell = baseCell;
-        if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = albedoCache.pack(
-                dryCell.matteAlbedoRgb,
-                computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
-                computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition));
-        }
-        return dryCell;
+        return detail::finalizeDryFlowFallbackCell(baseCell, cellTemplate, albedoCache);
     }
     const bool hasFloatingSeaIce = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                    hasFloatingSeaIceDecomposition(cellTemplate.oceanSurfaceDecomposition);
@@ -144,6 +140,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     double finalElevation = patchElevation;
     float finalTemperature = patchTemperature;
     glm::vec3 finalAlbedo = patchAlbedo;
+    float outerCrustActivityWeight = 0.0f;
     if (blendFloat < 1.0f) {
         double outerBaseElevation =
             hasFloatingSeaIce
@@ -160,7 +157,8 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerBaseTemperature);
         if ((!isMagmaPatch || !applyMagmaOceanCrustToFlowOverlay(
                                   localFlow, cellTemplate.surfaceDirectionUnit, 0.25, outerBulkTemperatureKelvin, 1.0,
-                                  1.0, outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true)) &&
+                                  1.0, outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true, false, 0.0, 0.0,
+                                  0.0, &outerCrustActivityWeight)) &&
             localFlow.useUniformAmbientShaderCooling) {
             outerBaseTemperature =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cellTemplate.baseTemperatureKelvin);
@@ -189,13 +187,23 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             finalElevation - appliedFreeboardMeters, finalTemperature, appliedFreeboardMeters, appliedDraftMeters,
             effectiveSeaIceBlend, breakingFoamFraction, effectiveWaveExposure);
     }
+    if (isMagmaPatch) {
+        return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,
+                                                outerCrustActivityWeight, albedoCache);
+    }
+    const double dynamicWaterDepthMeters = resolveDynamicWaterDepthMeters(
+        localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters);
+    const SurfaceOpticalProperties finalOpticalProperties =
+        applyWaterFlowOverlaySurfaceOpticalProperties(cellTemplate.baseOpticalProperties, blendFloat,
+                                                      dynamicWaterDepthMeters, effectiveSeaIceBlend, finalTemperature);
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
         .packedMatteAlbedo = packDynamicWaterCellAlbedo(
             localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
-            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache),
+            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache, finalOpticalProperties.snowIceCover),
+        .opticalProperties = finalOpticalProperties,
     };
 }
 

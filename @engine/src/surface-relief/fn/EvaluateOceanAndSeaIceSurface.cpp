@@ -40,8 +40,8 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
                                        std::uint64_t planetSeed, double surfaceTemperatureKelvin,
                                        double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
-                                       double filterWidthMeters,
-                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept {
+                                       double filterWidthMeters, OceanAndSeaIceSurfaceDecomposition* decompositionOut,
+                                       SurfaceOpticalProperties* opticalPropertiesInOut) noexcept {
     if (decompositionOut != nullptr) {
         *decompositionOut = OceanAndSeaIceSurfaceDecomposition{
             .solidBedElevationMeters = elevationMetersInOut,
@@ -84,7 +84,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
             const double localWaveHeightMeters = interpolateWetCornerSignificantWaveHeightMeters(
                 hydrosphere, vertexCellIndices, activeBasinWeights, wetWeightSum);
             applyCoastalSwashWetRockAlbedo(*matteAlbedoRgbInOut, -rawWaterDepthMeters, localWaveHeightMeters,
-                                           wetDomainWeight * liquidShoreFactor);
+                                           wetDomainWeight * liquidShoreFactor, opticalPropertiesInOut);
         }
         return;
     }
@@ -208,7 +208,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         resolveSeaIceFloeSurfaceAlbedoRgb(surfaceTemperatureKelvin, combinedIceTaper, albedoWeightSum,
                                           totalCascadeAlbedoWeight, std::clamp(1.0 - albedoOpenWaterSurvival, 0.0, 1.0),
                                           combinedEdgeMask, meanRoughness, waterAlbedo, *matteAlbedoRgbInOut,
-                                          decompositionOut);
+                                          decompositionOut, opticalPropertiesInOut);
     }
 }
 

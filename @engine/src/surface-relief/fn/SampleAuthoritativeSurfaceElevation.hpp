@@ -8,6 +8,7 @@
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -76,12 +77,24 @@ struct UnifiedAuthoritativeElevationSampler {
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
+        SurfaceOpticalProperties sampledOpticalProperties{};
+        if (evaluateSurfaceAlbedo && cachedRelief->processFields.valid) {
+            applyGeologicalSurfaceOpticsOverlay(
+                cachedRelief->processFields, cachedRelief->cellPlasticDamages, cachedRelief->cellLiquidMassFractions,
+                &cachedRelief->hydrosphere, cachedRelief->hasAuthoritativeSurfaceWater, location.vertexCellIndices,
+                location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed,
+                elevationMeters, elevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties);
+        }
         if (cachedRelief->hasSolidifiedBasaltCrust) {
+            const glm::vec3 preBasaltAlbedo = albedo;
             applySolidifiedBasaltCrustOverlay(
                 cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
                 unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters,
                 evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, cachedRelief->cellLiquidMassFractions,
                 cachedRelief->cellMeltPercolationThresholds);
+            if (evaluateSurfaceAlbedo && sampledOpticalProperties.snowIceCover > 0.0f) {
+                albedo = glm::mix(albedo, preBasaltAlbedo, sampledOpticalProperties.snowIceCover);
+            }
         }
         ImpactCraterOpticalState craterOpticalState{};
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {

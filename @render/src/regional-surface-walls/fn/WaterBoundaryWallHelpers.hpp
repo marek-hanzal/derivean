@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
@@ -17,7 +18,8 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline float readSurfaceCellPackedAlbedoWord(const SampledSurfaceCell& cell) noexcept {
     return cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
-                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb, 0.0f, false,
+                                                                              cell.opticalProperties.snowIceCover);
 }
 
 [[nodiscard]] inline bool isSurfaceCellContinuousLiquidWater(const SampledSurfaceCell& cell) noexcept {
@@ -62,7 +64,9 @@ inline bool tryEmitSlopedPureWaterBoundaryWall(std::vector<glm::vec4>& destinati
         const glm::vec4 geomorphWord = continuousGrid->buildWallGeomorphWord(startVertex, endVertex);
         appendSlopedSurfaceWallPacked(destination, chunk, startVertex, endVertex, solidTopMeters, solidTopMeters,
                                       std::max(solidTopMeters, startContinuous),
-                                      std::max(solidTopMeters, endContinuous), rockCell.surfaceTemperatureKelvin,
+                                      std::max(solidTopMeters, endContinuous),
+                                      packSurfaceTemperatureAndAttributesToSafeFloat(rockCell.surfaceTemperatureKelvin,
+                                                                                     rockCell.opticalProperties),
                                       readSurfaceCellPackedAlbedoWord(rockCell), false, &geomorphWord);
     }
     return true;

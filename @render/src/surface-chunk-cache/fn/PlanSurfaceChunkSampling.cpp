@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -77,34 +78,30 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         chunkMayHavePlanetarySurfaceGaps(chunk, planetary, explorer, radiusMeters, gapTriangleHint)) {
         return {chunk, gapTriangleHint, std::nullopt};
     }
+    const glm::dvec2 minimumPaddingOrigin = origin - glm::dvec2{borderPaddingMeters};
+    const glm::dvec2 maximumPaddingCorner = origin + glm::dvec2{farEdgeMeters};
     if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
-        chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
-                                           origin - glm::dvec2{borderPaddingMeters},
-                                           origin + glm::dvec2{farEdgeMeters})) {
+        chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters, minimumPaddingOrigin,
+                                           maximumPaddingCorner)) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
     if (relief.liveBolideCraters &&
         engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&
         engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*relief.liveBolideCraters, explorer, radiusMeters,
-                                                                    origin - glm::dvec2{borderPaddingMeters},
-                                                                    origin + glm::dvec2{farEdgeMeters})) {
+                                                                    minimumPaddingOrigin, maximumPaddingCorner)) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
     if (relief.liveSeismicEdits && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()) &&
         engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(*relief.liveSeismicEdits, explorer, radiusMeters,
-                                                                     origin - glm::dvec2{borderPaddingMeters},
-                                                                     origin + glm::dvec2{farEdgeMeters})) {
+                                                                     minimumPaddingOrigin, maximumPaddingCorner)) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
 
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
-    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-        .anchorDistanceMeters = 0.0,
-        .forceAuthoritativeStageB = false,
-        .allowNonBlockingVisualFallback = highSpeedFlight,
-    };
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{.allowNonBlockingVisualFallback =
+                                                                                          highSpeedFlight};
     const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex,
                                                             &firstElevationMeters, &cascadeOptions);
 
@@ -133,7 +130,12 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         firstHasWater ? firstSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters : 0.0;
     float minimumSeaIceBlend = firstHasWater ? firstSample.oceanSurfaceDecomposition.seaIceBlendWeight : 0.0f;
     float maximumSeaIceBlend = minimumSeaIceBlend;
-    bool allCornersSameWaterPresence = true, sameTriangleAndColumn = true;
+    const auto packCornerOpticalKey = [](const SurfaceMaterialSample& sample) noexcept -> std::uint32_t {
+        return packSurfaceOpticalAttributeBits(sample.opticalProperties, sample.surfaceTemperatureKelvin) |
+               quantizeSurfaceSnowIceCover(sample.opticalProperties.snowIceCover);
+    };
+    const std::uint32_t firstOpticalKey = packCornerOpticalKey(firstSample);
+    bool allCornersSameWaterPresence = true, sameTriangleAndColumn = true, allCornersSameOpticalAttributes = true;
 
     const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     const auto cornerCanEvaluateMagmaCrust = [&](const SurfaceMaterialSample& cornerSample) noexcept -> bool {
@@ -157,7 +159,6 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
                                           cornerSample.hasNearbyMoltenFluid);
     };
     bool anyCornerCanEvaluateMagmaCrust = cornerCanEvaluateMagmaCrust(firstSample);
-
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
         const auto sample = samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], hintTriangleIndex,
@@ -181,10 +182,9 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         maximumLiquidWaterFraction = std::max(maximumLiquidWaterFraction, sampleLiquidWaterFraction);
         liquidWaterFractionSum += sampleLiquidWaterFraction;
         anyCornerContinuousWaterMesh = anyCornerContinuousWaterMesh || sampleContinuousWaterMesh;
-        allCornersSameContinuousWaterMesh =
-            allCornersSameContinuousWaterMesh && (sampleContinuousWaterMesh == firstContinuousWaterMesh);
-        allCornersSameWaterPresence =
-            allCornersSameWaterPresence && (sample.oceanSurfaceDecomposition.hasWater == firstHasWater);
+        allCornersSameContinuousWaterMesh &= (sampleContinuousWaterMesh == firstContinuousWaterMesh);
+        allCornersSameWaterPresence &= (sample.oceanSurfaceDecomposition.hasWater == firstHasWater);
+        allCornersSameOpticalAttributes &= (packCornerOpticalKey(sample) == firstOpticalKey);
         if (firstHasWater && sample.oceanSurfaceDecomposition.hasWater) {
             const double cornerClampedSeabedElevation = computeClampedOpaqueSeabedElevationMeters(
                 sample.oceanSurfaceDecomposition.solidBedElevationMeters,
@@ -201,7 +201,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     }
 
     if (sameTriangleAndColumn && allCornersSameContinuousWaterMesh && allCornersSameWaterPresence &&
-        !anyCornerCanEvaluateMagmaCrust) {
+        allCornersSameOpticalAttributes && !anyCornerCanEvaluateMagmaCrust) {
         const double bandCenterMeters = surfaceVoxelColumnElevationMeters(firstSample.column);
         const double safeHalfBandMeters = (maximumLiquidWaterFraction > 0.0f || anyCornerContinuousWaterMesh)
                                               ? 0.001
@@ -233,7 +233,9 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
                         .surfaceTemperatureKelvin = 0.25f * temperatureSum,
                         .matteAlbedoRgb = averagedAlbedo,
                         .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                            averagedAlbedo, 0.25f * liquidWaterFractionSum, firstContinuousWaterMesh),
+                            averagedAlbedo, 0.25f * liquidWaterFractionSum, firstContinuousWaterMesh,
+                            firstSample.opticalProperties.snowIceCover),
+                        .opticalProperties = firstSample.opticalProperties,
                     },
                     uniformOcean};
         }

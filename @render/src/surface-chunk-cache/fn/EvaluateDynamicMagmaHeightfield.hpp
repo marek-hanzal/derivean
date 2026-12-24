@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
@@ -104,43 +105,46 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryAlbedos{};
     PackedAlbedoCache albedoCache{};
 
-    const auto applyOuterPlanetaryMagmaCrust =
-        [&](const DynamicFlowCellTemplate& vertexTemplate, const CachedDynamicMagmaHeightfieldVertex& magmaVertex,
-            bool ghostBorderOnly, double& elevationInOut, float& temperatureInOut, glm::vec3& albedoInOut) noexcept {
-            if (!planetaryCrustEnabled) {
-                return;
-            }
-            const bool hasSampleWindow = magmaVertex.solidusTemperatureKelvin > 0.0f &&
-                                         magmaVertex.liquidusTemperatureKelvin > magmaVertex.solidusTemperatureKelvin;
-            const double resolvedSolidus = hasSampleWindow ? static_cast<double>(magmaVertex.solidusTemperatureKelvin)
-                                                           : localFlow.ambientSkinSolidusKelvin;
-            const double resolvedLiquidus = hasSampleWindow ? static_cast<double>(magmaVertex.liquidusTemperatureKelvin)
-                                                            : localFlow.ambientSkinLiquidusKelvin;
-            const double resolvedPercolation =
-                (magmaVertex.meltPercolationThreshold > 0.0f && magmaVertex.meltPercolationThreshold < 1.0f)
-                    ? static_cast<double>(magmaVertex.meltPercolationThreshold)
-                    : std::clamp(localFlow.ambientSkinPercolationThreshold, 0.05, 0.95);
-            const double baseBulkCandidate =
-                detail::resolveTemplateOuterBulkTemperatureKelvin(vertexTemplate, temperatureInOut);
-            const double resolvedBulk = resolveAuthoritativeMoltenBulkTemperatureKelvin(
-                baseBulkCandidate, resolvedSolidus, resolvedLiquidus,
+    const auto applyOuterPlanetaryMagmaCrust = [&](const DynamicFlowCellTemplate& vertexTemplate,
+                                                   const CachedDynamicMagmaHeightfieldVertex& magmaVertex,
+                                                   bool ghostBorderOnly, double& elevationInOut,
+                                                   float& temperatureInOut, glm::vec3& albedoInOut) noexcept -> float {
+        if (!planetaryCrustEnabled) {
+            return 0.0f;
+        }
+        const bool hasSampleWindow = magmaVertex.solidusTemperatureKelvin > 0.0f &&
+                                     magmaVertex.liquidusTemperatureKelvin > magmaVertex.solidusTemperatureKelvin;
+        const double resolvedSolidus = hasSampleWindow ? static_cast<double>(magmaVertex.solidusTemperatureKelvin)
+                                                       : localFlow.ambientSkinSolidusKelvin;
+        const double resolvedLiquidus = hasSampleWindow ? static_cast<double>(magmaVertex.liquidusTemperatureKelvin)
+                                                        : localFlow.ambientSkinLiquidusKelvin;
+        const double resolvedPercolation =
+            (magmaVertex.meltPercolationThreshold > 0.0f && magmaVertex.meltPercolationThreshold < 1.0f)
+                ? static_cast<double>(magmaVertex.meltPercolationThreshold)
+                : std::clamp(localFlow.ambientSkinPercolationThreshold, 0.05, 0.95);
+        const double baseBulkCandidate =
+            detail::resolveTemplateOuterBulkTemperatureKelvin(vertexTemplate, temperatureInOut);
+        const double resolvedBulk = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+            baseBulkCandidate, resolvedSolidus, resolvedLiquidus,
+            static_cast<double>(magmaVertex.mobileFluidDepthMeters),
+            static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation);
+        if (ghostBorderOnly) {
+            elevationInOut += evaluateCachedMagmaCrustElevationDelta(
+                magmaVertex.voronoiHits, resolvedBulk, resolvedSolidus, resolvedLiquidus,
                 static_cast<double>(magmaVertex.mobileFluidDepthMeters),
-                static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation);
-            if (ghostBorderOnly) {
-                elevationInOut += evaluateCachedMagmaCrustElevationDelta(
-                    magmaVertex.voronoiHits, resolvedBulk, resolvedSolidus, resolvedLiquidus,
-                    static_cast<double>(magmaVertex.mobileFluidDepthMeters),
-                    static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation, elapsedSeconds,
-                    spacingMeters, magmaVertex.hasNearbyMoltenFluid);
-            } else {
-                static_cast<void>(applyCachedMagmaCrustToSurfaceValues(
-                    magmaVertex.voronoiHits, vertexTemplate.surfaceDirectionUnit, resolvedRadiusMeters, resolvedSeed,
-                    spacingMeters, resolvedBulk, resolvedSolidus, resolvedLiquidus,
-                    static_cast<double>(magmaVertex.mobileFluidDepthMeters),
-                    static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation, elapsedSeconds,
-                    magmaVertex.hasNearbyMoltenFluid, elevationInOut, temperatureInOut, albedoInOut));
-            }
-        };
+                static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation, elapsedSeconds, spacingMeters,
+                magmaVertex.hasNearbyMoltenFluid);
+            return 0.0f;
+        }
+        float outerCrustWeight = 0.0f;
+        static_cast<void>(applyCachedMagmaCrustToSurfaceValues(
+            magmaVertex.voronoiHits, vertexTemplate.surfaceDirectionUnit, resolvedRadiusMeters, resolvedSeed,
+            spacingMeters, resolvedBulk, resolvedSolidus, resolvedLiquidus,
+            static_cast<double>(magmaVertex.mobileFluidDepthMeters),
+            static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation, elapsedSeconds,
+            magmaVertex.hasNearbyMoltenFluid, elevationInOut, temperatureInOut, albedoInOut, &outerCrustWeight));
+        return outerCrustWeight;
+    };
 
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
@@ -161,6 +165,7 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
             float temperatureKelvin = vertexTemplate.baseTemperatureKelvin;
             glm::vec3 albedoRgb = vertexTemplate.baseMatteAlbedoRgb;
             bool appliedLocalFlow = false;
+            float volcanicOverlayCoverage = 0.0f;
 
             if (vertexTemplate.southWestIndex != invalidLocalFlowCellIndex) {
                 double patchElevation = 0.0;
@@ -192,31 +197,43 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                     double outerBaseElevation = elevationMeters;
                     float outerBaseTemperature = temperatureKelvin;
                     glm::vec3 outerBaseAlbedo = albedoRgb;
+                    float outerCrustWeight = 0.0f;
                     if (blendWeight < 1.0) {
-                        applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly, outerBaseElevation,
-                                                      outerBaseTemperature, outerBaseAlbedo);
+                        outerCrustWeight =
+                            applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly,
+                                                          outerBaseElevation, outerBaseTemperature, outerBaseAlbedo);
                     }
                     elevationMeters = outerBaseElevation + blendWeight * (patchElevation - outerBaseElevation);
                     if (!ghostBorderOnly) {
-                        temperatureKelvin = outerBaseTemperature +
-                                            static_cast<float>(blendWeight) * (patchTemperature - outerBaseTemperature);
-                        albedoRgb = outerBaseAlbedo + static_cast<float>(blendWeight) * (patchAlbedo - outerBaseAlbedo);
+                        const float blendFloat = static_cast<float>(blendWeight);
+                        temperatureKelvin =
+                            outerBaseTemperature + blendFloat * (patchTemperature - outerBaseTemperature);
+                        albedoRgb = outerBaseAlbedo + blendFloat * (patchAlbedo - outerBaseAlbedo);
+                        volcanicOverlayCoverage =
+                            blendFloat + (1.0f - blendFloat) * std::clamp(outerCrustWeight, 0.0f, 1.0f);
                     }
                     appliedLocalFlow = true;
                 }
             }
 
             if (!appliedLocalFlow) {
-                applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly, elevationMeters,
-                                              temperatureKelvin, albedoRgb);
+                volcanicOverlayCoverage = applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly,
+                                                                        elevationMeters, temperatureKelvin, albedoRgb);
             }
 
             primaryElevations[paddedIndex] = static_cast<float>(elevationMeters);
             if (!ghostBorderOnly) {
                 const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
                                                 static_cast<std::size_t>(gridColumn);
-                primaryTemperatures[vertexIndex] = temperatureKelvin;
-                primaryAlbedos[vertexIndex] = albedoCache.pack(albedoRgb);
+                const SurfaceOpticalProperties vertexOpticalProperties =
+                    volcanicOverlayCoverage > 0.0f
+                        ? applyVolcanicOverlaySurfaceOpticalProperties(vertexTemplate.baseOpticalProperties,
+                                                                       volcanicOverlayCoverage, temperatureKelvin)
+                        : sanitizeSurfaceOpticalProperties(vertexTemplate.baseOpticalProperties, temperatureKelvin);
+                primaryTemperatures[vertexIndex] =
+                    packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin, vertexOpticalProperties);
+                primaryAlbedos[vertexIndex] =
+                    albedoCache.pack(albedoRgb, 0.0f, false, vertexOpticalProperties.snowIceCover);
             }
         }
     }

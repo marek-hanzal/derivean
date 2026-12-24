@@ -20,6 +20,12 @@ struct HydrologicBoilingEvaluation {
     bool hasSubBoilingSurface = false;
 };
 
+[[nodiscard]] bool isColumnMoltenOrSupercritical(const planetColumns::PlanetColumns& columns,
+                                                 std::size_t columnIndex) noexcept;
+
+[[nodiscard]] double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetColumns& columns,
+                                                                 double meanSurfaceTemperatureKelvin) noexcept;
+
 [[nodiscard]] HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetColumns& columns,
                                                                         std::vector<double>& routedColumnWaterMassOut,
                                                                         std::vector<std::uint8_t>& subBoilingMaskOut,

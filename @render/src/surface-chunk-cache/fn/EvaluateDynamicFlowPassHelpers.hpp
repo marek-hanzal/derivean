@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -36,13 +37,12 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
         double outerElevation = cellTemplate.baseElevationMeters;
         const double outerBulk =
             detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerCell.surfaceTemperatureKelvin);
+        float outerCrustWeight = 0.0f;
         if (applyCachedMagmaCrustToSurfaceValues(cachedHits, cellTemplate.surfaceDirectionUnit, radiusMeters, seed,
                                                  0.25, outerBulk, solidus, liquidus, 1.0, 1.0, percolation, elapsed,
                                                  true, outerElevation, outerCell.surfaceTemperatureKelvin,
-                                                 outerCell.matteAlbedoRgb)) {
-            outerCell.column = makeSurfaceVoxelColumn(outerElevation);
-            outerCell.packedMatteAlbedo = albedoCache.pack(outerCell.matteAlbedoRgb);
-            outerCell.stratigraphy = StratigraphicWallProfile{};
+                                                 outerCell.matteAlbedoRgb, &outerCrustWeight)) {
+            detail::finalizeOuterMagmaCrustCell(outerCell, outerElevation, outerCrustWeight, albedoCache);
         }
         return outerCell;
     }
@@ -61,16 +61,13 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
     const double effectiveBlend =
         resolveLocalFlowOverlayBlendWeight(localFlow, blended, static_cast<double>(cellTemplate.blendWeight));
     if (!(effectiveBlend > 0.0)) {
-        SampledSurfaceCell dryCell = baseCell;
-        if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = albedoCache.pack(dryCell.matteAlbedoRgb, 0.0f, false);
-        }
-        return dryCell;
+        return detail::finalizeDryFlowFallbackCell(baseCell, cellTemplate, albedoCache);
     }
     double finalElevation = patchElevation;
     float finalTemperature = patchTemperature;
     glm::vec3 finalAlbedo = patchAlbedo;
     const float blendFloat = static_cast<float>(effectiveBlend);
+    float outerCrustWeight = 0.0f;
     if (blendFloat < 1.0f) {
         double outerElevation = cellTemplate.baseElevationMeters;
         float outerTemperature = cellTemplate.baseTemperatureKelvin;
@@ -78,17 +75,13 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
         const double outerBulk = detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerTemperature);
         static_cast<void>(applyCachedMagmaCrustToSurfaceValues(
             cachedHits, cellTemplate.surfaceDirectionUnit, radiusMeters, seed, 0.25, outerBulk, solidus, liquidus, 1.0,
-            1.0, percolation, elapsed, true, outerElevation, outerTemperature, outerAlbedo));
+            1.0, percolation, elapsed, true, outerElevation, outerTemperature, outerAlbedo, &outerCrustWeight));
         finalElevation = outerElevation + effectiveBlend * (patchElevation - outerElevation);
         finalTemperature = outerTemperature + blendFloat * (patchTemperature - outerTemperature);
         finalAlbedo = outerAlbedo + blendFloat * (patchAlbedo - outerAlbedo);
     }
-    return SampledSurfaceCell{
-        .column = makeSurfaceVoxelColumn(finalElevation),
-        .surfaceTemperatureKelvin = finalTemperature,
-        .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedo),
-    };
+    return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,
+                                            outerCrustWeight, albedoCache);
 }
 
 inline float evaluateFastDynamicMagmaCornerElevationMeters(
@@ -187,9 +180,11 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
                                                                           vertexTemplate.oceanSurfaceDecomposition);
     if (!separateTranslucentWater && vertexTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         primaryElevations[paddedIndex] = static_cast<float>(vertexTemplate.baseElevationMeters);
-        primaryTemperatures[vertexIndex] = vertexTemplate.baseTemperatureKelvin;
+        primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
+            vertexTemplate.baseTemperatureKelvin, vertexTemplate.baseOpticalProperties);
         primaryAlbedos[vertexIndex] =
-            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh);
+            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh,
+                             vertexTemplate.baseOpticalProperties.snowIceCover);
         return;
     }
     double continuousElevationMeters = vertexTemplate.baseElevationMeters;
@@ -197,7 +192,9 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
         .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
         .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
         .packedMatteAlbedo =
-            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh),
+            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh,
+                             vertexTemplate.baseOpticalProperties.snowIceCover),
+        .opticalProperties = vertexTemplate.baseOpticalProperties,
     };
     TranslucentWaterSample vertexWaterSample{};
     const SampledSurfaceCell evaluated =
@@ -212,13 +209,12 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
         const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
             evaluated, continuousElevationMeters, vertexWaterSample, false, &opaqueElevationMeters);
         primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-        primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+        primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(opaqueCell);
         primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
     } else {
         primaryElevations[paddedIndex] = static_cast<float>(continuousElevationMeters);
-        primaryTemperatures[vertexIndex] = evaluated.surfaceTemperatureKelvin;
-        primaryAlbedos[vertexIndex] = evaluated.packedMatteAlbedo != 0.0f ? evaluated.packedMatteAlbedo
-                                                                          : albedoCache.pack(evaluated.matteAlbedoRgb);
+        primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(evaluated);
+        primaryAlbedos[vertexIndex] = resolveSampledCellPackedAlbedo(evaluated);
     }
 }
 

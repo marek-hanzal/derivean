@@ -1,65 +1,163 @@
+// ALU-only band-limited multi-scale rock/sediment/snow micro-normals, Toksvig sub-pixel slope variance transfer
+// (Toksvig 2005), and steep-slope geological stratigraphic rock bedding built on SurfaceNoisePrimitives.slang.
+// Zero texture fetches and zero discard (Perlin 2002; Jarzynski & Olano 2020; docs/credits.md).
 #pragma once
 
-// Three-dimensional permuted congruential hash from Jarzynski & Olano (2020), see docs/credits.md.
-float surfaceGrainHash(uint3 address) {
-    uint3 value = address * 1664525u + 1013904223u;
-    value.x += value.y * value.z;
-    value.y += value.z * value.x;
-    value.z += value.x * value.y;
-    value ^= value >> 16u;
-    value.x += value.y * value.z;
-    value.y += value.z * value.x;
-    value.z += value.x * value.y;
-    return float(value.z >> 8u) * (1.0 / 16777216.0);
-}
+#include "planet-surface/SurfaceNoisePrimitives.slang"
 
-// Anti-aliased multi-scale passive matte rock/scoria diffuse albedo micro-grain across 4 scales:
-// 1/8-voxel sub-texels + 1-voxel + 4-voxel + 16-voxel crust plates (scaling dynamically with surfaceCellsPerMeter).
-// Modulates strictly passive matte diffuse reflectance (+/-19%) and never fabricates thermal emission.
-float evaluateSurfaceMatteAlbedoGrain(
-    float3 voxelCoordinates,
-    float2 faceCoordinates,
-    uint2 originCells,
-    uint faceAxis
+struct SurfaceMicroReliefSample {
+    float3 albedoTintMultiplier;
+    float3 perturbedNormalUnit;
+    float unresolvedNormalVariance;
+    float snowCrystalSparkle;
+};
+
+SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
+    float3 voxelCoordinates, uint2 originCells, float surfaceElevationMeters, float horizontalFootprintMeters,
+    float verticalFootprintMeters, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
+    float eyeDistanceMeters, float4 surfaceOpticalChannels, float mineralGrainScale
 ) {
-    const uint subTexelsPerVoxel = 8u;
-    const float2 subTexelCoordinates = faceCoordinates * float(subTexelsPerVoxel);
-    const float subTexelFootprint = max(length(ddx(subTexelCoordinates)), length(ddy(subTexelCoordinates)));
-    const float subTexelWeight = 1.0 - smoothstep(0.35, 0.85, subTexelFootprint);
+    SurfaceMicroReliefSample result;
+    result.albedoTintMultiplier = float3(1.0, 1.0, 1.0);
+    result.perturbedNormalUnit = surfaceNormalUnit;
+    result.unresolvedNormalVariance = 0.0;
+    result.snowCrystalSparkle = 0.0;
 
-    const float voxelFootprint = max(length(ddx(faceCoordinates)), length(ddy(faceCoordinates)));
-    const float voxelWeight = 1.0 - smoothstep(0.35, 0.90, voxelFootprint);
+    const float wetness = saturate(surfaceOpticalChannels.y);
+    const float exposedBedrockStrata = saturate(surfaceOpticalChannels.z);
+    const float snowIceCover = saturate(surfaceOpticalChannels.w);
+    const float clampedGrainScale = saturate(mineralGrainScale);
 
-    const float2 macroCoordinates = faceCoordinates * 0.25;
-    const float macroFootprint = max(length(ddx(macroCoordinates)), length(ddy(macroCoordinates)));
-    const float macroWeight = 1.0 - smoothstep(0.35, 0.95, macroFootprint);
+    // Band-limit every octave strictly from screen-space world footprint + eye-distance floor (zero shimmer/aliasing).
+    const float effectiveFootprintMeters = max(horizontalFootprintMeters, eyeDistanceMeters * 0.0011);
+    const float effectiveVerticalFootprintMeters = max(verticalFootprintMeters, effectiveFootprintMeters * 0.25);
 
-    const float2 plateCoordinates = faceCoordinates * 0.0625;
-    const float plateFootprint = max(length(ddx(plateCoordinates)), length(ddy(plateCoordinates)));
-    const float plateWeight = 1.0 - smoothstep(0.35, 0.95, plateFootprint);
+    const float3 voxelFloor = floor(voxelCoordinates);
+    const float3 voxelFraction = voxelCoordinates - voxelFloor;
+    const uint3 biasedVoxelCell =
+        asuint(int3(voxelFloor)) + uint3(originCells.x, 0u, originCells.y) + uint3(0x40000000u, 0x40000000u, 0x40000000u);
 
-    const uint3 worldCellAddress = asuint(int3(floor(voxelCoordinates))) + uint3(originCells.x, 0u, originCells.y);
+    // Continuous mineral grain scale weights across 0.15 m (sand/snow), 0.85 m (granite/sandstone), 4.2 m (basalt), 22 m (talus).
+    const float fineScalePreference = lerp(1.18, 0.55, clampedGrainScale);
+    const float mediumScalePreference = lerp(0.55, 1.15, smoothstep(0.0, 0.55, clampedGrainScale));
+    const float coarseScalePreference = lerp(0.35, 1.25, smoothstep(0.25, 1.0, clampedGrainScale));
+    const float macroScalePreference = lerp(0.30, 1.05, clampedGrainScale);
+    const float sastrugiCoarsePreference = lerp(coarseScalePreference, 0.82, snowIceCover);
+    const float sastrugiMacroPreference = lerp(macroScalePreference, 0.90, snowIceCover);
+
+    const float closeMicroSmoothnessAttenuation = (1.0 - 0.55 * snowIceCover) * (1.0 - 0.70 * wetness);
+    const float driftReliefAttenuation = (1.0 - 0.18 * snowIceCover) * (1.0 - 0.70 * wetness);
 
     float signedAlbedoNoise = 0.0;
-    if (subTexelWeight > 0.0) {
-        const uint2 subTexel = uint2(frac(faceCoordinates) * float(subTexelsPerVoxel));
-        const uint3 subAddress = worldCellAddress * subTexelsPerVoxel + uint3(subTexel, faceAxis);
-        signedAlbedoNoise += 0.42 * (surfaceGrainHash(subAddress) * 2.0 - 1.0) * subTexelWeight;
-    }
-    if (voxelWeight > 0.0) {
-        const uint3 voxelAddress = worldCellAddress + uint3(19u * faceAxis, 37u, 73u);
-        signedAlbedoNoise += 0.36 * (surfaceGrainHash(voxelAddress) * 2.0 - 1.0) * voxelWeight;
-    }
-    if (macroWeight > 0.0) {
-        const uint3 macroBlockAddress = worldCellAddress >> 2u;
-        const uint3 macroAddress = macroBlockAddress + uint3(97u, 53u * faceAxis, 193u);
-        signedAlbedoNoise += 0.30 * (surfaceGrainHash(macroAddress) * 2.0 - 1.0) * macroWeight;
-    }
-    if (plateWeight > 0.0) {
-        const uint3 plateBlockAddress = worldCellAddress >> 4u;
-        const uint3 plateAddress = plateBlockAddress + uint3(211u, 107u * faceAxis, 389u);
-        signedAlbedoNoise += 0.24 * (surfaceGrainHash(plateAddress) * 2.0 - 1.0) * plateWeight;
+    float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
+    float unresolvedVariance = 0.0;
+    float macroWarpNoise = 0.0;
+
+    // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
+    const float weightFine =
+        (1.0 - smoothstep(0.028, 0.075, effectiveFootprintMeters)) * (1.0 - smoothstep(18.0, 42.0, eyeDistanceMeters));
+    const float fineSlopeAmplitude = 0.085 * fineScalePreference * closeMicroSmoothnessAttenuation;
+    unresolvedVariance += fineSlopeAmplitude * fineSlopeAmplitude * max(1.0 - weightFine * weightFine, 0.0);
+    if (weightFine > 1.0e-3) {
+        const float4 sampleFine = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 13u, 3u, uint3(17u, 53u, 97u));
+        signedAlbedoNoise += 0.24 * fineScalePreference * sampleFine.x * weightFine;
+        combinedGradientChart += sampleFine.yzw * (fineSlopeAmplitude * weightFine);
+        result.snowCrystalSparkle = pow(saturate(sampleFine.x * 1.45), 4.0) * weightFine;
     }
 
-    return clamp(1.0 + 0.19 * signedAlbedoNoise, 0.80, 1.20);
+    // Octave 1 (~0.842 m): granite/sandstone/basalt fracture grain.
+    const float weightMedium = 1.0 - smoothstep(0.15, 0.42, effectiveFootprintMeters);
+    const float mediumSlopeAmplitude = 0.115 * mediumScalePreference * closeMicroSmoothnessAttenuation;
+    unresolvedVariance += mediumSlopeAmplitude * mediumSlopeAmplitude * max(1.0 - weightMedium * weightMedium, 0.0);
+    if (weightMedium > 1.0e-3) {
+        const float4 sampleMedium = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 19u, 6u, uint3(211u, 131u, 37u));
+        signedAlbedoNoise += 0.30 * mediumScalePreference * sampleMedium.x * weightMedium;
+        combinedGradientChart += sampleMedium.yzw * (mediumSlopeAmplitude * weightMedium);
+    }
+
+    // Octave 2 (~4.27 m): rock outcrop blocks, talus facets, and wind-scoured snow sastrugi.
+    const float weightCoarse = 1.0 - smoothstep(0.75, 2.15, effectiveFootprintMeters);
+    const float coarseSlopeAmplitude = 0.095 * sastrugiCoarsePreference * driftReliefAttenuation;
+    unresolvedVariance += coarseSlopeAmplitude * coarseSlopeAmplitude * max(1.0 - weightCoarse * weightCoarse, 0.0);
+    if (weightCoarse > 1.0e-3) {
+        const float4 sampleCoarse = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 15u, 8u, uint3(389u, 277u, 613u));
+        signedAlbedoNoise += 0.26 * coarseScalePreference * sampleCoarse.x * weightCoarse;
+        combinedGradientChart += sampleCoarse.yzw * (coarseSlopeAmplitude * weightCoarse);
+        macroWarpNoise += 0.45 * sampleCoarse.x * weightCoarse;
+    }
+
+    // Octave 3 (~22.26 m): broad geological weathering, snowdrift undulations, & lateral strata dip warp.
+    const float weightMacro = 1.0 - smoothstep(4.0, 11.5, effectiveFootprintMeters);
+    if (weightMacro > 1.0e-3) {
+        const float4 sampleMacro = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 23u, 11u, uint3(733u, 919u, 521u));
+        signedAlbedoNoise += 0.20 * macroScalePreference * sampleMacro.x * weightMacro;
+        combinedGradientChart += sampleMacro.yzw * (0.055 * sastrugiMacroPreference * driftReliefAttenuation * weightMacro);
+        macroWarpNoise += 1.90 * sampleMacro.x * weightMacro;
+    }
+
+    // Geological stratigraphic rock bedding strictly on steep slopes (strictly 0.0 on flat ground upwardFacing >= 0.85).
+    const float surfaceUpwardCosine = saturate(dot(surfaceNormalUnit, radialUpUnit));
+    const float steepness = smoothstep(0.18, 0.65, 1.0 - surfaceUpwardCosine);
+    const float strataWeight =
+        steepness * max(exposedBedrockStrata, smoothstep(0.45, 0.85, 1.0 - surfaceUpwardCosine)) *
+        (1.0 - 0.85 * snowIceCover);
+
+    float3 strataAlbedoMultiplier = float3(1.0, 1.0, 1.0);
+    float strataLedgeSlope = 0.0;
+    if (strataWeight > 1.0e-4) {
+        const float warpedElevationMeters = surfaceElevationMeters + macroWarpNoise;
+        const float fineBedWeight = 1.0 - smoothstep(0.16, 0.45, effectiveVerticalFootprintMeters);
+        const float mediumBedWeight = 1.0 - smoothstep(0.70, 1.90, effectiveVerticalFootprintMeters);
+        const float broadBedWeight = 1.0 - smoothstep(2.80, 7.80, effectiveVerticalFootprintMeters);
+
+        float strataSignal = 0.0;
+        float strataMineralChroma = 0.0;
+        if (fineBedWeight > 1.0e-3) {
+            const float2 fineBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 0.85, 41u);
+            strataSignal += 0.34 * fineBed.x * fineBedWeight;
+            strataLedgeSlope += 0.14 * fineBed.y * fineBedWeight;
+        }
+        if (mediumBedWeight > 1.0e-3) {
+            const float2 mediumBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 3.50, 179u);
+            strataSignal += 0.46 * mediumBed.x * mediumBedWeight;
+            strataMineralChroma += 0.60 * mediumBed.x * mediumBedWeight;
+            strataLedgeSlope += 0.32 * mediumBed.y * mediumBedWeight;
+        }
+        if (broadBedWeight > 1.0e-3) {
+            const float2 broadBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 14.0, 509u);
+            strataSignal += 0.36 * broadBed.x * broadBedWeight;
+            strataMineralChroma -= 0.45 * broadBed.x * broadBedWeight;
+            strataLedgeSlope += 0.38 * broadBed.y * broadBedWeight;
+        }
+        const float luminanceBand = clamp(1.0 + 0.14 * strataSignal * strataWeight, 0.86, 1.14);
+        const float chromaShift = clamp(strataMineralChroma * strataWeight, -1.0, 1.0);
+        const float3 mineralTint = float3(1.0 + 0.032 * chromaShift, 1.0 + 0.006 * chromaShift, 1.0 - 0.038 * chromaShift);
+        strataAlbedoMultiplier = luminanceBand * mineralTint;
+        strataLedgeSlope *= strataWeight * (1.0 - 0.45 * wetness);
+    }
+
+    const float grainAlbedoScale = clamp(1.0 + 0.16 * signedAlbedoNoise * (1.0 - 0.55 * snowIceCover), 0.84, 1.16);
+    result.albedoTintMultiplier = grainAlbedoScale * strataAlbedoMultiplier;
+    result.unresolvedNormalVariance = unresolvedVariance;
+
+    // Project chart-space analytical gradient and horizontal strata ledge derivative onto surface tangent plane.
+    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
+    const float3 southTangentUnit = normalize(cross(eastTangentUnit, radialUpUnit));
+    const float3 worldGradient =
+        combinedGradientChart.x * eastTangentUnit + combinedGradientChart.y * radialUpUnit +
+        combinedGradientChart.z * southTangentUnit;
+    const float3 tangentGradient = worldGradient - surfaceNormalUnit * dot(worldGradient, surfaceNormalUnit);
+    const float3 upTangent = radialUpUnit - surfaceNormalUnit * dot(radialUpUnit, surfaceNormalUnit);
+    const float3 normalDelta = tangentGradient + upTangent * strataLedgeSlope;
+    float3 perturbedNormal = normalize(surfaceNormalUnit - normalDelta);
+    const float normalAlignment = dot(perturbedNormal, surfaceNormalUnit);
+    if (normalAlignment < 0.35) {
+        perturbedNormal = normalize(lerp(surfaceNormalUnit, perturbedNormal, 0.55));
+    }
+    const float normalDotView = dot(perturbedNormal, viewDirectionUnit);
+    if (normalDotView < 0.02) {
+        perturbedNormal = normalize(perturbedNormal + viewDirectionUnit * (0.02 - normalDotView));
+    }
+    result.perturbedNormalUnit = perturbedNormal;
+    return result;
 }

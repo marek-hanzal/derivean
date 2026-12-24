@@ -1,8 +1,8 @@
 // Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
 // replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
-// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, and 3-DOF rigid-plate AMG
-// convergence, refresh fallback, and cache-isolation replay invariants (1326 lines).
+// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, 3-DOF rigid-plate AMG
+// convergence, refresh fallback, cache-isolation replay invariants, and read-only deformation-field extraction.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -20,6 +20,7 @@
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
+#include "column-tectonics/fn/EvaluateColumnDeformationField.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
@@ -1311,6 +1312,453 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
         "In-place refresh detects 0 -> >0 stiffness sparsity growth and rebuilds exact Galerkin");
 }
 
+void runColumnDeformationFieldAuditChecks(int& failures) {
+    // 7. Read-only tectonic deformation field snapshot: Killing invariance, analytical strain regimes, healed ridge
+    //    control, slab-pull scarp polarity, empty-grid safety, zero PlanetColumns mutation, and bitwise determinism.
+    const auto emptySnapshot = columnTectonics::evaluateColumnDeformationField(planetColumns::PlanetColumns{});
+    requireSimulationCondition(failures, emptySnapshot.columnCount() == 0U,
+                               "evaluateColumnDeformationField handles uninitialized empty PlanetColumns cleanly");
+
+    planetColumns::PlanetParameters parameters{};
+    parameters.subdivisionLevel = 4U;
+    parameters.seed = 42ULL;
+    parameters.enableAtmosphere = false;
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, columns.has_value(), "Deformation field audit L4 fixture initializes");
+    if (!columns) {
+        return;
+    }
+
+    const auto& grid = *columns->grid;
+    const std::uint32_t cellCount = columns->columnCount();
+    const std::size_t edgeCount = columns->edgeCount();
+    const double planetRadiusMeters = grid.planetRadiusMeters;
+
+    const auto resetFlatBasaltState = [&](planetColumns::PlanetColumns& targetColumns) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(targetColumns, cellIndex, 285.0, 1650.0, 80'000.0, 7'000.0, 0.0, 0.0);
+            targetColumns.elevationMeters[cellIndex] = 0.0;
+            targetColumns.plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+            targetColumns.plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+            targetColumns.lithosphereFabric[cellIndex] = 0.0;
+            targetColumns.slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
+            targetColumns.slabPullDirectionEast[cellIndex] = 0.0;
+            targetColumns.slabPullDirectionNorth[cellIndex] = 0.0;
+        }
+        std::fill(targetColumns.edgeDamage.begin(), targetColumns.edgeDamage.end(), 0.0);
+    };
+
+    // 7a. Pure oblique rigid-body rotation on S^2 with damaged edges -> exact Killing invariance (0 convergence, 0
+    // shear).
+    resetFlatBasaltState(*columns);
+    const core::Vector3Double rigidAngularVelocity{0.3e-14, -0.5e-14, 0.8e-14};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& normal = grid.cellDirections[cellIndex];
+        const core::Vector3Double surfacePosition = core::scaleVector(normal, planetRadiusMeters);
+        const core::Vector3Double rigidVelocity = core::computeCrossProduct(rigidAngularVelocity, surfacePosition);
+        columns->plateVelocityEastMetersPerSecond[cellIndex] =
+            core::computeDotProduct(rigidVelocity, grid.cellEastTangents[cellIndex]);
+        columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+            core::computeDotProduct(rigidVelocity, grid.cellNorthTangents[cellIndex]);
+    }
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        if ((edgeIndex % 3U) == 0U) {
+            columns->edgeDamage[edgeIndex] = 0.75;
+        }
+    }
+    const auto rigidSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+    double maximumRigidConvergence = 0.0;
+    double maximumRigidDeviatoricShear = 0.0;
+    double maximumStrikeUnitError = 0.0;
+    double maximumDamageMismatch = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        maximumRigidConvergence =
+            std::max(maximumRigidConvergence,
+                     std::abs(static_cast<double>(rigidSnapshot.signedConvergencePerSecond[cellIndex])));
+        maximumRigidDeviatoricShear =
+            std::max(maximumRigidDeviatoricShear,
+                     std::abs(static_cast<double>(rigidSnapshot.deviatoricShearRatePerSecond[cellIndex])));
+        const double strikeLength = std::hypot(static_cast<double>(rigidSnapshot.principalStrikeEast[cellIndex]),
+                                               static_cast<double>(rigidSnapshot.principalStrikeNorth[cellIndex]));
+        maximumStrikeUnitError = std::max(maximumStrikeUnitError, std::abs(strikeLength - 1.0));
+        double expectedDamage = 0.0;
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            expectedDamage =
+                std::max(expectedDamage, columns->edgeDamage[grid.cellIncidentEdgeIndices[cellIndex][slot]]);
+        }
+        maximumDamageMismatch = std::max(
+            maximumDamageMismatch,
+            std::abs(static_cast<double>(rigidSnapshot.maximumIncidentEdgeDamage[cellIndex]) - expectedDamage));
+    }
+    requireSimulationNear(failures, "Pure rigid-body rotation has zero Killing-invariant convergence",
+                          maximumRigidConvergence, 0.0, 1.0e-25, "1/s");
+    requireSimulationNear(failures, "Pure rigid-body rotation has zero Killing-invariant deviatoric shear",
+                          maximumRigidDeviatoricShear, 0.0, 1.0e-25, "1/s");
+    requireSimulationCondition(failures, maximumStrikeUnitError < 1.0e-5 && maximumDamageMismatch < 1.0e-6,
+                               "Deformation snapshot maintains unit strike vectors and exact incident edge damage");
+
+    // 7b. Analytical convergent shortening, divergent extension, East-West shortening, and pure strike-slip shear.
+    constexpr double prescribedStrainRatePerSecond = 5.0e-15;
+
+    // Meridional convergence toward equator: vN = -k * R * sin(lat) -> c = +k, gammaDev = 0.5 * k, strike = East-West.
+    resetFlatBasaltState(*columns);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+            -prescribedStrainRatePerSecond * planetRadiusMeters * grid.cellDirections[cellIndex].coordinateY;
+    }
+    const auto convergentSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+
+    // Meridional divergence away from equator: vN = +k * R * sin(lat) -> c = -k, gammaDev = 0.5 * k, strike =
+    // East-West.
+    resetFlatBasaltState(*columns);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+            prescribedStrainRatePerSecond * planetRadiusMeters * grid.cellDirections[cellIndex].coordinateY;
+    }
+    const auto divergentSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+
+    // Pure strike-slip simple shear at equator: vE = +k * R * sin(lat), vN = 0 -> c = 0, gammaDev = 0.5 * k,
+    // shortening axis = (-1, 1)/sqrt(2), strike perpendicular to shortening = (+1, +1)/sqrt(2).
+    resetFlatBasaltState(*columns);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->plateVelocityEastMetersPerSecond[cellIndex] =
+            prescribedStrainRatePerSecond * planetRadiusMeters * grid.cellDirections[cellIndex].coordinateY;
+    }
+    const auto strikeSlipSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+
+    double convergentErrorMaximum = 0.0;
+    double convergentShearErrorMaximum = 0.0;
+    double convergentStrikeMinimumEast = 1.0;
+    double divergentErrorMaximum = 0.0;
+    double divergentShearErrorMaximum = 0.0;
+    double divergentStrikeMinimumEast = 1.0;
+    double strikeSlipConvergenceMaximum = 0.0;
+    double strikeSlipShearErrorMaximum = 0.0;
+    double strikeSlipDiagonalDotMinimum = 1.0;
+    std::uint32_t equatorialSampleCount = 0U;
+    const double inverseSquareRootTwo = 1.0 / std::sqrt(2.0);
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (std::abs(grid.cellDirections[cellIndex].coordinateY) > 0.04) {
+            continue;
+        }
+        ++equatorialSampleCount;
+        convergentErrorMaximum =
+            std::max(convergentErrorMaximum,
+                     std::abs(static_cast<double>(convergentSnapshot.signedConvergencePerSecond[cellIndex]) -
+                              prescribedStrainRatePerSecond));
+        convergentShearErrorMaximum =
+            std::max(convergentShearErrorMaximum,
+                     std::abs(static_cast<double>(convergentSnapshot.deviatoricShearRatePerSecond[cellIndex]) -
+                              0.5 * prescribedStrainRatePerSecond));
+        convergentStrikeMinimumEast = std::min(convergentStrikeMinimumEast,
+                                               static_cast<double>(convergentSnapshot.principalStrikeEast[cellIndex]));
+
+        divergentErrorMaximum =
+            std::max(divergentErrorMaximum,
+                     std::abs(static_cast<double>(divergentSnapshot.signedConvergencePerSecond[cellIndex]) +
+                              prescribedStrainRatePerSecond));
+        divergentShearErrorMaximum =
+            std::max(divergentShearErrorMaximum,
+                     std::abs(static_cast<double>(divergentSnapshot.deviatoricShearRatePerSecond[cellIndex]) -
+                              0.5 * prescribedStrainRatePerSecond));
+        divergentStrikeMinimumEast =
+            std::min(divergentStrikeMinimumEast, static_cast<double>(divergentSnapshot.principalStrikeEast[cellIndex]));
+
+        strikeSlipConvergenceMaximum =
+            std::max(strikeSlipConvergenceMaximum,
+                     std::abs(static_cast<double>(strikeSlipSnapshot.signedConvergencePerSecond[cellIndex])));
+        strikeSlipShearErrorMaximum =
+            std::max(strikeSlipShearErrorMaximum,
+                     std::abs(static_cast<double>(strikeSlipSnapshot.deviatoricShearRatePerSecond[cellIndex]) -
+                              0.5 * prescribedStrainRatePerSecond));
+        const double diagonalDot = (static_cast<double>(strikeSlipSnapshot.principalStrikeEast[cellIndex]) +
+                                    static_cast<double>(strikeSlipSnapshot.principalStrikeNorth[cellIndex])) *
+                                   inverseSquareRootTwo;
+        strikeSlipDiagonalDotMinimum = std::min(strikeSlipDiagonalDotMinimum, diagonalDot);
+    }
+    requireSimulationCondition(failures, equatorialSampleCount >= 20U,
+                               "Equatorial deformation control samples >= 20 Voronoi cells");
+    requireSimulationNear(failures, "Meridional shortening matches analytical positive convergence +k",
+                          convergentErrorMaximum, 0.0, 0.03 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationNear(failures, "Meridional shortening matches analytical deviatoric shear 0.5*k",
+                          convergentShearErrorMaximum, 0.0, 0.03 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationCondition(failures, convergentStrikeMinimumEast > 0.995,
+                               "Meridional shortening aligns canonical strike coherently East-West (perpendicular)");
+    requireSimulationNear(failures, "Meridional extension matches analytical negative convergence -k",
+                          divergentErrorMaximum, 0.0, 0.03 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationNear(failures, "Meridional extension matches analytical deviatoric shear 0.5*k",
+                          divergentShearErrorMaximum, 0.0, 0.03 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationCondition(failures, divergentStrikeMinimumEast > 0.995,
+                               "Meridional extension aligns canonical strike coherently East-West (perpendicular)");
+    requireSimulationNear(failures, "Pure strike-slip simple shear has zero horizontal convergence",
+                          strikeSlipConvergenceMaximum, 0.0, 0.02 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationNear(failures, "Pure strike-slip simple shear matches analytical deviatoric shear 0.5*k",
+                          strikeSlipShearErrorMaximum, 0.0, 0.03 * prescribedStrainRatePerSecond, "1/s");
+    requireSimulationCondition(
+        failures, strikeSlipDiagonalDotMinimum > 0.995,
+        "Pure strike-slip simple shear aligns canonical strike perpendicular to compressive axis (+45 deg)");
+
+    // East-West shortening near (1, 0, 0) verifies North-South strike coherence without cardinal branch-cut jitter.
+    resetFlatBasaltState(*columns);
+    const core::Vector3Double referenceEastAxis{0.0, 0.0, -1.0};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& normal = grid.cellDirections[cellIndex];
+        const double projection = core::computeDotProduct(normal, referenceEastAxis);
+        const core::Vector3Double tangentEastAxis =
+            core::subtractVectors(referenceEastAxis, core::scaleVector(normal, projection));
+        const core::Vector3Double velocity =
+            core::scaleVector(tangentEastAxis, -prescribedStrainRatePerSecond * planetRadiusMeters * projection);
+        columns->plateVelocityEastMetersPerSecond[cellIndex] =
+            core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+        columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+            core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+    }
+    const auto eastWestShorteningSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+    double minimumNorthStrikeComponent = 1.0;
+    std::uint32_t eastWestSampleCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& normal = grid.cellDirections[cellIndex];
+        if (normal.coordinateX > 0.97 && std::abs(normal.coordinateY) < 0.12 && std::abs(normal.coordinateZ) < 0.12) {
+            ++eastWestSampleCount;
+            minimumNorthStrikeComponent =
+                std::min(minimumNorthStrikeComponent,
+                         static_cast<double>(eastWestShorteningSnapshot.principalStrikeNorth[cellIndex]));
+        }
+    }
+    requireSimulationCondition(
+        failures, eastWestSampleCount >= 5U && minimumNorthStrikeComponent > 0.985,
+        "East-West shortening aligns canonical strike smoothly North-South without 180-deg branch-cut jitter");
+
+    // 7c. Localized discontinuous transform fault (two rigid hemispheres rotating oppositely across a damaged equator):
+    //     plate interiors stay strictly strain-free while equatorial fault cells report rigid-spin-free transform
+    //     shear.
+    resetFlatBasaltState(*columns);
+    const core::Vector3Double northHemisphereSpin{0.0, 4.0e-15, 0.0};
+    const core::Vector3Double southHemisphereSpin{0.0, -4.0e-15, 0.0};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& normal = grid.cellDirections[cellIndex];
+        const auto& hemisphereSpin = (normal.coordinateY >= 0.0) ? northHemisphereSpin : southHemisphereSpin;
+        const core::Vector3Double surfacePosition = core::scaleVector(normal, planetRadiusMeters);
+        const core::Vector3Double velocity = core::computeCrossProduct(hemisphereSpin, surfacePosition);
+        columns->plateVelocityEastMetersPerSecond[cellIndex] =
+            core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+        columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+            core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+    }
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        if ((grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+            (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0)) {
+            columns->edgeDamage[edgeIndex] = 0.90;
+        }
+    }
+    const auto transformFaultSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+    double maximumInteriorTransformShear = 0.0;
+    double minimumFaultTransformShear = 1.0;
+    std::uint32_t transformFaultCellCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double shearValue = static_cast<double>(transformFaultSnapshot.deviatoricShearRatePerSecond[cellIndex]);
+        if (std::abs(grid.cellDirections[cellIndex].coordinateY) > 0.30) {
+            maximumInteriorTransformShear = std::max(maximumInteriorTransformShear, shearValue);
+        } else if (transformFaultSnapshot.maximumIncidentEdgeDamage[cellIndex] > 0.85F) {
+            ++transformFaultCellCount;
+            minimumFaultTransformShear = std::min(minimumFaultTransformShear, shearValue);
+        }
+    }
+    requireSimulationNear(failures, "Rigid plate interiors away from transform fault have zero deviatoric shear",
+                          maximumInteriorTransformShear, 0.0, 1.0e-25, "1/s");
+    requireSimulationCondition(failures, transformFaultCellCount >= 20U && minimumFaultTransformShear > 1.0e-14,
+                               "Damaged equatorial transform fault captures localized rigid-spin-free edge shear");
+
+    // 7d. Exact linear orthographic elevation ramp h(r) = s0 * R * y -> exact analytical gradient (0, s0) at equator.
+    resetFlatBasaltState(*columns);
+    constexpr double prescribedLinearSlope = 4.0e-3;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->elevationMeters[cellIndex] =
+            prescribedLinearSlope * planetRadiusMeters * grid.cellDirections[cellIndex].coordinateY;
+    }
+    const auto linearSlopeSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+    double maximumLinearSlopeError = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (std::abs(grid.cellDirections[cellIndex].coordinateY) > 0.04) {
+            continue;
+        }
+        const double cosineLatitude = std::sqrt(std::max(0.0, 1.0 - grid.cellDirections[cellIndex].coordinateY *
+                                                                        grid.cellDirections[cellIndex].coordinateY));
+        const double expectedSlopeNorth = prescribedLinearSlope * cosineLatitude;
+        maximumLinearSlopeError =
+            std::max(maximumLinearSlopeError,
+                     std::hypot(static_cast<double>(linearSlopeSnapshot.topographicGradientEast[cellIndex]),
+                                static_cast<double>(linearSlopeSnapshot.topographicGradientNorth[cellIndex]) -
+                                    expectedSlopeNorth));
+    }
+    requireSimulationNear(failures, "Orthographic topographic gradient reproduces exact linear equatorial ramp",
+                          maximumLinearSlopeError, 0.0, 1.0e-3 * prescribedLinearSlope, "m/m");
+
+    // 7e. Healed static zero-velocity felsic ridge control + slab-pull asymmetric scarp polarity + non-mutation/replay.
+    resetFlatBasaltState(*columns);
+    constexpr double ridgePeakElevationMeters = 4'000.0;
+    constexpr double ridgePeakFelsicMeters = 30'000.0;
+    constexpr double ridgeHalfWidthMeters = 1'200'000.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double latitudeRadians = std::asin(std::clamp(grid.cellDirections[cellIndex].coordinateY, -1.0, 1.0));
+        const double northDistanceMeters = planetRadiusMeters * latitudeRadians;
+        const double gaussianProfile = std::exp(-0.5 * (northDistanceMeters * northDistanceMeters) /
+                                                (ridgeHalfWidthMeters * ridgeHalfWidthMeters));
+        const double felsicThicknessMeters = ridgePeakFelsicMeters * gaussianProfile;
+        setUniformThermalColumn(*columns, cellIndex, 285.0, 1650.0, 80'000.0, 7'000.0, felsicThicknessMeters, 0.0);
+        columns->elevationMeters[cellIndex] = ridgePeakElevationMeters * gaussianProfile;
+        if (grid.cellDirections[cellIndex].coordinateX > 0.90 && latitudeRadians < -0.06 && latitudeRadians > -0.22) {
+            columns->slabPullForceNewtonsPerMeter[cellIndex] = 2.0e12;
+            columns->slabPullDirectionEast[cellIndex] = 0.0;
+            columns->slabPullDirectionNorth[cellIndex] = 1.0;
+        }
+    }
+    const auto columnsBeforeEvaluation = *columns;
+    const auto ridgeSnapshotFirst = columnTectonics::evaluateColumnDeformationField(*columns);
+    const auto ridgeSnapshotSecond = columnTectonics::evaluateColumnDeformationField(*columns);
+
+    double maximumGradientError = 0.0;
+    double maximumAnalyticalSlope = 0.0;
+    double minimumCrestAndFlankEastAxialAlignment = 1.0;
+    double maximumStaticStrainRate = 0.0;
+    double maximumThicknessError = 0.0;
+    double maximumFelsicFractionError = 0.0;
+    double maximumCrestPolarityMagnitude = 0.0;
+    double minimumSlabMarginPolarity = 1.0;
+    std::uint32_t crestSampleCount = 0U;
+    std::uint32_t flankSampleCount = 0U;
+    std::uint32_t slabMarginSampleCount = 0U;
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        maximumStaticStrainRate = std::max(
+            maximumStaticStrainRate,
+            std::max(std::abs(static_cast<double>(ridgeSnapshotFirst.signedConvergencePerSecond[cellIndex])),
+                     std::abs(static_cast<double>(ridgeSnapshotFirst.deviatoricShearRatePerSecond[cellIndex]))));
+        const double expectedThickness =
+            columns->basaltThicknessMeters[cellIndex] + columns->felsicThicknessMeters[cellIndex];
+        maximumThicknessError = std::max(
+            maximumThicknessError,
+            std::abs(static_cast<double>(ridgeSnapshotFirst.crustalThicknessMeters[cellIndex]) - expectedThickness));
+        const double silicateMass = columns->basaltMassKilograms[cellIndex] + columns->felsicMassKilograms[cellIndex];
+        const double expectedFelsicFraction =
+            silicateMass > 0.0 ? (columns->felsicMassKilograms[cellIndex] / silicateMass) : 0.0;
+        maximumFelsicFractionError =
+            std::max(maximumFelsicFractionError,
+                     std::abs(static_cast<double>(ridgeSnapshotFirst.felsicSilicateFraction[cellIndex]) -
+                              expectedFelsicFraction));
+
+        const double latitudeRadians = std::asin(std::clamp(grid.cellDirections[cellIndex].coordinateY, -1.0, 1.0));
+        const double northDistanceMeters = planetRadiusMeters * latitudeRadians;
+        if (std::abs(northDistanceMeters) < 1.2 * ridgeHalfWidthMeters) {
+            const double gaussianProfile = std::exp(-0.5 * (northDistanceMeters * northDistanceMeters) /
+                                                    (ridgeHalfWidthMeters * ridgeHalfWidthMeters));
+            const double analyticalSlopeNorth = -ridgePeakElevationMeters * gaussianProfile *
+                                                (northDistanceMeters / (ridgeHalfWidthMeters * ridgeHalfWidthMeters));
+            const double measuredSlopeEast = static_cast<double>(ridgeSnapshotFirst.topographicGradientEast[cellIndex]);
+            const double measuredSlopeNorth =
+                static_cast<double>(ridgeSnapshotFirst.topographicGradientNorth[cellIndex]);
+            maximumAnalyticalSlope = std::max(maximumAnalyticalSlope, std::abs(analyticalSlopeNorth));
+            maximumGradientError = std::max(maximumGradientError,
+                                            std::hypot(measuredSlopeEast, measuredSlopeNorth - analyticalSlopeNorth));
+
+            const double eastAxialAlignment =
+                std::abs(static_cast<double>(ridgeSnapshotFirst.principalStrikeEast[cellIndex]));
+            minimumCrestAndFlankEastAxialAlignment =
+                std::min(minimumCrestAndFlankEastAxialAlignment, eastAxialAlignment);
+            if (std::abs(northDistanceMeters) < 120'000.0) {
+                ++crestSampleCount;
+                maximumCrestPolarityMagnitude =
+                    std::max(maximumCrestPolarityMagnitude,
+                             std::abs(static_cast<double>(ridgeSnapshotFirst.scarpPolarityCrossStrike[cellIndex])));
+            } else {
+                ++flankSampleCount;
+            }
+            if (columns->slabPullForceNewtonsPerMeter[cellIndex] > 0.0) {
+                ++slabMarginSampleCount;
+                minimumSlabMarginPolarity =
+                    std::min(minimumSlabMarginPolarity,
+                             static_cast<double>(ridgeSnapshotFirst.scarpPolarityCrossStrike[cellIndex]));
+            }
+        }
+    }
+
+    if (currentTest.verbose) {
+        std::printf("  [deformation ridge] relGradErr=%.4f, minEastAlign=%.4f, maxCrestPol=%.3f, minSlabPol=%.3f\n",
+                    maximumGradientError / std::max(maximumAnalyticalSlope, 1.0e-30),
+                    minimumCrestAndFlankEastAxialAlignment, maximumCrestPolarityMagnitude, minimumSlabMarginPolarity);
+    }
+
+    const bool columnsUntouched =
+        (columns->elevationMeters == columnsBeforeEvaluation.elevationMeters) &&
+        (columns->plateVelocityEastMetersPerSecond == columnsBeforeEvaluation.plateVelocityEastMetersPerSecond) &&
+        (columns->plateVelocityNorthMetersPerSecond == columnsBeforeEvaluation.plateVelocityNorthMetersPerSecond) &&
+        (columns->basaltThicknessMeters == columnsBeforeEvaluation.basaltThicknessMeters) &&
+        (columns->felsicThicknessMeters == columnsBeforeEvaluation.felsicThicknessMeters) &&
+        (columns->edgeDamage == columnsBeforeEvaluation.edgeDamage) &&
+        (columns->slabPullForceNewtonsPerMeter == columnsBeforeEvaluation.slabPullForceNewtonsPerMeter);
+
+    const auto buffersBitwiseEqual = [](const std::vector<float>& first, const std::vector<float>& second) noexcept {
+        return first.size() == second.size() &&
+               std::memcmp(first.data(), second.data(), first.size() * sizeof(float)) == 0;
+    };
+    const bool snapshotBitwiseIdentical =
+        buffersBitwiseEqual(ridgeSnapshotFirst.signedConvergencePerSecond,
+                            ridgeSnapshotSecond.signedConvergencePerSecond) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.deviatoricShearRatePerSecond,
+                            ridgeSnapshotSecond.deviatoricShearRatePerSecond) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.principalStrikeEast, ridgeSnapshotSecond.principalStrikeEast) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.principalStrikeNorth, ridgeSnapshotSecond.principalStrikeNorth) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.topographicGradientEast, ridgeSnapshotSecond.topographicGradientEast) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.topographicGradientNorth,
+                            ridgeSnapshotSecond.topographicGradientNorth) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.scarpPolarityCrossStrike,
+                            ridgeSnapshotSecond.scarpPolarityCrossStrike) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.maximumIncidentEdgeDamage,
+                            ridgeSnapshotSecond.maximumIncidentEdgeDamage) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.crustalThicknessMeters, ridgeSnapshotSecond.crustalThicknessMeters) &&
+        buffersBitwiseEqual(ridgeSnapshotFirst.felsicSilicateFraction, ridgeSnapshotSecond.felsicSilicateFraction);
+
+    requireSimulationCondition(failures, maximumStaticStrainRate == 0.0,
+                               "Healed static zero-velocity ridge reports exact zero strain invariants");
+    // L4 Voronoi spacing d ~ 480 km on sigma = 1200 km gives O((d/sigma)^2 / 3) ~ 5-6% 2nd-order truncation error.
+    requireSimulationCondition(failures, maximumGradientError < 0.08 * maximumAnalyticalSlope,
+                               "Healed static ridge orthographic topographic gradient matches analytical slope");
+    requireSimulationCondition(
+        failures, crestSampleCount >= 10U && flankSampleCount >= 40U && minimumCrestAndFlankEastAxialAlignment > 0.985,
+        "Healed static ridge aligns principal strike parallel to ridge crest across both flanks and crest");
+    requireSimulationCondition(
+        failures,
+        slabMarginSampleCount >= 3U && minimumSlabMarginPolarity > 0.90 && maximumCrestPolarityMagnitude < 0.50,
+        "Slab-pull margin drives strong positive cross-strike scarp polarity while crest stays gentler");
+    requireSimulationCondition(failures, maximumThicknessError < 1.0e-2 && maximumFelsicFractionError < 1.0e-6,
+                               "Deformation snapshot reports exact crustalThicknessMeters and felsicSilicateFraction");
+    requireSimulationCondition(
+        failures, columnsUntouched && snapshotBitwiseIdentical,
+        "evaluateColumnDeformationField preserves PlanetColumns immutably and repeats bit-for-bit");
+
+    // 7f. Flat zero-velocity uniform-crust lithosphereFabric fallback aligns strike perpendicular to fabric gradient.
+    resetFlatBasaltState(*columns);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->lithosphereFabric[cellIndex] = grid.cellDirections[cellIndex].coordinateY;
+    }
+    const auto fabricFallbackSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
+    double minimumFabricEastAlignment = 1.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (std::abs(grid.cellDirections[cellIndex].coordinateY) > 0.08) {
+            continue;
+        }
+        minimumFabricEastAlignment =
+            std::min(minimumFabricEastAlignment,
+                     std::abs(static_cast<double>(fabricFallbackSnapshot.principalStrikeEast[cellIndex])));
+    }
+    requireSimulationCondition(
+        failures, minimumFabricEastAlignment > 0.995,
+        "Flat zero-velocity uniform crust stabilizes strike perpendicular to lithosphereFabric gradient");
+}
+
 } // namespace
 
 int runColumnGeodynamicsAuditTests() {
@@ -1320,6 +1768,7 @@ int runColumnGeodynamicsAuditTests() {
     runFlexureAuditChecks(failures, workQueue);
     runTectonicsAndMagmatismAuditChecks(failures, workQueue);
     runRigidPlateMultigridAuditChecks(failures, workQueue);
+    runColumnDeformationFieldAuditChecks(failures);
     return failures;
 }
 

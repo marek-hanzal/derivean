@@ -2,6 +2,7 @@
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
@@ -47,6 +48,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.isUniformElevation = true;
         relief.isUniformTemperature = true;
         relief.isUniformAlbedo = true;
+        relief.isUniformOpticalProperties = true;
         relief.hasSurfaceGaps = false;
         relief.hasPlasticDamage = false;
         relief.hasStratigraphy = false;
@@ -145,13 +147,24 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
     } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust || relief.hasAuthoritativeSurfaceWater ||
-               (relief.hasStratigraphy && !relief.isUniformElevation)) {
+               relief.processFields.valid || (relief.hasStratigraphy && !relief.isUniformElevation)) {
         relief.isUniformAlbedo = false;
     } else {
         const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();
         relief.isUniformAlbedo = std::ranges::all_of(relief.cellMatteAlbedoRgb, [&](const glm::vec3& value) noexcept {
             return value == firstAlbedo;
         });
+    }
+    if (relief.cellOpticalProperties.empty()) {
+        relief.isUniformOpticalProperties =
+            !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce && !relief.processFields.valid;
+    } else {
+        const SurfaceOpticalProperties firstOpticalProperties = relief.cellOpticalProperties.front();
+        relief.isUniformOpticalProperties =
+            !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce && !relief.processFields.valid &&
+            std::ranges::all_of(relief.cellOpticalProperties, [&](const SurfaceOpticalProperties& value) noexcept {
+                return surfaceOpticalPropertiesEqual(value, firstOpticalProperties);
+            });
     }
 }
 

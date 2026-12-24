@@ -59,6 +59,16 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         }
         needsBoundsRefresh = true;
     }
+    if (extracted->processFields.valid) {
+        builtPlanetary.processFields = extracted->processFields;
+        builtPlanetary.cellOpticalProperties = extracted->cellOpticalProperties;
+        needsBoundsRefresh = true;
+    }
+    if (extracted->hasAnyPartialMelt && builtPlanetary.cellLiquidMassFractions.empty()) {
+        builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
+        builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
+        needsBoundsRefresh = true;
+    }
     if (needsBoundsRefresh) {
         refreshPlanetarySurfaceReliefBounds(builtPlanetary);
     }

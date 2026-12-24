@@ -59,7 +59,9 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
             continuousGrid == nullptr ||
             continuousGrid->isWallEdgeLinearWithinTolerance(lineOrigin, lineTangent, strip.startSlot, segmentEndSlot);
         if (strip.endSlot == segmentStartSlot && (segmentEndSlot - strip.startSlot) <= maximumMergedCells &&
-            continuousEdgeLinear) {
+            continuousEdgeLinear &&
+            packedSurfaceOpticalAttributesMatch(strip.opticalProperties, rockCell.opticalProperties,
+                                                strip.minimumTemperatureKelvin, temperatureKelvin)) {
             const float nextMinimum = std::min(strip.minimumTemperatureKelvin, temperatureKelvin);
             const float nextMaximum = std::max(strip.maximumTemperatureKelvin, temperatureKelvin);
             if (nextMaximum - nextMinimum <= maximumMergedWallTemperatureSpanKelvin) {
@@ -91,18 +93,9 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
         for (auto& strip : strips) {
             if (!strip.active) {
                 const auto& span = spans[spanIndex];
-                strip = {true,
-                         reverseEndpoints,
-                         span.insideOverhangCavity,
-                         segmentStartSlot,
-                         segmentEndSlot,
-                         span.bottomLayer,
-                         span.topLayer,
-                         span.packedMatteAlbedo,
-                         temperatureKelvin,
-                         temperatureKelvin,
-                         temperatureKelvin * static_cast<float>(segmentCellCount),
-                         segmentCellCount};
+                strip = makeActiveWallStrip(reverseEndpoints, span.insideOverhangCavity, segmentStartSlot,
+                                            segmentEndSlot, span.bottomLayer, span.topLayer, span.packedMatteAlbedo,
+                                            temperatureKelvin, rockCell.opticalProperties);
                 break;
             }
         }
@@ -136,8 +129,9 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
             [&](const ExposedWallSpan& span) {
                 appendRegionalSurfaceWallPacked(
                     destination, chunk, startVertex, endVertex, span.bottomLayer * surfaceVoxelHeightMeters,
-                    span.topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin, span.packedMatteAlbedo,
-                    span.insideOverhangCavity, continuousGrid != nullptr ? &geomorphWord : nullptr);
+                    span.topLayer * surfaceVoxelHeightMeters, packSampledCellTemperatureWord(rock),
+                    span.packedMatteAlbedo, span.insideOverhangCavity,
+                    continuousGrid != nullptr ? &geomorphWord : nullptr);
             },
             continuousGrid, firstVertex, secondVertex);
     };
@@ -158,6 +152,7 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
                                                readSurfaceCellPackedAlbedo(secondRock)) &&
                 isSurfaceCellContinuousLiquidWater(firstRock) == isSurfaceCellContinuousLiquidWater(firstNeighbor) &&
                 isSurfaceCellContinuousLiquidWater(secondRock) == isSurfaceCellContinuousLiquidWater(secondNeighbor) &&
+                sampledCellsOpticalAttributesMatch(firstRock, secondRock) &&
                 std::abs(firstRock.surfaceTemperatureKelvin - secondRock.surfaceTemperatureKelvin) <=
                     maximumMergedWallTemperatureSpanKelvin;
             if (pairCanCoalesce) {

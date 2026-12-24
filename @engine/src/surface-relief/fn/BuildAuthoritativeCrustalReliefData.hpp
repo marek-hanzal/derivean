@@ -4,6 +4,8 @@
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
+#include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -45,10 +47,12 @@ struct AuthoritativeCrustalReliefData {
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellTopMatteAlbedosRgb;
+    std::vector<SurfaceOpticalProperties> cellOpticalProperties;
     std::vector<CellStratigraphySummary> cellStratigraphy;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
     SurfaceHydrosphereReliefFields hydrosphere;
+    SurfaceProcessReliefFields processFields{};
 };
 
 [[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
