@@ -5,6 +5,7 @@ static const uint waterVoxelQuantizedElevationOffsetWords = 1u;
 static const uint waterVoxelAttributeOffsetWords = 65u;
 static const uint waterVoxelContinuousElevationOffsetWords = 129u;
 static const uint waterWallDrawWords = 4u;
+static const float minimumVisibleWaterPresenceWeight = 0.01;
 
 float evaluateWaterGeomorphFactor(float eyeDistanceMeters) {
     const float startMeters = uniforms.geomorphAndOutputParameters.x;
@@ -69,7 +70,11 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
         const float2 cellOriginChartMeters = chunkHeader.xy + float2(roofVertex.cell) * spacingMeters;
         const float3 cellOriginPoint =
             projectElevatedRoof(cellOriginChartMeters, cellOriginElevationMeters, planetRadiusMeters);
-        if (evaluateWaterGeomorphFactor(length(cellOriginPoint - uniforms.eyeMetersAndRadius.xyz)) <= 0.01) {
+        // WaterVoxelRoof binds discard-free PlanetWaterSurfaceInterior.frag.slang, so degenerate the entire cell
+        // whenever its shoreline presence falls below PlanetWaterSurface.frag.slang's 0.01 cutoff.
+        const float cellOriginMorph =
+            evaluateWaterGeomorphFactor(length(cellOriginPoint - uniforms.eyeMetersAndRadius.xyz));
+        if (smoothstep(0.05, 0.95, cellOriginMorph) < minimumVisibleWaterPresenceWeight) {
             return makeDegenerateWaterVertexOutput();
         }
     }
@@ -106,7 +111,7 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
                                       spacingMeters, planetRadiusMeters));
         float4 outputWaterAttributes = cellAttributes.waterAttributes;
         if (morphOnlyShoreline) {
-            outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
+            outputWaterAttributes.y = max(smoothstep(0.05, 0.95, morph), minimumVisibleWaterPresenceWeight);
         }
         return buildWaterVertexOutput(
             0.5 * (projectWaterSurfaceClip(firstPoint) + projectWaterSurfaceClip(secondPoint)), continuousNormal,
@@ -127,7 +132,7 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
         planetRadiusMeters);
     float4 outputWaterAttributes = cellAttributes.waterAttributes;
     if (morphOnlyShoreline) {
-        outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
+        outputWaterAttributes.y = max(smoothstep(0.05, 0.95, morph), minimumVisibleWaterPresenceWeight);
     }
     return buildWaterVertexOutput(
         projectWaterSurfaceClip(chartPointMeters), continuousNormal, chartPointMeters, chartMeters, elevationMeters,

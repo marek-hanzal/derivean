@@ -61,6 +61,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
         (1.0 / 16.0);
     const float scatterWeight = uniforms.inverseDestinationAndScatterWeight.z;
     const float3 existingRadiance = destinationTexture[threadIdentifier.xy].rgb;
-    const float3 accumulatedRadiance = existingRadiance + max(tentFiltered, float3(0.0, 0.0, 0.0)) * scatterWeight;
+    const float3 accumulatedRadiance = min(
+        existingRadiance + max(tentFiltered, float3(0.0, 0.0, 0.0)) * scatterWeight,
+        float3(65000.0, 65000.0, 65000.0));
     destinationTexture[threadIdentifier.xy] = float4(accumulatedRadiance, 1.0);
 }

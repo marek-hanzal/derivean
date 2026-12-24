@@ -17,4 +17,6 @@ namespace derivean::render::world {
                                                          std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                                          std::size_t& uploadedBytesOut);
 
+void finishSurfaceStaticArenaSubmission(SurfaceStaticGpuArenaState& arenaState, bool wasSubmitted) noexcept;
+
 } // namespace derivean::render::world

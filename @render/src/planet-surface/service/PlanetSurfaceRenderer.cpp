@@ -170,8 +170,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             device_, commands, staticUploadRequired, dynamicUploadRequired, staticBuffer_, dynamicBuffer_,
             resolvedStaticEntries_, resolvedDynamicEntries_, dynamicVoxelRenderer_, volumetricPlumeRenderer_, explorer,
             preparedFrame.explorerView, radiusMeters, options, lastUploadedGeometryBytes_)) {
-        surfaceClipmap_.finishSubmission(false);
-        oceanWaveFieldTextures_.finishSubmission(false);
+        finishSubmission(false);
         return false;
     }
 
@@ -201,10 +200,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .drawOptions = &options,
     };
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
-        surfaceClipmap_.finishSubmission(false);
-        oceanWaveFieldTextures_.finishSubmission(false);
-        atmosphereLookupTextures_.finishSubmission(false);
-        waterSurfaceRenderer_.finishSubmission(false);
+        finishSubmission(false);
         return false;
     }
 
@@ -235,6 +231,8 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     pendingUploadedStaticChunks_.clear();
     pendingUploadedStaticEpoch_ = 0U;
     hasPendingStaticUpload_ = hasPendingDynamicUpload_ = false;
+    finishSurfaceGeometryGpuBufferSubmission(staticBuffer_, wasSubmitted);
+    finishSurfaceGeometryGpuBufferSubmission(dynamicBuffer_, wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);

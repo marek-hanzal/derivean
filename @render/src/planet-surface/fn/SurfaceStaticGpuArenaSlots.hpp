@@ -66,8 +66,9 @@ inline void resetSurfaceStaticArenaState(SurfaceStaticGpuArenaState& arenaState)
     arenaState.arenaHighWaterWords = 0U;
 }
 
-inline void reclaimStaleArenaSlots(SurfaceStaticGpuArenaState& arenaState, std::uint64_t currentSequence,
-                                   std::uint64_t graceUploads = arenaSlotReclamationGraceUploads) {
+[[nodiscard]] inline bool reclaimStaleArenaSlots(SurfaceStaticGpuArenaState& arenaState, std::uint64_t currentSequence,
+                                                 std::uint64_t graceUploads = arenaSlotReclamationGraceUploads) {
+    bool reclaimedAny = false;
     for (auto iterator = arenaState.residentSlots.begin(); iterator != arenaState.residentSlots.end();) {
         const SurfaceArenaChunkSlot& slot = iterator->second;
         if (currentSequence >= slot.lastUsedUploadSequence + graceUploads) {
@@ -89,10 +90,12 @@ inline void reclaimStaleArenaSlots(SurfaceStaticGpuArenaState& arenaState, std::
                 arenaState.freeWallBlockSlotWords[slot.waterWallBucketIndex].push_back(slot.waterWallBaseWord);
             }
             iterator = arenaState.residentSlots.erase(iterator);
+            reclaimedAny = true;
         } else {
             ++iterator;
         }
     }
+    return reclaimedAny;
 }
 
 [[nodiscard]] inline std::uint32_t allocateFixedSizeArenaSlot(std::vector<std::uint32_t>& freeSlotWords,

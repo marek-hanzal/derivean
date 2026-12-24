@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/PrepareRegionalImpactCraterSet.hpp"
 #include "crustal-impacts/schema/RegionalImpactCraterSet.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -22,12 +23,12 @@ namespace derivean::engine::surfaceExplorer {
 
 // Prepares a conservative RegionalImpactCraterSet (and optional convex SingleDelaunayTriangleRegion fast path)
 // covering [minimumChartMeters, maximumChartMeters] so every interior sample preserves exact parity.
-inline void prepareChartRegionImpactCraters(const PlanetarySurfaceRelief& planetary, const SurfaceExplorer& explorer,
-                                            double radiusMeters, glm::dvec2 minimumChartMeters,
-                                            glm::dvec2 maximumChartMeters,
-                                            simulation::crustalImpacts::RegionalImpactCraterSet& regionSetOut,
-                                            std::uint32_t* hintTriangleIndexInOut = nullptr,
-                                            SingleDelaunayTriangleRegion* singleTriangleOut = nullptr) {
+inline void prepareChartRegionImpactCraters(
+    const PlanetarySurfaceRelief& planetary, const SurfaceExplorer& explorer, double radiusMeters,
+    glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,
+    simulation::crustalImpacts::RegionalImpactCraterSet& regionSetOut, std::uint32_t* hintTriangleIndexInOut = nullptr,
+    SingleDelaunayTriangleRegion* singleTriangleOut = nullptr,
+    std::uint32_t endBandIndex = simulation::crustalImpacts::mesoscaleBandCount) {
     regionSetOut.valid = false;
     if (singleTriangleOut != nullptr) {
         singleTriangleOut->valid = false;
@@ -194,7 +195,7 @@ inline void prepareChartRegionImpactCraters(const PlanetarySurfaceRelief& planet
 
     simulation::crustalImpacts::prepareRegionalImpactCraterSet(
         *planetary.grid, *planetary.impactCatalog, *planetary.impactSpatialIndex, centerDirection,
-        maximumCornerArcMeters * 1.02, boundaryDirections, centerLocation.nearestCellIndex, regionSetOut);
+        maximumCornerArcMeters * 1.02, boundaryDirections, centerLocation.nearestCellIndex, regionSetOut, endBandIndex);
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -29,6 +29,13 @@ using namespace detail;
     return true;
 }
 
+void clearLastArenaUploadRecord(SurfaceStaticGpuArenaState& arenaState) noexcept {
+    arenaState.hasLastUploadRecord = false;
+    arenaState.lastUploadChunkRevisions.clear();
+    arenaState.lastUploadDirtyChunkIndices.clear();
+    arenaState.lastUploadWasFullRebuild = false;
+}
+
 void recordLastUploadChunkRevisions(SurfaceStaticGpuArenaState& arenaState,
                                     std::span<const CachedSurfaceChunkGeometry* const> chunks, bool wasFullRebuild) {
     arenaState.lastUploadChunkRevisions.resize(chunks.size());
@@ -41,11 +48,38 @@ void recordLastUploadChunkRevisions(SurfaceStaticGpuArenaState& arenaState,
 
 } // namespace
 
+void finishSurfaceStaticArenaSubmission(SurfaceStaticGpuArenaState& arenaState, bool wasSubmitted) noexcept {
+    if (wasSubmitted) {
+        arenaState.hasPendingArenaMutation = false;
+        if (!arenaState.hasPendingDirectUpload) {
+            arenaState.requiresFullRebuild = false;
+        }
+        arenaState.hasPendingDirectUpload = false;
+        clearLastArenaUploadRecord(arenaState);
+        return;
+    }
+    if (arenaState.hasPendingArenaMutation) {
+        resetSurfaceStaticArenaState(arenaState);
+        arenaState.requiresFullRebuild = true;
+    } else if (arenaState.hasPendingDirectUpload) {
+        arenaState.requiresFullRebuild = true;
+    }
+    arenaState.hasPendingArenaMutation = false;
+    arenaState.hasPendingDirectUpload = false;
+    clearLastArenaUploadRecord(arenaState);
+}
+
 bool canUploadSurfaceChunksViaPersistentArena(std::span<const CachedSurfaceChunkGeometry* const> chunks) noexcept {
     std::uint32_t unusedBucketIndex = 0U;
     std::uint32_t unusedBucketCapacityWords = 0U;
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
         if (entry == nullptr || entry->geometryRevision == 0U) {
+            return false;
+        }
+        if ((entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
+             entry->heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) ||
+            (entry->roofKind == SurfaceChunkRoofKind::Mixed &&
+             entry->mixedRoofWords.size() != mixedSurfaceChunkDrawWords)) {
             return false;
         }
         if (!computeArenaWallBucket(static_cast<std::uint32_t>(entry->wallWords.size()), unusedBucketIndex,
@@ -68,16 +102,36 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
                                            std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                            std::size_t& uploadedBytesOut) {
     SurfaceStaticGpuArenaState& arenaState = buffer.arenaState;
-    if (buffer.storageBuffer != nullptr && matchesLastUploadChunkRevisions(arenaState, chunks)) {
+    const auto failAndRequireFullRebuild = [&]() noexcept {
+        resetSurfaceStaticArenaState(arenaState);
+        arenaState.requiresFullRebuild = true;
+        arenaState.hasPendingArenaMutation = false;
+        arenaState.hasPendingDirectUpload = false;
+        clearLastArenaUploadRecord(arenaState);
+        buffer.drawCounts = {};
+        uploadedBytesOut = 0U;
+        return false;
+    };
+
+    if (buffer.storageBuffer != nullptr && !arenaState.requiresFullRebuild &&
+        matchesLastUploadChunkRevisions(arenaState, chunks)) {
         std::uint32_t transientWordCount = 0U;
         const SurfaceGeometryDrawCounts counts =
             computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
-        if (arenaState.lastUploadWasFullRebuild) {
-            return stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts, uploadedBytesOut);
+        const bool uploaded =
+            arenaState.lastUploadWasFullRebuild
+                ? stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts, uploadedBytesOut)
+                : stageAndUploadIncrementalArenaDelta(device, commands, buffer, chunks,
+                                                      arenaState.lastUploadDirtyChunkIndices, counts,
+                                                      transientWordCount, uploadedBytesOut);
+        if (!uploaded) {
+            return failAndRequireFullRebuild();
         }
-        return stageAndUploadIncrementalArenaDelta(device, commands, buffer, chunks,
-                                                   arenaState.lastUploadDirtyChunkIndices, counts, transientWordCount,
-                                                   uploadedBytesOut);
+        if (arenaState.lastUploadWasFullRebuild || !arenaState.lastUploadDirtyChunkIndices.empty()) {
+            arenaState.hasPendingArenaMutation = true;
+        }
+        arenaState.hasPendingDirectUpload = false;
+        return true;
     }
 
     const std::uint64_t nextSequence = arenaState.uploadSequence + 1U;
@@ -108,26 +162,35 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
     constexpr std::uint32_t warmHorizonTargetArenaBytes = 64U * 1024U * 1024U;
     constexpr std::uint32_t maximumPersistentArenaBytes = 64U * 1024U * 1024U;
     constexpr std::size_t proactiveSlotReclamationThreshold = 12'288U;
-    bool fullRebuildRequired = buffer.storageBuffer == nullptr || totalArenaEligibleWords == 0U ||
+    bool fullRebuildRequired = buffer.storageBuffer == nullptr || arenaState.requiresFullRebuild ||
+                               arenaState.hasPendingArenaMutation || totalArenaEligibleWords == 0U ||
                                residentHitWords * 4U < totalArenaEligibleWords;
+    bool reclaimedAnySlot = false;
     std::uint32_t requestedGrowthCapacityBytes = 0U;
     if (!fullRebuildRequired) {
         if (arenaState.residentSlots.size() > proactiveSlotReclamationThreshold && !missingChunkIndices.empty()) {
-            reclaimStaleArenaSlots(arenaState, nextSequence, arenaSlotReclamationGraceUploads);
+            reclaimedAnySlot =
+                reclaimStaleArenaSlots(arenaState, nextSequence, arenaSlotReclamationGraceUploads) || reclaimedAnySlot;
         }
         const std::uint32_t capacityWords = buffer.capacityBytes / static_cast<std::uint32_t>(sizeof(glm::vec4));
         std::uint32_t extraBumpWords = estimateExtraBumpWordsForMissingChunks(arenaState, chunks, missingChunkIndices);
-        if (arenaState.arenaHighWaterWords + extraBumpWords + transientWordCount > capacityWords) {
-            reclaimStaleArenaSlots(arenaState, nextSequence, arenaSlotReclamationGraceUploads);
+        const auto exceedsArenaCapacity = [&](std::uint32_t bumpWords) noexcept {
+            const std::uint64_t projected =
+                static_cast<std::uint64_t>(arenaState.arenaHighWaterWords) + bumpWords + transientWordCount;
+            return projected > capacityWords || projected > maximumAddressableSurfaceArenaWords;
+        };
+        if (exceedsArenaCapacity(extraBumpWords)) {
+            reclaimedAnySlot =
+                reclaimStaleArenaSlots(arenaState, nextSequence, arenaSlotReclamationGraceUploads) || reclaimedAnySlot;
             extraBumpWords = estimateExtraBumpWordsForMissingChunks(arenaState, chunks, missingChunkIndices);
-            if (arenaState.arenaHighWaterWords + extraBumpWords + transientWordCount > capacityWords &&
-                buffer.capacityBytes >= warmHorizonTargetArenaBytes) {
-                reclaimStaleArenaSlots(arenaState, nextSequence, emergencyArenaSlotReclamationGraceUploads);
+            if (exceedsArenaCapacity(extraBumpWords) && buffer.capacityBytes >= warmHorizonTargetArenaBytes) {
+                reclaimedAnySlot =
+                    reclaimStaleArenaSlots(arenaState, nextSequence, emergencyArenaSlotReclamationGraceUploads) ||
+                    reclaimedAnySlot;
                 extraBumpWords = estimateExtraBumpWordsForMissingChunks(arenaState, chunks, missingChunkIndices);
             }
         }
-        const std::uint32_t projectedWords = arenaState.arenaHighWaterWords + extraBumpWords + transientWordCount;
-        if (projectedWords > capacityWords || projectedWords > maximumAddressableSurfaceArenaWords) {
+        if (exceedsArenaCapacity(extraBumpWords)) {
             fullRebuildRequired = true;
             if (buffer.capacityBytes < maximumPersistentArenaBytes) {
                 requestedGrowthCapacityBytes = std::min(maximumPersistentArenaBytes, buffer.capacityBytes * 2U);
@@ -149,9 +212,10 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
             computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
         if (!stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts, uploadedBytesOut,
                                              requestedGrowthCapacityBytes)) {
-            arenaState.hasLastUploadRecord = false;
-            return false;
+            return failAndRequireFullRebuild();
         }
+        arenaState.hasPendingArenaMutation = true;
+        arenaState.hasPendingDirectUpload = false;
         arenaState.lastUploadDirtyChunkIndices.clear();
         recordLastUploadChunkRevisions(arenaState, chunks, true);
         return true;
@@ -166,9 +230,12 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
         computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
     if (!stageAndUploadIncrementalArenaDelta(device, commands, buffer, chunks, missingChunkIndices, counts,
                                              transientWordCount, uploadedBytesOut)) {
-        arenaState.hasLastUploadRecord = false;
-        return false;
+        return failAndRequireFullRebuild();
     }
+    if (!missingChunkIndices.empty() || reclaimedAnySlot) {
+        arenaState.hasPendingArenaMutation = true;
+    }
+    arenaState.hasPendingDirectUpload = false;
     arenaState.lastUploadDirtyChunkIndices = std::move(missingChunkIndices);
     recordLastUploadChunkRevisions(arenaState, chunks, false);
     return true;

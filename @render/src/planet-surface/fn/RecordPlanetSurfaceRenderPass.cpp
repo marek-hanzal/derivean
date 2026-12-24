@@ -45,10 +45,19 @@ bool uploadPlanetSurfaceFrameResources(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     double radiusMeters, const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut) {
     uploadedGeometryBytesOut = 0U;
+    const auto rollbackUploadedGeometry = [&]() noexcept {
+        if (staticUploadRequired) {
+            finishSurfaceGeometryGpuBufferSubmission(staticGeometryBuffer, false);
+        }
+        if (dynamicUploadRequired) {
+            finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
+        }
+    };
     if (staticUploadRequired) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, staticGeometryBuffer, resolvedStaticEntries,
                                                   uploadedBytes)) {
+            rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
@@ -57,15 +66,15 @@ bool uploadPlanetSurfaceFrameResources(
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, dynamicGeometryBuffer, resolvedDynamicEntries,
                                                   uploadedBytes)) {
+            rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
     }
-    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels)) {
-        return false;
-    }
-    if (!volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
+    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels) ||
+        !volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
                                                  options.volumetricPlumes)) {
+        rollbackUploadedGeometry();
         return false;
     }
     return true;

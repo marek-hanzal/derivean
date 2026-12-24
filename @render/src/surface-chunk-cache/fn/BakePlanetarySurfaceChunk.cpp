@@ -71,9 +71,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         planetary.hasAuthoritativeSurfaceWater ||
         (activeRelief->localFlow && activeRelief->localFlow->fluidKind == SurfaceFlowFluidKind::Water);
     const bool separateTranslucentWater = worldHasLiquidWater && (chunk.z <= maximumTranslucentWaterChunkMeters);
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     if (chunk.z >= continuousHeightfieldMinimumChunkMeters ||
-        (highSpeedFlight && !usesReliefOverlay && !planetary.hasSurfaceGaps)) {
+        canUseHighSpeedFineHeightfield(explorer, &relief, &planetary)) {
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, *activeRelief, planetary, explorer, radiusMeters,
                                        usesReliefOverlay, &magmaCrustContext, separateTranslucentWater);
         output.bakedAsHighSpeedHeightfield = chunk.z < continuousHeightfieldMinimumChunkMeters;

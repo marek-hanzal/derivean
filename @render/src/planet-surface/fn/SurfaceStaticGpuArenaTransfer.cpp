@@ -62,10 +62,15 @@ bool stageAndUploadFullArenaSnapshot(SDL_GPUDevice* device, SDL_GPUCommandBuffer
                                      std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                      const SurfaceGeometryDrawCounts& counts, std::size_t& uploadedBytesOut,
                                      std::uint32_t minimumStorageCapacityBytes) {
-    if (counts.totalWordCount == 0U || counts.totalWordCount > maximumAddressableSurfaceArenaWords) {
+    if (counts.totalWordCount == 0U) {
         buffer.drawCounts = counts;
         uploadedBytesOut = 0U;
-        return counts.totalWordCount == 0U;
+        return true;
+    }
+    if (counts.totalWordCount > maximumAddressableSurfaceArenaWords) {
+        buffer.drawCounts = {};
+        uploadedBytesOut = 0U;
+        return false;
     }
     const std::uint32_t totalBytes = counts.totalWordCount * static_cast<std::uint32_t>(sizeof(glm::vec4));
     const std::uint32_t requestedStorageBytes = std::max(totalBytes, minimumStorageCapacityBytes);
@@ -126,20 +131,31 @@ bool stageAndUploadIncrementalArenaDelta(SDL_GPUDevice* device, SDL_GPUCommandBu
                                          std::span<const std::size_t> dirtyChunkIndices,
                                          const SurfaceGeometryDrawCounts& counts, std::uint32_t transientWordCount,
                                          std::size_t& uploadedBytesOut) {
+    if (counts.totalWordCount > maximumAddressableSurfaceArenaWords) {
+        buffer.drawCounts = {};
+        uploadedBytesOut = 0U;
+        return false;
+    }
     const SurfaceStaticGpuArenaState& arenaState = buffer.arenaState;
-    std::uint32_t dirtyWordCount = 0U;
+    std::uint64_t dirtyWordCount = 0U;
     for (const std::size_t chunkIndex : dirtyChunkIndices) {
         const SurfaceArenaChunkSlot& slot = arenaState.residentSlots.at(chunks[chunkIndex]->geometryRevision);
-        dirtyWordCount += slot.roofWordCount + slot.wallWordCount + slot.waterSurfaceWordCount +
-                          slot.waterVoxelRoofWordCount + slot.waterWallWordCount;
+        dirtyWordCount += static_cast<std::uint64_t>(slot.roofWordCount) + slot.wallWordCount +
+                          slot.waterSurfaceWordCount + slot.waterVoxelRoofWordCount + slot.waterWallWordCount;
     }
-    const std::uint32_t totalStagedWords = dirtyWordCount + transientWordCount;
+    const std::uint64_t totalStagedWords = dirtyWordCount + transientWordCount;
     if (totalStagedWords == 0U) {
         buffer.drawCounts = counts;
         uploadedBytesOut = 0U;
         return true;
     }
-    const std::uint32_t totalStagedBytes = totalStagedWords * static_cast<std::uint32_t>(sizeof(glm::vec4));
+    if (totalStagedWords > maximumAddressableSurfaceArenaWords) {
+        buffer.drawCounts = {};
+        uploadedBytesOut = 0U;
+        return false;
+    }
+    const std::uint32_t totalStagedBytes =
+        static_cast<std::uint32_t>(totalStagedWords) * static_cast<std::uint32_t>(sizeof(glm::vec4));
     if (!ensureSurfaceTransferBufferCapacity(device, buffer, totalStagedBytes)) {
         return false;
     }

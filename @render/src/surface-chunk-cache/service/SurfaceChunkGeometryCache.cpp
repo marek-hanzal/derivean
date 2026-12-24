@@ -110,8 +110,9 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<CachedSurfaceChunkGeometry*> warmResolvedEntries;
-    collectMissingAndStaleStaticSurfaceChunks(staticChunks, staticEntries_, magmaCrustContext, missingChunks,
-                                              missingKeys, &warmResolvedEntries, isHighSpeedSurfaceFlight(explorer));
+    collectMissingAndStaleStaticSurfaceChunks(
+        staticChunks, staticEntries_, magmaCrustContext, missingChunks, missingKeys, &warmResolvedEntries,
+        !uniformPlanet && canUseHighSpeedFineHeightfield(explorer, relief, planetary));
 
     if (!missingChunks.empty()) {
         remeshedCountOut = missingChunks.size();

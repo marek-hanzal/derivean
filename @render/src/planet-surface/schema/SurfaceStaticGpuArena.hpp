@@ -45,6 +45,9 @@ struct SurfaceStaticGpuArenaState {
     std::vector<std::size_t> lastUploadDirtyChunkIndices;
     bool lastUploadWasFullRebuild = false;
     bool hasLastUploadRecord = false;
+    bool hasPendingArenaMutation = false;
+    bool hasPendingDirectUpload = false;
+    bool requiresFullRebuild = false;
 };
 
 } // namespace derivean::render::world

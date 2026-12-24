@@ -31,7 +31,11 @@ void collectMissingAndStaleStaticSurfaceChunks(
         const glm::vec4 chunk = staticChunks[chunkIndex];
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
         auto iterator = staticEntries.find(key);
-        if (iterator == staticEntries.end() || (!highSpeedFlight && iterator->second.bakedAsHighSpeedHeightfield)) {
+        const bool staleHighSpeedMode =
+            iterator != staticEntries.end() && ((!highSpeedFlight && iterator->second.bakedAsHighSpeedHeightfield) ||
+                                                (highSpeedFlight && chunk.z < continuousHeightfieldMinimumChunkMeters &&
+                                                 iterator->second.roofKind != SurfaceChunkRoofKind::Heightfield));
+        if (iterator == staticEntries.end() || staleHighSpeedMode) {
             missingChunksOut.push_back(chunk);
             missingKeysOut.push_back(key);
         } else {
@@ -101,9 +105,7 @@ void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
             return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
         });
     }
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
-    const bool skipPlanForSupersonicFineChunks =
-        highSpeedFlight && !hasLiveBolideCraters && !hasLiveSeismicEdits && !planetary->hasSurfaceGaps;
+    const bool skipPlanForSupersonicFineChunks = canUseHighSpeedFineHeightfield(explorer, relief, planetary);
     const auto bakeScheduledSlot = [&](std::size_t slot, std::uint32_t& workerHintTriangleIndex) {
         const std::size_t chunkIndex = scheduledIndices[slot];
         const glm::vec4 chunk = missingChunks[chunkIndex];

@@ -47,21 +47,29 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
                                                      std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                                      std::size_t& uploadedBytesOut) {
     buffer.arenaState = {};
+    buffer.arenaState.requiresFullRebuild = true;
+    buffer.arenaState.hasPendingDirectUpload = true;
     const SurfaceGeometryDrawCounts counts = computeDirectDrawCounts(chunks);
     if (counts.totalWordCount == 0U) {
         buffer.drawCounts = counts;
         return true;
     }
+    const auto failDirectUpload = [&]() noexcept {
+        buffer.drawCounts = {};
+        buffer.arenaState.hasPendingDirectUpload = false;
+        uploadedBytesOut = 0U;
+        return false;
+    };
 
     const std::uint32_t byteCount = counts.totalWordCount * static_cast<std::uint32_t>(sizeof(glm::vec4));
     if (!ensureSurfaceStorageBufferCapacity(device, buffer, byteCount, false) ||
         !ensureSurfaceTransferBufferCapacity(device, buffer, byteCount)) {
-        return false;
+        return failDirectUpload();
     }
 
     void* mappedMemory = SDL_MapGPUTransferBuffer(device, buffer.transferBuffer, true);
     if (mappedMemory == nullptr) {
-        return false;
+        return failDirectUpload();
     }
     auto* writeCursor = static_cast<glm::vec4*>(mappedMemory);
     copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount);
@@ -112,7 +120,7 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
     SDL_UnmapGPUTransferBuffer(device, buffer.transferBuffer);
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
-        return false;
+        return failDirectUpload();
     }
     const SDL_GPUTransferBufferLocation source{buffer.transferBuffer, 0U};
     const SDL_GPUBufferRegion destination{buffer.storageBuffer, 0U, byteCount};
@@ -145,12 +153,19 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
     if (chunks.empty()) {
         buffer.drawCounts = {};
         buffer.arenaState.hasLastUploadRecord = false;
+        buffer.arenaState.lastUploadChunkRevisions.clear();
+        buffer.arenaState.lastUploadDirtyChunkIndices.clear();
+        buffer.arenaState.lastUploadWasFullRebuild = false;
         return true;
     }
     if (canUploadSurfaceChunksViaPersistentArena(chunks)) {
         return uploadSurfaceChunksViaPersistentArena(device, commands, buffer, chunks, uploadedBytesOut);
     }
     return uploadCachedSurfaceChunksDirectly(device, commands, buffer, chunks, uploadedBytesOut);
+}
+
+void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, bool wasSubmitted) noexcept {
+    finishSurfaceStaticArenaSubmission(buffer.arenaState, wasSubmitted);
 }
 
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,

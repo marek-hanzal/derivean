@@ -16,7 +16,9 @@
 
 namespace derivean::render::world {
 
-inline constexpr std::uint32_t maximumAddressableSurfaceArenaWords = 0x1FFFFFFFU;
+// Cap arena words below 2 GiB (0x07FFFFFF * 16 B = 0x7FFFFFF0 B) so 32-bit DXIL byte offsets and std::bit_ceil stay
+// strictly within uint32_t while fitting cleanly inside the 29-bit safe-float payload mask.
+inline constexpr std::uint32_t maximumAddressableSurfaceArenaWords = 0x07FFFFFFU;
 inline constexpr std::uint32_t surfaceArenaWaterIndirectionBit = 0x80000000U;
 
 [[nodiscard]] inline bool isRegularIndexedHeightfieldChunk(const CachedSurfaceChunkGeometry& entry) noexcept {
