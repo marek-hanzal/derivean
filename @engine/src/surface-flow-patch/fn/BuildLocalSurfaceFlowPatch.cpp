@@ -141,6 +141,7 @@ void initializeLocalSurfaceFlowPatch(
         .minimumSurfaceThermalSkinMeters = simulation::surfaceFlow::defaultSurfaceThermalSkinMeters,
         .conjugateGradientRelativeTolerance = 1.0e-9,
         .maximumConjugateGradientIterations = 128U,
+        .freeSurfaceImplicitnessTheta = isWaterFluid ? 0.55 : 1.0,
         .enableThermalEvolution = !isWaterFluid,
         .enablePhaseExchange = !isWaterFluid,
         .coolDryBedSurface = !isWaterFluid,

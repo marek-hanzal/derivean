@@ -100,4 +100,52 @@ inline void synthesizeSingleOceanWaveScaleGrid(std::span<const OceanWaveSpectral
     populatedOut = true;
 }
 
+// Computes the exact energy-weighted root-mean-square stereographic wavenumber [rad/m] of one synthesized 64x64 JONSWAP
+// scale tile so spatial gradients of the cached analytic Hilbert conjugate (grad H = sum k_vec * eta_k) normalize
+// cleanly into the 2D multi-directional wave propagation flux vector sum (k_hat * eta_k) with zero extra IFFTs.
+[[nodiscard]] inline double computeOceanWaveScaleRootMeanSquareWavenumber(
+    std::size_t scaleIndex, double peakWavenumberRadiansPerMeter) noexcept {
+    if (scaleIndex >= oceanWaveScaleCount || !std::isfinite(peakWavenumberRadiansPerMeter) ||
+        !(peakWavenumberRadiansPerMeter > 0.0)) {
+        return 0.0;
+    }
+
+    struct CachedScaleWavenumber {
+        bool valid = false;
+        double peakWavenumber = 0.0;
+        double rootMeanSquareWavenumber = 0.0;
+    };
+
+    thread_local std::array<CachedScaleWavenumber, oceanWaveScaleCount> scaleCache{};
+    CachedScaleWavenumber& entry = scaleCache[scaleIndex];
+    if (entry.valid && entry.peakWavenumber == peakWavenumberRadiansPerMeter) {
+        return entry.rootMeanSquareWavenumber;
+    }
+
+    const OceanWaveScaleGeometryTables& geometry = getOceanWaveScaleGeometryTables();
+    const auto& modes = geometry.activeModes[scaleIndex];
+    const std::size_t modeCount = geometry.activeModeCounts[scaleIndex];
+    const double inverseRootPeakWavenumber = 1.0 / std::sqrt(peakWavenumberRadiansPerMeter);
+    double totalWeight = 0.0;
+    double wavenumberSquaredWeight = 0.0;
+    for (std::size_t modeIndex = 0U; modeIndex < modeCount; ++modeIndex) {
+        const OceanWaveSpectralModeGeometry& mode = modes[modeIndex];
+        const double rootWavenumber = static_cast<double>(mode.rootWavenumber);
+        const double frequencyRatio = rootWavenumber * inverseRootPeakWavenumber;
+        const double jonswapShape = evaluateJonswapSpectralShape(frequencyRatio, 1.0, jonswapPeakEnhancementGamma);
+        if (!(jonswapShape > 1.0e-18)) {
+            continue;
+        }
+        const double modeWeight = static_cast<double>(mode.spectralJacobianWeight) * jonswapShape;
+        const double wavenumber = rootWavenumber * rootWavenumber;
+        totalWeight += modeWeight;
+        wavenumberSquaredWeight += modeWeight * wavenumber * wavenumber;
+    }
+    const double rootMeanSquareWavenumber = (totalWeight > 1.0e-24 && wavenumberSquaredWeight > 0.0)
+                                                ? std::sqrt(wavenumberSquaredWeight / totalWeight)
+                                                : 0.0;
+    entry = {true, peakWavenumberRadiansPerMeter, rootMeanSquareWavenumber};
+    return rootMeanSquareWavenumber;
+}
+
 } // namespace derivean::simulation::columnHydrosphere::detail

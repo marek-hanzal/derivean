@@ -61,8 +61,8 @@ struct HeightfieldElevationTransitionDelta {
     const CachedSurfaceChunkGeometry& existingEntry, const CachedSurfaceChunkGeometry& replacementEntry) noexcept {
     return existingEntry.roofKind == SurfaceChunkRoofKind::Heightfield &&
            replacementEntry.roofKind == SurfaceChunkRoofKind::Heightfield &&
-           existingEntry.heightfieldRoofWords.size() >= heightfieldSurfaceChunkDrawWords &&
-           existingEntry.heightfieldRoofWords.size() == replacementEntry.heightfieldRoofWords.size() &&
+           existingEntry.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
+           replacementEntry.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
            existingEntry.heightfieldRoofWords[0U] == replacementEntry.heightfieldRoofWords[0U] &&
            existingEntry.heightfieldRoofWords[1U] == replacementEntry.heightfieldRoofWords[1U];
 }
@@ -70,21 +70,16 @@ struct HeightfieldElevationTransitionDelta {
 [[nodiscard]] inline HeightfieldElevationTransitionDelta measureHeightfieldElevationTransition(
     std::span<const glm::vec4> sourceWords, std::span<const glm::vec4> targetWords) noexcept {
     HeightfieldElevationTransitionDelta delta{};
-    const auto scanStage = [&](std::size_t stageBaseWord) noexcept {
-        for (std::size_t wordOffset = 0U; wordOffset < heightfieldPaddedElevationWords; ++wordOffset) {
-            const glm::vec4 source = sourceWords[stageBaseWord + wordOffset];
-            const glm::vec4 target = targetWords[stageBaseWord + wordOffset];
-            for (glm::length_t lane = 0; lane < 4; ++lane) {
-                delta.maximumElevationDifferenceMeters = std::max(
-                    delta.maximumElevationDifferenceMeters, static_cast<double>(std::abs(target[lane] - source[lane])));
-                delta.maximumElevationMeters =
-                    std::max(delta.maximumElevationMeters, static_cast<double>(std::max(source[lane], target[lane])));
-            }
+    constexpr std::size_t primaryElevationBaseWord = 2U;
+    for (std::size_t wordOffset = 0U; wordOffset < heightfieldPaddedElevationWords; ++wordOffset) {
+        const glm::vec4 source = sourceWords[primaryElevationBaseWord + wordOffset];
+        const glm::vec4 target = targetWords[primaryElevationBaseWord + wordOffset];
+        for (glm::length_t lane = 0; lane < 4; ++lane) {
+            delta.maximumElevationDifferenceMeters = std::max(
+                delta.maximumElevationDifferenceMeters, static_cast<double>(std::abs(target[lane] - source[lane])));
+            delta.maximumElevationMeters =
+                std::max(delta.maximumElevationMeters, static_cast<double>(std::max(source[lane], target[lane])));
         }
-    };
-    scanStage(2U);
-    if (targetWords[1U].z > 0.5f) {
-        scanStage(2U + heightfieldStageWords);
     }
     return delta;
 }
@@ -133,56 +128,48 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
     destinationWords[0U] = targetWords[0U];
     destinationWords[1U] = targetWords[1U];
     constexpr std::size_t vertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
-    const auto blendStage = [&](std::size_t stageBaseWord) noexcept {
-        const std::size_t temperatureBaseWord = stageBaseWord + heightfieldPaddedElevationWords;
-        const std::size_t albedoBaseWord = temperatureBaseWord + heightfieldVertexAttributeWords;
-        for (std::size_t wordOffset = 0U; wordOffset < heightfieldPaddedElevationWords; ++wordOffset) {
-            const glm::vec4 source = sourceWords[stageBaseWord + wordOffset];
-            destinationWords[stageBaseWord + wordOffset] =
-                source + blendWeight * (targetWords[stageBaseWord + wordOffset] - source);
+    constexpr std::size_t stageBaseWord = 2U;
+    constexpr std::size_t temperatureBaseWord = stageBaseWord + heightfieldPaddedElevationWords;
+    constexpr std::size_t albedoBaseWord = temperatureBaseWord + heightfieldVertexAttributeWords;
+    for (std::size_t wordOffset = 0U; wordOffset < heightfieldPaddedElevationWords; ++wordOffset) {
+        const glm::vec4 source = sourceWords[stageBaseWord + wordOffset];
+        destinationWords[stageBaseWord + wordOffset] =
+            source + blendWeight * (targetWords[stageBaseWord + wordOffset] - source);
+    }
+    for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
+        const glm::vec4 source = sourceWords[temperatureBaseWord + wordOffset];
+        destinationWords[temperatureBaseWord + wordOffset] =
+            source + blendWeight * (targetWords[temperatureBaseWord + wordOffset] - source);
+    }
+    for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
+        const glm::vec4 source = sourceWords[albedoBaseWord + wordOffset];
+        const glm::vec4 target = targetWords[albedoBaseWord + wordOffset];
+        if (source == target) {
+            destinationWords[albedoBaseWord + wordOffset] = source;
+            continue;
         }
-        for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
-            const glm::vec4 source = sourceWords[temperatureBaseWord + wordOffset];
-            destinationWords[temperatureBaseWord + wordOffset] =
-                source + blendWeight * (targetWords[temperatureBaseWord + wordOffset] - source);
-        }
-        for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
-            const glm::vec4 source = sourceWords[albedoBaseWord + wordOffset];
-            const glm::vec4 target = targetWords[albedoBaseWord + wordOffset];
-            if (source == target) {
-                destinationWords[albedoBaseWord + wordOffset] = source;
-                continue;
+        glm::vec4 blended{0.0f};
+        for (glm::length_t lane = 0; lane < 4; ++lane) {
+            if (wordOffset * 4U + static_cast<std::size_t>(lane) >= vertexCount) {
+                break;
             }
-            glm::vec4 blended{0.0f};
-            for (glm::length_t lane = 0; lane < 4; ++lane) {
-                if (wordOffset * 4U + static_cast<std::size_t>(lane) >= vertexCount) {
-                    break;
-                }
-                if (source[lane] == target[lane]) {
-                    blended[lane] = source[lane];
-                } else {
-                    const glm::vec3 sourceLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(source[lane]);
-                    const glm::vec3 targetLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(target[lane]);
-                    const float sourceWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(source[lane]);
-                    const float targetWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(target[lane]);
-                    const bool continuousWaterMesh = blendWeight < 0.5f
-                                                         ? isPackedSurfaceContinuousLiquidWaterMesh(source[lane])
-                                                         : isPackedSurfaceContinuousLiquidWaterMesh(target[lane]);
-                    blended[lane] = packSurfaceMatteAlbedoToSafeFloat(
-                        sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo),
-                        sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction),
-                        continuousWaterMesh);
-                }
+            if (source[lane] == target[lane]) {
+                blended[lane] = source[lane];
+            } else {
+                const glm::vec3 sourceLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(source[lane]);
+                const glm::vec3 targetLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(target[lane]);
+                const float sourceWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(source[lane]);
+                const float targetWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(target[lane]);
+                const bool continuousWaterMesh = blendWeight < 0.5f
+                                                     ? isPackedSurfaceContinuousLiquidWaterMesh(source[lane])
+                                                     : isPackedSurfaceContinuousLiquidWaterMesh(target[lane]);
+                blended[lane] = packSurfaceMatteAlbedoToSafeFloat(
+                    sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo),
+                    sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction),
+                    continuousWaterMesh);
             }
-            destinationWords[albedoBaseWord + wordOffset] = blended;
         }
-    };
-    blendStage(2U);
-    if (targetWords[1U].z > 0.5f) {
-        blendStage(2U + heightfieldStageWords);
-    } else {
-        std::copy(targetWords.begin() + static_cast<std::ptrdiff_t>(2U + heightfieldStageWords), targetWords.end(),
-                  destinationWords.begin() + static_cast<std::ptrdiff_t>(2U + heightfieldStageWords));
+        destinationWords[albedoBaseWord + wordOffset] = blended;
     }
 }
 

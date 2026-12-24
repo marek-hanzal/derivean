@@ -7,6 +7,15 @@
 #include "world/PlanetaryRayGeometry.slang"
 #include "world/VolumetricCloudLightMarch.slang"
 
+// Keep exact 1e-7 Beer-Lambert transmittance integration within ~5 deg of the Sun or an active Moon photosphere so
+// opaque overcast decks never leak a bright disc ghost, while exiting early at 0.005 across the remaining sky.
+bool isViewNearBrightCelestialDisc(
+    float3 viewDirectionUnit, float3 sunDirectionUnit, VolumetricCloudLightingContext lightingContext
+) {
+    return (dot(viewDirectionUnit, sunDirectionUnit) > 0.996) ||
+        (lightingContext.hasMoon && dot(viewDirectionUnit, lightingContext.normalizedMoonDirection) > 0.996);
+}
+
 VolumetricCloudSample marchVolumetricCloudSingleSpan(
     Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
     PlanetaryRayFrame rayFrame, ActiveCloudSpanState activeSpan, VolumetricCloudLightingContext lightingContext,
@@ -15,13 +24,14 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
     float rayCoverageThreshold, float peakExtinctionPerMeter, float totalSpanMeters, float spanEntryMeters,
     float spanLengthMeters, float spanOffsetBaseMeters, float stretchRate, float inverseExponentialSpan,
     float stepRatio, float ditherFraction, int startStepIndex, int endStepIndex, float priorTransmittance,
-    float maximumSurfaceDistanceMeters
+    float maximumSurfaceDistanceMeters, bool nearBrightCelestialDisc
 ) {
     static const int totalStepCount = 24;
     const float inverseThickness = 1.0 / cloudThicknessMeters;
     const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
     const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
     const bool hasSurfaceDistanceLimit = maximumSurfaceDistanceMeters >= 0.0;
+    const float transmittanceEarlyOutThreshold = nearBrightCelestialDisc ? 1.0e-7 : 0.005;
 
     float exponentialEdge = startStepIndex > 0 ? exp(stretchRate * (float(startStepIndex) / float(totalStepCount))) : 1.0;
     float offsetStartMeters = startStepIndex > 0
@@ -92,11 +102,11 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
             : lerp(activeSpan.macroMidpoint, activeSpan.macroEnd, (spanFraction - 0.5) * 2.0);
 
         const float cumulativeTransmittance = priorTransmittance * spanTransmittance;
-        float shapeMipLevel = 0.0, detailMipLevel = 0.0, detailWeight = 0.0, detailBillow = 0.5;
+        VolumetricCloudStepState stepState;
         const float localDensity = evaluateVolumetricCloudDensity3D(
             cloudShapeVolume, cloudDetailVolume, sampleShearedPosition, sampleShearedUpDirection, sampleMacroField,
             heightFraction, cloudCoverage, rayCoverageThreshold, pixelFootprintMeters, rawStepMeters,
-            cumulativeTransmittance >= 0.015, shapeMipLevel, detailMipLevel, detailWeight, detailBillow
+            cumulativeTransmittance >= 0.015, stepState
         );
         if (localDensity <= 0.002) {
             continue;
@@ -120,9 +130,8 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
                     sampleUpDirection, sunDirectionUnit, interpolatedShearRotation.x, interpolatedShearRotation.y,
                     sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, inverseThickness,
                     cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, pixelFootprintMeters, rawStepMeters,
-                    shapeMipLevel, detailMipLevel, detailWeight, detailBillow, cumulativeTransmittance,
-                    undersideShadowRelief, lightingContext.powderStrength, lightingContext.sunWrenningePhases,
-                    stepDirectSunlight
+                    stepState, cumulativeTransmittance, undersideShadowRelief, lightingContext.powderStrength,
+                    lightingContext.sunWrenningePhases, stepDirectSunlight
                 );
             }
             if (lightingContext.enableMoonlitClouds && stepSunEnergy < 0.08) {
@@ -131,7 +140,7 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
                     lightingContext.normalizedMoonDirection, interpolatedShearRotation.x, interpolatedShearRotation.y,
                     sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, inverseThickness,
                     cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, pixelFootprintMeters, rawStepMeters,
-                    shapeMipLevel, lightingContext.moonWrenningePhases, lightingContext.effectiveLunarGain,
+                    stepState, lightingContext.moonWrenningePhases, lightingContext.effectiveLunarGain,
                     stepSunEnergy, lightingContext.effectiveLunarCloudTint
                 );
             }
@@ -145,7 +154,10 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
             spanRadiance += segmentWeight * (lightingContext.cloudAlbedo * localScattering);
         }
         spanTransmittance *= segmentTransmittance;
-        if (priorTransmittance * spanTransmittance < 1.0e-7) {
+        if (priorTransmittance * spanTransmittance < transmittanceEarlyOutThreshold) {
+            if (!nearBrightCelestialDisc && ((weightSum > 1.0e-4) || (spanTransmittance < 0.9999))) {
+                spanTransmittance = 0.0;
+            }
             break;
         }
     }

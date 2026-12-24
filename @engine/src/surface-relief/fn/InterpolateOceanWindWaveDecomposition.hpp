@@ -1,7 +1,6 @@
 #pragma once
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 
@@ -13,28 +12,6 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceExplorer {
-
-[[nodiscard]] inline double computeHydrosphereWetDomainWeight(const SurfaceHydrosphereReliefFields& hydrosphere,
-                                                              const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                                              const std::array<double, 3U>& barycentricWeights,
-                                                              double wetWeightSum,
-                                                              double localWaterSurfaceElevationMeters) noexcept {
-    // Continuous barycentric domain weight across shared Delaunay edges (zero vertical water walls or dry-pit leaks).
-    double dryBelowWaterWeight = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const std::uint32_t cellIndex = vertexCellIndices[corner];
-        if (!(hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f)) {
-            const double submergenceMeters =
-                localWaterSurfaceElevationMeters - hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
-            if (submergenceMeters > 0.0) {
-                dryBelowWaterWeight +=
-                    std::max(0.0, barycentricWeights[corner]) * magmaCrustSmoothRamp(submergenceMeters, 0.0, 1.0);
-            }
-        }
-    }
-    return magmaCrustSmoothRamp(wetWeightSum, 0.0, 0.02) *
-           (1.0 - magmaCrustSmoothRamp(dryBelowWaterWeight, 0.20, 0.50));
-}
 
 [[nodiscard]] inline bool hasHydrosphereOceanWindWaveFields(const SurfaceHydrosphereReliefFields& hydrosphere,
                                                             std::size_t expectedCellCount) noexcept {

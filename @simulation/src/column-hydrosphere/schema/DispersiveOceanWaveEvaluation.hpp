@@ -22,6 +22,7 @@ struct DispersiveOceanWaveQuery {
     double marginalIcePenetrationMeters = 0.0;
     double floatingFloeDiameterMeters = 0.0;
     bool suppressResolvedSwellScale = false;
+    bool computeDirectionalWaveFlux = false;
 };
 
 struct DispersiveOceanWaveSample {
@@ -29,6 +30,8 @@ struct DispersiveOceanWaveSample {
     double breakingFraction = 0.0;
     double effectiveSignificantHeightMeters = 0.0;
     double breakingHeightLimitMeters = 0.0;
+    // Sphere-tangent 2D multi-directional linear wave propagation flux [m] (multiply by shallow-water celerity for q).
+    core::Vector3Double wavePropagationFluxWorldMeters{};
 };
 
 } // namespace derivean::simulation::columnHydrosphere

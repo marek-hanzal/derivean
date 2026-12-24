@@ -629,8 +629,10 @@ namespace derivean::application::test {
     const auto polarSeaIceFrame = renderOceanFrame(grazingNorthExplorer, polarSeaIceKeelRelief, daySun42Sky,
                                                    earthOneBarState, clearEarthOptics, exposureNightExtra);
 
-    // Verify SDR fallback (no opaque copy extent) and offset sub-viewport draw cleanly without GPU errors.
+    // Verify SDR fallback (no opaque copy extent, including non-flat atmospheric sky) and offset sub-viewport draw.
     bool sdrAndSubViewportDrawsSucceeded = true;
+    double sdrSkyUpperLuminance = 0.0;
+    double sdrSkyHorizonLuminance = 0.0;
     {
         SurfaceChunkStream subViewportStream{};
         updateSurfaceChunkStream(subViewportStream, steepNadirExplorer.chartMeters, steepNadirExplorer.altitudeMeters);
@@ -654,11 +656,13 @@ namespace derivean::application::test {
         renderer.finishSubmission(static_cast<bool>(subViewportFrame));
         const double subViewportLuminance =
             subViewportFrame ? measureSurfacePatchColor(*subViewportFrame, 60, 44, 120, 60).meanLuminance : 0.0;
-        // Exercise end-to-end SDR fallback when device depth extent is 0 (no prepareDepthTarget & no explicit extent).
+        // Exercise end-to-end SDR fallback when device depth extent is 0 (no prepareDepthTarget & no explicit extent),
+        // covering both water rendering and a sky-visible pitch asserting non-flat zenith-to-horizon sky contrast.
         render::device::GraphicsDevice sdrDevice;
         render::world::PlanetSurfaceRenderer sdrRenderer;
         render::world::SpaceSkyTextures sdrSkyTextures;
         PresentedFrame::Surface sdrFrame{nullptr, SDL_DestroySurface};
+        PresentedFrame::Surface sdrSkyFrame{nullptr, SDL_DestroySurface};
         if (sdrDevice.initialize(nullptr) && sdrRenderer.initialize(sdrDevice) &&
             sdrSkyTextures.initialize(sdrDevice)) {
             const SDL_GPUTextureCreateInfo standaloneDepthDescription{
@@ -686,14 +690,34 @@ namespace derivean::application::test {
                                                 daySun42Sky, &shallowClearShelfRelief, sdrFallbackOptions);
                                         });
                 sdrRenderer.finishSubmission(static_cast<bool>(sdrFrame));
+                const auto sdrSkyExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 0.45);
+                SurfaceChunkStream emptySdrSkyStream{};
+                sdrSkyFrame =
+                    readGpuImage(sdrDevice, 160U, 100U, {0.0f, 0.0f, 0.0f, 1.0f},
+                                 [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                     return sdrRenderer.draw(commands, colorTarget, standaloneDepth, sdrSkyTextures,
+                                                             sdrSkyExplorer, emptySdrSkyStream, planetRadiusMeters,
+                                                             1.6f, daySun42Sky, nullptr, sdrFallbackOptions);
+                                 });
+                sdrRenderer.finishSubmission(static_cast<bool>(sdrSkyFrame));
                 SDL_ReleaseGPUTexture(sdrDevice.deviceHandle(), standaloneDepth);
             }
         }
         sdrSkyTextures.release();
         sdrRenderer.release();
         sdrDevice.shutdown();
-        sdrAndSubViewportDrawsSucceeded =
-            (subViewportFrame != nullptr) && (subViewportLuminance > 25.0) && (sdrFrame != nullptr);
+        bool sdrSkyContrastValid = false;
+        if (sdrSkyFrame != nullptr) {
+            const auto sdrSkyUpperPatch = measureSurfacePatchColor(*sdrSkyFrame, 40, 6, 80, 12);
+            const auto sdrSkyHorizonPatch = measureSurfacePatchColor(*sdrSkyFrame, 40, 74, 80, 12);
+            sdrSkyUpperLuminance = sdrSkyUpperPatch.meanLuminance;
+            sdrSkyHorizonLuminance = sdrSkyHorizonPatch.meanLuminance;
+            sdrSkyContrastValid = sdrSkyUpperPatch.meanLuminance > 30.0 &&
+                                  sdrSkyUpperPatch.meanBlue > sdrSkyUpperPatch.meanRed * 1.15 &&
+                                  sdrSkyHorizonPatch.meanLuminance > sdrSkyUpperPatch.meanLuminance + 15.0;
+        }
+        sdrAndSubViewportDrawsSucceeded = (subViewportFrame != nullptr) && (subViewportLuminance > 25.0) &&
+                                          (sdrFrame != nullptr) && sdrSkyContrastValid;
     }
     if (!venus92OceanFrame || !venus92MatteControlFrame || !venus92NightFrame || !earth1BarMatteControlFrame ||
         !earth1BarAwayFrame || !earth1BarGlintFrame || !earth1BarNadirFrame || !vacuumRockAwayFrame ||
@@ -798,33 +822,34 @@ namespace derivean::application::test {
         shallowFlashlightOffSpecular.meanGreen > shallowFlashlightOffSpecular.meanRed + 10.0 &&
         polarSeaIceSurface.meanLuminance > 15.0 && sdrAndSubViewportDrawsSucceeded;
 
-    std::printf("[surface-lighting] ocean-fresnel-exposure venus92Exp=%.3f venus92Hor=(%.1f,%.1f,%.1f L=%.1f) "
-                "venus92Fg=(%.1f,%.1f,%.1f L=%.1f) matteRockFgL=%.1f | earth1BarExp=%.3f "
-                "matteGrazingL=%.1f grazing=(%.1f,%.1f,%.1f L=%.1f) nadirL=%.1f glint=(%.1f,%.1f,%.1f L=%.1f) | "
-                "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f | "
-                "flashlightHotL=%.1f flashlightOff=(%.1f,%.1f,%.1f L=%.1f) matteFlashL=%.1f | "
-                "moonlessL=%.2f moonAwayL=%.2f moonGlintL=%.1f | farWaveContrast=%.2f calmContrast=%.2f | "
-                "shallowNadir=(%.1f,%.1f,%.1f L=%.1f) shallow75L=%.1f shallow80L=%.1f shallowV92L=%.1f deepNadirL=%.1f "
-                "shallowFlash=(%.1f,%.1f,%.1f L=%.1f) deepFlashL=%.1f polarIceL=%.1f sdrSubVp=%d\n",
-                exposureVenus92Ocean, venus92HorizonWater.meanRed, venus92HorizonWater.meanGreen,
-                venus92HorizonWater.meanBlue, venus92HorizonWater.meanLuminance, venus92ForegroundWater.meanRed,
-                venus92ForegroundWater.meanGreen, venus92ForegroundWater.meanBlue, venus92ForegroundWater.meanLuminance,
-                venus92MatteRock.meanLuminance, exposureEarthAway, earth1BarMatteGrazing.meanLuminance,
-                earth1BarGrazingWater.meanRed, earth1BarGrazingWater.meanGreen, earth1BarGrazingWater.meanBlue,
-                earth1BarGrazingWater.meanLuminance, earth1BarNadirWater.meanLuminance, earth1BarGlintWater.meanRed,
-                earth1BarGlintWater.meanGreen, earth1BarGlintWater.meanBlue, earth1BarGlintWater.meanLuminance,
-                exposureVenus92Night, venus92NightWater.meanLuminance, vacuumRockAway.meanLuminance,
-                vacuumRockSunward.meanLuminance, flashlightWaterHotspot.meanLuminance,
-                flashlightWaterOffSpecular.meanRed, flashlightWaterOffSpecular.meanGreen,
-                flashlightWaterOffSpecular.meanBlue, flashlightWaterOffSpecular.meanLuminance,
-                flashlightMatteCenter.meanLuminance, moonlessNightWater.meanLuminance, moonlitAwayWater.meanLuminance,
-                moonlitGlintWater.meanLuminance, wavyFarHorizonContrast, calmFarHorizonContrast,
-                shallowDayNadir.meanRed, shallowDayNadir.meanGreen, shallowDayNadir.meanBlue,
-                shallowDayNadir.meanLuminance, shallowGrazing75.meanLuminance, shallowGrazing80.meanLuminance,
-                shallowVenus92.meanLuminance, deepDayNadir.meanLuminance, shallowFlashlightOffSpecular.meanRed,
-                shallowFlashlightOffSpecular.meanGreen, shallowFlashlightOffSpecular.meanBlue,
-                shallowFlashlightOffSpecular.meanLuminance, deepFlashlightOffSpecular.meanLuminance,
-                polarSeaIceSurface.meanLuminance, sdrAndSubViewportDrawsSucceeded ? 1 : 0);
+    std::printf(
+        "[surface-lighting] ocean-fresnel-exposure venus92Exp=%.3f venus92Hor=(%.1f,%.1f,%.1f L=%.1f) "
+        "venus92Fg=(%.1f,%.1f,%.1f L=%.1f) matteRockFgL=%.1f | earth1BarExp=%.3f "
+        "matteGrazingL=%.1f grazing=(%.1f,%.1f,%.1f L=%.1f) nadirL=%.1f glint=(%.1f,%.1f,%.1f L=%.1f) | "
+        "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f | "
+        "flashlightHotL=%.1f flashlightOff=(%.1f,%.1f,%.1f L=%.1f) matteFlashL=%.1f | "
+        "moonlessL=%.2f moonAwayL=%.2f moonGlintL=%.1f | farWaveContrast=%.2f calmContrast=%.2f | "
+        "shallowNadir=(%.1f,%.1f,%.1f L=%.1f) shallow75L=%.1f shallow80L=%.1f shallowV92L=%.1f deepNadirL=%.1f "
+        "shallowFlash=(%.1f,%.1f,%.1f L=%.1f) deepFlashL=%.1f polarIceL=%.1f sdrSubVp=%d "
+        "sdrSky=(upperL=%.1f horL=%.1f)\n",
+        exposureVenus92Ocean, venus92HorizonWater.meanRed, venus92HorizonWater.meanGreen, venus92HorizonWater.meanBlue,
+        venus92HorizonWater.meanLuminance, venus92ForegroundWater.meanRed, venus92ForegroundWater.meanGreen,
+        venus92ForegroundWater.meanBlue, venus92ForegroundWater.meanLuminance, venus92MatteRock.meanLuminance,
+        exposureEarthAway, earth1BarMatteGrazing.meanLuminance, earth1BarGrazingWater.meanRed,
+        earth1BarGrazingWater.meanGreen, earth1BarGrazingWater.meanBlue, earth1BarGrazingWater.meanLuminance,
+        earth1BarNadirWater.meanLuminance, earth1BarGlintWater.meanRed, earth1BarGlintWater.meanGreen,
+        earth1BarGlintWater.meanBlue, earth1BarGlintWater.meanLuminance, exposureVenus92Night,
+        venus92NightWater.meanLuminance, vacuumRockAway.meanLuminance, vacuumRockSunward.meanLuminance,
+        flashlightWaterHotspot.meanLuminance, flashlightWaterOffSpecular.meanRed, flashlightWaterOffSpecular.meanGreen,
+        flashlightWaterOffSpecular.meanBlue, flashlightWaterOffSpecular.meanLuminance,
+        flashlightMatteCenter.meanLuminance, moonlessNightWater.meanLuminance, moonlitAwayWater.meanLuminance,
+        moonlitGlintWater.meanLuminance, wavyFarHorizonContrast, calmFarHorizonContrast, shallowDayNadir.meanRed,
+        shallowDayNadir.meanGreen, shallowDayNadir.meanBlue, shallowDayNadir.meanLuminance,
+        shallowGrazing75.meanLuminance, shallowGrazing80.meanLuminance, shallowVenus92.meanLuminance,
+        deepDayNadir.meanLuminance, shallowFlashlightOffSpecular.meanRed, shallowFlashlightOffSpecular.meanGreen,
+        shallowFlashlightOffSpecular.meanBlue, shallowFlashlightOffSpecular.meanLuminance,
+        deepFlashlightOffSpecular.meanLuminance, polarSeaIceSurface.meanLuminance,
+        sdrAndSubViewportDrawsSucceeded ? 1 : 0, sdrSkyUpperLuminance, sdrSkyHorizonLuminance);
     return verifyWaterPackingAndWallSuppressionUnitChecks() && venus92WarmAndVisible && earth1BarBlueAndGlint &&
            nightStaysDark && vacuumDryRockMatte && flashlightWaterPhysical && moonlitOceanReflections &&
            farFieldGpuWavesActive && shallowTransparentSeabedVisible;

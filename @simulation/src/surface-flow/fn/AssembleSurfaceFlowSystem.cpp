@@ -82,6 +82,10 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
     workspace.edgeViscositiesPascalSeconds.resize(edgeCount);
     workspace.edgeDensitiesKilogramsPerCubicMeter.resize(edgeCount);
     workspace.edgeExplicitDischargesSquareMetersPerSecond.resize(edgeCount);
+    const double implicitTheta = std::isfinite(configuration.freeSurfaceImplicitnessTheta)
+                                     ? std::clamp(configuration.freeSurfaceImplicitnessTheta, 0.5, 1.0)
+                                     : 1.0;
+    const double implicitThetaSquared = implicitTheta * implicitTheta;
 
     dispatchSurfaceFlowChunks(edgeCount, parallelEdgeChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelEdgeChunkSize;
@@ -160,8 +164,8 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
             const double dragFactor =
                 (!std::isfinite(dragProduct) || dragProduct > 1.0e100) ? 0.0 : (1.0 / (1.0 + dragProduct));
             double conductivity = dragFactor * stepDurationSeconds * edgeGravity * wetDepth;
-            double matrixWeight =
-                stepDurationSeconds * (edge.edgeLengthMeters / edge.centerDistanceMeters) * conductivity;
+            double matrixWeight = implicitThetaSquared * stepDurationSeconds *
+                                  (edge.edgeLengthMeters / edge.centerDistanceMeters) * conductivity;
 
             // Preserve binary64 diagonal dominance on geological Deep-Time steps while relaxing to <1 mm flatness.
             const double minimumArea = std::min(graph.cellAreasSquareMeters[edge.firstCellIndex],
@@ -175,8 +179,11 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
             workspace.edgeDragFactors[edgeIndex] = dragFactor;
             workspace.edgeConductivitiesCubicMetersPerSecond[edgeIndex] = conductivity;
             workspace.edgeMatrixWeightsSquareMeters[edgeIndex] = matrixWeight;
-            workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex] =
+            const double explicitDischarge =
                 dragFactor * previousDischarge - conductivity * ((secondHead - firstHead) / edge.centerDistanceMeters);
+            workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex] =
+                implicitTheta < 1.0 ? (implicitTheta * explicitDischarge + (1.0 - implicitTheta) * previousDischarge)
+                                    : explicitDischarge;
         }
     });
 

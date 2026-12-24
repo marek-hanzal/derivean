@@ -42,18 +42,10 @@ static_assert(oceanWaveTransferBufferByteCount == 65536U);
     }
     const std::array<SDL_GPUTexture*, 2U> targetTextures{swellFieldTexture, chopFieldTexture};
     for (std::uint32_t textureIndex = 0U; textureIndex < targetTextures.size(); ++textureIndex) {
-        const SDL_GPUTextureTransferInfo transferSource{
-            .transfer_buffer = stagingTransferBuffer,
-            .offset = textureIndex * oceanWaveTileByteCount,
-            .pixels_per_row = oceanWaveTileResolution,
-            .rows_per_layer = oceanWaveTileResolution,
-        };
+        const SDL_GPUTextureTransferInfo transferSource{stagingTransferBuffer, textureIndex * oceanWaveTileByteCount,
+                                                        oceanWaveTileResolution, oceanWaveTileResolution};
         const SDL_GPUTextureRegion destinationRegion{
-            .texture = targetTextures[textureIndex],
-            .w = oceanWaveTileResolution,
-            .h = oceanWaveTileResolution,
-            .d = 1U,
-        };
+            targetTextures[textureIndex], 0U, 0U, 0U, 0U, 0U, oceanWaveTileResolution, oceanWaveTileResolution, 1U};
         SDL_UploadToGPUTexture(copyPass, &transferSource, &destinationRegion, cycleDestinationTextures);
     }
     SDL_EndGPUCopyPass(copyPass);
@@ -198,6 +190,11 @@ bool OceanWaveFieldTextures::update(SDL_GPUCommandBuffer* commandBuffer,
     hasPendingUpload_ = true;
     ++uploadCount_;
     return true;
+}
+
+bool OceanWaveFieldTextures::matchesUploadedSnapshot(
+    const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) const noexcept {
+    return hasUploadedState_ && buildUploadKey(snapshot) == uploadedKey_;
 }
 
 void OceanWaveFieldTextures::finishSubmission(bool wasSubmitted) noexcept {

@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
+#include "surface-flow-patch/fn/RecycleLocalSurfaceFlowSnapshotBuffer.hpp"
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -21,7 +22,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     const double halfExtent = 0.5 * static_cast<double>(snapshotSideCells) * patch.cellSpacingMeters;
     const double maximumCornerArc = (halfExtent * 1.48) / std::max(patch.planetRadiusMeters, 1.0);
 
-    auto snapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+    auto snapshot = detail::acquireRecycledSurfaceFlowSnapshot();
     snapshot->centerDirectionUnit = patch.centerDirectionUnit;
     snapshot->eastAxisUnit = patch.eastAxisUnit;
     snapshot->southAxisUnit = patch.southAxisUnit;
@@ -31,13 +32,26 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->cellSpacingMeters = patch.cellSpacingMeters;
     snapshot->halfExtentMeters = halfExtent;
     snapshot->edgeBlendMarginMeters = patch.edgeBlendMarginMeters;
+    snapshot->minimumElevationMeters = 0.0;
+    snapshot->maximumElevationMeters = 0.0;
+    snapshot->peakWaveHeightMeters = 0.0;
+    snapshot->peakSolidifiedThicknessMeters = 0.0;
+    snapshot->totalSolidifiedVolumeCubicMeters = 0.0;
+    snapshot->ambientSkinReferenceBulkKelvin = 0.0;
+    snapshot->ambientSkinReferenceInitialKelvin = 0.0;
+    snapshot->ambientSkinTemperatureKelvin = 0.0;
+    snapshot->ambientSkinSolidusKelvin = 0.0;
+    snapshot->ambientSkinLiquidusKelvin = 0.0;
+    snapshot->ambientSkinPercolationThreshold = 0.40;
     snapshot->sessionElapsedSeconds = std::max(0.0, patch.localElapsedSeconds);
     snapshot->worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(patch.planetSeed);
     patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
     snapshot->fluidKind = patch.fluidKind;
     snapshot->hasActiveMobileFlow = true;
+    snapshot->ambientOnly = false;
     snapshot->useUniformAmbientShaderCooling = false;
+    snapshot->carriesObstacleAwareWaves = false;
 
     snapshot->surfaceElevationMeters.resize(cellCount);
     snapshot->temperatureKelvin.resize(cellCount);
@@ -46,7 +60,13 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->mobileDepthMeters.resize(cellCount);
     snapshot->accretedBedThicknessMeters.resize(cellCount);
     snapshot->matteAlbedoRgb.resize(cellCount);
-    snapshot->initialWaterMask.resize(cellCount, 0U);
+    snapshot->initialWaterMask.resize(cellCount);
+    snapshot->waveExposureFraction.clear();
+    snapshot->breakingFoamFraction.clear();
+    if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        snapshot->waveExposureFraction.reserve(cellCount);
+        snapshot->breakingFoamFraction.reserve(cellCount);
+    }
     return snapshot;
 }
 

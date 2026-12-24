@@ -7,6 +7,7 @@
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
+#include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
@@ -90,6 +91,21 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
 
+    const bool hasCustomViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
+    const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
+    const std::uint32_t skyViewportWidthPixels = hasCustomViewport
+                                                     ? static_cast<std::uint32_t>(options.viewport->w)
+                                                     : (hasResolvedDepthExtent ? resolvedDepthWidthPixels : 0U);
+    const std::uint32_t skyViewportHeightPixels = hasCustomViewport
+                                                      ? static_cast<std::uint32_t>(options.viewport->h)
+                                                      : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
+    if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f) {
+        if (!inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
+                                                        skyViewportWidthPixels, skyViewportHeightPixels)) {
+            return false;
+        }
+    }
+
     const auto hasAnyWaterGeometry = [](const SurfaceGeometryDrawCounts& counts) noexcept {
         return counts.waterSurfaceChunkCount != 0U || counts.waterVoxelRoofChunkCount != 0U ||
                counts.waterWallCount != 0U;
@@ -145,18 +161,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
     }
 
-    const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f;
-    SDL_GPUGraphicsPipeline* selectedSkyPipeline =
-        hasAtmosphere ? (useLinearHdrPipeline ? inputs.skyPipeline : inputs.sdrSkyPipeline)
-                      : (useLinearHdrPipeline ? inputs.vacuumSkyPipeline : inputs.sdrVacuumSkyPipeline);
-    SDL_BindGPUGraphicsPipeline(renderPass, selectedSkyPipeline);
-    inputs.skyTextures->bind(renderPass);
-    if (hasAtmosphere) {
-        inputs.volumetricCloudNoise->bind(renderPass, 3U);
+    if (inputs.skyRenderer != nullptr) {
+        inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
+                                          useLinearHdrPipeline);
     }
-    SDL_PushGPUVertexUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-    SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-    SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(renderPass);
 
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);

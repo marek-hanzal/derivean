@@ -29,7 +29,7 @@ float resolveWaterBoundaryCornerElevation(int2 corner, int paddedVerticesPerSide
 }
 
 // Symmetric central difference over the 19x19 padded continuous corner grid matches
-// evaluateHeightfieldBlendedCornerNormal identically, eliminating 4 m chunk-border normal creases
+// evaluateHeightfieldCornerNormal identically, eliminating 4 m chunk-border normal creases
 // and 60 m Mixed-to-Heightfield normal jumps.
 float3 evaluateMixedCornerNormal(int2 corner, int paddedVerticesPerSide, uint elevationBase, float2 chunkOrigin,
     float spacing, float radius, bool isContinuousWater, float boundaryStepWeight, float distanceMorph) {

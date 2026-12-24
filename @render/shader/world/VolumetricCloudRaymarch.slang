@@ -91,16 +91,22 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
         splitStepIndex = clamp(int(floor(splitStepContinuous)), 0, stepCount - 1);
     }
 
+    const bool nearBrightCelestialDisc =
+        isViewNearBrightCelestialDisc(viewDirectionUnit, sunDirectionUnit, lightingContext);
+    const float transmittanceEarlyOutThreshold = nearBrightCelestialDisc ? 1.0e-7 : 0.005;
+
     if (firstSpanState.hasPossibleClouds) {
         result.nearCrossing = marchVolumetricCloudSingleSpan(
             cloudShapeVolume, cloudDetailVolume, rayFrame, firstSpanState, lightingContext, unpackedOptics,
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, innerRadiusMeters, cloudThicknessMeters,
             cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, spans.totalSpanMeters, spans.firstEntryMeters,
             spans.firstSpanMeters, 0.0, stretchRate, inverseExponentialSpan, stepRatio, ditherFraction, 0,
-            spans.hasSecondSpan ? (splitStepIndex + 1) : stepCount, 1.0, maximumSurfaceDistanceMeters
+            spans.hasSecondSpan ? (splitStepIndex + 1) : stepCount, 1.0, maximumSurfaceDistanceMeters,
+            nearBrightCelestialDisc
         );
     }
-    if (secondSpanReachable && result.nearCrossing.transmittance >= 1.0e-7) {
+    const float untaperedNearTransmittance = result.nearCrossing.transmittance;
+    if (secondSpanReachable && untaperedNearTransmittance >= transmittanceEarlyOutThreshold) {
         const ActiveCloudSpanState secondSpanState = buildActiveCloudSpanState(
             rayFrame.closestPointMeters, viewDirectionUnit, spans.secondEntryMeters, spans.secondExitMeters,
             planetRadiusMeters, rayCoverageThreshold, solarGain, sunDirectionUnit, solarAngularRadiusRadians,
@@ -113,8 +119,21 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
                 cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, spans.totalSpanMeters,
                 spans.secondEntryMeters, spans.secondSpanMeters, spans.firstSpanMeters, stretchRate,
                 inverseExponentialSpan, stepRatio, ditherFraction, splitStepIndex, stepCount,
-                result.nearCrossing.transmittance, maximumSurfaceDistanceMeters
+                untaperedNearTransmittance, maximumSurfaceDistanceMeters, nearBrightCelestialDisc
             );
+        }
+    }
+    // Apply the off-disc early-out taper at most once on the final active crossing so dual-span rays never double-taper,
+    // never fabricate a phantom opaque farCrossing, and match single-span transmittance C0-continuously at the tangent.
+    if (!nearBrightCelestialDisc) {
+        if (result.farCrossing.hitCloudDeck) {
+            if (result.farCrossing.transmittance > 0.0) {
+                const float untaperedTotalTransmittance =
+                    untaperedNearTransmittance * result.farCrossing.transmittance;
+                result.farCrossing.transmittance *= smoothstep(0.005, 0.012, untaperedTotalTransmittance);
+            }
+        } else if (result.nearCrossing.hitCloudDeck && result.nearCrossing.transmittance > 0.0) {
+            result.nearCrossing.transmittance *= smoothstep(0.005, 0.012, untaperedNearTransmittance);
         }
     }
     return result;

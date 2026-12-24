@@ -50,9 +50,11 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     float3 chartEastWorldUnit,
     float3 chartUpWorldUnit,
     float3 chartSouthWorldUnit,
-    out float unresolvedSlopeVarianceOut
+    out float unresolvedSlopeVarianceOut,
+    float localWaveExposure = 1.0
 ) {
-    if (waveField.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5) {
+    const float clampedWaveExposure = saturate(localWaveExposure);
+    if (waveField.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5 || clampedWaveExposure <= 1.0e-4) {
         unresolvedSlopeVarianceOut = 0.0015;
         return baseSurfaceNormalUnit;
     }
@@ -97,17 +99,10 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     ) * differentialScale;
 
     const float2 halfTexelShift = float2(oceanWaveHalfTexelOffset, oceanWaveHalfTexelOffset);
-    const float2 swellCoordinates = waveField.chartOriginTilePhaseCoordinates.xy +
-                                    deltaStereographicMeters / oceanWaveSwellPatchLengthMeters + halfTexelShift;
-    const float2 chopCoordinates = waveField.chartOriginTilePhaseCoordinates.zw +
-                                   deltaStereographicMeters / oceanWaveChopPatchLengthMeters + halfTexelShift;
-    const float4 swellSample = swellFieldTexture.SampleLevel(swellCoordinates, 0.0);
-    const float4 chopSample = chopFieldTexture.SampleLevel(chopCoordinates, 0.0);
-
     const float swellAmplitudeMeters = waveField.faceHorizontalWorldAndSwellAmplitudeMeters.w;
     const float chopAmplitudeMeters = waveField.faceVerticalWorldAndChopAmplitudeMeters.w;
     const float stokesSteepness = waveField.stokesSteepnessCapillaryAndSlopeVariances.x;
-    const float capillarySlopeScale = waveField.stokesSteepnessCapillaryAndSlopeVariances.y;
+    const float effectiveCapillarySlopeScale = waveField.stokesSteepnessCapillaryAndSlopeVariances.y * clampedWaveExposure;
     const float swellSlopeVariance = max(waveField.stokesSteepnessCapillaryAndSlopeVariances.z, 0.0);
     const float chopSlopeVariance = max(waveField.stokesSteepnessCapillaryAndSlopeVariances.w, 0.0);
 
@@ -119,12 +114,13 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     );
     const float localFlowDistanceMeters =
         length(referenceSurfaceChartMeters - waveField.localFlowCenterChartAndFadeStartMeters.xyz);
+    const float localFlowSuppressionScale = saturate(2.0 - waveField.elapsedSecondsWaveHeightIceDampingAndActive.w);
     const float cpuMeshWaveBlend = evaluateQuinticHermiteFade(
         waveField.localFlowCenterChartAndFadeStartMeters.w, waveField.dominantWindWorldAndFadeEndMeters.w,
         localFlowDistanceMeters
-    );
+    ) * localFlowSuppressionScale;
     // Authoritative swell/chop amplitudes & variances already include Meylan (2014) ice attenuation once; do not damp twice.
-    const float farFieldWaveWeight = 1.0 - cpuMeshWaveBlend;
+    const float farFieldWaveWeight = (1.0 - cpuMeshWaveBlend) * clampedWaveExposure;
 
     // Distance-aware anti-aliasing filter footprint so resolved wave bands smoothly transfer into Toksvig roughness.
     const float pixelFootprintMeters = max(eyeDistanceMeters * 0.0014, 0.02);
@@ -133,49 +129,55 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     const float primaryCapillaryResolveWeight = 1.0 - smoothstep(0.08, 0.55, pixelFootprintMeters);
     const float secondaryCapillaryResolveWeight = 1.0 - smoothstep(0.03, 0.18, pixelFootprintMeters);
 
-    // Narrowband Stokes (1847) 2nd-order crest slope factor (1 + 4 * beta * eta_1) matching CPU sharpened crests.
-    const float linearElevationMeters = swellAmplitudeMeters * swellSample.x + chopAmplitudeMeters * chopSample.x;
-    const float stokesSlopeBoost = clamp(1.0 + 4.0 * stokesSteepness * linearElevationMeters, 0.55, 1.65);
-    float2 totalStereographicSlope = (
-        swellSample.zw * (swellAmplitudeMeters * swellResolveWeight) +
-        chopSample.zw * (chopAmplitudeMeters * chopResolveWeight)
-    ) * (farFieldWaveWeight * stokesSlopeBoost);
+    float2 totalStereographicSlope = float2(0.0, 0.0);
+    if (farFieldWaveWeight > 1.0e-4) {
+        const float2 swellCoordinates = waveField.chartOriginTilePhaseCoordinates.xy +
+                                        deltaStereographicMeters / oceanWaveSwellPatchLengthMeters + halfTexelShift;
+        const float2 chopCoordinates = waveField.chartOriginTilePhaseCoordinates.zw +
+                                       deltaStereographicMeters / oceanWaveChopPatchLengthMeters + halfTexelShift;
+        const float4 swellSample = swellFieldTexture.SampleLevel(swellCoordinates, 0.0);
+        const float4 chopSample = chopFieldTexture.SampleLevel(chopCoordinates, 0.0);
+        // Narrowband Stokes (1847) 2nd-order crest slope factor (1 + 4 * beta * eta_1) matching CPU sharpened crests.
+        const float linearElevationMeters = swellAmplitudeMeters * swellSample.x + chopAmplitudeMeters * chopSample.x;
+        const float stokesSlopeBoost = clamp(1.0 + 4.0 * stokesSteepness * linearElevationMeters, 0.55, 1.65);
+        totalStereographicSlope = (
+            swellSample.zw * (swellAmplitudeMeters * swellResolveWeight) +
+            chopSample.zw * (chopAmplitudeMeters * chopResolveWeight)
+        ) * (farFieldWaveWeight * stokesSlopeBoost);
+    }
 
-    // Wind-driven gravity-capillary micro-ripples synthesized from rotated incommensurate scales of the authoritative
-    // directional chop field with double-precision chart-rebase-invariant CPU origin phases (0 when calm or ice-covered).
-    float capillaryVarianceUnresolved = capillarySlopeScale * capillarySlopeScale;
-    if (capillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
-        const float normalizedChopRootMeanSquareSlope = max(sqrt(chopSlopeVariance) / chopAmplitudeMeters, 0.05);
-        const float inverseChopRootMeanSquareSlope = 1.0 / normalizedChopRootMeanSquareSlope;
-        const float2 primaryCapillaryCoordinates =
-            waveField.chartOriginCapillaryPhaseCoordinates.xy +
-            rotateTwoDimensionalVector(deltaStereographicMeters, 0.92050485, 0.39073113) /
-                oceanWavePrimaryCapillaryPatchMeters +
-            halfTexelShift;
-        const float2 secondaryCapillaryCoordinates =
-            waveField.chartOriginCapillaryPhaseCoordinates.zw +
-            rotateTwoDimensionalVector(deltaStereographicMeters, 0.85716730, -0.51503807) /
-                oceanWaveSecondaryCapillaryPatchMeters +
-            halfTexelShift;
-
-        const float2 primaryRawSlope =
-            chopFieldTexture.SampleLevel(primaryCapillaryCoordinates, 0.0).zw * inverseChopRootMeanSquareSlope;
-        const float2 secondaryRawSlope =
-            chopFieldTexture.SampleLevel(secondaryCapillaryCoordinates, 0.0).zw * inverseChopRootMeanSquareSlope;
-        const float2 primaryRotatedSlope = rotateTwoDimensionalVector(primaryRawSlope, 0.92050485, -0.39073113);
-        const float2 secondaryRotatedSlope = rotateTwoDimensionalVector(secondaryRawSlope, 0.85716730, 0.51503807);
-
+    // Wind-driven gravity-capillary ripples (4.7 m & 1.65 m), gated strictly by localWaveExposure from 0 m to horizon.
+    float capillaryVarianceUnresolved = effectiveCapillarySlopeScale * effectiveCapillarySlopeScale;
+    if (effectiveCapillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
+        const float inverseChopRootMeanSquareSlope = 1.0 / max(sqrt(chopSlopeVariance) / chopAmplitudeMeters, 0.05);
+        float2 capillarySlope = float2(0.0, 0.0);
+        if (primaryCapillaryResolveWeight > 1.0e-4) {
+            const float2 primaryCoordinates =
+                waveField.chartOriginCapillaryPhaseCoordinates.xy +
+                rotateTwoDimensionalVector(deltaStereographicMeters, 0.92050485, 0.39073113) /
+                    oceanWavePrimaryCapillaryPatchMeters +
+                halfTexelShift;
+            const float2 primaryRaw = chopFieldTexture.SampleLevel(primaryCoordinates, 0.0).zw * inverseChopRootMeanSquareSlope;
+            capillarySlope += rotateTwoDimensionalVector(primaryRaw, 0.92050485, -0.39073113) *
+                              (0.78 * primaryCapillaryResolveWeight);
+        }
+        if (secondaryCapillaryResolveWeight > 1.0e-4) {
+            const float2 secondaryCoordinates =
+                waveField.chartOriginCapillaryPhaseCoordinates.zw +
+                rotateTwoDimensionalVector(deltaStereographicMeters, 0.85716730, -0.51503807) /
+                    oceanWaveSecondaryCapillaryPatchMeters +
+                halfTexelShift;
+            const float2 secondaryRaw = chopFieldTexture.SampleLevel(secondaryCoordinates, 0.0).zw * inverseChopRootMeanSquareSlope;
+            capillarySlope += rotateTwoDimensionalVector(secondaryRaw, 0.85716730, 0.51503807) *
+                              (0.62 * secondaryCapillaryResolveWeight);
+        }
         // Two uncorrelated octaves weighted 0.78 / 0.62 -> sqrt(0.78^2 + 0.62^2) ~= 1.0 exact Cox-Munk variance match.
-        totalStereographicSlope +=
-            (primaryRotatedSlope * (0.78 * primaryCapillaryResolveWeight) +
-             secondaryRotatedSlope * (0.62 * secondaryCapillaryResolveWeight)) *
-            capillarySlopeScale;
-
+        totalStereographicSlope += capillarySlope * effectiveCapillarySlopeScale;
         const float resolvedCapillaryFraction =
             0.61 * (primaryCapillaryResolveWeight * primaryCapillaryResolveWeight) +
             0.39 * (secondaryCapillaryResolveWeight * secondaryCapillaryResolveWeight);
         capillaryVarianceUnresolved =
-            max(1.0 - resolvedCapillaryFraction, 0.0) * (capillarySlopeScale * capillarySlopeScale);
+            max(1.0 - resolvedCapillaryFraction, 0.0) * (effectiveCapillarySlopeScale * effectiveCapillarySlopeScale);
     }
 
     const float farFieldVarianceWeight = farFieldWaveWeight * farFieldWaveWeight;

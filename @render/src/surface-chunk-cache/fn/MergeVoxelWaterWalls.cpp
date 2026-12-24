@@ -17,6 +17,8 @@ using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 constexpr std::uint32_t maximumPackedWaterWallLayers = 131071U;
 constexpr std::uint32_t safeWaterWallFlagsExponentTag = 0x20000000U;
+// Relaxed linearity tolerance for translucent water wave-step contours (solid rock walls retain 0.002 m default).
+constexpr float waterWallLinearityMergeToleranceMeters = 0.015f;
 
 struct ActiveWaterWallStrip {
     bool active = false;
@@ -135,7 +137,8 @@ void emitGreedyWaterWallLine(std::vector<glm::vec4>& destination, glm::vec4 chun
         if (strip.active && strip.reverseEndpoints == reverseEndpoints && strip.endSlot == slot &&
             (slot + 1 - strip.startSlot) <= maximumMergedCells && strip.bottomLayer == bottomLayer &&
             strip.topLayer == topLayer &&
-            waterContinuousGrid.isWallEdgeLinearWithinTolerance(lineOrigin, lineTangent, strip.startSlot, slot + 1) &&
+            waterContinuousGrid.isWallEdgeLinearWithinTolerance(lineOrigin, lineTangent, strip.startSlot, slot + 1,
+                                                                waterWallLinearityMergeToleranceMeters) &&
             packedWaterAttributesCompatible(strip.packedAttributes, packedAttributes)) {
             strip.endSlot = slot + 1;
         } else {

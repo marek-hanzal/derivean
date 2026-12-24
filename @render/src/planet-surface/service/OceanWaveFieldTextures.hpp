@@ -20,6 +20,8 @@ class OceanWaveFieldTextures {
     void release() noexcept;
     [[nodiscard]] bool update(SDL_GPUCommandBuffer* commandBuffer,
                               const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) noexcept;
+    [[nodiscard]] bool matchesUploadedSnapshot(
+        const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) const noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot = 5U) const noexcept;
 

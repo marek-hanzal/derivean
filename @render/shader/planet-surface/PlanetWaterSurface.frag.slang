@@ -33,10 +33,10 @@ static const float3 koepkeBreakingWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.5
 // occlusion, depth-safe 3D Snell refraction, two-way Pope & Fry absorption, Morel & Prieur / Gordon volume backscatter,
 // unified multi-light GGX/Fresnel optics, and Koepke (1984) breaking whitecap foam (docs/credits.md).
 [shader("fragment")]
-float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
+float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     const float waterPresenceWeight = saturate(input.waterAttributes.y);
     const float verticalWallWeight = saturate(input.waterVoxelParameters.z);
-    if (waterPresenceWeight < 0.01 || (verticalWallWeight > 0.5 && !isFrontFace)) {
+    if (waterPresenceWeight < 0.01) {
         discard;
     }
 
@@ -65,22 +65,29 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance
     );
 
-    // Zero fake GPU capillary normal-map cheating inside the crisp 3D voxel ring (voxelDetailWeight == 1.0) and
-    // inside sheltered rock pools (localWaveExposure == 0.0); cross-fade smoothly into far-field waves across morph.
-    const float farFieldNormalWeight = saturate(1.0 - voxelDetailWeight) * localWaveExposure;
+    // Decoupled three-scale water normal synthesis:
+    // (1) Macro far-field swell+chop gated by farFieldWaveWeight * localWaveExposure,
+    // (2) Exposed gravity-capillary ripples (4.7 m & 1.65 m) always active 0 m..horizon gated strictly by
+    //     localWaveExposure (seamless across the 30..56 m geomorph band, zero bleed into enclosed rock pools),
+    // (3) Sub-voxel atmospheric micro-capillary wavelets (< 0.25 m, 0 texture fetches) active even in calm bays/pools.
     float unresolvedWaveSlopeVariance = 0.0015;
     float3 waterNormalUnit = baseSurfaceNormalUnit;
-    if (farFieldNormalWeight > 1.0e-4) {
-        float sampledSlopeVariance = 0.0015;
-        const float3 wavePerturbedNormalUnit = evaluateOceanWaveSurfaceNormalAndVariance(
+    if (localWaveExposure > 1.0e-4 && uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5) {
+        waterNormalUnit = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, baseSurfaceNormalUnit,
             radialUpUnit, viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz,
             eyeDistanceMeters, planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz,
-            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, sampledSlopeVariance
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz,
+            unresolvedWaveSlopeVariance, localWaveExposure
         );
-        waterNormalUnit = normalize(lerp(baseSurfaceNormalUnit, wavePerturbedNormalUnit, farFieldNormalWeight));
-        unresolvedWaveSlopeVariance = lerp(0.0015, sampledSlopeVariance, farFieldNormalWeight * farFieldNormalWeight);
     }
+    const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
+    applySubVoxelAtmosphericMicroCapillaryWavelets(
+        uniforms.surfaceGrid.xy, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
+        uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x, eyeDistanceMeters,
+        atmospherePressureScale, shorelineContactOcclusion, radialUpUnit, viewDirectionUnit,
+        waterNormalUnit, unresolvedWaveSlopeVariance
+    );
     const float waterEffectiveRoughness =
         evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
 
@@ -90,11 +97,9 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_
     const float3 lunarLightTintRgb = evaluateSurfaceLunarLightTintRgb(
         uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale
     );
-    const float3 skyReflectionNormalUnit =
-        normalize(lerp(waterNormalUnit, radialUpUnit, 0.55 * verticalWallWeight));
     WaterEnvironmentDome waterEnvironmentDome;
     waterEnvironmentDome.skyDomeReflectionRadianceRgb = evaluateWaterReflectedSkyRadiance(
-        surfacePointMeters, skyReflectionNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
+        surfacePointMeters, waterNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
         uniforms.solarIrradianceAndLightingOptions.x, lighting.solarEclipseVisibility, lighting.solarHorizonFraction,
         lighting.directSunTransmittanceRgb, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
         lunarLightTintRgb, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
@@ -142,25 +147,6 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_
                        waterEnvironmentDome.emissiveSkyPhenomenaRadianceRgb) +
         columnLighting.directSpecularRadianceRgb;
 
-    const float3 voxelCoordinates = input.surfaceCoordinatesMeters * float(uniforms.surfaceGrid.z);
-    const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.waterFaceAxis);
-    if (voxelDetailWeight > 0.001) {
-        const float upwardFacing = saturate(0.5 + 0.5 * dot(baseSurfaceNormalUnit, radialUpUnit));
-        const float voxelRiserShadingScale =
-            lerp(1.0, lerp(0.92, 1.0, smoothstep(0.45, 0.95, upwardFacing)), voxelDetailWeight);
-        cleanWaterRadianceRgb *= voxelRiserShadingScale;
-        if (verticalWallWeight > 0.001) {
-            const float topRimProximity = smoothstep(0.82, 0.98, frac(faceCoordinates.y)) *
-                (1.0 - smoothstep(10.0, 28.0, eyeDistanceMeters));
-            const float edgeCatchlightWeight =
-                0.16 * verticalWallWeight * voxelDetailWeight * topRimProximity * (1.0 - breakingWhitecapFoamFraction);
-            cleanWaterRadianceRgb += edgeCatchlightWeight *
-                (waterEnvironmentDome.skyDomeReflectionRadianceRgb +
-                 0.35 * waterEnvironmentDome.skyDomeDiffuseIrradianceRgb +
-                 0.12 * columnLighting.airIncidentIrradianceRgb);
-        }
-    }
-
     float3 waterSurfacePreFogRadianceRgb = cleanWaterRadianceRgb;
     if (breakingWhitecapFoamFraction > 0.0) {
         const float3 breakingFoamRadianceRgb =
@@ -174,9 +160,12 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_
     }
 
     const float3 waterSceneRadianceRgb = waterSurfacePreFogRadianceRgb * airTransmittance + airInscatter;
-    const float voxelGridDarkeningWeight = (uniforms.voxelGridVisible != 0u && voxelDetailWeight > 0.001)
-        ? (voxelDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * 0.35)
-        : 0.0;
+    float voxelGridDarkeningWeight = 0.0;
+    if (uniforms.voxelGridVisible != 0u && voxelDetailWeight > 0.001) {
+        const float3 voxelCoordinates = input.surfaceCoordinatesMeters * float(uniforms.surfaceGrid.z);
+        const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.waterFaceAxis);
+        voxelGridDarkeningWeight = voxelDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * 0.35;
+    }
     return resolveSurfaceDisplayOutput(
         waterSceneRadianceRgb, 1.0, uniforms.cameraExposureScale,
         waterPassUniforms.projectionNearFarAndOutputFlags.z > 0.5, voxelGridDarkeningWeight

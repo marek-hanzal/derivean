@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 
 namespace derivean::render::world {
@@ -33,6 +34,13 @@ namespace derivean::render::world {
     return SDL_CreateGPUTexture(device, &textureDescription);
 }
 
+inline void releaseWaterPassTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept {
+    if (device != nullptr && texture != nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+    }
+    texture = nullptr;
+}
+
 [[nodiscard]] inline bool clearSinglePixelFallbackTexture(SDL_GPUCommandBuffer* commandBuffer,
                                                           SDL_GPUTexture* texture) noexcept {
     const SDL_GPUColorTargetInfo targetInformation{
@@ -49,46 +57,31 @@ namespace derivean::render::world {
     return true;
 }
 
-[[nodiscard]] inline bool recordOpaqueDepthCopyPass(SDL_GPUCommandBuffer* commandBuffer,
-                                                    SDL_GPUGraphicsPipeline* depthCopyPipeline,
-                                                    SDL_GPUTexture* depthSourceTexture,
-                                                    SDL_GPUTexture* depthDestinationTexture,
-                                                    SDL_GPUSampler* nearestClampSampler) noexcept {
-    const SDL_GPUColorTargetInfo depthCopyTargetInformation{
-        .texture = depthDestinationTexture,
-        .load_op = SDL_GPU_LOADOP_DONT_CARE,
-        .store_op = SDL_GPU_STOREOP_STORE,
-    };
-    SDL_GPURenderPass* copyRenderPass = SDL_BeginGPURenderPass(commandBuffer, &depthCopyTargetInformation, 1U, nullptr);
-    if (copyRenderPass == nullptr) {
+// Downsamples opaque scene linear HDR color and reversed-Z depth to half-resolution sampled textures in a single
+// 2-target MRT fullscreen render pass (zero full-res color copy pass and 4x less water-refraction memory bandwidth).
+[[nodiscard]] inline bool downsampleOpaqueSceneColorAndDepth(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* downsamplePipeline, SDL_GPUTexture* colorSource,
+    SDL_GPUTexture* colorDestination, SDL_GPUTexture* depthSource, SDL_GPUTexture* depthDestination,
+    SDL_GPUSampler* linearClampSampler, SDL_GPUSampler* nearestClampSampler) noexcept {
+    const std::array<SDL_GPUColorTargetInfo, 2U> targetInformations{{
+        {.texture = colorDestination, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
+        {.texture = depthDestination, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
+    }};
+    SDL_GPURenderPass* downsamplePass = SDL_BeginGPURenderPass(
+        commandBuffer, targetInformations.data(), static_cast<std::uint32_t>(targetInformations.size()), nullptr);
+    if (downsamplePass == nullptr) {
         return false;
     }
-    SDL_BindGPUGraphicsPipeline(copyRenderPass, depthCopyPipeline);
-    const SDL_GPUTextureSamplerBinding sourceBinding{depthSourceTexture, nearestClampSampler};
-    SDL_BindGPUFragmentSamplers(copyRenderPass, 0U, &sourceBinding, 1U);
-    SDL_DrawGPUPrimitives(copyRenderPass, 3U, 1U, 0U, 0U);
-    SDL_EndGPURenderPass(copyRenderPass);
+    SDL_BindGPUGraphicsPipeline(downsamplePass, downsamplePipeline);
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> sourceBindings{{
+        {colorSource, linearClampSampler},
+        {depthSource, nearestClampSampler},
+    }};
+    SDL_BindGPUFragmentSamplers(downsamplePass, 0U, sourceBindings.data(),
+                                static_cast<std::uint32_t>(sourceBindings.size()));
+    SDL_DrawGPUPrimitives(downsamplePass, 3U, 1U, 0U, 0U);
+    SDL_EndGPURenderPass(downsamplePass);
     return true;
-}
-
-// Copies opaque scene color & depth into sampled textures via a copy pass (color) + R32_FLOAT render pass (depth).
-[[nodiscard]] inline bool copyOpaqueSceneColorAndDepth(SDL_GPUCommandBuffer* commandBuffer,
-                                                       SDL_GPUGraphicsPipeline* depthCopyPipeline,
-                                                       SDL_GPUTexture* colorSource, SDL_GPUTexture* colorDestination,
-                                                       SDL_GPUTexture* depthSource, SDL_GPUTexture* depthDestination,
-                                                       SDL_GPUSampler* nearestClampSampler, std::uint32_t widthPixels,
-                                                       std::uint32_t heightPixels) noexcept {
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTextureLocation colorSourceLocation{.texture = colorSource};
-    const SDL_GPUTextureLocation colorDestinationLocation{.texture = colorDestination};
-    SDL_CopyGPUTextureToTexture(copyPass, &colorSourceLocation, &colorDestinationLocation, widthPixels, heightPixels,
-                                1U, true);
-    SDL_EndGPUCopyPass(copyPass);
-    return recordOpaqueDepthCopyPass(commandBuffer, depthCopyPipeline, depthSource, depthDestination,
-                                     nearestClampSampler);
 }
 
 } // namespace derivean::render::world

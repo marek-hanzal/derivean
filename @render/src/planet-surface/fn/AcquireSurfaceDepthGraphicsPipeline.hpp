@@ -11,11 +11,13 @@ namespace derivean::render::world {
 [[nodiscard]] inline SDL_GPUGraphicsPipelineCreateInfo buildSurfaceDepthGraphicsPipelineDescription(
     SDL_GPUShader* vertexShader, SDL_GPUShader* fragmentShader,
     const SDL_GPUColorTargetDescription& colorTargetDescription, bool enableDepthWrite,
-    SDL_GPUCompareOp depthCompareOperation) noexcept {
+    SDL_GPUCompareOp depthCompareOperation, SDL_GPUCullMode cullMode = SDL_GPU_CULLMODE_NONE) noexcept {
     SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
     pipelineDescription.vertex_shader = vertexShader;
     pipelineDescription.fragment_shader = fragmentShader;
     pipelineDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipelineDescription.rasterizer_state.cull_mode = cullMode;
+    pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     pipelineDescription.target_info.color_target_descriptions = &colorTargetDescription;
     pipelineDescription.target_info.num_color_targets = 1U;
     pipelineDescription.target_info.has_depth_stencil_target = true;
@@ -30,12 +32,12 @@ namespace derivean::render::world {
     const device::GraphicsDevice& graphicsDevice, std::string_view cacheIdentifier,
     SDL_GPUTextureFormat requestedColorFormat, const device::ShaderLoadSpecification& vertexShaderSpecification,
     const device::ShaderLoadSpecification& fragmentShaderSpecification, bool enableDepthWrite,
-    SDL_GPUCompareOp depthCompareOperation) {
+    SDL_GPUCompareOp depthCompareOperation, SDL_GPUCullMode cullMode = SDL_GPU_CULLMODE_NONE) {
     const auto resolvedColorFormat =
         requestedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID ? requestedColorFormat : graphicsDevice.swapchainFormat();
     return graphicsDevice.acquireCachedGraphicsPipeline(
         cacheIdentifier, resolvedColorFormat,
-        [&, resolvedColorFormat, enableDepthWrite, depthCompareOperation](SDL_GPUDevice* deviceHandle) {
+        [&, resolvedColorFormat, enableDepthWrite, depthCompareOperation, cullMode](SDL_GPUDevice* deviceHandle) {
             const auto releaseShader = [deviceHandle](SDL_GPUShader* shaderHandle) {
                 SDL_ReleaseGPUShader(deviceHandle, shaderHandle);
             };
@@ -50,7 +52,7 @@ namespace derivean::render::world {
             const SDL_GPUColorTargetDescription colorTargetDescription{.format = resolvedColorFormat};
             const SDL_GPUGraphicsPipelineCreateInfo pipelineDescription = buildSurfaceDepthGraphicsPipelineDescription(
                 vertexShader.get(), fragmentShader.get(), colorTargetDescription, enableDepthWrite,
-                depthCompareOperation);
+                depthCompareOperation, cullMode);
             return SDL_CreateGPUGraphicsPipeline(deviceHandle, &pipelineDescription);
         });
 }

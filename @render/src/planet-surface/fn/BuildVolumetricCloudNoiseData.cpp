@@ -62,9 +62,38 @@ namespace {
     return mipLevels;
 }
 
+[[nodiscard]] PeriodicNoiseLattice buildSaltedPerlinLattice(int periodCells, std::uint32_t latticeSalt) {
+    PeriodicNoiseLattice lattice{};
+    lattice.periodCells = periodCells;
+    const std::size_t periodExtent = static_cast<std::size_t>(periodCells);
+    lattice.unitGradients.resize(periodExtent * periodExtent * periodExtent);
+    const auto avalancheHash = [](std::uint32_t value) noexcept {
+        value ^= value >> 16U;
+        value *= 2246822519U;
+        value ^= value >> 13U;
+        value *= 3266489917U;
+        value ^= value >> 16U;
+        return value;
+    };
+    constexpr float signedUnitScale = 2.0f / 4294967295.0f;
+    for (std::size_t flatIndex = 0U; flatIndex < lattice.unitGradients.size(); ++flatIndex) {
+        const std::uint32_t baseSeed = static_cast<std::uint32_t>(flatIndex) * 747796405U + latticeSalt;
+        const float componentX = static_cast<float>(avalancheHash(baseSeed + 1U)) * signedUnitScale - 1.0f;
+        const float componentY = static_cast<float>(avalancheHash(baseSeed + 2U)) * signedUnitScale - 1.0f;
+        const float componentZ = static_cast<float>(avalancheHash(baseSeed + 3U)) * signedUnitScale - 1.0f;
+        const float inverseLength =
+            1.0f /
+            std::max(std::sqrt(componentX * componentX + componentY * componentY + componentZ * componentZ), 1.0e-6f);
+        lattice.unitGradients[flatIndex] = {componentX * inverseLength, componentY * inverseLength,
+                                            componentZ * inverseLength};
+    }
+    return lattice;
+}
+
 [[nodiscard]] VolumetricCloudNoiseData generateVolumetricCloudNoiseData(core::WorkQueue* workQueue) {
-    // Strictly Nyquist-clean base periods (2/4/8 low-frequency mesoscale banks plus coprime 3/6/12 and 7/14/28)
-    // preserve strong horizon contrast through MIP 3-4 while eliminating periodic moire and voxel aliasing.
+    // Strictly Nyquist-clean base periods (2/4/8 low-frequency mesoscale banks, decorrelated salted 3/5/10 mesoscale
+    // warp triplet in .a, and coprime 3/6/12, 4/8/16, and 7/14/28 cumulus lattices) preserve strong horizon contrast
+    // through MIP 3-4 while eliminating period-2 hero-blob stamps and voxel aliasing.
     // References: Perlin (2002); Worley (1996); Jarzynski & Olano (2020); Schneider & Vos (2015) (docs/credits.md).
     const PeriodicNoiseLattice lattice2 = buildPeriodicNoiseLattice(2);
     const PeriodicNoiseLattice lattice3 = buildPeriodicNoiseLattice(3);
@@ -76,6 +105,9 @@ namespace {
     const PeriodicNoiseLattice lattice7 = buildPeriodicNoiseLattice(7);
     const PeriodicNoiseLattice lattice14 = buildPeriodicNoiseLattice(14);
     const PeriodicNoiseLattice lattice28 = buildPeriodicNoiseLattice(28);
+    const PeriodicNoiseLattice secondaryLatticeThree = buildSaltedPerlinLattice(3, 2891336453U);
+    const PeriodicNoiseLattice latticeFive = buildSaltedPerlinLattice(5, 1640531527U);
+    const PeriodicNoiseLattice latticeTen = buildSaltedPerlinLattice(10, 374761393U);
 
     VolumetricCloudNoiseData data{};
     constexpr std::uint32_t shapeSize = 64U;
@@ -105,21 +137,26 @@ namespace {
                 const float cellularBank = std::clamp(
                     (softStratiform * 0.46f + worleyBase * 0.54f + (worleyMedium - 0.5f) * 0.14f - 0.06f) / 0.88f, 0.0f,
                     1.0f);
-                // Schneider & Vos (2015) Perlin-Worley cumulus cauliflower centered near ~0.48 with crisp [0, 1] lobes.
-                const float macroBase = 0.55f * softStratiform + 0.45f * mediumPerlin;
+                // Schneider & Vos (2015) Perlin-Worley cumulus cauliflower built from lattice3 / lattice4 base
+                // (avoiding period-2 hero blobs that visibly stamp across tiles) while keeping softStratiform in .g.
+                const float cumulusBasePerlin = samplePerlinThreeOctaves(normalizedX, normalizedY, normalizedZ,
+                                                                         lattice4, lattice8, lattice16, 1.28f);
+                const float macroBase = 0.55f * mediumPerlin + 0.45f * cumulusBasePerlin;
                 const float swollen = worleyBase + macroBase * (1.0f - worleyBase);
                 const float rawBiteWorley =
                     sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice7, lattice14, lattice28);
                 const float biteWorley = std::clamp((rawBiteWorley - 0.30f) / 0.56f, 0.0f, 1.0f);
                 const float bite = (1.0f - biteWorley) * 0.46f;
                 const float rawCauliflower = std::clamp((swollen - bite) / (1.0f - bite), 0.0f, 1.0f);
-                const float cauliflowerCumulus = std::clamp((rawCauliflower - 0.38f) / 0.56f, 0.0f, 1.0f);
+                const float cauliflowerCumulus = std::clamp((rawCauliflower - 0.30f) / 0.56f, 0.0f, 1.0f);
+                const float decorrelatedMesoscalePerlin = samplePerlinThreeOctaves(
+                    normalizedX, normalizedY, normalizedZ, secondaryLatticeThree, latticeFive, latticeTen, 1.42f);
 
                 const std::size_t pixelOffset = rowByteOffset + static_cast<std::size_t>(columnX) * 4U;
                 shapeBaseBytes[pixelOffset + 0U] = quantizeNormalizedByte(cauliflowerCumulus);
                 shapeBaseBytes[pixelOffset + 1U] = quantizeNormalizedByte(softStratiform);
                 shapeBaseBytes[pixelOffset + 2U] = quantizeNormalizedByte(cellularBank);
-                shapeBaseBytes[pixelOffset + 3U] = 255U; // Reserved RGBA8 alpha padding (unused by shader).
+                shapeBaseBytes[pixelOffset + 3U] = quantizeNormalizedByte(decorrelatedMesoscalePerlin);
             }
         }
     };

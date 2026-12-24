@@ -51,6 +51,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <vector>
 
 namespace derivean::application::test {
 namespace {
@@ -106,15 +107,14 @@ namespace {
                                                     evaluateLunarEclipse(sky, planetRadiusMeters), planetRadiusMeters);
 }
 
-[[nodiscard]] PresentedFrame::Surface renderSurfaceSkyWithAtmosphere(
+[[nodiscard]] PresentedFrame::Surface renderSurfaceSkyWithAtmosphereAtResolution(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
-    const render::world::AtmosphericOpticalUniforms& atmosphericOptics, bool daylightEnabled = true) {
+    const render::world::AtmosphericOpticalUniforms& atmosphericOptics, std::uint32_t widthPixels,
+    std::uint32_t heightPixels, bool daylightEnabled = true) {
     constexpr double planetRadiusMeters = 6'371'000.0;
-    constexpr std::uint32_t widthPixels = 320U;
-    constexpr std::uint32_t heightPixels = 200U;
 
     engine::surfaceExplorer::SurfaceChunkStream stream{};
     engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
@@ -139,6 +139,17 @@ namespace {
                      });
     renderer.finishSubmission(static_cast<bool>(image));
     return image;
+}
+
+[[nodiscard]] PresentedFrame::Surface renderSurfaceSkyWithAtmosphere(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
+    const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
+    const render::world::AtmosphericOpticalUniforms& atmosphericOptics, bool daylightEnabled = true) {
+    return renderSurfaceSkyWithAtmosphereAtResolution(graphicsDevice, renderer, skyTextures, explorer, relief,
+                                                      skyLayout, atmosphereState, atmosphericOptics, 320U, 200U,
+                                                      daylightEnabled);
 }
 
 [[nodiscard]] double measureCloudySkyFrameMilliseconds(
@@ -541,7 +552,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // ~8.1 km freezing-tropopause ice cirrus still catches grazing crimson Beer-Lambert sunlight!
             const glm::dvec3 postSunsetSunDirection = glm::normalize(glm::dvec3{0.999781, -0.020942, 0.0});
             const auto postSunsetSunLayout = buildRealisticSpaceSkyLayoutWithSun(postSunsetSunDirection, false);
-            const auto cervankyExplorer = makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, 0.30);
+            const auto cervankyExplorer =
+                makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, 0.30, {-50'000.0, -50'000.0});
             auto cirrusOnlyModernOptics = clearModernOptics;
             cirrusOnlyModernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry =
                 modernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry;
@@ -575,7 +587,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // clip-space pixel center (y_ndc = -0.005 at 320x200, vertical FOV 62 deg).
             auto makeMidLatitudeExplorer = [](double altitudeMeters, double yawRadians, double pitchRadians) {
                 auto midLatitudeExplorer = makeTestSurfaceExplorer(true, altitudeMeters, yawRadians, pitchRadians);
-                const double latitudeRadians = 30.0 * std::numbers::pi / 180.0;
+                const double latitudeRadians = 35.0 * std::numbers::pi / 180.0;
                 midLatitudeExplorer.up =
                     glm::normalize(glm::dvec3{std::cos(latitudeRadians), std::sin(latitudeRadians), 0.0});
                 midLatitudeExplorer.east = glm::dvec3{0.0, 0.0, 1.0};
@@ -583,7 +595,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     glm::normalize(glm::cross(midLatitudeExplorer.up, midLatitudeExplorer.east));
                 return midLatitudeExplorer;
             };
-            constexpr double cirrusSunlitAzimuthRadians = 279.0 * std::numbers::pi / 180.0;
+            constexpr double cirrusSunlitAzimuthRadians = 260.0 * std::numbers::pi / 180.0;
             const auto cirrusTangentReferenceExplorer =
                 makeMidLatitudeExplorer(10'000.0, cirrusSunlitAzimuthRadians, 0.0);
             const auto cirrusTangentReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
@@ -643,7 +655,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             auto sparseCloudsOnlyOptics = cloudsOnlyModernOptics;
             sparseCloudsOnlyOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.44f;
             const auto horizonCloudSamplingExplorer =
-                makeTestSurfaceExplorer(true, 1130.0, 0.5 * std::numbers::pi + 0.15, 0.03);
+                makeTestSurfaceExplorer(true, 1130.0, 135.0 * std::numbers::pi / 180.0, 0.03, {150'000.0, 150'000.0});
             // 8) Opaque overcast transmittance probes: thick overcast deck must fully extinguish both nighttime
             //    1st-magnitude stars (0 leaked star spikes) and the daytime Solar photosphere disc (no ghost disc
             //    burning through opaque clouds from premature transmittance early-out).
@@ -666,9 +678,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 true, cloudTopAltitudeMeters + 5.0, 20.0 * std::numbers::pi / 180.0, -2.05 * std::numbers::pi / 180.0);
             const auto elevatedSecondSpanOnsetExplorer = makeTestSurfaceExplorer(
                 true, 10'000.0, 150.0 * std::numbers::pi / 180.0, -3.06 * std::numbers::pi / 180.0);
-            constexpr double cloudInnerAzimuthRadians = 115.0 * std::numbers::pi / 180.0;
-            const auto cloudInnerReferenceExplorer =
-                makeTestSurfaceExplorer(true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians, 0.0);
+            constexpr double cloudInnerAzimuthRadians = 135.0 * std::numbers::pi / 180.0;
+            const auto cloudInnerReferenceExplorer = makeTestSurfaceExplorer(
+                true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians, 0.0, {150'000.0, 150'000.0});
             const auto cloudInnerReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
                 cloudInnerReferenceExplorer, planetRadiusMeters, &brightRelief);
             const double cloudInnerObserverRadiusMeters =
@@ -677,10 +689,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const double cloudInnerTangentPitchRadians =
                 -std::acos(std::clamp(cloudInnerRadiusMeters / cloudInnerObserverRadiusMeters, 0.0, 1.0));
             const double cloudInnerCameraPitchRadians = cloudInnerTangentPitchRadians - centerRowPitchOffsetRadians;
-            const auto cloudInnerAboveExplorer = makeTestSurfaceExplorer(
-                true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians, cloudInnerCameraPitchRadians + 5.0e-6);
-            const auto cloudInnerBelowExplorer = makeTestSurfaceExplorer(
-                true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians, cloudInnerCameraPitchRadians - 5.0e-6);
+            const auto cloudInnerAboveExplorer =
+                makeTestSurfaceExplorer(true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians,
+                                        cloudInnerCameraPitchRadians + 5.0e-6, {150'000.0, 150'000.0});
+            const auto cloudInnerBelowExplorer =
+                makeTestSurfaceExplorer(true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians,
+                                        cloudInnerCameraPitchRadians - 5.0e-6, {150'000.0, 150'000.0});
             const auto cloudyBudgetExplorer = makeTestSurfaceExplorer(true, 660.0, 0.35, 0.12);
             auto zeroDiscRadiusLayout = daySunLayout;
             zeroDiscRadiusLayout.solarDiscAndEclipseModes.x = 0.0f;
@@ -858,7 +872,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             //       while producing zero single-pixel dither grain spikes.
             //     - Full-Moon nocturnal volumetric clouds must brighten into cool silver-blue moonlight relative to
             //       an identical moonless night while remaining genuinely nocturnal.
-            const auto overheadCumulusExplorer = makeTestSurfaceExplorer(true, 12.0, 0.35, 0.28);
+            const auto overheadCumulusExplorer =
+                makeTestSurfaceExplorer(true, 12.0, 0.35, 0.28, {230'000.0, 215'000.0});
             const auto overheadCumulusDayFrame =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, overheadCumulusExplorer,
                                                brightRelief, daySunLayout, modernEarthState, modernOptics);
@@ -942,7 +957,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 -std::acos(std::clamp(dualCrossingClosestRadiusMeters / dualCrossingObserverRadiusMeters, 0.0, 1.0)) -
                 centerRowPitchOffsetRadians;
             const auto dualCrossingOpaqueSunExplorer =
-                makeTestSurfaceExplorer(true, 3'200.0, 0.5 * std::numbers::pi + 0.25, dualCrossingCloudPitchRadians);
+                makeTestSurfaceExplorer(true, 3'200.0, 135.0 * std::numbers::pi / 180.0, dualCrossingCloudPitchRadians);
             const auto dualCrossingOpaqueSunView = engine::surfaceExplorer::readSurfaceExplorerView(
                 dualCrossingOpaqueSunExplorer, planetRadiusMeters, &brightRelief);
             const glm::dvec3 dualCrossingSunWorldDirection =
@@ -966,6 +981,33 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto dualCrossingOpaqueSunFrame = renderSurfaceSkyWithAtmosphere(
                 headless, surfaceRenderer, skyTextures, dualCrossingOpaqueSunExplorer, brightRelief,
                 dualCrossingOpaqueMoonLayout, modernEarthState, dualCrossingOpaqueCloudOptics);
+            // Off-disc dual-crossing inner-shell tangent continuity in the [0.005, 0.012] early-out taper band:
+            // verifies single-span vs dual-span C0 continuity without double-tapering or phantom farCrossing layers.
+            const auto dualCrossingTaperReferenceExplorer =
+                makeTestSurfaceExplorer(true, 3'200.0, 135.0 * std::numbers::pi / 180.0, 0.0);
+            const auto dualCrossingTaperReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
+                dualCrossingTaperReferenceExplorer, planetRadiusMeters, &brightRelief);
+            const double dualCrossingTaperObserverRadiusMeters =
+                glm::length(dualCrossingTaperReferenceView.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0});
+            const double dualCrossingTaperCameraPitchRadians =
+                -std::acos(
+                    std::clamp((planetRadiusMeters + 1'200.0) / dualCrossingTaperObserverRadiusMeters, 0.0, 1.0)) -
+                centerRowPitchOffsetRadians;
+            const auto dualCrossingTaperAboveExplorer = makeTestSurfaceExplorer(
+                true, 3'200.0, 135.0 * std::numbers::pi / 180.0, dualCrossingTaperCameraPitchRadians + 5.0e-6);
+            const auto dualCrossingTaperBelowExplorer = makeTestSurfaceExplorer(
+                true, 3'200.0, 135.0 * std::numbers::pi / 180.0, dualCrossingTaperCameraPitchRadians - 5.0e-6);
+            auto dualCrossingTaperCloudOptics = cloudsOnlyModernOptics;
+            dualCrossingTaperCloudOptics.cloudDeckAltitudeCoverageAndExtinction = {1'200.0f, 1'500.0f, 1.0f, 0.00010f};
+            const auto dualCrossingTaperClearFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, dualCrossingTaperAboveExplorer,
+                                               brightRelief, postSunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto dualCrossingTaperAboveFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, dualCrossingTaperAboveExplorer, brightRelief,
+                postSunsetSunLayout, modernEarthState, dualCrossingTaperCloudOptics);
+            const auto dualCrossingTaperBelowFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, dualCrossingTaperBelowExplorer, brightRelief,
+                postSunsetSunLayout, modernEarthState, dualCrossingTaperCloudOptics);
 
             const auto cloudDeckGrazingBelowZeroExplorer = makeTestSurfaceExplorer(
                 true, 1950.0, 0.5 * std::numbers::pi + 0.35, -8.0e-8 - centerRowPitchOffsetRadians);
@@ -1033,6 +1075,52 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 headless, surfaceRenderer, skyTextures, cirrusHorizonExplorer, elevatedPlateauRelief,
                 cirrusHorizonDaySunLayout, modernEarthState, cirrusHorizonIsolatedClearOptics);
 
+            // 13) High-altitude top-down cloud anti-tiling variance & autocorrelation probe:
+            //     At Alt 60 km looking nadir over ~110 km x 69 km of cloud deck, a 30 km tile period spans ~88 px and
+            //     an unwarped 37 km tile spans ~108 px. Confirm rich cloud variance with broken periodic correlation.
+            const auto antiTilingNadirExplorer =
+                makeTestSurfaceExplorer(true, 60'000.0, 0.0, -1.55, {120'000.0, 120'000.0});
+            auto antiTilingCloudOptics = cloudsOnlyModernOptics;
+            antiTilingCloudOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.68f;
+            const auto antiTilingCloudyFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, antiTilingNadirExplorer,
+                                               boundaryRelief, daySunLayout, modernEarthState, antiTilingCloudOptics);
+            const auto antiTilingClearFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, antiTilingNadirExplorer,
+                                               boundaryRelief, daySunLayout, modernEarthState, clearModernOptics);
+
+            // 14) Half-resolution sky atmosphere+cloud upsampling verification (640x400 -> 320x200 offscreen layer):
+            //     confirms mountain-horizon continuity, pitch==0 smoothness, and dual-crossing/overcast disc extinction
+            //     with zero halos, seams, or transmittance leaks under bilinear optical-depth upsampling.
+            const auto halfResolutionMountainCloudyFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                headless, surfaceRenderer, skyTextures, mountainHorizonExplorer, brightRelief, humidModerateSunLayout,
+                humidModerateAtmosphereState, humidModerateOvercastProbeOptics, 640U, 400U);
+            const auto halfResolutionMountainClearFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                headless, surfaceRenderer, skyTextures, mountainHorizonExplorer, brightRelief, humidModerateSunLayout,
+                humidModerateAtmosphereState, humidModerateClearOptics, 640U, 400U);
+            const auto halfResolutionPitchZeroFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                headless, surfaceRenderer, skyTextures, sunsetPitchZeroExplorer, brightRelief, sunsetSunLayout,
+                modernEarthState, clearModernOptics, 640U, 400U);
+            const auto halfResolutionOpaqueSunFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                headless, surfaceRenderer, skyTextures, opaqueSunDiscExplorer, relief, daySunLayout, modernEarthState,
+                opaqueOvercastOptics, 640U, 400U);
+            const double halfResolutionDualCrossingPitchRadians =
+                -std::acos(std::clamp(dualCrossingClosestRadiusMeters / dualCrossingObserverRadiusMeters, 0.0, 1.0));
+            const auto halfResolutionDualCrossingExplorer = makeTestSurfaceExplorer(
+                true, 3'200.0, 135.0 * std::numbers::pi / 180.0, halfResolutionDualCrossingPitchRadians);
+            const auto halfResolutionDualCrossingView = engine::surfaceExplorer::readSurfaceExplorerView(
+                halfResolutionDualCrossingExplorer, planetRadiusMeters, &brightRelief);
+            const glm::dvec3 halfResolutionMoonWorldDirection =
+                glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(halfResolutionDualCrossingExplorer,
+                                                                                halfResolutionDualCrossingView.look));
+            auto halfResolutionDualCrossingMoonLayout = buildRealisticSpaceSkyLayoutWithSun(
+                -halfResolutionDualCrossingExplorer.up, false, halfResolutionMoonWorldDirection * 384'400'000.0);
+            halfResolutionDualCrossingMoonLayout.moonDirectionAndAngularRadius.w = 0.0035f;
+            halfResolutionDualCrossingMoonLayout.moonEarthshineColorAndStrength = {1.0f, 1.0f, 1.0f, 100000.0f};
+            const auto halfResolutionDualCrossingSunFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                headless, surfaceRenderer, skyTextures, halfResolutionDualCrossingExplorer, brightRelief,
+                halfResolutionDualCrossingMoonLayout, modernEarthState, dualCrossingOpaqueCloudOptics, 640U, 400U);
+
             const double clearSkyMillisecondsPerFrame =
                 measureCloudySkyFrameMilliseconds(headless, surfaceRenderer, skyTextures, cloudyBudgetExplorer,
                                                   daySunLayout, modernEarthState, clearModernOptics);
@@ -1074,9 +1162,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame && overheadCumulusDayFrame &&
                 moonlessNightCloudsFrame && moonlitNightCloudsFrame && eclipsedMoonNightCloudsFrame &&
                 mountainHorizonCloudyFrame && mountainHorizonClearFrame && mountainValleyCloudyFrame &&
-                mountainValleyClearFrame && dualCrossingOpaqueSunFrame && cloudDeckGrazingBelowZeroFrame &&
+                mountainValleyClearFrame && dualCrossingOpaqueSunFrame && dualCrossingTaperClearFrame &&
+                dualCrossingTaperAboveFrame && dualCrossingTaperBelowFrame && cloudDeckGrazingBelowZeroFrame &&
                 cloudDeckGrazingAboveZeroFrame && cloudDeckGrazingClearFrame && cirrusHorizonCloudyFrame &&
-                cirrusHorizonClearFrame) {
+                cirrusHorizonClearFrame && antiTilingCloudyFrame && antiTilingClearFrame &&
+                halfResolutionMountainCloudyFrame && halfResolutionMountainClearFrame && halfResolutionPitchZeroFrame &&
+                halfResolutionOpaqueSunFrame && halfResolutionDualCrossingSunFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -1378,6 +1469,21 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                            measureSurfacePatchColor(*dualCrossingOpaqueSunFrame, 163, 99, 3, 3).meanLuminance);
                 const double dualCrossingSunDiscGhostExcess =
                     dualCrossingSunCoreLuminance - dualCrossingSunRingLuminance;
+                double dualCrossingTaperActiveSignalDelta = 0.0;
+                double dualCrossingTaperPerColumnMaximumDelta = 0.0;
+                for (int columnX = 144; columnX < 176; ++columnX) {
+                    const auto clearPixel = measureSurfacePatchColor(*dualCrossingTaperClearFrame, columnX, 100, 1, 1);
+                    const auto abovePixel = measureSurfacePatchColor(*dualCrossingTaperAboveFrame, columnX, 100, 1, 1);
+                    const auto belowPixel = measureSurfacePatchColor(*dualCrossingTaperBelowFrame, columnX, 100, 1, 1);
+                    dualCrossingTaperActiveSignalDelta =
+                        std::max({dualCrossingTaperActiveSignalDelta, std::abs(abovePixel.meanRed - clearPixel.meanRed),
+                                  std::abs(abovePixel.meanGreen - clearPixel.meanGreen),
+                                  std::abs(abovePixel.meanBlue - clearPixel.meanBlue)});
+                    dualCrossingTaperPerColumnMaximumDelta = std::max(
+                        {dualCrossingTaperPerColumnMaximumDelta, std::abs(belowPixel.meanRed - abovePixel.meanRed),
+                         std::abs(belowPixel.meanGreen - abovePixel.meanGreen),
+                         std::abs(belowPixel.meanBlue - abovePixel.meanBlue)});
+                }
                 double cloudDeckGrazingZeroCrossingMaximumDelta = 0.0;
                 double cloudDeckGrazingActiveCloudDelta = 0.0;
                 for (int columnX = 40; columnX < 280; ++columnX) {
@@ -1405,6 +1511,120 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     cirrusHorizonTerrainRow101.meanLuminance - cirrusHorizonClearTerrainRow101.meanLuminance;
                 const double cirrusHorizonTerrainToSkyRatio =
                     cirrusHorizonTerrainSignalLuminance / std::max(cirrusHorizonSkySignalLuminance, 1.0e-3);
+
+                constexpr int antiTilingStartX = 20;
+                constexpr int antiTilingWidth = 280;
+                constexpr int antiTilingStartY = 20;
+                constexpr int antiTilingHeight = 160;
+                std::vector<double> antiTilingDetrended(static_cast<std::size_t>(antiTilingWidth * antiTilingHeight),
+                                                        0.0);
+                double antiTilingSignalSum = 0.0;
+                double antiTilingSignalSquaredSum = 0.0;
+                const double halfRowIndex = 0.5 * static_cast<double>(antiTilingWidth - 1);
+                double rowXVarianceSum = 0.0;
+                for (int offsetX = 0; offsetX < antiTilingWidth; ++offsetX) {
+                    const double centeredX = static_cast<double>(offsetX) - halfRowIndex;
+                    rowXVarianceSum += centeredX * centeredX;
+                }
+                for (int offsetY = 0; offsetY < antiTilingHeight; ++offsetY) {
+                    double rowMean = 0.0;
+                    double rowSlopeNumerator = 0.0;
+                    for (int offsetX = 0; offsetX < antiTilingWidth; ++offsetX) {
+                        const double signal =
+                            measureSurfacePatchColor(*antiTilingCloudyFrame, antiTilingStartX + offsetX,
+                                                     antiTilingStartY + offsetY, 1, 1)
+                                .meanLuminance -
+                            measureSurfacePatchColor(*antiTilingClearFrame, antiTilingStartX + offsetX,
+                                                     antiTilingStartY + offsetY, 1, 1)
+                                .meanLuminance;
+                        antiTilingDetrended[static_cast<std::size_t>(offsetY * antiTilingWidth + offsetX)] = signal;
+                        antiTilingSignalSum += signal;
+                        antiTilingSignalSquaredSum += signal * signal;
+                        rowMean += signal;
+                        rowSlopeNumerator += (static_cast<double>(offsetX) - halfRowIndex) * signal;
+                    }
+                    rowMean /= static_cast<double>(antiTilingWidth);
+                    const double rowSlope = rowSlopeNumerator / std::max(rowXVarianceSum, 1.0);
+                    for (int offsetX = 0; offsetX < antiTilingWidth; ++offsetX) {
+                        antiTilingDetrended[static_cast<std::size_t>(offsetY * antiTilingWidth + offsetX)] -=
+                            rowMean + rowSlope * (static_cast<double>(offsetX) - halfRowIndex);
+                    }
+                }
+                const double antiTilingPixelCount = static_cast<double>(antiTilingWidth * antiTilingHeight);
+                const double antiTilingMean = antiTilingSignalSum / antiTilingPixelCount;
+                const double antiTilingStandardDeviation = std::sqrt(
+                    std::max(0.0, antiTilingSignalSquaredSum / antiTilingPixelCount - antiTilingMean * antiTilingMean));
+                const auto measurePeakHorizontalCorrelation = [&](int minimumLagPixels, int maximumLagPixels) {
+                    double peakCorrelation = -1.0;
+                    for (int lagPixels = minimumLagPixels; lagPixels <= maximumLagPixels; ++lagPixels) {
+                        double dotProduct = 0.0;
+                        double leftEnergy = 0.0;
+                        double rightEnergy = 0.0;
+                        for (int offsetY = 0; offsetY < antiTilingHeight; ++offsetY) {
+                            const int rowBase = offsetY * antiTilingWidth;
+                            for (int offsetX = 0; offsetX + lagPixels < antiTilingWidth; ++offsetX) {
+                                const double leftValue =
+                                    antiTilingDetrended[static_cast<std::size_t>(rowBase + offsetX)];
+                                const double rightValue =
+                                    antiTilingDetrended[static_cast<std::size_t>(rowBase + offsetX + lagPixels)];
+                                dotProduct += leftValue * rightValue;
+                                leftEnergy += leftValue * leftValue;
+                                rightEnergy += rightValue * rightValue;
+                            }
+                        }
+                        const double denominator = std::sqrt(leftEnergy * rightEnergy);
+                        if (denominator > 1.0e-6) {
+                            peakCorrelation = std::max(peakCorrelation, dotProduct / denominator);
+                        }
+                    }
+                    return peakCorrelation;
+                };
+                const double antiTilingPeakThirtyKilometerCorrelation = measurePeakHorizontalCorrelation(78, 98);
+                const double antiTilingPeakThirtySevenKilometerCorrelation = measurePeakHorizontalCorrelation(99, 118);
+
+                const auto halfResolutionMountainSkyRow198 =
+                    measureSurfacePatchColor(*halfResolutionMountainCloudyFrame, 80, 198, 480, 1);
+                const auto halfResolutionMountainTerrainRow202 =
+                    measureSurfacePatchColor(*halfResolutionMountainCloudyFrame, 80, 202, 480, 1);
+                double halfResolutionMountainMaxColumnSeam = 0.0;
+                double halfResolutionMountainActiveCloudDelta = 0.0;
+                for (int columnX = 80; columnX < 560; ++columnX) {
+                    const double skyPixel =
+                        measureSurfacePatchColor(*halfResolutionMountainCloudyFrame, columnX, 198, 1, 1).meanLuminance;
+                    const double terrainPixel =
+                        measureSurfacePatchColor(*halfResolutionMountainCloudyFrame, columnX, 202, 1, 1).meanLuminance;
+                    const double clearSkyPixel =
+                        measureSurfacePatchColor(*halfResolutionMountainClearFrame, columnX, 198, 1, 1).meanLuminance;
+                    halfResolutionMountainMaxColumnSeam =
+                        std::max(halfResolutionMountainMaxColumnSeam, std::abs(terrainPixel - skyPixel));
+                    halfResolutionMountainActiveCloudDelta =
+                        std::max(halfResolutionMountainActiveCloudDelta, std::abs(skyPixel - clearSkyPixel));
+                }
+                const auto halfResolutionPitchRow198 =
+                    measureSurfacePatchColor(*halfResolutionPitchZeroFrame, 200, 198, 240, 1);
+                const auto halfResolutionPitchRow199 =
+                    measureSurfacePatchColor(*halfResolutionPitchZeroFrame, 200, 199, 240, 1);
+                const auto halfResolutionPitchRow200 =
+                    measureSurfacePatchColor(*halfResolutionPitchZeroFrame, 200, 200, 240, 1);
+                const auto halfResolutionPitchRow201 =
+                    measureSurfacePatchColor(*halfResolutionPitchZeroFrame, 200, 201, 240, 1);
+                const double halfResolutionPitchZeroStepExcess = std::abs(
+                    (halfResolutionPitchRow200.meanLuminance - halfResolutionPitchRow199.meanLuminance) -
+                    0.5 * ((halfResolutionPitchRow199.meanLuminance - halfResolutionPitchRow198.meanLuminance) +
+                           (halfResolutionPitchRow201.meanLuminance - halfResolutionPitchRow200.meanLuminance)));
+                const double halfResolutionOpaqueSunCore =
+                    measureSurfacePatchColor(*halfResolutionOpaqueSunFrame, 318, 198, 5, 5).meanLuminance;
+                const double halfResolutionOpaqueSunRing =
+                    0.5 * (measureSurfacePatchColor(*halfResolutionOpaqueSunFrame, 310, 198, 5, 5).meanLuminance +
+                           measureSurfacePatchColor(*halfResolutionOpaqueSunFrame, 326, 198, 5, 5).meanLuminance);
+                const double halfResolutionOpaqueSunGhost = halfResolutionOpaqueSunCore - halfResolutionOpaqueSunRing;
+                const double halfResolutionDualCrossingCore =
+                    measureSurfacePatchColor(*halfResolutionDualCrossingSunFrame, 318, 198, 5, 5).meanLuminance;
+                const double halfResolutionDualCrossingRing =
+                    0.5 * (measureSurfacePatchColor(*halfResolutionDualCrossingSunFrame, 310, 198, 5, 5).meanLuminance +
+                           measureSurfacePatchColor(*halfResolutionDualCrossingSunFrame, 326, 198, 5, 5).meanLuminance);
+                const double halfResolutionDualCrossingGhost =
+                    halfResolutionDualCrossingCore - halfResolutionDualCrossingRing;
                 // Sample vertical limb band above the curved horizon (rows y = 90..99, tangAlt ~ +18..+1 km):
                 // verify every sunlit Rayleigh limb row remains cool blue (meanBlue > meanRed, zero orange arc
                 // inversion) and transitions smoothly across the geometric horizon at both 150 km and 14 km.
@@ -1523,10 +1743,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "skyGpu1440=(clear=%.3fms modern=%.3fms hadean=%.3fms) zeroDiscL=%.1f "
                     "mountainHorizon=(sky98=%.1f sky99=%.1f ter101=%.1f ter102=%.1f clearSky99=%.1f clearTer101=%.1f "
                     "maxColSeam=%.2f cloudAct=%.2f valleyCloudSig=%.2f valleyCloudL=%.1f valleyClearL=%.1f) "
-                    "dualCrossingChecks=(sunCore=%.1f sunRing=%.1f sunGhost=%.2f zeroCrossMaxDelta=%.2f "
-                    "zeroCrossAct=%.2f cirrusHor=(sky=%.1f clrSky=%.1f ter=%.1f clrTer=%.1f ratio=%.3f)) "
+                    "dualCrossingChecks=(sunCore=%.1f sunRing=%.1f sunGhost=%.2f taperSig=%.1f taperMaxDelta=%.2f "
+                    "zeroCrossMaxDelta=%.2f zeroCrossAct=%.2f cirrusHor=(sky=%.1f clrSky=%.1f ter=%.1f clrTer=%.1f "
+                    "ratio=%.3f)) "
                     "cpuSunT=(%.4f,%.4f,%.4f) dense56Bar=(magmaTer=(%.1f,%.1f,%.1f hue=%.3f) "
-                    "co2Ter=(%.1f,%.1f,%.1f hue=%.3f))\n",
+                    "co2Ter=(%.1f,%.1f,%.1f hue=%.3f)) antiTiling=(std=%.2f corr30km=%.3f corr37km=%.3f) "
+                    "halfRes640=(mtnSeam=%.2f mtnAct=%.1f pitchExcess=%.2f sunGhost=%.2f dualGhost=%.2f)\n",
                     sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
                     sunsetHorizonGlow.meanRed, sunsetHorizonGlow.meanBlue, sunsetUpperSkyPatch.meanRed,
                     sunsetUpperSkyPatch.meanBlue, sunsetRow98.meanLuminance, sunsetRow99.meanLuminance,
@@ -1562,6 +1784,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     mountainHorizonActiveCloudDelta, mountainValleyTerrainCloudSignal,
                     mountainValleyCloudyPatch.meanLuminance, mountainValleyClearPatch.meanLuminance,
                     dualCrossingSunCoreLuminance, dualCrossingSunRingLuminance, dualCrossingSunDiscGhostExcess,
+                    dualCrossingTaperActiveSignalDelta, dualCrossingTaperPerColumnMaximumDelta,
                     cloudDeckGrazingZeroCrossingMaximumDelta, cloudDeckGrazingActiveCloudDelta,
                     cirrusHorizonSkyRow99.meanLuminance, cirrusHorizonClearSkyRow99.meanLuminance,
                     cirrusHorizonTerrainRow101.meanLuminance, cirrusHorizonClearTerrainRow101.meanLuminance,
@@ -1575,7 +1798,11 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     (carbonDioxideMidDistanceTerrainPatch.meanGreen - carbonDioxideMidDistanceTerrainPatch.meanBlue) /
                         std::max(carbonDioxideMidDistanceTerrainPatch.meanRed -
                                      carbonDioxideMidDistanceTerrainPatch.meanBlue,
-                                 1.0));
+                                 1.0),
+                    antiTilingStandardDeviation, antiTilingPeakThirtyKilometerCorrelation,
+                    antiTilingPeakThirtySevenKilometerCorrelation, halfResolutionMountainMaxColumnSeam,
+                    halfResolutionMountainActiveCloudDelta, halfResolutionPitchZeroStepExcess,
+                    halfResolutionOpaqueSunGhost, halfResolutionDualCrossingGhost);
 
                 const auto isZeroThermalRadiance =
                     [](const render::world::AtmosphericOpticalUniforms& optics) noexcept {
@@ -1745,9 +1972,20 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     mountainHorizonMaximumColumnSeamDelta < 7.0 &&
                     mountainHorizonSkyRow99.meanLuminance >= mountainHorizonClearSkyRow99.meanLuminance - 12.0 &&
                     mountainValleyTerrainCloudSignal > 4.0 && dualCrossingSunDiscGhostExcess < 1.8 &&
+                    dualCrossingTaperActiveSignalDelta >= 5.0 && dualCrossingTaperPerColumnMaximumDelta < 3.5 &&
                     cloudDeckGrazingActiveCloudDelta >= 8.0 && cloudDeckGrazingZeroCrossingMaximumDelta < 2.0 &&
                     cirrusHorizonSkySignalLuminance >= 8.0 && cirrusHorizonTerrainSignalLuminance >= 4.0 &&
                     cirrusHorizonTerrainToSkyRatio <= 0.96;
+
+                const bool cloudAntiTilingDecorrelated = antiTilingStandardDeviation >= 6.0 &&
+                                                         antiTilingPeakThirtyKilometerCorrelation < 0.35 &&
+                                                         antiTilingPeakThirtySevenKilometerCorrelation < 0.35;
+                const bool halfResolutionSkyUpsamplingClean =
+                    halfResolutionMountainActiveCloudDelta >= 8.0 &&
+                    std::abs(halfResolutionMountainTerrainRow202.meanLuminance -
+                             halfResolutionMountainSkyRow198.meanLuminance) < 3.5 &&
+                    halfResolutionMountainMaxColumnSeam < 7.0 && halfResolutionPitchZeroStepExcess < 2.5 &&
+                    halfResolutionOpaqueSunGhost < 1.5 && halfResolutionDualCrossingGhost < 3.0;
 
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
@@ -1755,7 +1993,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                          orbitalDiscAndHighAltitudeFogClean && orbitalSolarPathAttenuated && backSlopeUmbraDark &&
                          shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
                          cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean &&
-                         mountainHorizonCloudsSeamless;
+                         mountainHorizonCloudsSeamless && cloudAntiTilingDecorrelated &&
+                         halfResolutionSkyUpsamplingClean;
             }
         }
         globeBuffers.release();

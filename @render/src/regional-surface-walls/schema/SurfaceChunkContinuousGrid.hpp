@@ -38,7 +38,7 @@ struct SurfaceChunkContinuousGrid {
         cornerElevationsMeters[paddedCornerIndex(corner.x, corner.y)] = elevationMeters;
     }
 
-    // Matches evaluateHeightfieldBlendedCornerNormal and evaluateMixedCornerNormal symmetric central difference.
+    // Matches evaluateHeightfieldCornerNormal and evaluateMixedCornerNormal symmetric central difference.
     [[nodiscard]] glm::vec2 evaluateCornerSlope(glm::ivec2 corner) const noexcept {
         constexpr int maximumInteriorIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
         const int clampedColumn = std::clamp(corner.x, 0, maximumInteriorIndex);

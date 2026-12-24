@@ -16,4 +16,7 @@ enum class PlanetSurfacePipelineKind : std::uint8_t {
     const device::GraphicsDevice& graphicsDevice, PlanetSurfacePipelineKind pipelineKind,
     SDL_GPUTextureFormat requestedColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID);
 
+[[nodiscard]] SDL_GPUGraphicsPipeline* acquirePlanetSurfaceSkyAtmospherePipeline(
+    const device::GraphicsDevice& graphicsDevice);
+
 } // namespace derivean::render::world

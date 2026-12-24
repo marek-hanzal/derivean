@@ -103,6 +103,9 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 
+    evictStaleStaticWaterHeightfieldSkirts(staticChunks, planetary, staticEntries_, activeTransitionKeys_,
+                                           totalStaticEstimatedBytes_);
+
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     collectMissingAndStaleStaticSurfaceChunks(staticChunks, staticEntries_, magmaCrustContext, missingChunks,
@@ -110,6 +113,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
 
     if (!missingChunks.empty()) {
         remeshedCountOut = missingChunks.size();
+        synchronizeRebuiltStaticChunkHeaders(missingChunks, missingKeys, staticEntries_);
         std::vector<CachedSurfaceChunkGeometry> builtChunks;
         bakeMissingStaticSurfaceChunks(missingChunks, missingKeys, explorer, radiusMeters, relief, planetary,
                                        uniformPlanet, hasLiveBolideCraters, hasLiveSeismicEdits, workQueue,
@@ -127,6 +131,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         auto iterator = staticEntries_.find(key);
         if (iterator != staticEntries_.end()) {
             iterator->second.lastUsedFrame = frameCounter_;
+            static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(iterator->second, chunk));
             advanceStaticChunkTransitionAndAccounting(key, iterator->second, displayTimeEnabled_,
                                                       currentDisplayTimeSeconds_, totalStaticEstimatedBytes_,
                                                       activeTransitionKeys_, lastFrameTransitionUpdatedCount_);
@@ -184,23 +189,10 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
                                             workQueue);
 
     std::vector<SurfaceChunkCacheKey> activeKeys;
+    std::vector<glm::vec4> activeChunks;
     std::vector<const CachedDynamicChunkBase*> activeBases;
-    activeKeys.reserve(dynamicCandidates.size());
-    activeBases.reserve(dynamicCandidates.size());
-    for (const glm::vec4 chunk : dynamicCandidates) {
-        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        auto iterator = dynamicBases_.find(key);
-        if (iterator == dynamicBases_.end()) {
-            continue;
-        }
-        iterator->second.lastUsedFrame = frameCounter_;
-        if (!iterator->second.hasAnyBlendedCell) {
-            staticFallbackChunksOut.push_back(chunk);
-        } else {
-            activeKeys.push_back(key);
-            activeBases.push_back(&iterator->second);
-        }
-    }
+    partitionDynamicChunkCandidates(dynamicCandidates, planetary, frameCounter_, dynamicBases_, dynamicBakedEntries_,
+                                    staticFallbackChunksOut, activeKeys, activeChunks, activeBases);
 
     std::vector<std::size_t> missingIndices;
     std::vector<bool> missingActiveFluidFlags;
@@ -224,13 +216,11 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         }
         evictDynamicBakedSurfaceChunkEntriesIfNeeded(dynamicBakedEntries_, frameCounter_);
     }
-    resolvedDynamicEntriesOut.reserve(activeKeys.size());
-    for (const SurfaceChunkCacheKey& key : activeKeys) {
-        resolvedDynamicEntriesOut.push_back(&dynamicBakedEntries_.at(key));
-    }
+    const bool anyDynamicHeaderUpdated =
+        resolveSynchronizedDynamicEntries(activeKeys, activeChunks, dynamicBakedEntries_, resolvedDynamicEntriesOut);
     remeshedDynamicCountOut = missingIndices.size();
     dynamicGeometryChangedOut = !hasDynamicBaked_ || lastDynamicPatchRevision_ != localFlow.patchRevision ||
-                                !missingIndices.empty() || lastDynamicKeys_ != activeKeys;
+                                !missingIndices.empty() || anyDynamicHeaderUpdated || lastDynamicKeys_ != activeKeys;
     lastDynamicPatchRevision_ = localFlow.patchRevision;
     lastDynamicKeys_ = std::move(activeKeys);
     hasDynamicBaked_ = true;

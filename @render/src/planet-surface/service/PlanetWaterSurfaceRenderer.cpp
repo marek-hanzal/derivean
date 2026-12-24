@@ -10,6 +10,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
+#include <algorithm>
 #include <array>
 
 namespace derivean::render::world {
@@ -28,13 +29,6 @@ constexpr std::uint32_t waterSurfaceTransitionVertexCount =
         }
     }
     return totalWaterDrawItems;
-}
-
-void releaseGpuTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept {
-    if (device != nullptr && texture != nullptr) {
-        SDL_ReleaseGPUTexture(device, texture);
-    }
-    texture = nullptr;
 }
 
 } // namespace
@@ -58,7 +52,7 @@ bool PlanetWaterSurfaceRenderer::initialize(const device::GraphicsDevice& graphi
 
     hdrPipeline_ = acquirePlanetWaterSurfacePipeline(graphicsDevice, hdrSceneTextureFormat);
     sdrPipeline_ = acquirePlanetWaterSurfacePipeline(graphicsDevice, swapchainFormat_);
-    depthCopyPipeline_ = acquireOpaqueDepthCopyPipeline(graphicsDevice);
+    depthCopyPipeline_ = acquireOpaqueDepthCopyPipeline(graphicsDevice, hdrSceneTextureFormat);
     nearestClampSampler_ = createNearestClampWaterSampler(device_);
     const SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     fallbackSceneColorTexture_ = createWaterPassTexture2d(device_, 1U, 1U, hdrSceneTextureFormat, fallbackUsage);
@@ -74,16 +68,16 @@ bool PlanetWaterSurfaceRenderer::initialize(const device::GraphicsDevice& graphi
 }
 
 void PlanetWaterSurfaceRenderer::releaseOpaqueSceneCopyTextures() noexcept {
-    releaseGpuTextureIfValid(device_, opaqueSceneCopyTexture_);
-    releaseGpuTextureIfValid(device_, opaqueDepthCopyTexture_);
+    releaseWaterPassTextureIfValid(device_, opaqueSceneCopyTexture_);
+    releaseWaterPassTextureIfValid(device_, opaqueDepthCopyTexture_);
     copyColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     copyWidthPixels_ = copyHeightPixels_ = 0U;
 }
 
 void PlanetWaterSurfaceRenderer::release() noexcept {
     releaseOpaqueSceneCopyTextures();
-    releaseGpuTextureIfValid(device_, fallbackSceneColorTexture_);
-    releaseGpuTextureIfValid(device_, fallbackDepthTexture_);
+    releaseWaterPassTextureIfValid(device_, fallbackSceneColorTexture_);
+    releaseWaterPassTextureIfValid(device_, fallbackDepthTexture_);
     if (device_ != nullptr && nearestClampSampler_ != nullptr) {
         SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
     }
@@ -113,11 +107,12 @@ bool PlanetWaterSurfaceRenderer::ensureOpaqueSceneCopyTextures(std::uint32_t wid
     }
 
     releaseOpaqueSceneCopyTextures();
+    const SDL_GPUTextureUsageFlags halfResolutionCopyUsage =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     opaqueSceneCopyTexture_ =
-        createWaterPassTexture2d(device_, widthPixels, heightPixels, colorFormat, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    opaqueDepthCopyTexture_ =
-        createWaterPassTexture2d(device_, widthPixels, heightPixels, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
-                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        createWaterPassTexture2d(device_, widthPixels, heightPixels, colorFormat, halfResolutionCopyUsage);
+    opaqueDepthCopyTexture_ = createWaterPassTexture2d(device_, widthPixels, heightPixels,
+                                                       SDL_GPU_TEXTUREFORMAT_R32_FLOAT, halfResolutionCopyUsage);
     if (opaqueSceneCopyTexture_ == nullptr || opaqueDepthCopyTexture_ == nullptr) {
         releaseOpaqueSceneCopyTextures();
         return false;
@@ -160,16 +155,21 @@ bool PlanetWaterSurfaceRenderer::drawPass(SDL_GPUCommandBuffer* commandBuffer, S
         return false;
     }
 
-    // Only copy opaque scene color & depth when drawing to the app-owned linear HDR texture with known full-target
-    // dimensions; SDR swapchain drawables can be framebufferOnly on Metal, and depth copies use an R32_FLOAT fullscreen
-    // render pass so D3D12 never issues CopyTextureRegion on an ALLOW_DEPTH_STENCIL resource.
-    const bool copyOpaqueScene =
-        useLinearHdrPipeline && targetWidthPixels > 0U && targetHeightPixels > 0U &&
-        ensureOpaqueSceneCopyTextures(targetWidthPixels, targetHeightPixels, resolvedColorFormat);
+    // Downsample opaque scene color & reversed-Z depth to half resolution in a single MRT render pass when drawing
+    // to the app-owned linear HDR texture (4x less bandwidth, zero full-res blit, and D3D12 depth-stencil safe).
+    const std::uint32_t halfWidthPixels = std::max(1U, (targetWidthPixels + 1U) / 2U);
+    const std::uint32_t halfHeightPixels = std::max(1U, (targetHeightPixels + 1U) / 2U);
+    SDL_GPUGraphicsPipeline* downsamplePipeline =
+        resolvedColorFormat == hdrSceneTextureFormat
+            ? depthCopyPipeline_
+            : acquireOpaqueDepthCopyPipeline(*graphicsDevice_, resolvedColorFormat);
+    const bool copyOpaqueScene = useLinearHdrPipeline && targetWidthPixels > 0U && targetHeightPixels > 0U &&
+                                 downsamplePipeline != nullptr &&
+                                 ensureOpaqueSceneCopyTextures(halfWidthPixels, halfHeightPixels, resolvedColorFormat);
     if (copyOpaqueScene) {
-        if (!copyOpaqueSceneColorAndDepth(commandBuffer, depthCopyPipeline_, colorTarget, opaqueSceneCopyTexture_,
-                                          depthTarget, opaqueDepthCopyTexture_, nearestClampSampler_, targetWidthPixels,
-                                          targetHeightPixels)) {
+        if (!downsampleOpaqueSceneColorAndDepth(commandBuffer, downsamplePipeline, colorTarget, opaqueSceneCopyTexture_,
+                                                depthTarget, opaqueDepthCopyTexture_, linearClampSampler_,
+                                                nearestClampSampler_)) {
             return false;
         }
     } else if (!fallbackTexturesInitialized_) {

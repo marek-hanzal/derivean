@@ -18,7 +18,8 @@ namespace derivean::render::world {
 [[nodiscard]] bool canCacheDynamicContinuousHeightfield(
     const engine::surfaceExplorer::SurfaceRelief& relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, glm::vec4 chunk) noexcept;
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, glm::vec4 chunk,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters) noexcept;
 
 void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk,
                                            const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,

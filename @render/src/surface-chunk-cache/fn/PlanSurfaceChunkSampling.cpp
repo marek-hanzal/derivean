@@ -66,14 +66,16 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         return location.triangleIndex;
     };
 
-    // Short-circuit BEFORE sampling the regional cascade whenever uniform-chunk collapsing is impossible (heightfield
-    // chunks, non-uniform crustal planets, craters, gaps, or local flow) so distant chunks never trigger wasted Stage
-    // A/B/C tile solves only to discard the sample and keep the Delaunay triangle hint.
-    if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters ||
+    if (chunk.z >= continuousHeightfieldMinimumChunkMeters ||
         ((planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust || planetary.hasAuthoritativeSeaIce ||
           (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
          chunk.z >= static_cast<float>(smallestSurfaceChunkMeters))) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
+    }
+    if (std::uint32_t gapTriangleHint = invalidDelaunayTriangleHint;
+        planetary.hasSurfaceGaps &&
+        chunkMayHavePlanetarySurfaceGaps(chunk, planetary, explorer, radiusMeters, gapTriangleHint)) {
+        return {chunk, gapTriangleHint, std::nullopt};
     }
     if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
         chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
@@ -140,20 +142,18 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         }
         const bool hasWindow = cornerSample.solidusTemperatureKelvin > 0.0f &&
                                cornerSample.liquidusTemperatureKelvin > cornerSample.solidusTemperatureKelvin;
-        const double solidus = hasWindow ? static_cast<double>(cornerSample.solidusTemperatureKelvin)
-                                         : magmaCrustContext.solidusTemperatureKelvin;
-        const double liquidus = hasWindow ? static_cast<double>(cornerSample.liquidusTemperatureKelvin)
-                                          : magmaCrustContext.liquidusTemperatureKelvin;
+        const double solidus =
+            hasWindow ? cornerSample.solidusTemperatureKelvin : magmaCrustContext.solidusTemperatureKelvin;
+        const double liquidus =
+            hasWindow ? cornerSample.liquidusTemperatureKelvin : magmaCrustContext.liquidusTemperatureKelvin;
         const double percolation =
             (cornerSample.meltPercolationThreshold > 0.0f && cornerSample.meltPercolationThreshold < 1.0f)
-                ? static_cast<double>(cornerSample.meltPercolationThreshold)
+                ? cornerSample.meltPercolationThreshold
                 : magmaCrustContext.meltPercolationThreshold;
         const double bulkTemperature = resolveAuthoritativeMoltenBulkTemperatureKelvin(
-            static_cast<double>(cornerSample.surfaceTemperatureKelvin), solidus, liquidus,
-            static_cast<double>(cornerSample.mobileFluidDepthMeters),
-            static_cast<double>(cornerSample.liquidMassFraction), percolation);
-        return canEvaluateMagmaOceanCrust(bulkTemperature, solidus, liquidus,
-                                          static_cast<double>(cornerSample.mobileFluidDepthMeters),
+            cornerSample.surfaceTemperatureKelvin, solidus, liquidus, cornerSample.mobileFluidDepthMeters,
+            cornerSample.liquidMassFraction, percolation);
+        return canEvaluateMagmaOceanCrust(bulkTemperature, solidus, liquidus, cornerSample.mobileFluidDepthMeters,
                                           cornerSample.hasNearbyMoltenFluid);
     };
     bool anyCornerCanEvaluateMagmaCrust = cornerCanEvaluateMagmaCrust(firstSample);

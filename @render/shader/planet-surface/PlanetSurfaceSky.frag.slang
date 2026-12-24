@@ -1,8 +1,4 @@
 #include "planet-surface/PlanetSurfaceSkyOutput.slang"
-#include "planet-surface/SurfaceCloudAerialPerspective.slang"
-#include "world/HighCirrusCloudSheet.slang"
-#include "world/SkyAtmosphericShell.slang"
-#include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
@@ -10,9 +6,12 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
-[[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(3, 2)]] Sampler2D halfResolutionSkyInscatterTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler2D halfResolutionSkyOpticalDepthTexture : register(t4, space2) : register(s4, space2);
 
+// Full-resolution planet-surface sky composite: bilinearly upsamples the offscreen half-resolution atmospheric
+// shell + volumetric cloud layer (interpolating Beer-Lambert optical depth so transmittance upsamples geometrically)
+// and composites crisp full-resolution analytical Sun/Moon/planets/stars/Milky Way against the hardware depth buffer.
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 rightRayStep = ddx(input.worldRay);
@@ -23,38 +22,23 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
     float3 totalInscatter = float3(0.0, 0.0, 0.0);
     if (atmospherePressureScale > 0.0) {
-        const float3 sunDirectionUnit = uniforms.layout.sunDirectionAndIrradianceScale.xyz;
-        const float solarLuminosityScale = uniforms.layout.sunDirectionAndIrradianceScale.w;
-        const float densityScaleHeightMeters = uniforms.atmosphericShellParameters.y;
-        const float solarAngularRadiusRadians = asin(clamp(uniforms.layout.solarDiscAndEclipseModes.x, 0.0, 1.0));
-        const bool enableLunarEclipse = uniforms.layout.solarDiscAndEclipseModes.w > 0.5;
-
-        const float lunarEclipseUmbraWeight = uniforms.worldUp.w * smoothstep(0.0, 0.25, atmospherePressureScale);
-        const VolumetricCloudDualCrossingSample cloudSample = evaluateVolumetricCloudDeck3D(
-            volumetricCloudShapeTexture, volumetricCloudDetailTexture,
-            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
-            uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
-            rayContext.observerPositionMeters, rayContext.planetRadiusMeters, densityScaleHeightMeters,
-            solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse, -1.0, lunarEclipseUmbraWeight
-        );
-        const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
-            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
-            rayContext.planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
-            uniforms.atmosphericOptics, uniforms.layout.eclipseGeometry, enableLunarEclipse
-        );
-
-        // Four-layer distance-ordered in-place compositing (nearCumulus, farCumulus, nearCirrus, farCirrus) keeps
-        // atmospheric quadrature identical across clear-sky, cumulus-edge, dual-span horizon, and terrain pixels.
-        const AtmosphericDualCrossingCloudInputs cloudLayers =
-            buildOrderedCloudLayersFromDualCrossings(cloudSample, cirrusSample);
-        totalInscatter = evaluateAtmosphericShellRadiance(
-            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
-            rayContext.planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
-            solarAngularRadiusRadians, uniforms.atmosphericOptics, totalTransmittance, -1.0,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse, true, cloudLayers,
-            rayContext.requestedOccluderRadiusMeters
-        );
+        const float3 rayOffsetFromLook = input.worldRay - uniforms.worldLookAndExposure.xyz;
+        const float normalizedDeviceX =
+            dot(rayOffsetFromLook, uniforms.worldRight.xyz) /
+            max(dot(uniforms.worldRight.xyz, uniforms.worldRight.xyz), 1.0e-8);
+        const float normalizedDeviceY =
+            dot(rayOffsetFromLook, uniforms.worldUp.xyz) /
+            max(dot(uniforms.worldUp.xyz, uniforms.worldUp.xyz), 1.0e-8);
+        const float2 skyTextureCoordinate =
+            saturate(float2(0.5 * normalizedDeviceX + 0.5, 0.5 - 0.5 * normalizedDeviceY));
+        totalInscatter = halfResolutionSkyInscatterTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb;
+        if (!rayContext.occludedBySolidPlanet) {
+            const float3 interpolatedOpticalDepth =
+                max(halfResolutionSkyOpticalDepthTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb, float3(0.0, 0.0, 0.0));
+            totalTransmittance = exp(-interpolatedOpticalDepth);
+        } else {
+            totalTransmittance = float3(0.0, 0.0, 0.0);
+        }
     }
 
     // Evaluate space sky AFTER atmosphere & clouds: rays occluded by the solid planet never leak background stars,
