@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
@@ -10,27 +11,38 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 
 namespace derivean::render::world {
 
 void collectMissingAndStaleStaticSurfaceChunks(
     std::span<const glm::vec4> staticChunks,
-    const std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
+    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
     const ChunkMagmaCrustContext& magmaCrustContext, std::vector<glm::vec4>& missingChunksOut,
-    std::vector<SurfaceChunkCacheKey>& missingKeysOut) {
+    std::vector<SurfaceChunkCacheKey>& missingKeysOut, std::vector<CachedSurfaceChunkGeometry*>* resolvedEntriesOut,
+    bool highSpeedFlight) {
     constexpr std::size_t maximumStaggeredMagmaCrustRefreshesPerFrame = 24U;
+    if (resolvedEntriesOut != nullptr) {
+        resolvedEntriesOut->assign(staticChunks.size(), nullptr);
+    }
     std::vector<std::size_t> staleMagmaChunkIndices;
     for (std::size_t chunkIndex = 0U; chunkIndex < staticChunks.size(); ++chunkIndex) {
         const glm::vec4 chunk = staticChunks[chunkIndex];
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
         auto iterator = staticEntries.find(key);
-        if (iterator == staticEntries.end()) {
+        if (iterator == staticEntries.end() || (!highSpeedFlight && iterator->second.bakedAsHighSpeedHeightfield)) {
             missingChunksOut.push_back(chunk);
             missingKeysOut.push_back(key);
-        } else if (magmaCrustContext.enabled && iterator->second.bakedWithMagmaCrust &&
-                   iterator->second.bakedMagmaCrustEpoch !=
-                       computeStaticChunkMagmaCrustEpoch(chunk.z, magmaCrustContext.elapsedSeconds)) {
-            staleMagmaChunkIndices.push_back(chunkIndex);
+        } else {
+            if (resolvedEntriesOut != nullptr) {
+                (*resolvedEntriesOut)[chunkIndex] = &iterator->second;
+            }
+            if (magmaCrustContext.enabled && iterator->second.bakedWithMagmaCrust &&
+                iterator->second.bakedMagmaCrustEpoch !=
+                    computeStaticChunkMagmaCrustEpoch(chunk.z, magmaCrustContext.elapsedSeconds)) {
+                staleMagmaChunkIndices.push_back(chunkIndex);
+            }
         }
     }
     if (!staleMagmaChunkIndices.empty()) {
@@ -78,8 +90,8 @@ void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
         return;
     }
 
-    // Schedule coarsest (slowest) chunks first (LPT) so worker tails stay balanced on reanchor spikes
-    // while still writing each output to its deterministic chunkIndex slot.
+    // Schedule coarsest (slowest) chunks first (LPT) with 1-chunk dynamic work-stealing so slow coarse chunks never
+    // clump into one thread's 16-item claim, while writing each output to its deterministic chunkIndex slot.
     std::vector<std::size_t> scheduledIndices(missingChunks.size());
     for (std::size_t slot = 0U; slot < missingChunks.size(); ++slot) {
         scheduledIndices[slot] = slot;
@@ -89,16 +101,35 @@ void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
             return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
         });
     }
-    runParallelChunkRange(scheduledIndices.size(), workQueue, [&](std::size_t slot) {
+    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
+    const bool skipPlanForSupersonicFineChunks =
+        highSpeedFlight && !hasLiveBolideCraters && !hasLiveSeismicEdits && !planetary->hasSurfaceGaps;
+    const auto bakeScheduledSlot = [&](std::size_t slot, std::uint32_t& workerHintTriangleIndex) {
         const std::size_t chunkIndex = scheduledIndices[slot];
+        const glm::vec4 chunk = missingChunks[chunkIndex];
         const SurfaceChunkSampling sampling =
-            planSurfaceChunkSampling(missingChunks[chunkIndex], *relief, *planetary, explorer, radiusMeters, true);
+            (chunk.z >= continuousHeightfieldMinimumChunkMeters || skipPlanForSupersonicFineChunks)
+                ? SurfaceChunkSampling{chunk, workerHintTriangleIndex, std::nullopt}
+                : planSurfaceChunkSampling(chunk, *relief, *planetary, explorer, radiusMeters, true);
+        if (sampling.hintTriangleIndex != engine::surfaceExplorer::invalidDelaunayTriangleHint) {
+            workerHintTriangleIndex = sampling.hintTriangleIndex;
+        }
         bakePlanetarySurfaceChunk(builtChunksOut[chunkIndex], sampling, *relief, *planetary, explorer, radiusMeters,
                                   true);
         tagBakedIncandescentLiveOverlays(builtChunksOut[chunkIndex].bakedWithIncandescentLiveBolide,
                                          builtChunksOut[chunkIndex].bakedWithIncandescentLiveSeismic,
                                          missingKeys[chunkIndex], *relief, explorer, radiusMeters, hasLiveBolideCraters,
                                          hasLiveSeismicEdits);
+    };
+    runDynamicWorkStealingWorkers(scheduledIndices.size(), workQueue, 4U, [&](const auto& claimNextSlot) {
+        std::uint32_t workerHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        for (;;) {
+            const std::size_t slot = claimNextSlot();
+            if (slot >= scheduledIndices.size()) {
+                return;
+            }
+            bakeScheduledSlot(slot, workerHint);
+        }
     });
 }
 

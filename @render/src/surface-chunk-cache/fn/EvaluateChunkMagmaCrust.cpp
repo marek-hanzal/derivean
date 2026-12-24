@@ -109,115 +109,95 @@ bool applyChunkMagmaCrustToPlanetarySample(const ChunkMagmaCrustContext& context
     return true;
 }
 
-engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDualStageWithMagmaCrust(
+engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCrust(
     const engine::surfaceExplorer::SurfaceRelief& relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, glm::dvec3 surfaceDirectionUnit,
-    std::uint32_t& hintTriangleIndex, engine::surfaceExplorer::PlanetaryCascadeEvaluationMode evaluationMode,
-    bool cacheOnlyNonBlocking, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
+    std::uint32_t& hintTriangleIndex, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
     double filterWidthMeters, bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters, bool elevationOnly,
-    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion) {
-    auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-        planetary, surfaceDirectionUnit, hintTriangleIndex, evaluationMode, cacheOnlyNonBlocking, nullptr,
-        regionalImpactCraters, elevationOnly, singleTriangleRegion, filterWidthMeters);
-    const auto syncSecondaryFromPrimary = [&]() noexcept {
-        dualSample.secondary = dualSample.primary;
-        dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
-    };
+    double& elevationMetersOut, const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    bool elevationOnly, const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion) {
+    elevationMetersOut = 0.0;
+    engine::surfaceExplorer::SurfaceMaterialSample sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+        planetary, surfaceDirectionUnit, hintTriangleIndex, &elevationMetersOut, nullptr, regionalImpactCraters,
+        elevationOnly, singleTriangleRegion, filterWidthMeters);
+    if (!usesReliefOverlay && !crustContext.enabled) {
+        return sample;
+    }
+
     const bool hasLiveFlowOverlay = usesReliefOverlay && relief.localFlow && !relief.localFlow->ambientOnly &&
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;
     if (hasLiveFlowOverlay) {
-        const auto applyFlowOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
-                                          double& stageElevationMeters) noexcept -> bool {
-            double blendedElevation = stageElevationMeters, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
-            double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
-            float blendedTemperature = stageSample.surfaceTemperatureKelvin;
-            float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
-            glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb, flowPatchAlbedo{0.0f};
-            if (!engine::surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
-                    *relief.localFlow, stageSample.oceanSurfaceDecomposition, surfaceDirectionUnit,
-                    stageElevationMeters, stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
-                    blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight,
-                    &flowPatchAlbedo, &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters,
-                    &appliedFreeboardMeters, &appliedDraftMeters)) {
-                return false;
+        double blendedElevation = elevationMetersOut, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
+        double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
+        float blendedTemperature = sample.surfaceTemperatureKelvin;
+        float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
+        glm::vec3 blendedAlbedo = sample.matteAlbedoRgb, flowPatchAlbedo{0.0f};
+        if (engine::surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
+                *relief.localFlow, sample.oceanSurfaceDecomposition, surfaceDirectionUnit, elevationMetersOut,
+                sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb, blendedElevation, blendedTemperature,
+                blendedAlbedo, filterWidthMeters, false, &flowBlendWeight, &flowPatchAlbedo, &breakingFoamFraction,
+                &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters, &appliedDraftMeters)) {
+            if (!sample.oceanSurfaceDecomposition.hasWater && !sample.oceanSurfaceDecomposition.hasNearbyWaterSurface &&
+                dynamicWaterDepthMeters > 0.0) {
+                sample.oceanSurfaceDecomposition.solidBedElevationMeters = elevationMetersOut;
+                sample.oceanSurfaceDecomposition.dryBedAlbedoRgb = sample.matteAlbedoRgb;
             }
-            if (!stageSample.oceanSurfaceDecomposition.hasWater &&
-                !stageSample.oceanSurfaceDecomposition.hasNearbyWaterSurface && dynamicWaterDepthMeters > 0.0) {
-                stageSample.oceanSurfaceDecomposition.solidBedElevationMeters = stageElevationMeters;
-                stageSample.oceanSurfaceDecomposition.dryBedAlbedoRgb = stageSample.matteAlbedoRgb;
-            }
-            stageElevationMeters = blendedElevation;
-            stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(blendedElevation);
-            stageSample.surfaceTemperatureKelvin = blendedTemperature;
-            stageSample.matteAlbedoRgb = blendedAlbedo;
-            stageSample.stratigraphy.valid = false;
+            elevationMetersOut = blendedElevation;
+            sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(blendedElevation);
+            sample.surfaceTemperatureKelvin = blendedTemperature;
+            sample.matteAlbedoRgb = blendedAlbedo;
+            sample.stratigraphy.valid = false;
             engine::surfaceExplorer::updateSurfaceSampleOceanStateFromFlowOverlay(
                 relief.localFlow->fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction,
-                stageSample, blendedElevation - appliedFreeboardMeters, appliedFreeboardMeters, appliedDraftMeters,
-                true);
-            if (stageSample.impactCraterOptical.active) {
-                stageSample.impactCraterOptical.overlayBlendWeight =
+                sample, blendedElevation - appliedFreeboardMeters, appliedFreeboardMeters, appliedDraftMeters, true);
+            if (sample.impactCraterOptical.active) {
+                sample.impactCraterOptical.overlayBlendWeight =
                     std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
-                stageSample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                sample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
             }
-            return true;
-        };
-        appliedLocalFlow = applyFlowOverlay(dualSample.primary, dualSample.primaryElevationMeters);
-        if (appliedLocalFlow) {
-            if (dualSample.hasDistinctSecondary) {
-                static_cast<void>(applyFlowOverlay(dualSample.secondary, dualSample.secondaryElevationMeters));
-            } else {
-                syncSecondaryFromPrimary();
-            }
+            appliedLocalFlow = true;
         }
     }
-    if (!appliedLocalFlow) {
-        const bool primaryApplied =
-            applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit, filterWidthMeters,
-                                                  dualSample.primary, dualSample.primaryElevationMeters);
-        appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || primaryApplied;
-        if (dualSample.hasDistinctSecondary) {
-            appliedAnyMagmaCrustInOut =
-                applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit, filterWidthMeters,
-                                                      dualSample.secondary, dualSample.secondaryElevationMeters) ||
-                appliedAnyMagmaCrustInOut;
-        } else if (primaryApplied) {
-            syncSecondaryFromPrimary();
-        }
+    if (!appliedLocalFlow && crustContext.enabled) {
+        const bool crustApplied = applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit,
+                                                                        filterWidthMeters, sample, elevationMetersOut);
+        appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || crustApplied;
     }
-    const auto applyStageOverlay = [&](const auto& overlayFunction) noexcept {
-        overlayFunction(dualSample.primary, dualSample.primaryElevationMeters);
-        if (dualSample.hasDistinctSecondary) {
-            overlayFunction(dualSample.secondary, dualSample.secondaryElevationMeters);
-        } else {
-            syncSecondaryFromPrimary();
-        }
-    };
     if (usesReliefOverlay && relief.liveBolideCraters &&
         engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-        applyStageOverlay(
-            [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
-                if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                        *relief.liveBolideCraters, surfaceDirectionUnit, stageElevationMeters,
-                        stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels,
-                        &stageSample.impactCraterOptical)) {
-                    finalizeNonWaterOverlaySurfaceSample(stageSample, stageElevationMeters);
-                }
-            });
+        if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                *relief.liveBolideCraters, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
+                sample.matteAlbedoRgb, includeDepositedBolideVoxels, &sample.impactCraterOptical)) {
+            finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
+        }
     }
     if (usesReliefOverlay && relief.liveSeismicEdits &&
         engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
-        applyStageOverlay([&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
-                              double& stageElevationMeters) noexcept {
-            if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
-                    *relief.liveSeismicEdits, surfaceDirectionUnit, stageElevationMeters,
-                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
-                finalizeNonWaterOverlaySurfaceSample(stageSample, stageElevationMeters);
-            }
-        });
+        if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
+                *relief.liveSeismicEdits, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
+                sample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+            finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
+        }
     }
+    return sample;
+}
+
+engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDualStageWithMagmaCrust(
+    const engine::surfaceExplorer::SurfaceRelief& relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, glm::dvec3 surfaceDirectionUnit,
+    std::uint32_t& hintTriangleIndex, engine::surfaceExplorer::PlanetaryCascadeEvaluationMode /*evaluationMode*/,
+    bool /*cacheOnlyNonBlocking*/, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
+    double filterWidthMeters, bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters, bool elevationOnly,
+    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion) {
+    engine::surfaceExplorer::DualStageSurfaceMaterialSample dualSample{};
+    dualSample.primary = sampleStaticPlanetaryWithMagmaCrust(
+        relief, planetary, surfaceDirectionUnit, hintTriangleIndex, usesReliefOverlay, crustContext, filterWidthMeters,
+        includeDepositedBolideVoxels, appliedAnyMagmaCrustInOut, dualSample.primaryElevationMeters,
+        regionalImpactCraters, elevationOnly, singleTriangleRegion);
+    dualSample.secondary = dualSample.primary;
+    dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
     return dualSample;
 }
 

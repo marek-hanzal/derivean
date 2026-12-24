@@ -4,6 +4,7 @@
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
+#include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -99,24 +100,23 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
 
     const std::size_t batchCount =
         (missingCount + cullingBoundsParallelBatchSize - 1U) / cullingBoundsParallelBatchSize;
-    const auto computeBatch = [&](std::size_t batchIndex) noexcept {
-        const std::size_t begin = batchIndex * cullingBoundsParallelBatchSize;
-        const std::size_t end = std::min(begin + cullingBoundsParallelBatchSize, missingCount);
+    runDynamicWorkStealingWorkers(batchCount, workQueue, 2U, [&](const auto& claimNextBatch) {
         std::uint32_t localHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-        for (std::size_t slot = begin; slot < end; ++slot) {
-            const std::size_t chunkIndex = missingIndices[slot];
-            resolvedBoundsOut[chunkIndex] = computeChunkStaticCullingBounds(
-                streamChunks[chunkIndex], planetRadiusMeters, staticGlobalMinimumElevation,
-                staticGlobalMaximumElevation, planetary, explorer, localHint);
+        for (;;) {
+            const std::size_t batchIndex = claimNextBatch();
+            if (batchIndex >= batchCount) {
+                return;
+            }
+            const std::size_t begin = batchIndex * cullingBoundsParallelBatchSize;
+            const std::size_t end = std::min(begin + cullingBoundsParallelBatchSize, missingCount);
+            for (std::size_t slot = begin; slot < end; ++slot) {
+                const std::size_t chunkIndex = missingIndices[slot];
+                resolvedBoundsOut[chunkIndex] = computeChunkStaticCullingBounds(
+                    streamChunks[chunkIndex], planetRadiusMeters, staticGlobalMinimumElevation,
+                    staticGlobalMaximumElevation, planetary, explorer, localHint);
+            }
         }
-    };
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, computeBatch);
-    } else {
-        for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
-            computeBatch(batchIndex);
-        }
-    }
+    });
 
     if (!useCullingCache) {
         return;
@@ -155,7 +155,7 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
             }
         }
         resolvedBoundsOut[chunkIndex] = bounds;
-        cullingCache->entries.insert_or_assign(key, std::move(bounds));
+        cullingCache->entries.insert_or_assign(key, bounds);
     }
     evictStaleCullingBounds(*cullingCache);
 }

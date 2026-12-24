@@ -10,6 +10,7 @@
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -82,13 +83,32 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
         engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
     const bool hasLiveSeismicEdits = engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get());
     std::vector<CachedDynamicChunkBase> builtBases(missingChunks.size());
-    runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
+    std::vector<std::size_t> scheduledIndices(missingChunks.size());
+    for (std::size_t slot = 0U; slot < missingChunks.size(); ++slot) {
+        scheduledIndices[slot] = slot;
+    }
+    if (missingChunks.size() >= 4U) {
+        std::ranges::sort(scheduledIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
+            return missingChunks[firstIndex].z < missingChunks[secondIndex].z;
+        });
+    }
+    const auto buildSlot = [&](std::size_t slot) {
+        const std::size_t index = scheduledIndices[slot];
         buildDynamicChunkBase(builtBases[index], missingChunks[index], relief, planetary, localFlow, explorer,
                               radiusMeters);
         builtBases[index].projectedFlowAnchorGeneration = flowAnchorGeneration;
         tagBakedIncandescentLiveOverlays(builtBases[index].bakedWithIncandescentLiveBolide,
                                          builtBases[index].bakedWithIncandescentLiveSeismic, missingKeys[index], relief,
                                          explorer, radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
+    };
+    runDynamicWorkStealingWorkers(scheduledIndices.size(), workQueue, 4U, [&](const auto& claimNextSlot) {
+        for (;;) {
+            const std::size_t slot = claimNextSlot();
+            if (slot >= scheduledIndices.size()) {
+                return;
+            }
+            buildSlot(slot);
+        }
     });
     dynamicBases.reserve(dynamicBases.size() + missingChunks.size());
     for (std::size_t index = 0U; index < missingChunks.size(); ++index) {

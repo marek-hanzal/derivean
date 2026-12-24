@@ -111,19 +111,20 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
                 regionContext.originMeters + glm::dvec2{static_cast<double>(gridColumn) * regionContext.spacingMeters,
                                                         static_cast<double>(gridRow) * regionContext.spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const auto sample = samplePlanetarySurfaceDualStageWithHint(
-                planetary, direction, regionContext.hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly, false,
-                nullptr, regionContext.activeRegionalCraters, ghostBorderOnly, regionContext.activeSingleTriangle,
+            double primaryElevationMeters = 0.0;
+            const SurfaceMaterialSample primarySample = samplePlanetarySurfaceWithHint(
+                planetary, direction, regionContext.hintTriangleIndex, &primaryElevationMeters, nullptr,
+                regionContext.activeRegionalCraters, ghostBorderOnly, regionContext.activeSingleTrianglePointer(),
                 regionContext.spacingMeters);
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             DynamicFlowCellTemplate vertexTemplate = buildDynamicFlowCellTemplate(
-                localFlow, direction, sample.primaryElevationMeters, sample.primary.surfaceTemperatureKelvin,
-                sample.primary.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
-            vertexTemplate.oceanSurfaceDecomposition = sample.primary.oceanSurfaceDecomposition;
+                localFlow, direction, primaryElevationMeters, primarySample.surfaceTemperatureKelvin,
+                primarySample.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
+            vertexTemplate.oceanSurfaceDecomposition = primarySample.oceanSurfaceDecomposition;
             baseOutput.continuousHeightfieldTemplates[paddedIndex] = vertexTemplate;
             if (isMagmaFlow) {
                 baseOutput.continuousHeightfieldMagmaVertices[paddedIndex] = buildDynamicMagmaHeightfieldVertex(
-                    sample.primary, localFlow, direction, regionContext.spacingMeters, planetaryCrustSeed);
+                    primarySample, localFlow, direction, regionContext.spacingMeters, planetaryCrustSeed);
             }
         }
     }
@@ -159,17 +160,7 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                                               const LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater,
                                               const PlanetarySurfaceRelief* planetary, const SurfaceExplorer* explorer,
                                               double radiusMeters) {
-    output.mixedRoofWords.clear();
-    output.heightfieldRoofWords.clear();
-    output.gapWords.clear();
-    output.wallWords.clear();
-    output.waterSurfaceWords.clear();
-    output.waterVoxelRoofWords.clear();
-    output.waterWallWords.clear();
-    output.roofKind = SurfaceChunkRoofKind::Heightfield;
-    output.bakedMagmaCrustEpoch = 0U;
-    output.bakedWithNonBlockingFallback = false;
-    output.bakedWithMagmaCrust = false;
+    resetContinuousHeightfieldChunkOutput(output);
 
     if (localFlow.fluidKind == SurfaceFlowFluidKind::Magma && !base.continuousHeightfieldMagmaVertices.empty()) {
         bakeDynamicMagmaHeightfieldFromStaticBase(output, base, localFlow, planetary, radiusMeters);

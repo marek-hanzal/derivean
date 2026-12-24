@@ -1,9 +1,10 @@
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
 
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
+#include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -58,9 +59,9 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
                                    const engine::surfaceBolides::LiveBolideCraterLedger* activeLiveBolides,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                    core::WorkQueue* workQueue) {
-    // Emit heaviest rings first (Ring 3 -> Ring 2 -> Ring 1 -> Ring 0) and dispatch tile jobs directly to WorkQueue
-    // without outer double-chunking so slow coarse tiles never stall a single worker at the tail.
-    constexpr std::array<std::uint32_t, surfaceClipmapRingCount> tileEdgeTexelsByRing{16U, 8U, 8U, 4U};
+    // Emit heaviest rings first (Ring 3 -> Ring 2 -> Ring 1 -> Ring 0) and distribute tiles with 1-tile dynamic
+    // work-stealing so slow outer-ring tiles never clump onto a single worker thread at the tail.
+    constexpr std::array<std::uint32_t, surfaceClipmapRingCount> tileEdgeTexelsByRing{16U, 16U, 8U, 8U};
     std::vector<ClipmapTileJob> tileJobs;
     for (std::uint32_t ringCursor = surfaceClipmapRingCount; ringCursor > 0U; --ringCursor) {
         const std::uint32_t targetRingIndex = ringCursor - 1U;
@@ -97,9 +98,11 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
         regionalImpactCraters.valid = false;
         engine::surfaceExplorer::SingleDelaunayTriangleRegion singleTriangleRegion{};
         if (planetary != nullptr) {
-            engine::surfaceExplorer::prepareChartRegionImpactCraters(
-                *planetary, explorer, radiusMeters, minimumChartMeters, maximumChartMeters, regionalImpactCraters,
-                &hintTriangleIndex, &singleTriangleRegion);
+            const std::size_t tileSampleCount =
+                static_cast<std::size_t>(job.widthTexels) * static_cast<std::size_t>(job.heightTexels);
+            prepareRenderChartRegionImpactCraters(*planetary, explorer, radiusMeters, minimumChartMeters,
+                                                  maximumChartMeters, spacingMeters, tileSampleCount,
+                                                  regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
         }
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
@@ -133,13 +136,15 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
         }
     };
 
-    if (workQueue != nullptr && tileJobs.size() >= 2U) {
-        workQueue->runBatch(tileJobs.size(), evaluateTileJob);
-    } else {
-        for (std::size_t jobIndex = 0U; jobIndex < tileJobs.size(); ++jobIndex) {
+    runDynamicWorkStealingWorkers(tileJobs.size(), workQueue, 2U, [&](const auto& claimNextJob) {
+        for (;;) {
+            const std::size_t jobIndex = claimNextJob();
+            if (jobIndex >= tileJobs.size()) {
+                return;
+            }
             evaluateTileJob(jobIndex);
         }
-    }
+    });
 
     refreshRingEmissionFlags(tasks, rings);
 }

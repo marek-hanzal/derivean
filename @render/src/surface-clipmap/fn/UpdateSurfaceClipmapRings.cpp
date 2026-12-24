@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <vector>
 
 namespace derivean::render::world {
@@ -52,6 +53,10 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     const bool ambientSkinShifted =
         std::abs(currentAmbientSkinKelvin - tracking.lastBakedAmbientSkinTemperatureKelvin) >
         ambientSkinRefreshDeltaKelvin;
+    const bool hadPreviousFlowFootprint = tracking.hasLastFlowFootprint;
+    const glm::dvec3 previousFlowCenterDirection = tracking.lastFlowCenterDirectionUnit;
+    const double previousFlowHalfExtentMeters = tracking.lastFlowHalfExtentMeters;
+    const double previousFlowCellSpacingMeters = tracking.lastFlowCellSpacingMeters;
     const bool activeFlowPresenceChanged = tracking.hadActiveFlow != (activeFlow != nullptr);
     bool flowAnchorChanged = false;
     bool flowPatchRevisionChanged = false;
@@ -63,9 +68,14 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         tracking.flowAnchorIdentity = anchorIdentity;
         tracking.hasFlowAnchorIdentity = true;
         tracking.lastFlowPatchRevision = activeFlow->patchRevision;
+        tracking.lastFlowCenterDirectionUnit = activeFlow->centerDirectionUnit;
+        tracking.lastFlowHalfExtentMeters = activeFlow->halfExtentMeters;
+        tracking.lastFlowCellSpacingMeters = activeFlow->cellSpacingMeters;
+        tracking.hasLastFlowFootprint = true;
     } else {
         tracking.hasFlowAnchorIdentity = false;
         tracking.lastFlowPatchRevision = 0U;
+        tracking.hasLastFlowFootprint = false;
     }
     const bool liveBolidePresenceChanged = tracking.hadActiveLiveBolides != (activeLiveBolides != nullptr);
     const std::uint64_t currentLiveBolideLedgerRevision =
@@ -137,8 +147,12 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         const std::int64_t oldOriginY = ring.originGridY;
         const std::int64_t deltaX = targetOriginX - oldOriginX;
         const std::int64_t deltaY = targetOriginY - oldOriginY;
+        const bool flowInvalidationRequiresFullRebuild =
+            flowOverlayInvalidated && ringIndex <= 1U &&
+            ((activeFlowPresenceChanged && activeFlow == nullptr && !hadPreviousFlowFootprint) ||
+             (hadPreviousFlowFootprint && glm::dot(previousFlowCenterDirection, explorer.up) <= 0.2));
         const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired || liveBolideLedgerChanged ||
-                                     liveBolideThermalRefresh || (flowOverlayInvalidated && ringIndex <= 1U) ||
+                                     liveBolideThermalRefresh || flowInvalidationRequiresFullRebuild ||
                                      std::abs(deltaX) >= static_cast<std::int64_t>(surfaceClipmapResolution) ||
                                      std::abs(deltaY) >= static_cast<std::int64_t>(surfaceClipmapResolution);
 
@@ -181,22 +195,38 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
                                      surfaceClipmapResolution - verticalStripHeight, ringCanOverlapFlow);
             }
         }
-        if (ringCanOverlapFlow && flowPatchRevisionChanged) {
-            std::int64_t flowStartX = 0, flowStartY = 0;
-            std::uint32_t flowWidth = 0U, flowHeight = 0U;
-            if (computeLocalFlowClipmapGridRange(*activeFlow, explorer, radiusMeters, ring, spacingMeters, flowStartX,
-                                                 flowStartY, flowWidth, flowHeight)) {
-                const std::int64_t resolutionSigned = static_cast<std::int64_t>(surfaceClipmapResolution);
-                const std::int64_t clippedStartX = std::max(flowStartX, std::max(targetOriginX, oldOriginX));
-                const std::int64_t clippedEndX = std::min(flowStartX + static_cast<std::int64_t>(flowWidth),
-                                                          std::min(targetOriginX, oldOriginX) + resolutionSigned);
-                const std::int64_t clippedStartY = std::max(flowStartY, std::max(targetOriginY, oldOriginY));
-                const std::int64_t clippedEndY = std::min(flowStartY + static_cast<std::int64_t>(flowHeight),
-                                                          std::min(targetOriginY, oldOriginY) + resolutionSigned);
-                if (clippedStartX < clippedEndX && clippedStartY < clippedEndY) {
-                    enqueueWrappedRegion(clippedStartX, clippedStartY,
-                                         static_cast<std::uint32_t>(clippedEndX - clippedStartX),
-                                         static_cast<std::uint32_t>(clippedEndY - clippedStartY), true);
+        if (ringIndex <= 1U && (flowOverlayInvalidated || (ringCanOverlapFlow && flowPatchRevisionChanged))) {
+            const std::int64_t resolutionSigned = static_cast<std::int64_t>(surfaceClipmapResolution);
+            const ClipmapGridRectangle retainedRegion{
+                std::max(targetOriginX, oldOriginX),
+                std::min(targetOriginX, oldOriginX) + resolutionSigned,
+                std::max(targetOriginY, oldOriginY),
+                std::min(targetOriginY, oldOriginY) + resolutionSigned,
+            };
+            if (!retainedRegion.empty()) {
+                const auto enqueueRectangle = [&](const ClipmapGridRectangle& rectangle, bool sampleFlow) {
+                    enqueueWrappedRegion(rectangle.startX, rectangle.startY,
+                                         static_cast<std::uint32_t>(rectangle.endX - rectangle.startX),
+                                         static_cast<std::uint32_t>(rectangle.endY - rectangle.startY), sampleFlow);
+                };
+                const ClipmapGridRectangle newFlowRectangle =
+                    ringCanOverlapFlow
+                        ? computeClippedFlowFootprintGridRectangle(activeFlow->centerDirectionUnit,
+                                                                   activeFlow->halfExtentMeters,
+                                                                   activeFlow->cellSpacingMeters, explorer,
+                                                                   radiusMeters, ring, spacingMeters, retainedRegion)
+                        : ClipmapGridRectangle{};
+                if (!newFlowRectangle.empty()) {
+                    enqueueRectangle(newFlowRectangle, true);
+                }
+                if (flowOverlayInvalidated && hadPreviousFlowFootprint) {
+                    const ClipmapGridRectangle oldFlowRectangle = computeClippedFlowFootprintGridRectangle(
+                        previousFlowCenterDirection, previousFlowHalfExtentMeters, previousFlowCellSpacingMeters,
+                        explorer, radiusMeters, ring, spacingMeters, retainedRegion);
+                    forEachDisjointClipmapRectangleDifference(oldFlowRectangle, newFlowRectangle,
+                                                              [&](const ClipmapGridRectangle& piece) {
+                                                                  enqueueRectangle(piece, ringCanOverlapFlow);
+                                                              });
                 }
             }
         }
