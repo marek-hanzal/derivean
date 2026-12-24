@@ -2,6 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
@@ -132,48 +133,8 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;
     if (hasLiveFlowOverlay) {
-        double blendedElevation = elevationMetersOut, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
-        double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
-        float blendedTemperature = sample.surfaceTemperatureKelvin;
-        float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
-        glm::vec3 blendedAlbedo = sample.matteAlbedoRgb, flowPatchAlbedo{0.0f};
-        if (engine::surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
-                *relief.localFlow, sample.oceanSurfaceDecomposition, surfaceDirectionUnit, elevationMetersOut,
-                sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb, blendedElevation, blendedTemperature,
-                blendedAlbedo, filterWidthMeters, false, &flowBlendWeight, &flowPatchAlbedo, &breakingFoamFraction,
-                &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters, &appliedDraftMeters)) {
-            if (!sample.oceanSurfaceDecomposition.hasWater && !sample.oceanSurfaceDecomposition.hasNearbyWaterSurface &&
-                dynamicWaterDepthMeters > 0.0) {
-                sample.oceanSurfaceDecomposition.solidBedElevationMeters = elevationMetersOut;
-                sample.oceanSurfaceDecomposition.dryBedAlbedoRgb = sample.matteAlbedoRgb;
-            }
-            elevationMetersOut = blendedElevation;
-            sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(blendedElevation);
-            sample.surfaceTemperatureKelvin = blendedTemperature;
-            sample.matteAlbedoRgb = blendedAlbedo;
-            sample.stratigraphy.valid = false;
-            if (relief.localFlow->fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
-                sample.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
-                    sample.opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
-                sample.opticalProperties.snowIceCover = 0.0f;
-                sample.opticalProperties.wetness = 0.0f;
-                sample.opticalProperties = engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(
-                    sample.opticalProperties, blendedTemperature);
-            } else {
-                sample.opticalProperties = engine::surfaceExplorer::applyWaterFlowOverlaySurfaceOpticalProperties(
-                    sample.opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters,
-                    effectiveSeaIceBlend, blendedTemperature);
-            }
-            engine::surfaceExplorer::updateSurfaceSampleOceanStateFromFlowOverlay(
-                relief.localFlow->fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction,
-                sample, blendedElevation - appliedFreeboardMeters, appliedFreeboardMeters, appliedDraftMeters, true);
-            if (sample.impactCraterOptical.active) {
-                sample.impactCraterOptical.overlayBlendWeight =
-                    std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
-                sample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
-            }
-            appliedLocalFlow = true;
-        }
+        appliedLocalFlow = engine::surfaceExplorer::applyLocalSurfaceFlowOverlayToSurfaceSample(
+            *relief.localFlow, surfaceDirectionUnit, filterWidthMeters, false, sample, elevationMetersOut);
     }
     if (!appliedLocalFlow && crustContext.enabled) {
         const bool crustApplied = applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit,

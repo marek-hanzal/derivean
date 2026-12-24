@@ -155,7 +155,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 
         // Subtle vertical rock jointing/fracture crevices on very steep bare rock faces reusing coarse/medium octaves.
         if (steepness > 0.40 && strataWeight > 0.05) {
-            const float jointMask = smoothstep(0.40, 0.78, steepness) * strataWeight * (1.0 - 0.45 * wetness);
+            const float jointMask =
+                smoothstep(0.40, 0.78, steepness) * smoothstep(0.05, 0.15, strataWeight) * (1.0 - 0.45 * wetness);
             const float coarseCreviceEnvelope = saturate(1.0 - coarseNoiseValue * coarseNoiseValue * 12.75);
             const float mediumCreviceEnvelope = saturate(1.0 - mediumNoiseValue * mediumNoiseValue * 11.10);
             const float jointCreviceDepth =

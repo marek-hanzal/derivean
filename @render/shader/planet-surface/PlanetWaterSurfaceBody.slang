@@ -180,7 +180,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         ? smoothstep(0.05, 0.35, significantWaveHeightMeters) : 0.0;
     const float shallowBeachProximity = (1.0 - smoothstep(0.03, 0.45, refractionResult.submergedDepthMeters)) *
         smoothstep(0.0, 0.04, waterPresenceWeight);
-    const float cliffWashProximity = smoothstep(0.06, 0.30, shorelineContactOcclusion);
+    const float cliffWashProximity = smoothstep(0.03, 0.24, shorelineContactOcclusion);
     const float rawShorelineSurfBand =
         max(shallowBeachProximity, cliffWashProximity) * smoothstep(0.05, 0.35, localWaveExposure) * waveFieldActiveWeight;
     if (breakingWhitecapFoamFraction > 1.0e-4 || rawShorelineSurfBand > 1.0e-4) {
@@ -189,6 +189,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         const float elapsedSeconds = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x;
         const float wrappedElapsedSeconds = elapsedSeconds - floor(elapsedSeconds * (1.0 / 16384.0)) * 16384.0;
         float foamLaceNoise = 0.35;
+        float fineBubbleLaceAlpha = 1.0;
         if (broadFoamWeight > 1.0e-3) {
             const float3 dominantWindWorld = uniforms.oceanWaveField.dominantWindWorldAndFadeEndMeters.xyz;
             const float2 rawWindChart = float2(dot(dominantWindWorld, uniforms.chartEastWorldAndReserved.xyz),
@@ -210,16 +211,18 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
                     wrappedElapsedSeconds * 0.28, wrappedElapsedSeconds * 0.16, uint3(83u, 313u, 547u));
                 const float fineLace = pow(saturate(1.0 - abs(fineSample) * 3.1), 1.6);
                 foamLaceNoise = lerp(foamLaceNoise, saturate(broadWebbing * (0.45 + 0.85 * fineLace) + 0.28 * fineLace), fineFoamWeight);
+                fineBubbleLaceAlpha = lerp(1.0, 0.42 + 0.58 * fineLace, fineFoamWeight);
             }
         }
         const float breakingThreshold = lerp(0.58, 0.14, breakingWhitecapFoamFraction);
-        const float resolvedBreakingFoam = smoothstep(0.02, 0.22, breakingWhitecapFoamFraction) *
-            smoothstep(breakingThreshold - 0.11, breakingThreshold + 0.11, foamLaceNoise);
+        const float resolvedBreakingFoam = smoothstep(0.03, 0.42, breakingWhitecapFoamFraction) *
+            smoothstep(breakingThreshold - 0.22, breakingThreshold + 0.22, foamLaceNoise) * fineBubbleLaceAlpha;
+        const float surfFoamLace = lerp(0.76, foamLaceNoise, broadFoamWeight);
         const float effectiveShorelineSurf =
-            saturate(rawShorelineSurfBand * (0.75 + 0.25 * sin(wrappedElapsedSeconds * 1.35 + foamLaceNoise * 4.5)));
-        const float surfThreshold = lerp(0.54, 0.12, effectiveShorelineSurf);
+            saturate(rawShorelineSurfBand * (0.75 + 0.25 * sin(wrappedElapsedSeconds * 1.35 + surfFoamLace * 4.5)));
+        const float surfThreshold = lerp(0.56, 0.10, effectiveShorelineSurf);
         const float shorelineSurfFoam = 0.85 * smoothstep(0.04, 0.28, effectiveShorelineSurf) *
-            smoothstep(surfThreshold - 0.11, surfThreshold + 0.11, foamLaceNoise);
+            smoothstep(surfThreshold - 0.18, surfThreshold + 0.18, surfFoamLace);
         const float totalFoamCoverage = saturate(max(resolvedBreakingFoam, shorelineSurfFoam));
         if (totalFoamCoverage > 1.0e-4) {
             const float waveNormalDirectionalModulation =
