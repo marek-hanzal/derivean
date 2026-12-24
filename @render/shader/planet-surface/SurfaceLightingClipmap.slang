@@ -24,29 +24,46 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
     const float lightElevationRadians = asin(lightSineElevation);
     const float3 tangentRaw = lightDirection - radialUp * lightSineElevation;
     const float tangentLength = length(tangentRaw);
-    if (tangentLength < 1.0e-5) {
+    if (tangentLength < 1.0e-5 || lightElevationRadians >= 1.55) {
         return 1.0;
     }
-    const float3 lightAzimuthTangent = tangentRaw / tangentLength;
+    const float effectiveAngularRadiusRadians =
+        lightAngularRadiusRadians > 1.0e-4 ? lightAngularRadiusRadians : 0.00465;
     const float inversePlanetRadius = 1.0 / planetRadiusMeters;
+    // Conservative planetary relief ceiling (~32 km): any step where even a 32 km vertical rise plus spherical drop
+    // sits strictly below the lower solar/lunar limb cannot cast a shadow, allowing an exact march early-out.
+    static const float maximumPlanetaryReliefMeters = 32000.0;
+    const float minimumShadowElevationRadians = lightElevationRadians - effectiveAngularRadiusRadians;
+    const float minimumShadowTangent =
+        minimumShadowElevationRadians > 0.0 ? tan(min(minimumShadowElevationRadians, 1.55)) : 0.0;
+    float stepDistanceMeters =
+        baseRingIndex == 0 ? 6.0 : (baseRingIndex == 1 ? 96.0 : (baseRingIndex == 2 ? 1536.0 : 24576.0));
+    if (minimumShadowTangent > 0.0 &&
+        stepDistanceMeters * minimumShadowTangent +
+            0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius >= maximumPlanetaryReliefMeters) {
+        return 1.0;
+    }
+
+    const float3 lightAzimuthTangent = tangentRaw / tangentLength;
     const float safeRadialUpY = max(radialUp.y, 0.05);
     const float2 lightChartStepPerMeter =
         (lightAzimuthTangent.xz - (chartMeters * inversePlanetRadius) * lightAzimuthTangent.y) / safeRadialUpY;
-    const float effectiveAngularRadiusRadians =
-        lightAngularRadiusRadians > 1.0e-4 ? lightAngularRadiusRadians : 0.00465;
     const float fullOcclusionCutoffTangent = tan(min(lightElevationRadians + effectiveAngularRadiusRadians, 1.55));
 
     // Shared cube-root-of-16 ladder (6, 15.1, 38.1, 96, 242, 610, 1536, 3871, 9753, 24576, 61928, 156048 m)
     // lets the outer 18 percent margin of ring k blend into ring k + 1 at step 3 with zero extra texture fetches.
     const float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, baseRingIndex);
     const bool blendWithCoarserRing = ringCrossFadeWeight > 1.0e-4;
-    float stepDistanceMeters =
-        baseRingIndex == 0 ? 6.0 : (baseRingIndex == 1 ? 96.0 : (baseRingIndex == 2 ? 1536.0 : 24576.0));
     float maximumHorizonTangent = -1.0e5;
     float coarseMaximumHorizonTangent = -1.0e5;
 
     for (int stepIndex = 0; stepIndex < 12; ++stepIndex) {
         if (stepDistanceMeters > 280000.0) {
+            break;
+        }
+        const float sphericalDropMeters = 0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius;
+        if (minimumShadowTangent > 0.0 &&
+            stepDistanceMeters * minimumShadowTangent + sphericalDropMeters >= maximumPlanetaryReliefMeters) {
             break;
         }
         const int stepMinimumRing =
@@ -58,34 +75,37 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         const float4 sampleValue = sampleHeightAndEmissionClipmap(
             surfaceLightingClipmap, clipmap, sampleChartMeters, max(baseRingIndex, stepMinimumRing),
             sampleValid, sampledSpacingMeters);
-        if (sampleValid) {
-            const float sphericalDropMeters = 0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius;
-            const float selfShadowBiasMeters = 0.35 + 0.002 * stepDistanceMeters + 0.12 * sampledSpacingMeters;
-            const float horizonTangent =
-                (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) /
-                stepDistanceMeters;
-            maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
-            if (blendWithCoarserRing && stepIndex >= 3) {
-                coarseMaximumHorizonTangent = max(coarseMaximumHorizonTangent, horizonTangent);
-            }
-            if (maximumHorizonTangent >= fullOcclusionCutoffTangent &&
-                (!blendWithCoarserRing || coarseMaximumHorizonTangent >= fullOcclusionCutoffTangent)) {
-                return 1.0 - outerFadeWeight;
-            }
+        if (!sampleValid) {
+            break;
+        }
+        const float selfShadowBiasMeters = 0.35 + 0.002 * stepDistanceMeters + 0.12 * sampledSpacingMeters;
+        const float horizonTangent =
+            (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) /
+            stepDistanceMeters;
+        maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
+        if (blendWithCoarserRing && stepIndex >= 3) {
+            coarseMaximumHorizonTangent = max(coarseMaximumHorizonTangent, horizonTangent);
+        }
+        if (maximumHorizonTangent >= fullOcclusionCutoffTangent &&
+            (!blendWithCoarserRing || coarseMaximumHorizonTangent >= fullOcclusionCutoffTangent)) {
+            return 1.0 - outerFadeWeight;
         }
         stepDistanceMeters *= 2.5198421;
     }
 
-    const float fineLightVisibility = maximumHorizonTangent <= -1.0e4
+    const float fineLightVisibility = (maximumHorizonTangent <= -1.0e4 ||
+                                       (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
         ? 1.0
         : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians,
                      atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
     float lightVisibility = fineLightVisibility;
     if (blendWithCoarserRing) {
-        const float coarseLightVisibility = coarseMaximumHorizonTangent <= -1.0e4
-            ? 1.0
-            : smoothstep(atan(coarseMaximumHorizonTangent) - effectiveAngularRadiusRadians,
-                         atan(coarseMaximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+        const float coarseLightVisibility =
+            (coarseMaximumHorizonTangent <= -1.0e4 ||
+             (minimumShadowTangent > 0.0 && coarseMaximumHorizonTangent <= minimumShadowTangent))
+                ? 1.0
+                : smoothstep(atan(coarseMaximumHorizonTangent) - effectiveAngularRadiusRadians,
+                             atan(coarseMaximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
         lightVisibility = lerp(fineLightVisibility, coarseLightVisibility, ringCrossFadeWeight);
     }
     return lerp(1.0, lightVisibility, outerFadeWeight);

@@ -151,7 +151,7 @@ float marchVolumetricCloudMacroShadowOpticalDepth(
     float localDensity, float cloudThicknessMeters, float cloudCoverage, float rayCoverageThreshold,
     float pixelFootprintMeters, float localStepMeters, float initialThicknessFraction, float initialReachFraction,
     float reachGrowthRatio, float firstTapFootprintScale, float secondTapFootprintScale, float baseShadowMipLevel,
-    float tapMipStep
+    float tapMipStep, float3 mesoWarpMeters, float mesoEnvelope
 ) {
     float shadowOpticalDepth = localDensity * (initialThicknessFraction * cloudThicknessMeters);
     float shadowReachMeters = initialReachFraction * cloudThicknessMeters;
@@ -165,7 +165,7 @@ float marchVolumetricCloudMacroShadowOpticalDepth(
             cloudShapeVolume, sampleShearedPosition + shearedLightDirection * tapDistanceMeters,
             sampleShearedUpDirection, sampleMacroField, shadowHeight, cloudCoverage, rayCoverageThreshold,
             max(pixelFootprintMeters * footprintScale, localStepMeters * 0.85),
-            localStepMeters, baseShadowMipLevel + float(shadowTapIndex) * tapMipStep
+            localStepMeters, baseShadowMipLevel + float(shadowTapIndex) * tapMipStep, mesoWarpMeters, mesoEnvelope
         );
         shadowOpticalDepth += shadowDensity * shadowReachMeters;
         shadowTraveledMeters += shadowReachMeters;
@@ -179,27 +179,27 @@ float3 evaluateVolumetricCloudSolarScattering(
     float3 sampleShearedUpDirection, float3 sampleUpDirection, float3 sunDirectionUnit, float cosineShear,
     float sineShear, float sampleMacroField, float heightFraction, float localDensity, float cloudThicknessMeters,
     float inverseThickness, float cloudCoverage, float rayCoverageThreshold, float peakExtinctionPerMeter,
-    float pixelFootprintMeters, float localStepMeters, float shapeMipLevel, float detailMipLevel, float detailWeight,
-    float detailBillow, float transmittance, float undersideShadowRelief, float powderStrength,
-    float4 sunWrenningePhases, float3 stepDirectSunlight
+    float pixelFootprintMeters, float localStepMeters, VolumetricCloudStepState stepState, float transmittance,
+    float undersideShadowRelief, float powderStrength, float4 sunWrenningePhases, float3 stepDirectSunlight
 ) {
     const float sunHeightSlope = dot(sampleUpDirection, sunDirectionUnit) * inverseThickness;
     const float3 shearedSunDirection = rotateDirectionAroundSpinAxis(sunDirectionUnit, cosineShear, sineShear);
     float shadowOpticalDepth = marchVolumetricCloudMacroShadowOpticalDepth(
         cloudShapeVolume, sampleShearedPosition, sampleShearedUpDirection, shearedSunDirection, sunHeightSlope,
         sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, cloudCoverage, rayCoverageThreshold,
-        pixelFootprintMeters, localStepMeters, 0.14, 0.24, 3.0, 2.0, 3.8, shapeMipLevel + 0.9, 0.95
+        pixelFootprintMeters, localStepMeters, 0.14, 0.24, 3.0, 2.0, 3.8, stepState.shapeMipLevel + 0.9, 0.95,
+        stepState.mesoWarpMeters, stepState.mesoEnvelope
     );
     float detailReliefGain = 1.0;
-    if (detailWeight > 0.05 && transmittance > 0.08) {
-        // 1-tap L1-cached sunward Worley floret probe on the visible outer skin of cumulus clouds (C0-smooth
-        // transmittance fade over [0.08, 0.24] prevents iso-transmittance contour steps).
-        const float detailReliefWeight = detailWeight * smoothstep(0.08, 0.24, transmittance);
-        const float sunwardDetailBillow = cloudDetailVolume.SampleLevel(
-            (sampleShearedPosition + shearedSunDirection * 240.0) * volumetricCloudDetailInverseRepeatPerMeter,
-            min(detailMipLevel + 0.25, 6.0)
-        ).r;
-        const float floretFacingSun = detailBillow - sunwardDetailBillow;
+    if (stepState.detailWeight > 0.05 && transmittance > 0.08) {
+        // 1-tap L1-cached sunward Worley floret probe matching primary oblique detail rotation + warp (0 extra fetches).
+        const float detailReliefWeight = stepState.detailWeight * smoothstep(0.08, 0.24, transmittance);
+        const float3 sunwardDetailCoordinates =
+            mul(cloudDetailRotationMatrix, sampleShearedPosition + shearedSunDirection * 240.0 + stepState.detailWarpMeters) *
+            volumetricCloudDetailInverseRepeatPerMeter;
+        const float sunwardDetailBillow =
+            cloudDetailVolume.SampleLevel(sunwardDetailCoordinates, min(stepState.detailMipLevel + 0.25, 6.0)).r;
+        const float floretFacingSun = stepState.detailBillow - sunwardDetailBillow;
         shadowOpticalDepth += max(0.0, sunwardDetailBillow - 0.32) *
             (detailReliefWeight * 0.36 * cloudThicknessMeters * localDensity);
         detailReliefGain = clamp(1.0 + floretFacingSun * (0.82 * detailReliefWeight), 0.58, 1.42);
@@ -225,7 +225,7 @@ float3 evaluateVolumetricCloudLunarScattering(
     float3 sampleUpDirection, float3 normalizedMoonDirection, float cosineShear, float sineShear,
     float sampleMacroField, float heightFraction, float localDensity, float cloudThicknessMeters,
     float inverseThickness, float cloudCoverage, float rayCoverageThreshold, float peakExtinctionPerMeter,
-    float pixelFootprintMeters, float localStepMeters, float shapeMipLevel, float4 moonWrenningePhases,
+    float pixelFootprintMeters, float localStepMeters, VolumetricCloudStepState stepState, float4 moonWrenningePhases,
     float effectiveLunarGain, float stepSunEnergy, float3 directLunarCloudTint
 ) {
     const float moonHeightSlope = dot(sampleUpDirection, normalizedMoonDirection) * inverseThickness;
@@ -233,7 +233,8 @@ float3 evaluateVolumetricCloudLunarScattering(
     float moonShadowOpticalDepth = marchVolumetricCloudMacroShadowOpticalDepth(
         cloudShapeVolume, sampleShearedPosition, sampleShearedUpDirection, shearedMoonDirection, moonHeightSlope,
         sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, cloudCoverage, rayCoverageThreshold,
-        pixelFootprintMeters, localStepMeters, 0.12, 0.22, 2.6, 2.5, 2.5, shapeMipLevel + 1.2, 0.90
+        pixelFootprintMeters, localStepMeters, 0.12, 0.22, 2.6, 2.5, 2.5, stepState.shapeMipLevel + 1.2, 0.90,
+        stepState.mesoWarpMeters, stepState.mesoEnvelope
     );
     moonShadowOpticalDepth *= peakExtinctionPerMeter * 1.35;
     const float4 moonOctaveTransmittance = exp(-moonShadowOpticalDepth * float4(1.0, 0.44, 0.19, 0.07));

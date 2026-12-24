@@ -1,7 +1,7 @@
 // Shared volumetric & orbital cloud structures, procedural 3D macro weather field, Coriolis zonal shear,
 // vertical cumulus profiles, isotropic Hoskins step dither, and 4-octave Wrenninge multi-scattering phase.
 // References: Perlin (2002); Worley (1996); Henyey & Greenstein (1941); Wrenninge (2012, 2013);
-// Hoskins (2014) (docs/credits.md).
+// Hoskins (2014); Jarzynski & Olano (2020) (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericScatteringCommon.slang"
@@ -72,16 +72,43 @@ struct ActiveCloudSpanState {
     bool hasPossibleClouds;
 };
 
-static const float volumetricCloudShapeRepeatMeters = 30000.0;
+static const float volumetricCloudMesoRepeatMeters = 113000.0;
+static const float volumetricCloudMesoInverseRepeatPerMeter = 1.0 / volumetricCloudMesoRepeatMeters;
+static const float volumetricCloudMesoTexelMeters = volumetricCloudMesoRepeatMeters / 64.0;
+static const float volumetricCloudShapeRepeatMeters = 37000.0;
 static const float volumetricCloudShapeInverseRepeatPerMeter = 1.0 / volumetricCloudShapeRepeatMeters;
 static const float volumetricCloudShapeTexelMeters = volumetricCloudShapeRepeatMeters / 64.0;
 static const float volumetricCloudDetailRepeatMeters = 3200.0;
 static const float volumetricCloudDetailInverseRepeatPerMeter = 1.0 / volumetricCloudDetailRepeatMeters;
 static const float volumetricCloudDetailTexelMeters = volumetricCloudDetailRepeatMeters / 64.0;
 
+// Fixed exact-orthonormal mutually oblique 3x3 rotation matrices (||M^T M - I|| < 1.3e-7, det = +1, no axis aligned
+// to planetary X, Y, or Z) eliminate equatorial/polar slice alignment and periodic tile lockstep across octaves.
+static const float3x3 cloudMesoRotationMatrix = float3x3(
+     0.6391426, -0.3271208,  0.6960523,
+     0.5719799,  0.8071950, -0.1458603,
+    -0.5141360,  0.4913534,  0.7030192
+);
+static const float3x3 cloudShapeRotationMatrix = float3x3(
+    -0.3434608,  0.7250983, -0.5968811,
+     0.7504756, -0.1702018, -0.6386061,
+    -0.5646425, -0.6672809, -0.4857109
+);
+static const float3x3 cloudDetailRotationMatrix = float3x3(
+     0.4106631, -0.8702557, -0.2720493,
+     0.2809497,  0.4046260, -0.8702557,
+     0.8674232,  0.2809497,  0.4106631
+);
+
+// Fast Jarzynski & Olano (2020) PCG3D integer hash (replaces slow SFU sin() across cloud, shadow, and cirrus noise).
 float cloudHash31(float3 latticePoint) {
-    const float dotValue = dot(latticePoint, float3(127.1, 311.7, 74.7));
-    return frac(sin(dotValue) * 43758.5453123);
+    uint3 state = asuint(int3(latticePoint)) * 1664525u + 1013904223u;
+    state.x += state.y * state.z;
+    state.y += state.z * state.x;
+    state.z += state.x * state.y;
+    state ^= state >> 16u;
+    state.x += state.y * state.z;
+    return float(state.x & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 // Macro-scale / cirrus 3D cubic value noise (evaluated only 2-4x per pixel, preserving orbit-to-surface & cirrus map).
