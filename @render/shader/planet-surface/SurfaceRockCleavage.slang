@@ -1,6 +1,6 @@
 // Edge-preserving exposed-bedrock macro-normal crease resolver and rebase-invariant domain-warped multi-scale
 // conjugate geological rock fracture planes with Toksvig (2005) unresolved slope variance transfer.
-// References: van Leer (1974); Perlin (2002); Toksvig (2005); Jarzynski & Olano (2020) (docs/credits.md).
+// References: Perlin (2002); Toksvig (2005); Jarzynski & Olano (2020) (docs/credits.md).
 #pragma once
 
 #include "planet-surface/SurfaceNoisePrimitives.slang"
