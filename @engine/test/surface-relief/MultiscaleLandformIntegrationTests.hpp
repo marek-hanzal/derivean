@@ -1615,6 +1615,8 @@ namespace derivean::engine::test {
                                     .surfaceTemperatureKelvin = 288.0,
                                     .processSample = resolvedProcess,
                                     .crustalThicknessMeters = crustalThicknessMeters,
+                                    .deviatoricShearRatePerSecond =
+                                        static_cast<double>(regimeFields.deformation.deviatoricShearRatePerSecond[0U]),
                                     .principalStrikeEast = 1.0,
                                     .principalStrikeNorth = 0.0,
                                     .topographicGradientEast = regionalSlopeEast,
