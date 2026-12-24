@@ -29,8 +29,7 @@ struct LocatedPlanetaryDelaunayTriangle {
     float liquidusTemperatureKelvin = 0.0f;
     float meltPercolationThreshold = 0.40f;
     bool hasNearbyMoltenFluid = false;
-    SurfaceProcessPointSample processSample{};
-    bool hasProcessSample = false;
+    const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr;
 };
 
 } // namespace derivean::engine::surfaceExplorer

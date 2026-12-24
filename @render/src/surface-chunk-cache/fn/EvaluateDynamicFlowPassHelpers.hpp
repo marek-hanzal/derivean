@@ -203,8 +203,6 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
     if (separateTranslucentWater) {
         recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn,
                                               vertexWaterSample);
-    }
-    if (separateTranslucentWater && vertexWaterSample.hasWater) {
         double opaqueElevationMeters = continuousElevationMeters;
         const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
             evaluated, continuousElevationMeters, vertexWaterSample, false, &opaqueElevationMeters);

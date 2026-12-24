@@ -5,6 +5,7 @@
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
@@ -205,9 +206,13 @@ int main(int argumentCount, char** argumentValues) {
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
+    const bool shorelineSwash =
+        !shouldRunSuite("shorelineSwash") || derivean::engine::test::checkShorelineSwashOverlayContracts();
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
-    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s poi=%s\n",
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
-                planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetEngine && unifiedRelief && pointsOfInterest) ? 0 : 1;
+                planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
+                pointsOfInterest ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest) ? 0
+                                                                                                                    : 1;
 }

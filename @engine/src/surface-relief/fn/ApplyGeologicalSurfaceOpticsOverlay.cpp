@@ -21,7 +21,7 @@ void applyGeologicalSurfaceOpticsOverlay(
     std::uint64_t planetSeed, double localElevationMeters, double macroBaseElevationMeters,
     double surfaceTemperatureKelvin, double filterWidthMeters, glm::vec3& matteAlbedoRgbInOut,
     SurfaceOpticalProperties* opticalPropertiesInOut, const SurfaceProcessPointSample* preInterpolatedProcess,
-    double localSlopeMagnitudeOverride) noexcept {
+    double localSlopeMagnitudeOverride, const MultiscaleLandformEvaluation* landformEvaluation) noexcept {
     const std::size_t cellCount = processFields.columnCount();
     if (!processFields.valid || cellCount == 0U || vertexCellIndices[0U] >= cellCount ||
         vertexCellIndices[1U] >= cellCount || vertexCellIndices[2U] >= cellCount) {
@@ -31,7 +31,8 @@ void applyGeologicalSurfaceOpticsOverlay(
     const SurfaceProcessPointSample processSample =
         preInterpolatedProcess != nullptr
             ? *preInterpolatedProcess
-            : interpolateSurfaceProcessPoint(processFields, cellPlasticDamages, vertexCellIndices, barycentricWeights);
+            : interpolateSurfaceProcessPoint(processFields, cellPlasticDamages, vertexCellIndices, barycentricWeights,
+                                             false);
     const auto& basaltEquation = simulation::thermodynamics::basaltEquationOfState;
     const auto& felsicEquation = simulation::thermodynamics::felsicEquationOfState;
     const glm::vec3 basaltAlbedo{static_cast<float>(basaltEquation.matteAlbedoRed),
@@ -103,6 +104,7 @@ void applyGeologicalSurfaceOpticsOverlay(
         .heightAboveWaterlineMeters = heightAboveWaterlineMeters,
         .wetDomainWeight = wetDomainWeight,
         .process = processSample,
+        .landform = landformEvaluation != nullptr ? *landformEvaluation : MultiscaleLandformEvaluation{},
     });
     if (!evaluated.applied) {
         matteAlbedoRgbInOut = rawCrustalAlbedo;

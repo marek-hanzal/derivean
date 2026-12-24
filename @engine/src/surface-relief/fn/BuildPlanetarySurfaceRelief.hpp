@@ -115,7 +115,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         }
     }
     relief.isUniformElevation = !hasGaps && !relief.hasImpactCraters && !relief.hasSolidifiedBasaltCrust &&
-                                !relief.hasAuthoritativeSurfaceWater &&
+                                !relief.hasAuthoritativeSurfaceWater && !relief.processFields.valid &&
                                 relief.minimumTopLayer == relief.maximumTopLayer;
 
     relief.hasPlasticDamage = relief.cellPlasticDamages.size() == cellCount &&

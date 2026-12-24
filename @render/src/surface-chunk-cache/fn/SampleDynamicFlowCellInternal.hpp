@@ -2,12 +2,15 @@
 
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <glm/geometric.hpp>
 
 namespace derivean::render::world::detail {
 
@@ -29,10 +32,41 @@ namespace derivean::render::world::detail {
                                                        cellTemplate.baseMatteAlbedoRgb, 0.0f);
 }
 
+[[nodiscard]] inline double resolveDynamicFlowOuterBaseElevationMeters(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
+    bool hasFloatingSeaIce, bool hasBlendedMobileWater) noexcept {
+    if (hasFloatingSeaIce) {
+        return cellTemplate.baseElevationMeters - cellTemplate.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters;
+    }
+    if (localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water && hasBlendedMobileWater &&
+        !cellTemplate.oceanSurfaceDecomposition.hasWater &&
+        cellTemplate.oceanSurfaceDecomposition.hasNearbyWaterSurface) {
+        return cellTemplate.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters;
+    }
+    return cellTemplate.baseElevationMeters;
+}
+
 [[nodiscard]] inline float resolveBlendedDynamicWaveExposureFraction(double effectiveBlendDouble,
                                                                      float patchWaveExposureFraction) noexcept {
     const float clampedPatchExposure = std::clamp(patchWaveExposureFraction, 0.0f, 1.0f);
     return std::clamp(1.0f + static_cast<float>(effectiveBlendDouble) * (clampedPatchExposure - 1.0f), 0.0f, 1.0f);
+}
+
+[[nodiscard]] inline double resolveClampedDynamicWaterDepthMeters(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+    const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& oceanDecomposition, double effectiveBlendDouble,
+    float blendedMobileDepthMeters, double solidBedElevationMeters, double pureLiquidWaterElevationMeters) noexcept {
+    const double rawDepthMeters =
+        resolveDynamicWaterDepthMeters(localFlow, oceanDecomposition, effectiveBlendDouble, blendedMobileDepthMeters);
+    return engine::surfaceExplorer::clampDynamicWaterDepthOverDryBedMeters(localFlow.fluidKind, oceanDecomposition,
+                                                                           rawDepthMeters, solidBedElevationMeters,
+                                                                           pureLiquidWaterElevationMeters);
+}
+
+[[nodiscard]] inline glm::vec3 resolveTemplateDryBedAlbedoRgb(const DynamicFlowCellTemplate& cellTemplate) noexcept {
+    const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
+    return glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f ? ocean.dryBedAlbedoRgb
+                                                                             : cellTemplate.baseMatteAlbedoRgb;
 }
 
 [[nodiscard]] inline TranslucentWaterSample makeBlendedDynamicWaterSample(
@@ -44,36 +78,44 @@ namespace derivean::render::world::detail {
         return {};
     }
     const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
-    const double dynamicWaterDepthMeters =
-        resolveDynamicWaterDepthMeters(localFlow, ocean, effectiveBlendDouble, blendedMobileDepthMeters);
-    const bool hasWater = dynamicWaterDepthMeters > 0.0;
     const double solidBedElevationMeters =
         ocean.hasWater ? ocean.solidBedElevationMeters : cellTemplate.baseElevationMeters;
-    const glm::vec3 dryBedAlbedoRgb = ocean.hasWater ? ocean.dryBedAlbedoRgb : cellTemplate.baseMatteAlbedoRgb;
+    const double resolvedDynamicWaterDepthMeters =
+        resolveClampedDynamicWaterDepthMeters(localFlow, ocean, effectiveBlendDouble, blendedMobileDepthMeters,
+                                              solidBedElevationMeters, pureLiquidWaterElevationMeters);
+    const bool hasWater = resolvedDynamicWaterDepthMeters > 1.0e-4;
+    const glm::vec3 dryBedAlbedoRgb = resolveTemplateDryBedAlbedoRgb(cellTemplate);
     const double resolvedLiquidElevation =
         hasWater ? pureLiquidWaterElevationMeters
                  : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
                                                 : pureLiquidWaterElevationMeters);
     const double stillWaterReferenceElevationMeters =
         ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : resolvedLiquidElevation;
+    const float seabedWetnessFraction =
+        ocean.hasWater ? ocean.seabedWetnessFraction
+                       : (hasWater ? engine::surfaceExplorer::computeSubmergedWaterFlowWetnessFraction(
+                                         cellTemplate.baseOpticalProperties.wetness, resolvedDynamicWaterDepthMeters,
+                                         waterTemperatureKelvin, effectiveBlendDouble, effectiveSeaIceBlend)
+                                   : cellTemplate.baseOpticalProperties.wetness);
     return TranslucentWaterSample{
         .solidBedElevationMeters = solidBedElevationMeters,
         .stillWaterReferenceElevationMeters = stillWaterReferenceElevationMeters,
         .liquidWaterElevationMeters = resolvedLiquidElevation,
-        .waterDepthMeters = hasWater ? dynamicWaterDepthMeters : 0.0,
+        .waterDepthMeters = hasWater ? resolvedDynamicWaterDepthMeters : 0.0,
         .seaIceFreeboardDeltaMeters = hasWater ? std::max(0.0, appliedFreeboardMeters) : 0.0,
         .seaIceDraftMeters = hasWater ? std::max(0.0, appliedDraftMeters) : 0.0,
         .effectiveSeaIceBlend = hasWater ? std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f) : 0.0f,
         .breakingFoamFraction = hasWater ? std::clamp(breakingFoamFraction, 0.0f, 1.0f) : 0.0f,
         .waveExposureFraction = hasWater ? std::clamp(waveExposureFraction, 0.0f, 1.0f) : 0.0f,
         .waterTemperatureKelvin = waterTemperatureKelvin,
-        .seabedWetnessFraction = ocean.hasWater ? ocean.seabedWetnessFraction : 1.0f,
+        .seabedWetnessFraction = seabedWetnessFraction,
         .dryBedAlbedoRgb = dryBedAlbedoRgb,
         .seaIceSurfaceAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb,
         .hasWater = hasWater,
         .hasNearbyWaterSurface = hasWater || ocean.hasNearbyWaterSurface,
         .inSeaIceZone = hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f ||
                                      effectiveSeaIceBlend > 1.0e-4f),
+        .hasSolidBedElevation = true,
     };
 }
 
@@ -129,6 +171,27 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
         .matteAlbedoRgb = finalAlbedoRgb,
         .packedMatteAlbedo = albedoCache.pack(finalAlbedoRgb, 0.0f, false, finalOpticalProperties.snowIceCover),
         .opticalProperties = finalOpticalProperties,
+    };
+}
+
+[[nodiscard]] inline SampledSurfaceCell makeDryAboveWaterlineBeachCell(
+    const DynamicFlowCellTemplate& cellTemplate, double solidBedElevationMeters, double pureLiquidWaterElevationMeters,
+    bool isDryCoastalWaterCell, float flowTemperatureKelvin, double effectiveBlendDouble,
+    PackedAlbedoCache& albedoCache) noexcept {
+    glm::vec3 dryAlbedoRgb = cellTemplate.baseMatteAlbedoRgb;
+    engine::surfaceExplorer::SurfaceOpticalProperties dryOpticalProperties = cellTemplate.baseOpticalProperties;
+    engine::surfaceExplorer::applyDryAboveWaterlineCapillarySwashToSurface(
+        cellTemplate.oceanSurfaceDecomposition, solidBedElevationMeters, pureLiquidWaterElevationMeters,
+        isDryCoastalWaterCell, flowTemperatureKelvin, effectiveBlendDouble, dryAlbedoRgb, dryOpticalProperties);
+    const float dryTemperatureKelvin = cellTemplate.baseTemperatureKelvin;
+    dryOpticalProperties =
+        engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(dryOpticalProperties, dryTemperatureKelvin);
+    return SampledSurfaceCell{
+        .column = engine::surfaceExplorer::makeSurfaceVoxelColumn(cellTemplate.baseElevationMeters),
+        .surfaceTemperatureKelvin = dryTemperatureKelvin,
+        .matteAlbedoRgb = dryAlbedoRgb,
+        .packedMatteAlbedo = albedoCache.pack(dryAlbedoRgb, 0.0f, false, dryOpticalProperties.snowIceCover),
+        .opticalProperties = dryOpticalProperties,
     };
 }
 

@@ -29,7 +29,7 @@ void applyGeologicalSurfaceOpticsOverlay(
     std::uint64_t planetSeed, double localElevationMeters, double macroBaseElevationMeters,
     double surfaceTemperatureKelvin, double filterWidthMeters, glm::vec3& matteAlbedoRgbInOut,
     SurfaceOpticalProperties* opticalPropertiesInOut = nullptr,
-    const SurfaceProcessPointSample* preInterpolatedProcess = nullptr,
-    double localSlopeMagnitudeOverride = -1.0) noexcept;
+    const SurfaceProcessPointSample* preInterpolatedProcess = nullptr, double localSlopeMagnitudeOverride = -1.0,
+    const MultiscaleLandformEvaluation* landformEvaluation = nullptr) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

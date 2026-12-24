@@ -1,0 +1,145 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <glm/vec4.hpp>
+
+namespace derivean::engine::surfaceExplorer::fluvialCanyon {
+
+// Default deterministic seeds (Perlin 2002; Jarzynski & Olano 2020; docs/credits.md).
+inline constexpr std::uint64_t defaultSeed = 0x464C555649414C31ULL;
+inline constexpr std::uint64_t warpSeedSalt = 0x9E3779B97F4A7C15ULL;
+inline constexpr std::uint64_t trunkSeedSalt = 0x517CC1B727220A95ULL;
+inline constexpr std::uint64_t tributarySeedSalt = 0xD6E8FEB86659FD93ULL;
+inline constexpr std::uint64_t gullySeedSalt = 0xA24BAED4963EE407ULL;
+
+// Physical solid-rock thermal and melt-fraction guards (exact 0.0 m on molten crust).
+inline constexpr double moltenTemperatureLowerKelvin = 950.0;
+inline constexpr double moltenTemperatureUpperKelvin = 1100.0;
+inline constexpr double moltenLiquidLowerFraction = 0.01;
+inline constexpr double moltenLiquidUpperFraction = 0.05;
+
+// Base-level preservation floor and shoreline/head smooth ramp bounds.
+inline constexpr double baseLevelClearanceMeters = 0.25;
+inline constexpr double minimumHeadAboveBaseLevelMeters = 1.0;
+inline constexpr double headActivationUpperMeters = 22.0;
+inline constexpr double subaerialShoreRampUpperMeters = 8.0;
+
+// Whipple & Tucker (1999) stream-power incision law E = K * Q^0.45 * S^0.85 (JGR Solid Earth 104(B8):17661-17674).
+inline constexpr double streamPowerDischargeExponent = 0.45;
+inline constexpr double streamPowerSlopeExponent = 0.85;
+inline constexpr double referenceDischargeCubicMetersPerSecond = 25.0;
+inline constexpr double referenceSlopeGradient = 0.008;
+inline constexpr double headwaterCatchmentAreaSquareMeters = 4.0e6;
+inline constexpr double glacialCatchmentAreaSquareMeters = 6.0e8;
+inline constexpr double regionalReachLengthMeters = 140'000.0;
+inline constexpr double inverseRegionalReachSquared = 1.0 / (regionalReachLengthMeters * regionalReachLengthMeters);
+inline constexpr double referenceSlopeGradientSquared = referenceSlopeGradient * referenceSlopeGradient;
+inline constexpr double depthHalfSaturationStreamPower = 1.15;
+inline constexpr double maximumHeadIncisionRatio = 0.68;
+inline constexpr double maximumTrunkIncisionDepthMeters = 240.0;
+inline constexpr double flatPlainIncisionDepthFraction = 0.16;
+inline constexpr double aridPlateauIncisionDepthWeight = 0.92;
+inline constexpr double reliefDepthLowerSlopeGradient = 0.0015;
+inline constexpr double reliefDepthUpperSlopeGradient = 0.0075;
+inline constexpr double canyonBenchDepthLowerMeters = 35.0;
+inline constexpr double canyonBenchDepthUpperMeters = 95.0;
+inline constexpr double wallExposureDepthLowerMeters = 30.0;
+inline constexpr double wallExposureDepthUpperMeters = 70.0;
+inline constexpr double wallExposureSlopeLowerGradient = 0.26;
+inline constexpr double wallExposureSlopeUpperGradient = 0.58;
+inline constexpr double canyonTalusDepthLowerMeters = 25.0;
+inline constexpr double canyonTalusDepthUpperMeters = 65.0;
+
+// Three-tier hierarchical dendritic valley network wavelengths and meander/elongation scales (Perron et al. 2008,
+// 2009, JGR Earth Surface 113:F04016 & Nature 460:502-505).
+inline constexpr double domainWarpWavelengthMeters = 6200.0;
+inline constexpr double inverseDomainWarpWavelength = 1.0 / domainWarpWavelengthMeters;
+inline constexpr double domainWarpAmplitudeMeters = 1050.0;
+inline constexpr double trunkWavelengthMeters = 4500.0;
+inline constexpr double inverseTrunkWavelength = 1.0 / trunkWavelengthMeters;
+inline constexpr double tributaryWavelengthMeters = 1250.0;
+inline constexpr double inverseTributaryWavelength = 1.0 / tributaryWavelengthMeters;
+inline constexpr double gullyWavelengthMeters = 260.0;
+inline constexpr double inverseGullyWavelength = 1.0 / gullyWavelengthMeters;
+inline constexpr double trunkFlowElongationMeters = 0.14 * trunkWavelengthMeters;
+inline constexpr double tributaryFlowElongationMeters = 0.22 * tributaryWavelengthMeters;
+inline constexpr double tributaryConfluenceCosine = 0.6156614753256583; // cosine of 52 degrees
+inline constexpr double tributaryConfluenceSine = 0.7880107536067219;   // sine of 52 degrees
+inline constexpr double tributarySignSmoothingWidth = 0.08;
+inline constexpr double tributarySignSmoothingSquared = tributarySignSmoothingWidth * tributarySignSmoothingWidth;
+
+// Smooth crease floors (C^infinity thalweg curvature) and normalized half-widths across valley tiers.
+inline constexpr double trunkCreaseFloor = 0.010;
+inline constexpr double trunkNormalizedHalfWidth = 0.15;
+inline constexpr double inverseTrunkHalfWidth = 1.0 / trunkNormalizedHalfWidth;
+inline constexpr double tributaryCreaseFloor = 0.012;
+inline constexpr double tributaryNormalizedHalfWidth = 0.13;
+inline constexpr double inverseTributaryHalfWidth = 1.0 / tributaryNormalizedHalfWidth;
+inline constexpr double gullyCreaseFloor = 0.016;
+inline constexpr double gullyNormalizedHalfWidth = 0.15;
+inline constexpr double inverseGullyHalfWidth = 1.0 / gullyNormalizedHalfWidth;
+inline constexpr double gullyPecletLowerThreshold = 1.35;
+inline constexpr double gullyPecletUpperThreshold = 4.20;
+inline constexpr double gullyMaximumRelativeDepth = 0.14;
+inline constexpr double gullyMaximumAbsoluteDepthMeters = 18.0;
+
+// Continuous arid terraced canyon, humid floodplain V-valley, and parabolic glacial U-trough shaping bounds
+// (Harbor 1992, GSA Bulletin 104:1364-1375).
+inline constexpr double aridCanyonLowerAridity = 0.95;
+inline constexpr double aridCanyonUpperAridity = 2.40;
+inline constexpr double aridCanyonLowerHeadMeters = 60.0;
+inline constexpr double aridCanyonUpperHeadMeters = 320.0;
+inline constexpr double humidValleyLowerAridity = 0.75;
+inline constexpr double humidValleyUpperAridity = 1.90;
+inline constexpr double glacialTroughLowerFraction = 0.15;
+inline constexpr double glacialTroughUpperFraction = 0.65;
+inline constexpr double glacialWidthExpansionFactor = 1.28;
+inline constexpr double inverseGlacialWidthExpansion = 1.0 / glacialWidthExpansionFactor;
+
+// Stratigraphic caprock rock benches and nonlinear Coulomb talus scree thresholds (Roering, Kirchner & Dietrich 1999,
+// Water Resources Research 35(3):853-870; Carson & Kirkby 1972).
+inline constexpr double majorBenchWavelengthMeters = 55.0;
+inline constexpr double benchPhaseRadiansPerMeter = 6.283185307179586476925286766559 / majorBenchWavelengthMeters;
+inline constexpr double majorBenchAmplitudeMeters = 2.8;
+inline constexpr double majorHarmonicWeight = 0.12;
+inline constexpr double minorBenchAmplitudeMeters = 0.55;
+inline constexpr double regionalDipAmplitudeMeters = 32.0;
+inline constexpr double benchBaseLevelLowerMeters = 4.0;
+inline constexpr double benchBaseLevelUpperMeters = 14.0;
+inline constexpr double cliffCaprockLowerSlope = 0.42;
+inline constexpr double cliffCaprockUpperSlope = 0.72;
+inline constexpr double cliffTalusLowerSlope = 0.35;
+inline constexpr double cliffTalusPeakSlope = 0.52;
+inline constexpr double cliffTalusCriticalSlope = 0.68;
+inline constexpr double cliffTalusSheerSlope = 1.10;
+
+// Optical wetness temperature bounds and reference discharge scale [m^3/s] for riparian corridor moisture boost.
+inline constexpr double riparianFreezingLowerKelvin = 266.0;
+inline constexpr double riparianFreezingUpperKelvin = 274.0;
+inline constexpr double riparianReferenceDischarge = 25.0;
+inline constexpr double inverseLogarithmOnePlusRiparianReference = 0.30692767658643214; // 1 / ln(1 + 25)
+
+// 32-byte aligned compile-time branchless isotropic zero-mean 16-direction gradient table (Perlin 2002).
+[[nodiscard]] consteval std::array<glm::dvec4, 16U> buildIsotropicUnitGradientTable() noexcept {
+    constexpr double inverseSquareRootTwo = 0.7071067811865475;
+    constexpr double inverseSquareRootThree = 0.5773502691896257;
+    std::array<glm::dvec4, 16U> table{};
+    for (std::uint32_t selector = 0U; selector < 16U; ++selector) {
+        const double first = (selector & 1U) == 0U ? 1.0 : -1.0, second = (selector & 2U) == 0U ? 1.0 : -1.0;
+        table[selector] =
+            selector < 4U
+                ? glm::dvec4{first * inverseSquareRootTwo, second * inverseSquareRootTwo, 0.0, 0.0}
+                : (selector < 8U
+                       ? glm::dvec4{first * inverseSquareRootTwo, 0.0, second * inverseSquareRootTwo, 0.0}
+                       : (selector < 12U
+                              ? glm::dvec4{0.0, first * inverseSquareRootTwo, second * inverseSquareRootTwo, 0.0}
+                              : glm::dvec4{first * inverseSquareRootThree, second * inverseSquareRootThree,
+                                           first * second * inverseSquareRootThree, 0.0}));
+    }
+    return table;
+}
+
+alignas(32) inline constexpr std::array<glm::dvec4, 16U> isotropicUnitGradientTable = buildIsotropicUnitGradientTable();
+
+} // namespace derivean::engine::surfaceExplorer::fluvialCanyon

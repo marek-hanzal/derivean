@@ -5,16 +5,13 @@
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
-#include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/InternalAuthoritativeElevationOverlays.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <limits>
@@ -47,8 +44,8 @@ struct UnifiedAuthoritativeElevationSampler {
     }
 
     [[nodiscard]] double sampleElevationMeters(
-        glm::dvec3 unitDirection, std::uint32_t& hintTriangleIndex, double* surfaceSkinTemperatureKelvinOut = nullptr,
-        glm::vec3* matteAlbedoRgbOut = nullptr,
+        glm::dvec3 surfaceDirectionUnit, std::uint32_t& hintTriangleIndex,
+        double* surfaceSkinTemperatureKelvinOut = nullptr, glm::vec3* matteAlbedoRgbOut = nullptr,
         OceanAndSeaIceSurfaceDecomposition* oceanDecompositionOut = nullptr) const noexcept {
         if (oceanDecompositionOut != nullptr) {
             *oceanDecompositionOut = {};
@@ -63,7 +60,7 @@ struct UnifiedAuthoritativeElevationSampler {
             return 0.0;
         }
 
-        const core::Vector3Double direction{unitDirection.x, unitDirection.y, unitDirection.z};
+        const core::Vector3Double direction{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z};
         const auto location =
             world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, direction, hintTriangleIndex);
         double elevationMeters = 0.0;
@@ -76,60 +73,53 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        const double macroBaseElevationMeters = elevationMeters;
+        SurfaceProcessPointSample resolvedProcessSample{};
+        bool hasResolvedProcessSample = false;
+        const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(
+            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
+            meanSurfaceRadiusMeters, skinKelvin, elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
         SurfaceOpticalProperties sampledOpticalProperties{};
         if (evaluateSurfaceAlbedo && cachedRelief->processFields.valid) {
             applyGeologicalSurfaceOpticsOverlay(
                 cachedRelief->processFields, cachedRelief->cellPlasticDamages, cachedRelief->cellLiquidMassFractions,
                 &cachedRelief->hydrosphere, cachedRelief->hasAuthoritativeSurfaceWater, location.vertexCellIndices,
-                location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed,
-                elevationMeters, elevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties);
-        }
-        if (cachedRelief->hasSolidifiedBasaltCrust) {
-            const glm::vec3 preBasaltAlbedo = albedo;
-            applySolidifiedBasaltCrustOverlay(
-                cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
-                unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters,
-                evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, cachedRelief->cellLiquidMassFractions,
-                cachedRelief->cellMeltPercolationThresholds);
-            if (evaluateSurfaceAlbedo && sampledOpticalProperties.snowIceCover > 0.0f) {
-                albedo = glm::mix(albedo, preBasaltAlbedo, sampledOpticalProperties.snowIceCover);
-            }
+                location.barycentricWeights, surfaceDirectionUnit, meanSurfaceRadiusMeters, cachedRelief->planetSeed,
+                elevationMeters, macroBaseElevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties,
+                hasResolvedProcessSample ? &resolvedProcessSample : nullptr, landformEvaluation.combinedSlopeMagnitude,
+                landformEvaluation.applied ? &landformEvaluation : nullptr);
         }
         ImpactCraterOpticalState craterOpticalState{};
-        if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
-            applyAuthoritativeImpactCraterOverlay(
-                *surfaceGrid, *cachedRelief->impactCatalog, *cachedRelief->impactSpatialIndex, direction,
-                location.nearestCellIndex, elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
-                evaluateSurfaceAlbedo ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
-                &location.barycentricWeights);
-        }
+        detail::applyGuardedAuthoritativeBasaltAndCraters(
+            *cachedRelief, *surfaceGrid, direction, surfaceDirectionUnit, location.nearestCellIndex,
+            location.vertexCellIndices, location.barycentricWeights, meanSurfaceRadiusMeters, elevationMeters,
+            evaluateSurfaceAlbedo ? &albedo : nullptr, evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr,
+            evaluateSurfaceAlbedo ? &craterOpticalState : nullptr);
         OceanAndSeaIceSurfaceDecomposition decomposition{
             .solidBedElevationMeters = elevationMeters,
             .dryBedAlbedoRgb = albedo,
         };
         if (cachedRelief->hasAuthoritativeSurfaceWater) {
             applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
-                                              location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters,
-                                              cachedRelief->planetSeed, skinKelvin, elevationMeters,
-                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
+                                              location.barycentricWeights, surfaceDirectionUnit,
+                                              meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin,
+                                              elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
                                               oceanDecompositionOut != nullptr ? &decomposition : nullptr);
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
         if (liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
-            static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(*liveBolideCraters, unitDirection,
-                                                                                 elevationMeters, temperatureFloat,
-                                                                                 albedo, true, &craterOpticalState));
+            static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                *liveBolideCraters, surfaceDirectionUnit, elevationMeters, temperatureFloat, albedo, true,
+                &craterOpticalState));
         }
         if (liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(liveSeismicEdits.get())) {
             static_cast<void>(seismicMechanics::applyLiveSeismicLedgerOverlay(
-                *liveSeismicEdits, unitDirection, elevationMeters, temperatureFloat, albedo));
+                *liveSeismicEdits, surfaceDirectionUnit, elevationMeters, temperatureFloat, albedo));
         }
         if (oceanDecompositionOut != nullptr) {
             if (!decomposition.hasWater) {
-                // Keep decomposition.dryBedAlbedoRgb as the pre-swash un-wetted dry bed albedo recorded before
-                // applyOceanAndSeaIceSurfaceOverlay so dynamic Water patch cells never double-darken coastal swash.
                 decomposition.solidBedElevationMeters = elevationMeters;
             }
             *oceanDecompositionOut = decomposition;
@@ -173,24 +163,20 @@ struct AuthoritativeSurfaceDatumSample {
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
     }
     if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
-        if (cachedRelief->hasSolidifiedBasaltCrust) {
-            applySolidifiedBasaltCrustOverlay(
-                cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
-                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
-                result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters, nullptr, 0.25,
-                cachedRelief->cellLiquidMassFractions, cachedRelief->cellMeltPercolationThresholds);
-        }
-        if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
-            applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
-                                                  *cachedRelief->impactSpatialIndex, unitDirection,
-                                                  location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr,
-                                                  &location.vertexCellIndices, &location.barycentricWeights);
-        }
+        const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
+                                              unitDirection.coordinateZ};
+        static_cast<void>(detail::applyCachedAuthoritativeLandformRelief(
+            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
+            result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters));
+        detail::applyGuardedAuthoritativeBasaltAndCraters(
+            *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
+            location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters, elevationMeters,
+            nullptr, nullptr, nullptr);
         if (cachedRelief->hasAuthoritativeSurfaceWater) {
-            applyOceanAndSeaIceSurfaceOverlay(
-                cachedRelief->hydrosphere, location.vertexCellIndices, location.barycentricWeights,
-                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
-                result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin, elevationMeters, nullptr, 0.25);
+            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
+                                              location.barycentricWeights, surfaceDirectionUnit,
+                                              result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin,
+                                              elevationMeters, nullptr, 0.25);
         }
     }
     result.elevationMeters = elevationMeters;

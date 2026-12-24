@@ -14,14 +14,17 @@ namespace derivean::engine::surfaceExplorer {
 // deterministically from committed PlanetColumns state without mutating simulation matter.
 struct SurfaceProcessReliefFields {
     bool valid = false;
+    bool hasActiveMultiscaleLandforms = false;
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
     double environmentalLapseRateKelvinPerMeter = 0.0;
+    double referenceBaseElevationMeters = 0.0;
     simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};
     simulation::columnHydrosphere::PlanetarySurfaceWindField surfaceWind{};
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::vector<float> cellSurfaceIronMassFraction;
+    std::vector<float> cellTopographicReliefSlope;
 
     [[nodiscard]] std::size_t columnCount() const noexcept {
         return deformation.columnCount();

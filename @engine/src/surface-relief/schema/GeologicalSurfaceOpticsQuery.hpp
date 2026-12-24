@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/MultiscaleLandformEvaluation.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 
 #include <cstdint>
@@ -26,6 +27,7 @@ struct GeologicalSurfaceOpticsQuery {
     double heightAboveWaterlineMeters = 1.0e6;
     double wetDomainWeight = 0.0;
     SurfaceProcessPointSample process{};
+    MultiscaleLandformEvaluation landform{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

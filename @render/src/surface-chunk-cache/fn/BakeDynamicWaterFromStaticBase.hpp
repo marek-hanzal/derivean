@@ -42,8 +42,9 @@ inline void recordTranslucentWaterSampleIfPresent(TranslucentWaterChunkGrid& wat
     if (!(effectiveBlend > 0.0)) {
         return detail::makeOuterDynamicWaterSample(localFlow, flowTemplate, flowTemplate.baseTemperatureKelvin);
     }
-    double finalElevation =
-        flowTemplate.baseElevationMeters + effectiveBlend * (patchElevation - flowTemplate.baseElevationMeters);
+    const double outerBaseElevation = detail::resolveDynamicFlowOuterBaseElevationMeters(
+        localFlow, flowTemplate, false, blended.mobileDepthMeters > 0.0f);
+    double finalElevation = outerBaseElevation + effectiveBlend * (patchElevation - outerBaseElevation);
     const float finalTemperature =
         flowTemplate.baseTemperatureKelvin +
         static_cast<float>(effectiveBlend) * (blended.temperatureKelvin - flowTemplate.baseTemperatureKelvin);

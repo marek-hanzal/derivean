@@ -121,8 +121,11 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
             const auto& planetary = *relief->planetaryCells;
             const bool hasRegionalMargins =
                 planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation);
+            const bool hasActiveLandforms =
+                planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
             const double lowerMarginMeters =
-                hasRegionalMargins ? 4'000.0 : (planetary.hasSolidifiedBasaltCrust ? 12.0 : 0.0);
+                (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) +
+                ((!hasRegionalMargins && !hasActiveLandforms && planetary.hasSolidifiedBasaltCrust) ? 12.0 : 0.0);
             minimumTerrainElevationMeters = std::min(
                 minimumTerrainElevationMeters,
                 planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);

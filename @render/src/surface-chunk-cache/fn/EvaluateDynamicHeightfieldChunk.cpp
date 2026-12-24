@@ -206,10 +206,8 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                     evaluateDynamicFlowCornerElevationMeters(localFlow, vertexTemplate, &ghostWaterSample, false);
                 recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn,
                                                       ghostWaterSample);
-                primaryElevations[paddedIndex] = ghostWaterSample.hasWater
-                                                     ? static_cast<float>(resolveOpaquePassElevationForTranslucentWater(
-                                                           static_cast<double>(rawElevationMeters), ghostWaterSample))
-                                                     : rawElevationMeters;
+                primaryElevations[paddedIndex] = static_cast<float>(resolveOpaquePassElevationForTranslucentWater(
+                    static_cast<double>(rawElevationMeters), ghostWaterSample));
                 continue;
             }
             evaluateDynamicHeightfieldInteriorVertex(
