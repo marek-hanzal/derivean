@@ -35,7 +35,8 @@ class SurfaceLightingClipmap {
                               const glm::vec4& localSunDirectionAndIrradiance,
                               const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue,
                               const glm::vec4& atmosphericShellParameters = {0.0f, 8400.0f, 0.00465f, 0.0f},
-                              const AtmosphericOpticalUniforms& atmosphericOptics = {});
+                              const AtmosphericOpticalUniforms& atmosphericOptics = {},
+                              bool allowStaggeredReanchorReset = false);
     void finishSubmission(bool wasSubmitted) noexcept;
 
     void bind(SDL_GPURenderPass* renderPass) const noexcept;

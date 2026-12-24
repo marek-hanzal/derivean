@@ -10,7 +10,7 @@
 
 namespace derivean::render::world::detail {
 
-inline constexpr double waterClipmapElevationShiftThresholdMeters = 1.0;
+inline constexpr double waterClipmapElevationShiftThresholdMeters = 1.5;
 
 struct WaterClipmapElevationTrackerEntry {
     const SurfaceClipmapTrackingState* trackingAddress = nullptr;
@@ -76,6 +76,59 @@ struct WaterClipmapElevationTrackerEntry {
         slot->initialized = true;
     }
     return recordAndRefresh;
+}
+
+[[nodiscard]] inline std::uint32_t resolveStaggeredClipmapTargetRing(
+    const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings,
+    SurfaceClipmapTrackingState& tracking) noexcept {
+    if (!tracking.staggeredRingResetActive) {
+        return surfaceClipmapRingCount;
+    }
+    for (std::uint32_t ringCursor = surfaceClipmapRingCount; ringCursor > 0U; --ringCursor) {
+        if (!rings[ringCursor - 1U].initialized) {
+            return ringCursor - 1U;
+        }
+    }
+    tracking.staggeredRingResetActive = false;
+    return surfaceClipmapRingCount;
+}
+
+struct ClipmapFlowRefreshPolicy {
+    bool flowOverlayInvalidated = false;
+    bool flowPatchRevisionChanged = false;
+};
+
+[[nodiscard]] inline ClipmapFlowRefreshPolicy resolveClipmapFlowRefreshPolicy(
+    std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
+    const SurfaceChunkCacheIdentity& currentBaseIdentity, double currentAmbientSkinKelvin,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow, bool baseChanged, bool ambientSkinShifted,
+    bool activeFlowPresenceChanged, bool flowAnchorChanged, bool flowPatchRevisionChanged, bool liveBolideLedgerChanged,
+    bool allowStaggeredReanchorReset, bool isReanchorBaseShift) noexcept {
+    const bool isWaterFlow =
+        activeFlow != nullptr && activeFlow->fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water;
+    const bool fullResetRequired = baseChanged || ambientSkinShifted;
+    bool flowFluidKindChanged = false;
+    const bool flowElevationRequiresClipmapRefresh =
+        evaluateWaterClipmapElevationRefresh(tracking, activeFlow,
+                                             fullResetRequired || activeFlowPresenceChanged ||
+                                                 (!isWaterFlow && flowAnchorChanged) || liveBolideLedgerChanged,
+                                             flowFluidKindChanged);
+    if (fullResetRequired) {
+        tracking.baseIdentity = currentBaseIdentity;
+        tracking.hasBaseIdentity = true;
+        tracking.lastBakedAmbientSkinTemperatureKelvin = currentAmbientSkinKelvin;
+        for (auto& ring : rings) {
+            ring.initialized = false;
+        }
+        tracking.staggeredRingResetActive = allowStaggeredReanchorReset && isReanchorBaseShift;
+    }
+    tracking.hadActiveFlow = (activeFlow != nullptr);
+    return ClipmapFlowRefreshPolicy{
+        .flowOverlayInvalidated = activeFlowPresenceChanged || flowFluidKindChanged ||
+                                  (flowAnchorChanged && (!isWaterFlow || flowElevationRequiresClipmapRefresh)),
+        .flowPatchRevisionChanged =
+            (isWaterFlow && !flowElevationRequiresClipmapRefresh) ? false : flowPatchRevisionChanged,
+    };
 }
 
 } // namespace derivean::render::world::detail

@@ -114,14 +114,15 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
                                     const glm::vec4& localSunDirectionAndIrradiance,
                                     const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue,
                                     const glm::vec4& atmosphericShellParameters,
-                                    const AtmosphericOpticalUniforms& atmosphericOptics) {
+                                    const AtmosphericOpticalUniforms& atmosphericOptics,
+                                    bool allowStaggeredReanchorReset) {
     if (device_ == nullptr || heightEmissionTexture_ == nullptr || outgoingRadiancePipeline_ == nullptr ||
         indirectLightingPipeline_ == nullptr || commands == nullptr) {
         return false;
     }
     const auto updateStarted = std::chrono::steady_clock::now();
-    const SurfaceClipmapUpdateResult updateResult =
-        updateSurfaceClipmapRings(rings_, tracking_, explorer, radiusMeters, relief, workQueue);
+    const SurfaceClipmapUpdateResult updateResult = updateSurfaceClipmapRings(
+        rings_, tracking_, explorer, radiusMeters, relief, workQueue, allowStaggeredReanchorReset);
     uniforms_ = updateResult.uniforms;
     lastUpdatedTexelCount_ = updateResult.updatedTexelCount;
 
@@ -200,6 +201,7 @@ void SurfaceLightingClipmap::finishSubmission(bool wasSubmitted) noexcept {
         for (auto& ring : rings_) {
             ring.initialized = false;
         }
+        tracking_.staggeredRingResetActive = false;
         hasBakedLighting_ = false;
     }
     hasPendingGpuUpdate_ = false;

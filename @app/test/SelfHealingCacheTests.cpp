@@ -31,6 +31,7 @@
 #include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -1666,7 +1667,8 @@ struct SharedEdgeAuditMetrics {
                                  farCollarTemperature == farCollarReference.surfaceTemperatureKelvin &&
                                  farCollarAlbedo == farCollarReference.matteAlbedoRgb;
 
-    // 4. Verify Water clipmap skips sub-1.0 m wave revisions and refreshes on >= 1.0 m surge.
+    // 4. Verify Water clipmap skips sub-1.5 m wave revisions and routine 128 m anchor shifts, refreshing on >= 1.5 m
+    //    surge.
     auto waterSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(waterFlow);
     const std::size_t flowCells = static_cast<std::size_t>(waterSnapshot->gridSideCells) * waterSnapshot->gridSideCells;
     waterSnapshot->surfaceElevationMeters.assign(flowCells, 12.0);
@@ -1692,10 +1694,16 @@ struct SharedEdgeAuditMetrics {
     waterClipmapRelief.localFlow = mildWaveSnapshot;
     const SurfaceClipmapUpdateResult mildWaveResult =
         updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr);
-    auto surgeSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(*mildWaveSnapshot);
-    surgeSnapshot->patchRevision = 3U;
-    surgeSnapshot->maximumElevationMeters = 13.8;
-    surgeSnapshot->peakWaveHeightMeters = 1.8;
+    auto anchorShiftSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(*mildWaveSnapshot);
+    anchorShiftSnapshot->patchRevision = 3U;
+    anchorShiftSnapshot->centerDirectionUnit = glm::normalize(explorer.up + explorer.east * (128.0 / radiusMeters));
+    waterClipmapRelief.localFlow = anchorShiftSnapshot;
+    const SurfaceClipmapUpdateResult anchorShiftResult =
+        updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr);
+    auto surgeSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(*anchorShiftSnapshot);
+    surgeSnapshot->patchRevision = 4U;
+    surgeSnapshot->maximumElevationMeters = 14.0;
+    surgeSnapshot->peakWaveHeightMeters = 2.0;
     waterClipmapRelief.localFlow = surgeSnapshot;
     const SurfaceClipmapUpdateResult surgeResult =
         updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr);
@@ -1825,8 +1833,9 @@ struct SharedEdgeAuditMetrics {
                                          {0.08f, 0.075f, 0.07f}, solidifiedEdgeMarginTemperature) &&
         solidifiedEdgeMarginTemperature < 1900.0f;
 
-    // 7. Verify coastal shoreline chunks refuse static Pass-1 caching so live runup darkens flooded shore rock via
-    //    Lekner-Dorf wetting, and deep-ocean 4 m <-> 8 m seam skirts never freeze frame-0 transient wave spikes.
+    // 7. Verify coastal shoreline chunks cache Pass-1 solid geometry once while patching live runup Lekner-Dorf
+    //    wetting, deep-ocean seam skirts never freeze frame-0 wave spikes, pure-water 8 m chunks route to discard-free
+    //    Early-Z interiorPipeline, and progressive quadtree fallback guarantees zero holes and zero overlap.
     const std::size_t planetaryCellCount = grid->totalCellCount;
     const glm::vec3 dryShoreAlbedo{0.48f, 0.46f, 0.44f};
     std::vector<double> coastalElevations(planetaryCellCount, 12.2);
@@ -1927,7 +1936,11 @@ struct SharedEdgeAuditMetrics {
         (1.0f - 0.02037f) * (1.0f - 0.475f) * dryShoreAlbedo.r / (1.0f - 0.475f * dryShoreAlbedo.r);
     const bool coastalRunupWettedPassed =
         !coastalVoxelBase.interiorTemplates[0U].oceanSurfaceDecomposition.hasWater &&
-        !coastalVoxelBase.staticWaterVoxelOpaquePass && !coastalHeightfieldBase.staticWaterHeightfieldOpaquePass &&
+        coastalVoxelBase.staticWaterVoxelOpaquePass && coastalVoxelBase.staticWaterVoxelOpaquePass->valid &&
+        coastalVoxelBase.staticWaterVoxelOpaquePass->hasPotentialDynamicShoreWetting &&
+        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass &&
+        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass->valid &&
+        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
         !runupVoxelBaked.waterVoxelRoofWords.empty() && !runupHeightfieldBaked.waterSurfaceWords.empty() &&
         std::abs(voxelFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f &&
         std::abs(heightfieldFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f;
@@ -1987,26 +2000,96 @@ struct SharedEdgeAuditMetrics {
     const bool seamSkirtWaveInvariantPassed =
         calmDeepBase.staticWaterVoxelOpaquePass && calmDeepBase.staticWaterVoxelOpaquePass->valid &&
         spikeDeepBase.staticWaterVoxelOpaquePass && spikeDeepBase.staticWaterVoxelOpaquePass->valid &&
-        !calmDeepBase.staticWaterVoxelOpaquePass->wallWords.empty() &&
-        calmDeepBase.staticWaterVoxelOpaquePass->wallWords == spikeDeepBase.staticWaterVoxelOpaquePass->wallWords;
+        !calmDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords.empty() &&
+        calmDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords ==
+            spikeDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords;
 
-    const bool passed = !remoteGapOverlap && cacheableWithoutLocalGap && localGapOverlap && !cacheableWithLocalGap &&
-                        bakedWordCount == heightfieldSurfaceChunkDrawWords &&
-                        heightfieldSurfaceChunkDrawWords == 239U && firstRemeshed == 1U && shiftedEdgeRemeshed == 0U &&
-                        updatedHeaderEdgeFlags == 5.0f && maximumMagmaElevationDifference < 1.0e-12 &&
-                        maximumMagmaTemperatureDifference == 0.0f && maximumMagmaAlbedoDifference == 0.0f &&
-                        farCollarParity && coldShoreOuterBlendPassed && solidifiedEdgeOuterBlendPassed &&
-                        coastalRunupWettedPassed && seamSkirtWaveInvariantPassed &&
-                        mildWaveResult.updatedTexelCount == 0U && surgeResult.updatedTexelCount > 0U &&
-                        exposureCacheBitExact && exposureUpdatedOnTopologyChange;
+    CachedSurfaceChunkGeometry decoupledDeepVoxelBaked{};
+    bakeDynamicFlowChunkFromBase(decoupledDeepVoxelBaked, calmDeepBase, calmDeepRelief,
+                                 calmDeepRelief.planetaryCells.get(), *calmDeepFlow, explorer, radiusMeters, true,
+                                 true);
+    const bool decoupledVoxelOpaqueOmissionPassed =
+        decoupledDeepVoxelBaked.omitOpaqueRoofPass && decoupledDeepVoxelBaked.mixedRoofWords.empty() &&
+        decoupledDeepVoxelBaked.wallWords.empty() && !decoupledDeepVoxelBaked.waterVoxelRoofWords.empty();
+
+    CachedDynamicChunkBase calmDeepHeightfieldBase{};
+    buildDynamicChunkBase(calmDeepHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, calmDeepRelief,
+                          calmDeepRelief.planetaryCells.get(), *calmDeepFlow, explorer, radiusMeters);
+    CachedSurfaceChunkGeometry pureWaterHeightfieldBaked{};
+    bakeDynamicContinuousHeightfieldFromBase(pureWaterHeightfieldBaked, calmDeepHeightfieldBase, *calmDeepFlow, true,
+                                             calmDeepRelief.planetaryCells.get(), &explorer, radiusMeters, true);
+    TranslucentWaterChunkGrid mixedShoreWaterGrid{};
+    mixedShoreWaterGrid.anyInteriorWater = true;
+    for (std::size_t rowIndex = 0U; rowIndex < heightfieldPaddedVerticesPerSide; ++rowIndex) {
+        for (std::size_t columnIndex = 0U; columnIndex < heightfieldPaddedVerticesPerSide; ++columnIndex) {
+            const bool isWetHalf = columnIndex < (heightfieldPaddedVerticesPerSide / 2U);
+            const TranslucentWaterSample sample{
+                .liquidWaterElevationMeters = 0.0,
+                .solidBedElevationMeters = isWetHalf ? -4.0 : 2.0,
+                .waterDepthMeters = isWetHalf ? 4.0 : 0.0,
+                .waterTemperatureKelvin = 288.0f,
+                .hasWater = isWetHalf,
+                .hasNearbyWaterSurface = true,
+            };
+            recordTranslucentWaterGridSample(mixedShoreWaterGrid, rowIndex, columnIndex, sample);
+        }
+    }
+    std::vector<glm::vec4> mixedShoreWaterWords;
+    bool mixedShoreHasDryVertex = false;
+    bakeWaterSurfaceChunkWords(mixedShoreWaterWords, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, mixedShoreWaterGrid,
+                               &mixedShoreHasDryVertex);
+    const bool pureWaterEarlyZPassed = pureWaterHeightfieldBaked.omitOpaqueRoofPass &&
+                                       pureWaterHeightfieldBaked.heightfieldRoofWords.empty() &&
+                                       !pureWaterHeightfieldBaked.waterSurfaceWords.empty() &&
+                                       !pureWaterHeightfieldBaked.waterSurfaceHasDryShorelineVertex &&
+                                       !mixedShoreWaterWords.empty() && mixedShoreHasDryVertex;
+
+    SurfaceChunkGeometryMap progressiveTestEntries{};
+    const glm::vec4 parentFallbackChunk{0.0f, 0.0f, 128.0f, 0.0f};
+    const std::array<glm::vec4, 4U> childFallbackChunks{
+        glm::vec4{0.0f, 0.0f, 64.0f, 0.0f},
+        glm::vec4{64.0f, 0.0f, 64.0f, 0.0f},
+        glm::vec4{0.0f, 64.0f, 64.0f, 0.0f},
+        glm::vec4{64.0f, 64.0f, 64.0f, 0.0f},
+    };
+    progressiveTestEntries[makeSurfaceChunkCacheKey(parentFallbackChunk)] = CachedSurfaceChunkGeometry{};
+    for (std::size_t childIndex = 0U; childIndex < 3U; ++childIndex) {
+        progressiveTestEntries[makeSurfaceChunkCacheKey(childFallbackChunks[childIndex])] =
+            CachedSurfaceChunkGeometry{};
+    }
+    std::vector<SurfaceChunkCacheKey> emittedFallbackKeys;
+    std::vector<SurfaceChunkCacheKey> fallbackAncestors;
+    resolveStaticChunksWithProgressiveFallback(
+        childFallbackChunks, progressiveTestEntries,
+        [&](const SurfaceChunkCacheKey& emittedKey, CachedSurfaceChunkGeometry&, glm::vec4) {
+            emittedFallbackKeys.push_back(emittedKey);
+        },
+        &fallbackAncestors);
+    const bool progressiveQuadtreeFallbackPassed =
+        emittedFallbackKeys.size() == 1U &&
+        emittedFallbackKeys.front() == makeSurfaceChunkCacheKey(parentFallbackChunk) &&
+        fallbackAncestors.size() == 1U && fallbackAncestors.front() == makeSurfaceChunkCacheKey(parentFallbackChunk);
+
+    const bool passed =
+        !remoteGapOverlap && cacheableWithoutLocalGap && localGapOverlap && !cacheableWithLocalGap &&
+        bakedWordCount == heightfieldSurfaceChunkDrawWords && heightfieldSurfaceChunkDrawWords == 239U &&
+        firstRemeshed == 1U && shiftedEdgeRemeshed == 0U && updatedHeaderEdgeFlags == 5.0f &&
+        maximumMagmaElevationDifference < 1.0e-12 && maximumMagmaTemperatureDifference == 0.0f &&
+        maximumMagmaAlbedoDifference == 0.0f && farCollarParity && coldShoreOuterBlendPassed &&
+        solidifiedEdgeOuterBlendPassed && coastalRunupWettedPassed && seamSkirtWaveInvariantPassed &&
+        decoupledVoxelOpaqueOmissionPassed && pureWaterEarlyZPassed && progressiveQuadtreeFallbackPassed &&
+        mildWaveResult.updatedTexelCount == 0U && anchorShiftResult.updatedTexelCount == 0U &&
+        surgeResult.updatedTexelCount > 0U && exposureCacheBitExact && exposureUpdatedOnTopologyChange;
     std::printf("  [wave1c-contracts] localGaps=%d/%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
                 "farCollar=%d magmaOuterBlend=%d/%d(%.1fK,%.1fK) coastalRunup=%d seamSkirtInvariant=%d "
-                "waterClipmapSkip=%zu->%zu bfsCache=%d/%d\n",
+                "decoupledWater=%d earlyZWater=%d progressiveCut=%d waterClipmapSkip=%zu/%zu->%zu bfsCache=%d/%d\n",
                 remoteGapOverlap ? 1 : 0, localGapOverlap ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed,
                 maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, farCollarParity ? 1 : 0,
                 coldShoreOuterBlendPassed ? 1 : 0, solidifiedEdgeOuterBlendPassed ? 1 : 0, coldShoreMarginTemperature,
                 solidifiedEdgeMarginTemperature, coastalRunupWettedPassed ? 1 : 0, seamSkirtWaveInvariantPassed ? 1 : 0,
-                mildWaveResult.updatedTexelCount, surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0,
+                decoupledVoxelOpaqueOmissionPassed ? 1 : 0, pureWaterEarlyZPassed ? 1 : 0,
+                progressiveQuadtreeFallbackPassed ? 1 : 0, mildWaveResult.updatedTexelCount,
+                anchorShiftResult.updatedTexelCount, surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0,
                 exposureUpdatedOnTopologyChange ? 1 : 0);
     return passed;
 }

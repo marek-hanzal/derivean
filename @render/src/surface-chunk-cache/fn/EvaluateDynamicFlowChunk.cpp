@@ -1,8 +1,6 @@
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
-#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -11,6 +9,7 @@
 #include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowPassHelpers.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicChunkBaseCell.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
@@ -150,12 +149,13 @@ void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
 void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                   const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
                                   const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
-                                  double radiusMeters, bool hasActiveWater) {
-    const bool separateTranslucentWater = hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
-                                          base.chunk.z <= maximumTranslucentWaterChunkMeters;
+                                  double radiusMeters, bool hasActiveWater, bool omitCachedStaticOpaquePass) {
+    const bool isTranslucentWaterRange =
+        localFlow.fluidKind == SurfaceFlowFluidKind::Water && base.chunk.z <= maximumTranslucentWaterChunkMeters;
+    const bool separateTranslucentWater = hasActiveWater && isTranslucentWaterRange;
     if (base.isContinuousHeightfield && !base.continuousHeightfieldTemplates.empty()) {
         bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow, hasActiveWater, planetary, &explorer,
-                                                 radiusMeters);
+                                                 radiusMeters, omitCachedStaticOpaquePass);
         return;
     }
     if (planetary != nullptr && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
@@ -164,8 +164,15 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
         return;
     }
 
-    if (separateTranslucentWater && base.staticWaterVoxelOpaquePass && base.staticWaterVoxelOpaquePass->valid) {
-        bakeDynamicWaterVoxelFromStaticBase(output, base, planetary, localFlow, radiusMeters);
+    if (isTranslucentWaterRange && base.staticWaterVoxelOpaquePass && base.staticWaterVoxelOpaquePass->valid) {
+        if (!hasActiveWater && omitCachedStaticOpaquePass) {
+            output = {};
+            output.omitOpaqueRoofPass = true;
+            updateEstimatedSurfaceChunkBytes(output);
+            return;
+        }
+        bakeDynamicWaterVoxelFromStaticBase(output, base, planetary, localFlow, radiusMeters,
+                                            omitCachedStaticOpaquePass);
         return;
     }
 

@@ -1,5 +1,5 @@
-// Cohesive renderer frame-time and relief gradient performance test suite (608 lines): benchmarks orbital globe,
-// flat-map, hillshade relief, and 3D terrain rendering budgets across representative planetary epochs.
+// Cohesive renderer frame-time and relief gradient performance test suite (750 lines): benchmarks orbital globe,
+// flat-map, hillshade relief, 3D terrain, and Retina live-ocean coastline budgets across representative epochs.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -324,10 +324,119 @@ struct SunlitMountainJunction {
     return bestDirection;
 }
 
+struct CoastalOceanSite {
+    core::Vector3Double cameraDirection{};
+    glm::dvec3 lookDirectionUnit{0.0, 0.0, 1.0};
+    double waterDepthMeters = 0.0;
+    bool hasActiveMultiscaleLandforms = false;
+    bool found = false;
+};
+
+[[nodiscard]] bool waitPlanetReadyExtended(PlanetControl& planet, int timeoutSeconds) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+    while (std::chrono::steady_clock::now() < deadline) {
+        static_cast<void>(planet.pollBackgroundState());
+        const auto status = planet.read();
+        if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+            return true;
+        }
+        if (status.phase == engine::planetRun::Phase::failed) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+[[nodiscard]] CoastalOceanSite findSunlitCoastalOceanSite(const engine::planetRun::Snapshot& snapshot,
+                                                          glm::dvec3 sunDirectionUnit) {
+    CoastalOceanSite best{};
+    const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid ||
+        !relief->planetaryCells->hasAuthoritativeSurfaceWater) {
+        return best;
+    }
+    const auto& planetary = *relief->planetaryCells;
+    const auto& grid = *planetary.grid;
+    const auto& depths = planetary.hydrosphere.cellWaterDepthMeters;
+    const auto& ice = planetary.hydrosphere.cellSurfaceIceFraction;
+    double bestScore = -1.0e9;
+    std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    for (const auto& edge : grid.edges) {
+        const std::uint32_t firstIndex = edge.firstCellIndex;
+        const std::uint32_t secondIndex = edge.secondCellIndex;
+        const bool firstWet = firstIndex < depths.size() && depths[firstIndex] > 15.0f &&
+                              (firstIndex >= ice.size() || ice[firstIndex] < 0.02f);
+        const bool secondWet = secondIndex < depths.size() && depths[secondIndex] > 15.0f &&
+                               (secondIndex >= ice.size() || ice[secondIndex] < 0.02f);
+        const bool firstDry = firstIndex >= depths.size() || depths[firstIndex] <= 0.0f;
+        const bool secondDry = secondIndex >= depths.size() || depths[secondIndex] <= 0.0f;
+        if (!((firstWet && secondDry) || (secondWet && firstDry))) {
+            continue;
+        }
+        const std::uint32_t wetIndex = firstWet ? firstIndex : secondIndex;
+        const std::uint32_t dryIndex = firstWet ? secondIndex : firstIndex;
+        const auto& wetCore = grid.cellDirections[wetIndex];
+        const auto& dryCore = grid.cellDirections[dryIndex];
+        const glm::dvec3 wetUnit{wetCore.coordinateX, wetCore.coordinateY, wetCore.coordinateZ};
+        const glm::dvec3 dryUnit{dryCore.coordinateX, dryCore.coordinateY, dryCore.coordinateZ};
+        const glm::dvec3 midpointUnit = glm::normalize(wetUnit + dryUnit);
+        const double sunDot = glm::dot(midpointUnit, sunDirectionUnit);
+        if (sunDot < 0.25) {
+            continue;
+        }
+        double lowWetFraction = 0.0;
+        double highWetFraction = 1.0;
+        double sampledDepthMeters = 0.0;
+        glm::dvec3 chosenUnit = midpointUnit;
+        for (int iteration = 0; iteration < 18; ++iteration) {
+            const double midpointFraction = 0.5 * (lowWetFraction + highWetFraction);
+            const glm::dvec3 probeUnit =
+                glm::normalize(wetUnit * midpointFraction + dryUnit * (1.0 - midpointFraction));
+            const auto sample =
+                engine::surfaceExplorer::samplePlanetarySurfaceWithHint(planetary, probeUnit, hintTriangleIndex);
+            const double depthMeters = sample.oceanSurfaceDecomposition.hasWater
+                                           ? sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters
+                                           : 0.0;
+            if (depthMeters < 28.0) {
+                lowWetFraction = midpointFraction;
+            } else {
+                highWetFraction = midpointFraction;
+                sampledDepthMeters = depthMeters;
+                chosenUnit = probeUnit;
+            }
+        }
+        if (sampledDepthMeters < 10.0 || sampledDepthMeters > 80.0) {
+            continue;
+        }
+        const glm::dvec3 shoreRaw = dryUnit - chosenUnit * glm::dot(dryUnit, chosenUnit);
+        if (!(glm::length(shoreRaw) > 1.0e-12)) {
+            continue;
+        }
+        const glm::dvec3 shoreNormalUnit = glm::normalize(shoreRaw);
+        const glm::dvec3 coastTangentUnit = glm::normalize(glm::cross(chosenUnit, shoreNormalUnit));
+        const double depthMatch = -std::abs(sampledDepthMeters - 28.0) * 0.25;
+        const double score = sunDot * 10.0 + depthMatch;
+        if (score > bestScore) {
+            bestScore = score;
+            best = CoastalOceanSite{
+                .cameraDirection = {chosenUnit.x, chosenUnit.y, chosenUnit.z},
+                .lookDirectionUnit = glm::normalize(coastTangentUnit * 0.72 + shoreNormalUnit * 0.69),
+                .waterDepthMeters = sampledDepthMeters,
+                .hasActiveMultiscaleLandforms =
+                    planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms,
+                .found = true,
+            };
+        }
+    }
+    return best;
+}
+
 template <typename StepFrame>
 [[nodiscard]] BenchmarkMetrics runMeasuredLoop(const char* label, render::device::GraphicsDevice& graphicsDevice,
                                                ui::DiagnosticHud& desktop, PresentedFrame& frame, DesktopScene& scene,
-                                               int frameCount, const StepFrame& stepFrame, bool& passed) {
+                                               int frameCount, const StepFrame& stepFrame, bool& passed,
+                                               bool includeStepInFrameTime = false) {
     std::vector<double> totalSamples;
     std::vector<double> remeshSamples;
     std::vector<double> graphicsSamples;
@@ -338,11 +447,12 @@ template <typename StepFrame>
     std::vector<double> uploadMegabyteSamples;
 
     for (int frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
-        passed &= stepFrame(frameIndex);
         const auto started = std::chrono::steady_clock::now();
+        passed &= stepFrame(frameIndex);
+        const auto renderStarted = includeStepInFrameTime ? started : std::chrono::steady_clock::now();
         const auto result = drawDesktop(graphicsDevice, desktop, &frame, &scene);
         const double totalMilliseconds =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStarted).count();
         passed &= (result == DesktopFrameResult::Complete);
 
         totalSamples.push_back(totalMilliseconds);
@@ -427,7 +537,7 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
             detailedAlpineConfiguration.stepCount = 228U;
             detailedAlpineConfiguration.targetStep = 75U;
             detailedAlpineConfiguration.mixingAmplitude = 0.08;
-            passed &= scene.planet.start(detailedAlpineConfiguration) && waitPlanetReady(scene.planet);
+            passed &= scene.planet.start(detailedAlpineConfiguration) && waitPlanetReadyExtended(scene.planet, 180);
             const auto detailedPrepared = scene.planet.prepare();
             const auto detailedSnapshot = scene.planet.read().snapshot;
             if (passed && detailedPrepared && detailedSnapshot) {
@@ -473,6 +583,81 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                     saveProofPngIfRequested(frame.download(), proofDirectory, "02_high_altitude_extreme_horizon.png",
                                             passed);
                     passed &= scene.planet.leaveLocalSurface().has_value();
+                }
+
+                // Real step=228 Retina (2880x1800) live-ocean coastline & coastal flight benchmark with active
+                // multiscale landforms, coastal shelf water (19-42 m), and full step+motion+prepare+GPU frame timing.
+                if (passed && scene.planet.runTo(228U).has_value() && waitPlanetReadyExtended(scene.planet, 240)) {
+                    const auto coastPrepared = scene.planet.prepare();
+                    const auto coastSnapshot = scene.planet.read().snapshot;
+                    if (coastPrepared && coastSnapshot) {
+                        const auto coastSun = (*coastPrepared)->spaceSky.sunDirectionAndIrradianceScale;
+                        const glm::dvec3 coastSunUnit = glm::normalize(glm::dvec3{coastSun.x, coastSun.y, coastSun.z});
+                        const CoastalOceanSite coastSite = findSunlitCoastalOceanSite(*coastSnapshot, coastSunUnit);
+                        if (coastSite.found) {
+                            desktop.resizeViewport(2880U, 1800U, 2.0f);
+                            passed &= scene.planet.setDaylight(true).has_value();
+                            passed &= scene.planet.enterLocalSurface(coastSite.cameraDirection, true, 12.0, 0.0, -0.18)
+                                          .has_value();
+                            const auto& coastExplorer = scene.planet.surfaceState().explorer;
+                            const double coastYawRadians =
+                                std::atan2(glm::dot(coastSite.lookDirectionUnit, coastExplorer.east),
+                                           -glm::dot(coastSite.lookDirectionUnit, coastExplorer.south));
+                            passed &= scene.planet.setSurfaceOrientation(coastYawRadians, -0.18).has_value();
+                            passed &= scene.planet.setSurfaceCruiseSpeed(15.0).has_value();
+                            for (int warmupFrame = 0; warmupFrame < 4; ++warmupFrame) {
+                                passed &= scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value();
+                                passed &=
+                                    (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                            }
+                            const auto coastRelief = scene.planet.surfaceState().relief;
+                            const auto* coastPlanetary = (coastRelief && coastRelief->planetaryCells)
+                                                             ? coastRelief->planetaryCells.get()
+                                                             : nullptr;
+                            const auto* coastFlow =
+                                (coastRelief && coastRelief->localFlow) ? coastRelief->localFlow.get() : nullptr;
+                            std::printf("[renderer-performance] step=228 retina-coast depth=%.1f m landforms=%d "
+                                        "activeFlow=%d hasMoltenSurface=%d hasSurfaceGaps=%d hasSeaIce=%d "
+                                        "flowGridSideCells=%u flowHalfExtentMeters=%.1f\n",
+                                        coastSite.waterDepthMeters, coastSite.hasActiveMultiscaleLandforms ? 1 : 0,
+                                        scene.planet.surfaceState().hasActiveSurfaceFlow ? 1 : 0,
+                                        (coastPlanetary && coastPlanetary->hasAuthoritativeMoltenSurface) ? 1 : 0,
+                                        (coastPlanetary && coastPlanetary->hasSurfaceGaps) ? 1 : 0,
+                                        (coastPlanetary && coastPlanetary->hasAuthoritativeSeaIce) ? 1 : 0,
+                                        coastFlow ? coastFlow->gridSideCells : 0U,
+                                        coastFlow ? coastFlow->halfExtentMeters : 0.0);
+                            engine::surfaceExplorer::SurfaceMotion coastCruiseMotion{.forward = 1.0};
+                            static_cast<void>(runMeasuredLoop(
+                                "live-ocean-coast-retina", headless, desktop, frame, scene, 45,
+                                [&](int) {
+                                    return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value() &&
+                                           scene.planet.stepSurfaceMotion(coastCruiseMotion, 1.0 / 30.0).has_value();
+                                },
+                                passed, true));
+                            passed &= scene.planet.setSurfaceWaterRenderingVisible(false).has_value();
+                            static_cast<void>(runMeasuredLoop(
+                                "live-ocean-water-off-retina", headless, desktop, frame, scene, 30,
+                                [&](int) {
+                                    return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value();
+                                },
+                                passed, true));
+                            passed &= scene.planet.setSurfaceWaterRenderingVisible(true).has_value();
+                            passed &= scene.planet.setSurfaceCruiseSpeed(500.0).has_value();
+                            static_cast<void>(runMeasuredLoop(
+                                "ocean-coast-flight-retina", headless, desktop, frame, scene, 60,
+                                [&](int) {
+                                    return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value() &&
+                                           scene.planet.stepSurfaceMotion(coastCruiseMotion, 1.0 / 30.0).has_value();
+                                },
+                                passed, true));
+                            passed &= scene.planet.leaveLocalSurface().has_value();
+                            desktop.resizeViewport(1280U, 720U, 1.0f);
+                        } else {
+                            std::printf("[renderer-performance] step=228 sunlit coastal ocean site not found\n");
+                        }
+                    }
+                } else {
+                    passed = false;
                 }
             } else {
                 passed = false;

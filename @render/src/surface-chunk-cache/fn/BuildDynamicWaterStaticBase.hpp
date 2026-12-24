@@ -7,7 +7,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
+#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/CachedDynamicChunkBase.hpp"
 
 #include <algorithm>
@@ -20,65 +20,22 @@
 
 namespace derivean::render::world {
 
-inline constexpr double staticWaterOpaqueCacheMarginMeters = 4.0;
+inline constexpr double staticWaterShoreWettingClearanceMeters = 6.0;
 
-struct StaticWaterOpaquePassEligibility {
-    bool allDeepStaticWater = true;
-    bool allHighDryLand = true;
-};
-
-inline void accumulateStaticWaterOpaqueEligibility(const DynamicFlowCellTemplate& cellTemplate,
-                                                   const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                                   double waveHeightMarginMeters,
-                                                   StaticWaterOpaquePassEligibility& eligibilityInOut) noexcept {
-    if (!eligibilityInOut.allDeepStaticWater && !eligibilityInOut.allHighDryLand) {
-        return;
-    }
+[[nodiscard]] inline bool cellTemplateHasPotentialDynamicShoreWetting(
+    const DynamicFlowCellTemplate& cellTemplate, const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+    double waveHeightMarginMeters) noexcept {
     const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
-    if (isFloatingSeaIceHeightfieldSample(ocean)) {
-        eligibilityInOut.allDeepStaticWater = false;
-        eligibilityInOut.allHighDryLand = false;
-        return;
+    if (ocean.hasWater) {
+        return false;
     }
-    const double minimumSafeDepthMeters =
-        std::max({staticWaterOpaqueCacheMarginMeters, 2.0 * static_cast<double>(ocean.oceanSignificantWaveHeightMeters),
-                  waveHeightMarginMeters});
-    const double staticWaterDepthMeters = std::min(
-        ocean.effectiveWaterDepthMeters, ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
-    const std::size_t flowGridStride = localFlow.gridSideCells;
-    const std::size_t flowCellCount = flowGridStride * flowGridStride;
-    bool anyFlowCornerWet = false;
-    bool allFlowCornersDeep = true;
-    if (cellTemplate.southWestIndex != invalidLocalFlowCellIndex && flowGridStride > 0U &&
-        localFlow.mobileDepthMeters.size() >= flowCellCount) {
-        const std::size_t southWestIndex = cellTemplate.southWestIndex;
-        for (const std::size_t cornerIndex : {southWestIndex, southWestIndex + 1U, southWestIndex + flowGridStride,
-                                              southWestIndex + flowGridStride + 1U}) {
-            if (cornerIndex >= flowCellCount) {
-                allFlowCornersDeep = false;
-                continue;
-            }
-            const float mobileDepth = localFlow.mobileDepthMeters[cornerIndex];
-            const bool initialWater =
-                cornerIndex < localFlow.initialWaterMask.size() && localFlow.initialWaterMask[cornerIndex] != 0U;
-            anyFlowCornerWet = anyFlowCornerWet || mobileDepth > 0.0f || initialWater;
-            allFlowCornersDeep =
-                allFlowCornersDeep && (static_cast<double>(mobileDepth) >= staticWaterOpaqueCacheMarginMeters);
-        }
-    }
-    if (!ocean.hasWater || !(staticWaterDepthMeters >= minimumSafeDepthMeters) || !allFlowCornersDeep) {
-        eligibilityInOut.allDeepStaticWater = false;
-    }
-    const double minimumSafeDryClearanceMeters = std::max(staticWaterOpaqueCacheMarginMeters, waveHeightMarginMeters);
-    const bool aboveNearbyWater =
-        !ocean.hasNearbyWaterSurface ||
-        cellTemplate.baseElevationMeters >= ocean.waterSurfaceReferenceElevationMeters + minimumSafeDryClearanceMeters;
-    const bool aboveDynamicWater =
-        !localFlow.hasActiveMobileFlow || !std::isfinite(localFlow.maximumElevationMeters) ||
-        cellTemplate.baseElevationMeters >= localFlow.maximumElevationMeters + minimumSafeDryClearanceMeters;
-    if (ocean.hasWater || anyFlowCornerWet || !aboveNearbyWater || !aboveDynamicWater) {
-        eligibilityInOut.allHighDryLand = false;
-    }
+    const double clearanceMeters = std::max(staticWaterShoreWettingClearanceMeters, waveHeightMarginMeters);
+    const bool nearReferenceWater =
+        ocean.hasNearbyWaterSurface &&
+        cellTemplate.baseElevationMeters < ocean.waterSurfaceReferenceElevationMeters + clearanceMeters;
+    const bool nearDynamicWater = localFlow.hasActiveMobileFlow && std::isfinite(localFlow.maximumElevationMeters) &&
+                                  cellTemplate.baseElevationMeters < localFlow.maximumElevationMeters + clearanceMeters;
+    return nearReferenceWater || nearDynamicWater;
 }
 
 [[nodiscard]] inline SampledSurfaceCell resolveStaticWaterOpaqueCellFromBase(
@@ -100,30 +57,37 @@ inline void accumulateStaticWaterOpaqueEligibility(const DynamicFlowCellTemplate
     return solidCell;
 }
 
+// Always builds and caches Pass 1 opaque solid geometry ONCE for every ice-free Water 4 m dynamic voxel chunk
+// (deep ocean, shallow shelf, shoreline, beach, and sea-cliff edge) so wave ticks never re-bake walls or seam skirts.
 inline void buildStaticWaterVoxelOpaquePassIfEligible(
     CachedDynamicChunkBase& baseInOut, const engine::surfaceExplorer::SurfaceRelief& relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, std::uint32_t& hintTriangleIndex) {
     baseInOut.staticWaterVoxelOpaquePass.reset();
+    baseInOut.checkedStaticWaterOpaquePass = true;
     if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
         baseInOut.chunk.z > maximumTranslucentWaterChunkMeters || baseInOut.isContinuousHeightfield) {
         return;
     }
-    StaticWaterOpaquePassEligibility eligibility{};
     const double waveHeightMarginMeters = 2.0 * std::max(0.0, localFlow.peakWaveHeightMeters);
+    bool hasPotentialShoreWetting = false;
     for (const auto& cellTemplate : baseInOut.interiorTemplates) {
-        accumulateStaticWaterOpaqueEligibility(cellTemplate, localFlow, waveHeightMarginMeters, eligibility);
+        if (isFloatingSeaIceHeightfieldSample(cellTemplate.oceanSurfaceDecomposition)) {
+            return;
+        }
+        hasPotentialShoreWetting = hasPotentialShoreWetting || cellTemplateHasPotentialDynamicShoreWetting(
+                                                                   cellTemplate, localFlow, waveHeightMarginMeters);
     }
     for (const auto& cornerTemplate : baseInOut.cornerTemplates) {
-        accumulateStaticWaterOpaqueEligibility(cornerTemplate, localFlow, waveHeightMarginMeters, eligibility);
+        if (isFloatingSeaIceHeightfieldSample(cornerTemplate.oceanSurfaceDecomposition)) {
+            return;
+        }
     }
     for (const auto& borderEntry : baseInOut.borderTemplates) {
-        accumulateStaticWaterOpaqueEligibility(borderEntry.flowTemplate, localFlow, waveHeightMarginMeters,
-                                               eligibility);
-    }
-    if (!eligibility.allDeepStaticWater && !eligibility.allHighDryLand) {
-        return;
+        if (isFloatingSeaIceHeightfieldSample(borderEntry.flowTemplate.oceanSurfaceDecomposition)) {
+            return;
+        }
     }
     const auto edgeFlags = static_cast<unsigned>(baseInOut.chunk.w);
     const bool bordersContinuousHeightfield =
@@ -139,6 +103,7 @@ inline void buildStaticWaterVoxelOpaquePassIfEligible(
     }
 
     auto staticPass = std::make_shared<CachedDynamicWaterVoxelOpaquePass>();
+    staticPass->hasPotentialDynamicShoreWetting = hasPotentialShoreWetting;
     for (std::size_t cellIndex = 0U; cellIndex < baseInOut.baseCells.size(); ++cellIndex) {
         staticPass->opaqueSolidCells[cellIndex] = resolveStaticWaterOpaqueCellFromBase(
             baseInOut.baseCells[cellIndex], baseInOut.interiorTemplates[cellIndex]);
@@ -163,33 +128,31 @@ inline void buildStaticWaterVoxelOpaquePassIfEligible(
             static_cast<float>(opaqueElevationMeters);
     }
 
-    CachedSurfaceChunkGeometry bakedOpaque{};
-    bakeSampledSurfaceChunk(bakedOpaque, baseInOut.chunk, staticPass->opaqueSolidCells, staticPass->opaqueBorderLines,
-                            radiusMeters, {}, &staticPass->opaqueContinuousGrid);
+    bakeSampledSurfaceChunk(staticPass->opaqueGeometry, baseInOut.chunk, staticPass->opaqueSolidCells,
+                            staticPass->opaqueBorderLines, radiusMeters, {}, &staticPass->opaqueContinuousGrid);
     if (bordersContinuousHeightfield) {
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
-                appendHeightfieldSeamSkirt(bakedOpaque.wallWords, baseInOut.chunk, descriptor,
+                appendHeightfieldSeamSkirt(staticPass->opaqueGeometry.wallWords, baseInOut.chunk, descriptor,
                                            &staticPass->opaqueSolidCells, nullptr, relief, *planetary, explorer,
                                            radiusMeters, false, hintTriangleIndex, &staticPass->opaqueContinuousGrid);
             }
         }
     }
-    staticPass->roofKind = bakedOpaque.roofKind;
-    staticPass->uniformRoofWords = bakedOpaque.uniformRoofWords;
-    staticPass->mixedRoofWords = std::move(bakedOpaque.mixedRoofWords);
-    staticPass->gapWords = std::move(bakedOpaque.gapWords);
-    staticPass->wallWords = std::move(bakedOpaque.wallWords);
+    staticPass->opaqueGeometry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
+    updateEstimatedSurfaceChunkBytes(staticPass->opaqueGeometry);
     staticPass->valid = true;
     baseInOut.staticWaterVoxelOpaquePass = std::move(staticPass);
 }
 
+// Always builds and caches Pass 1 opaque solid heightfield geometry ONCE for every ice-free Water 8..32 m chunk.
 inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
     CachedDynamicChunkBase& baseInOut, glm::vec4 chunk,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, std::uint32_t& hintTriangleIndex) {
     baseInOut.staticWaterHeightfieldOpaquePass.reset();
+    baseInOut.checkedStaticWaterOpaquePass = true;
     if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
         chunk.z > maximumTranslucentWaterChunkMeters || baseInOut.continuousHeightfieldTemplates.empty()) {
         return;
@@ -199,19 +162,12 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
                                                   sideBordersCombinedSeaIce)) {
         return;
     }
-    StaticWaterOpaquePassEligibility eligibility{};
-    const double waveHeightMarginMeters = 2.0 * std::max(0.0, localFlow.peakWaveHeightMeters);
-    for (const auto& vertexTemplate : baseInOut.continuousHeightfieldTemplates) {
-        accumulateStaticWaterOpaqueEligibility(vertexTemplate, localFlow, waveHeightMarginMeters, eligibility);
-    }
-    if (!eligibility.allDeepStaticWater && !eligibility.allHighDryLand) {
-        return;
-    }
     detectNeighborChunkSeaIceBorders(chunk, &planetary, &explorer, radiusMeters, hintTriangleIndex,
                                      sideBordersCombinedSeaIce);
 
     auto staticPass = std::make_shared<CachedDynamicWaterHeightfieldOpaquePass>();
     staticPass->sideBordersCombinedSeaIce = sideBordersCombinedSeaIce;
+    const double waveHeightMarginMeters = 2.0 * std::max(0.0, localFlow.peakWaveHeightMeters);
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const bool interiorRow = paddedRow >= 1U && paddedRow <= heightfieldVerticesPerSide;
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
@@ -228,6 +184,9 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
                 resolveStaticWaterOpaqueCellFromBase(baseCell, vertexTemplate, &opaqueElevationMeters);
             staticPass->seabedElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
             if (interiorRow && interiorColumn) {
+                staticPass->hasPotentialDynamicShoreWetting =
+                    staticPass->hasPotentialDynamicShoreWetting ||
+                    cellTemplateHasPotentialDynamicShoreWetting(vertexTemplate, localFlow, waveHeightMarginMeters);
                 const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
                 staticPass->seabedTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
                     opaqueCell.surfaceTemperatureKelvin, opaqueCell.opticalProperties);
@@ -235,10 +194,11 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
             }
         }
     }
-    CachedSurfaceChunkGeometry temporaryRoof{};
-    commitContinuousHeightfieldRoofWords(temporaryRoof, chunk, staticPass->seabedElevations,
+    resetContinuousHeightfieldChunkOutput(staticPass->opaqueGeometry);
+    commitContinuousHeightfieldRoofWords(staticPass->opaqueGeometry, chunk, staticPass->seabedElevations,
                                          staticPass->seabedTemperatures, staticPass->seabedAlbedos);
-    staticPass->heightfieldRoofWords = std::move(temporaryRoof.heightfieldRoofWords);
+    staticPass->opaqueGeometry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
+    updateEstimatedSurfaceChunkBytes(staticPass->opaqueGeometry);
     staticPass->valid = true;
     baseInOut.staticWaterHeightfieldOpaquePass = std::move(staticPass);
 }

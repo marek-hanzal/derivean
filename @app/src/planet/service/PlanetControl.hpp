@@ -102,6 +102,8 @@ class PlanetControl final {
     [[nodiscard]] Result setSurfaceCruiseSpeed(double speedMetersPerSecond);
     [[nodiscard]] Result setSurfaceVoxelGrid(bool visible);
     [[nodiscard]] Result toggleSurfaceVoxelGrid();
+    [[nodiscard]] Result setSurfaceWaterRenderingVisible(bool visible);
+    [[nodiscard]] Result toggleSurfaceWaterRenderingVisible();
     [[nodiscard]] Result setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode);
     [[nodiscard]] Result cycleSurfaceFlashlightMode();
     [[nodiscard]] Result setSurfaceLiveTimePlaying(bool playing);

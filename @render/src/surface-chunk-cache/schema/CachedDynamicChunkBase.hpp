@@ -23,11 +23,8 @@ struct CachedDynamicWaterVoxelOpaquePass {
     SampledChunkCells opaqueSolidCells{};
     std::array<SurfaceChunkBorderLine, 4U> opaqueBorderLines{};
     SurfaceChunkContinuousGrid opaqueContinuousGrid{};
-    SurfaceChunkRoofKind roofKind = SurfaceChunkRoofKind::Mixed;
-    std::array<glm::vec4, surfaceChunkDrawWords> uniformRoofWords{};
-    std::vector<glm::vec4> mixedRoofWords;
-    std::vector<glm::vec4> gapWords;
-    std::vector<glm::vec4> wallWords;
+    CachedSurfaceChunkGeometry opaqueGeometry{};
+    bool hasPotentialDynamicShoreWetting = false;
     bool valid = false;
 };
 
@@ -37,7 +34,8 @@ struct CachedDynamicWaterHeightfieldOpaquePass {
     std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U> seabedTemperatures{};
     std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U> seabedAlbedos{};
     std::array<bool, 4U> sideBordersCombinedSeaIce{};
-    std::vector<glm::vec4> heightfieldRoofWords;
+    CachedSurfaceChunkGeometry opaqueGeometry{};
+    bool hasPotentialDynamicShoreWetting = false;
     bool valid = false;
 };
 
@@ -76,6 +74,7 @@ struct CachedDynamicChunkBase {
     bool hasAnyBlendedCell = false;
     bool hasAnyOceanWater = false;
     bool hasPatchCellBounds = false;
+    bool checkedStaticWaterOpaquePass = false;
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
     std::uint64_t projectedFlowAnchorGeneration = 0U;

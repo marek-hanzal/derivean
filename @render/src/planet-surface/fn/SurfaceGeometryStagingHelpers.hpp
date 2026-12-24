@@ -22,7 +22,8 @@ inline constexpr std::uint32_t maximumAddressableSurfaceArenaWords = 0x07FFFFFFU
 inline constexpr std::uint32_t surfaceArenaWaterIndirectionBit = 0x80000000U;
 
 [[nodiscard]] inline bool isRegularIndexedHeightfieldChunk(const CachedSurfaceChunkGeometry& entry) noexcept {
-    return entry.roofKind == SurfaceChunkRoofKind::Heightfield && !entry.heightfieldRoofWords.empty() &&
+    return !entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
+           !entry.heightfieldRoofWords.empty() &&
            ((static_cast<unsigned>(entry.heightfieldRoofWords[0U].w) >> 4U) == 0U);
 }
 
@@ -73,6 +74,23 @@ inline constexpr std::uint32_t surfaceArenaWaterIndirectionBit = 0x80000000U;
     return true;
 }
 
+template <typename IncludeChunk, typename ReadWords>
+inline void copyFilteredSurfaceChunkWordVectors(glm::vec4*& writeCursor,
+                                                std::span<const CachedSurfaceChunkGeometry* const> chunks,
+                                                std::uint32_t expectedCount, const IncludeChunk& includeChunk,
+                                                const ReadWords& readWords) noexcept {
+    if (expectedCount == 0U) {
+        return;
+    }
+    for (const CachedSurfaceChunkGeometry* entry : chunks) {
+        if (includeChunk(*entry)) {
+            const std::vector<glm::vec4>& words = readWords(*entry);
+            std::memcpy(writeCursor, words.data(), words.size() * sizeof(glm::vec4));
+            writeCursor += words.size();
+        }
+    }
+}
+
 template <typename ReadWords>
 inline void copySurfaceChunkWordVectors(glm::vec4*& writeCursor,
                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
@@ -96,7 +114,7 @@ inline void copyUniformRoofChunksByKind(glm::vec4*& writeCursor,
         return;
     }
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
-        if (entry->roofKind == roofKind) {
+        if (!entry->omitOpaqueRoofPass && entry->roofKind == roofKind) {
             writeCursor[0] = entry->uniformRoofWords[0];
             writeCursor[1] = entry->uniformRoofWords[1];
             writeCursor += surfaceChunkDrawWords;
@@ -116,27 +134,36 @@ struct SurfaceGeometryWordTotals {
     std::span<const CachedSurfaceChunkGeometry* const> chunks, SurfaceGeometryDrawCounts& countsOut) noexcept {
     SurfaceGeometryWordTotals totals{};
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
-        switch (entry->roofKind) {
-        case SurfaceChunkRoofKind::Uniform:
-            ++countsOut.uniformChunkCount;
-            break;
-        case SurfaceChunkRoofKind::Transition:
-            ++countsOut.transitionChunkCount;
-            break;
-        case SurfaceChunkRoofKind::Mixed:
-            ++countsOut.mixedChunkCount;
-            break;
-        case SurfaceChunkRoofKind::Heightfield:
-            if (isRegularIndexedHeightfieldChunk(*entry)) {
-                ++countsOut.regularHeightfieldChunkCount;
-            } else {
-                ++countsOut.transitionHeightfieldChunkCount;
+        if (!entry->omitOpaqueRoofPass) {
+            switch (entry->roofKind) {
+            case SurfaceChunkRoofKind::Uniform:
+                ++countsOut.uniformChunkCount;
+                break;
+            case SurfaceChunkRoofKind::Transition:
+                ++countsOut.transitionChunkCount;
+                break;
+            case SurfaceChunkRoofKind::Mixed:
+                ++countsOut.mixedChunkCount;
+                break;
+            case SurfaceChunkRoofKind::Heightfield:
+                if (isRegularIndexedHeightfieldChunk(*entry)) {
+                    ++countsOut.regularHeightfieldChunkCount;
+                } else {
+                    ++countsOut.transitionHeightfieldChunkCount;
+                }
+                break;
             }
-            break;
         }
         totals.gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
         totals.wallWordCount += static_cast<std::uint32_t>(entry->wallWords.size());
-        totals.waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
+        if (!entry->waterSurfaceWords.empty()) {
+            totals.waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
+            if (entry->waterSurfaceHasDryShorelineVertex) {
+                ++countsOut.shorelineWaterSurfaceChunkCount;
+            } else {
+                ++countsOut.interiorWaterSurfaceChunkCount;
+            }
+        }
         totals.waterVoxelRoofWordCount += static_cast<std::uint32_t>(entry->waterVoxelRoofWords.size());
         totals.waterWallWordCount += static_cast<std::uint32_t>(entry->waterWallWords.size());
     }
@@ -145,7 +172,7 @@ struct SurfaceGeometryWordTotals {
     countsOut.gapCount = totals.gapWordCount / static_cast<std::uint32_t>(surfaceGapDrawWords);
     countsOut.wallCount = totals.wallWordCount / static_cast<std::uint32_t>(surfaceWallDrawWords);
     countsOut.waterSurfaceChunkCount =
-        totals.waterSurfaceWordCount / static_cast<std::uint32_t>(waterSurfaceChunkDrawWords);
+        countsOut.interiorWaterSurfaceChunkCount + countsOut.shorelineWaterSurfaceChunkCount;
     countsOut.waterVoxelRoofChunkCount =
         totals.waterVoxelRoofWordCount / static_cast<std::uint32_t>(waterVoxelRoofChunkDrawWords);
     countsOut.waterWallCount = totals.waterWallWordCount / static_cast<std::uint32_t>(waterWallDrawWords);

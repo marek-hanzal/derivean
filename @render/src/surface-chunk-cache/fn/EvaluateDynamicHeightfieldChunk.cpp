@@ -159,17 +159,22 @@ void reprojectDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseInOut
 void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                               const LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater,
                                               const PlanetarySurfaceRelief* planetary, const SurfaceExplorer* explorer,
-                                              double radiusMeters) {
+                                              double radiusMeters, bool omitCachedStaticOpaquePass) {
     resetContinuousHeightfieldChunkOutput(output);
 
     if (localFlow.fluidKind == SurfaceFlowFluidKind::Magma && !base.continuousHeightfieldMagmaVertices.empty()) {
         bakeDynamicMagmaHeightfieldFromStaticBase(output, base, localFlow, planetary, radiusMeters);
         return;
     }
-    if (hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
-        base.chunk.z <= maximumTranslucentWaterChunkMeters && base.staticWaterHeightfieldOpaquePass &&
-        base.staticWaterHeightfieldOpaquePass->valid) {
-        bakeDynamicWaterHeightfieldFromStaticBase(output, base, localFlow);
+    if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && base.chunk.z <= maximumTranslucentWaterChunkMeters &&
+        base.staticWaterHeightfieldOpaquePass && base.staticWaterHeightfieldOpaquePass->valid) {
+        if (!hasActiveWater && omitCachedStaticOpaquePass) {
+            output.roofKind = SurfaceChunkRoofKind::Uniform;
+            output.omitOpaqueRoofPass = true;
+            updateEstimatedSurfaceChunkBytes(output);
+            return;
+        }
+        bakeDynamicWaterHeightfieldFromStaticBase(output, base, localFlow, omitCachedStaticOpaquePass);
         return;
     }
 
@@ -221,7 +226,8 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
         std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
         detectNeighborChunkSeaIceBorders(base.chunk, planetary, explorer, radiusMeters, hintTriangleIndex,
                                          sideBordersCombinedSeaIce);
-        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid,
+                                   &output.waterSurfaceHasDryShorelineVertex);
         appendWaterHeightfieldClosureSkirts(output.wallWords, base.chunk, primaryElevations, primaryTemperatures,
                                             primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }
