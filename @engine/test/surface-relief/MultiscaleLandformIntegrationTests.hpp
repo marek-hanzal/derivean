@@ -318,7 +318,7 @@ namespace derivean::engine::test {
             return false;
         }
 
-        // Jolt collision on crater-free, basalt-free felsic alpine terrain must NOT collapse to uniform flat column.
+        // Jolt collision on crater-free, basalt-free felsic alpine terrain must NOT collapse to uniform flat elevation.
         const auto joltLibrary = jolt::acquireSharedJoltLibrary();
         auto felsicOnlyPlanetary = *earthRelief->planetaryCells;
         felsicOnlyPlanetary.hasImpactCraters = false;

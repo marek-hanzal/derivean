@@ -1303,10 +1303,10 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
                         south);
                     return false;
                 }
-                if (const auto* directColumn = std::get_if<surfaceExplorer::SurfaceVoxelColumn>(&directTile)) {
-                    if (std::get<surfaceExplorer::SurfaceVoxelColumn>(batchedTile) != *directColumn) {
-                        std::fprintf(stderr,
-                                     "[FAIL] UnifiedSurfaceReliefTests: batched uniform collision column mismatch\n");
+                if (const auto* directElevationMeters = std::get_if<float>(&directTile)) {
+                    if (std::abs(std::get<float>(batchedTile) - *directElevationMeters) > 1.0e-5f) {
+                        std::fprintf(
+                            stderr, "[FAIL] UnifiedSurfaceReliefTests: batched uniform collision elevation mismatch\n");
                         return false;
                     }
                 } else {
@@ -1351,7 +1351,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
             .revision = 99U,
         };
         surfaceExplorer::SurfaceExplorer cliffExplorer = surfaceExplorer::placeSurfaceExplorer({1.0, 0.0, 0.0});
-        // Search nearby tiles for one that is mixed AND contains two adjacent coplanar flat cells along east.
+        // Verify mixed continuous heightfield collision tile welds shared vertices across coplanar interior seams so
+        // Jolt marks flat/coplanar internal edges inactive (zero ghost horizontal snagging during active-edge slide).
         bool verifiedCoplanarActiveEdgeSlide = false;
         for (int tileSouth = -16; tileSouth <= 16 && !verifiedCoplanarActiveEdgeSlide; ++tileSouth) {
             const glm::ivec2 minimumCell{0, tileSouth * static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide)};
@@ -1362,37 +1363,53 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
                 (*meshShapeRef)->GetSubType() != JPH::EShapeSubType::Mesh) {
                 continue;
             }
-            // Locate two horizontally adjacent interior cells inside this mixed tile sharing identical topLayer.
             constexpr int side = static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide);
             for (int localSouth = 2; localSouth < side - 2 && !verifiedCoplanarActiveEdgeSlide; ++localSouth) {
                 for (int localEast = 2; localEast < side - 3 && !verifiedCoplanarActiveEdgeSlide; ++localEast) {
-                    const auto sampleTop = [&](int offsetEast, int offsetSouth) {
-                        const auto center = surfaceExplorer::readSurfaceVoxelCellCenterMeters(
-                                                minimumCell + glm::ivec2{offsetEast, offsetSouth}) /
-                                            radiusMeters;
-                        const auto direction = glm::normalize(
-                            surfaceExplorer::surfaceDirectionToWorld(cliffExplorer, {center.x, 1.0, center.y}));
-                        return surfaceExplorer::sampleSurfaceVoxelColumn(cliffRelief, direction).topLayer;
+                    const auto sampleCornerElevation = [&](int offsetEast, int offsetSouth) {
+                        const auto cornerSlope = (glm::dvec2(minimumCell + glm::ivec2{offsetEast, offsetSouth}) /
+                                                  static_cast<double>(surfaceExplorer::surfaceCellsPerMeter)) /
+                                                 radiusMeters;
+                        const auto direction = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                            cliffExplorer, {cornerSlope.x, 1.0, cornerSlope.y}));
+                        return static_cast<double>(static_cast<float>(
+                            surfaceExplorer::sampleSurfaceReliefElevationMeters(cliffRelief, direction)));
                     };
-                    const std::int32_t leftLayer = sampleTop(localEast, localSouth);
-                    const std::int32_t rightLayer = sampleTop(localEast + 1, localSouth);
-                    if (leftLayer != rightLayer || sampleTop(localEast, localSouth - 1) != leftLayer ||
-                        sampleTop(localEast + 1, localSouth - 1) != leftLayer ||
-                        sampleTop(localEast, localSouth + 1) != leftLayer ||
-                        sampleTop(localEast + 1, localSouth + 1) != leftLayer) {
+                    const double baseElevation = sampleCornerElevation(localEast, localSouth);
+                    const double eastDelta = sampleCornerElevation(localEast + 1, localSouth) - baseElevation;
+                    const double southDelta = sampleCornerElevation(localEast, localSouth + 1) - baseElevation;
+                    bool coplanarPatch = true;
+                    for (int southCorner = localSouth - 1; southCorner <= localSouth + 2 && coplanarPatch;
+                         ++southCorner) {
+                        for (int eastCorner = localEast; eastCorner <= localEast + 2 && coplanarPatch; ++eastCorner) {
+                            const double expectedElevation = baseElevation +
+                                                             static_cast<double>(eastCorner - localEast) * eastDelta +
+                                                             static_cast<double>(southCorner - localSouth) * southDelta;
+                            if (std::abs(sampleCornerElevation(eastCorner, southCorner) - expectedElevation) > 1.0e-3) {
+                                coplanarPatch = false;
+                            }
+                        }
+                    }
+                    if (!coplanarPatch) {
                         continue;
                     }
                     const float seamX = static_cast<float>(localEast + 1) * 0.25f;
                     const float seamZ = (static_cast<float>(localSouth) + 0.5f) * 0.25f;
-                    const float surfaceY = static_cast<float>(leftLayer * surfaceExplorer::surfaceVoxelHeightMeters);
+                    const float surfaceY = static_cast<float>(baseElevation + eastDelta + 0.5 * southDelta);
+                    const JPH::Vec3 expectedNormal =
+                        JPH::Vec3(static_cast<float>(-eastDelta * 4.0), 1.0f, static_cast<float>(-southDelta * 4.0))
+                            .Normalized();
+                    const JPH::Vec3 slideTangent =
+                        (JPH::Vec3(1.0f, 0.0f, 0.0f) - expectedNormal * expectedNormal.GetX()).Normalized();
                     const JPH::SphereShape sphere(0.20f);
                     JPH::CollideShapeSettings settings{};
                     settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideOnlyWithActive;
-                    settings.mActiveEdgeMovementDirection = JPH::Vec3(1.0f, 0.0f, 0.0f);
+                    settings.mActiveEdgeMovementDirection = slideTangent;
                     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-                    // Position sphere slightly penetrating the coplanar top surface right on the shared internal seam.
-                    const JPH::Mat44 sphereTransform =
-                        JPH::Mat44::sTranslation(JPH::Vec3(seamX - 0.01f, surfaceY + 0.19f, seamZ));
+                    // Position sphere slightly penetrating the coplanar surface right on the shared internal seam.
+                    const JPH::Vec3 sphereCenter =
+                        JPH::Vec3(seamX, surfaceY, seamZ) - 0.01f * slideTangent + 0.19f * expectedNormal;
+                    const JPH::Mat44 sphereTransform = JPH::Mat44::sTranslation(sphereCenter);
                     JPH::CollisionDispatch::sCollideShapeVsShape(&sphere, meshShapeRef->GetPtr(), JPH::Vec3::sOne(),
                                                                  JPH::Vec3::sOne(), sphereTransform,
                                                                  JPH::Mat44::sIdentity(), JPH::SubShapeIDCreator(),
@@ -1401,13 +1418,13 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
                         continue;
                     }
                     for (const auto& hit : collector.mHits) {
-                        // Penetration axis points from shape 1 (sphere) toward shape 2 (mesh) -> strictly downward.
                         const JPH::Vec3 contactNormal = -hit.mPenetrationAxis.Normalized();
-                        if (std::abs(contactNormal.GetX()) > 1.0e-3f || contactNormal.GetY() < 0.999f) {
+                        if ((contactNormal - expectedNormal).Length() > 2.0e-3f) {
                             std::fprintf(stderr,
                                          "[FAIL] UnifiedSurfaceReliefTests: unwelded mixed-tile internal seam snagged "
-                                         "active-edge slide (normal=%.4f, %.4f, %.4f)\n",
-                                         contactNormal.GetX(), contactNormal.GetY(), contactNormal.GetZ());
+                                         "active-edge slide (normal=%.4f, %.4f, %.4f expected=%.4f, %.4f, %.4f)\n",
+                                         contactNormal.GetX(), contactNormal.GetY(), contactNormal.GetZ(),
+                                         expectedNormal.GetX(), expectedNormal.GetY(), expectedNormal.GetZ());
                             return false;
                         }
                     }
@@ -3355,9 +3372,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
             const surfaceExplorer::SurfaceExplorer windyExplorer = surfaceExplorer::placeSurfaceExplorer(warmDirection);
             const auto windyCollisionTile =
                 surfaceExplorer::readSurfaceCollisionTile(windyExplorer, windyRelief1.get(), radiusMeters, {0, 0});
-            const bool hasValidCollisionTile =
-                std::holds_alternative<JPH::RefConst<JPH::Shape>>(windyCollisionTile) ||
-                std::holds_alternative<surfaceExplorer::SurfaceVoxelColumn>(windyCollisionTile);
+            const bool hasValidCollisionTile = std::holds_alternative<JPH::RefConst<JPH::Shape>>(windyCollisionTile) ||
+                                               std::holds_alternative<float>(windyCollisionTile);
             if (!(peakSignificantWaveHeightMeters > 0.50) || !(maximumTemporalWaveDelta > 0.25) ||
                 std::abs(perimeterDynamicElevation - perimeterStaticElevation) > 1.0e-3 || !hasValidCollisionTile) {
                 std::fprintf(stderr,

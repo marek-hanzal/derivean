@@ -1,70 +1,47 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
 #include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
-#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
-#include <cstdint>
 #include <stdexcept>
 #include <variant>
-#include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-[[nodiscard]] float layerHeightMeters(std::int32_t layer) noexcept {
-    return static_cast<float>(layer * surfaceVoxelHeightMeters);
+void appendHorizontalQuad(JPH::TriangleList& triangles, float elevationMeters, float westMeters, float northMeters,
+                          float eastMeters, float southMeters) {
+    const JPH::Float3 northWest{westMeters, elevationMeters, northMeters};
+    const JPH::Float3 southWest{westMeters, elevationMeters, southMeters};
+    const JPH::Float3 southEast{eastMeters, elevationMeters, southMeters};
+    const JPH::Float3 northEast{eastMeters, elevationMeters, northMeters};
+    triangles.emplace_back(northWest, southWest, southEast);
+    triangles.emplace_back(northWest, southEast, northEast);
 }
 
-void appendQuad(JPH::TriangleList& triangles, JPH::Float3 first, JPH::Float3 second, JPH::Float3 third,
-                JPH::Float3 fourth) {
-    triangles.emplace_back(first, second, third);
-    triangles.emplace_back(first, third, fourth);
-}
-
-template <typename Append> void forEachHorizontalFace(const SurfaceVoxelColumn& column, Append append) {
-    append(layerHeightMeters(column.topLayer), true);
-    if (hasSurfaceGap(column)) {
-        append(layerHeightMeters(column.floorLayer), true);
-        append(layerHeightMeters(column.ceilingLayer), false);
-    }
-}
-
-void appendHorizontalFaces(JPH::TriangleList& triangles, const SurfaceVoxelColumn& column, float west, float north,
-                           float east, float south) {
-    forEachHorizontalFace(column, [&](float height, bool upward) {
-        const float start = upward ? north : south;
-        const float end = upward ? south : north;
-        appendQuad(triangles, {west, height, start}, {west, height, end}, {east, height, end}, {east, height, start});
-    });
-}
-
-void appendUniformTile(JPH::TriangleList& triangles, const SurfaceVoxelColumn& column) {
-    // Match every boundary vertex of a mixed neighbor so Jolt welds flat seams cleanly.
+void appendUniformTile(JPH::TriangleList& triangles, float elevationMeters) {
+    // Match every 0.25 m perimeter vertex of a mixed continuous neighbor so Jolt welds flat seams cleanly.
     constexpr int width = detail::surfaceCollisionTileWidth;
     constexpr float cellMeters = detail::surfaceCollisionCellMeters;
-    constexpr float side = width * cellMeters;
-    triangles.reserve((hasSurfaceGap(column) ? 3U : 1U) * 4U * width);
-    forEachHorizontalFace(column, [&](float height, bool upward) {
-        const JPH::Float3 center{0.5f * side, height, 0.5f * side};
-        const auto appendEdge = [&](JPH::Float3 start, JPH::Float3 end) {
-            triangles.emplace_back(center, upward ? start : end, upward ? end : start);
-        };
-        for (int cell = 0; cell < width; ++cell) {
-            const float start = static_cast<float>(cell) * cellMeters;
-            const float end = start + cellMeters;
-            appendEdge({0.0f, height, start}, {0.0f, height, end});
-            appendEdge({start, height, side}, {end, height, side});
-            appendEdge({side, height, end}, {side, height, start});
-            appendEdge({end, height, 0.0f}, {start, height, 0.0f});
-        }
-    });
+    constexpr float sideMeters = static_cast<float>(width) * cellMeters;
+    triangles.reserve(4U * static_cast<std::size_t>(width));
+    const JPH::Float3 center{0.5f * sideMeters, elevationMeters, 0.5f * sideMeters};
+    for (int cell = 0; cell < width; ++cell) {
+        const float startMeters = static_cast<float>(cell) * cellMeters;
+        const float endMeters = startMeters + cellMeters;
+        triangles.emplace_back(center, JPH::Float3{0.0f, elevationMeters, startMeters},
+                               JPH::Float3{0.0f, elevationMeters, endMeters});
+        triangles.emplace_back(center, JPH::Float3{startMeters, elevationMeters, sideMeters},
+                               JPH::Float3{endMeters, elevationMeters, sideMeters});
+        triangles.emplace_back(center, JPH::Float3{sideMeters, elevationMeters, endMeters},
+                               JPH::Float3{sideMeters, elevationMeters, startMeters});
+        triangles.emplace_back(center, JPH::Float3{endMeters, elevationMeters, 0.0f},
+                               JPH::Float3{startMeters, elevationMeters, 0.0f});
+    }
 }
 
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildMesh(const JPH::TriangleList& triangles) {
@@ -79,91 +56,35 @@ void appendUniformTile(JPH::TriangleList& triangles, const SurfaceVoxelColumn& c
 
 namespace detail {
 
-JPH::RefConst<JPH::Shape> buildMixedSurfaceCollisionTileShape(const SurfaceCollisionTileColumns& columns) {
+JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(const SurfaceCollisionTileElevations& elevations) {
     constexpr int width = surfaceCollisionTileWidth;
+    constexpr int verticesPerSide = surfaceCollisionTileVerticesPerSide;
     constexpr float cellMeters = surfaceCollisionCellMeters;
     JPH::VertexList vertices;
     JPH::IndexedTriangleList triangles;
-    constexpr int cornerStride = width + 1;
-    vertices.reserve(static_cast<std::size_t>(cornerStride * cornerStride) * 2U);
-    triangles.reserve(2U * width * width);
+    vertices.reserve(static_cast<std::size_t>(verticesPerSide * verticesPerSide));
+    triangles.reserve(2U * static_cast<std::size_t>(width * width));
 
-    // Every voxel corner sits on integer grid (eastGrid in [0..width], southGrid in [0..width], layer in Z).
-    // Interning identical (eastGrid, southGrid, layer) corners shares exact vertex indices across adjacent coplanar
-    // horizontal and vertical quads so Jolt computes identical active internal edges as TriangleList Indexify().
-    struct CornerLayerEntry {
-        std::int32_t layer = 0;
-        JPH::uint32 vertexIndex = 0U;
-    };
-
-    struct CornerBucket {
-        std::array<CornerLayerEntry, 4U> inlineEntries{};
-        std::uint32_t inlineCount = 0U;
-        std::vector<CornerLayerEntry> overflowEntries;
-    };
-
-    std::array<CornerBucket, static_cast<std::size_t>(cornerStride * cornerStride)> cornerBuckets{};
-
-    const auto internCornerVertex = [&](int eastGrid, int southGrid, std::int32_t layer) -> JPH::uint32 {
-        auto& bucket = cornerBuckets[static_cast<std::size_t>(southGrid * cornerStride + eastGrid)];
-        for (std::uint32_t slot = 0U; slot < bucket.inlineCount; ++slot) {
-            if (bucket.inlineEntries[slot].layer == layer) {
-                return bucket.inlineEntries[slot].vertexIndex;
-            }
-        }
-        for (const auto& entry : bucket.overflowEntries) {
-            if (entry.layer == layer) {
-                return entry.vertexIndex;
-            }
-        }
-        const auto vertexIndex = static_cast<JPH::uint32>(vertices.size());
-        vertices.emplace_back(static_cast<float>(eastGrid) * cellMeters, layerHeightMeters(layer),
-                              static_cast<float>(southGrid) * cellMeters);
-        if (bucket.inlineCount < bucket.inlineEntries.size()) {
-            bucket.inlineEntries[bucket.inlineCount++] = CornerLayerEntry{layer, vertexIndex};
-        } else {
-            bucket.overflowEntries.push_back(CornerLayerEntry{layer, vertexIndex});
-        }
-        return vertexIndex;
-    };
-
-    const auto appendIndexedQuad = [&](JPH::uint32 first, JPH::uint32 second, JPH::uint32 third, JPH::uint32 fourth) {
-        triangles.emplace_back(first, second, third);
-        triangles.emplace_back(first, third, fourth);
-    };
-
-    for (int south = 0; south < width; ++south) {
-        for (int east = 0; east < width; ++east) {
-            const std::size_t rowIndex = static_cast<std::size_t>(south) + 1U;
-            const std::size_t columnIndex = static_cast<std::size_t>(east) + 1U;
-            const auto& column = columns[rowIndex][columnIndex];
-            const auto appendHorizontalLayer = [&](std::int32_t layer, bool upward) {
-                const int startSouth = upward ? south : (south + 1);
-                const int endSouth = upward ? (south + 1) : south;
-                appendIndexedQuad(
-                    internCornerVertex(east, startSouth, layer), internCornerVertex(east, endSouth, layer),
-                    internCornerVertex(east + 1, endSouth, layer), internCornerVertex(east + 1, startSouth, layer));
-            };
-            appendHorizontalLayer(column.topLayer, true);
-            if (hasSurfaceGap(column)) {
-                appendHorizontalLayer(column.floorLayer, true);
-                appendHorizontalLayer(column.ceilingLayer, false);
-            }
-            const auto appendWalls = [&](const SurfaceVoxelColumn& outside, int startEast, int startSouth, int endEast,
-                                         int endSouth) {
-                forEachExposedSurfaceWall(column, outside, [&](std::int32_t bottomLayer, std::int32_t topLayer) {
-                    appendIndexedQuad(internCornerVertex(startEast, startSouth, bottomLayer),
-                                      internCornerVertex(endEast, endSouth, bottomLayer),
-                                      internCornerVertex(endEast, endSouth, topLayer),
-                                      internCornerVertex(startEast, startSouth, topLayer));
-                });
-            };
-            appendWalls(columns[rowIndex][columnIndex - 1U], east, south, east, south + 1);
-            appendWalls(columns[rowIndex][columnIndex + 1U], east + 1, south + 1, east + 1, south);
-            appendWalls(columns[rowIndex - 1U][columnIndex], east + 1, south, east, south);
-            appendWalls(columns[rowIndex + 1U][columnIndex], east, south + 1, east + 1, south + 1);
+    for (int southGrid = 0; southGrid < verticesPerSide; ++southGrid) {
+        const float southMeters = static_cast<float>(southGrid) * cellMeters;
+        for (int eastGrid = 0; eastGrid < verticesPerSide; ++eastGrid) {
+            const float eastMeters = static_cast<float>(eastGrid) * cellMeters;
+            vertices.emplace_back(eastMeters,
+                                  elevations[static_cast<std::size_t>(southGrid)][static_cast<std::size_t>(eastGrid)],
+                                  southMeters);
         }
     }
+
+    // Match render::world::buildSurfaceIndexGrid() diagonal split (SW-NE) and outward +Y winding identically.
+    for (int row = 0; row < width; ++row) {
+        for (int column = 0; column < width; ++column) {
+            const auto corner = static_cast<JPH::uint32>(row * verticesPerSide + column);
+            const auto nextRow = corner + static_cast<JPH::uint32>(verticesPerSide);
+            triangles.emplace_back(corner, nextRow, corner + 1U);
+            triangles.emplace_back(corner + 1U, nextRow, nextRow + 1U);
+        }
+    }
+
     const auto shape = JPH::MeshShapeSettings(vertices, triangles).Create();
     if (shape.HasError()) {
         throw std::runtime_error(shape.GetError().c_str());
@@ -171,12 +92,20 @@ JPH::RefConst<JPH::Shape> buildMixedSurfaceCollisionTileShape(const SurfaceColli
     return shape.Get();
 }
 
+SurfaceCollisionTile finalizeSurfaceCollisionTile(const SurfaceCollisionTileElevations& elevations,
+                                                  double minimumElevationMeters, double maximumElevationMeters) {
+    if (maximumElevationMeters - minimumElevationMeters <= surfaceCollisionUniformToleranceMeters) {
+        return static_cast<float>(0.5 * (minimumElevationMeters + maximumElevationMeters));
+    }
+    return buildContinuousSurfaceCollisionTileShape(elevations);
+}
+
 JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile) {
     if (const auto* mesh = std::get_if<JPH::RefConst<JPH::Shape>>(&tile)) {
         return *mesh;
     }
     JPH::TriangleList triangles;
-    appendUniformTile(triangles, std::get<SurfaceVoxelColumn>(tile));
+    appendUniformTile(triangles, std::get<float>(tile));
     return buildMesh(triangles);
 }
 
@@ -190,18 +119,18 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
 
 JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
                                                      JPH::TempAllocator& allocator) {
-    constexpr float side = smallestSurfaceChunkMeters;
-    const auto& first = patch.tiles.front().front();
-    if (const auto* column = std::get_if<SurfaceVoxelColumn>(&first)) {
-        const bool uniform = std::ranges::all_of(patch.tiles, [&](const auto& row) {
+    constexpr float sideMeters = smallestSurfaceChunkMeters;
+    const auto& firstTile = patch.tiles.front().front();
+    if (const auto* uniformElevationMeters = std::get_if<float>(&firstTile)) {
+        const bool allUniformEqual = std::ranges::all_of(patch.tiles, [&](const auto& row) {
             return std::ranges::all_of(row, [&](const auto& tile) {
-                return tile == first;
+                return tile == firstTile;
             });
         });
-        if (uniform) {
-            constexpr float extent = SurfaceCollisionPatch::width * side;
+        if (allUniformEqual) {
+            constexpr float extentMeters = static_cast<float>(SurfaceCollisionPatch::width) * sideMeters;
             JPH::TriangleList triangles;
-            appendHorizontalFaces(triangles, *column, 0.0f, 0.0f, extent, extent);
+            appendHorizontalQuad(triangles, *uniformElevationMeters, 0.0f, 0.0f, extentMeters, extentMeters);
             return buildMesh(triangles);
         }
     }
@@ -209,7 +138,8 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch
     JPH::StaticCompoundShapeSettings settings;
     for (int south = 0; south < SurfaceCollisionPatch::width; ++south) {
         for (int east = 0; east < SurfaceCollisionPatch::width; ++east) {
-            settings.AddShape({east * side, 0.0f, south * side}, JPH::Quat::sIdentity(),
+            settings.AddShape({static_cast<float>(east) * sideMeters, 0.0f, static_cast<float>(south) * sideMeters},
+                              JPH::Quat::sIdentity(),
                               detail::buildSingleSurfaceCollisionTileShape(
                                   patch.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)]));
         }

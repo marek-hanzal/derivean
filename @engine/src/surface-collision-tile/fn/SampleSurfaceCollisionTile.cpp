@@ -7,139 +7,69 @@
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
-#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <optional>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-constexpr int width = detail::surfaceCollisionTileWidth;
+constexpr int tileWidthCells = detail::surfaceCollisionTileWidth;
+constexpr int verticesPerSide = detail::surfaceCollisionTileVerticesPerSide;
+constexpr double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
+constexpr double uniformCornerShortcutToleranceMeters = 1.0e-6;
+constexpr double minimumUniformShortcutPlanetRadiusMeters = 1.0e5;
 
-[[nodiscard]] std::optional<SurfaceVoxelColumn> findUniformPlanetaryColumn(const SurfaceExplorer& explorer,
-                                                                           const PlanetarySurfaceRelief& planetary,
-                                                                           double radiusMeters,
-                                                                           glm::ivec2 minimumCell) noexcept {
-    if (planetary.isUniformElevation) {
-        return planetary.cellColumns.front();
-    }
-    if (planetary.hasSurfaceGaps || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust ||
-        planetary.hasAuthoritativeSeaIce ||
-        (planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms)) {
-        return std::nullopt;
-    }
-    const auto worldCorner = [&](int east, int south) {
-        const auto chart = glm::dvec2(minimumCell + glm::ivec2{east, south}) / (radiusMeters * surfaceCellsPerMeter);
-        return glm::normalize(surfaceDirectionToWorld(explorer, {chart.x, 1.0, chart.y}));
-    };
-    const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1), worldCorner(-1, width + 1),
-                             worldCorner(width + 1, width + 1)};
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    double firstElevation = 0.0;
-    const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), triangleHint, &firstElevation);
-    double minimumElevation = firstElevation;
-    double maximumElevation = firstElevation;
-    for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
-        double cornerElevation = 0.0;
-        const auto sample =
-            samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], triangleHint, &cornerElevation);
-        if (sample.triangleIndex != firstSample.triangleIndex || sample.column != firstSample.column) {
-            return std::nullopt;
-        }
-        minimumElevation = std::min(minimumElevation, cornerElevation);
-        maximumElevation = std::max(maximumElevation, cornerElevation);
-    }
-    // Convex spherical Delaunay triangle under gnomonic projection guarantees interior elevations stay bounded.
-    const double bandCenter = surfaceVoxelColumnElevationMeters(firstSample.column);
-    const double safeHalfBand = 0.45 * surfaceVoxelHeightMeters;
-    return (minimumElevation >= bandCenter - safeHalfBand && maximumElevation <= bandCenter + safeHalfBand)
-               ? std::optional<SurfaceVoxelColumn>{firstSample.column}
-               : std::nullopt;
+[[nodiscard]] glm::dvec3 computeCollisionCornerDirection(const SurfaceExplorer& explorer, double radiusMeters,
+                                                         glm::ivec2 cornerCell) noexcept {
+    const glm::dvec2 slope = (glm::dvec2(cornerCell) * inverseCellsPerMeter) / radiusMeters;
+    return glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
 }
 
-[[nodiscard]] std::optional<SurfaceVoxelColumn> readTileColumns(
-    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 minimumCell,
-    detail::SurfaceCollisionTileColumns& columns,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters,
-    const SingleDelaunayTriangleRegion* sharedSingleTriangle) noexcept {
-    if (!relief) {
-        return SurfaceVoxelColumn{};
+[[nodiscard]] std::optional<float> findUniformPlanetaryElevationMeters(const SurfaceExplorer& explorer,
+                                                                       const PlanetarySurfaceRelief& planetary,
+                                                                       double radiusMeters,
+                                                                       glm::ivec2 minimumCell) noexcept {
+    if (!planetary.interpolateDelaunay || planetary.hasSurfaceGaps || planetary.hasImpactCraters ||
+        planetary.hasSolidifiedBasaltCrust || planetary.hasAuthoritativeSurfaceWater ||
+        planetary.hasAuthoritativeSeaIce ||
+        (planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms) ||
+        radiusMeters < minimumUniformShortcutPlanetRadiusMeters) {
+        return std::nullopt;
     }
-    const double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
-    const glm::dvec2 tileMinimumMeters = glm::dvec2(minimumCell - glm::ivec2{1, 1}) * inverseCellsPerMeter;
-    const glm::dvec2 tileMaximumMeters =
-        glm::dvec2(minimumCell + glm::ivec2{width + 1, width + 1}) * inverseCellsPerMeter;
-    const detail::DynamicCollisionOverlayOverlap overlap = detail::detectDynamicCollisionOverlayOverlap(
-        *relief, explorer, radiusMeters, tileMinimumMeters, tileMaximumMeters);
-    if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        if (!overlap.touchesLiveBolideCraters && !overlap.touchesLiveSeismicEdits) {
-            return relief->reference;
-        }
-        bool uniform = true;
-        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-        for (int southOffset = 0; southOffset <= width + 1; ++southOffset) {
-            for (int eastOffset = 0; eastOffset <= width + 1; ++eastOffset) {
-                const auto center =
-                    readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{eastOffset - 1, southOffset - 1}) /
-                    radiusMeters;
-                const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
-                auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
-                column = sampleSurfaceReliefWithHint(*relief, direction, triangleHint).column;
-                uniform = uniform && column == columns.front().front();
-            }
-        }
-        return uniform ? std::optional<SurfaceVoxelColumn>{columns.front().front()} : std::nullopt;
-    }
-    const auto& planetary = *relief->planetaryCells;
-    // Keep Jolt collision 1:1 with rendered basalt magma-ocean crust relief even outside the 256 m local flow patch.
-    const bool tileTouchesDynamicOverlay = overlap.touchesLocalFlow || planetary.hasAuthoritativeMoltenSurface ||
-                                           overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits;
-    if (!tileTouchesDynamicOverlay) {
-        if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
-            return uniform;
-        }
-    }
-    bool uniform = true;
+    const std::array<glm::dvec3, 4U> corners{
+        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell),
+        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell + glm::ivec2{tileWidthCells, 0}),
+        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell + glm::ivec2{0, tileWidthCells}),
+        computeCollisionCornerDirection(explorer, radiusMeters,
+                                        minimumCell + glm::ivec2{tileWidthCells, tileWidthCells}),
+    };
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
-    const SingleDelaunayTriangleRegion* activeSingleTriangle =
-        (sharedSingleTriangle != nullptr && sharedSingleTriangle->valid) ? sharedSingleTriangle : nullptr;
-    SingleDelaunayTriangleRegion localSingleTriangle{};
-    if (sharedRegionalCraters != nullptr && sharedRegionalCraters->valid) {
-        activeRegionalCraters = sharedRegionalCraters;
-    } else {
-        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
-        prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, tileMinimumMeters, tileMaximumMeters,
-                                        regionalImpactCraters, &triangleHint,
-                                        activeSingleTriangle == nullptr ? &localSingleTriangle : nullptr);
-        activeRegionalCraters = regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
-        if (activeSingleTriangle == nullptr && localSingleTriangle.valid) {
-            activeSingleTriangle = &localSingleTriangle;
+    double firstElevationMeters = 0.0;
+    const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), triangleHint,
+                                                            &firstElevationMeters, nullptr, nullptr, true);
+    double minimumElevationMeters = firstElevationMeters;
+    double maximumElevationMeters = firstElevationMeters;
+    for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
+        double cornerElevationMeters = 0.0;
+        const auto sample = samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], triangleHint,
+                                                           &cornerElevationMeters, nullptr, nullptr, true);
+        if (sample.triangleIndex != firstSample.triangleIndex) {
+            return std::nullopt;
         }
+        minimumElevationMeters = std::min(minimumElevationMeters, cornerElevationMeters);
+        maximumElevationMeters = std::max(maximumElevationMeters, cornerElevationMeters);
     }
-    for (int southOffset = 0; southOffset <= width + 1; ++southOffset) {
-        for (int eastOffset = 0; eastOffset <= width + 1; ++eastOffset) {
-            const auto center =
-                readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{eastOffset - 1, southOffset - 1}) /
-                radiusMeters;
-            const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
-            auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
-            column = tileTouchesDynamicOverlay
-                         ? sampleSurfaceReliefWithHint(*relief, direction, triangleHint, nullptr, nullptr,
-                                                       activeRegionalCraters, true, activeSingleTriangle)
-                               .column
-                         : samplePlanetarySurfaceWithHint(planetary, direction, triangleHint, nullptr, nullptr,
-                                                          activeRegionalCraters, true, activeSingleTriangle)
-                               .column;
-            uniform = uniform && column == columns.front().front();
-        }
+    // Convex spherical Delaunay triangle with linear barycentric interpolation bounds interior elevations tightly.
+    if (maximumElevationMeters - minimumElevationMeters <= uniformCornerShortcutToleranceMeters) {
+        return static_cast<float>(0.5 * (minimumElevationMeters + maximumElevationMeters));
     }
-    return uniform ? std::optional<SurfaceVoxelColumn>{columns.front().front()} : std::nullopt;
+    return std::nullopt;
 }
 
 } // namespace
@@ -165,18 +95,104 @@ DynamicCollisionOverlayOverlap detectDynamicCollisionOverlayOverlap(const Surfac
     };
 }
 
+double sampleSurfaceCollisionCornerElevationMeters(
+    const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
+    double radiusMeters, glm::ivec2 cornerCell, bool touchesDynamicOverlay, std::uint32_t& triangleHintInOut,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    const SingleDelaunayTriangleRegion* singleTriangle) noexcept {
+    const glm::dvec3 direction = computeCollisionCornerDirection(explorer, radiusMeters, cornerCell);
+    double elevationMeters = 0.0;
+    if (touchesDynamicOverlay) {
+        static_cast<void>(sampleSurfaceReliefWithHint(relief, direction, triangleHintInOut, &elevationMeters, nullptr,
+                                                      regionalImpactCraters, true, singleTriangle));
+    } else {
+        static_cast<void>(samplePlanetarySurfaceWithHint(planetary, direction, triangleHintInOut, &elevationMeters,
+                                                         nullptr, regionalImpactCraters, true, singleTriangle));
+    }
+    return elevationMeters;
+}
+
 } // namespace detail
 
 SurfaceCollisionTile readSurfaceCollisionTile(
     const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 minimumCell,
     const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters,
     const SingleDelaunayTriangleRegion* sharedSingleTriangle) {
-    detail::SurfaceCollisionTileColumns columns{};
-    if (const auto uniform = readTileColumns(explorer, relief, radiusMeters, minimumCell, columns,
-                                             sharedRegionalCraters, sharedSingleTriangle)) {
-        return *uniform;
+    if (relief == nullptr) {
+        return 0.0f;
     }
-    return detail::buildMixedSurfaceCollisionTileShape(columns);
+    const glm::dvec2 tileMinimumMeters = glm::dvec2(minimumCell) * inverseCellsPerMeter;
+    const glm::dvec2 tileMaximumMeters =
+        glm::dvec2(minimumCell + glm::ivec2{tileWidthCells, tileWidthCells}) * inverseCellsPerMeter;
+    const detail::DynamicCollisionOverlayOverlap overlap = detail::detectDynamicCollisionOverlayOverlap(
+        *relief, explorer, radiusMeters, tileMinimumMeters, tileMaximumMeters);
+
+    detail::SurfaceCollisionTileElevations elevations{};
+    double minimumElevationMeters = std::numeric_limits<double>::infinity();
+    double maximumElevationMeters = -std::numeric_limits<double>::infinity();
+
+    if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        if (!overlap.touchesLocalFlow && !overlap.touchesLiveBolideCraters && !overlap.touchesLiveSeismicEdits) {
+            return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
+        }
+        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        for (int southOffset = 0; southOffset < verticesPerSide; ++southOffset) {
+            for (int eastOffset = 0; eastOffset < verticesPerSide; ++eastOffset) {
+                const glm::dvec3 direction = computeCollisionCornerDirection(
+                    explorer, radiusMeters, minimumCell + glm::ivec2{eastOffset, southOffset});
+                double elevationMeters = 0.0;
+                static_cast<void>(sampleSurfaceReliefWithHint(*relief, direction, triangleHint, &elevationMeters,
+                                                              nullptr, nullptr, true));
+                minimumElevationMeters = std::min(minimumElevationMeters, elevationMeters);
+                maximumElevationMeters = std::max(maximumElevationMeters, elevationMeters);
+                elevations[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)] =
+                    static_cast<float>(elevationMeters);
+            }
+        }
+        return detail::finalizeSurfaceCollisionTile(elevations, minimumElevationMeters, maximumElevationMeters);
+    }
+
+    const auto& planetary = *relief->planetaryCells;
+    // Keep Jolt collision 1:1 with rendered basalt magma-ocean crust relief even outside the 256 m local flow patch.
+    const bool tileTouchesDynamicOverlay = overlap.touchesLocalFlow || planetary.hasAuthoritativeMoltenSurface ||
+                                           overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits;
+    if (!tileTouchesDynamicOverlay) {
+        if (const auto uniformElevation =
+                findUniformPlanetaryElevationMeters(explorer, planetary, radiusMeters, minimumCell)) {
+            return *uniformElevation;
+        }
+    }
+
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle =
+        (sharedSingleTriangle != nullptr && sharedSingleTriangle->valid) ? sharedSingleTriangle : nullptr;
+    SingleDelaunayTriangleRegion localSingleTriangle{};
+    if (sharedRegionalCraters != nullptr && sharedRegionalCraters->valid) {
+        activeRegionalCraters = sharedRegionalCraters;
+    } else {
+        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, tileMinimumMeters, tileMaximumMeters,
+                                        regionalImpactCraters, &triangleHint,
+                                        activeSingleTriangle == nullptr ? &localSingleTriangle : nullptr);
+        activeRegionalCraters = regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+        if (activeSingleTriangle == nullptr && localSingleTriangle.valid) {
+            activeSingleTriangle = &localSingleTriangle;
+        }
+    }
+
+    for (int southOffset = 0; southOffset < verticesPerSide; ++southOffset) {
+        for (int eastOffset = 0; eastOffset < verticesPerSide; ++eastOffset) {
+            const double elevationMeters = detail::sampleSurfaceCollisionCornerElevationMeters(
+                explorer, *relief, planetary, radiusMeters, minimumCell + glm::ivec2{eastOffset, southOffset},
+                tileTouchesDynamicOverlay, triangleHint, activeRegionalCraters, activeSingleTriangle);
+            minimumElevationMeters = std::min(minimumElevationMeters, elevationMeters);
+            maximumElevationMeters = std::max(maximumElevationMeters, elevationMeters);
+            elevations[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)] =
+                static_cast<float>(elevationMeters);
+        }
+    }
+    return detail::finalizeSurfaceCollisionTile(elevations, minimumElevationMeters, maximumElevationMeters);
 }
 
 } // namespace derivean::engine::surfaceExplorer

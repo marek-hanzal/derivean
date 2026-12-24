@@ -1,8 +1,13 @@
 #pragma once
 
+#include "jolt/service/JoltLibrary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceSupport.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
@@ -17,6 +22,14 @@
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeID.h>
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -24,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -666,13 +680,343 @@ namespace detail {
     return true;
 }
 
+[[nodiscard]] inline bool verifyContinuousHeightfieldCollisionAndSupportParityContract() {
+    using namespace surfaceExplorer;
+
+    const auto joltLibrary = jolt::acquireSharedJoltLibrary();
+    constexpr double radiusMeters = 6.371e6;
+    constexpr double cellSpacingMeters = 1.0 / static_cast<double>(surfaceCellsPerMeter);
+    constexpr int patchWidth = SurfaceCollisionPatch::width;
+
+    // Independent reference mirroring render::world::buildSurfaceIndexGrid() and BakeContinuousHeightfieldChunk:
+    // samples float corner elevations on the 0.25 m grid and interpolates across the SW-NE diagonal.
+    const auto evaluateRenderedHeightfieldReferenceMeters =
+        [&](const SurfaceExplorer& explorer, const SurfaceRelief& relief, glm::dvec2 chartPositionMeters,
+            double* oppositeDiagonalMetersOut = nullptr) noexcept -> double {
+        const double scaledEast = chartPositionMeters.x * static_cast<double>(surfaceCellsPerMeter);
+        const double scaledSouth = chartPositionMeters.y * static_cast<double>(surfaceCellsPerMeter);
+        const int cellEast = static_cast<int>(std::floor(scaledEast));
+        const int cellSouth = static_cast<int>(std::floor(scaledSouth));
+        const double fractionEast = std::clamp(scaledEast - static_cast<double>(cellEast), 0.0, 1.0);
+        const double fractionSouth = std::clamp(scaledSouth - static_cast<double>(cellSouth), 0.0, 1.0);
+        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        const auto sampleCorner = [&](int cornerEast, int cornerSouth) noexcept -> double {
+            const glm::dvec2 slope = (glm::dvec2{cornerEast, cornerSouth} * cellSpacingMeters) / radiusMeters;
+            const glm::dvec3 direction = glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
+            double elevationMeters = 0.0;
+            static_cast<void>(
+                sampleSurfaceReliefWithHint(relief, direction, triangleHint, &elevationMeters, nullptr, nullptr, true));
+            return static_cast<double>(static_cast<float>(elevationMeters));
+        };
+        const double northWestMeters = sampleCorner(cellEast, cellSouth);
+        const double northEastMeters = sampleCorner(cellEast + 1, cellSouth);
+        const double southWestMeters = sampleCorner(cellEast, cellSouth + 1);
+        const double southEastMeters = sampleCorner(cellEast + 1, cellSouth + 1);
+        if (oppositeDiagonalMetersOut != nullptr) {
+            *oppositeDiagonalMetersOut = (fractionEast >= fractionSouth)
+                                             ? (northWestMeters + fractionEast * (northEastMeters - northWestMeters) +
+                                                fractionSouth * (southEastMeters - northEastMeters))
+                                             : (northWestMeters + fractionEast * (southEastMeters - southWestMeters) +
+                                                fractionSouth * (southWestMeters - northWestMeters));
+        }
+        if (fractionEast + fractionSouth <= 1.0) {
+            return northWestMeters + fractionEast * (northEastMeters - northWestMeters) +
+                   fractionSouth * (southWestMeters - northWestMeters);
+        }
+        return southEastMeters + (1.0 - fractionEast) * (southWestMeters - southEastMeters) +
+               (1.0 - fractionSouth) * (northEastMeters - southEastMeters);
+    };
+
+    const auto verifyPatchVisualToCollisionParity =
+        [&](const char* regimeLabel, const SurfaceExplorer& baseExplorer, const SurfaceRelief& relief,
+            const std::vector<glm::dvec2>& probePoints, bool requireNonPlanarDiagonalCheck) -> bool {
+        SurfaceCollisionPatch patch{};
+        std::array<std::array<bool, patchWidth>, patchWidth> fullMask{};
+        for (auto& row : fullMask) {
+            row.fill(true);
+        }
+        const glm::ivec2 firstTileCoordinates{-1, -1};
+        rebuildSurfaceCollisionPatchTiles(baseExplorer, &relief, radiusMeters, firstTileCoordinates, fullMask, patch);
+        JPH::TempAllocatorImplWithMallocFallback allocator{512 * 1024};
+        const JPH::RefConst<JPH::Shape> patchShape = buildSurfaceCollisionPatch(patch, allocator);
+        const JPH::RefConst<JPH::Shape> centerTileShape =
+            buildSurfaceCollisionTile(baseExplorer, &relief, radiusMeters, {0, 0});
+        if (!patchShape || !centerTileShape) {
+            std::fprintf(stderr, "[FAIL] ContinuousCollisionParity(%s): null Jolt collision shape\n", regimeLabel);
+            return false;
+        }
+
+        double maximumRaycastErrorMeters = 0.0;
+        double maximumSupportErrorMeters = 0.0;
+        bool observedNonPlanarDiagonalSeparation = false;
+        for (const glm::dvec2& probeMeters : probePoints) {
+            double oppositeDiagonalMeters = 0.0;
+            const double renderedElevationMeters =
+                evaluateRenderedHeightfieldReferenceMeters(baseExplorer, relief, probeMeters, &oppositeDiagonalMeters);
+            const double diagonalSeparationMeters = std::abs(renderedElevationMeters - oppositeDiagonalMeters);
+            if (diagonalSeparationMeters > 1.0e-3) {
+                observedNonPlanarDiagonalSeparation = true;
+            }
+
+            const float patchLocalEast = static_cast<float>(
+                probeMeters.x - static_cast<double>(firstTileCoordinates.x * smallestSurfaceChunkMeters));
+            const float patchLocalSouth = static_cast<float>(
+                probeMeters.y - static_cast<double>(firstTileCoordinates.y * smallestSurfaceChunkMeters));
+            const float rayStartMeters = static_cast<float>(renderedElevationMeters) + 25.0f;
+            const JPH::RayCast patchRay{JPH::Vec3{patchLocalEast, rayStartMeters, patchLocalSouth},
+                                        JPH::Vec3{0.0f, -50.0f, 0.0f}};
+            JPH::RayCastResult patchHit{};
+            if (!patchShape->CastRay(patchRay, JPH::SubShapeIDCreator(), patchHit)) {
+                std::fprintf(stderr, "[FAIL] ContinuousCollisionParity(%s): patch raycast missed at (%.3f, %.3f)\n",
+                             regimeLabel, probeMeters.x, probeMeters.y);
+                return false;
+            }
+            const double patchRaycastElevationMeters =
+                static_cast<double>(rayStartMeters) - 50.0 * static_cast<double>(patchHit.mFraction);
+            const double patchRaycastErrorMeters = std::abs(patchRaycastElevationMeters - renderedElevationMeters);
+            maximumRaycastErrorMeters = std::max(maximumRaycastErrorMeters, patchRaycastErrorMeters);
+
+            if (probeMeters.x >= 0.0 && probeMeters.x <= static_cast<double>(smallestSurfaceChunkMeters) &&
+                probeMeters.y >= 0.0 && probeMeters.y <= static_cast<double>(smallestSurfaceChunkMeters)) {
+                const JPH::RayCast tileRay{
+                    JPH::Vec3{static_cast<float>(probeMeters.x), rayStartMeters, static_cast<float>(probeMeters.y)},
+                    JPH::Vec3{0.0f, -50.0f, 0.0f}};
+                JPH::RayCastResult tileHit{};
+                if (!centerTileShape->CastRay(tileRay, JPH::SubShapeIDCreator(), tileHit)) {
+                    std::fprintf(stderr, "[FAIL] ContinuousCollisionParity(%s): tile raycast missed at (%.3f, %.3f)\n",
+                                 regimeLabel, probeMeters.x, probeMeters.y);
+                    return false;
+                }
+                const double tileRaycastElevationMeters =
+                    static_cast<double>(rayStartMeters) - 50.0 * static_cast<double>(tileHit.mFraction);
+                maximumRaycastErrorMeters =
+                    std::max(maximumRaycastErrorMeters, std::abs(tileRaycastElevationMeters - renderedElevationMeters));
+            }
+
+            SurfaceExplorer probeExplorer = baseExplorer;
+            probeExplorer.chartMeters = probeMeters;
+            const double supportElevationMeters =
+                readSurfaceExplorerGroundElevationMeters(probeExplorer, radiusMeters, &relief);
+            const double supportErrorMeters = std::abs(supportElevationMeters - renderedElevationMeters);
+            maximumSupportErrorMeters = std::max(maximumSupportErrorMeters, supportErrorMeters);
+            if (!(patchRaycastErrorMeters < 1.0e-4) || !(supportErrorMeters < 1.0e-5)) {
+                std::fprintf(stderr,
+                             "[FAIL] ContinuousCollisionParity(%s): mismatch at (%.3f, %.3f) rendered=%.6f "
+                             "raycast=%.6f support=%.6f rayErr=%.6e supErr=%.6e\n",
+                             regimeLabel, probeMeters.x, probeMeters.y, renderedElevationMeters,
+                             patchRaycastElevationMeters, supportElevationMeters, patchRaycastErrorMeters,
+                             supportErrorMeters);
+                return false;
+            }
+        }
+        if (requireNonPlanarDiagonalCheck && !observedNonPlanarDiagonalSeparation) {
+            std::fprintf(stderr,
+                         "[FAIL] ContinuousCollisionParity(%s): curved probes lacked non-planar diagonal separation\n",
+                         regimeLabel);
+            return false;
+        }
+        std::printf("[continuous-collision-parity] %s maxRaycastErr=%.2e m maxSupportErr=%.2e m probes=%zu\n",
+                    regimeLabel, maximumRaycastErrorMeters, maximumSupportErrorMeters, probePoints.size());
+        return true;
+    };
+
+    const std::vector<glm::dvec2> standardProbePoints{
+        // Both triangle halves (u+v < 1 and u+v > 1), cell edges, exact corners, and 4 m tile seams.
+        {0.05, 0.06},  {0.20, 0.19},  {0.31, 0.42}, {1.06, 0.08},   {1.21, 0.22}, {2.63, 1.87},
+        {3.95, 3.92},  {0.00, 1.37},  {4.00, 1.37}, {1.62, 0.00},   {1.62, 4.00}, {4.00, 4.00},
+        {-1.15, 2.33}, {5.45, -2.18}, {6.18, 5.72}, {-2.83, -1.94},
+    };
+
+    // 1. Steep 30-degree planar ramp across multiple 4 m tiles & tile seams + smooth monotonic walking test.
+    auto sharedGrid = std::make_shared<const world::voronoiSphere::VoronoiSphereGrid>(
+        world::voronoiSphere::buildVoronoiSphereGridForSubdivisionLevel(1U, radiusMeters, 0U));
+    const auto& rampTriangle = sharedGrid->triangles[0U].vertexIndices;
+    const core::Vector3Double centroidCore = core::normalizeVector(
+        core::addVectors(core::addVectors(core::scaleVector(sharedGrid->cellDirections[rampTriangle[0U]], 1.0 / 3.0),
+                                          core::scaleVector(sharedGrid->cellDirections[rampTriangle[1U]], 1.0 / 3.0)),
+                         core::scaleVector(sharedGrid->cellDirections[rampTriangle[2U]], 1.0 / 3.0)));
+    SurfaceExplorer rampExplorer =
+        placeSurfaceExplorer({centroidCore.coordinateX, centroidCore.coordinateY, centroidCore.coordinateZ});
+    static_cast<void>(alignTerrainChart(rampExplorer, radiusMeters));
+    rampExplorer.chartMeters = {0.0, 0.0};
+
+    const double rampSlopeTangent = std::tan(30.0 * std::numbers::pi / 180.0);
+    std::vector<double> rampElevations(sharedGrid->totalCellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+        const auto& cellDirection = sharedGrid->cellDirections[cellIndex];
+        const glm::dvec3 unitDirection{cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
+        const double eastCoordinateMeters = glm::dot(unitDirection, rampExplorer.east) * radiusMeters;
+        rampElevations[cellIndex] = eastCoordinateMeters * rampSlopeTangent;
+    }
+    auto rampPlanetary = std::make_shared<PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(sharedGrid, radiusMeters, rampElevations, {}, {}, true));
+    SurfaceRelief rampRelief{
+        .reference = {},
+        .planetaryCells = rampPlanetary,
+        .baseRevision = 10U,
+        .revision = 10U,
+    };
+    if (!verifyPatchVisualToCollisionParity("30deg-ramp", rampExplorer, rampRelief, standardProbePoints, false)) {
+        return false;
+    }
+
+    // 2. Curved hills (solidified basalt crust micro-relief) with verified non-planar SW-NE diagonal parity.
+    auto curvedPlanetary = std::make_shared<PlanetarySurfaceRelief>(*rampPlanetary);
+    curvedPlanetary->planetSeed = 1337U;
+    curvedPlanetary->cellSolidifiedBasaltCrustWeight.assign(sharedGrid->totalCellCount, 1.0f);
+    refreshPlanetarySurfaceReliefBounds(*curvedPlanetary);
+    SurfaceRelief curvedRelief{
+        .reference = {},
+        .planetaryCells = curvedPlanetary,
+        .baseRevision = 11U,
+        .revision = 11U,
+    };
+    std::vector<glm::dvec2> curvedProbePoints = standardProbePoints;
+    for (int cellRow = 0; cellRow < 12; ++cellRow) {
+        for (int cellColumn = 0; cellColumn < 12; ++cellColumn) {
+            curvedProbePoints.emplace_back(static_cast<double>(cellColumn) * cellSpacingMeters + 0.07,
+                                           static_cast<double>(cellRow) * cellSpacingMeters + 0.08);
+            curvedProbePoints.emplace_back(static_cast<double>(cellColumn) * cellSpacingMeters + 0.19,
+                                           static_cast<double>(cellRow) * cellSpacingMeters + 0.18);
+        }
+    }
+    if (!verifyPatchVisualToCollisionParity("curved-basalt-hills", rampExplorer, curvedRelief, curvedProbePoints,
+                                            true)) {
+        return false;
+    }
+
+    // 3. Steep coastal cliff with live seismic fissure/scarp across tile seams.
+    auto cliffPlanetary = std::make_shared<PlanetarySurfaceRelief>(*rampPlanetary);
+    std::vector<double> cliffElevations(sharedGrid->totalCellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+        const auto& cellDirection = sharedGrid->cellDirections[cellIndex];
+        const glm::dvec3 unitDirection{cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
+        const double eastMeters = glm::dot(unitDirection, rampExplorer.east) * radiusMeters;
+        cliffElevations[cellIndex] = eastMeters >= 0.0 ? (eastMeters * 1.15) : -35.0;
+    }
+    cliffPlanetary = std::make_shared<PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(sharedGrid, radiusMeters, cliffElevations, {}, {}, true));
+    cliffPlanetary->hydrosphere.cellWaterDepthMeters.assign(sharedGrid->totalCellCount, 0.0f);
+    cliffPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(sharedGrid->totalCellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+        if (cliffElevations[cellIndex] < 0.0) {
+            cliffPlanetary->hydrosphere.cellWaterDepthMeters[cellIndex] =
+                static_cast<float>(-cliffElevations[cellIndex]);
+        }
+    }
+    refreshPlanetarySurfaceReliefBounds(*cliffPlanetary);
+    SurfaceRelief cliffRelief{
+        .reference = {},
+        .planetaryCells = cliffPlanetary,
+        .baseRevision = 12U,
+        .revision = 12U,
+    };
+    if (!verifyPatchVisualToCollisionParity("coastal-cliff", rampExplorer, cliffRelief, standardProbePoints, false)) {
+        return false;
+    }
+
+    // 4. Walking smoothly up and down the sloped 30-degree ramp produces smooth monotonic foot altitude with ZERO
+    //    0.25 m stair quantization jumps across multiple cells and tile seams.
+    SurfaceExplorer walkExplorer = rampExplorer;
+    walkExplorer.flying = false;
+    walkExplorer.yawRadians = 0.5 * std::numbers::pi - walkExplorer.terrainChartYawOffsetRadians.value_or(0.0);
+    walkExplorer.pitchRadians = 0.0;
+    settleSurfaceLanding(walkExplorer, radiusMeters, rampRelief);
+
+    SurfacePlayerCollision collision{};
+    constexpr double frameSeconds = 1.0 / 60.0;
+    const auto readFeetElevationMeters = [&](const SurfaceExplorer& explorer) noexcept -> double {
+        return readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &rampRelief) + explorer.altitudeMeters;
+    };
+
+    // Settle onto the Jolt cylinder contact equilibrium with 4 stationary frames before walking.
+    for (int settleStep = 0; settleStep < 4; ++settleStep) {
+        advanceSurfaceExplorer(collision, walkExplorer, SurfaceMotion{}, radiusMeters, 9.81, 1000.0, frameSeconds,
+                               &rampRelief);
+    }
+    const double uphillStartEastMeters = walkExplorer.chartMeters.x;
+    double previousFeetMeters = readFeetElevationMeters(walkExplorer);
+    double previousEastMeters = walkExplorer.chartMeters.x;
+    double maximumUphillFrameJumpMeters = 0.0;
+    double maximumUphillSlopeDeviationMeters = 0.0;
+    for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
+        SurfaceMotion uphillMotion{};
+        uphillMotion.forward = 1.0;
+        advanceSurfaceExplorer(collision, walkExplorer, uphillMotion, radiusMeters, 9.81, 1000.0, frameSeconds,
+                               &rampRelief);
+        const double currentFeetMeters = readFeetElevationMeters(walkExplorer);
+        const double currentEastMeters = walkExplorer.chartMeters.x;
+        const double deltaFeetMeters = currentFeetMeters - previousFeetMeters;
+        const double deltaEastMeters = currentEastMeters - previousEastMeters;
+        const double expectedLinearDeltaFeetMeters = deltaEastMeters * rampSlopeTangent;
+        maximumUphillFrameJumpMeters = std::max(maximumUphillFrameJumpMeters, std::abs(deltaFeetMeters));
+        maximumUphillSlopeDeviationMeters =
+            std::max(maximumUphillSlopeDeviationMeters, std::abs(deltaFeetMeters - expectedLinearDeltaFeetMeters));
+        if (!walkExplorer.grounded || deltaFeetMeters < -1.0e-4 || std::abs(deltaFeetMeters) > 0.08) {
+            std::fprintf(stderr,
+                         "[FAIL] ContinuousRampWalk(uphill): frame=%d grounded=%d deltaFeet=%.6f deltaEast=%.6f\n",
+                         frameIndex, static_cast<int>(walkExplorer.grounded), deltaFeetMeters, deltaEastMeters);
+            return false;
+        }
+        previousFeetMeters = currentFeetMeters;
+        previousEastMeters = currentEastMeters;
+    }
+    const double uphillTravelEastMeters = walkExplorer.chartMeters.x - uphillStartEastMeters;
+    if (!(uphillTravelEastMeters > 4.5) || !(maximumUphillSlopeDeviationMeters < 0.01)) {
+        std::fprintf(stderr, "[FAIL] ContinuousRampWalk(uphill): travel=%.3f m maxJump=%.5f m maxSlopeDev=%.5f m\n",
+                     uphillTravelEastMeters, maximumUphillFrameJumpMeters, maximumUphillSlopeDeviationMeters);
+        return false;
+    }
+
+    // Reverse and walk smoothly downhill across the same 30-degree ramp and tile seam.
+    const double downhillStartEastMeters = walkExplorer.chartMeters.x;
+    double maximumDownhillFrameJumpMeters = 0.0;
+    double maximumDownhillSlopeDeviationMeters = 0.0;
+    for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
+        SurfaceMotion downhillMotion{};
+        downhillMotion.forward = -1.0;
+        advanceSurfaceExplorer(collision, walkExplorer, downhillMotion, radiusMeters, 9.81, 1000.0, frameSeconds,
+                               &rampRelief);
+        const double currentFeetMeters = readFeetElevationMeters(walkExplorer);
+        const double currentEastMeters = walkExplorer.chartMeters.x;
+        const double deltaFeetMeters = currentFeetMeters - previousFeetMeters;
+        const double deltaEastMeters = currentEastMeters - previousEastMeters;
+        const double expectedLinearDeltaFeetMeters = deltaEastMeters * rampSlopeTangent;
+        maximumDownhillFrameJumpMeters = std::max(maximumDownhillFrameJumpMeters, std::abs(deltaFeetMeters));
+        maximumDownhillSlopeDeviationMeters =
+            std::max(maximumDownhillSlopeDeviationMeters, std::abs(deltaFeetMeters - expectedLinearDeltaFeetMeters));
+        // Allow initial momentum deceleration frames before strict downhill monotonicity kicks in.
+        if (!walkExplorer.grounded || (frameIndex > 15 && deltaFeetMeters > 1.0e-4) ||
+            std::abs(deltaFeetMeters) > 0.08) {
+            std::fprintf(stderr,
+                         "[FAIL] ContinuousRampWalk(downhill): frame=%d grounded=%d deltaFeet=%.6f deltaEast=%.6f\n",
+                         frameIndex, static_cast<int>(walkExplorer.grounded), deltaFeetMeters, deltaEastMeters);
+            return false;
+        }
+        previousFeetMeters = currentFeetMeters;
+        previousEastMeters = currentEastMeters;
+    }
+    const double downhillTravelEastMeters = downhillStartEastMeters - walkExplorer.chartMeters.x;
+    if (!(downhillTravelEastMeters > 4.5) || !(maximumDownhillSlopeDeviationMeters < 0.01)) {
+        std::fprintf(stderr, "[FAIL] ContinuousRampWalk(downhill): travel=%.3f m maxJump=%.5f m maxSlopeDev=%.5f m\n",
+                     downhillTravelEastMeters, maximumDownhillFrameJumpMeters, maximumDownhillSlopeDeviationMeters);
+        return false;
+    }
+    std::printf("[continuous-ramp-walk] 30deg uphill=%.2f m (maxJump=%.4f m dev=%.5f m) "
+                "downhill=%.2f m (maxJump=%.4f m dev=%.5f m)\n",
+                uphillTravelEastMeters, maximumUphillFrameJumpMeters, maximumUphillSlopeDeviationMeters,
+                downhillTravelEastMeters, maximumDownhillFrameJumpMeters, maximumDownhillSlopeDeviationMeters);
+    return true;
+}
+
 } // namespace detail
 
 [[nodiscard]] inline bool checkWaveFlowAndCollisionPerformanceContracts() {
     return detail::verifyWaveExposureCacheHysteresisAndAgeContract() &&
            detail::verifyParallelBaseOverlayAndTopUpCapContract() &&
            detail::verifySurfacePlayerCollisionWaterInvalidationContract() &&
-           detail::verifySeismicBranchFissureAnchoringContract();
+           detail::verifySeismicBranchFissureAnchoringContract() &&
+           detail::verifyContinuousHeightfieldCollisionAndSupportParityContract();
 }
 
 } // namespace derivean::engine::test

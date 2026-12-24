@@ -3,14 +3,13 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
-#include <glm/common.hpp>
-#include <glm/geometric.hpp>
+#include <cmath>
+#include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 
 namespace derivean::engine::surfaceExplorer::detail {
 
@@ -20,38 +19,44 @@ inline constexpr int surfaceFootprintExtentCells =
     1 + static_cast<int>(surfaceFootprintReachMeters * surfaceCellsPerMeter);
 inline constexpr int surfaceFootprintWidthCells = 2 * surfaceFootprintExtentCells + 1;
 
-[[nodiscard]] glm::ivec2 computeSurfaceFootCell(const SurfaceExplorer& explorer, double radiusMeters) noexcept;
-
-[[nodiscard]] glm::dvec3 computeSurfaceColumnDirection(const SurfaceExplorer& explorer, double radiusMeters,
-                                                       glm::ivec2 cell) noexcept;
-
-[[nodiscard]] inline double readSurfaceSupportElevationMeters(const SurfaceVoxelColumn& column,
-                                                              bool insideGap) noexcept {
-    return insideGap && hasSurfaceGap(column) ? column.floorLayer * surfaceVoxelHeightMeters
-                                              : surfaceVoxelColumnElevationMeters(column);
+[[nodiscard]] inline bool hasValidSurfaceChartInputs(double radiusMeters, glm::dvec2 chartPositionMeters) noexcept {
+    return std::isfinite(radiusMeters) && radiusMeters > 0.0 && std::isfinite(chartPositionMeters.x) &&
+           std::isfinite(chartPositionMeters.y);
 }
 
-[[nodiscard]] inline double computeHighestFeetInSurfaceGapMeters(const SurfaceVoxelColumn& column) noexcept {
-    return column.ceilingLayer * surfaceVoxelHeightMeters - surfacePlayerClearanceMeters;
-}
-
-template <typename Visit>
-void visitSurfaceFootprint(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
-                           Visit visit) noexcept {
-    constexpr double spacing = 1.0 / surfaceCellsPerMeter;
-    const auto center = computeSurfaceFootCell(explorer, radiusMeters);
-    for (int south = -surfaceFootprintExtentCells; south <= surfaceFootprintExtentCells; ++south) {
-        for (int east = -surfaceFootprintExtentCells; east <= surfaceFootprintExtentCells; ++east) {
-            const auto cell = center + glm::ivec2{east, south};
-            const auto corner = glm::dvec2(cell) * spacing;
-            const auto offset = explorer.chartMeters - glm::clamp(explorer.chartMeters, corner, corner + spacing);
-            if (glm::dot(offset, offset) < surfaceFootprintReachMeters * surfaceFootprintReachMeters) {
-                const auto direction = computeSurfaceColumnDirection(explorer, radiusMeters, cell);
-                visit(direction, sampleSurfaceVoxelColumn(relief, direction));
-            }
-        }
+[[nodiscard]] inline double interpolateHeightfieldTriangleMeters(double northWestMeters, double northEastMeters,
+                                                                 double southWestMeters, double southEastMeters,
+                                                                 double fractionEast, double fractionSouth) noexcept {
+    // Match render::world::buildSurfaceIndexGrid() SW-NE diagonal: (NW, SW, NE) for u+v<=1, (NE, SW, SE) for u+v>1.
+    if (fractionEast + fractionSouth <= 1.0) {
+        return northWestMeters + fractionEast * (northEastMeters - northWestMeters) +
+               fractionSouth * (southWestMeters - northWestMeters);
     }
+    return southEastMeters + (1.0 - fractionEast) * (southWestMeters - southEastMeters) +
+           (1.0 - fractionSouth) * (northEastMeters - southEastMeters);
 }
+
+[[nodiscard]] bool isUniformFlatReferenceRelief(const SurfaceRelief& relief) noexcept;
+
+[[nodiscard]] glm::dvec3 computeSurfaceCornerDirection(const SurfaceExplorer& explorer, double radiusMeters,
+                                                       glm::ivec2 cornerGrid) noexcept;
+
+[[nodiscard]] double sampleContinuousSurfaceCornerMeters(
+    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief, glm::ivec2 cornerGrid,
+    std::uint32_t& triangleHintInOut,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr) noexcept;
+
+// Evaluates the exact triangle-interpolated continuous heightfield elevation on the 0.25 m corner grid matching
+// render::world::buildSurfaceIndexGrid() and Jolt continuous collision tiles.
+[[nodiscard]] double evaluateContinuousSurfaceElevationMeters(
+    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief, glm::dvec2 chartPositionMeters,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr) noexcept;
+
+// Evaluates the highest continuous heightfield point across the explorer's circular footprint whose elevation does not
+// exceed maximumAcceptedElevationMeters.
+[[nodiscard]] double computeContinuousFootprintMaximumElevationMeters(
+    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
+    double maximumAcceptedElevationMeters = std::numeric_limits<double>::infinity()) noexcept;
 
 [[nodiscard]] double fitSurfaceFeetElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                    const SurfaceRelief& relief, double requestedMeters,

@@ -9,7 +9,6 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,8 +35,7 @@ bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candid
     if (crossing) {
         const double fitted = fitSurfaceFootprintMeters(candidate, radiusMeters, *relief, feet);
         if (std::abs(fitted - feet) > surfacePlayerContactToleranceMeters) {
-            constexpr double limit =
-                maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerContactToleranceMeters;
+            constexpr double limit = maximumWalkingStepHeightMeters + surfacePlayerContactToleranceMeters;
             if (explorer.flying || jumping || explorer.radialVelocityMetersPerSecond != 0.0 || !resolved.onGround ||
                 fitted < feet || fitted - std::min(startFeetMeters, feet) > limit) {
                 return false;
@@ -144,8 +142,7 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                 ? maximumSurfaceCollisionTravelMeters / speedBound
                                 : timeLimit;
         remaining -= step;
-        constexpr double maximumGroundedAltitudeMeters =
-            maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerSkinMeters;
+        constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
         const bool treatedAsGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters &&
                                        explorer.radialVelocityMetersPerSecond <= 0.0;
         const glm::dvec2 horizontalVelocity =
