@@ -39,6 +39,7 @@ struct LocalSurfaceFlowSnapshot {
     bool ambientOnly = false;
     bool useUniformAmbientShaderCooling = false;
     bool carriesObstacleAwareWaves = false;
+    bool initializedWithAmbientOceanWaves = false;
 
     // Flat row-major (gridSideCells * gridSideCells) authoritative fluid/crust fields.
     std::vector<double> surfaceElevationMeters;
@@ -55,8 +56,13 @@ struct LocalSurfaceFlowSnapshot {
     // from the open ocean perimeter, smoothly attenuated in leeward rock-barrier shadows, and 1.0 on open ocean.
     std::vector<float> waveExposureFraction;
     // Per-cell breaking surf and hydraulic bore foam fraction in [0, 1] computed from authoritative shallow-water
-    // wet-only free-surface steepness. Strictly 0.0 on dry rock and calm enclosed pools.
+    // dynamics (steepness, flux convergence, swash Froude bore, upwind advection, and exponential bubble decay).
+    // Strictly 0.0 on dry rock and calm enclosed pools.
     std::vector<float> breakingFoamFraction;
+    // Per-cell Arakawa C-grid reconstructed horizontal water velocity in snapshot (eastAxisUnit, southAxisUnit) [m/s].
+    // Exact 0.0 on dry cells; Kurganov-Petrova (2007) regularized for thin films below 0.02 m. Empty for magma.
+    std::vector<float> surfaceVelocityEastMetersPerSecond;
+    std::vector<float> surfaceVelocitySouthMetersPerSecond;
 };
 
 } // namespace derivean::engine::surfaceExplorer
