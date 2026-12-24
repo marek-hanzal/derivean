@@ -400,12 +400,49 @@ namespace derivean::engine::test {
                     static_cast<double>(maximumPlateauExposure), maximumPlateauBowlBumpMeters, maximumPlateauSlope,
                     maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError * 100.0);
         if (!(horizontalCliffExcursionMeters > 12.0) || !(maximumPatchCliffSlopeDegrees > 35.0) ||
-            !(maximumPatchCliffSlopeDegrees < 84.0) || !(maximumNeedleProminenceMeters < 1.5) ||
+            !(maximumPatchCliffSlopeDegrees < 78.0) || !(maximumNeedleProminenceMeters < 1.5) ||
             !(maximumCoastalSlopeDegrees < 70.0) || !(stationaryGradientError < 0.03)) {
             std::fprintf(stderr,
                          "[FAIL] CoastalAndAeolianTests: coastal stationary-point stability failed "
-                         "(prominence=%.3f m maxSlope=%.1f deg gradErr=%.5f)\n",
-                         maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError);
+                         "(prominence=%.3f m maxSlope=%.1f deg patchCliffSlope=%.1f deg gradErr=%.5f)\n",
+                         maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, maximumPatchCliffSlopeDegrees,
+                         stationaryGradientError);
+            return false;
+        }
+
+        // Strict sea-cliff strata monotonicity check: combined peak strata derivative must stay < 0.65 so dz/db > 0
+        // everywhere across all major/minor strata phases (zero inverted mid-cliff trenches or overhangs).
+        const double peakCombinedStrataDerivative =
+            surfaceExplorer::seaCliffMajorStrataAmplitudeMeters * surfaceExplorer::seaCliffMajorStrataRadiansPerMeter +
+            surfaceExplorer::seaCliffMinorStrataAmplitudeMeters * surfaceExplorer::seaCliffMinorStrataRadiansPerMeter;
+        double minimumStrataSlope = 1.0e9;
+        bool strataStrictlyMonotonic = peakCombinedStrataDerivative < 0.65;
+        constexpr double strataSweepStepMeters = 0.05;
+        double previousStrataElevationMeters = -1.0e9;
+        for (int phaseStep = 0; phaseStep <= 1'980; ++phaseStep) {
+            const double bedElevationMeters = static_cast<double>(phaseStep) * strataSweepStepMeters;
+            const double majorPhase = bedElevationMeters * surfaceExplorer::seaCliffMajorStrataRadiansPerMeter;
+            const double minorPhase = bedElevationMeters * surfaceExplorer::seaCliffMinorStrataRadiansPerMeter;
+            const double strataElevationMeters =
+                bedElevationMeters + surfaceExplorer::seaCliffMajorStrataAmplitudeMeters * std::sin(majorPhase) +
+                surfaceExplorer::seaCliffMinorStrataAmplitudeMeters * std::sin(minorPhase);
+            const double strataDerivative =
+                1.0 +
+                surfaceExplorer::seaCliffMajorStrataAmplitudeMeters *
+                    surfaceExplorer::seaCliffMajorStrataRadiansPerMeter * std::cos(majorPhase) +
+                surfaceExplorer::seaCliffMinorStrataAmplitudeMeters *
+                    surfaceExplorer::seaCliffMinorStrataRadiansPerMeter * std::cos(minorPhase);
+            minimumStrataSlope = std::min(minimumStrataSlope, strataDerivative);
+            if (phaseStep > 0 && !(strataElevationMeters > previousStrataElevationMeters)) {
+                strataStrictlyMonotonic = false;
+            }
+            previousStrataElevationMeters = strataElevationMeters;
+        }
+        if (!strataStrictlyMonotonic || !(minimumStrataSlope > 0.35)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: sea-cliff strata violated strict monotonicity "
+                         "(peakCombinedDeriv=%.4f minSlope=%.4f)\n",
+                         peakCombinedStrataDerivative, minimumStrataSlope);
             return false;
         }
 

@@ -35,7 +35,7 @@ struct AeolianDuneScaleParameters {
 inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0};
 inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 65.0, 88.0};
 inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
-inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 10.0, 14.0, 88.0};
+inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 12.5, 16.0, 88.0};
 inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.2, 11.5, 17.0};
 inline constexpr SmoothBandBounds seaCliffPlanformContourBand{-0.8, 2.0, 10.5, 17.5};
 inline constexpr SmoothBandBounds seaCliffWallRiseElevationBand{1.8, 3.8, 9.5, 14.5};
@@ -71,17 +71,17 @@ inline constexpr double seaCliffBaseHeightMeters = 20.0;
 inline constexpr double seaCliffWaveBonusMeters = 14.0;
 inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
 inline constexpr double seaCliffButtressWavelengthMeters = 55.0;
-inline constexpr double seaCliffButtressAmplitudeMeters = 12.5;
+inline constexpr double seaCliffButtressAmplitudeMeters = 9.5;
 inline constexpr double seaCliffFractureWavelengthMeters = 18.0;
-inline constexpr double seaCliffFractureAmplitudeMeters = 5.2;
+inline constexpr double seaCliffFractureAmplitudeMeters = 3.2;
 inline constexpr double seaCliffMajorStrataWavelengthMeters = 11.0;
 inline constexpr double seaCliffMinorStrataWavelengthMeters = 4.5;
 inline constexpr double seaCliffMajorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMajorStrataWavelengthMeters;
 inline constexpr double seaCliffMinorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMinorStrataWavelengthMeters;
-inline constexpr double seaCliffMajorStrataAmplitudeMeters = 1.35;
-inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.46;
+inline constexpr double seaCliffMajorStrataAmplitudeMeters = 0.60;
+inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.18;
 inline constexpr double seaCliffStrataDipMeters = 2.8;
 
 // Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and

@@ -234,6 +234,119 @@ namespace derivean::engine::test {
         return false;
     }
 
+    // 7. Drained cliff-base water spike regression (Shots 1, 2, 3): statically submerged cliff-base cell
+    // (ocean.hasWater = true, solidBed = -1.0 m, waterRef = 0.0 m) adjacent to 3 dry +30.0 m cliff SWE cells where the
+    // 4th SWE cell drained on a wave trough (mobileDepth = 0.0f or sub-threshold 5e-4f, wasInitiallyWater = true).
+    // Liquid water elevation MUST stay <= 0.05 m (never pulled up to +15..+25 m dry cliff elevation!).
+    for (const bool coarseNeighborhoodAveragedCorner : {false, true}) {
+        auto drainedCliffPatch = makeWaterFlowPatch(-1.0, 0.0f, 288.0f, 0.0);
+        drainedCliffPatch->surfaceElevationMeters = {coarseNeighborhoodAveragedCorner ? 22.0 : -1.0, 30.0, 30.0, 30.0};
+        drainedCliffPatch->mobileDepthMeters = {coarseNeighborhoodAveragedCorner ? 5.0e-4f : 0.0f, 0.0f, 0.0f, 0.0f};
+        drainedCliffPatch->initialWaterMask = {1U, 0U, 0U, 0U};
+        for (const double offsetEastMeters : {-0.50, 0.10, 0.40}) {
+            const glm::dvec3 probeDirection =
+                glm::normalize(glm::dvec3{offsetEastMeters / 6'371'000.0, 1.0, offsetEastMeters / 6'371'000.0});
+            SurfaceMaterialSample submergedSample{
+                .column = makeSurfaceVoxelColumn(0.0),
+                .surfaceTemperatureKelvin = 288.0f,
+                .matteAlbedoRgb = wetWaterAlbedoRgb,
+                .oceanSurfaceDecomposition =
+                    OceanAndSeaIceSurfaceDecomposition{
+                        .solidBedElevationMeters = -1.0,
+                        .effectiveWaterDepthMeters = 1.0,
+                        .planetaryWaterDepthMeters = 1.0,
+                        .waterSurfaceReferenceElevationMeters = 0.0,
+                        .dryBedAlbedoRgb = drySandAlbedoRgb,
+                        .hasWater = true,
+                        .hasNearbyWaterSurface = true,
+                    },
+                .opticalProperties = dryRockProperties,
+            };
+            double sampledElevationMeters = 0.0;
+            const bool appliedDrained = applyLocalSurfaceFlowOverlayToSurfaceSample(
+                *drainedCliffPatch, probeDirection, 0.25, false, submergedSample, sampledElevationMeters);
+            const double liquidElevationMeters =
+                submergedSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters +
+                submergedSample.oceanSurfaceDecomposition.liquidWaveDisplacementMeters;
+            if (!appliedDrained || sampledElevationMeters > 0.05 || liquidElevationMeters > 0.05) {
+                std::fprintf(stderr,
+                             "[FAIL] ShorelineSwashOverlayTests: drained cliff-base water spiked upward "
+                             "(coarse=%d offset=%.2f applied=%d elev=%.4f liquid=%.4f)\n",
+                             coarseNeighborhoodAveragedCorner ? 1 : 0, offsetEastMeters, appliedDrained ? 1 : 0,
+                             sampledElevationMeters, liquidElevationMeters);
+                return false;
+            }
+        }
+    }
+
+    // 8. Zero dry shoreline hole at wetFraction = 0.30 (< 0.42) under a +30.0 m cliff: 1 wet SWE corner at +0.20 m
+    // (mobileDepth = 1.0 m) over a statically submerged cliff-base bed (solidBed = -0.80 m, waterRef = 0.0 m) must
+    // preserve hasWater == true and liquid elevation == +0.20 m.
+    {
+        auto singleWetCliffPatch = makeWaterFlowPatch(0.20, 1.0f, 288.0f, 0.0);
+        singleWetCliffPatch->surfaceElevationMeters = {0.20, 30.0, 30.0, 30.0};
+        singleWetCliffPatch->mobileDepthMeters = {1.0f, 0.0f, 0.0f, 0.0f};
+        singleWetCliffPatch->initialWaterMask = {1U, 0U, 0U, 0U};
+        // localEast = -0.20 m -> continuousEast = 0.40 (weightEast = 0.40), localSouth = 0.0 m -> weightSouth = 0.50,
+        // giving SW corner bilinear weight = (1 - 0.40) * (1 - 0.50) = 0.30.
+        const glm::dvec3 shorelineProbeDirection = glm::normalize(glm::dvec3{-0.20 / 6'371'000.0, 1.0, 0.0});
+        SurfaceMaterialSample submergedCliffBaseSample{
+            .column = makeSurfaceVoxelColumn(0.0),
+            .surfaceTemperatureKelvin = 288.0f,
+            .matteAlbedoRgb = wetWaterAlbedoRgb,
+            .oceanSurfaceDecomposition =
+                OceanAndSeaIceSurfaceDecomposition{
+                    .solidBedElevationMeters = -0.80,
+                    .effectiveWaterDepthMeters = 0.80,
+                    .planetaryWaterDepthMeters = 0.80,
+                    .waterSurfaceReferenceElevationMeters = 0.0,
+                    .dryBedAlbedoRgb = drySandAlbedoRgb,
+                    .hasWater = true,
+                    .hasNearbyWaterSurface = true,
+                },
+            .opticalProperties = dryRockProperties,
+        };
+        double cliffBaseElevationMeters = 0.0;
+        const bool appliedWetCliffBase =
+            applyLocalSurfaceFlowOverlayToSurfaceSample(*singleWetCliffPatch, shorelineProbeDirection, 0.25, false,
+                                                        submergedCliffBaseSample, cliffBaseElevationMeters);
+        if (!appliedWetCliffBase || !submergedCliffBaseSample.oceanSurfaceDecomposition.hasWater ||
+            !(submergedCliffBaseSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 0.50) ||
+            std::abs(cliffBaseElevationMeters - 0.20) > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[FAIL] ShorelineSwashOverlayTests: wetFraction=0.30 cliff-base cell punched a dry hole "
+                "(applied=%d hasWater=%d depth=%.4f elev=%.6f)\n",
+                appliedWetCliffBase ? 1 : 0, submergedCliffBaseSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
+                submergedCliffBaseSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters, cliffBaseElevationMeters);
+            return false;
+        }
+    }
+
+    // 9. Pass-1 static-depth white surf baking removal: shallow coastal ocean (0.25 m depth, 3.5 m wave height) must
+    // preserve pure Pope-Fry water optics without baking static white foam onto Pass-1 seabed vertices.
+    {
+        SurfaceHydrosphereReliefFields highWaveShoreFields{};
+        highWaveShoreFields.cellWaterDepthMeters = {20.0f, 20.0f, 20.0f};
+        highWaveShoreFields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+        highWaveShoreFields.cellOceanSignificantWaveHeightMeters = {3.5f, 3.5f, 3.5f};
+        highWaveShoreFields.cellOceanPeakWavePeriodSeconds = {9.0f, 9.0f, 9.0f};
+        highWaveShoreFields.surfaceGravityMetersPerSecondSquared = 9.80665;
+        double shallowElevationMeters = -0.25;
+        glm::vec3 shallowWaterAlbedoRgb = drySandAlbedoRgb;
+        applyOceanAndSeaIceSurfaceOverlay(highWaveShoreFields, {0U, 1U, 2U}, {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
+                                          glm::dvec3{1.0, 0.0, 0.0}, 6'371'000.0, 42U, 288.0, shallowElevationMeters,
+                                          &shallowWaterAlbedoRgb);
+        const glm::vec3 expectedPopeFryAlbedoRgb = evaluatePopeFryWaterAlbedoRgb(drySandAlbedoRgb, 0.25, 1.0);
+        if (glm::length(shallowWaterAlbedoRgb - expectedPopeFryAlbedoRgb) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] ShorelineSwashOverlayTests: Pass-1 ocean unexpectedly baked static white surf foam "
+                         "(diff=%.6f)\n",
+                         glm::length(shallowWaterAlbedoRgb - expectedPopeFryAlbedoRgb));
+            return false;
+        }
+    }
+
     return true;
 }
 
