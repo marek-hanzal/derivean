@@ -39,6 +39,8 @@ struct PersistentSurfaceFlowStore {
     std::size_t maximumCachedActiveTiles = defaultLocalFlowMaximumCachedActiveTiles;
     std::size_t maximumCachedInactiveTiles = defaultLocalFlowMaximumCachedInactiveTiles;
     std::size_t maximumArchivedTiles = defaultLocalFlowMaximumArchivedTiles;
+    bool enableAstronomicalForcing = true;
+    bool initializeWithAmbientOceanWaves = true;
     std::uint64_t nextAccessSequence = 0U;
     std::uint64_t nextPatchRevision = 0U;
     std::uint64_t evictedActiveTileCount = 0U;
@@ -53,6 +55,8 @@ struct PersistentSurfaceFlowStore {
     simulation::surfaceFlow::SurfaceFlowState coupledStateBuffer{};
     simulation::surfaceFlow::SurfaceFlowState coupledRollbackStateBuffer{};
     std::vector<double> coupledSkinTemperaturesBuffer{};
+    std::vector<float> coupledBreakingFoamBuffer{};
+    std::vector<float> coupledBreakingFoamScratchBuffer{};
     std::vector<double> coupledMomentumScratchDischarges{};
     PreStepThermalSkinSnapshot coupledThermalSkinSnapshot{};
     bool coupledStateBufferResident = false;

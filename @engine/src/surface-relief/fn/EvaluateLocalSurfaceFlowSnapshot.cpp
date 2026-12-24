@@ -28,11 +28,19 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
         double temperatureSum = 0.0;
         double bulkTemperatureSum = 0.0;
         double liquidFractionSum = 0.0;
+        double velocityEastSum = 0.0;
+        double velocitySouthSum = 0.0;
         glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
         for (const auto& corner : corners) {
             temperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
             bulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
             liquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
+            if (allWet) {
+                velocityEastSum +=
+                    corner.bilinearWeight * static_cast<double>(corner.surfaceVelocityEastMetersPerSecond);
+                velocitySouthSum +=
+                    corner.bilinearWeight * static_cast<double>(corner.surfaceVelocitySouthMetersPerSecond);
+            }
             albedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
         }
         const float resolvedMobileDepthMeters =
@@ -43,6 +51,12 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
             .liquidMassFraction = static_cast<float>(liquidFractionSum),
             .mobileDepthMeters = resolvedMobileDepthMeters,
             .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
+            .surfaceVelocityEastMetersPerSecond = allWet ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                                               1.0, static_cast<float>(velocityEastSum))
+                                                         : 0.0f,
+            .surfaceVelocitySouthMetersPerSecond = allWet ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                                                1.0, static_cast<float>(velocitySouthSum))
+                                                          : 0.0f,
             .matteAlbedoRgb = albedoSum,
         };
     }
@@ -52,6 +66,8 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     double wetTemperatureSum = 0.0;
     double wetBulkTemperatureSum = 0.0;
     double wetLiquidFractionSum = 0.0;
+    double wetVelocityEastSum = 0.0;
+    double wetVelocitySouthSum = 0.0;
     glm::vec3 wetAlbedoSum{0.0f, 0.0f, 0.0f};
     double dryWeightSum = 0.0;
     double dryTemperatureSum = 0.0;
@@ -65,6 +81,10 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
             wetTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
             wetBulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
             wetLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
+            wetVelocityEastSum +=
+                corner.bilinearWeight * static_cast<double>(corner.surfaceVelocityEastMetersPerSecond);
+            wetVelocitySouthSum +=
+                corner.bilinearWeight * static_cast<double>(corner.surfaceVelocitySouthMetersPerSecond);
             wetAlbedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
         } else {
             dryWeightSum += corner.bilinearWeight;
@@ -95,21 +115,19 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
                                                 ? resolvedWaterMobileDepthMeters
                                                 : (shorelineBlend * static_cast<float>(interpolatedDepthMeters));
 
-    const float dryTemperature = dryWeightSum > 1.0e-9
-                                     ? static_cast<float>(dryTemperatureSum / dryWeightSum)
-                                     : static_cast<float>(wetTemperatureSum / std::max(wetWeightSum, 1.0e-9));
-    const float wetTemperature =
-        wetWeightSum > 1.0e-9 ? static_cast<float>(wetTemperatureSum / wetWeightSum) : dryTemperature;
-    const float dryBulkTemperature = dryWeightSum > 1.0e-9
-                                         ? static_cast<float>(dryBulkTemperatureSum / dryWeightSum)
-                                         : static_cast<float>(wetBulkTemperatureSum / std::max(wetWeightSum, 1.0e-9));
-    const float wetBulkTemperature =
-        wetWeightSum > 1.0e-9 ? static_cast<float>(wetBulkTemperatureSum / wetWeightSum) : dryBulkTemperature;
-    const float dryLiquidFraction = dryWeightSum > 1.0e-9
-                                        ? static_cast<float>(dryLiquidFractionSum / dryWeightSum)
-                                        : static_cast<float>(wetLiquidFractionSum / std::max(wetWeightSum, 1.0e-9));
-    const float wetLiquidFraction =
-        wetWeightSum > 1.0e-9 ? static_cast<float>(wetLiquidFractionSum / wetWeightSum) : dryLiquidFraction;
+    const auto resolveDryAverage = [&](double drySum, double wetSum) noexcept -> float {
+        return dryWeightSum > 1.0e-9 ? static_cast<float>(drySum / dryWeightSum)
+                                     : static_cast<float>(wetSum / std::max(wetWeightSum, 1.0e-9));
+    };
+    const auto resolveWetAverage = [&](double wetSum, float fallbackDry) noexcept -> float {
+        return wetWeightSum > 1.0e-9 ? static_cast<float>(wetSum / wetWeightSum) : fallbackDry;
+    };
+    const float dryTemperature = resolveDryAverage(dryTemperatureSum, wetTemperatureSum);
+    const float wetTemperature = resolveWetAverage(wetTemperatureSum, dryTemperature);
+    const float dryBulkTemperature = resolveDryAverage(dryBulkTemperatureSum, wetBulkTemperatureSum);
+    const float wetBulkTemperature = resolveWetAverage(wetBulkTemperatureSum, dryBulkTemperature);
+    const float dryLiquidFraction = resolveDryAverage(dryLiquidFractionSum, wetLiquidFractionSum);
+    const float wetLiquidFraction = resolveWetAverage(wetLiquidFractionSum, dryLiquidFraction);
     glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9 ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
                                                 : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
     const glm::vec3 wetAlbedo = wetWeightSum > 1.0e-9 ? (wetAlbedoSum / static_cast<float>(wetWeightSum)) : dryAlbedo;
@@ -121,12 +139,32 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
         const double wetProximityWeight = static_cast<double>(smoothstepUnit(wetFractionFloat, 0.0f, 0.42f));
         dryAlbedo = evaluateLeknerDorfWetRockAlbedoRgb(dryAlbedo, liquidShoreTemperatureWeight * wetProximityWeight);
     }
+    const float resolvedWaterVelocityEast =
+        (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
+            ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                  1.0, static_cast<float>(wetVelocityEastSum / activeWaterWeightSum))
+            : 0.0f;
+    const float resolvedWaterVelocitySouth =
+        (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
+            ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                  1.0, static_cast<float>(wetVelocitySouthSum / activeWaterWeightSum))
+            : 0.0f;
+    const float resolvedVelocityEast =
+        applyLiquidShorelineWetting ? resolvedWaterVelocityEast
+                                    : resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                          static_cast<double>(shorelineBlend), static_cast<float>(wetVelocityEastSum));
+    const float resolvedVelocitySouth =
+        applyLiquidShorelineWetting ? resolvedWaterVelocitySouth
+                                    : resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                          static_cast<double>(shorelineBlend), static_cast<float>(wetVelocitySouthSum));
     return BlendedShorelineOverlayAttributes{
         .temperatureKelvin = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature),
         .bulkTemperatureKelvin = dryBulkTemperature + shorelineBlend * (wetBulkTemperature - dryBulkTemperature),
         .liquidMassFraction = dryLiquidFraction + shorelineBlend * (wetLiquidFraction - dryLiquidFraction),
         .mobileDepthMeters = resolvedMobileDepthMeters,
         .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
+        .surfaceVelocityEastMetersPerSecond = resolvedVelocityEast,
+        .surfaceVelocitySouthMetersPerSecond = resolvedVelocitySouth,
         .matteAlbedoRgb = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo),
     };
 }

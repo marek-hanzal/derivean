@@ -66,9 +66,9 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     }
 }
 
-// Evaluates and composites authoritative CPU wind-driven dispersive gravity waves and shallow-water breaking foam
-// onto dynamic liquid ocean water, gated by obstacle-aware waveExposureFraction when present and smoothly tapered by
-// the local flow patch blendWeight so the perimeter has an exact 0.000 m seam.
+// Evaluates and composites authoritative SWE breaking foam (or legacy analytic dispersive waves strictly for synthetic
+// snapshots where carriesObstacleAwareWaves == false) onto dynamic liquid ocean water, smoothly tapered by the local
+// flow patch blendWeight so the perimeter has an exact 0.000 m seam.
 inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapshot& localFlow,
                                                    const OceanAndSeaIceSurfaceDecomposition& oceanState,
                                                    glm::dvec3 surfaceDirectionUnit, double flowBlendWeight,
@@ -129,8 +129,8 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
 
 // Single-owner local surface-flow overlay sampler shared across relief samplers, Jolt collision, 3D voxel/heightfield
 // chunk bakers, and clipmap bakers. Strips crisp 0.25 m floating sea ice before liquid-water margin blending, applies
-// authoritative CPU wind-driven dispersive waves and Koepke (1984) whitecap foam on Water patches, and re-applies
-// Archimedes-grounded floes on top so rendering and collision remain bit-consistent everywhere.
+// authoritative SWE breaking foam (Koepke 1984 whitecaps) on Water patches, and re-applies Archimedes-grounded floes
+// on top so rendering and collision remain bit-consistent everywhere.
 [[nodiscard]] inline bool sampleLocalSurfaceFlowOverlayWithSeaIce(
     const LocalSurfaceFlowSnapshot& localFlow, const OceanAndSeaIceSurfaceDecomposition& seaIce,
     glm::dvec3 surfaceDirection, double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,

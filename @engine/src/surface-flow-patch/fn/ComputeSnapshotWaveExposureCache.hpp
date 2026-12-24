@@ -39,24 +39,32 @@ struct CachedWaveExposureTopology {
     std::vector<float> waveExposureFraction;
 };
 
-inline void resolveProjectedWaveDirection(const PatchOceanWaveForcingState& oceanWaveForcing,
-                                          const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
-                                          bool& hasWaveDirectionOut, double& projectedEastOut,
-                                          double& projectedSouthOut) noexcept {
+inline void resolveProjectedWaveDirectionForAxes(const PatchOceanWaveForcingState& oceanWaveForcing,
+                                                 glm::dvec3 eastAxisUnit, glm::dvec3 southAxisUnit,
+                                                 bool& hasWaveDirectionOut, double& projectedEastOut,
+                                                 double& projectedSouthOut) noexcept {
     hasWaveDirectionOut = false;
     projectedEastOut = 0.0;
     projectedSouthOut = 0.0;
     if (!oceanWaveForcing.valid) {
         return;
     }
-    const double rawEast = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshot.eastAxisUnit);
-    const double rawSouth = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshot.southAxisUnit);
+    const double rawEast = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, eastAxisUnit);
+    const double rawSouth = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, southAxisUnit);
     const double tangentLength = std::hypot(rawEast, rawSouth);
     if (std::isfinite(tangentLength) && tangentLength > 1.0e-9) {
         projectedEastOut = rawEast / tangentLength;
         projectedSouthOut = rawSouth / tangentLength;
         hasWaveDirectionOut = true;
     }
+}
+
+inline void resolveProjectedWaveDirection(const PatchOceanWaveForcingState& oceanWaveForcing,
+                                          const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
+                                          bool& hasWaveDirectionOut, double& projectedEastOut,
+                                          double& projectedSouthOut) noexcept {
+    resolveProjectedWaveDirectionForAxes(oceanWaveForcing, snapshot.eastAxisUnit, snapshot.southAxisUnit,
+                                         hasWaveDirectionOut, projectedEastOut, projectedSouthOut);
 }
 
 [[nodiscard]] inline bool matchesCachedWaveExposureTopology(const CachedWaveExposureTopology& cache,

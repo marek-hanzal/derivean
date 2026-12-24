@@ -11,8 +11,6 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-constexpr double obstacleAwareWaveRampDurationSeconds = 1.5;
-
 [[nodiscard]] float bilinearSampleSnapshotFloatField(const std::vector<float>& field, std::size_t expectedCells,
                                                      std::size_t southWestIndex, std::size_t southEastIndex,
                                                      std::size_t northWestIndex, std::size_t northEastIndex,
@@ -86,6 +84,7 @@ void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot
                                                   float* breakingFractionOut,
                                                   const float* preSampledWaveExposureFraction,
                                                   const float* preSampledBreakingFoamFraction) noexcept {
+    static_cast<void>(preSampledWaveExposureFraction);
     if (breakingFractionOut != nullptr) {
         *breakingFractionOut = 0.0f;
     }
@@ -93,79 +92,64 @@ void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot
         return;
     }
 
-    float waveExposureFraction = 1.0f;
-    float shallowWaterBreakingFoamFraction = 0.0f;
-    if (localFlow.carriesObstacleAwareWaves) {
-        if (preSampledWaveExposureFraction != nullptr && preSampledBreakingFoamFraction != nullptr) {
-            waveExposureFraction = *preSampledWaveExposureFraction;
-            shallowWaterBreakingFoamFraction = *preSampledBreakingFoamFraction;
-        } else {
-            sampleLocalSurfaceFlowWaveExposureAndFoam(localFlow, surfaceDirectionUnit, waveExposureFraction,
-                                                      shallowWaterBreakingFoamFraction);
-        }
-    }
-
     const double openSurfaceFoamFactor =
         (oceanState.effectiveFloeDiameterMeters > 0.5f && std::isfinite(oceanState.effectiveFloeDiameterMeters))
             ? (1.0 - magmaCrustSmoothRamp(static_cast<double>(oceanState.effectiveFloeDiameterMeters), 0.5, 4.0))
             : 1.0;
-    double combinedBreakingFoam =
-        localFlow.carriesObstacleAwareWaves
-            ? std::clamp(flowBlendWeight * static_cast<double>(shallowWaterBreakingFoamFraction) *
-                             openSurfaceFoamFactor,
-                         0.0, 1.0)
-            : 0.0;
 
+    if (localFlow.carriesObstacleAwareWaves) {
+        // Pure-SWE authority inside the active disc: never superpose analytic JONSWAP chop on top of shallow-water
+        // elevations or foam. Representation limit: deep-ocean active layer is capped at H_max = 16 m (Casulli 1990),
+        // so short gravity waves exhibit shallow-water hydrostatic celerity rather than deep-water Airy dispersion and
+        // oblique short-wave evanescence beyond the 2 m CPU grid Nyquist scale is unresolved on CPU.
+        float shallowWaterBreakingFoamFraction = 0.0f;
+        if (preSampledBreakingFoamFraction != nullptr) {
+            shallowWaterBreakingFoamFraction = *preSampledBreakingFoamFraction;
+        } else {
+            float unusedWaveExposureFraction = 1.0f;
+            sampleLocalSurfaceFlowWaveExposureAndFoam(localFlow, surfaceDirectionUnit, unusedWaveExposureFraction,
+                                                      shallowWaterBreakingFoamFraction);
+        }
+        if (breakingFractionOut != nullptr) {
+            *breakingFractionOut = static_cast<float>(std::clamp(
+                flowBlendWeight * static_cast<double>(shallowWaterBreakingFoamFraction) * openSurfaceFoamFactor, 0.0,
+                1.0));
+        }
+        return;
+    }
+
+    // Legacy analytic dispersive-wave fallback strictly for synthetic snapshots without SWE obstacle-aware waves.
     const double dynamicWaterDepthMeters = std::max(0.0, elevationMetersInOut - oceanState.solidBedElevationMeters);
     if (oceanState.hasWater && oceanState.oceanSignificantWaveHeightMeters > 1.0e-4f &&
         oceanState.oceanPeakWavePeriodSeconds > 0.1f && dynamicWaterDepthMeters > 0.05) {
-        double analyticAmplitudeScale = 1.0;
-        if (localFlow.carriesObstacleAwareWaves) {
-            const double clampedExposure = std::clamp(static_cast<double>(waveExposureFraction), 0.0, 1.0);
-            if (!(clampedExposure > 1.0e-4) || !(localFlow.sessionElapsedSeconds > 0.0)) {
-                analyticAmplitudeScale = 0.0;
-            } else {
-                const double smoothTimeRamp =
-                    magmaCrustSmoothRamp(localFlow.sessionElapsedSeconds, 0.0, obstacleAwareWaveRampDurationSeconds);
-                analyticAmplitudeScale = clampedExposure * smoothTimeRamp;
-            }
+        const simulation::columnHydrosphere::DispersiveOceanWaveSample waveSample =
+            simulation::columnHydrosphere::evaluateDispersiveOceanWaveSurface(
+                simulation::columnHydrosphere::DispersiveOceanWaveQuery{
+                    .surfaceDirectionUnit = {surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
+                    .planetRadiusMeters = localFlow.planetRadiusMeters,
+                    .surfaceGravityMetersPerSecondSquared =
+                        static_cast<double>(oceanState.oceanSurfaceGravityMetersPerSecondSquared),
+                    .localWaterDepthMeters = dynamicWaterDepthMeters,
+                    .significantWaveHeightMeters = static_cast<double>(oceanState.oceanSignificantWaveHeightMeters),
+                    .peakWavePeriodSeconds = static_cast<double>(oceanState.oceanPeakWavePeriodSeconds),
+                    .dominantWaveDirectionUnit = {oceanState.oceanDominantWaveDirectionUnit.x,
+                                                  oceanState.oceanDominantWaveDirectionUnit.y,
+                                                  oceanState.oceanDominantWaveDirectionUnit.z},
+                    .elapsedSeconds = localFlow.sessionElapsedSeconds,
+                    .planetSeed = localFlow.worldCrustSeed,
+                    .filterWidthMeters = filterWidthMeters,
+                    .seaIceConcentrationFraction = static_cast<double>(oceanState.seaIceConcentrationFraction),
+                    .seaIceThicknessMeters = static_cast<double>(oceanState.seaIceThicknessMeters),
+                    .marginalIcePenetrationMeters = static_cast<double>(oceanState.marginalIcePenetrationMeters),
+                    .floatingFloeDiameterMeters = static_cast<double>(oceanState.effectiveFloeDiameterMeters),
+                    .suppressResolvedSwellScale = false,
+                });
+        elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
+                                        elevationMetersInOut + flowBlendWeight * waveSample.elevationDeltaMeters);
+        if (breakingFractionOut != nullptr) {
+            *breakingFractionOut =
+                static_cast<float>(std::clamp(flowBlendWeight * waveSample.breakingFraction, 0.0, 1.0));
         }
-
-        if (analyticAmplitudeScale > 1.0e-4) {
-            const simulation::columnHydrosphere::DispersiveOceanWaveSample waveSample =
-                simulation::columnHydrosphere::evaluateDispersiveOceanWaveSurface(
-                    simulation::columnHydrosphere::DispersiveOceanWaveQuery{
-                        .surfaceDirectionUnit = {surfaceDirectionUnit.x, surfaceDirectionUnit.y,
-                                                 surfaceDirectionUnit.z},
-                        .planetRadiusMeters = localFlow.planetRadiusMeters,
-                        .surfaceGravityMetersPerSecondSquared =
-                            static_cast<double>(oceanState.oceanSurfaceGravityMetersPerSecondSquared),
-                        .localWaterDepthMeters = dynamicWaterDepthMeters,
-                        .significantWaveHeightMeters = static_cast<double>(oceanState.oceanSignificantWaveHeightMeters),
-                        .peakWavePeriodSeconds = static_cast<double>(oceanState.oceanPeakWavePeriodSeconds),
-                        .dominantWaveDirectionUnit = {oceanState.oceanDominantWaveDirectionUnit.x,
-                                                      oceanState.oceanDominantWaveDirectionUnit.y,
-                                                      oceanState.oceanDominantWaveDirectionUnit.z},
-                        .elapsedSeconds = localFlow.sessionElapsedSeconds,
-                        .planetSeed = localFlow.worldCrustSeed,
-                        .filterWidthMeters = filterWidthMeters,
-                        .seaIceConcentrationFraction = static_cast<double>(oceanState.seaIceConcentrationFraction),
-                        .seaIceThicknessMeters = static_cast<double>(oceanState.seaIceThicknessMeters),
-                        .marginalIcePenetrationMeters = static_cast<double>(oceanState.marginalIcePenetrationMeters),
-                        .floatingFloeDiameterMeters = static_cast<double>(oceanState.effectiveFloeDiameterMeters),
-                        .suppressResolvedSwellScale = localFlow.carriesObstacleAwareWaves,
-                    });
-            elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
-                                            elevationMetersInOut + flowBlendWeight * analyticAmplitudeScale *
-                                                                       waveSample.elevationDeltaMeters);
-            const double analyticBreakingFoam =
-                std::clamp(flowBlendWeight * analyticAmplitudeScale * waveSample.breakingFraction, 0.0, 1.0);
-            combinedBreakingFoam = std::max(combinedBreakingFoam, analyticBreakingFoam);
-        }
-    }
-
-    if (breakingFractionOut != nullptr) {
-        *breakingFractionOut = static_cast<float>(std::clamp(combinedBreakingFoam, 0.0, 1.0));
     }
 }
 

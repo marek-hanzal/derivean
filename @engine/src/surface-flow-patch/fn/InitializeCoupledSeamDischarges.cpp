@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
+#include "surface-flow-patch/fn/InitializeAmbientOceanWaves.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
@@ -120,7 +121,12 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
     const bool hasGlobalVelocity =
         firstTile.cellInitialGlobalTangentVelocitiesMetersPerSecond.size() == firstTile.state.cells.size() &&
         secondTile.cellInitialGlobalTangentVelocitiesMetersPerSecond.size() == secondTile.state.cells.size();
-    if (!enableAstronomy && !hasGlobalVelocity) {
+    const bool hasAmbientOceanWaves = firstTile.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water &&
+                                      secondTile.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water &&
+                                      firstTile.initializedWithAmbientOceanWaves &&
+                                      secondTile.initializedWithAmbientOceanWaves && firstTile.oceanWaveForcing.valid &&
+                                      secondTile.oceanWaveForcing.valid;
+    if (!enableAstronomy && !hasGlobalVelocity && !hasAmbientOceanWaves) {
         return;
     }
 
@@ -143,10 +149,15 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
             hasGlobalVelocity ? (0.5 * (firstTile.cellInitialGlobalTangentVelocitiesMetersPerSecond[firstIndex] +
                                         secondTile.cellInitialGlobalTangentVelocitiesMetersPerSecond[secondIndex]))
                               : glm::dvec3{0.0, 0.0, 0.0};
-        dischargesOut[slot] = evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
+        double seamDischarge = evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
             firstTile.state.cells[firstIndex], secondTile.state.cells[secondIndex], midpointDirection, edgeTangent,
             globalVelocity, forcing, firstTile.planetRadiusMeters,
             firstTile.solverConfiguration.turbulentDragCoefficient, enableAstronomy);
+        if (hasAmbientOceanWaves) {
+            seamDischarge = combineCoupledSeamAmbientWaveDischarge(firstTile, secondTile, firstIndex, secondIndex,
+                                                                   edgeTangent, seamDischarge);
+        }
+        dischargesOut[slot] = seamDischarge;
     }
 }
 

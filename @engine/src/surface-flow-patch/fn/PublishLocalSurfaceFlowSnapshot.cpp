@@ -52,6 +52,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->ambientOnly = false;
     snapshot->useUniformAmbientShaderCooling = false;
     snapshot->carriesObstacleAwareWaves = false;
+    snapshot->initializedWithAmbientOceanWaves = patch.initializedWithAmbientOceanWaves;
 
     snapshot->surfaceElevationMeters.resize(cellCount);
     snapshot->temperatureKelvin.resize(cellCount);
@@ -63,9 +64,13 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->initialWaterMask.resize(cellCount);
     snapshot->waveExposureFraction.clear();
     snapshot->breakingFoamFraction.clear();
+    snapshot->surfaceVelocityEastMetersPerSecond.clear();
+    snapshot->surfaceVelocitySouthMetersPerSecond.clear();
     if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
         snapshot->waveExposureFraction.reserve(cellCount);
         snapshot->breakingFoamFraction.reserve(cellCount);
+        snapshot->surfaceVelocityEastMetersPerSecond.reserve(cellCount);
+        snapshot->surfaceVelocitySouthMetersPerSecond.reserve(cellCount);
     }
     return snapshot;
 }
@@ -176,6 +181,15 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     auto snapshot = allocateLocalSurfaceFlowSnapshotBuffer(patch, side, explicitPatchRevision);
     const OwnerTileReadView ownerView{.hotPatch = &patch};
+    const bool isWaterFluid = patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water;
+    const bool exportPersistentBreakingFoam = ownerViewHasPersistentBreakingFoam(ownerView);
+    if (isWaterFluid) {
+        snapshot->surfaceVelocityEastMetersPerSecond.resize(cellCount);
+        snapshot->surfaceVelocitySouthMetersPerSecond.resize(cellCount);
+        if (exportPersistentBreakingFoam) {
+            snapshot->breakingFoamFraction.resize(cellCount);
+        }
+    }
 
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
@@ -190,6 +204,13 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
         snapshot->accretedBedThicknessMeters[index] = overlay.accretedBedThicknessMeters;
         snapshot->matteAlbedoRgb[index] = overlay.matteAlbedoRgb;
         snapshot->initialWaterMask[index] = overlay.initialWaterMask;
+        if (isWaterFluid) {
+            snapshot->surfaceVelocityEastMetersPerSecond[index] = overlay.surfaceVelocityEastMetersPerSecond;
+            snapshot->surfaceVelocitySouthMetersPerSecond[index] = overlay.surfaceVelocitySouthMetersPerSecond;
+            if (exportPersistentBreakingFoam) {
+                snapshot->breakingFoamFraction[index] = overlay.breakingFoamFraction;
+            }
+        }
 
         minimumElevation = std::min(minimumElevation, overlay.surfaceElevationMeters);
         maximumElevation = std::max(maximumElevation, overlay.surfaceElevationMeters);
@@ -197,7 +218,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
     populateActiveSurfaceFlowSnapshotTelemetry(patch, *snapshot);
-    computeSnapshotWaveExposureAndFoam(patch.oceanWaveForcing, *snapshot);
+    computeSnapshotWaveExposureAndFoam(patch.oceanWaveForcing, *snapshot, exportPersistentBreakingFoam);
     patch.snapshot = snapshot;
     return snapshot;
 }

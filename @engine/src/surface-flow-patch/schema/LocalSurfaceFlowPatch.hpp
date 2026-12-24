@@ -51,6 +51,7 @@ struct LocalSurfaceFlowPatch {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool enableOpenBoundaryOceanWaves = true;
+    bool initializedWithAmbientOceanWaves = false;
     surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     bool hasActiveMobileFlow = false;
     bool hasActiveNeighborhoodFlow = false;
@@ -79,6 +80,7 @@ struct LocalSurfaceFlowPatch {
     std::vector<float> cellInitialBulkTemperaturesKelvin;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
     std::vector<double> cellSubmergedAbyssalDepthsMeters;
+    std::vector<float> cellBreakingFoamFraction;
 
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowState state{};

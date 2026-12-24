@@ -22,6 +22,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.lastSimulationClock = patch.lastSimulationClock;
     archived.enableAstronomicalForcing = patch.enableAstronomicalForcing;
     archived.enableOpenBoundaryOceanWaves = patch.enableOpenBoundaryOceanWaves;
+    archived.initializedWithAmbientOceanWaves = patch.initializedWithAmbientOceanWaves;
     archived.fluidKind = patch.fluidKind;
     archived.impermeableBorderMask = patch.impermeableBorderMask;
     archived.lastAccessSequence = lastAccessSequence;
@@ -40,6 +41,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.cellInitialSkinTemperaturesKelvin = patch.cellInitialSkinTemperaturesKelvin;
     archived.cellInitialBulkTemperaturesKelvin = patch.cellInitialBulkTemperaturesKelvin;
     archived.cellSubmergedAbyssalDepthsMeters = patch.cellSubmergedAbyssalDepthsMeters;
+    archived.cellBreakingFoamFraction = patch.cellBreakingFoamFraction;
     archived.edgeUnitDischargesSquareMetersPerSecond = patch.state.edgeUnitDischargesSquareMetersPerSecond;
 
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
@@ -83,7 +85,7 @@ bool restoreArchivedSurfaceFlowTile(
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
     patch.enableOpenBoundaryOceanWaves = archivedState.enableOpenBoundaryOceanWaves;
     initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                    populateBaseOverlay, sharedElevationSampler, workQueue);
+                                    populateBaseOverlay, sharedElevationSampler, workQueue, false);
 
     const std::size_t expectedCells = patch.state.cells.size();
     const std::size_t expectedEdges = patch.state.edgeUnitDischargesSquareMetersPerSecond.size();
@@ -100,6 +102,7 @@ bool restoreArchivedSurfaceFlowTile(
     }
 
     patch.fluidKind = archivedState.fluidKind;
+    patch.initializedWithAmbientOceanWaves = archivedState.initializedWithAmbientOceanWaves;
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
     patch.oceanWaveForcing = archivedState.oceanWaveForcing;
     if (archivedState.cellBaseMatteAlbedosRgb.size() == expectedCells) {
@@ -113,6 +116,13 @@ bool restoreArchivedSurfaceFlowTile(
     }
     if (archivedState.cellSubmergedAbyssalDepthsMeters.size() == expectedCells) {
         patch.cellSubmergedAbyssalDepthsMeters = archivedState.cellSubmergedAbyssalDepthsMeters;
+    }
+    if (archivedState.cellBreakingFoamFraction.size() == expectedCells) {
+        patch.cellBreakingFoamFraction = archivedState.cellBreakingFoamFraction;
+    } else if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        patch.cellBreakingFoamFraction.assign(expectedCells, 0.0f);
+    } else {
+        patch.cellBreakingFoamFraction.clear();
     }
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
