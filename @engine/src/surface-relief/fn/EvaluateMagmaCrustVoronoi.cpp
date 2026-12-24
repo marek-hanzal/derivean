@@ -1,6 +1,6 @@
-#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
-
+#include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
 
 #include <algorithm>
 #include <array>
@@ -165,76 +165,13 @@ MagmaCrustScaleEvaluation evaluateSingleCrustScale(const glm::dvec3& worldMeters
                                                    const MagmaCrustScaleDescriptor& descriptor,
                                                    double superheatFraction, double elapsedSeconds,
                                                    double filterWidthMeters, std::uint64_t baseSeed) noexcept {
-    const double fadeIn = descriptor.minimumVisibleFilterMeters > 0.0
-                              ? magmaCrustSmoothRamp(filterWidthMeters, 0.5 * descriptor.minimumVisibleFilterMeters,
-                                                     1.8 * descriptor.minimumVisibleFilterMeters)
-                              : 1.0;
-    const double fadeOut = 1.0 - magmaCrustSmoothRamp(filterWidthMeters, 0.15 * descriptor.cellSizeMeters,
-                                                      0.45 * descriptor.cellSizeMeters);
-    const double detailVisibility = fadeIn * fadeOut;
-    const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
+    const double detailVisibility = computeScaleDetailVisibility(descriptor, filterWidthMeters);
     if (!(detailVisibility > 1.0e-4)) {
-        return {0.0, 0.0, meanAgeUnit, 0.0, 0.0};
+        return {0.0, 0.0, 0.72 - 0.14 * superheatFraction, 0.0, 0.0};
     }
-
-    const MagmaCrustVoronoiPlateHit hit =
-        evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, baseSeed ^ descriptor.seedSalt);
-    const double riftHalfWidth =
-        descriptor.baseRiftHalfWidthMeters * (0.86 + 0.44 * superheatFraction) * hit.widthModulation;
-    const auto computeResolvedRift = [&](double sampleFilterWidthMeters) noexcept -> double {
-        const double transitionMeters = std::max(0.24 * riftHalfWidth, 0.72 * sampleFilterWidthMeters);
-        const double rawRift =
-            1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, std::max(0.0, riftHalfWidth - 0.25 * transitionMeters),
-                                       riftHalfWidth + transitionMeters);
-        const double widthConservation =
-            std::min(1.0, (2.4 * riftHalfWidth) / std::max(2.4 * riftHalfWidth, sampleFilterWidthMeters));
-        const double clampedRawRift = std::clamp(rawRift, 0.0, 1.0);
-        const double shapedRift =
-            (clampedRawRift > 0.0 && clampedRawRift < 1.0) ? std::pow(clampedRawRift, 0.80) : clampedRawRift;
-        return shapedRift * (0.68 + 0.32 * widthConservation);
-    };
-    const double resolvedRift = computeResolvedRift(filterWidthMeters);
-    // Use a unified elevation filter width across the 0.25 m voxel <-> 0.50 m continuous-heightfield 60 m seam so
-    // both sides of the seam evaluate bit-consistent basalt raft relief with zero step discontinuity.
-    const double elevationFilterWidthMeters = filterWidthMeters <= 0.55 ? 0.50 : filterWidthMeters;
-    const double elevationResolvedRift = elevationFilterWidthMeters == filterWidthMeters
-                                             ? resolvedRift
-                                             : computeResolvedRift(elevationFilterWidthMeters);
-
-    const double effectivePeriod =
-        std::max(20.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
-    const double cycle = std::fmod(hit.platePhaseUnit + std::max(0.0, elapsedSeconds) / effectivePeriod, 1.0);
-    const double founderingEnd = 0.07 + 0.06 * superheatFraction;
-    const double founderingPulse = magmaCrustSmoothRamp(cycle, 0.0, 0.025) *
-                                   (1.0 - magmaCrustSmoothRamp(cycle, founderingEnd - 0.02, founderingEnd + 0.04));
-    const double marginBias =
-        0.35 + 0.65 * (1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, 0.05 * descriptor.cellSizeMeters,
-                                                  0.28 * descriptor.cellSizeMeters));
-    const double resolvedFoundering = std::clamp(
-        std::max(founderingPulse * marginBias, magmaCrustSmoothRamp(cycle, 0.93, 1.0) * 0.30 * marginBias), 0.0, 1.0);
-    const double coolingProgress = std::clamp((cycle - founderingEnd) / std::max(0.1, 0.93 - founderingEnd), 0.0, 1.0);
-    const double shapedCooling =
-        (coolingProgress > 0.0 && coolingProgress < 1.0) ? std::pow(coolingProgress, 0.45) : coolingProgress;
-    const double resolvedAge = std::clamp(shapedCooling * (1.0 - 0.85 * resolvedFoundering) +
-                                              0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness,
-                                          0.0, 1.0);
-
-    const double rimDistance = std::abs(hit.edgeDistanceMeters - (riftHalfWidth + 0.085 * descriptor.cellSizeMeters)) /
-                               (0.075 * descriptor.cellSizeMeters);
-    const double buckledRim =
-        rimDistance < 1.0 ? ((1.0 - rimDistance * rimDistance) * (1.0 - rimDistance * rimDistance)) : 0.0;
-    const double interiorWeight =
-        magmaCrustSmoothRamp(hit.edgeDistanceMeters, riftHalfWidth, riftHalfWidth + 0.12 * descriptor.cellSizeMeters);
-    const double raftRelief =
-        (0.44 * interiorWeight + 0.48 * buckledRim + 0.18 * interiorWeight * hit.surfaceRoughness) *
-        descriptor.reliefAmplitudeMeters * (0.45 + 0.55 * resolvedAge) * (1.0 - 0.80 * resolvedFoundering);
-    const double reliefVisibility =
-        detailVisibility * (1.0 - magmaCrustSmoothRamp(elevationFilterWidthMeters, 0.06 * descriptor.cellSizeMeters,
-                                                       0.22 * descriptor.cellSizeMeters));
-    return {detailVisibility * resolvedRift, detailVisibility * resolvedFoundering,
-            meanAgeUnit + detailVisibility * (resolvedAge - meanAgeUnit),
-            reliefVisibility * (raftRelief - 0.36 * descriptor.reliefAmplitudeMeters * elevationResolvedRift),
-            detailVisibility};
+    const MagmaCrustVoronoiPlateHit hit = resolveMagmaCrustVoronoiPlateHit(worldMeters, descriptor, baseSeed);
+    return evaluateSingleCrustScaleFromHit(hit, descriptor, detailVisibility, superheatFraction, elapsedSeconds,
+                                           filterWidthMeters, false);
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

@@ -1,5 +1,6 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 
+#include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -15,8 +16,8 @@
 namespace derivean::render::world {
 namespace {
 
-constexpr int horizontalMeteringColumnCount = 9;
-constexpr int verticalMeteringBandCount = 24;
+constexpr int horizontalMeteringColumnCount = 5;
+constexpr int verticalMeteringBandCount = 12;
 constexpr double horizontalMeteringHalfSpan = 0.90;
 constexpr double peripheralFieldOfViewMultiplier = 1.55;
 constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
@@ -100,7 +101,6 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
             if (!(bandTotalWeight > 0.0)) {
                 continue;
             }
-
             double groundStartAngleRadians = 0.0;
             double groundEndAngleRadians = 0.0;
             double groundWeight = 0.0;
@@ -122,7 +122,6 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
                                            atmosphereProbe, options, groundRayUnit, localTriangleHint);
                 }
             }
-
             const double skyWeight = std::max(0.0, bandTotalWeight - groundWeight);
             if (skyWeight > 0.0) {
                 localLuminanceSum += skyWeight * atmosphereProbe.meteredSkyLuminance;
@@ -149,7 +148,6 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
         weightedLuminanceSum += columnLuminanceSums[columnSlot];
         totalWeight += columnWeightSums[columnSlot];
     }
-
     const double meteredLinearLuminance = totalWeight > 0.0 ? (weightedLuminanceSum / totalWeight) : 0.0;
     maximumExposureScaleOut = atmosphereProbe.maximumCameraExposureScale;
     return computePhysicalAutoExposureScale(meteredLinearLuminance, atmosphereProbe.maximumCameraExposureScale);
@@ -174,10 +172,6 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
     double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue) noexcept {
-    float maximumExposureScale = nominalCameraExposureScale;
-    targetExposureScaleOut = evaluatePlanetSurfaceCameraExposureInternal(
-        explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options,
-        workQueue, maximumExposureScale);
     const glm::dvec3 observerFromCenter = view.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0};
     const double observerRadiusMeters = glm::length(observerFromCenter);
     const glm::dvec3 observerWorldPositionMeters =
@@ -185,6 +179,25 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
             ? engine::surfaceExplorer::surfaceDirectionToWorld(explorer, observerFromCenter / observerRadiusMeters) *
                   observerRadiusMeters
             : glm::dvec3{0.0, 0.0, 0.0};
+
+    thread_local detail::CachedSurfaceExposureMetering cachedMetering{};
+    const detail::CachedSurfaceExposureMetering currentKey = detail::captureExposureMeteringKey(
+        adaptationState, explorer, view, viewUp, observerWorldPositionMeters, planetRadiusMeters,
+        tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options);
+    float maximumExposureScale = nominalCameraExposureScale;
+    if (adaptationState.initialized && frameDeltaSeconds > 0.0 &&
+        detail::canReuseCachedSurfaceExposure(cachedMetering, currentKey, frameDeltaSeconds)) {
+        cachedMetering.elapsedSinceMeterSeconds += frameDeltaSeconds;
+        targetExposureScaleOut = cachedMetering.targetExposureScale;
+        maximumExposureScale = cachedMetering.maximumExposureScale;
+    } else {
+        targetExposureScaleOut = evaluatePlanetSurfaceCameraExposureInternal(
+            explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options,
+            workQueue, maximumExposureScale);
+        cachedMetering = currentKey;
+        cachedMetering.targetExposureScale = targetExposureScaleOut;
+        cachedMetering.maximumExposureScale = maximumExposureScale;
+    }
     const std::uint64_t sourceRunIdentity = relief != nullptr ? relief->sourceRunIdentity : 0U;
     const std::uint64_t sourceMatterRevision = relief != nullptr ? relief->sourceMatterRevision : 0U;
     return advanceAdaptedCameraExposureScale(adaptationState, targetExposureScaleOut, frameDeltaSeconds,

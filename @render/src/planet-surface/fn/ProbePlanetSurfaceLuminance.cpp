@@ -1,9 +1,9 @@
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
 
 #include "math/fn/Smoothstep.hpp"
+#include "planet-surface/fn/SampleExposureGroundSurface.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
@@ -14,6 +14,9 @@
 
 namespace derivean::render::world {
 namespace {
+
+constexpr double minimumExposureFilterWidthMeters = 24.0;
+constexpr double exposureFilterDistanceScale = 0.08;
 
 // Computes exact nearest sphere intersection distance, safely clamping grazing tangency roundoff.
 [[nodiscard]] double computeReferenceSphereHitDistanceMeters(const glm::dvec3& observerFromCenter,
@@ -33,10 +36,6 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
     const glm::dvec3& nadirWorldDirection, double planetRadiusMeters, double referenceGroundElevationMeters,
     const glm::dvec3& sunDirectionUnit, double solarIrradianceScale, const SpaceSkyLayout& skyLayout,
     const PlanetSurfaceDrawOptions& options) noexcept {
-    // Include atmospheric lower-boundary thermal underglow and thick-atmosphere solar attenuation in metering so
-    // incandescent magma-ocean skies (T > 550 K) stop down smoothly without clipping and 65-171 bar Hadean/Venusian
-    // overcast surfaces expose cleanly instead of assuming unattenuated vacuum sunlight; strictly vacuum-identical at
-    // 0.
     double atmosphericSkySolarLuminance = 0.0;
     double atmosphericSkyThermalLuminance = 0.0;
     double atmosphericDirectSunTransmission = 1.0;
@@ -91,7 +90,6 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
                                        static_cast<double>(extinction.z)) /
                                       3.0;
         const double skyScatteringOpacity = 1.0 - std::exp(-meanExtinction);
-
         const double diffuseSolarVisibility = simulation::math::evaluateSmoothStep(-0.18, 0.28, signedNadirSunCosine);
         const glm::vec3 multiScatterTint =
             glm::max(glm::vec3(resolvedOptics.multiScatterTintAndSurfaceSunTransmittance), glm::vec3{0.0f});
@@ -107,8 +105,6 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
             computeRec709LinearLuminance(singleScatterAlbedo) * solarIrradianceScale;
         atmosphericSkySolarLuminance = denseOvercastSkySolarLuminance + thinRayleighSkySolarLuminance;
 
-        // Bounded photopic upward adaptation (<= +1.6 EV) strictly on sunlit optically-thick overcast atmospheres
-        // (Venusian / Hadean 50-170 bar); vacuum, 1-bar clear Earth, and deep night stay identically at 0.94.
         const double sunlitOvercastWeight =
             simulation::math::evaluateSmoothStep(0.35, 0.92, static_cast<double>(multiScatterWeight)) *
             simulation::math::evaluateSmoothStep(-0.04, 0.18, signedNadirSunCosine) *
@@ -147,13 +143,10 @@ double evaluateSurfaceExposureGroundRayLuminance(
     glm::dvec3 hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
         explorer, glm::normalize(observerFromCenter + localRayDirectionUnit * hitDistanceMeters));
     double sampledElevationMeters = referenceGroundElevationMeters;
-    engine::regionalCrustCascade::RegionalCascadeSamplingOptions rayCascadeOptions{
-        .anchorDistanceMeters = std::max(0.0, hitDistanceMeters),
-        .forceAuthoritativeStageB = false,
-        .allowNonBlockingVisualFallback = true,
-    };
-    auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, hitWorldDirection, localTriangleHint,
-                                                                       &sampledElevationMeters, &rayCascadeOptions);
+    double filterWidthMeters =
+        std::max(minimumExposureFilterWidthMeters, hitDistanceMeters * exposureFilterDistanceScale);
+    auto sample = detail::sampleExposureGroundSurface(relief, hitWorldDirection, localTriangleHint, filterWidthMeters,
+                                                      sampledElevationMeters);
     const double refinedRadiusMeters =
         std::min(planetRadiusMeters + sampledElevationMeters, observerRadiusMeters - 0.05);
     if (std::abs(refinedRadiusMeters - referenceSphereRadiusMeters) > 2.0 &&
@@ -161,9 +154,9 @@ double evaluateSurfaceExposureGroundRayLuminance(
                                       hitDistanceMeters)) {
         hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
             explorer, glm::normalize(observerFromCenter + localRayDirectionUnit * hitDistanceMeters));
-        rayCascadeOptions.anchorDistanceMeters = std::max(0.0, hitDistanceMeters);
-        sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, hitWorldDirection, localTriangleHint,
-                                                                      &sampledElevationMeters, &rayCascadeOptions);
+        filterWidthMeters = std::max(minimumExposureFilterWidthMeters, hitDistanceMeters * exposureFilterDistanceScale);
+        sample = detail::sampleExposureGroundSurface(relief, hitWorldDirection, localTriangleHint, filterWidthMeters,
+                                                     sampledElevationMeters);
     }
 
     const double renderedTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin);

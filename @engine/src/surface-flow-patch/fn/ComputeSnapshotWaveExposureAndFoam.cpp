@@ -1,18 +1,17 @@
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 
 #include "math/fn/Smoothstep.hpp"
+#include "surface-flow-patch/fn/ComputeSnapshotWaveExposureCache.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <glm/geometric.hpp>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-constexpr float wetConnectivityMinimumDepthMeters = 0.05f;
 constexpr float upwindCenterWeight = 0.80f;
 constexpr float upwindLateralDiffractionWeight = 0.10f;
 constexpr double shallowSurfDepthLowerMeters = 0.35;
@@ -22,71 +21,13 @@ constexpr double shallowWaterBreakingSlopeReduction = 0.08;
 constexpr double deepWaterFullFoamSlope = 0.42;
 constexpr double shallowWaterFullFoamSlopeReduction = 0.14;
 
-void computeOpenOceanConnectivityMask(const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
-                                      std::vector<std::uint8_t>& connectedMaskOut) {
-    const std::uint32_t side = snapshot.gridSideCells;
-    const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
-    connectedMaskOut.assign(cellCount, 0U);
-    std::vector<std::uint32_t> frontierQueue;
-    frontierQueue.reserve(cellCount);
-
-    const auto enqueueIfWet = [&](std::uint32_t row, std::uint32_t column) noexcept {
-        const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
-        if (connectedMaskOut[cellIndex] == 0U &&
-            snapshot.mobileDepthMeters[cellIndex] > wetConnectivityMinimumDepthMeters) {
-            connectedMaskOut[cellIndex] = 1U;
-            frontierQueue.push_back(static_cast<std::uint32_t>(cellIndex));
-        }
-    };
-
-    for (std::uint32_t slot = 0U; slot < side; ++slot) {
-        enqueueIfWet(0U, slot);
-        enqueueIfWet(side - 1U, slot);
-        enqueueIfWet(slot, 0U);
-        enqueueIfWet(slot, side - 1U);
-    }
-
-    std::size_t readCursor = 0U;
-    while (readCursor < frontierQueue.size()) {
-        const std::uint32_t currentIndex = frontierQueue[readCursor++];
-        const std::uint32_t row = currentIndex / side;
-        const std::uint32_t column = currentIndex % side;
-        if (column > 0U) {
-            enqueueIfWet(row, column - 1U);
-        }
-        if (column + 1U < side) {
-            enqueueIfWet(row, column + 1U);
-        }
-        if (row > 0U) {
-            enqueueIfWet(row - 1U, column);
-        }
-        if (row + 1U < side) {
-            enqueueIfWet(row + 1U, column);
-        }
-    }
-}
-
-void computeDirectionalWaveExposureField(const PatchOceanWaveForcingState& oceanWaveForcing,
+void computeDirectionalWaveExposureField(bool hasWaveDirection, double projectedEast, double projectedSouth,
                                          const std::vector<std::uint8_t>& connectedToOpenOcean,
                                          surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
     const std::uint32_t side = snapshotInOut.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     auto& exposure = snapshotInOut.waveExposureFraction;
     exposure.assign(cellCount, 0.0f);
-
-    double projectedEast = 0.0;
-    double projectedSouth = 0.0;
-    bool hasWaveDirection = false;
-    if (oceanWaveForcing.valid) {
-        projectedEast = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.eastAxisUnit);
-        projectedSouth = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.southAxisUnit);
-        const double tangentLength = std::hypot(projectedEast, projectedSouth);
-        if (std::isfinite(tangentLength) && tangentLength > 1.0e-9) {
-            projectedEast /= tangentLength;
-            projectedSouth /= tangentLength;
-            hasWaveDirection = true;
-        }
-    }
     if (!hasWaveDirection) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             exposure[cellIndex] = connectedToOpenOcean[cellIndex] != 0U ? 1.0f : 0.0f;
@@ -103,10 +44,6 @@ void computeDirectionalWaveExposureField(const PatchOceanWaveForcingState& ocean
                connectedToOpenOcean[static_cast<std::size_t>(cellRow) * side + static_cast<std::size_t>(cellColumn)] !=
                    0U;
     };
-
-    // Semi-Lagrangian slice-by-slice upwind sweep along the dominant propagation axis so every read on the previous
-    // slice is already finalized (exact 1.0 on open ocean, exact 0.0 in enclosed pools and direct rock shadows, and
-    // smooth Sommerfeld lateral diffraction around headland tips at arbitrary wave angles).
     const auto sampleCompletedSliceTap =
         [&](std::int32_t currentRow, std::int32_t currentColumn, std::int32_t upwindRow, std::int32_t upwindColumn,
             std::int32_t lateralDeltaRow, std::int32_t lateralDeltaColumn) noexcept -> float {
@@ -139,10 +76,10 @@ void computeDirectionalWaveExposureField(const PatchOceanWaveForcingState& ocean
     const double absoluteEast = std::abs(projectedEast);
     const double absoluteSouth = std::abs(projectedSouth);
     const bool marchAlongColumns = absoluteEast >= absoluteSouth;
-    const std::int32_t columnStep = projectedEast >= 0.0 ? 1 : -1;
-    const std::int32_t rowStep = projectedSouth >= 0.0 ? 1 : -1;
-    const std::int32_t primaryStep = marchAlongColumns ? columnStep : rowStep;
-    const std::int32_t secondaryStep = marchAlongColumns ? rowStep : columnStep;
+    const std::int32_t primaryStep =
+        marchAlongColumns ? (projectedEast >= 0.0 ? 1 : -1) : (projectedSouth >= 0.0 ? 1 : -1);
+    const std::int32_t secondaryStep =
+        marchAlongColumns ? (projectedSouth >= 0.0 ? 1 : -1) : (projectedEast >= 0.0 ? 1 : -1);
     const float crossFraction = static_cast<float>((marchAlongColumns ? absoluteSouth : absoluteEast) /
                                                    std::max(marchAlongColumns ? absoluteEast : absoluteSouth, 1.0e-12));
     const std::int32_t primaryBegin = primaryStep > 0 ? 0 : (sideSigned - 1);
@@ -193,16 +130,15 @@ void computeShallowWaterBreakingFoamField(surfaceExplorer::LocalSurfaceFlowSnaps
     breakingFoam.assign(cellCount, 0.0f);
 
     const auto wetNeighborSlope = [&](double centerElevation, std::size_t neighborIndex) noexcept -> double {
-        return snapshotInOut.mobileDepthMeters[neighborIndex] > wetConnectivityMinimumDepthMeters
+        return snapshotInOut.mobileDepthMeters[neighborIndex] > detail::wetConnectivityMinimumDepthMeters
                    ? (std::abs(snapshotInOut.surfaceElevationMeters[neighborIndex] - centerElevation) * inverseSpacing)
                    : 0.0;
     };
-
     for (std::uint32_t row = 0U; row < side; ++row) {
         for (std::uint32_t column = 0U; column < side; ++column) {
             const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
             const float depthMeters = snapshotInOut.mobileDepthMeters[cellIndex];
-            if (!(depthMeters > wetConnectivityMinimumDepthMeters)) {
+            if (!(depthMeters > detail::wetConnectivityMinimumDepthMeters)) {
                 continue;
             }
             const double centerElevation = snapshotInOut.surfaceElevationMeters[cellIndex];
@@ -232,15 +168,36 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
         !(snapshotInOut.cellSpacingMeters > 0.0)) {
         return;
     }
-    const std::size_t expectedCells =
-        static_cast<std::size_t>(snapshotInOut.gridSideCells) * static_cast<std::size_t>(snapshotInOut.gridSideCells);
-    if (snapshotInOut.mobileDepthMeters.size() != expectedCells ||
-        snapshotInOut.surfaceElevationMeters.size() != expectedCells) {
+    const std::uint32_t side = snapshotInOut.gridSideCells;
+    const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
+    if (snapshotInOut.mobileDepthMeters.size() != cellCount ||
+        snapshotInOut.surfaceElevationMeters.size() != cellCount) {
         return;
     }
-    std::vector<std::uint8_t> connectedToOpenOcean;
-    computeOpenOceanConnectivityMask(snapshotInOut, connectedToOpenOcean);
-    computeDirectionalWaveExposureField(oceanWaveForcing, connectedToOpenOcean, snapshotInOut);
+
+    bool hasWaveDirection = false;
+    double projectedEast = 0.0;
+    double projectedSouth = 0.0;
+    detail::resolveProjectedWaveDirection(oceanWaveForcing, snapshotInOut, hasWaveDirection, projectedEast,
+                                          projectedSouth);
+
+    thread_local detail::CachedWaveExposureTopology cache{};
+    if (detail::matchesCachedWaveExposureTopology(cache, side, cellCount, hasWaveDirection, projectedEast,
+                                                  projectedSouth, snapshotInOut.mobileDepthMeters)) {
+        snapshotInOut.waveExposureFraction.assign(cache.waveExposureFraction.begin(), cache.waveExposureFraction.end());
+    } else {
+        detail::populateWaveExposureWetMask(snapshotInOut.mobileDepthMeters, cellCount, cache.wetMask);
+        detail::computeOpenOceanConnectivityMaskFromWetMask(side, cache.wetMask, cache.connectedMask,
+                                                            cache.frontierQueue);
+        computeDirectionalWaveExposureField(hasWaveDirection, projectedEast, projectedSouth, cache.connectedMask,
+                                            snapshotInOut);
+        cache.gridSideCells = side;
+        cache.hasWaveDirection = hasWaveDirection;
+        cache.projectedEast = projectedEast;
+        cache.projectedSouth = projectedSouth;
+        cache.waveExposureFraction.assign(snapshotInOut.waveExposureFraction.begin(),
+                                          snapshotInOut.waveExposureFraction.end());
+    }
     computeShallowWaterBreakingFoamField(snapshotInOut);
     snapshotInOut.carriesObstacleAwareWaves = true;
 }

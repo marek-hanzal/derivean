@@ -3,13 +3,9 @@
 struct HeightfieldStageLayout {
     int verticesPerSide;
     int paddedVerticesPerSide;
-    uint primaryElevationBase;
-    uint primaryTemperatureBase;
-    uint primaryAlbedoBase;
-    uint secondaryElevationBase;
-    uint secondaryTemperatureBase;
-    uint secondaryAlbedoBase;
-    float4 blendParameters;
+    uint elevationBase;
+    uint temperatureBase;
+    uint albedoBase;
     float2 chunkOrigin;
     float spacing;
     float radius;
@@ -24,35 +20,17 @@ struct HeightfieldCornerSample {
     float3 radialNormal;
 };
 
-float evaluateCascadeBlendWeight(float2 chart, float radius, float4 blendParameters) {
-    if (blendParameters.z < 0.5 || blendParameters.y <= blendParameters.x) {
-        return 0.0;
-    }
-    const float3 sampleSurfacePoint = projectChart(chart, radius);
-    const float planetDistanceMeters = length(sampleSurfacePoint - uniforms.cascadeAnchorSurfacePointAndReserved.xyz);
-    return smoothstep(blendParameters.x, blendParameters.y, planetDistanceMeters);
-}
-
-float evaluateHeightfieldBlendedElevation(int2 corner, HeightfieldStageLayout layout) {
+float evaluateHeightfieldElevation(int2 corner, HeightfieldStageLayout layout) {
     const uint paddedIndex = uint((corner.y + 1) * layout.paddedVerticesPerSide + (corner.x + 1));
-    const float primaryElevation = loadPackedScalar(layout.primaryElevationBase, paddedIndex);
-    if (layout.blendParameters.z < 0.5) {
-        return primaryElevation;
-    }
-    const float blendWeight = evaluateCascadeBlendWeight(
-        layout.chunkOrigin + float2(corner) * layout.spacing, layout.radius, layout.blendParameters);
-    if (blendWeight <= 0.0) {
-        return primaryElevation;
-    }
-    return lerp(primaryElevation, loadPackedScalar(layout.secondaryElevationBase, paddedIndex), blendWeight);
+    return loadPackedScalar(layout.elevationBase, paddedIndex);
 }
 
 // Symmetric central difference over the 19x19 padded heightfield grid eliminates equal-size border normal creases.
-float3 evaluateHeightfieldBlendedCornerNormal(int2 corner, HeightfieldStageLayout layout) {
-    const float leftElevation = evaluateHeightfieldBlendedElevation(int2(corner.x - 1, corner.y), layout);
-    const float rightElevation = evaluateHeightfieldBlendedElevation(int2(corner.x + 1, corner.y), layout);
-    const float northElevation = evaluateHeightfieldBlendedElevation(int2(corner.x, corner.y - 1), layout);
-    const float southElevation = evaluateHeightfieldBlendedElevation(int2(corner.x, corner.y + 1), layout);
+float3 evaluateHeightfieldCornerNormal(int2 corner, HeightfieldStageLayout layout) {
+    const float leftElevation = evaluateHeightfieldElevation(int2(corner.x - 1, corner.y), layout);
+    const float rightElevation = evaluateHeightfieldElevation(int2(corner.x + 1, corner.y), layout);
+    const float northElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y - 1), layout);
+    const float southElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y + 1), layout);
     const float inverseTwoSpacing = 1.0 / (2.0 * layout.spacing);
     const float slopeEast = (rightElevation - leftElevation) * inverseTwoSpacing;
     const float slopeSouth = (southElevation - northElevation) * inverseTwoSpacing;
@@ -77,30 +55,17 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     return output;
 }
 
-HeightfieldCornerSample sampleBlendedHeightfieldCorner(int2 corner, HeightfieldStageLayout layout) {
+HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLayout layout) {
     const float2 chart = layout.chunkOrigin + float2(corner) * layout.spacing;
     const uint vertexIndex = uint(corner.y * layout.verticesPerSide + corner.x);
-    const float blendWeight = evaluateCascadeBlendWeight(chart, layout.radius, layout.blendParameters);
     HeightfieldCornerSample sample;
-    sample.elevation = evaluateHeightfieldBlendedElevation(corner, layout);
-    const float primaryTemperature = loadPackedScalar(layout.primaryTemperatureBase, vertexIndex);
-    const float primaryAlbedoWord = loadPackedScalar(layout.primaryAlbedoBase, vertexIndex);
-    const float3 primaryAlbedo = unpackSurfaceMatteAlbedo(primaryAlbedoWord);
-    const float primaryLiquidWaterFraction = unpackSurfaceLiquidWaterFraction(primaryAlbedoWord);
-    if (blendWeight > 0.0) {
-        const float secondaryAlbedoWord = loadPackedScalar(layout.secondaryAlbedoBase, vertexIndex);
-        sample.temperatureKelvin =
-            lerp(primaryTemperature, loadPackedScalar(layout.secondaryTemperatureBase, vertexIndex), blendWeight);
-        sample.matteAlbedo = lerp(primaryAlbedo, unpackSurfaceMatteAlbedo(secondaryAlbedoWord), blendWeight);
-        sample.liquidWaterFraction =
-            lerp(primaryLiquidWaterFraction, unpackSurfaceLiquidWaterFraction(secondaryAlbedoWord), blendWeight);
-    } else {
-        sample.temperatureKelvin = primaryTemperature;
-        sample.matteAlbedo = primaryAlbedo;
-        sample.liquidWaterFraction = primaryLiquidWaterFraction;
-    }
+    sample.elevation = evaluateHeightfieldElevation(corner, layout);
+    sample.temperatureKelvin = loadPackedScalar(layout.temperatureBase, vertexIndex);
+    const float albedoWord = loadPackedScalar(layout.albedoBase, vertexIndex);
+    sample.matteAlbedo = unpackSurfaceMatteAlbedo(albedoWord);
+    sample.liquidWaterFraction = unpackSurfaceLiquidWaterFraction(albedoWord);
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
-    sample.radialNormal = evaluateHeightfieldBlendedCornerNormal(corner, layout);
+    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, layout);
     return sample;
 }
 
@@ -111,7 +76,7 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     const uint vertexAttributeWords = uint((verticesPerSide * verticesPerSide + 3) / 4);
     const uint paddedElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
     const uint stageWords = paddedElevationWords + 2u * vertexAttributeWords;
-    const uint record = uniforms.heightfieldOffset + (2u + 2u * stageWords) * instanceIdentifier;
+    const uint record = uniforms.heightfieldOffset + (2u + stageWords) * instanceIdentifier;
     const float4 chunk = loadSurfaceGeometryWord(record);
     const uint coarseEdges = uint(chunk.w);
     const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
@@ -119,13 +84,9 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     HeightfieldStageLayout layout;
     layout.verticesPerSide = verticesPerSide;
     layout.paddedVerticesPerSide = paddedVerticesPerSide;
-    layout.primaryElevationBase = record + 2u;
-    layout.primaryTemperatureBase = layout.primaryElevationBase + paddedElevationWords;
-    layout.primaryAlbedoBase = layout.primaryTemperatureBase + vertexAttributeWords;
-    layout.secondaryElevationBase = layout.primaryAlbedoBase + vertexAttributeWords;
-    layout.secondaryTemperatureBase = layout.secondaryElevationBase + paddedElevationWords;
-    layout.secondaryAlbedoBase = layout.secondaryTemperatureBase + vertexAttributeWords;
-    layout.blendParameters = loadSurfaceGeometryWord(record + 1u);
+    layout.elevationBase = record + 2u;
+    layout.temperatureBase = layout.elevationBase + paddedElevationWords;
+    layout.albedoBase = layout.temperatureBase + vertexAttributeWords;
     layout.chunkOrigin = chunk.xy;
     layout.spacing = chunk.z / float(cellsPerChunkSide);
     layout.radius = radius;
@@ -134,8 +95,8 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     int2 firstCorner;
     int2 secondCorner;
     if (resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner)) {
-        const HeightfieldCornerSample firstSample = sampleBlendedHeightfieldCorner(firstCorner, layout);
-        const HeightfieldCornerSample secondSample = sampleBlendedHeightfieldCorner(secondCorner, layout);
+        const HeightfieldCornerSample firstSample = sampleHeightfieldCorner(firstCorner, layout);
+        const HeightfieldCornerSample secondSample = sampleHeightfieldCorner(secondCorner, layout);
         return buildHeightfieldVertexOutput(
             0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
             normalize(firstSample.radialNormal + secondSample.radialNormal),
@@ -145,7 +106,7 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
             0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), radius,
             0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction));
     }
-    const HeightfieldCornerSample cornerSample = sampleBlendedHeightfieldCorner(firstCorner, layout);
+    const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(firstCorner, layout);
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
         radius, cornerSample.liquidWaterFraction);
