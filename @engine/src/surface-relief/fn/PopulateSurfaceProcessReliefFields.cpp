@@ -85,8 +85,23 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
     }
     const bool hasSurfaceHydrosphere = anySurfaceWater || anyPrecipitation;
 
+    bool anySolidNonAbyssalColumn = false;
+    for (std::size_t index = 0; index < cellCount; ++index) {
+        const double temperatureKelvin = dataInOut.cellSurfaceTemperaturesKelvin[index];
+        const double liquidFraction = static_cast<double>(dataInOut.cellLiquidMassFractions[index]);
+        const double waterDepthMeters =
+            index < dataInOut.hydrosphere.cellWaterDepthMeters.size()
+                ? std::max(0.0, static_cast<double>(dataInOut.hydrosphere.cellWaterDepthMeters[index]))
+                : 0.0;
+        if (temperatureKelvin < 1100.0 && liquidFraction < 0.05 && !(waterDepthMeters > 510.0)) {
+            anySolidNonAbyssalColumn = true;
+            break;
+        }
+    }
+
     processFields.hasAtmosphere = hasAtmosphere;
     processFields.hasSurfaceHydrosphere = hasSurfaceHydrosphere;
+    processFields.hasActiveMultiscaleLandforms = anySolidNonAbyssalColumn;
     processFields.environmentalLapseRateKelvinPerMeter =
         computeAtmosphericEnvironmentalLapseRateKelvinPerMeter(*columns, hasAtmosphere, hasSurfaceHydrosphere);
     processFields.cellSurfaceIronMassFraction.resize(cellCount, 0.0f);

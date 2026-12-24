@@ -14,6 +14,7 @@ namespace derivean::engine::surfaceExplorer {
 // deterministically from committed PlanetColumns state without mutating simulation matter.
 struct SurfaceProcessReliefFields {
     bool valid = false;
+    bool hasActiveMultiscaleLandforms = false;
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
     double environmentalLapseRateKelvinPerMeter = 0.0;
