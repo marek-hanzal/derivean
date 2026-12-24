@@ -32,7 +32,7 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
 }
 
 // Branchless 1D cross-section profile p(u) in [0, 1]: wide flat-floored humid floodplains (u < 0.42), focused narrow
-// terraced arid plateau canyons (effective half-width 0.12 with dead-flat intact mesa rims), and parabolic U-troughs
+// terraced arid plateau canyons (effective half-width 0.08 with dead-flat intact mesa rims), and parabolic U-troughs
 // (Harbor 1992; Whipple & Tucker 1999; docs/credits.md).
 [[nodiscard]] inline DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
                                                       double glacialRatio) noexcept {
@@ -172,6 +172,70 @@ struct FluvialFlowMeanderFrame {
     const DualScalar proximity = 1.0 - smoothStep(fluvialCanyon::tributaryProximityNearDistance,
                                                   fluvialCanyon::tributaryProximityFarDistance, trunkDistance);
     return trunkProfile * (1.0 - (0.58 * tributaryRegimeGate) * proximity * (1.0 - sideProfile));
+}
+
+struct StreamPowerActivitySample {
+    double rawPower = 0.0;
+    double powerSlope = 0.0;
+    ScalarSlopePair activity{};
+};
+
+// Whipple & Tucker (1999) stream power E = K * Q^0.45 * S^0.85 via exact 1D head chain rule.
+[[nodiscard]] inline StreamPowerActivitySample evaluateStreamPowerAndActivity(double headMeters, double regionalSlope,
+                                                                              double streamPowerPrefactor) noexcept {
+    const double slopeSquared = std::max(
+        regionalSlope * regionalSlope + headMeters * headMeters * fluvialCanyon::inverseRegionalReachSquared, 1.0e-24);
+    const double rawPower =
+        streamPowerPrefactor * std::exp(0.5 * fluvialCanyon::streamPowerSlopeExponent *
+                                        std::log(slopeSquared / fluvialCanyon::referenceSlopeGradientSquared));
+    const double powerSlope = fluvialCanyon::streamPowerSlopeExponent * rawPower * headMeters *
+                              fluvialCanyon::inverseRegionalReachSquared / slopeSquared;
+    const auto powerGate = smoothRampWithSlope(0.0, 1.0, rawPower);
+    const auto headGate = smoothRampWithSlope(fluvialCanyon::minimumHeadAboveBaseLevelMeters,
+                                              fluvialCanyon::headActivationUpperMeters, headMeters);
+    return {rawPower, powerSlope, multiplyPairs(headGate, {powerGate.value, powerGate.slope * powerSlope})};
+}
+
+struct AlluvialAggradationResult {
+    DualScalar valleyFloorFlattening{};
+    DualScalar effectiveAggradationWeight{};
+    DualScalar aggradationDelta{};
+};
+
+// Exact product-rule alluvial aggradation on humid flat valley floors applied BEFORE base-level head clamping and
+// incision; coastal aggradation is gated by basin-floor height above water so relief damping never crosses sea level.
+[[nodiscard]] inline AlluvialAggradationResult evaluateAlluvialValleyFloorAggradation(
+    DualScalar trunkDistance, ScalarSlopePair preAggradationActivity, glm::dvec2 unaggradedGradient,
+    DualScalar localTectonic, DualScalar macroPlusBasin, double baseLevel, bool hasNearbyWaterBaseLevel,
+    double solidMask, double channelActivation, double humid, double aridClimate, double glacial,
+    double regionalSlope) noexcept {
+    const double alluvialSlopeGate =
+        1.0 - smoothStep(fluvialCanyon::valleyFloorAlluvialSlopeLowerGradient,
+                         fluvialCanyon::valleyFloorAlluvialSlopeUpperGradient, regionalSlope);
+    if (!(trunkDistance.value < fluvialCanyon::valleyFloorFlatteningOuterDistance) || !(humid > 0.0) ||
+        !(alluvialSlopeGate > 0.0) || !(preAggradationActivity.value > 0.0)) {
+        return {};
+    }
+    const DualScalar valleyFloorFlattening =
+        (solidMask * channelActivation * humid * alluvialSlopeGate * (1.0 - 0.70 * glacial) *
+         (1.0 - 0.85 * aridClimate)) *
+        DualScalar{preAggradationActivity.value, preAggradationActivity.slope * unaggradedGradient} *
+        (1.0 - smoothStep(fluvialCanyon::valleyFloorFlatteningInnerDistance,
+                          fluvialCanyon::valleyFloorFlatteningOuterDistance, trunkDistance));
+    DualScalar shoreSafety{1.0, {0.0, 0.0}};
+    if (hasNearbyWaterBaseLevel) {
+        const ScalarSlopePair shoreRamp = smoothRampWithSlope(fluvialCanyon::valleyFloorAggradationShoreLowerMeters,
+                                                              fluvialCanyon::valleyFloorAggradationShoreUpperMeters,
+                                                              macroPlusBasin.value - baseLevel);
+        shoreSafety = {shoreRamp.value, shoreRamp.slope * macroPlusBasin.gradientEastNorth};
+    }
+    const DualScalar effectiveWeight =
+        (fluvialCanyon::valleyFloorAggradationAttenuation * shoreSafety) * valleyFloorFlattening;
+    const DualScalar aggradationDelta =
+        effectiveWeight.value > 0.0
+            ? DualScalar{-effectiveWeight.value, -effectiveWeight.gradientEastNorth} * localTectonic
+            : DualScalar{};
+    return {valleyFloorFlattening, effectiveWeight, aggradationDelta};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail::fluvial

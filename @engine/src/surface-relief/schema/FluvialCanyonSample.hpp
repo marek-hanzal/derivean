@@ -10,6 +10,7 @@ struct FluvialCanyonSample {
     glm::dvec2 analyticalGradientEastNorth{0.0, 0.0};
     double valleyFloorFlattening = 0.0;
     glm::dvec2 valleyFloorFlatteningGradientEastNorth{0.0, 0.0};
+    double appliedAggradationWeight = 0.0;
     float canyonWallExposure = 0.0f;
     float riparianWetnessBoost = 0.0f;
     float alluvialFloorWeight = 0.0f;

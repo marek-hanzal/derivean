@@ -193,28 +193,41 @@ namespace derivean::engine::test {
         return false;
     }
 
-    // 3b. Inland coastal plain (+60 m ASL, gentle sheltered slope) must have exact 0.0 m planform modulation.
-    {
-        surfaceExplorer::CoastalAndAeolianReliefQuery inlandCoastalPlain{};
-        inlandCoastalPlain.surfaceDirectionUnit = origin;
-        inlandCoastalPlain.planetRadiusMeters = radiusMeters;
-        inlandCoastalPlain.planetSeed = 104729U;
-        inlandCoastalPlain.preCoastalElevationMeters = 60.0;
-        inlandCoastalPlain.waterSurfaceElevationMeters = 0.0;
-        inlandCoastalPlain.preCoastalGradientEast = 0.002;
-        inlandCoastalPlain.significantWaveHeightMeters = 0.3;
-        inlandCoastalPlain.wetDomainWeight = 1.0;
-        inlandCoastalPlain.hasNearbyWater = true;
-        inlandCoastalPlain.hasAtmosphere = true;
-        inlandCoastalPlain.process.macroSlopeMagnitude = 0.002f;
-        inlandCoastalPlain.process.brittleDamage = 0.70f;
-        inlandCoastalPlain.process.sandAccumulationPotential = 0.80f;
-        const auto inlandSample = surfaceExplorer::evaluateCoastalAndAeolianRelief(inlandCoastalPlain);
-        if (inlandSample.coastalElevationDeltaMeters != 0.0) {
-            std::fprintf(stderr,
-                         "[FAIL] CoastalAndAeolianTests: +60 m inland coastal plain retained planform delta=%.4f m\n",
-                         inlandSample.coastalElevationDeltaMeters);
-            return false;
+    // 3b. Inland coastal plain (+60 m ASL, gentle sheltered slope) must have exact 0.0 m coastal modulation and
+    //     zero sea-cliff noise leakage across an entire 11x11 (10 km x 10 km) spatial grid (both sandy and rocky).
+    for (const bool rockyInlandPlain : {false, true}) {
+        for (int row = -5; row <= 5; ++row) {
+            for (int column = -5; column <= 5; ++column) {
+                const double eastMeters = static_cast<double>(column) * 1'000.0;
+                const double northMeters = static_cast<double>(row) * 1'000.0;
+                surfaceExplorer::CoastalAndAeolianReliefQuery inlandCoastalPlain{};
+                inlandCoastalPlain.surfaceDirectionUnit =
+                    glm::normalize(origin + frame.eastUnit * (eastMeters / radiusMeters) +
+                                   frame.northUnit * (northMeters / radiusMeters));
+                inlandCoastalPlain.planetRadiusMeters = radiusMeters;
+                inlandCoastalPlain.planetSeed = 104729U;
+                inlandCoastalPlain.preCoastalElevationMeters = 60.0;
+                inlandCoastalPlain.waterSurfaceElevationMeters = 0.0;
+                inlandCoastalPlain.preCoastalGradientEast = 0.002;
+                inlandCoastalPlain.significantWaveHeightMeters = 0.3;
+                inlandCoastalPlain.wetDomainWeight = 1.0;
+                inlandCoastalPlain.hasNearbyWater = true;
+                inlandCoastalPlain.hasAtmosphere = true;
+                inlandCoastalPlain.process.macroSlopeMagnitude = 0.002f;
+                inlandCoastalPlain.process.brittleDamage = rockyInlandPlain ? 0.10f : 0.70f;
+                inlandCoastalPlain.process.sandAccumulationPotential = rockyInlandPlain ? 0.0f : 0.80f;
+                const auto inlandSample = surfaceExplorer::evaluateCoastalAndAeolianRelief(inlandCoastalPlain);
+                if (inlandSample.coastalElevationDeltaMeters != 0.0 || inlandSample.seaCliffRatio != 0.0f ||
+                    inlandSample.gradientEast != 0.0 || inlandSample.gradientNorth != 0.0) {
+                    std::fprintf(stderr,
+                                 "[FAIL] CoastalAndAeolianTests: +60 m inland coastal plain (rocky=%d row=%d col=%d) "
+                                 "leaked coastal delta=%.4f m cliffRatio=%.4f\n",
+                                 static_cast<int>(rockyInlandPlain), row, column,
+                                 inlandSample.coastalElevationDeltaMeters,
+                                 static_cast<double>(inlandSample.seaCliffRatio));
+                    return false;
+                }
+            }
         }
     }
 

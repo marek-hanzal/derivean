@@ -158,9 +158,11 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                                    query.planetSeed != 0U ? query.planetSeed : tectonicDefaultSeedSalt};
 
     double totalElevation = 0.0;
+    double basinFloorOffsetMeters = 0.0;
     glm::dvec2 totalGradient{0.0, 0.0};
     const auto accumulate = [&](double weight, const TectonicComponentContribution& contribution) noexcept {
         totalElevation += weight * contribution.elevationMeters;
+        basinFloorOffsetMeters += weight * contribution.basinFloorOffsetMeters;
         totalGradient += weight * contribution.gradientEastNorth;
         return contribution.activity;
     };
@@ -229,9 +231,12 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                          0.55 * std::max(faultExposure, weights.rift * riftWall) * (0.35 + 0.65 * lowerApron);
     const double breccia = std::max(weights.fault * (0.30 + 0.70 * faultWall), 0.55 * weights.rift * riftWall) *
                            (0.45 + 0.55 * ramp(tectonicDamageBrecciaBounds, weights.effectiveDamage));
-    return {totalElevation, totalGradient, static_cast<float>(unit(bedrock * weights.submergedScale)),
-            static_cast<float>(unit(talus * weights.subaerialScale)),
-            static_cast<float>(unit(breccia * weights.submergedScale))};
+    return {.elevationDeltaMeters = totalElevation,
+            .basinFloorOffsetMeters = basinFloorOffsetMeters,
+            .analyticalGradientEastNorth = totalGradient,
+            .exposedBedrockBoost = static_cast<float>(unit(bedrock * weights.submergedScale)),
+            .talusScreeHint = static_cast<float>(unit(talus * weights.subaerialScale)),
+            .fractureBrecciaWeight = static_cast<float>(unit(breccia * weights.submergedScale))};
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -32,6 +32,8 @@ struct FluvialCanyonQuery {
     double liquidMassFraction = 0.0;
     SurfaceProcessPointSample processSample{};
     bool hasSurfaceHydrosphere = false;
+    double aggradableLocalTectonicMeters = 0.0;
+    glm::dvec2 aggradableLocalTectonicGradientEastNorth{0.0, 0.0};
 };
 
 // Evaluates continuous physics-driven multiscale 3D fluvial canyons, branching valleys, parabolic glacial troughs,
@@ -205,6 +207,23 @@ struct QuinticLatticeBasis {
 [[nodiscard]] inline DualScalar sampleQuinticNoise(const WarpedSpatialPoint& point, double inverseWavelength,
                                                    std::uint64_t seed) noexcept {
     return evaluateQuinticChannel(buildQuinticLatticeBasis(point.value, inverseWavelength, seed), 0U, point);
+}
+
+inline void evaluateCliffBenchAndTalus(double headMeters, const glm::dvec2& wallGradient, bool hasNearbyWaterBaseLevel,
+                                       double intact, double damage, DualScalar& cliffBenchOut,
+                                       double& macroTalusOut) noexcept {
+    const double wallSlope = glm::length(wallGradient);
+    const auto shore = hasNearbyWaterBaseLevel
+                           ? smoothRampWithSlope(0.0, fluvialCanyon::subaerialShoreRampUpperMeters, headMeters)
+                           : ScalarSlopePair{1.0, 0.0};
+    const double cliffScale =
+        smoothStep(fluvialCanyon::cliffCaprockLowerSlope, fluvialCanyon::cliffCaprockUpperSlope, wallSlope) * intact;
+    cliffBenchOut = {cliffScale * shore.value, (cliffScale * shore.slope) * wallGradient};
+    macroTalusOut =
+        shore.value * smoothStep(fluvialCanyon::cliffTalusLowerSlope, fluvialCanyon::cliffTalusPeakSlope, wallSlope) *
+        (1.0 -
+         0.55 * smoothStep(fluvialCanyon::cliffTalusCriticalSlope, fluvialCanyon::cliffTalusSheerSlope, wallSlope)) *
+        (0.45 + 0.55 * damage);
 }
 
 } // namespace detail::fluvial

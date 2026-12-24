@@ -10,6 +10,7 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 struct TectonicComponentContribution {
     double elevationMeters = 0.0;
+    double basinFloorOffsetMeters = 0.0;
     glm::dvec2 gradientEastNorth{0.0, 0.0};
     double activity = 0.0;
     ScalarTangentGradient activityMask{};
@@ -40,7 +41,11 @@ struct TectonicLocalFrame {
         evaluateTectonicRampWithSlope(tectonicMassifEnvelopeBounds, massifSignal.value);
     const ScalarTangentGradient massifEnvelope{massifRamp.value, massifRamp.slope * massifSignal.gradientEastNorth};
     if (!(massifEnvelope.value > 0.0)) {
-        return {-zeroMeanOffsetMeters, {0.0, 0.0}, 0.0, massifEnvelope};
+        return {.elevationMeters = -zeroMeanOffsetMeters,
+                .basinFloorOffsetMeters = -zeroMeanOffsetMeters,
+                .gradientEastNorth = {0.0, 0.0},
+                .activity = 0.0,
+                .activityMask = massifEnvelope};
     }
 
     const double sharpness = tectonicOrogenBaseRidgeSharpness + tectonicOrogenGlacierSharpnessBoost * glacierSharpening;
@@ -77,9 +82,12 @@ struct TectonicLocalFrame {
                                              (octave.modulationGain * ridge.value) * ridgeZero.gradientEastNorth);
         ridgeActivity += index < 3U ? (0.5 * ridge.value) : 0.0;
     }
-    return {massifEnvelope.value * massifHeightMeters - zeroMeanOffsetMeters,
-            massifEnvelope.value * massifHeightGradient + massifHeightMeters * massifEnvelope.gradientEastNorth,
-            massifEnvelope.value * ridgeActivity, massifEnvelope};
+    return {.elevationMeters = massifEnvelope.value * massifHeightMeters - zeroMeanOffsetMeters,
+            .basinFloorOffsetMeters = -zeroMeanOffsetMeters,
+            .gradientEastNorth =
+                massifEnvelope.value * massifHeightGradient + massifHeightMeters * massifEnvelope.gradientEastNorth,
+            .activity = massifEnvelope.value * ridgeActivity,
+            .activityMask = massifEnvelope};
 }
 
 [[nodiscard]] inline TectonicComponentContribution evaluateSteppedScarpPair(
@@ -89,10 +97,11 @@ struct TectonicLocalFrame {
         const double inverseMagnitude = 1.0 / std::sqrt(1.0 + scaled * scaled);
         const double activity = inverseMagnitude * inverseMagnitude;
         const glm::dvec2 activityGradient = (-2.0 * steepness * scaled * activity * activity) * input.gradientEastNorth;
-        return TectonicComponentContribution{scaled * inverseMagnitude,
-                                             (steepness * activity * inverseMagnitude) * input.gradientEastNorth,
-                                             activity,
-                                             {activity, activityGradient}};
+        return TectonicComponentContribution{.elevationMeters = scaled * inverseMagnitude,
+                                             .gradientEastNorth =
+                                                 (steepness * activity * inverseMagnitude) * input.gradientEastNorth,
+                                             .activity = activity,
+                                             .activityMask = {activity, activityGradient}};
     };
     const ScalarTangentGradient signalZero = evaluateStrikeAlignedNoise(
         frame.worldPoint, descriptor.primaryWavelengthMeters, descriptor.primaryInverseWavelengthMeters,
@@ -120,13 +129,13 @@ struct TectonicLocalFrame {
     const double primaryGain = descriptor.primaryAmplitudeMeters;
     const double secondaryGain = descriptor.secondaryAmplitudeMeters;
     const double tilt = descriptor.primaryTiltSlope;
-    return {primaryGain * (stepZero.elevationMeters - tilt * signalZero.value) +
-                secondaryGain * secondaryGateValue * secondary.elevationMeters,
-            primaryGain * (stepZero.gradientEastNorth - tilt * signalZero.gradientEastNorth) +
-                secondaryGain * (secondaryGateValue * secondary.gradientEastNorth +
-                                 secondary.elevationMeters * secondaryGateGradient),
-            std::max(stepZero.activity, descriptor.secondaryActivityWeight * secondary.activity),
-            stepZero.activityMask};
+    return {.elevationMeters = primaryGain * (stepZero.elevationMeters - tilt * signalZero.value) +
+                               secondaryGain * secondaryGateValue * secondary.elevationMeters,
+            .gradientEastNorth = primaryGain * (stepZero.gradientEastNorth - tilt * signalZero.gradientEastNorth) +
+                                 secondaryGain * (secondaryGateValue * secondary.gradientEastNorth +
+                                                  secondary.elevationMeters * secondaryGateGradient),
+            .activity = std::max(stepZero.activity, descriptor.secondaryActivityWeight * secondary.activity),
+            .activityMask = stepZero.activityMask};
 }
 
 [[nodiscard]] inline TectonicComponentContribution evaluateAngularRockCrags(const SphericalTangentVector& worldPoint,
@@ -141,9 +150,9 @@ struct TectonicLocalFrame {
     const double inverseBevelRoot = 1.0 / std::sqrt(bevelDenominator);
     const double bevelValue = tectonicCragFacetBevelWeight * signal.value * inverseBevelRoot;
     const double bevelSlope = tectonicCragFacetBevelWeight * inverseBevelRoot / bevelDenominator;
-    return {amplitudeMeters * (creaseValue + bevelValue),
-            (amplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
-            clampTectonicUnit(1.0 - creaseRoot)};
+    return {.elevationMeters = amplitudeMeters * (creaseValue + bevelValue),
+            .gradientEastNorth = (amplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
+            .activity = clampTectonicUnit(1.0 - creaseRoot)};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

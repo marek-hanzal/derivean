@@ -48,8 +48,12 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
                              cliffSlopeWeight * quinticStep(cliffSlopeGradientRamp, macroCoastalSlope) +
                              0.10 * (1.0 - damage) - 0.12 * clampUnit(process.sandAccumulationPotential) -
                              0.05 * clampUnit(process.felsicSilicateFraction) * damage;
-    const auto cliffRatio =
-        quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) * (1.85 * cliffHeadlandWeight));
+    const double cliffForcingContext = std::clamp(quinticStep(cliffForcingWaveRamp, waveHeight) +
+                                                      quinticStep(cliffForcingSlopeRamp, macroCoastalSlope),
+                                                  0.0, 1.0);
+    const auto cliffRatio = quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) *
+                                                                                (1.85 * cliffHeadlandWeight)) *
+                            cliffForcingContext;
     // Sunamura (1992) wave-cut shore platform, horizontally shifted headland buttresses/clefts, and cliff strata
     // ledges.
     const auto cliffCragGate = quinticRamp(seaCliffCragGateRamp, cliffRatio);
