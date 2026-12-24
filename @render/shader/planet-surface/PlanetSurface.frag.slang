@@ -187,8 +187,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);
         const float farFieldWaveExposure = resolveClipmapShelteredWaterWaveExposure(
-            uniforms, waterChartPointMeters, chartPositionMeters, input.materialCoordinatesMeters.y, planetRadiusMeters,
-            1.0, unusedDominantWindChartUnit);
+            uniforms, waterChartPointMeters, chartPositionMeters, surfaceElevationMeters, planetRadiusMeters, 1.0,
+            unusedDominantWindChartUnit);
         float unresolvedWaveSlopeVariance = 0.0015;
         const float3 waterNormal = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, surfaceNormal, radialUp,
