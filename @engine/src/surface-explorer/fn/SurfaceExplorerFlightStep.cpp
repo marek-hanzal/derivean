@@ -85,10 +85,8 @@ std::optional<double> computeFreeAirFlightStepSeconds(const SurfaceExplorer& exp
             double sampleGround = 0.0;
             if (highSpeedFlight) {
                 std::uint32_t hint = invalidDelaunayTriangleHint;
-                sampleGround = surfaceVoxelColumnElevationMeters(
-                    sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, nullptr, &highSpeedOptions, nullptr,
-                                                true)
-                        .column);
+                static_cast<void>(sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, &sampleGround,
+                                                              &highSpeedOptions, nullptr, true));
             } else {
                 sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
             }

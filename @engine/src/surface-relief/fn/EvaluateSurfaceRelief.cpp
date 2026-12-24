@@ -71,7 +71,11 @@ SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief, glm::dv
 
 double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief, glm::dvec3 surfaceDirection,
                                           double /*radiusMeters*/) noexcept {
-    return surfaceVoxelColumnElevationMeters(sampleSurfaceVoxelColumn(relief, surfaceDirection));
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    double continuousElevationMeters = 0.0;
+    static_cast<void>(sampleSurfaceReliefWithHint(relief, surfaceDirection, triangleHint, &continuousElevationMeters,
+                                                  nullptr, nullptr, true));
+    return continuousElevationMeters;
 }
 
 } // namespace derivean::engine::surfaceExplorer

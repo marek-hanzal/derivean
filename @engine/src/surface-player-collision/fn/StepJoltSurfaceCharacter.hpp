@@ -70,7 +70,7 @@ namespace derivean::engine::surfaceExplorer {
         const auto startGroundState = character.GetGroundState();
         const bool startDirectlyOnGround =
             startGroundState == JPH::CharacterBase::EGroundState::OnGround && verticalMetersPerSecond <= 0.0;
-        // Leaving a horizontal voxel step edge after a grounded step still allows StickToFloor to step down smoothly.
+        // Leaving a ridge crest after a grounded step still allows StickToFloor to follow downward slopes smoothly.
         const bool steppedOffGroundedEdge =
             !startDirectlyOnGround && wasGrounded && verticalMetersPerSecond == 0.0 && !jumping;
         startedOnGround = startDirectlyOnGround || steppedOffGroundedEdge;
@@ -81,16 +81,19 @@ namespace derivean::engine::surfaceExplorer {
         JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         const float stairHeight =
             maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerContactToleranceMeters;
+        const float stickToFloorDepthMeters =
+            static_cast<float>(maximumWalkingStepHeightMeters + surfacePlayerContactToleranceMeters);
         settings.mWalkStairsStepUp =
             startDirectlyOnGround && !jumping ? JPH::Vec3{0.0f, stairHeight, 0.0f} : JPH::Vec3::sZero();
-        settings.mStickToFloorStepDown = groundedForStep ? JPH::Vec3{0.0f, -stairHeight, 0.0f} : JPH::Vec3::sZero();
+        settings.mStickToFloorStepDown =
+            groundedForStep ? JPH::Vec3{0.0f, -stickToFloorDepthMeters, 0.0f} : JPH::Vec3::sZero();
         settings.mWalkStairsStepForwardTest = static_cast<float>(0.8 * surfaceVoxelHeightMeters);
         const auto averageVerticalSpeed =
             groundedForStep ? 0.0f : static_cast<float>(0.5 * (previousSpeed + verticalSpeed));
         character.SetLinearVelocity(horizontal + JPH::Vec3{0.0f, averageVerticalSpeed, 0.0f});
         character.ExtendedUpdate(stepSeconds, gravity, settings, {}, {}, {}, {}, allocator);
         if (groundedForStep && character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround) {
-            character.StickToFloor(JPH::Vec3{0.0f, -stairHeight, 0.0f}, {}, {}, {}, {}, allocator);
+            character.StickToFloor(JPH::Vec3{0.0f, -stickToFloorDepthMeters, 0.0f}, {}, {}, {}, {}, allocator);
         }
         const auto endGroundState = character.GetGroundState();
         const bool endedDirectlyOnGround = endGroundState == JPH::CharacterBase::EGroundState::OnGround;

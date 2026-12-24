@@ -2,7 +2,6 @@
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
-#include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
@@ -11,8 +10,8 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Keep uniform tiles as columns until we know whether the whole patch is flat.
-using SurfaceCollisionTile = std::variant<SurfaceVoxelColumn, JPH::RefConst<JPH::Shape>>;
+// Keep uniform flat tiles as a single elevation in meters until we know whether the whole patch is flat.
+using SurfaceCollisionTile = std::variant<float, JPH::RefConst<JPH::Shape>>;
 
 [[nodiscard]] constexpr int computeSurfaceCollisionPatchReach(int chunkEdgeMeters) noexcept {
     int candidate = 1;

@@ -2,23 +2,31 @@
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
-#include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <array>
+#include <cstdint>
 #include <glm/vec2.hpp>
+
+namespace derivean::simulation::crustalImpacts {
+struct RegionalImpactCraterSet;
+}
 
 namespace derivean::engine::surfaceExplorer {
 
+struct PlanetarySurfaceRelief;
+struct SingleDelaunayTriangleRegion;
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
 namespace detail {
 
 inline constexpr int surfaceCollisionTileWidth = static_cast<int>(cellsPerSurfaceChunkSide);
+inline constexpr int surfaceCollisionTileVerticesPerSide = surfaceCollisionTileWidth + 1;
 inline constexpr float surfaceCollisionCellMeters = 1.0f / static_cast<float>(surfaceCellsPerMeter);
-using SurfaceCollisionTileColumns =
-    std::array<std::array<SurfaceVoxelColumn, surfaceCollisionTileWidth + 2>, surfaceCollisionTileWidth + 2>;
+inline constexpr double surfaceCollisionUniformToleranceMeters = 1.0e-4;
+using SurfaceCollisionTileElevations =
+    std::array<std::array<float, surfaceCollisionTileVerticesPerSide>, surfaceCollisionTileVerticesPerSide>;
 
 struct DynamicCollisionOverlayOverlap {
     bool touchesLocalFlow = false;
@@ -30,7 +38,18 @@ struct DynamicCollisionOverlayOverlap {
     const SurfaceRelief& relief, const SurfaceExplorer& explorer, double radiusMeters, glm::dvec2 minimumChartMeters,
     glm::dvec2 maximumChartMeters) noexcept;
 
-[[nodiscard]] JPH::RefConst<JPH::Shape> buildMixedSurfaceCollisionTileShape(const SurfaceCollisionTileColumns& columns);
+[[nodiscard]] double sampleSurfaceCollisionCornerElevationMeters(
+    const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
+    double radiusMeters, glm::ivec2 cornerCell, bool touchesDynamicOverlay, std::uint32_t& triangleHintInOut,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    const SingleDelaunayTriangleRegion* singleTriangle) noexcept;
+
+[[nodiscard]] JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(
+    const SurfaceCollisionTileElevations& elevations);
+
+[[nodiscard]] SurfaceCollisionTile finalizeSurfaceCollisionTile(const SurfaceCollisionTileElevations& elevations,
+                                                                double minimumElevationMeters,
+                                                                double maximumElevationMeters);
 
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile);
 
