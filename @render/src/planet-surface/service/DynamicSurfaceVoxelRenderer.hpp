@@ -38,6 +38,7 @@ class DynamicSurfaceVoxelRenderer {
 
     void draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands, const PlanetSurfaceUniforms& uniforms,
               bool useLinearHdrPipeline) const noexcept;
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
         return uploadedInstanceCount_;
@@ -58,6 +59,7 @@ class DynamicSurfaceVoxelRenderer {
     std::array<DynamicBoulderInstanceBucket, dynamicBoulderArchetypeCount> archetypeBuckets_{};
     std::uint32_t capacityBytes_ = 0U;
     std::uint32_t uploadedInstanceCount_ = 0U;
+    bool hasPendingBoulderAtlasUpload_ = false;
 };
 
 } // namespace world

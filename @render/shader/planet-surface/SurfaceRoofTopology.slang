@@ -87,9 +87,11 @@ float evaluateEdgePreservingAxisSlope(float backwardElevation, float centerEleva
     const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
     const float slopeForward = (forwardElevation - centerElevation) * inverseSpacing;
     const float slopeCentral = 0.5 * (slopeBackward + slopeForward);
+    const float inverseBackwardLength = rsqrt(1.0 + slopeBackward * slopeBackward);
+    const float inverseForwardLength = rsqrt(1.0 + slopeForward * slopeForward);
     const float cosineKink =
-        (1.0 + slopeBackward * slopeForward) *
-        rsqrt((1.0 + slopeBackward * slopeBackward) * (1.0 + slopeForward * slopeForward));
+        (inverseBackwardLength * inverseForwardLength) +
+        (slopeBackward * inverseBackwardLength) * (slopeForward * inverseForwardLength);
     const float angularKink = saturate(1.0 - cosineKink);
     const float kinkWeight = smoothstep(0.035, 0.20, angularKink);
     const float slopeProduct = slopeBackward * slopeForward;

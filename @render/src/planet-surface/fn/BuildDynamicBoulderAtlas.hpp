@@ -10,7 +10,8 @@
 namespace derivean::render::world {
 
 // Builds the static eight-archetype dual-contoured faceted rock boulder atlas centered at the origin with unit
-// equivalent diameter and 32-degree creased normals (Ju et al. 2002; Schaefer & Warren 2004; docs/credits.md).
+// equivalent diameter and 32-degree creased normals (Ju et al. 2002; Schaefer & Warren 2002, TR02-408;
+// docs/credits.md).
 [[nodiscard]] inline DynamicBoulderAtlasData buildDynamicBoulderAtlasData() {
     DynamicBoulderAtlasData atlas{};
     atlas.packedVertexWords.reserve(8192U);

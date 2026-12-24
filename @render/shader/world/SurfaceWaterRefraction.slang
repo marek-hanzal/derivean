@@ -74,10 +74,20 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             rawDepthBounds.r, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine);
         const float rawFarOpaqueRayDistanceMeters = reconstructRayDistanceFromReversedZDepth(
             rawDepthBounds.g, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine);
+        const float rawNearVerticalDepthMeters =
+            max(-dot(eyeRayUnit * rawNearOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters, radialUpUnit), 0.0);
+        const float rawFarVerticalDepthMeters =
+            max(-dot(eyeRayUnit * rawFarOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters, radialUpUnit), 0.0);
+        // Reject water-elevation opaque borders (combined-pass 64 m ocean chunks or floating sea ice at depth ~ 0 m)
+        // when the water column itself exceeds 0.5 m so partially-solid 2x2 edge blocks never lose volume absorption.
+        const float minimumBorderSeabedDepthMeters =
+            (opticalDepthHintMeters > 0.5 && waterPresenceWeight > 0.99) ? 0.08 : 0.0;
         const bool rawNearSampleHitSolid = (rawNearOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05) &&
-                                           (rawNearOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
+                                           (rawNearOpaqueRayDistanceMeters < farPlaneMeters * 0.98) &&
+                                           (rawNearVerticalDepthMeters >= minimumBorderSeabedDepthMeters);
         const bool rawFarSampleHitSolid = (rawFarOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05) &&
-                                          (rawFarOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
+                                          (rawFarOpaqueRayDistanceMeters < farPlaneMeters * 0.98) &&
+                                          (rawFarVerticalDepthMeters >= minimumBorderSeabedDepthMeters);
         const float subBlockFarWeight =
             computeSubBlockFarDepthWeight(clipPositionPixels, viewProjection, eyeRayUnit, radialUpUnit);
         const float rawOpaqueRayDistanceMeters =
@@ -86,9 +96,10 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
                 : (rawFarSampleHitSolid ? rawFarOpaqueRayDistanceMeters : rawNearOpaqueRayDistanceMeters);
         const bool rawSampleHitSolid = rawFarSampleHitSolid || rawNearSampleHitSolid;
         const float rawUnderwaterViewPathMeters = max(rawOpaqueRayDistanceMeters - waterRayDistanceMeters, 0.0);
-        const float3 rawHitOffsetFromEyeMeters = eyeRayUnit * rawOpaqueRayDistanceMeters;
         const float rawVerticalDepthMeters = rawSampleHitSolid
-            ? max(-dot(rawHitOffsetFromEyeMeters - surfaceOffsetFromEyeMeters, radialUpUnit), 0.0)
+            ? ((rawNearSampleHitSolid && rawFarSampleHitSolid)
+                   ? lerp(rawNearVerticalDepthMeters, rawFarVerticalDepthMeters, subBlockFarWeight)
+                   : (rawFarSampleHitSolid ? rawFarVerticalDepthMeters : rawNearVerticalDepthMeters))
             : max(opticalDepthHintMeters, 0.0);
 
         // Foreshorten the 3D Snell refraction probe along the underwater ray and feather smoothly to 0 over a 4%

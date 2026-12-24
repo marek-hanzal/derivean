@@ -235,6 +235,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     waterSurfaceRenderer_.finishSubmission(wasSubmitted);
+    dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

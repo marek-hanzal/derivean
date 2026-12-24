@@ -14,6 +14,23 @@ struct SurfaceMicroReliefSample {
     float refinedSnowIceCover;
 };
 
+// Band-limited asymmetric stepped stratigraphic caprock ledge (steep riser + flat bench) whose sharpness relaxes
+// smoothly when vertical pixel footprint approaches wavelength (zero curved-cliff zebra Moire).
+float2 evaluateSteppedStratigraphicLedgeOneDimensional(float elevationMeters, float wavelengthMeters,
+    float effectiveVerticalFootprintMeters, uint layerSalt) {
+    const float scaledElevation = elevationMeters / wavelengthMeters;
+    const float layerFloor = floor(scaledElevation);
+    const uint baseLayer = asuint(int(layerFloor) + 0x20000000);
+    const float lowerValue = surfaceGrainHash(uint3(baseLayer, layerSalt, 193u)) * 2.0 - 1.0;
+    const float upperValue = surfaceGrainHash(uint3(baseLayer + 1u, layerSalt, 193u)) * 2.0 - 1.0;
+    const float stepGain = clamp(wavelengthMeters / max(4.0 * effectiveVerticalFootprintMeters, wavelengthMeters * 0.12), 1.0, 6.0);
+    const float riserParameter = saturate(((scaledElevation - layerFloor) - 0.18 * (1.0 - 1.0 / stepGain)) * stepGain);
+    const float fade = riserParameter * riserParameter * riserParameter * (riserParameter * (6.0 * riserParameter - 15.0) + 10.0);
+    const float fadeDerivative = 30.0 * riserParameter * riserParameter * (riserParameter - 1.0) * (riserParameter - 1.0);
+    const float dampedStepSlope = stepGain / (1.0 + 0.30 * (stepGain - 1.0));
+    return float2(lerp(lowerValue, upperValue, fade), (upperValue - lowerValue) * (fadeDerivative * dampedStepSlope) / wavelengthMeters);
+}
+
 SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     float3 voxelCoordinates, uint2 originCells, float surfaceElevationMeters, float horizontalFootprintMeters,
     float verticalFootprintMeters, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
@@ -56,6 +73,10 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
     float unresolvedVariance = 0.0;
     float macroWarpNoise = 0.0;
+    float3 mediumNoiseGradient = float3(0.0, 0.0, 0.0);
+    float coarseNoiseValue = 0.0;
+    float3 coarseNoiseGradient = float3(0.0, 0.0, 0.0);
+    float3 macroNoiseGradient = float3(0.0, 0.0, 0.0);
 
     // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
     const float weightFine =
@@ -78,6 +99,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float4 sampleMedium = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 19u, 6u, uint3(211u, 131u, 37u));
         signedAlbedoNoise += 0.30 * mediumScalePreference * sampleMedium.x * weightMedium;
         combinedGradientChart += sampleMedium.yzw * (mediumSlopeAmplitude * weightMedium);
+        mediumNoiseGradient = sampleMedium.yzw * weightMedium;
     }
 
     // Octave 2 (~4.27 m): rock outcrop blocks, talus facets, and wind-scoured snow sastrugi.
@@ -89,6 +111,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         signedAlbedoNoise += 0.26 * coarseScalePreference * sampleCoarse.x * weightCoarse;
         combinedGradientChart += sampleCoarse.yzw * (coarseSlopeAmplitude * weightCoarse);
         macroWarpNoise += 0.45 * sampleCoarse.x * weightCoarse;
+        coarseNoiseValue = sampleCoarse.x * weightCoarse;
+        coarseNoiseGradient = sampleCoarse.yzw * weightCoarse;
     }
 
     // Octave 3 (~22.26 m): broad geological weathering, snowdrift undulations, & lateral strata dip warp.
@@ -100,6 +124,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         combinedGradientChart +=
             sampleMacro.yzw * (0.055 * macroRegolithNormalScale * sastrugiMacroPreference * driftReliefAttenuation * weightMacro);
         macroWarpNoise += 1.90 * sampleMacro.x * weightMacro;
+        macroNoiseGradient = sampleMacro.yzw * weightMacro;
     }
 
     // Smooth division-free sub-vertex snow drift/scour breakup inside vertex transition zones (exact 0 and 1 untouched).
@@ -155,7 +180,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     const RockCleavageReliefSample cleavageRelief = evaluateExposedBedrockCleavageRelief(
         biasedVoxelCell, voxelFraction, surfaceNormalUnit, radialUpUnit, effectiveFootprintMeters,
         effectiveVerticalFootprintMeters, eyeDistanceMeters, float4(surfaceOpticalChannels.xyz, snowIceCover),
-        clampedGrainScale);
+        clampedGrainScale, steepness, coarseNoiseValue, coarseNoiseGradient, mediumNoiseGradient, macroNoiseGradient);
     combinedGradientChart += cleavageRelief.cleavageGradientChart;
     unresolvedVariance += cleavageRelief.unresolvedCleavageVariance;
 
