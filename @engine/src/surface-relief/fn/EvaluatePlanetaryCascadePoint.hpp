@@ -121,6 +121,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .planetSeed = relief.planetSeed,
                 .surfaceTemperatureKelvin = static_cast<double>(surfaceTemperatureKelvin),
                 .cachedProcessCorners = cachedProcessCorners,
+                .cellDirections = relief.grid ? std::span<const core::Vector3Double>(relief.grid->cellDirections)
+                                              : std::span<const core::Vector3Double>{},
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
     }

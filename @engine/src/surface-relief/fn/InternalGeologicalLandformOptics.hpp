@@ -71,6 +71,7 @@ inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOptics
     const double beachSandWeight = std::clamp(static_cast<double>(landform.beachSandWeight), 0.0, 1.0);
     const double duneSandWeight = std::clamp(static_cast<double>(landform.duneSandWeight), 0.0, 1.0);
     const double shorePlatformWeight = std::clamp(static_cast<double>(landform.shorePlatformWeight), 0.0, 1.0);
+    const double seaCliffWeight = std::clamp(static_cast<double>(landform.seaCliffExposureWeight), 0.0, 1.0);
 
     const auto mixScalar = [](double first, double second, double weight) noexcept -> double {
         return first + weight * (second - first);
@@ -103,14 +104,24 @@ inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOptics
         exposedBedrockStrataInOut *= (1.0 - 0.85 * sandOverlayWeight);
     }
 
-    // Wave-cut shore platform strips regolith/sand to dark bare bedrock near waterline; coastal swash wet darkening
-    // runs once downstream in applyOceanAndSeaIceSurfaceOverlay without double-darkening dryBedAlbedoRgb.
+    // Dark weathered coastal sea cliffs and wave-cut shore platforms strip regolith/sand to dark slate/basalt bedrock;
+    // coastal swash wet darkening runs once downstream in applyOceanAndSeaIceSurfaceOverlay.
+    if (seaCliffWeight > 1.0e-4) {
+        const glm::vec3 weatheredCliffTarget =
+            glm::min(weatheredCoastalCliffAlbedoRgb, baseBedrockAlbedo * 0.92f + glm::vec3{0.03f});
+        const double blend = 0.78 * seaCliffWeight;
+        surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, weatheredCliffTarget, static_cast<float>(blend));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.76, 0.65 * seaCliffWeight);
+        surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, baseBedrockGrainScale, 0.75 * seaCliffWeight);
+        exposedBedrockStrataInOut = std::max(exposedBedrockStrataInOut, 0.90 * seaCliffWeight);
+    }
     if (shorePlatformWeight > 1.0e-4) {
+        const glm::vec3 splashBaseAlbedo = glm::min(baseBedrockAlbedo * 0.72f, weatheredCoastalCliffAlbedoRgb * 0.78f);
         surfaceAlbedoInOut =
-            glm::mix(surfaceAlbedoInOut, baseBedrockAlbedo * 0.85f, static_cast<float>(0.85 * shorePlatformWeight));
-        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.42, 0.70 * shorePlatformWeight);
+            glm::mix(surfaceAlbedoInOut, splashBaseAlbedo, static_cast<float>(0.88 * shorePlatformWeight));
+        surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.38, 0.72 * shorePlatformWeight);
         surfaceGrainScaleInOut = mixScalar(surfaceGrainScaleInOut, baseBedrockGrainScale, 0.80 * shorePlatformWeight);
-        exposedBedrockStrataInOut = std::max(exposedBedrockStrataInOut, 0.88 * shorePlatformWeight);
+        exposedBedrockStrataInOut = std::max(exposedBedrockStrataInOut, 0.90 * shorePlatformWeight);
     }
 }
 

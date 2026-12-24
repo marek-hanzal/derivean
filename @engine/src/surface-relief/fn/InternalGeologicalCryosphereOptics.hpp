@@ -65,10 +65,13 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     const double slopeSnowRetention =
         1.0 - simulation::math::evaluateSmoothStep(snowSheddingSlopeLowerGradient, snowSheddingSlopeUpperGradient,
                                                    effectiveSlope);
-    const double waterlineSnowTaper =
+    const double warmShoreWaterlineGate =
+        simulation::math::evaluateSmoothStep(266.0, 273.5, baseLocalTemperatureKelvin);
+    const double rawWaterlineSnowTaper =
         (query.hasNearbyWetBasin && query.wetDomainWeight > 0.0)
             ? simulation::math::evaluateSmoothStep(0.0, 0.6, query.heightAboveWaterlineMeters)
             : 1.0;
+    const double waterlineSnowTaper = mixDouble(1.0, rawWaterlineSnowTaper, warmShoreWaterlineGate);
     const double baseSnowCover = std::clamp(rawSnowCover * slopeSnowRetention * waterlineSnowTaper, 0.0, 1.0);
     if (!(baseSnowCover > 1.0e-4)) {
         return;

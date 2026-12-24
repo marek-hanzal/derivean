@@ -23,6 +23,7 @@ struct SurfaceProcessPointSample {
     float deviatoricShearRatePerSecond = 0.0f;
     float principalStrikeEast = 1.0f;
     float principalStrikeNorth = 0.0f;
+    float principalStrikeCoherence = 1.0f;
     float scarpPolarityCrossStrike = 0.0f;
     float topographicGradientEast = 0.0f;
     float topographicGradientNorth = 0.0f;

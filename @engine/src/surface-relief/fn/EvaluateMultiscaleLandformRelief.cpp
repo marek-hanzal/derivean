@@ -31,7 +31,7 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         return {};
     }
 
-    // Ultra-fast early-out guards (< 15 ns): molten silicate crust and deep abyssal ocean (> 510 m below waterline).
+    // Ultra-fast early-out guards: molten silicate crust and deep abyssal ocean (> 510 m below minimum wet waterline).
     constexpr double moltenLandformTemperatureLimitKelvin = 1'100.0;
     constexpr double moltenLandformLiquidFractionLimit = 0.05;
     if (inputs.surfaceTemperatureKelvin >= moltenLandformTemperatureLimitKelvin ||
@@ -56,13 +56,26 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         }
     }
 
-    // Resolve continuous interpolated process fields ONCE (bit-exact across SingleDelaunayTriangleRegion and general
-    // Delaunay paths) and export for reuse by applyGeologicalSurfaceOpticsOverlay.
+    // Resolve continuous interpolated process fields ONCE with 3D spherical vector/nematic transport (bit-exact across
+    // SingleDelaunayTriangleRegion and general Delaunay paths) and export for reuse by geological surface optics.
+    const bool hasCornerDirections = inputs.vertexCellIndices[0U] < inputs.cellDirections.size() &&
+                                     inputs.vertexCellIndices[1U] < inputs.cellDirections.size() &&
+                                     inputs.vertexCellIndices[2U] < inputs.cellDirections.size();
+    std::array<glm::dvec3, 3U> cornerDirections{};
+    if (hasCornerDirections) {
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const auto& direction = inputs.cellDirections[inputs.vertexCellIndices[corner]];
+            cornerDirections[corner] = {direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+        }
+    }
     const SurfaceProcessPointSample processSample =
         inputs.cachedProcessCorners != nullptr
-            ? interpolateSurfaceProcessCornerSamples(*inputs.cachedProcessCorners, inputs.barycentricWeights, true)
+            ? interpolateSurfaceProcessCornerSamples(*inputs.cachedProcessCorners, inputs.barycentricWeights, true,
+                                                     hasCornerDirections ? &cornerDirections : nullptr,
+                                                     hasCornerDirections ? &inputs.surfaceDirectionUnit : nullptr)
             : interpolateSurfaceProcessPoint(*inputs.processFields, inputs.cellPlasticDamages, inputs.vertexCellIndices,
-                                             inputs.barycentricWeights, true);
+                                             inputs.barycentricWeights, true, inputs.cellDirections,
+                                             hasCornerDirections ? &inputs.surfaceDirectionUnit : nullptr);
     if (resolvedProcessSampleOut != nullptr) {
         *resolvedProcessSampleOut = processSample;
     }
@@ -94,7 +107,7 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         static_cast<double>(processSample.topographicGradientNorth),
     };
     const double elevationAboveWaterMeters =
-        hasNearbyWater ? (macroElevationMeters - waterSurfaceElevationMeters) : macroElevationMeters;
+        hasNearbyWater ? (macroElevationMeters - waterSurfaceElevationMeters) : 1.0e6;
 
     // Stage 1 (T3A): Tectonic fold-and-thrust mountains, extensional rift horsts, fault scarps, and continental shield.
     const TectonicLandformSample tectonic = evaluateTectonicMountainRelief(TectonicLandformQuery{
@@ -110,6 +123,7 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         .deviatoricShearRatePerSecond = static_cast<double>(processSample.deviatoricShearRatePerSecond),
         .principalStrikeEast = static_cast<double>(processSample.principalStrikeEast),
         .principalStrikeNorth = static_cast<double>(processSample.principalStrikeNorth),
+        .principalStrikeCoherence = static_cast<double>(processSample.principalStrikeCoherence),
         .scarpPolarityCrossStrike = static_cast<double>(processSample.scarpPolarityCrossStrike),
         .topographicGradientEast = macroGradientEastNorth.x,
         .topographicGradientNorth = macroGradientEastNorth.y,
@@ -128,6 +142,7 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         .preFluvialGradientEastNorth = postTectonicGradientEastNorth,
         .downhillFlowEastNorth = {static_cast<double>(processSample.downhillFlowEast),
                                   static_cast<double>(processSample.downhillFlowNorth)},
+        .useGradientFlowFallback = false,
         .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
         .liquidMassFraction = liquidMassFraction,
         .processSample = processSample,
@@ -184,6 +199,8 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
         .elevationDeltaMeters = finalElevationMeters - macroElevationMeters,
         .combinedSlopeMagnitude = glm::length(finalGradientEastNorth),
         .exposedBedrockBoost = exposedBedrockBoost,
+        .canyonWallExposure = fluvial.canyonWallExposure,
+        .seaCliffExposureWeight = coastalAeolian.seaCliffExposureWeight,
         .talusApronWeight = talusApronWeight,
         .fractureBrecciaWeight = tectonic.fractureBrecciaWeight,
         .riparianWetnessBoost = fluvial.riparianWetnessBoost,

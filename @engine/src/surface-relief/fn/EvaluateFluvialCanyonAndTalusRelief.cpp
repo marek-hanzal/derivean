@@ -13,34 +13,6 @@ using namespace fluvialCanyon;
     return static_cast<float>(std::clamp(value, 0.0, 1.0));
 }
 
-// Branchless 1D cross-section profile p(u) in [0, 1] blending arid terraced canyons, humid floodplains, and U-troughs.
-[[nodiscard]] DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
-                                               double glacialRatio) noexcept {
-    if (distance.value >= (glacialRatio > 1.0e-5 ? glacialWidthExpansionFactor : 0.98)) {
-        return {1.0, {0.0, 0.0}};
-    }
-    const auto apron = smoothRampWithSlope(0.04, 0.48, distance.value);
-    const auto cliff = smoothRampWithSlope(0.38, 0.86, distance.value);
-    const auto bank = smoothRampWithSlope(0.20, 0.98, distance.value);
-    const auto neutral = smoothRampWithSlope(0.05, 0.92, distance.value);
-    const double aridValue = 0.42 * apron.value * (0.40 + 0.60 * apron.value) + 0.58 * cliff.value;
-    const double aridSlope = 0.42 * (0.40 + 1.20 * apron.value) * apron.slope + 0.58 * cliff.slope;
-    const double mildValue = humidRatio * bank.value * (0.45 + 0.55 * bank.value) + (1.0 - humidRatio) * neutral.value;
-    const double mildSlope = humidRatio * (0.45 + 1.10 * bank.value) * bank.slope + (1.0 - humidRatio) * neutral.slope;
-    const double fluvialValue = aridRatio.value * aridValue + (1.0 - aridRatio.value) * mildValue;
-    const glm::dvec2 fluvialGradient =
-        (aridRatio.value * aridSlope + (1.0 - aridRatio.value) * mildSlope) * distance.gradientEastNorth +
-        (aridValue - mildValue) * aridRatio.gradientEastNorth;
-    if (!(glacialRatio > 1.0e-5)) {
-        return {fluvialValue, fluvialGradient};
-    }
-    const double scaled = distance.value * inverseGlacialWidthExpansion, squared = scaled * scaled;
-    const double glacialValue = 0.25 * squared * (2.0 - squared) + 0.75 * squared * squared * (3.0 - 2.0 * squared);
-    const double glacialSlope = (1.0 + 9.0 * squared) * (1.0 - squared) * scaled * inverseGlacialWidthExpansion;
-    return {(1.0 - glacialRatio) * fluvialValue + glacialRatio * glacialValue,
-            (1.0 - glacialRatio) * fluvialGradient + (glacialRatio * glacialSlope) * distance.gradientEastNorth};
-}
-
 } // namespace
 
 FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery& query) noexcept {
@@ -66,7 +38,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const double solidMask =
         (1.0 - smoothStep(moltenTemperatureLowerKelvin, moltenTemperatureUpperKelvin, temperature)) *
         (1.0 - smoothStep(moltenLiquidLowerFraction, moltenLiquidUpperFraction, query.liquidMassFraction));
-    if (!(solidMask > 1.0e-5)) {
+    if (!(solidMask > 0.0)) {
         return {};
     }
 
@@ -81,7 +53,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const double macroTalus = shore.value * smoothStep(cliffTalusLowerSlope, cliffTalusPeakSlope, macroSlope) *
                               (1.0 - 0.55 * smoothStep(cliffTalusCriticalSlope, cliffTalusSheerSlope, macroSlope)) *
                               (0.45 + 0.55 * damage);
-    if (!fluvialActive && !(cliffBench.value > 1.0e-5)) {
+    if (!fluvialActive && !(cliffBench.value > 0.0)) {
         return {.talusApronWeight = clampUnitFloat(macroTalus * solidMask)};
     }
 
@@ -124,41 +96,46 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                           activity);
         const DualScalar activeDepth{depthHead.value, depthHead.slope * gradient};
 
-        // Pole-free 3D meander warp stretched preferentially along downhill flow on S^2.
+        // Pole-free 3D meander warp stretched smoothly along downhill flow (vanishing smoothly across divides & poles).
         const DualScalar warpSecond = evaluateQuinticChannel(warpBasis, 4U, worldPoint);
         const DualScalar warpThird = 0.7071067811865475 * (dipNoise - warpSecond);
-        const glm::dvec2 downhill = query.downhillFlowEastNorth;
-        const bool hasFlow =
-            std::isfinite(downhill.x) && std::isfinite(downhill.y) && glm::dot(downhill, downhill) > 1e-8;
-        const glm::dvec2 rawFlow = hasFlow ? downhill : -gradient;
-        const double flowLength = glm::length(rawFlow), flowWeight = smoothStep(0.005, 0.15, flowLength);
-        const glm::dvec2 flowUnit = flowLength > 1.0e-8 ? (rawFlow / flowLength) : glm::dvec2{0.0};
+        const glm::dvec2 rawFlow = query.useGradientFlowFallback ? -gradient : query.downhillFlowEastNorth;
+        const double flowSquared =
+            (std::isfinite(rawFlow.x) && std::isfinite(rawFlow.y)) ? glm::dot(rawFlow, rawFlow) : 0.0;
+        const double flowLength = std::sqrt(flowSquared);
+        const double baseFlowWeight = smoothStep(0.005, 0.15, flowLength);
+        const double flowWeight = baseFlowWeight * frame.polarDirectionGate;
+        const glm::dvec2 flowWeightGradient{0.0, baseFlowWeight * frame.polarDirectionGateNorthSlope};
+        const glm::dvec2 flowUnit = flowLength > 0.0 ? (rawFlow / flowLength) : glm::dvec2{0.0, 0.0};
         const auto flowTangent = frame.tangentVector(flowUnit.x, flowUnit.y);
         const auto crossTangent = frame.tangentVector(-flowUnit.y, flowUnit.x);
         const auto dipGradient = dipNoise.gradientEastNorth, secondGradient = warpSecond.gradientEastNorth;
         const auto thirdGradient = warpThird.gradientEastNorth;
         const double warpScale = domainWarpAmplitudeMeters, stretch = trunkFlowElongationMeters * flowWeight;
         const auto warpedPoint = offsetByTangent(
-            {worldPoint.positionMeters + warpScale * glm::dvec3{dipNoise.value, warpSecond.value, warpThird.value},
+            {worldPoint.value + warpScale * glm::dvec3{dipNoise.value, warpSecond.value, warpThird.value},
              worldPoint.eastDerivative + warpScale * glm::dvec3{dipGradient.x, secondGradient.x, thirdGradient.x},
              worldPoint.northDerivative + warpScale * glm::dvec3{dipGradient.y, secondGradient.y, thirdGradient.y}},
-            flowTangent, warpSecond.value * stretch, secondGradient * stretch);
+            flowTangent, warpSecond.value * stretch,
+            secondGradient * stretch + (warpSecond.value * trunkFlowElongationMeters) * flowWeightGradient);
 
         // Tier 1 (trunk ~4,500 m) and Tier 2 (dendritic herringbone tributaries ~1,250 m graded into Tier 1 floor).
         const DualScalar trunkPotential = sampleQuinticNoise(warpedPoint, inverseTrunkWavelength, seed ^ trunkSeedSalt);
         const DualScalar trunkDistance = evaluateCrease(trunkPotential, trunkCreaseFloor, inverseTrunkHalfWidth);
         const DualScalar trunkProfile = evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial);
         DualScalar sideDistance{10.0, {0.0, 0.0}}, profile = trunkProfile;
-        if (trunkProfile.value > 1.0e-4) {
+        if (trunkProfile.value > 0.0) {
             const double signSquared = trunkPotential.value * trunkPotential.value + tributarySignSmoothingSquared;
-            const double inverseRoot = 1.0 / std::sqrt(signSquared);
+            const double inverseRoot = 1.0 / std::sqrt(signSquared), sideSign = trunkPotential.value * inverseRoot;
             const double sideScale = tributaryFlowElongationMeters * flowWeight,
                          sineScale = sideScale * tributaryConfluenceSine;
             const auto sidePoint = offsetByTangent(
-                offsetByTangent(warpedPoint, flowTangent, sideScale * tributaryConfluenceCosine, {0.0, 0.0}),
-                crossTangent, sineScale * trunkPotential.value * inverseRoot,
+                offsetByTangent(warpedPoint, flowTangent, sideScale * tributaryConfluenceCosine,
+                                (tributaryFlowElongationMeters * tributaryConfluenceCosine) * flowWeightGradient),
+                crossTangent, sineScale * sideSign,
                 (sineScale * tributarySignSmoothingSquared * inverseRoot / signSquared) *
-                    trunkPotential.gradientEastNorth);
+                        trunkPotential.gradientEastNorth +
+                    (tributaryFlowElongationMeters * tributaryConfluenceSine * sideSign) * flowWeightGradient);
             const auto sideNoise = sampleQuinticNoise(sidePoint, inverseTributaryWavelength, seed ^ tributarySeedSalt);
             sideDistance = evaluateCrease(sideNoise, tributaryCreaseFloor, inverseTributaryHalfWidth);
             const DualScalar sideProfile = evaluateValleyProfile(sideDistance, aridRatio, humid, glacial);
@@ -171,14 +148,14 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         // Tier 3 (hillslope gullies ~260 m) gated by Perron (2008) advective-vs-diffusive Peclet scaling.
         DualScalar rawIncision = profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{};
         if (rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * macroSlope) > gullyPecletLowerThreshold &&
-            profile.value > 1.0e-4) {
+            profile.value > 0.0) {
             const auto peclet =
                 DualScalar{rawPower, powerSlope * gradient} * (5.50 * profile * (1.0 - profile) + 3.50 * macroSlope);
             const auto gullyActivity =
                 (1.0 - 0.75 * glacial) * smoothStep(gullyPecletLowerThreshold, gullyPecletUpperThreshold, peclet);
-            const double scale = gullyMaximumRelativeDepth;
-            const auto gullyCap = smoothCapPowerFourScalar({scale * depthHead.value, scale * depthHead.slope},
-                                                           gullyMaximumAbsoluteDepthMeters);
+            const auto gullyCap = smoothCapPowerFourScalar(
+                {gullyMaximumRelativeDepth * depthHead.value, gullyMaximumRelativeDepth * depthHead.slope},
+                gullyMaximumAbsoluteDepthMeters);
             const auto gullyNoise = sampleQuinticNoise(warpedPoint, inverseGullyWavelength, seed ^ gullySeedSalt);
             const auto gullyDistance = evaluateCrease(gullyNoise, gullyCreaseFloor, inverseGullyHalfWidth);
             rawIncision = rawIncision + profile * DualScalar{gullyCap.value, gullyCap.slope * gradient} *
@@ -222,8 +199,8 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const DualScalar combinedBench = 1.0 - (1.0 - canyonBench) * (1.0 - cliffBench);
     const DualScalar incised = DualScalar{query.preFluvialElevationMeters, gradient} - clampedIncision;
     DualScalar benchDelta{};
-    if (combinedBench.value > 1.0e-5) {
-        const auto fade = (query.hasNearbyWaterBaseLevel || rawHead > 0.0)
+    if (combinedBench.value > 0.0) {
+        const auto fade = query.hasNearbyWaterBaseLevel
                               ? smoothStep(benchBaseLevelLowerMeters, benchBaseLevelUpperMeters, incised + (-baseLevel))
                               : DualScalar{1.0, {0.0, 0.0}};
         const DualScalar phase = benchPhaseRadiansPerMeter * (incised + regionalDipAmplitudeMeters * dipNoise);

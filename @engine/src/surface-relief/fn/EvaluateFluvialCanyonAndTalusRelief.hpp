@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/FluvialCanyonConstants.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/schema/FluvialCanyonSample.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 
@@ -26,6 +27,7 @@ struct FluvialCanyonQuery {
     bool hasNearbyWaterBaseLevel = false;
     glm::dvec2 preFluvialGradientEastNorth{0.0, 0.0};
     glm::dvec2 downhillFlowEastNorth{0.0, 0.0};
+    bool useGradientFlowFallback = false;
     double surfaceTemperatureKelvin = 288.0;
     double liquidMassFraction = 0.0;
     SurfaceProcessPointSample processSample{};
@@ -37,6 +39,9 @@ struct FluvialCanyonQuery {
 [[nodiscard]] FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery& query) noexcept;
 
 namespace detail::fluvial {
+
+using WarpedSpatialPoint = SphericalTangentVector;
+using SphericalTangentFrame = detail::SphericalTangentFrame;
 
 struct ScalarSlopePair {
     double value = 0.0;
@@ -71,26 +76,6 @@ struct DualScalar {
 
     [[nodiscard]] friend DualScalar operator*(double scalar, DualScalar operand) noexcept {
         return {scalar * operand.value, scalar * operand.gradientEastNorth};
-    }
-};
-
-struct WarpedSpatialPoint {
-    glm::dvec3 positionMeters{0.0, 0.0, 0.0};
-    glm::dvec3 eastDerivative{0.0, 0.0, 0.0};
-    glm::dvec3 northDerivative{0.0, 0.0, 0.0};
-};
-
-struct SphericalTangentFrame {
-    glm::dvec3 normalUnit{0.0, 1.0, 0.0};
-    glm::dvec3 eastUnit{1.0, 0.0, 0.0};
-    glm::dvec3 northUnit{0.0, 0.0, 1.0};
-    glm::dvec3 eastDerivativeOfEast{0.0, 0.0, 0.0};
-    glm::dvec3 eastDerivativeOfNorth{0.0, 0.0, 0.0};
-    glm::dvec3 northDerivativeOfNorth{0.0, 0.0, 0.0};
-
-    [[nodiscard]] WarpedSpatialPoint tangentVector(double east, double north) const noexcept {
-        return {east * eastUnit + north * northUnit, east * eastDerivativeOfEast + north * eastDerivativeOfNorth,
-                north * northDerivativeOfNorth};
     }
 };
 
@@ -139,7 +124,7 @@ struct QuinticLatticeBasis {
     const double denominator = 1.0 + ratioFourth, inverseScale = 1.0 / std::sqrt(std::sqrt(denominator));
     const double factor = inverseScale / denominator;
     return {rawDepth.value * inverseScale,
-            factor * rawDepth.gradientEastNorth + (ratioFourth * factor) * limit.gradientEastNorth};
+            factor * rawDepth.gradientEastNorth + (ratio * ratioFourth * factor) * limit.gradientEastNorth};
 }
 
 [[nodiscard]] inline DualScalar evaluateCrease(DualScalar potential, double floorValue,
@@ -152,31 +137,12 @@ struct QuinticLatticeBasis {
 [[nodiscard]] inline WarpedSpatialPoint offsetByTangent(const WarpedSpatialPoint& base,
                                                         const WarpedSpatialPoint& tangent, double weight,
                                                         glm::dvec2 weightGradient) noexcept {
-    return {base.positionMeters + weight * tangent.positionMeters,
-            base.eastDerivative + weightGradient.x * tangent.positionMeters + weight * tangent.eastDerivative,
-            base.northDerivative + weightGradient.y * tangent.positionMeters + weight * tangent.northDerivative};
+    return offsetSpatialPoint(base, tangent, weight, weightGradient);
 }
 
-// Fast exact spherical east/north orthonormal frame and analytical spherical Christoffel derivatives on S^2.
 [[nodiscard]] inline SphericalTangentFrame buildSphericalTangentFrame(glm::dvec3 unitDirection,
                                                                       double planetRadiusMeters) noexcept {
-    SphericalTangentFrame frame{};
-    frame.normalUnit = glm::normalize(unitDirection);
-    const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 10'000.0);
-    const double horizontalSquared = frame.normalUnit.x * frame.normalUnit.x + frame.normalUnit.z * frame.normalUnit.z;
-    const bool nearPole = horizontalSquared < 1.0e-12;
-    const double axisSquared = nearPole
-                                   ? (frame.normalUnit.x * frame.normalUnit.x + frame.normalUnit.y * frame.normalUnit.y)
-                                   : horizontalSquared;
-    const double inverseAxis = 1.0 / std::sqrt(std::max(axisSquared, 1.0e-24));
-    frame.eastUnit = nearPole ? glm::dvec3{-frame.normalUnit.y * inverseAxis, frame.normalUnit.x * inverseAxis, 0.0}
-                              : glm::dvec3{frame.normalUnit.z * inverseAxis, 0.0, -frame.normalUnit.x * inverseAxis};
-    frame.northUnit = glm::cross(frame.normalUnit, frame.eastUnit);
-    const double curvature = (nearPole ? frame.normalUnit.z : frame.normalUnit.y) * inverseAxis * inverseRadius;
-    frame.eastDerivativeOfEast = -inverseRadius * frame.normalUnit + curvature * frame.northUnit;
-    frame.eastDerivativeOfNorth = -curvature * frame.eastUnit;
-    frame.northDerivativeOfNorth = -inverseRadius * frame.normalUnit;
-    return frame;
+    return buildSharedSphericalTangentFrame(unitDirection, planetRadiusMeters);
 }
 
 [[nodiscard]] inline QuinticLatticeBasis buildQuinticLatticeBasis(glm::dvec3 positionMeters, double inverseWavelength,
@@ -238,7 +204,36 @@ struct QuinticLatticeBasis {
 
 [[nodiscard]] inline DualScalar sampleQuinticNoise(const WarpedSpatialPoint& point, double inverseWavelength,
                                                    std::uint64_t seed) noexcept {
-    return evaluateQuinticChannel(buildQuinticLatticeBasis(point.positionMeters, inverseWavelength, seed), 0U, point);
+    return evaluateQuinticChannel(buildQuinticLatticeBasis(point.value, inverseWavelength, seed), 0U, point);
+}
+
+// Branchless 1D cross-section profile p(u) in [0, 1] blending arid terraced canyons, humid floodplains, and U-troughs.
+[[nodiscard]] inline DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
+                                                      double glacialRatio) noexcept {
+    if (distance.value >= (glacialRatio > 0.0 ? fluvialCanyon::glacialWidthExpansionFactor : 0.98)) {
+        return {1.0, {0.0, 0.0}};
+    }
+    const auto apron = smoothRampWithSlope(0.04, 0.48, distance.value);
+    const auto cliff = smoothRampWithSlope(0.38, 0.86, distance.value);
+    const auto bank = smoothRampWithSlope(0.20, 0.98, distance.value);
+    const auto neutral = smoothRampWithSlope(0.05, 0.92, distance.value);
+    const double aridValue = 0.42 * apron.value * (0.40 + 0.60 * apron.value) + 0.58 * cliff.value;
+    const double aridSlope = 0.42 * (0.40 + 1.20 * apron.value) * apron.slope + 0.58 * cliff.slope;
+    const double mildValue = humidRatio * bank.value * (0.45 + 0.55 * bank.value) + (1.0 - humidRatio) * neutral.value;
+    const double mildSlope = humidRatio * (0.45 + 1.10 * bank.value) * bank.slope + (1.0 - humidRatio) * neutral.slope;
+    const double fluvialValue = aridRatio.value * aridValue + (1.0 - aridRatio.value) * mildValue;
+    const glm::dvec2 fluvialGradient =
+        (aridRatio.value * aridSlope + (1.0 - aridRatio.value) * mildSlope) * distance.gradientEastNorth +
+        (aridValue - mildValue) * aridRatio.gradientEastNorth;
+    if (!(glacialRatio > 0.0)) {
+        return {fluvialValue, fluvialGradient};
+    }
+    const double scaled = distance.value * fluvialCanyon::inverseGlacialWidthExpansion, squared = scaled * scaled;
+    const double glacialValue = 0.25 * squared * (2.0 - squared) + 0.75 * squared * squared * (3.0 - 2.0 * squared);
+    const double glacialSlope =
+        (1.0 + 9.0 * squared) * (1.0 - squared) * scaled * fluvialCanyon::inverseGlacialWidthExpansion;
+    return {(1.0 - glacialRatio) * fluvialValue + glacialRatio * glacialValue,
+            (1.0 - glacialRatio) * fluvialGradient + (glacialRatio * glacialSlope) * distance.gradientEastNorth};
 }
 
 } // namespace detail::fluvial

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "surface-relief/fn/InternalNematicOrientationInterpolation.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +13,7 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <span>
 
 namespace derivean::engine::surfaceExplorer {
@@ -23,73 +27,6 @@ namespace derivean::engine::surfaceExplorer {
     return std::isfinite(value) ? value : fallbackValue;
 }
 
-// Interpolates three Delaunay-corner tangent strike directions nematically using the double-angle orientation tensor
-// (cos 2*theta, sin 2*theta) so 180-degree strike sign flips across symmetric ridge crests produce zero discontinuities
-// (Bigun & Granlund 1987; docs/credits.md).
-[[nodiscard]] inline glm::dvec2 interpolateNematicStrikeDirection(
-    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth,
-    const std::array<double, 3U>& barycentricWeights) noexcept {
-    double cosineSum = 0.0;
-    double sineSum = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double weight = std::max(0.0, barycentricWeights[corner]);
-        const glm::dvec2 strike = cornerStrikeEastNorth[corner];
-        const double lengthSquared = glm::dot(strike, strike);
-        if (weight > 0.0 && std::isfinite(lengthSquared) && lengthSquared > 1.0e-24) {
-            const double scale = weight / lengthSquared;
-            cosineSum += scale * (strike.x * strike.x - strike.y * strike.y);
-            sineSum += scale * (2.0 * strike.x * strike.y);
-        }
-    }
-    const double tensorSquared = cosineSum * cosineSum + sineSum * sineSum;
-    if (!std::isfinite(tensorSquared) || !(tensorSquared > 1.0e-24)) {
-        return {1.0, 0.0};
-    }
-    const double inverseTensor = 1.0 / std::sqrt(tensorSquared);
-    const double cosineDouble = cosineSum * inverseTensor;
-    const double sineDouble = sineSum * inverseTensor;
-    if (cosineDouble >= 0.0) {
-        const double cosineHalf = std::sqrt(std::max(0.5 * (1.0 + cosineDouble), 0.0));
-        return {cosineHalf, (0.5 * sineDouble) / cosineHalf};
-    }
-    const double sineHalfMagnitude = std::sqrt(std::max(0.5 * (1.0 - cosineDouble), 0.0));
-    const double sineHalf = sineDouble < 0.0 ? -sineHalfMagnitude : sineHalfMagnitude;
-    return {(0.5 * sineDouble) / sineHalf, sineHalf};
-}
-
-// Interpolates signed cross-strike scarp polarity across three Delaunay corners by blending the 180-degree-invariant
-// asymmetry vector polarity * (strikeNorth, -strikeEast) and projecting onto the resolved nematic cross-strike normal.
-[[nodiscard]] inline double interpolateSignInvariantScarpPolarity(
-    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth, const std::array<double, 3U>& cornerScarpPolarities,
-    const std::array<double, 3U>& barycentricWeights, glm::dvec2 resolvedStrikeEastNorth) noexcept {
-    if (cornerScarpPolarities[0U] == 0.0 && cornerScarpPolarities[1U] == 0.0 && cornerScarpPolarities[2U] == 0.0) {
-        return 0.0;
-    }
-    double asymmetryEast = 0.0;
-    double asymmetryNorth = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double weight = std::max(0.0, barycentricWeights[corner]);
-        const double polarity = cornerScarpPolarities[corner];
-        if (!(weight > 0.0) || polarity == 0.0 || !std::isfinite(polarity)) {
-            continue;
-        }
-        const glm::dvec2 strike = cornerStrikeEastNorth[corner];
-        const double lengthSquared = glm::dot(strike, strike);
-        if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-24) {
-            const double scale = (weight * std::clamp(polarity, -1.0, 1.0)) / std::sqrt(lengthSquared);
-            asymmetryEast += scale * strike.y;
-            asymmetryNorth -= scale * strike.x;
-        }
-    }
-    const double strikeSquared = glm::dot(resolvedStrikeEastNorth, resolvedStrikeEastNorth);
-    if (!std::isfinite(strikeSquared) || !(strikeSquared > 1.0e-24)) {
-        return 0.0;
-    }
-    const double projected = (asymmetryEast * resolvedStrikeEastNorth.y - asymmetryNorth * resolvedStrikeEastNorth.x) /
-                             std::sqrt(strikeSquared);
-    return std::isfinite(projected) ? std::clamp(projected, -1.0, 1.0) : 0.0;
-}
-
 [[nodiscard]] inline SurfaceProcessPointSample gatherSurfaceProcessCornerSample(
     const SurfaceProcessReliefFields& processFields, std::span<const float> cellPlasticDamages,
     std::uint32_t cellIndex) noexcept {
@@ -99,41 +36,35 @@ namespace derivean::engine::surfaceExplorer {
     const auto& aeolian = processFields.aeolian;
     const float gradientEast = readSafeProcessVectorValue(deformation.topographicGradientEast, cellIndex, 0.0f);
     const float gradientNorth = readSafeProcessVectorValue(deformation.topographicGradientNorth, cellIndex, 0.0f);
+    const auto unit = [&](std::span<const float> values) noexcept {
+        return std::clamp(readSafeProcessVectorValue(values, cellIndex, 0.0f), 0.0f, 1.0f);
+    };
+    const auto nonNegative = [&](std::span<const float> values, float fallback = 0.0f) noexcept {
+        return std::max(0.0f, readSafeProcessVectorValue(values, cellIndex, fallback));
+    };
     return SurfaceProcessPointSample{
-        .felsicSilicateFraction =
-            std::clamp(readSafeProcessVectorValue(deformation.felsicSilicateFraction, cellIndex, 0.0f), 0.0f, 1.0f),
-        .surfaceIronMassFraction = std::clamp(
-            readSafeProcessVectorValue(processFields.cellSurfaceIronMassFraction, cellIndex, 0.0f), 0.0f, 1.0f),
-        .brittleDamage = std::clamp(readSafeProcessVectorValue(cellPlasticDamages, cellIndex, 0.0f), 0.0f, 1.0f),
-        .maximumIncidentEdgeDamage =
-            std::clamp(readSafeProcessVectorValue(deformation.maximumIncidentEdgeDamage, cellIndex, 0.0f), 0.0f, 1.0f),
+        .felsicSilicateFraction = unit(deformation.felsicSilicateFraction),
+        .surfaceIronMassFraction = unit(processFields.cellSurfaceIronMassFraction),
+        .brittleDamage = unit(cellPlasticDamages),
+        .maximumIncidentEdgeDamage = unit(deformation.maximumIncidentEdgeDamage),
         .signedConvergencePerSecond =
             readSafeProcessVectorValue(deformation.signedConvergencePerSecond, cellIndex, 0.0f),
         .macroSlopeMagnitude = std::hypot(gradientEast, gradientNorth),
-        .grossPrecipitationMetersPerSecond =
-            std::max(0.0f, readSafeProcessVectorValue(drainage.grossPrecipitationMetersPerSecond, cellIndex, 0.0f)),
+        .grossPrecipitationMetersPerSecond = nonNegative(drainage.grossPrecipitationMetersPerSecond),
         .budykoAridityIndex =
             std::clamp(readSafeProcessVectorValue(drainage.budykoAridityIndex, cellIndex, 100.0f), 0.0f, 100.0f),
-        .runoffDischargeCubicMetersPerSecond =
-            std::max(0.0f, readSafeProcessVectorValue(drainage.runoffDischargeCubicMetersPerSecond, cellIndex, 0.0f)),
-        .closedBasinEvaporiteIndex =
-            std::clamp(readSafeProcessVectorValue(drainage.closedBasinEvaporiteIndex, cellIndex, 0.0f), 0.0f, 1.0f),
-        .equilibriumSnowIceFraction =
-            std::clamp(readSafeProcessVectorValue(drainage.equilibriumSnowIceFraction, cellIndex, 0.0f), 0.0f, 1.0f),
-        .equilibriumGlacierFraction =
-            std::clamp(readSafeProcessVectorValue(drainage.equilibriumGlacierFraction, cellIndex, 0.0f), 0.0f, 1.0f),
-        .sandAccumulationPotential =
-            std::clamp(readSafeProcessVectorValue(aeolian.sandAccumulationPotential, cellIndex, 0.0f), 0.0f, 1.0f),
-        .deflationLagPotential =
-            std::clamp(readSafeProcessVectorValue(aeolian.deflationLagPotential, cellIndex, 0.0f), 0.0f, 1.0f),
-        .windSpeedTenMetersPerSecond =
-            std::max(0.0f, readSafeProcessVectorValue(surfaceWind.windSpeedTenMetersPerSecond, cellIndex, 0.0f)),
-        .crustalThicknessMeters =
-            std::max(0.0f, readSafeProcessVectorValue(deformation.crustalThicknessMeters, cellIndex, 7'000.0f)),
-        .deviatoricShearRatePerSecond =
-            std::max(0.0f, readSafeProcessVectorValue(deformation.deviatoricShearRatePerSecond, cellIndex, 0.0f)),
+        .runoffDischargeCubicMetersPerSecond = nonNegative(drainage.runoffDischargeCubicMetersPerSecond),
+        .closedBasinEvaporiteIndex = unit(drainage.closedBasinEvaporiteIndex),
+        .equilibriumSnowIceFraction = unit(drainage.equilibriumSnowIceFraction),
+        .equilibriumGlacierFraction = unit(drainage.equilibriumGlacierFraction),
+        .sandAccumulationPotential = unit(aeolian.sandAccumulationPotential),
+        .deflationLagPotential = unit(aeolian.deflationLagPotential),
+        .windSpeedTenMetersPerSecond = nonNegative(surfaceWind.windSpeedTenMetersPerSecond),
+        .crustalThicknessMeters = nonNegative(deformation.crustalThicknessMeters, 7'000.0f),
+        .deviatoricShearRatePerSecond = nonNegative(deformation.deviatoricShearRatePerSecond),
         .principalStrikeEast = readSafeProcessVectorValue(deformation.principalStrikeEast, cellIndex, 1.0f),
         .principalStrikeNorth = readSafeProcessVectorValue(deformation.principalStrikeNorth, cellIndex, 0.0f),
+        .principalStrikeCoherence = 1.0f,
         .scarpPolarityCrossStrike =
             std::clamp(readSafeProcessVectorValue(deformation.scarpPolarityCrossStrike, cellIndex, 0.0f), -1.0f, 1.0f),
         .topographicGradientEast = gradientEast,
@@ -142,67 +73,100 @@ namespace derivean::engine::surfaceExplorer {
         .downhillFlowNorth = readSafeProcessVectorValue(drainage.downhillFlowNorth, cellIndex, 0.0f),
         .windEastMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windEastMetersPerSecond, cellIndex, 0.0f),
         .windNorthMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windNorthMetersPerSecond, cellIndex, 0.0f),
-        .aerodynamicDragLengthMeters =
-            std::max(0.0f, readSafeProcessVectorValue(aeolian.aerodynamicDragLengthMeters, cellIndex, 0.5f)),
+        .aerodynamicDragLengthMeters = nonNegative(aeolian.aerodynamicDragLengthMeters, 0.5f),
     };
 }
 
+// Interpolates process scalars and tangent vector/nematic fields across a spherical Delaunay triangle. When corner
+// normals and targetDirectionUnit are supplied, vector fields are summed in 3D and projected into the target tangent
+// plane and strikes undergo exact Levi-Civita parallel transport across both poles.
 [[nodiscard]] inline SurfaceProcessPointSample interpolateSurfaceProcessCornerSamples(
     const std::array<SurfaceProcessPointSample, 3U>& corners, const std::array<double, 3U>& barycentricWeights,
-    bool interpolateNematicStrike = true) noexcept {
+    bool interpolateNematicStrike = true, const std::array<glm::dvec3, 3U>* cornerDirections = nullptr,
+    const glm::dvec3* targetDirectionUnit = nullptr) noexcept {
     const float weightZero = static_cast<float>(barycentricWeights[0U]);
     const float weightOne = static_cast<float>(barycentricWeights[1U]);
     const float weightTwo = static_cast<float>(barycentricWeights[2U]);
-    const auto blendField = [&](auto memberPointer) noexcept -> float {
+    const auto blend = [&](auto memberPointer) noexcept -> float {
         return weightZero * (corners[0U].*memberPointer) + weightOne * (corners[1U].*memberPointer) +
                weightTwo * (corners[2U].*memberPointer);
     };
     SurfaceProcessPointSample interpolated{
-        .felsicSilicateFraction = blendField(&SurfaceProcessPointSample::felsicSilicateFraction),
-        .surfaceIronMassFraction = blendField(&SurfaceProcessPointSample::surfaceIronMassFraction),
-        .brittleDamage = blendField(&SurfaceProcessPointSample::brittleDamage),
-        .maximumIncidentEdgeDamage = blendField(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
-        .signedConvergencePerSecond = blendField(&SurfaceProcessPointSample::signedConvergencePerSecond),
-        .macroSlopeMagnitude = blendField(&SurfaceProcessPointSample::macroSlopeMagnitude),
-        .grossPrecipitationMetersPerSecond = blendField(&SurfaceProcessPointSample::grossPrecipitationMetersPerSecond),
-        .budykoAridityIndex = blendField(&SurfaceProcessPointSample::budykoAridityIndex),
-        .runoffDischargeCubicMetersPerSecond =
-            blendField(&SurfaceProcessPointSample::runoffDischargeCubicMetersPerSecond),
-        .closedBasinEvaporiteIndex = blendField(&SurfaceProcessPointSample::closedBasinEvaporiteIndex),
-        .equilibriumSnowIceFraction = blendField(&SurfaceProcessPointSample::equilibriumSnowIceFraction),
-        .equilibriumGlacierFraction = blendField(&SurfaceProcessPointSample::equilibriumGlacierFraction),
-        .sandAccumulationPotential = blendField(&SurfaceProcessPointSample::sandAccumulationPotential),
-        .deflationLagPotential = blendField(&SurfaceProcessPointSample::deflationLagPotential),
-        .windSpeedTenMetersPerSecond = blendField(&SurfaceProcessPointSample::windSpeedTenMetersPerSecond),
-        .crustalThicknessMeters = blendField(&SurfaceProcessPointSample::crustalThicknessMeters),
-        .deviatoricShearRatePerSecond = blendField(&SurfaceProcessPointSample::deviatoricShearRatePerSecond),
-        .topographicGradientEast = blendField(&SurfaceProcessPointSample::topographicGradientEast),
-        .topographicGradientNorth = blendField(&SurfaceProcessPointSample::topographicGradientNorth),
-        .downhillFlowEast = blendField(&SurfaceProcessPointSample::downhillFlowEast),
-        .downhillFlowNorth = blendField(&SurfaceProcessPointSample::downhillFlowNorth),
-        .windEastMetersPerSecond = blendField(&SurfaceProcessPointSample::windEastMetersPerSecond),
-        .windNorthMetersPerSecond = blendField(&SurfaceProcessPointSample::windNorthMetersPerSecond),
-        .aerodynamicDragLengthMeters = blendField(&SurfaceProcessPointSample::aerodynamicDragLengthMeters),
+        .felsicSilicateFraction = blend(&SurfaceProcessPointSample::felsicSilicateFraction),
+        .surfaceIronMassFraction = blend(&SurfaceProcessPointSample::surfaceIronMassFraction),
+        .brittleDamage = blend(&SurfaceProcessPointSample::brittleDamage),
+        .maximumIncidentEdgeDamage = blend(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
+        .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),
+        .macroSlopeMagnitude = blend(&SurfaceProcessPointSample::macroSlopeMagnitude),
+        .grossPrecipitationMetersPerSecond = blend(&SurfaceProcessPointSample::grossPrecipitationMetersPerSecond),
+        .budykoAridityIndex = blend(&SurfaceProcessPointSample::budykoAridityIndex),
+        .runoffDischargeCubicMetersPerSecond = blend(&SurfaceProcessPointSample::runoffDischargeCubicMetersPerSecond),
+        .closedBasinEvaporiteIndex = blend(&SurfaceProcessPointSample::closedBasinEvaporiteIndex),
+        .equilibriumSnowIceFraction = blend(&SurfaceProcessPointSample::equilibriumSnowIceFraction),
+        .equilibriumGlacierFraction = blend(&SurfaceProcessPointSample::equilibriumGlacierFraction),
+        .sandAccumulationPotential = blend(&SurfaceProcessPointSample::sandAccumulationPotential),
+        .deflationLagPotential = blend(&SurfaceProcessPointSample::deflationLagPotential),
+        .windSpeedTenMetersPerSecond = blend(&SurfaceProcessPointSample::windSpeedTenMetersPerSecond),
+        .crustalThicknessMeters = blend(&SurfaceProcessPointSample::crustalThicknessMeters),
+        .deviatoricShearRatePerSecond = blend(&SurfaceProcessPointSample::deviatoricShearRatePerSecond),
+        .topographicGradientEast = blend(&SurfaceProcessPointSample::topographicGradientEast),
+        .topographicGradientNorth = blend(&SurfaceProcessPointSample::topographicGradientNorth),
+        .downhillFlowEast = blend(&SurfaceProcessPointSample::downhillFlowEast),
+        .downhillFlowNorth = blend(&SurfaceProcessPointSample::downhillFlowNorth),
+        .windEastMetersPerSecond = blend(&SurfaceProcessPointSample::windEastMetersPerSecond),
+        .windNorthMetersPerSecond = blend(&SurfaceProcessPointSample::windNorthMetersPerSecond),
+        .aerodynamicDragLengthMeters = blend(&SurfaceProcessPointSample::aerodynamicDragLengthMeters),
     };
+    const bool useSphericalTransport = cornerDirections != nullptr && targetDirectionUnit != nullptr &&
+                                       glm::dot(*targetDirectionUnit, *targetDirectionUnit) > 1.0e-12;
+    std::array<glm::dvec2, 3U> resolvedCornerStrikes{};
+    if (useSphericalTransport) {
+        const glm::dvec3 targetNormal = glm::normalize(*targetDirectionUnit);
+        glm::dvec3 targetEast{}, targetNorth{};
+        detail::computeSphericalEastNorthAxes(targetNormal, targetEast, targetNorth);
+        glm::dvec3 gradientSum{0.0}, downhillSum{0.0}, windSum{0.0};
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const glm::dvec3 cornerNormal = glm::normalize((*cornerDirections)[corner]);
+            glm::dvec3 cornerEast{}, cornerNorth{};
+            detail::computeSphericalEastNorthAxes(cornerNormal, cornerEast, cornerNorth);
+            const double weight = barycentricWeights[corner];
+            gradientSum += weight * (static_cast<double>(corners[corner].topographicGradientEast) * cornerEast +
+                                     static_cast<double>(corners[corner].topographicGradientNorth) * cornerNorth);
+            downhillSum += weight * (static_cast<double>(corners[corner].downhillFlowEast) * cornerEast +
+                                     static_cast<double>(corners[corner].downhillFlowNorth) * cornerNorth);
+            windSum += weight * (static_cast<double>(corners[corner].windEastMetersPerSecond) * cornerEast +
+                                 static_cast<double>(corners[corner].windNorthMetersPerSecond) * cornerNorth);
+            if (interpolateNematicStrike) {
+                const glm::dvec3 transported = detail::parallelTransportTangentVector(
+                    cornerNormal, targetNormal,
+                    static_cast<double>(corners[corner].principalStrikeEast) * cornerEast +
+                        static_cast<double>(corners[corner].principalStrikeNorth) * cornerNorth);
+                resolvedCornerStrikes[corner] = {glm::dot(transported, targetEast), glm::dot(transported, targetNorth)};
+            }
+        }
+        interpolated.topographicGradientEast = static_cast<float>(glm::dot(gradientSum, targetEast));
+        interpolated.topographicGradientNorth = static_cast<float>(glm::dot(gradientSum, targetNorth));
+        interpolated.downhillFlowEast = static_cast<float>(glm::dot(downhillSum, targetEast));
+        interpolated.downhillFlowNorth = static_cast<float>(glm::dot(downhillSum, targetNorth));
+        interpolated.windEastMetersPerSecond = static_cast<float>(glm::dot(windSum, targetEast));
+        interpolated.windNorthMetersPerSecond = static_cast<float>(glm::dot(windSum, targetNorth));
+    } else if (interpolateNematicStrike) {
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            resolvedCornerStrikes[corner] = {static_cast<double>(corners[corner].principalStrikeEast),
+                                             static_cast<double>(corners[corner].principalStrikeNorth)};
+        }
+    }
     if (interpolateNematicStrike) {
-        const std::array<glm::dvec2, 3U> cornerStrikes{{
-            {static_cast<double>(corners[0U].principalStrikeEast),
-             static_cast<double>(corners[0U].principalStrikeNorth)},
-            {static_cast<double>(corners[1U].principalStrikeEast),
-             static_cast<double>(corners[1U].principalStrikeNorth)},
-            {static_cast<double>(corners[2U].principalStrikeEast),
-             static_cast<double>(corners[2U].principalStrikeNorth)},
-        }};
-        const std::array<double, 3U> cornerPolarities{
-            static_cast<double>(corners[0U].scarpPolarityCrossStrike),
-            static_cast<double>(corners[1U].scarpPolarityCrossStrike),
-            static_cast<double>(corners[2U].scarpPolarityCrossStrike),
-        };
-        const glm::dvec2 resolvedStrike = interpolateNematicStrikeDirection(cornerStrikes, barycentricWeights);
-        interpolated.principalStrikeEast = static_cast<float>(resolvedStrike.x);
-        interpolated.principalStrikeNorth = static_cast<float>(resolvedStrike.y);
-        interpolated.scarpPolarityCrossStrike = static_cast<float>(
-            interpolateSignInvariantScarpPolarity(cornerStrikes, cornerPolarities, barycentricWeights, resolvedStrike));
+        const std::array<double, 3U> cornerPolarities{static_cast<double>(corners[0U].scarpPolarityCrossStrike),
+                                                      static_cast<double>(corners[1U].scarpPolarityCrossStrike),
+                                                      static_cast<double>(corners[2U].scarpPolarityCrossStrike)};
+        const NematicStrikeInterpolationResult resolved =
+            interpolateNematicStrikeWithCoherence(resolvedCornerStrikes, barycentricWeights);
+        interpolated.principalStrikeEast = static_cast<float>(resolved.strikeEastNorth.x);
+        interpolated.principalStrikeNorth = static_cast<float>(resolved.strikeEastNorth.y);
+        interpolated.principalStrikeCoherence = static_cast<float>(resolved.coherence);
+        interpolated.scarpPolarityCrossStrike = static_cast<float>(interpolateSignInvariantScarpPolarity(
+            resolvedCornerStrikes, cornerPolarities, barycentricWeights, resolved.strikeEastNorth));
     }
     return interpolated;
 }
@@ -210,12 +174,26 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] inline SurfaceProcessPointSample interpolateSurfaceProcessPoint(
     const SurfaceProcessReliefFields& processFields, std::span<const float> cellPlasticDamages,
     const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
-    bool interpolateNematicStrike = true) noexcept {
+    bool interpolateNematicStrike = true, std::span<const core::Vector3Double> cellDirections = {},
+    const glm::dvec3* targetDirectionUnit = nullptr) noexcept {
     const std::array<SurfaceProcessPointSample, 3U> corners{{
         gatherSurfaceProcessCornerSample(processFields, cellPlasticDamages, vertexCellIndices[0U]),
         gatherSurfaceProcessCornerSample(processFields, cellPlasticDamages, vertexCellIndices[1U]),
         gatherSurfaceProcessCornerSample(processFields, cellPlasticDamages, vertexCellIndices[2U]),
     }};
+    if (targetDirectionUnit != nullptr && vertexCellIndices[0U] < cellDirections.size() &&
+        vertexCellIndices[1U] < cellDirections.size() && vertexCellIndices[2U] < cellDirections.size()) {
+        const std::array<glm::dvec3, 3U> cornerDirections{{
+            {cellDirections[vertexCellIndices[0U]].coordinateX, cellDirections[vertexCellIndices[0U]].coordinateY,
+             cellDirections[vertexCellIndices[0U]].coordinateZ},
+            {cellDirections[vertexCellIndices[1U]].coordinateX, cellDirections[vertexCellIndices[1U]].coordinateY,
+             cellDirections[vertexCellIndices[1U]].coordinateZ},
+            {cellDirections[vertexCellIndices[2U]].coordinateX, cellDirections[vertexCellIndices[2U]].coordinateY,
+             cellDirections[vertexCellIndices[2U]].coordinateZ},
+        }};
+        return interpolateSurfaceProcessCornerSamples(corners, barycentricWeights, interpolateNematicStrike,
+                                                      &cornerDirections, targetDirectionUnit);
+    }
     return interpolateSurfaceProcessCornerSamples(corners, barycentricWeights, interpolateNematicStrike);
 }
 

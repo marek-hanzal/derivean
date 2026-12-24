@@ -14,20 +14,24 @@ inline constexpr glm::vec3 weatheredMaficRegolithAlbedoRgb{0.135f, 0.105f, 0.088
 inline constexpr float weatheredMaficRegolithRoughness = 0.86f;
 inline constexpr float weatheredMaficRegolithGrainScale = 0.50f;
 
-inline constexpr glm::vec3 coolFelsicGraniteAlbedoRgb{0.27f, 0.255f, 0.245f};
-inline constexpr glm::vec3 warmFeldsparGraniteAlbedoRgb{0.34f, 0.295f, 0.265f};
+inline constexpr glm::vec3 coolFelsicGraniteAlbedoRgb{0.24f, 0.255f, 0.275f};
+inline constexpr glm::vec3 darkFracturedGneissAlbedoRgb{0.13f, 0.14f, 0.155f};
+inline constexpr glm::vec3 warmFeldsparGraniteAlbedoRgb{0.30f, 0.285f, 0.275f};
 inline constexpr float felsicGraniteRoughness = 0.70f;
 inline constexpr float felsicGraniteGrainScale = 0.38f;
 
-inline constexpr glm::vec3 aridSandstoneOchreAlbedoRgb{0.39f, 0.255f, 0.165f};
+inline constexpr glm::vec3 aridSandstoneOchreAlbedoRgb{0.42f, 0.23f, 0.14f};
+inline constexpr glm::vec3 aridLimestoneBuffStrataAlbedoRgb{0.46f, 0.39f, 0.29f};
 inline constexpr float aridSandstoneOchreRoughness = 0.86f;
 inline constexpr float aridSandstoneOchreGrainScale = 0.25f;
 
-inline constexpr glm::vec3 quartzArkosicSandAlbedoRgb{0.48f, 0.40f, 0.29f};
+inline constexpr glm::vec3 weatheredCoastalCliffAlbedoRgb{0.14f, 0.145f, 0.155f};
+
+inline constexpr glm::vec3 quartzArkosicSandAlbedoRgb{0.54f, 0.44f, 0.30f};
 inline constexpr float quartzArkosicSandRoughness = 0.88f;
 inline constexpr float quartzArkosicSandGrainScale = 0.08f;
 
-inline constexpr glm::vec3 maficVolcanicBlackSandAlbedoRgb{0.088f, 0.085f, 0.082f};
+inline constexpr glm::vec3 maficVolcanicBlackSandAlbedoRgb{0.075f, 0.073f, 0.072f};
 inline constexpr float maficVolcanicBlackSandRoughness = 0.84f;
 inline constexpr float maficVolcanicBlackSandGrainScale = 0.10f;
 

@@ -61,6 +61,9 @@ inline constexpr double tectonicPerlinNormalizationGain = 2.0;
 inline constexpr double tectonicInverseSquareRootTwo = 0.70710678118654752440;
 inline constexpr double tectonicInverseSquareRootThree = 0.57735026918962576451;
 inline constexpr double tectonicStrikeFilterOffsetRatio = 0.44;
+inline constexpr double tectonicMacroSlopeRegularization = 0.008;
+inline constexpr double tectonicMacroSlopeRegularizationSquared =
+    tectonicMacroSlopeRegularization * tectonicMacroSlopeRegularization;
 inline constexpr double tectonicSubmergedBaseAmplitudeFraction = 0.24;
 inline constexpr double tectonicCoastalPlainMinimumShieldFactor = 0.22;
 
@@ -85,23 +88,26 @@ alignas(32) inline constexpr std::array<std::array<double, 4U>, 16U> tectonicPer
     {-tectonicInverseSquareRootThree, -tectonicInverseSquareRootThree, tectonicInverseSquareRootThree, 0.0},
 }};
 
-// Solid-crust thermal, melt, bathymetric, regime, and bedrock-exposure smoothstep ramps with compile-time reciprocals.
+// Solid-crust thermal, melt, bathymetric, regime, coherence, and bedrock-exposure smoothstep ramps.
 inline constexpr TectonicRampBounds tectonicMoltenTemperatureKelvin = makeTectonicRampBounds(950.0, 1'100.0);
 inline constexpr TectonicRampBounds tectonicMoltenLiquidFraction = makeTectonicRampBounds(0.01, 0.05);
 inline constexpr TectonicRampBounds tectonicSubmergedElevationMeters = makeTectonicRampBounds(-500.0, -40.0);
 inline constexpr TectonicRampBounds tectonicSubaerialElevationMeters = makeTectonicRampBounds(-60.0, 40.0);
 inline constexpr TectonicRampBounds tectonicShieldSubaerialElevationMeters = makeTectonicRampBounds(-25.0, 35.0);
 inline constexpr TectonicRampBounds tectonicCoastalPlainElevationMeters = makeTectonicRampBounds(5.0, 65.0);
-inline constexpr TectonicRampBounds tectonicOrogenCrustalThicknessMeters = makeTectonicRampBounds(14'000.0, 42'000.0);
-inline constexpr TectonicRampBounds tectonicOrogenHighlandElevationMeters = makeTectonicRampBounds(600.0, 2'600.0);
-inline constexpr TectonicRampBounds tectonicOrogenInlandElevationMeters = makeTectonicRampBounds(320.0, 1'100.0);
+inline constexpr TectonicRampBounds tectonicStrikeCoherenceBounds = makeTectonicRampBounds(0.05, 0.75);
+inline constexpr TectonicRampBounds tectonicOrogenCrustalThicknessMeters = makeTectonicRampBounds(26'000.0, 44'000.0);
+inline constexpr TectonicRampBounds tectonicOrogenHighlandElevationMeters = makeTectonicRampBounds(1'400.0, 3'400.0);
 inline constexpr TectonicRampBounds tectonicOrogenConvergencePerSecond = makeTectonicRampBounds(5.0e-17, 1.5e-15);
-inline constexpr TectonicRampBounds tectonicOrogenMacroSlopeGradient = makeTectonicRampBounds(0.0025, 0.018);
+inline constexpr TectonicRampBounds tectonicOrogenMacroSlopeGradient = makeTectonicRampBounds(0.003, 0.018);
+inline constexpr TectonicRampBounds tectonicOrogenDamageBounds = makeTectonicRampBounds(0.22, 0.72);
 inline constexpr TectonicRampBounds tectonicGlacierSharpeningFraction = makeTectonicRampBounds(0.15, 0.75);
 inline constexpr TectonicRampBounds tectonicExtensionRatePerSecond = makeTectonicRampBounds(5.0e-17, 2.0e-15);
 inline constexpr TectonicRampBounds tectonicExtensionDamageBounds = makeTectonicRampBounds(0.15, 0.70);
 inline constexpr TectonicRampBounds tectonicFaultDamageBounds = makeTectonicRampBounds(0.30, 0.85);
 inline constexpr TectonicRampBounds tectonicShearRatePerSecond = makeTectonicRampBounds(8.0e-17, 2.0e-15);
+inline constexpr TectonicRampBounds tectonicCragOrogenGateBounds = makeTectonicRampBounds(0.35, 0.80);
+inline constexpr TectonicRampBounds tectonicCragFaultGateBounds = makeTectonicRampBounds(0.30, 0.85);
 inline constexpr TectonicRampBounds tectonicSteepFaceSlopeBounds = makeTectonicRampBounds(0.28, 0.95);
 inline constexpr TectonicRampBounds tectonicCrestActivityBounds = makeTectonicRampBounds(0.45, 0.78);
 inline constexpr TectonicRampBounds tectonicFlankLowerSlopeBounds = makeTectonicRampBounds(0.22, 0.58);
@@ -122,6 +128,15 @@ inline constexpr double tectonicOrogenBaseRidgeMean = 0.603;
 inline constexpr double tectonicOrogenGlacierRidgeMeanShift = 0.135;
 inline constexpr double tectonicFaultShearRidgeSharpness = 10.0;
 inline constexpr double tectonicFaultShearRidgeMean = 0.580;
+
+// Sharp angular faceted rock-crag octave strictly gated on active alpine ridges and brittle fault escarpments.
+inline constexpr double tectonicCragWavelengthMeters = 95.0;
+inline constexpr double tectonicCragInverseWavelengthMeters = 1.0 / tectonicCragWavelengthMeters;
+inline constexpr double tectonicCragAmplitudeMeters = 24.0;
+inline constexpr double tectonicCragCreaseFloorSquared = 0.015;
+inline constexpr double tectonicCragMeanOffset = 0.585;
+inline constexpr double tectonicCragFacetBevelWeight = 0.28;
+inline constexpr std::uint64_t tectonicCragSeedSalt = 0x7A41D90E3C62F819ULL;
 
 // Two-scale stepped tectonic scarp descriptors for extensional rifts (Buck 1991) and active brittle faults (Scholz
 // 2002).
@@ -146,11 +161,11 @@ inline constexpr TectonicSteppedScarpDescriptor tectonicFaultScarpDescriptor{
     1.0 / 2'400.0,
     550.0,
     1.0 / 550.0,
-    96.0,
-    36.0,
-    4.2,
-    0.0,
-    3.6,
+    124.0,
+    38.0,
+    6.2,
+    0.14,
+    4.8,
     0.28,
     0.35,
     0.70,

@@ -9,6 +9,8 @@ struct MultiscaleLandformEvaluation {
     double elevationDeltaMeters = 0.0;
     double combinedSlopeMagnitude = -1.0;
     float exposedBedrockBoost = 0.0f;
+    float canyonWallExposure = 0.0f;
+    float seaCliffExposureWeight = 0.0f;
     float talusApronWeight = 0.0f;
     float fractureBrecciaWeight = 0.0f;
     float riparianWetnessBoost = 0.0f;
