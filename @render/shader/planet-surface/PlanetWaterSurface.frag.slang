@@ -33,10 +33,10 @@ static const float3 koepkeBreakingWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.5
 // occlusion, depth-safe 3D Snell refraction, two-way Pope & Fry absorption, Morel & Prieur / Gordon volume backscatter,
 // unified multi-light GGX/Fresnel optics, and Koepke (1984) breaking whitecap foam (docs/credits.md).
 [shader("fragment")]
-float4 fragmentMain(PlanetWaterSurfaceVertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
+float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     const float waterPresenceWeight = saturate(input.waterAttributes.y);
     const float verticalWallWeight = saturate(input.waterVoxelParameters.z);
-    if (waterPresenceWeight < 0.01 || (verticalWallWeight > 0.5 && !isFrontFace)) {
+    if (waterPresenceWeight < 0.01) {
         discard;
     }
 

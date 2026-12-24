@@ -41,10 +41,13 @@ struct CachedSurfaceExposureMetering {
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 0.0f;
     glm::vec4 sunDirectionAndIrradianceScale{};
+    float solarDiscAngularRadiusSine = 0.0f;
     glm::vec4 rayleighOpticalDepthAndMieAsymmetry{};
     glm::vec4 mieOpticalDepthAndMultiScatterWeight{};
     glm::vec4 absorptionOpticalDepthAndSkyIrradianceBoost{};
+    glm::vec4 multiScatterTintAndSurfaceSunTransmittance{};
     glm::vec4 lowerBoundaryThermalRadianceAndFogExtinction{};
+    glm::vec4 groundFogAlbedoAndScaleHeightMeters{};
     glm::vec4 cloudDeckAltitudeCoverageAndExtinction{};
     glm::dvec3 observerWorldPositionMeters{0.0};
     glm::dvec3 worldLookUnit{0.0, 0.0, 1.0};
@@ -84,12 +87,16 @@ struct CachedSurfaceExposureMetering {
         .surfaceAtmosphericPressureScale = options.surfaceAtmosphericPressureScale,
         .atmosphericScaleHeightMeters = options.atmosphericScaleHeightMeters,
         .sunDirectionAndIrradianceScale = skyLayout.sunDirectionAndIrradianceScale,
+        .solarDiscAngularRadiusSine = skyLayout.solarDiscAndEclipseModes.x,
         .rayleighOpticalDepthAndMieAsymmetry = options.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry,
         .mieOpticalDepthAndMultiScatterWeight = options.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight,
         .absorptionOpticalDepthAndSkyIrradianceBoost =
             options.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost,
+        .multiScatterTintAndSurfaceSunTransmittance =
+            options.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance,
         .lowerBoundaryThermalRadianceAndFogExtinction =
             options.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction,
+        .groundFogAlbedoAndScaleHeightMeters = options.atmosphericOptics.groundFogAlbedoAndScaleHeightMeters,
         .cloudDeckAltitudeCoverageAndExtinction = options.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction,
         .observerWorldPositionMeters = observerWorldPositionMeters,
         .worldLookUnit = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
@@ -118,11 +125,14 @@ struct CachedSurfaceExposureMetering {
            cached.surfaceAtmosphericPressureScale == current.surfaceAtmosphericPressureScale &&
            cached.atmosphericScaleHeightMeters == current.atmosphericScaleHeightMeters &&
            cached.sunDirectionAndIrradianceScale == current.sunDirectionAndIrradianceScale &&
+           cached.solarDiscAngularRadiusSine == current.solarDiscAngularRadiusSine &&
            cached.rayleighOpticalDepthAndMieAsymmetry == current.rayleighOpticalDepthAndMieAsymmetry &&
            cached.mieOpticalDepthAndMultiScatterWeight == current.mieOpticalDepthAndMultiScatterWeight &&
            cached.absorptionOpticalDepthAndSkyIrradianceBoost == current.absorptionOpticalDepthAndSkyIrradianceBoost &&
+           cached.multiScatterTintAndSurfaceSunTransmittance == current.multiScatterTintAndSurfaceSunTransmittance &&
            cached.lowerBoundaryThermalRadianceAndFogExtinction ==
                current.lowerBoundaryThermalRadianceAndFogExtinction &&
+           cached.groundFogAlbedoAndScaleHeightMeters == current.groundFogAlbedoAndScaleHeightMeters &&
            cached.cloudDeckAltitudeCoverageAndExtinction == current.cloudDeckAltitudeCoverageAndExtinction &&
            (cached.elapsedSinceMeterSeconds + frameDeltaSeconds) < steadyExposureMaximumDurationSeconds &&
            glm::length(cached.observerWorldPositionMeters - current.observerWorldPositionMeters) <

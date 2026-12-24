@@ -981,6 +981,33 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto dualCrossingOpaqueSunFrame = renderSurfaceSkyWithAtmosphere(
                 headless, surfaceRenderer, skyTextures, dualCrossingOpaqueSunExplorer, brightRelief,
                 dualCrossingOpaqueMoonLayout, modernEarthState, dualCrossingOpaqueCloudOptics);
+            // Off-disc dual-crossing inner-shell tangent continuity in the [0.005, 0.012] early-out taper band:
+            // verifies single-span vs dual-span C0 continuity without double-tapering or phantom farCrossing layers.
+            const auto dualCrossingTaperReferenceExplorer =
+                makeTestSurfaceExplorer(true, 3'200.0, 135.0 * std::numbers::pi / 180.0, 0.0);
+            const auto dualCrossingTaperReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
+                dualCrossingTaperReferenceExplorer, planetRadiusMeters, &brightRelief);
+            const double dualCrossingTaperObserverRadiusMeters =
+                glm::length(dualCrossingTaperReferenceView.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0});
+            const double dualCrossingTaperCameraPitchRadians =
+                -std::acos(
+                    std::clamp((planetRadiusMeters + 1'200.0) / dualCrossingTaperObserverRadiusMeters, 0.0, 1.0)) -
+                centerRowPitchOffsetRadians;
+            const auto dualCrossingTaperAboveExplorer = makeTestSurfaceExplorer(
+                true, 3'200.0, 135.0 * std::numbers::pi / 180.0, dualCrossingTaperCameraPitchRadians + 5.0e-6);
+            const auto dualCrossingTaperBelowExplorer = makeTestSurfaceExplorer(
+                true, 3'200.0, 135.0 * std::numbers::pi / 180.0, dualCrossingTaperCameraPitchRadians - 5.0e-6);
+            auto dualCrossingTaperCloudOptics = cloudsOnlyModernOptics;
+            dualCrossingTaperCloudOptics.cloudDeckAltitudeCoverageAndExtinction = {1'200.0f, 1'500.0f, 1.0f, 0.00010f};
+            const auto dualCrossingTaperClearFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, dualCrossingTaperAboveExplorer,
+                                               brightRelief, postSunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto dualCrossingTaperAboveFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, dualCrossingTaperAboveExplorer, brightRelief,
+                postSunsetSunLayout, modernEarthState, dualCrossingTaperCloudOptics);
+            const auto dualCrossingTaperBelowFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, dualCrossingTaperBelowExplorer, brightRelief,
+                postSunsetSunLayout, modernEarthState, dualCrossingTaperCloudOptics);
 
             const auto cloudDeckGrazingBelowZeroExplorer = makeTestSurfaceExplorer(
                 true, 1950.0, 0.5 * std::numbers::pi + 0.35, -8.0e-8 - centerRowPitchOffsetRadians);
@@ -1135,7 +1162,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame && overheadCumulusDayFrame &&
                 moonlessNightCloudsFrame && moonlitNightCloudsFrame && eclipsedMoonNightCloudsFrame &&
                 mountainHorizonCloudyFrame && mountainHorizonClearFrame && mountainValleyCloudyFrame &&
-                mountainValleyClearFrame && dualCrossingOpaqueSunFrame && cloudDeckGrazingBelowZeroFrame &&
+                mountainValleyClearFrame && dualCrossingOpaqueSunFrame && dualCrossingTaperClearFrame &&
+                dualCrossingTaperAboveFrame && dualCrossingTaperBelowFrame && cloudDeckGrazingBelowZeroFrame &&
                 cloudDeckGrazingAboveZeroFrame && cloudDeckGrazingClearFrame && cirrusHorizonCloudyFrame &&
                 cirrusHorizonClearFrame && antiTilingCloudyFrame && antiTilingClearFrame &&
                 halfResolutionMountainCloudyFrame && halfResolutionMountainClearFrame && halfResolutionPitchZeroFrame &&
@@ -1441,6 +1469,21 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                            measureSurfacePatchColor(*dualCrossingOpaqueSunFrame, 163, 99, 3, 3).meanLuminance);
                 const double dualCrossingSunDiscGhostExcess =
                     dualCrossingSunCoreLuminance - dualCrossingSunRingLuminance;
+                double dualCrossingTaperActiveSignalDelta = 0.0;
+                double dualCrossingTaperPerColumnMaximumDelta = 0.0;
+                for (int columnX = 144; columnX < 176; ++columnX) {
+                    const auto clearPixel = measureSurfacePatchColor(*dualCrossingTaperClearFrame, columnX, 100, 1, 1);
+                    const auto abovePixel = measureSurfacePatchColor(*dualCrossingTaperAboveFrame, columnX, 100, 1, 1);
+                    const auto belowPixel = measureSurfacePatchColor(*dualCrossingTaperBelowFrame, columnX, 100, 1, 1);
+                    dualCrossingTaperActiveSignalDelta =
+                        std::max({dualCrossingTaperActiveSignalDelta, std::abs(abovePixel.meanRed - clearPixel.meanRed),
+                                  std::abs(abovePixel.meanGreen - clearPixel.meanGreen),
+                                  std::abs(abovePixel.meanBlue - clearPixel.meanBlue)});
+                    dualCrossingTaperPerColumnMaximumDelta = std::max(
+                        {dualCrossingTaperPerColumnMaximumDelta, std::abs(belowPixel.meanRed - abovePixel.meanRed),
+                         std::abs(belowPixel.meanGreen - abovePixel.meanGreen),
+                         std::abs(belowPixel.meanBlue - abovePixel.meanBlue)});
+                }
                 double cloudDeckGrazingZeroCrossingMaximumDelta = 0.0;
                 double cloudDeckGrazingActiveCloudDelta = 0.0;
                 for (int columnX = 40; columnX < 280; ++columnX) {
@@ -1700,8 +1743,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "skyGpu1440=(clear=%.3fms modern=%.3fms hadean=%.3fms) zeroDiscL=%.1f "
                     "mountainHorizon=(sky98=%.1f sky99=%.1f ter101=%.1f ter102=%.1f clearSky99=%.1f clearTer101=%.1f "
                     "maxColSeam=%.2f cloudAct=%.2f valleyCloudSig=%.2f valleyCloudL=%.1f valleyClearL=%.1f) "
-                    "dualCrossingChecks=(sunCore=%.1f sunRing=%.1f sunGhost=%.2f zeroCrossMaxDelta=%.2f "
-                    "zeroCrossAct=%.2f cirrusHor=(sky=%.1f clrSky=%.1f ter=%.1f clrTer=%.1f ratio=%.3f)) "
+                    "dualCrossingChecks=(sunCore=%.1f sunRing=%.1f sunGhost=%.2f taperSig=%.1f taperMaxDelta=%.2f "
+                    "zeroCrossMaxDelta=%.2f zeroCrossAct=%.2f cirrusHor=(sky=%.1f clrSky=%.1f ter=%.1f clrTer=%.1f "
+                    "ratio=%.3f)) "
                     "cpuSunT=(%.4f,%.4f,%.4f) dense56Bar=(magmaTer=(%.1f,%.1f,%.1f hue=%.3f) "
                     "co2Ter=(%.1f,%.1f,%.1f hue=%.3f)) antiTiling=(std=%.2f corr30km=%.3f corr37km=%.3f) "
                     "halfRes640=(mtnSeam=%.2f mtnAct=%.1f pitchExcess=%.2f sunGhost=%.2f dualGhost=%.2f)\n",
@@ -1740,6 +1784,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     mountainHorizonActiveCloudDelta, mountainValleyTerrainCloudSignal,
                     mountainValleyCloudyPatch.meanLuminance, mountainValleyClearPatch.meanLuminance,
                     dualCrossingSunCoreLuminance, dualCrossingSunRingLuminance, dualCrossingSunDiscGhostExcess,
+                    dualCrossingTaperActiveSignalDelta, dualCrossingTaperPerColumnMaximumDelta,
                     cloudDeckGrazingZeroCrossingMaximumDelta, cloudDeckGrazingActiveCloudDelta,
                     cirrusHorizonSkyRow99.meanLuminance, cirrusHorizonClearSkyRow99.meanLuminance,
                     cirrusHorizonTerrainRow101.meanLuminance, cirrusHorizonClearTerrainRow101.meanLuminance,
@@ -1927,6 +1972,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     mountainHorizonMaximumColumnSeamDelta < 7.0 &&
                     mountainHorizonSkyRow99.meanLuminance >= mountainHorizonClearSkyRow99.meanLuminance - 12.0 &&
                     mountainValleyTerrainCloudSignal > 4.0 && dualCrossingSunDiscGhostExcess < 1.8 &&
+                    dualCrossingTaperActiveSignalDelta >= 5.0 && dualCrossingTaperPerColumnMaximumDelta < 3.5 &&
                     cloudDeckGrazingActiveCloudDelta >= 8.0 && cloudDeckGrazingZeroCrossingMaximumDelta < 2.0 &&
                     cirrusHorizonSkySignalLuminance >= 8.0 && cirrusHorizonTerrainSignalLuminance >= 4.0 &&
                     cirrusHorizonTerrainToSkyRatio <= 0.96;

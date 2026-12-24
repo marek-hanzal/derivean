@@ -8,11 +8,35 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace derivean::render::world {
 namespace {
 
 constexpr std::uint32_t minimumHalfResolutionDimensionPixels = 256U;
+constexpr std::uint32_t fallbackSkyLayerHeightPixels = 360U;
+constexpr std::uint32_t minimumFallbackSkyLayerWidthPixels = 256U;
+constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
+
+[[nodiscard]] std::uint32_t resolveFallbackSkyLayerWidthPixels(const PlanetSurfaceSkyUniforms& skyUniforms,
+                                                               std::uint32_t fallbackHeightPixels) noexcept {
+    const float rightVectorLength = std::sqrt(skyUniforms.worldRight.x * skyUniforms.worldRight.x +
+                                              skyUniforms.worldRight.y * skyUniforms.worldRight.y +
+                                              skyUniforms.worldRight.z * skyUniforms.worldRight.z);
+    const float upVectorLength =
+        std::sqrt(skyUniforms.worldUp.x * skyUniforms.worldUp.x + skyUniforms.worldUp.y * skyUniforms.worldUp.y +
+                  skyUniforms.worldUp.z * skyUniforms.worldUp.z);
+    const float aspectRatio =
+        (std::isfinite(rightVectorLength) && std::isfinite(upVectorLength) && upVectorLength > 1.0e-6f)
+            ? (rightVectorLength / upVectorLength)
+            : (16.0f / 9.0f);
+    const float clampedAspectRatio = std::isfinite(aspectRatio) ? std::clamp(aspectRatio, 0.25f, 4.0f) : (16.0f / 9.0f);
+    const long roundedWidthPixels =
+        std::lround(static_cast<double>(fallbackHeightPixels) * static_cast<double>(clampedAspectRatio));
+    return static_cast<std::uint32_t>(std::clamp(roundedWidthPixels,
+                                                 static_cast<long>(minimumFallbackSkyLayerWidthPixels),
+                                                 static_cast<long>(maximumFallbackSkyLayerWidthPixels)));
+}
 
 [[nodiscard]] SDL_GPUTexture* createSkyAtmosphereTargetTexture(SDL_GPUDevice* device, std::uint32_t widthPixels,
                                                                std::uint32_t heightPixels) noexcept {
@@ -117,14 +141,18 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
     if (device_ == nullptr || commandBuffer == nullptr || atmosphereLayerPipeline_ == nullptr) {
         return false;
     }
-    const std::uint32_t safeViewportWidth = std::max(viewportWidthPixels, 1U);
-    const std::uint32_t safeViewportHeight = std::max(viewportHeightPixels, 1U);
-    const bool useHalfResolution = safeViewportWidth >= minimumHalfResolutionDimensionPixels &&
-                                   safeViewportHeight >= minimumHalfResolutionDimensionPixels;
-    const std::uint32_t targetWidth =
-        useHalfResolution ? std::max(1U, (safeViewportWidth + 1U) / 2U) : safeViewportWidth;
-    const std::uint32_t targetHeight =
-        useHalfResolution ? std::max(1U, (safeViewportHeight + 1U) / 2U) : safeViewportHeight;
+    std::uint32_t targetWidth = viewportWidthPixels;
+    std::uint32_t targetHeight = viewportHeightPixels;
+    if (targetWidth == 0U || targetHeight == 0U) {
+        // Offscreen SDR callers without explicit depth extents or a viewport still need a non-degenerate
+        // atmospheric sky layer derived from the camera aspect ratio instead of collapsing to 1x1.
+        targetHeight = fallbackSkyLayerHeightPixels;
+        targetWidth = resolveFallbackSkyLayerWidthPixels(skyUniforms, targetHeight);
+    } else if (targetWidth >= minimumHalfResolutionDimensionPixels &&
+               targetHeight >= minimumHalfResolutionDimensionPixels) {
+        targetWidth = std::max(1U, (targetWidth + 1U) / 2U);
+        targetHeight = std::max(1U, (targetHeight + 1U) / 2U);
+    }
     if (!ensureAtmosphereTextures(targetWidth, targetHeight)) {
         return false;
     }

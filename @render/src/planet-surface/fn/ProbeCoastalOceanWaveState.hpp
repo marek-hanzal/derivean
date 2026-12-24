@@ -83,8 +83,11 @@ inline constexpr double maximumHorizonOceanProbeDistanceMeters = 180000.0;
     const double horizonProbeMeters =
         std::clamp(0.75 * std::sqrt(2.0 * safeRadiusMeters * effectiveAltitude), minimumHorizonOceanProbeDistanceMeters,
                    maximumHorizonOceanProbeDistanceMeters);
-    const detail::CoastalOceanProbeCacheKey cacheKey =
-        detail::buildCoastalOceanProbeCacheKey(planetary, observerDirectionWorld, safeRadiusMeters, horizonProbeMeters);
+    const bool initialOceanActive = hasActiveOceanWaveState(selectedOceanInOut);
+    const detail::CoastalOceanProbeCacheKey cacheKey = detail::buildCoastalOceanProbeCacheKey(
+        planetary, observerDirectionWorld, safeRadiusMeters, horizonProbeMeters, initialOceanActive,
+        initialOceanActive && selectedOceanInOut.effectiveWaterDepthMeters >= offshoreOceanProbeDepthThresholdMeters,
+        initialOceanActive ? selectedOceanInOut.oceanSignificantWaveHeightMeters : 0.0f);
     bool cachedFound = false;
     if (detail::lookupOrStoreCoastalOceanProbeCache(cacheKey, false, false, selectedOceanInOut,
                                                     selectedDirectionWorldInOut, cachedFound)) {

@@ -27,6 +27,9 @@ struct CachedOceanWaveExportKey {
     double seaIceConcentrationFraction = 0.0;
     double seaIceThicknessMeters = 0.0;
     double marginalIcePenetrationMeters = 0.0;
+    double filterWidthMeters = 0.0;
+    double floatingFloeDiameterMeters = 0.0;
+    bool suppressResolvedSwellScale = false;
     [[nodiscard]] bool operator==(const CachedOceanWaveExportKey&) const noexcept = default;
 };
 
@@ -56,6 +59,9 @@ struct CachedOceanWaveExportEntry {
         query.seaIceConcentrationFraction,
         query.seaIceThicknessMeters,
         query.marginalIcePenetrationMeters,
+        query.filterWidthMeters,
+        query.floatingFloeDiameterMeters,
+        query.suppressResolvedSwellScale,
     };
     constexpr std::size_t exportCacheCapacity = 4U;
     thread_local std::array<CachedOceanWaveExportEntry, exportCacheCapacity> exportCache{};

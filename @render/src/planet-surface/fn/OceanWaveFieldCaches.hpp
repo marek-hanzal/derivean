@@ -28,6 +28,7 @@ struct PlanetaryWaveFieldIdentityKey {
     std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
+    std::uint64_t sourceCrustalSurfaceRevision = 0U;
     std::size_t cellCount = 0U;
     std::array<float, 3U> boundaryWaveHeights{};
     [[nodiscard]] bool operator==(const PlanetaryWaveFieldIdentityKey&) const noexcept = default;
@@ -55,6 +56,9 @@ struct CoastalOceanProbeCacheKey {
     std::int64_t observerBucketY = 0;
     std::int64_t observerBucketZ = 0;
     std::int32_t horizonProbeBucket = 0;
+    bool initialOceanActive = false;
+    bool initialOceanOffshore = false;
+    std::uint32_t initialSignificantWaveHeightBits = 0U;
     [[nodiscard]] bool operator==(const CoastalOceanProbeCacheKey&) const noexcept = default;
 };
 
@@ -83,6 +87,7 @@ struct CoastalOceanProbeCacheEntry {
         planetary.planetSeed,
         planetary.sourceRunIdentity,
         planetary.sourceMatterRevision,
+        planetary.sourceCrustalSurfaceRevision,
         cellCount,
         {waveHeights[0U], waveHeights[cellCount / 2U], waveHeights[cellCount - 1U]},
     };
@@ -150,7 +155,8 @@ struct CoastalOceanProbeCacheEntry {
 
 [[nodiscard]] inline CoastalOceanProbeCacheKey buildCoastalOceanProbeCacheKey(
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, const glm::dvec3& observerDirectionWorld,
-    double safeRadiusMeters, double horizonProbeMeters) noexcept {
+    double safeRadiusMeters, double horizonProbeMeters, bool initialOceanActive, bool initialOceanOffshore,
+    float initialSignificantWaveHeightMeters) noexcept {
     constexpr double observerBucketSizeMeters = 64.0;
     const double bucketScale = safeRadiusMeters / observerBucketSizeMeters;
     return {
@@ -160,6 +166,9 @@ struct CoastalOceanProbeCacheEntry {
         static_cast<std::int64_t>(std::llround(observerDirectionWorld.y * bucketScale)),
         static_cast<std::int64_t>(std::llround(observerDirectionWorld.z * bucketScale)),
         static_cast<std::int32_t>(std::llround(horizonProbeMeters / 500.0)),
+        initialOceanActive,
+        initialOceanActive && initialOceanOffshore,
+        initialOceanActive ? std::bit_cast<std::uint32_t>(initialSignificantWaveHeightMeters) : 0U,
     };
 }
 

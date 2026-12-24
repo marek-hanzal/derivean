@@ -13,13 +13,16 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
@@ -124,8 +127,7 @@ struct SharedEdgeAuditMetrics {
 };
 
 [[nodiscard]] SharedEdgeAuditMetrics measureEqualSizeChunkBorderContinuity(
-    std::span<const CachedSurfaceChunkGeometry* const> entries, glm::vec3 cameraSurfacePoint,
-    float radiusMeters) noexcept {
+    std::span<const CachedSurfaceChunkGeometry* const> entries, float radiusMeters) noexcept {
     SharedEdgeAuditMetrics metrics{};
     std::unordered_map<std::uint64_t, const CachedSurfaceChunkGeometry*> lookup;
     lookup.reserve(entries.size() * 2U);
@@ -165,18 +167,18 @@ struct SharedEdgeAuditMetrics {
             for (int step = 0; step <= side; ++step) {
                 const glm::ivec2 firstCorner = eastNeighbor ? glm::ivec2{side, step} : glm::ivec2{step, side};
                 const glm::ivec2 secondCorner = eastNeighbor ? glm::ivec2{0, step} : glm::ivec2{step, 0};
-                const float firstElevation = evaluateBakedHeightfieldElevationMeters(
-                    entry->heightfieldRoofWords, firstCorner, cameraSurfacePoint, radiusMeters);
-                const float secondElevation = evaluateBakedHeightfieldElevationMeters(
-                    neighbor->heightfieldRoofWords, secondCorner, cameraSurfacePoint, radiusMeters);
+                const float firstElevation =
+                    evaluateBakedHeightfieldElevationMeters(entry->heightfieldRoofWords, firstCorner);
+                const float secondElevation =
+                    evaluateBakedHeightfieldElevationMeters(neighbor->heightfieldRoofWords, secondCorner);
                 metrics.maximumElevationDifferenceMeters =
                     std::max(metrics.maximumElevationDifferenceMeters,
                              static_cast<double>(std::abs(firstElevation - secondElevation)));
 
-                const glm::vec3 firstNormal = evaluateBakedHeightfieldCornerNormal(
-                    entry->heightfieldRoofWords, firstCorner, cameraSurfacePoint, radiusMeters);
-                const glm::vec3 secondNormal = evaluateBakedHeightfieldCornerNormal(
-                    neighbor->heightfieldRoofWords, secondCorner, cameraSurfacePoint, radiusMeters);
+                const glm::vec3 firstNormal =
+                    evaluateBakedHeightfieldCornerNormal(entry->heightfieldRoofWords, firstCorner, radiusMeters);
+                const glm::vec3 secondNormal =
+                    evaluateBakedHeightfieldCornerNormal(neighbor->heightfieldRoofWords, secondCorner, radiusMeters);
                 const glm::dvec3 firstNormalDouble = glm::normalize(glm::dvec3(firstNormal));
                 const glm::dvec3 secondNormalDouble = glm::normalize(glm::dvec3(secondNormal));
                 const double angleDegrees = std::atan2(glm::length(glm::cross(firstNormalDouble, secondNormalDouble)),
@@ -260,10 +262,8 @@ struct SharedEdgeAuditMetrics {
         const float fractionX =
             static_cast<float>(std::clamp(gridCoordinate.x - static_cast<double>(column0), 0.0, 1.0));
         const float fractionY = static_cast<float>(std::clamp(gridCoordinate.y - static_cast<double>(row0), 0.0, 1.0));
-        const glm::vec3 cameraSurfacePoint(projectSurfaceChart(explorer.chartMeters, radiusMeters));
         const auto cornerHeight = [&](int column, int row) noexcept {
-            return evaluateBakedHeightfieldElevationMeters(baked.heightfieldRoofWords, {column, row},
-                                                           cameraSurfacePoint, static_cast<float>(radiusMeters));
+            return evaluateBakedHeightfieldElevationMeters(baked.heightfieldRoofWords, {column, row});
         };
         const float northBlend =
             cornerHeight(column0, row0) + fractionX * (cornerHeight(column0 + 1, row0) - cornerHeight(column0, row0));
@@ -328,9 +328,7 @@ struct SharedEdgeAuditMetrics {
     normalCache.beginFrame();
     normalCache.resolveStaticChunks(normalChunks, normalExplorer, radiusMeters, &fixture.relief, nullptr, normalEntries,
                                     normalRemeshed);
-    const glm::vec3 normalCameraSurface(projectSurfaceChart(normalExplorer.chartMeters, radiusMeters));
-    const auto normalMetrics =
-        measureEqualSizeChunkBorderContinuity(normalEntries, normalCameraSurface, static_cast<float>(radiusMeters));
+    const auto normalMetrics = measureEqualSizeChunkBorderContinuity(normalEntries, static_cast<float>(radiusMeters));
 
     const bool rebasePassed = nearScreenDeltaPixels <= 1.0 && std::abs(nearAfterMeters - nearBeforeMeters) <= 2.0f &&
                               std::abs(midAfterMeters - midBeforeMeters) <= 2.0f &&
@@ -1457,15 +1455,20 @@ struct SharedEdgeAuditMetrics {
             ? resolvedEntries[0U]->heightfieldRoofWords[0U].w
             : -1.0f;
 
-    // 3. Verify cached magma-crust fast path matches reference evaluateMagmaOceanCrust across filter widths.
+    // 3. Verify cached magma-crust fast path matches reference evaluateMagmaOceanCrust across near and far LOD filters.
     double maximumMagmaElevationDifference = 0.0;
     float maximumMagmaTemperatureDifference = 0.0f;
     float maximumMagmaAlbedoDifference = 0.0f;
-    const std::array<double, 4U> testFilters{0.25, 0.50, 1.0, 2.0};
+    const std::array<double, 6U> testFilters{0.25, 0.50, 1.0, 2.0, 600.0, 1024.0};
     const glm::dvec3 sampleDirection = glm::normalize(glm::dvec3{0.23, 0.41, 0.88});
     constexpr std::uint64_t crustSeed = 0x123456789ABCDEF0ULL;
+    const glm::vec3 baseAlbedo{0.18f, 0.14f, 0.12f};
+    bool farLevelOfDetailValidMaskEmpty = true;
     for (const double filterWidth : testFilters) {
         const auto cachedHits = precomputeMagmaCrustVoronoiHits(sampleDirection, radiusMeters, crustSeed, filterWidth);
+        if (filterWidth >= 600.0 && cachedHits.validScaleMask != 0U) {
+            farLevelOfDetailValidMaskEmpty = false;
+        }
         const MagmaOceanCrustQuery referenceQuery{
             .surfaceDirectionUnit = sampleDirection,
             .planetRadiusMeters = radiusMeters,
@@ -1480,7 +1483,6 @@ struct SharedEdgeAuditMetrics {
             .worldCrustSeed = crustSeed,
             .hasNearbyMoltenFluid = false,
         };
-        const glm::vec3 baseAlbedo{0.18f, 0.14f, 0.12f};
         const MagmaOceanCrustSample reference = evaluateMagmaOceanCrust(referenceQuery, baseAlbedo);
         double fastElevation = 100.0;
         float fastTemperature = 1950.0f;
@@ -1502,6 +1504,32 @@ struct SharedEdgeAuditMetrics {
         maximumMagmaAlbedoDifference =
             std::max({maximumMagmaAlbedoDifference, albedoDifference.r, albedoDifference.g, albedoDifference.b});
     }
+    const auto farCollarHits = precomputeMagmaCrustVoronoiHits(sampleDirection, radiusMeters, crustSeed, 600.0);
+    const MagmaOceanCrustQuery farCollarQuery{
+        .surfaceDirectionUnit = sampleDirection,
+        .planetRadiusMeters = radiusMeters,
+        .bulkTemperatureKelvin = 1200.0,
+        .solidusTemperatureKelvin = 1350.0,
+        .liquidusTemperatureKelvin = 1850.0,
+        .mobileDepthMeters = 0.0,
+        .liquidMassFraction = 0.0,
+        .meltPercolationThreshold = 0.40,
+        .elapsedSeconds = 37.5,
+        .filterWidthMeters = 600.0,
+        .worldCrustSeed = crustSeed,
+        .hasNearbyMoltenFluid = true,
+    };
+    const MagmaOceanCrustSample farCollarReference = evaluateMagmaOceanCrust(farCollarQuery, baseAlbedo);
+    double farCollarElevation = 100.0;
+    float farCollarTemperature = 1200.0f;
+    glm::vec3 farCollarAlbedo = baseAlbedo;
+    const bool farCollarApplied = applyCachedMagmaCrustToSurfaceValues(
+        farCollarHits, sampleDirection, radiusMeters, crustSeed, 600.0, 1200.0, 1350.0, 1850.0, 0.0, 0.0, 0.40, 37.5,
+        true, farCollarElevation, farCollarTemperature, farCollarAlbedo);
+    const bool farCollarParity = farLevelOfDetailValidMaskEmpty && farCollarHits.validScaleMask == 0U &&
+                                 farCollarApplied && farCollarTemperature < 1200.0f && farCollarElevation == 100.0 &&
+                                 farCollarTemperature == farCollarReference.surfaceTemperatureKelvin &&
+                                 farCollarAlbedo == farCollarReference.matteAlbedoRgb;
 
     // 4. Verify Water clipmap skips sub-1.0 m wave revisions and refreshes on >= 1.0 m surge.
     auto waterSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(waterFlow);
@@ -1552,18 +1580,296 @@ struct SharedEdgeAuditMetrics {
     engine::surfaceFlowPatch::computeSnapshotWaveExposureAndFoam(forcing, exposureSnapshot);
     const bool exposureUpdatedOnTopologyChange = (exposureSnapshot.waveExposureFraction != firstExposure);
 
+    // 6. Verify dynamic magma heightfield outer blend margin parity at blendWeight = 0.01 against uncached
+    //    SampleDynamicFlowCell / EvaluateDynamicHeightfieldChunk for (a) cold shore rock next to 1950 K flow and
+    //    (b) solidified patch edge over 1950 K molten ocean.
+    const auto verifyDynamicMagmaOuterBlendCase =
+        [&](float outerTemperatureKelvin, float outerMobileDepthMeters, float outerLiquidFraction,
+            bool outerHasNearbyMoltenFluid, glm::vec3 outerAlbedoRgb, double patchElevationMeters,
+            float patchMobileDepthMeters, float patchTemperatureKelvin, float patchLiquidFraction,
+            glm::vec3 patchAlbedoRgb, float& cachedTemperatureOut) -> bool {
+        LocalSurfaceFlowSnapshot magmaFlow{};
+        magmaFlow.fluidKind = SurfaceFlowFluidKind::Magma;
+        magmaFlow.planetRadiusMeters = radiusMeters;
+        magmaFlow.worldCrustSeed = crustSeed;
+        magmaFlow.ambientSkinSolidusKelvin = 1350.0;
+        magmaFlow.ambientSkinLiquidusKelvin = 1850.0;
+        magmaFlow.ambientSkinPercolationThreshold = 0.40;
+        magmaFlow.sessionElapsedSeconds = 37.5;
+        magmaFlow.gridSideCells = 2U;
+        magmaFlow.cellSpacingMeters = 2.0;
+        magmaFlow.halfExtentMeters = 2.0;
+        magmaFlow.hasActiveMobileFlow = true;
+        magmaFlow.surfaceElevationMeters.assign(4U, patchElevationMeters);
+        magmaFlow.mobileDepthMeters.assign(4U, patchMobileDepthMeters);
+        magmaFlow.temperatureKelvin.assign(4U, patchTemperatureKelvin);
+        magmaFlow.bulkTemperatureKelvin.assign(4U, patchTemperatureKelvin);
+        magmaFlow.liquidMassFraction.assign(4U, patchLiquidFraction);
+        magmaFlow.matteAlbedoRgb.assign(4U, patchAlbedoRgb);
+
+        const DynamicFlowCellTemplate vertexTemplate{
+            .southWestIndex = 0U,
+            .weightEast = 0.5f,
+            .weightSouth = 0.5f,
+            .blendWeight = 0.01f,
+            .baseElevationMeters = 100.0,
+            .baseTemperatureKelvin = outerTemperatureKelvin,
+            .baseMoltenBulkTemperatureKelvin = outerTemperatureKelvin,
+            .baseMatteAlbedoRgb = outerAlbedoRgb,
+            .surfaceDirectionUnit = sampleDirection,
+        };
+        const CachedDynamicMagmaHeightfieldVertex magmaVertex{
+            .voronoiHits = precomputeMagmaCrustVoronoiHits(sampleDirection, radiusMeters, crustSeed, 0.25),
+            .mobileFluidDepthMeters = outerMobileDepthMeters,
+            .liquidMassFraction = outerLiquidFraction,
+            .solidusTemperatureKelvin = 1350.0f,
+            .liquidusTemperatureKelvin = 1850.0f,
+            .meltPercolationThreshold = 0.40f,
+            .hasNearbyMoltenFluid = outerHasNearbyMoltenFluid,
+        };
+
+        CachedDynamicChunkBase cachedBase{};
+        cachedBase.chunk = {0.0f, 0.0f, 4.0f, 0.0f};
+        cachedBase.isContinuousHeightfield = true;
+        cachedBase.hasAnyBlendedCell = true;
+        cachedBase.continuousHeightfieldTemplates.assign(continuousHeightfieldPaddedElevationCount, vertexTemplate);
+        cachedBase.continuousHeightfieldMagmaVertices.assign(continuousHeightfieldPaddedElevationCount, magmaVertex);
+
+        CachedDynamicChunkBase uncachedBase = cachedBase;
+        uncachedBase.continuousHeightfieldMagmaVertices.clear();
+
+        CachedSurfaceChunkGeometry cachedBaked{};
+        bakeDynamicMagmaHeightfieldFromStaticBase(cachedBaked, cachedBase, magmaFlow, nullptr, radiusMeters);
+        CachedSurfaceChunkGeometry uncachedBaked{};
+        bakeDynamicContinuousHeightfieldFromBase(uncachedBaked, uncachedBase, magmaFlow, false, nullptr, nullptr,
+                                                 radiusMeters);
+
+        PackedAlbedoCache directAlbedoCache{};
+        double directElevationMeters = vertexTemplate.baseElevationMeters;
+        const SampledSurfaceCell directBaseCell{
+            .surfaceTemperatureKelvin = outerTemperatureKelvin,
+            .matteAlbedoRgb = outerAlbedoRgb,
+            .packedMatteAlbedo = directAlbedoCache.pack(outerAlbedoRgb, 0.0f, false),
+        };
+        const SampledSurfaceCell directCell = evaluateDynamicFlowCell(magmaFlow, vertexTemplate, directBaseCell,
+                                                                      directAlbedoCache, &directElevationMeters);
+
+        constexpr std::size_t probeVertexIndex = 8U * heightfieldVerticesPerSide + 8U;
+        constexpr std::size_t temperatureBaseWord = 2U + heightfieldPaddedElevationWords;
+        constexpr std::size_t albedoBaseWord = temperatureBaseWord + heightfieldVertexAttributeWords;
+        const float cachedElevation = evaluateBakedHeightfieldElevationMeters(cachedBaked.heightfieldRoofWords, {8, 8});
+        const float uncachedElevation =
+            evaluateBakedHeightfieldElevationMeters(uncachedBaked.heightfieldRoofWords, {8, 8});
+        const float cachedTemperature =
+            loadBakedHeightfieldScalar(cachedBaked.heightfieldRoofWords, temperatureBaseWord, probeVertexIndex);
+        const float uncachedTemperature =
+            loadBakedHeightfieldScalar(uncachedBaked.heightfieldRoofWords, temperatureBaseWord, probeVertexIndex);
+        const float cachedPackedAlbedo =
+            loadBakedHeightfieldScalar(cachedBaked.heightfieldRoofWords, albedoBaseWord, probeVertexIndex);
+        const float uncachedPackedAlbedo =
+            loadBakedHeightfieldScalar(uncachedBaked.heightfieldRoofWords, albedoBaseWord, probeVertexIndex);
+        cachedTemperatureOut = cachedTemperature;
+        return std::abs(cachedElevation - uncachedElevation) <= 1.0e-5f &&
+               std::abs(cachedElevation - static_cast<float>(directElevationMeters)) <= 1.0e-5f &&
+               std::abs(cachedTemperature - uncachedTemperature) <= 1.0e-3f &&
+               std::abs(cachedTemperature - directCell.surfaceTemperatureKelvin) <= 1.0e-3f &&
+               cachedPackedAlbedo == uncachedPackedAlbedo && cachedPackedAlbedo == directCell.packedMatteAlbedo;
+    };
+
+    float coldShoreMarginTemperature = 0.0f;
+    const bool coldShoreOuterBlendPassed =
+        verifyDynamicMagmaOuterBlendCase(600.0f, 0.0f, 0.0f, false, {0.35f, 0.33f, 0.31f}, 104.0, 6.0f, 1950.0f, 0.92f,
+                                         {0.06f, 0.05f, 0.045f}, coldShoreMarginTemperature) &&
+        coldShoreMarginTemperature < 625.0f;
+    float solidifiedEdgeMarginTemperature = 0.0f;
+    const bool solidifiedEdgeOuterBlendPassed =
+        verifyDynamicMagmaOuterBlendCase(1950.0f, 1.0f, 1.0f, true, baseAlbedo, 100.0, 0.01f, 900.0f, 0.0f,
+                                         {0.08f, 0.075f, 0.07f}, solidifiedEdgeMarginTemperature) &&
+        solidifiedEdgeMarginTemperature < 1900.0f;
+
+    // 7. Verify coastal shoreline chunks refuse static Pass-1 caching so live runup darkens flooded shore rock via
+    //    Lekner-Dorf wetting, and deep-ocean 4 m <-> 8 m seam skirts never freeze frame-0 transient wave spikes.
+    const std::size_t planetaryCellCount = grid->totalCellCount;
+    const glm::vec3 dryShoreAlbedo{0.48f, 0.46f, 0.44f};
+    std::vector<double> coastalElevations(planetaryCellCount, 12.2);
+    std::vector<double> coastalTemperatures(planetaryCellCount, 288.0);
+    std::vector<glm::vec3> coastalAlbedos(planetaryCellCount, dryShoreAlbedo);
+    PlanetarySurfaceRelief coastalPlanetary =
+        buildPlanetarySurfaceRelief(grid, radiusMeters, coastalElevations, coastalTemperatures, coastalAlbedos, true);
+    coastalPlanetary.usesCrustalSurfaceGrid = true;
+    coastalPlanetary.isUniformElevation = false;
+    coastalPlanetary.hydrosphere.cellWaterDepthMeters.assign(planetaryCellCount, 0.0f);
+    coastalPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(planetaryCellCount, 12.0);
+    coastalPlanetary.hydrosphere.cellSurfaceIceFraction.assign(planetaryCellCount, 0.0f);
+    coastalPlanetary.hydrosphere.cellSeaIceThicknessMeters.assign(planetaryCellCount, 0.0f);
+    std::size_t dryShoreCellIndex = 0U;
+    double bestDryShoreCoordinateX = 2.0;
+    for (std::size_t cellIndex = 0U; cellIndex < planetaryCellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        if (direction.coordinateX < 0.0) {
+            coastalPlanetary.cellElevationsMeters[cellIndex] = 10.0;
+            coastalPlanetary.cellColumns[cellIndex] = makeSurfaceVoxelColumn(10.0);
+            coastalPlanetary.hydrosphere.cellWaterDepthMeters[cellIndex] = 2.0f;
+        } else if (direction.coordinateZ > 0.5 && direction.coordinateX < bestDryShoreCoordinateX) {
+            bestDryShoreCoordinateX = direction.coordinateX;
+            dryShoreCellIndex = cellIndex;
+        }
+    }
+    refreshPlanetarySurfaceReliefBounds(coastalPlanetary);
+    const auto& dryShoreDirectionCore = grid->cellDirections[dryShoreCellIndex];
+    const SurfaceExplorer coastalExplorer = placeSurfaceExplorer(glm::normalize(glm::dvec3{
+        dryShoreDirectionCore.coordinateX, dryShoreDirectionCore.coordinateY, dryShoreDirectionCore.coordinateZ}));
+
+    auto calmCoastalFlow = std::make_shared<LocalSurfaceFlowSnapshot>();
+    calmCoastalFlow->fluidKind = SurfaceFlowFluidKind::Water;
+    calmCoastalFlow->planetRadiusMeters = radiusMeters;
+    calmCoastalFlow->gridSideCells = 16U;
+    calmCoastalFlow->cellSpacingMeters = 4.0;
+    calmCoastalFlow->halfExtentMeters = 32.0;
+    calmCoastalFlow->edgeBlendMarginMeters = 8.0;
+    calmCoastalFlow->centerDirectionUnit = coastalExplorer.up;
+    calmCoastalFlow->eastAxisUnit = coastalExplorer.east;
+    calmCoastalFlow->southAxisUnit = coastalExplorer.south;
+    calmCoastalFlow->minimumNormalDot = 0.99;
+    calmCoastalFlow->hasActiveMobileFlow = true;
+    calmCoastalFlow->patchRevision = 1U;
+    const std::size_t coastalFlowCellCount =
+        static_cast<std::size_t>(calmCoastalFlow->gridSideCells) * calmCoastalFlow->gridSideCells;
+    calmCoastalFlow->surfaceElevationMeters.assign(coastalFlowCellCount, 12.2);
+    calmCoastalFlow->mobileDepthMeters.assign(coastalFlowCellCount, 0.0f);
+    calmCoastalFlow->temperatureKelvin.assign(coastalFlowCellCount, 288.0f);
+    calmCoastalFlow->matteAlbedoRgb.assign(coastalFlowCellCount, dryShoreAlbedo);
+    calmCoastalFlow->initialWaterMask.assign(coastalFlowCellCount, 0U);
+    calmCoastalFlow->minimumElevationMeters = 12.0;
+    calmCoastalFlow->maximumElevationMeters = 12.2;
+
+    const SurfaceRelief coastalRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(coastalPlanetary),
+        .localFlow = calmCoastalFlow,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    const glm::vec4 coastalVoxelChunk{0.0f, 0.0f, 4.0f, 0.0f};
+    const glm::vec4 coastalHeightfieldChunk{0.0f, 0.0f, 8.0f, 0.0f};
+    CachedDynamicChunkBase coastalVoxelBase{};
+    buildDynamicChunkBase(coastalVoxelBase, coastalVoxelChunk, coastalRelief, coastalRelief.planetaryCells.get(),
+                          *calmCoastalFlow, coastalExplorer, radiusMeters);
+    CachedDynamicChunkBase coastalHeightfieldBase{};
+    buildDynamicContinuousHeightfieldBase(coastalHeightfieldBase, coastalHeightfieldChunk,
+                                          *coastalRelief.planetaryCells, *calmCoastalFlow, coastalExplorer,
+                                          radiusMeters);
+
+    auto runupCoastalFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmCoastalFlow);
+    runupCoastalFlow->patchRevision = 2U;
+    runupCoastalFlow->surfaceElevationMeters.assign(coastalFlowCellCount, 12.8);
+    runupCoastalFlow->mobileDepthMeters.assign(coastalFlowCellCount, 0.6f);
+    runupCoastalFlow->maximumElevationMeters = 12.8;
+    runupCoastalFlow->peakWaveHeightMeters = 0.6;
+    SurfaceRelief runupCoastalRelief = coastalRelief;
+    runupCoastalRelief.localFlow = runupCoastalFlow;
+
+    CachedSurfaceChunkGeometry runupVoxelBaked{};
+    bakeDynamicFlowChunkFromBase(runupVoxelBaked, coastalVoxelBase, runupCoastalRelief,
+                                 runupCoastalRelief.planetaryCells.get(), *runupCoastalFlow, coastalExplorer,
+                                 radiusMeters, true);
+    CachedSurfaceChunkGeometry runupHeightfieldBaked{};
+    bakeDynamicContinuousHeightfieldFromBase(runupHeightfieldBaked, coastalHeightfieldBase, *runupCoastalFlow, true,
+                                             runupCoastalRelief.planetaryCells.get(), &coastalExplorer, radiusMeters);
+    const float voxelFloodedPackedAlbedo =
+        runupVoxelBaked.roofKind == SurfaceChunkRoofKind::Mixed
+            ? loadBakedHeightfieldScalar(runupVoxelBaked.mixedRoofWords, 1U + 2U * waterVoxelRoofCellWords, 0U)
+            : runupVoxelBaked.uniformRoofWords[1U].z;
+    const glm::vec3 voxelFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(voxelFloodedPackedAlbedo);
+    const float heightfieldFloodedPackedAlbedo = loadBakedHeightfieldScalar(
+        runupHeightfieldBaked.heightfieldRoofWords,
+        2U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords, 8U * heightfieldVerticesPerSide + 8U);
+    const glm::vec3 heightfieldFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(heightfieldFloodedPackedAlbedo);
+    const float expectedLeknerDorfWetRed =
+        (1.0f - 0.02037f) * (1.0f - 0.475f) * dryShoreAlbedo.r / (1.0f - 0.475f * dryShoreAlbedo.r);
+    const bool coastalRunupWettedPassed =
+        !coastalVoxelBase.interiorTemplates[0U].oceanSurfaceDecomposition.hasWater &&
+        !coastalVoxelBase.staticWaterVoxelOpaquePass && !coastalHeightfieldBase.staticWaterHeightfieldOpaquePass &&
+        !runupVoxelBaked.waterVoxelRoofWords.empty() && !runupHeightfieldBaked.waterSurfaceWords.empty() &&
+        std::abs(voxelFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f &&
+        std::abs(heightfieldFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f;
+
+    std::vector<double> deepOceanElevations(planetaryCellCount, -12.15);
+    PlanetarySurfaceRelief deepOceanPlanetary =
+        buildPlanetarySurfaceRelief(grid, radiusMeters, deepOceanElevations, coastalTemperatures, coastalAlbedos, true);
+    deepOceanPlanetary.usesCrustalSurfaceGrid = true;
+    deepOceanPlanetary.isUniformElevation = false;
+    deepOceanPlanetary.hydrosphere.cellWaterDepthMeters.assign(planetaryCellCount, 12.15f);
+    deepOceanPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(planetaryCellCount, 0.0);
+    deepOceanPlanetary.hydrosphere.cellSurfaceIceFraction.assign(planetaryCellCount, 0.0f);
+    deepOceanPlanetary.hydrosphere.cellSeaIceThicknessMeters.assign(planetaryCellCount, 0.0f);
+    refreshPlanetarySurfaceReliefBounds(deepOceanPlanetary);
+
+    auto calmDeepFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmCoastalFlow);
+    calmDeepFlow->centerDirectionUnit = explorer.up;
+    calmDeepFlow->eastAxisUnit = explorer.east;
+    calmDeepFlow->southAxisUnit = explorer.south;
+    calmDeepFlow->surfaceElevationMeters.assign(coastalFlowCellCount, 0.0);
+    calmDeepFlow->mobileDepthMeters.assign(coastalFlowCellCount, 12.15f);
+    calmDeepFlow->temperatureKelvin.assign(coastalFlowCellCount, 288.0f);
+    calmDeepFlow->initialWaterMask.assign(coastalFlowCellCount, 1U);
+    calmDeepFlow->minimumElevationMeters = 0.0;
+    calmDeepFlow->maximumElevationMeters = 0.0;
+    calmDeepFlow->peakWaveHeightMeters = 0.5;
+
+    auto frameZeroSpikeDeepFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmDeepFlow);
+    frameZeroSpikeDeepFlow->surfaceElevationMeters.assign(coastalFlowCellCount, 6.0);
+    frameZeroSpikeDeepFlow->mobileDepthMeters.assign(coastalFlowCellCount, 18.15f);
+    frameZeroSpikeDeepFlow->temperatureKelvin.assign(coastalFlowCellCount, 335.0f);
+    frameZeroSpikeDeepFlow->maximumElevationMeters = 6.0;
+    frameZeroSpikeDeepFlow->peakWaveHeightMeters = 1.5;
+
+    const auto deepOceanPlanetaryShared = std::make_shared<const PlanetarySurfaceRelief>(std::move(deepOceanPlanetary));
+    const SurfaceRelief calmDeepRelief{
+        .reference = {},
+        .planetaryCells = deepOceanPlanetaryShared,
+        .localFlow = calmDeepFlow,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    const SurfaceRelief spikeDeepRelief{
+        .reference = {},
+        .planetaryCells = deepOceanPlanetaryShared,
+        .localFlow = frameZeroSpikeDeepFlow,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    const glm::vec4 deepSeamChunk{0.0f, 0.0f, 4.0f, static_cast<float>(eastCoarseEdge)};
+    CachedDynamicChunkBase calmDeepBase{};
+    buildDynamicChunkBase(calmDeepBase, deepSeamChunk, calmDeepRelief, calmDeepRelief.planetaryCells.get(),
+                          *calmDeepFlow, explorer, radiusMeters);
+    CachedDynamicChunkBase spikeDeepBase{};
+    buildDynamicChunkBase(spikeDeepBase, deepSeamChunk, spikeDeepRelief, spikeDeepRelief.planetaryCells.get(),
+                          *frameZeroSpikeDeepFlow, explorer, radiusMeters);
+    const bool seamSkirtWaveInvariantPassed =
+        calmDeepBase.staticWaterVoxelOpaquePass && calmDeepBase.staticWaterVoxelOpaquePass->valid &&
+        spikeDeepBase.staticWaterVoxelOpaquePass && spikeDeepBase.staticWaterVoxelOpaquePass->valid &&
+        !calmDeepBase.staticWaterVoxelOpaquePass->wallWords.empty() &&
+        calmDeepBase.staticWaterVoxelOpaquePass->wallWords == spikeDeepBase.staticWaterVoxelOpaquePass->wallWords;
+
     const bool passed = !remoteGapOverlap && cacheableWithoutLocalGap && localGapOverlap && !cacheableWithLocalGap &&
                         bakedWordCount == heightfieldSurfaceChunkDrawWords &&
                         heightfieldSurfaceChunkDrawWords == 239U && firstRemeshed == 1U && shiftedEdgeRemeshed == 0U &&
                         updatedHeaderEdgeFlags == 5.0f && maximumMagmaElevationDifference < 1.0e-12 &&
                         maximumMagmaTemperatureDifference == 0.0f && maximumMagmaAlbedoDifference == 0.0f &&
+                        farCollarParity && coldShoreOuterBlendPassed && solidifiedEdgeOuterBlendPassed &&
+                        coastalRunupWettedPassed && seamSkirtWaveInvariantPassed &&
                         mildWaveResult.updatedTexelCount == 0U && surgeResult.updatedTexelCount > 0U &&
                         exposureCacheBitExact && exposureUpdatedOnTopologyChange;
     std::printf("  [wave1c-contracts] localGaps=%d/%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
+                "farCollar=%d magmaOuterBlend=%d/%d(%.1fK,%.1fK) coastalRunup=%d seamSkirtInvariant=%d "
                 "waterClipmapSkip=%zu->%zu bfsCache=%d/%d\n",
                 remoteGapOverlap ? 1 : 0, localGapOverlap ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed,
-                maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, mildWaveResult.updatedTexelCount,
-                surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0, exposureUpdatedOnTopologyChange ? 1 : 0);
+                maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, farCollarParity ? 1 : 0,
+                coldShoreOuterBlendPassed ? 1 : 0, solidifiedEdgeOuterBlendPassed ? 1 : 0, coldShoreMarginTemperature,
+                solidifiedEdgeMarginTemperature, coastalRunupWettedPassed ? 1 : 0, seamSkirtWaveInvariantPassed ? 1 : 0,
+                mildWaveResult.updatedTexelCount, surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0,
+                exposureUpdatedOnTopologyChange ? 1 : 0);
     return passed;
 }
 

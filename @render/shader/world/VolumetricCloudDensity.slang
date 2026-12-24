@@ -10,8 +10,8 @@ struct VolumetricCloudStepState {
     float detailMipLevel;
     float detailWeight;
     float detailBillow;
-    float3 mesoWarpMeters;
-    float mesoEnvelope;
+    float3 mesoscaleWarpMeters;
+    float mesoscaleEnvelope;
     float3 detailWarpMeters;
 };
 
@@ -21,20 +21,20 @@ VolumetricCloudStepState makeDefaultVolumetricCloudStepState() {
     state.detailMipLevel = 0.0;
     state.detailWeight = 0.0;
     state.detailBillow = 0.5;
-    state.mesoWarpMeters = float3(0.0, 0.0, 0.0);
-    state.mesoEnvelope = 1.0;
+    state.mesoscaleWarpMeters = float3(0.0, 0.0, 0.0);
+    state.mesoscaleEnvelope = 1.0;
     state.detailWarpMeters = float3(0.0, 0.0, 0.0);
     return state;
 }
 
-float evaluateVolumetricCloudShapeCharacter(float4 shapeSample, float clampedCoverage, float mesoEnvelope) {
+float evaluateVolumetricCloudShapeCharacter(float4 shapeSample, float clampedCoverage, float mesoscaleEnvelope) {
     // Temperate skies favor billowy Perlin-Worley cauliflower domes modulated by the 113 km mesoscale weather-bank
     // envelope; dense overcast transitions smoothly toward closed stratiform decks while staying strictly in [0, 1].
     const float cumulusCharacter = 0.68 * shapeSample.r + 0.22 * shapeSample.b + 0.10 * shapeSample.g;
     const float stratiformCharacter = 0.55 * shapeSample.b + 0.45 * shapeSample.g;
     const float baseCharacter = lerp(cumulusCharacter, stratiformCharacter, smoothstep(0.68, 0.98, clampedCoverage));
     return lerp(
-        baseCharacter * (0.42 + 0.58 * mesoEnvelope),
+        baseCharacter * (0.42 + 0.58 * mesoscaleEnvelope),
         0.72 + 0.28 * baseCharacter,
         smoothstep(0.88, 1.0, clampedCoverage)
     );
@@ -43,15 +43,16 @@ float evaluateVolumetricCloudShapeCharacter(float4 shapeSample, float clampedCov
 float sampleVolumetricCloudMacroShapeField(
     Sampler3D cloudShapeVolume, float3 shearedPositionMeters, float3 shearedUpDirection, float macroField,
     float heightFraction, float clampedCoverage, float localStepMeters, float shapeWeight, float shapeMipLevel,
-    float3 mesoWarpMeters, float mesoEnvelope, out float4 shapeSampleOut
+    float3 mesoscaleWarpMeters, float mesoscaleEnvelope, out float4 shapeSampleOut
 ) {
     const float verticalStackScale = 0.16 * (1.0 - smoothstep(180.0, 420.0, localStepMeters));
     const float3 shapeSampleCoordinates =
-        mul(cloudShapeRotationMatrix, shearedPositionMeters + mesoWarpMeters) *
+        mul(cloudShapeRotationMatrix, shearedPositionMeters + mesoscaleWarpMeters) *
             volumetricCloudShapeInverseRepeatPerMeter +
         shearedUpDirection * (heightFraction * verticalStackScale) + float3(0.08, 0.42, 0.16);
     shapeSampleOut = cloudShapeVolume.SampleLevel(shapeSampleCoordinates, shapeMipLevel);
-    const float shapeCharacter = evaluateVolumetricCloudShapeCharacter(shapeSampleOut, clampedCoverage, mesoEnvelope);
+    const float shapeCharacter =
+        evaluateVolumetricCloudShapeCharacter(shapeSampleOut, clampedCoverage, mesoscaleEnvelope);
     return lerp(macroField, 0.60 * macroField + 0.40 * shapeCharacter, shapeWeight);
 }
 
@@ -94,21 +95,22 @@ float evaluateVolumetricCloudDensity3D(
         // 1 L1-cached low-mip mesoscale fetch at incommensurate 113 km oblique period drives both true 3D +/-11 km
         // domain warp and mesoscale weather-bank envelope modulation (reused at zero fetch cost in shadows).
         // Capped at MIP 2.5 (~10 km texels, 16^3 L1-resident) so period-3/5/10 banks never wash out at horizon range.
-        const float mesoMipLevel =
-            clamp(log2(max(shapeFootprintMeters / volumetricCloudMesoTexelMeters, 1.0)) + 1.0, 1.0, 2.5);
-        const float3 mesoSampleCoordinates =
-            mul(cloudMesoRotationMatrix, shearedPositionMeters) * volumetricCloudMesoInverseRepeatPerMeter +
+        const float mesoscaleMipLevel =
+            clamp(log2(max(shapeFootprintMeters / volumetricCloudMesoscaleTexelMeters, 1.0)) + 1.0, 1.0, 2.5);
+        const float3 mesoscaleSampleCoordinates =
+            mul(cloudMesoscaleRotationMatrix, shearedPositionMeters) * volumetricCloudMesoscaleInverseRepeatPerMeter +
             float3(0.31, 0.17, 0.59);
-        const float4 mesoSample = cloudShapeVolume.SampleLevel(mesoSampleCoordinates, mesoMipLevel);
-        stepStateOut.mesoWarpMeters = (float3(mesoSample.g, mesoSample.a, mesoSample.b) - 0.5) * 22000.0;
-        stepStateOut.mesoEnvelope =
-            lerp(0.55 * mesoSample.g + 0.45 * mesoSample.a, 1.0, smoothstep(0.85, 1.0, clampedCoverage));
+        const float4 mesoscaleSample = cloudShapeVolume.SampleLevel(mesoscaleSampleCoordinates, mesoscaleMipLevel);
+        stepStateOut.mesoscaleWarpMeters =
+            (float3(mesoscaleSample.g, mesoscaleSample.a, mesoscaleSample.b) - 0.5) * 22000.0;
+        stepStateOut.mesoscaleEnvelope =
+            lerp(0.55 * mesoscaleSample.g + 0.45 * mesoscaleSample.a, 1.0, smoothstep(0.85, 1.0, clampedCoverage));
 
         float4 shapeSample = float4(0.5, 0.5, 0.5, 0.5);
         combinedField = sampleVolumetricCloudMacroShapeField(
             cloudShapeVolume, shearedPositionMeters, shearedUpDirection, macroField, heightFraction, clampedCoverage,
-            localStepMeters, shapeWeight, stepStateOut.shapeMipLevel, stepStateOut.mesoWarpMeters,
-            stepStateOut.mesoEnvelope, shapeSample
+            localStepMeters, shapeWeight, stepStateOut.shapeMipLevel, stepStateOut.mesoscaleWarpMeters,
+            stepStateOut.mesoscaleEnvelope, shapeSample
         );
         stepStateOut.detailWarpMeters = (shapeSample.gab - 0.5) * 2000.0;
     }
@@ -139,11 +141,11 @@ float evaluateVolumetricCloudDensity3D(
     return density;
 }
 
-// Fast 1-fetch L1-cached mipmapped 3D Perlin-Worley shadow density reusing primary step meso warp and envelope.
+// Fast 1-fetch L1-cached mipmapped 3D Perlin-Worley shadow density reusing primary step mesoscale warp and envelope.
 float evaluateVolumetricCloudShadowDensity3D(
     Sampler3D cloudShapeVolume, float3 shadowShearedPositionMeters, float3 shearedUpDirection, float macroField,
     float heightFraction, float cloudCoverage, float coverageThreshold, float longitudinalFootprintMeters,
-    float localStepMeters, float shadowMipLevel, float3 mesoWarpMeters, float mesoEnvelope
+    float localStepMeters, float shadowMipLevel, float3 mesoscaleWarpMeters, float mesoscaleEnvelope
 ) {
     if (heightFraction <= 1.0e-4 || heightFraction >= 0.9999) {
         return 0.0;
@@ -160,8 +162,8 @@ float evaluateVolumetricCloudShadowDensity3D(
         float4 unusedShapeSample;
         combinedField = sampleVolumetricCloudMacroShapeField(
             cloudShapeVolume, shadowShearedPositionMeters, shearedUpDirection, macroField, heightFraction,
-            clampedCoverage, localStepMeters, shapeWeight, min(shadowMipLevel, 6.0), mesoWarpMeters, mesoEnvelope,
-            unusedShapeSample
+            clampedCoverage, localStepMeters, shapeWeight, min(shadowMipLevel, 6.0), mesoscaleWarpMeters,
+            mesoscaleEnvelope, unusedShapeSample
         );
     }
     const float domeCombinedField = combinedField * domeTaper;

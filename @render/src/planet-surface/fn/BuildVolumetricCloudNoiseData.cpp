@@ -149,14 +149,14 @@ namespace {
                 const float bite = (1.0f - biteWorley) * 0.46f;
                 const float rawCauliflower = std::clamp((swollen - bite) / (1.0f - bite), 0.0f, 1.0f);
                 const float cauliflowerCumulus = std::clamp((rawCauliflower - 0.30f) / 0.56f, 0.0f, 1.0f);
-                const float decorrelatedMesoPerlin = samplePerlinThreeOctaves(
+                const float decorrelatedMesoscalePerlin = samplePerlinThreeOctaves(
                     normalizedX, normalizedY, normalizedZ, secondaryLatticeThree, latticeFive, latticeTen, 1.42f);
 
                 const std::size_t pixelOffset = rowByteOffset + static_cast<std::size_t>(columnX) * 4U;
                 shapeBaseBytes[pixelOffset + 0U] = quantizeNormalizedByte(cauliflowerCumulus);
                 shapeBaseBytes[pixelOffset + 1U] = quantizeNormalizedByte(softStratiform);
                 shapeBaseBytes[pixelOffset + 2U] = quantizeNormalizedByte(cellularBank);
-                shapeBaseBytes[pixelOffset + 3U] = quantizeNormalizedByte(decorrelatedMesoPerlin);
+                shapeBaseBytes[pixelOffset + 3U] = quantizeNormalizedByte(decorrelatedMesoscalePerlin);
             }
         }
     };

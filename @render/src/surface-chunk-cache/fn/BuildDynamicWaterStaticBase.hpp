@@ -6,13 +6,12 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
-#include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/schema/CachedDynamicChunkBase.hpp"
-#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
-#include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -20,49 +19,79 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] inline bool dynamicMagmaChunkCanPrecomputeVoronoi(
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) noexcept {
-    return localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Magma &&
-           !localFlow.useUniformAmbientShaderCooling && localFlow.planetRadiusMeters > 0.0 &&
-           localFlow.ambientSkinSolidusKelvin > 0.0 &&
-           localFlow.ambientSkinLiquidusKelvin > localFlow.ambientSkinSolidusKelvin;
-}
+inline constexpr double staticWaterOpaqueCacheMarginMeters = 4.0;
 
-inline void populateDynamicMagmaVoronoiHits(CachedDynamicChunkBase& baseInOut,
-                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) {
-    baseInOut.interiorMagmaVoronoiHits.clear();
-    baseInOut.cornerMagmaVoronoiHits.clear();
-    baseInOut.borderMagmaVoronoiHits.clear();
-    if (!dynamicMagmaChunkCanPrecomputeVoronoi(localFlow)) {
+struct StaticWaterOpaquePassEligibility {
+    bool allDeepStaticWater = true;
+    bool allHighDryLand = true;
+};
+
+inline void accumulateStaticWaterOpaqueEligibility(const DynamicFlowCellTemplate& cellTemplate,
+                                                   const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                                   double waveHeightMarginMeters,
+                                                   StaticWaterOpaquePassEligibility& eligibilityInOut) noexcept {
+    if (!eligibilityInOut.allDeepStaticWater && !eligibilityInOut.allHighDryLand) {
         return;
     }
-    const double radiusMeters = localFlow.planetRadiusMeters;
-    const std::uint64_t seed = localFlow.worldCrustSeed;
-    baseInOut.interiorMagmaVoronoiHits.resize(baseInOut.interiorTemplates.size());
-    for (std::size_t index = 0U; index < baseInOut.interiorTemplates.size(); ++index) {
-        baseInOut.interiorMagmaVoronoiHits[index] = engine::surfaceExplorer::precomputeMagmaCrustVoronoiHits(
-            baseInOut.interiorTemplates[index].surfaceDirectionUnit, radiusMeters, seed, 0.25);
+    const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
+    if (isFloatingSeaIceHeightfieldSample(ocean)) {
+        eligibilityInOut.allDeepStaticWater = false;
+        eligibilityInOut.allHighDryLand = false;
+        return;
     }
-    baseInOut.cornerMagmaVoronoiHits.resize(baseInOut.cornerTemplates.size());
-    for (std::size_t index = 0U; index < baseInOut.cornerTemplates.size(); ++index) {
-        baseInOut.cornerMagmaVoronoiHits[index] = engine::surfaceExplorer::precomputeMagmaCrustVoronoiHits(
-            baseInOut.cornerTemplates[index].surfaceDirectionUnit, radiusMeters, seed, 0.25);
+    const double minimumSafeDepthMeters =
+        std::max({staticWaterOpaqueCacheMarginMeters, 2.0 * static_cast<double>(ocean.oceanSignificantWaveHeightMeters),
+                  waveHeightMarginMeters});
+    const double staticWaterDepthMeters = std::min(
+        ocean.effectiveWaterDepthMeters, ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
+    const std::size_t flowGridStride = localFlow.gridSideCells;
+    const std::size_t flowCellCount = flowGridStride * flowGridStride;
+    bool anyFlowCornerWet = false;
+    bool allFlowCornersDeep = true;
+    if (cellTemplate.southWestIndex != invalidLocalFlowCellIndex && flowGridStride > 0U &&
+        localFlow.mobileDepthMeters.size() >= flowCellCount) {
+        const std::size_t southWestIndex = cellTemplate.southWestIndex;
+        for (const std::size_t cornerIndex : {southWestIndex, southWestIndex + 1U, southWestIndex + flowGridStride,
+                                              southWestIndex + flowGridStride + 1U}) {
+            if (cornerIndex >= flowCellCount) {
+                allFlowCornersDeep = false;
+                continue;
+            }
+            const float mobileDepth = localFlow.mobileDepthMeters[cornerIndex];
+            const bool initialWater =
+                cornerIndex < localFlow.initialWaterMask.size() && localFlow.initialWaterMask[cornerIndex] != 0U;
+            anyFlowCornerWet = anyFlowCornerWet || mobileDepth > 0.0f || initialWater;
+            allFlowCornersDeep =
+                allFlowCornersDeep && (static_cast<double>(mobileDepth) >= staticWaterOpaqueCacheMarginMeters);
+        }
     }
-    baseInOut.borderMagmaVoronoiHits.resize(baseInOut.borderTemplates.size());
-    for (std::size_t index = 0U; index < baseInOut.borderTemplates.size(); ++index) {
-        baseInOut.borderMagmaVoronoiHits[index] = engine::surfaceExplorer::precomputeMagmaCrustVoronoiHits(
-            baseInOut.borderTemplates[index].flowTemplate.surfaceDirectionUnit, radiusMeters, seed, 0.25);
+    if (!ocean.hasWater || !(staticWaterDepthMeters >= minimumSafeDepthMeters) || !allFlowCornersDeep) {
+        eligibilityInOut.allDeepStaticWater = false;
+    }
+    const double minimumSafeDryClearanceMeters = std::max(staticWaterOpaqueCacheMarginMeters, waveHeightMarginMeters);
+    const bool aboveNearbyWater =
+        !ocean.hasNearbyWaterSurface ||
+        cellTemplate.baseElevationMeters >= ocean.waterSurfaceReferenceElevationMeters + minimumSafeDryClearanceMeters;
+    const bool aboveDynamicWater =
+        !localFlow.hasActiveMobileFlow || !std::isfinite(localFlow.maximumElevationMeters) ||
+        cellTemplate.baseElevationMeters >= localFlow.maximumElevationMeters + minimumSafeDryClearanceMeters;
+    if (ocean.hasWater || anyFlowCornerWet || !aboveNearbyWater || !aboveDynamicWater) {
+        eligibilityInOut.allHighDryLand = false;
     }
 }
 
 [[nodiscard]] inline SampledSurfaceCell resolveStaticWaterOpaqueCellFromBase(
-    const SampledSurfaceCell& baseCell, const DynamicFlowCellTemplate& flowTemplate) noexcept {
+    const SampledSurfaceCell& baseCell, const DynamicFlowCellTemplate& flowTemplate,
+    double* opaqueElevationMetersOut = nullptr) noexcept {
     if (flowTemplate.oceanSurfaceDecomposition.hasWater) {
         const TranslucentWaterSample staticWater = makeTranslucentWaterSampleFromDecomposition(
             flowTemplate.oceanSurfaceDecomposition, flowTemplate.baseElevationMeters,
             flowTemplate.baseTemperatureKelvin, flowTemplate.baseMatteAlbedoRgb);
         return resolveOpaquePassSolidCellForTranslucentWater(baseCell, flowTemplate.baseElevationMeters, staticWater,
-                                                             false);
+                                                             false, opaqueElevationMetersOut);
+    }
+    if (opaqueElevationMetersOut != nullptr) {
+        *opaqueElevationMetersOut = flowTemplate.baseElevationMeters;
     }
     SampledSurfaceCell solidCell = baseCell;
     solidCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(solidCell.matteAlbedoRgb, 0.0f, false);
@@ -79,24 +108,20 @@ inline void buildStaticWaterVoxelOpaquePassIfEligible(
         baseInOut.chunk.z > maximumTranslucentWaterChunkMeters || baseInOut.isContinuousHeightfield) {
         return;
     }
-    const auto templateHasSeaIce = [](const DynamicFlowCellTemplate& cellTemplate) noexcept -> bool {
-        const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
-        return ocean.hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f);
-    };
+    StaticWaterOpaquePassEligibility eligibility{};
+    const double waveHeightMarginMeters = 2.0 * std::max(0.0, localFlow.peakWaveHeightMeters);
     for (const auto& cellTemplate : baseInOut.interiorTemplates) {
-        if (templateHasSeaIce(cellTemplate)) {
-            return;
-        }
+        accumulateStaticWaterOpaqueEligibility(cellTemplate, localFlow, waveHeightMarginMeters, eligibility);
     }
     for (const auto& cornerTemplate : baseInOut.cornerTemplates) {
-        if (templateHasSeaIce(cornerTemplate)) {
-            return;
-        }
+        accumulateStaticWaterOpaqueEligibility(cornerTemplate, localFlow, waveHeightMarginMeters, eligibility);
     }
     for (const auto& borderEntry : baseInOut.borderTemplates) {
-        if (templateHasSeaIce(borderEntry.flowTemplate)) {
-            return;
-        }
+        accumulateStaticWaterOpaqueEligibility(borderEntry.flowTemplate, localFlow, waveHeightMarginMeters,
+                                               eligibility);
+    }
+    if (!eligibility.allDeepStaticWater && !eligibility.allHighDryLand) {
+        return;
     }
     const auto edgeFlags = static_cast<unsigned>(baseInOut.chunk.w);
     const bool bordersContinuousHeightfield =
@@ -144,7 +169,7 @@ inline void buildStaticWaterVoxelOpaquePassIfEligible(
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                 appendHeightfieldSeamSkirt(bakedOpaque.wallWords, baseInOut.chunk, descriptor,
                                            &staticPass->opaqueSolidCells, nullptr, relief, *planetary, explorer,
-                                           radiusMeters, true, hintTriangleIndex, &staticPass->opaqueContinuousGrid);
+                                           radiusMeters, false, hintTriangleIndex, &staticPass->opaqueContinuousGrid);
             }
         }
     }
@@ -172,49 +197,37 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
                                                   sideBordersCombinedSeaIce)) {
         return;
     }
+    StaticWaterOpaquePassEligibility eligibility{};
+    const double waveHeightMarginMeters = 2.0 * std::max(0.0, localFlow.peakWaveHeightMeters);
+    for (const auto& vertexTemplate : baseInOut.continuousHeightfieldTemplates) {
+        accumulateStaticWaterOpaqueEligibility(vertexTemplate, localFlow, waveHeightMarginMeters, eligibility);
+    }
+    if (!eligibility.allDeepStaticWater && !eligibility.allHighDryLand) {
+        return;
+    }
     detectNeighborChunkSeaIceBorders(chunk, &planetary, &explorer, radiusMeters, hintTriangleIndex,
                                      sideBordersCombinedSeaIce);
 
     auto staticPass = std::make_shared<CachedDynamicWaterHeightfieldOpaquePass>();
     staticPass->sideBordersCombinedSeaIce = sideBordersCombinedSeaIce;
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
-        const int gridRow = static_cast<int>(paddedRow) - 1;
-        const bool interiorRow =
-            gridRow >= 0 && gridRow <= static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+        const bool interiorRow = paddedRow >= 1U && paddedRow <= heightfieldVerticesPerSide;
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
-            const int gridColumn = static_cast<int>(paddedColumn) - 1;
-            const bool interiorColumn =
-                gridColumn >= 0 && gridColumn <= static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+            const bool interiorColumn = paddedColumn >= 1U && paddedColumn <= heightfieldVerticesPerSide;
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             const DynamicFlowCellTemplate& vertexTemplate = baseInOut.continuousHeightfieldTemplates[paddedIndex];
-            const auto& ocean = vertexTemplate.oceanSurfaceDecomposition;
-            if (ocean.hasWater) {
-                const TranslucentWaterSample staticWater = makeTranslucentWaterSampleFromDecomposition(
-                    ocean, vertexTemplate.baseElevationMeters, vertexTemplate.baseTemperatureKelvin,
-                    vertexTemplate.baseMatteAlbedoRgb);
-                double opaqueElevationMeters = vertexTemplate.baseElevationMeters;
-                const SampledSurfaceCell baseCell{
-                    .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
-                    .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
-                };
-                const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
-                    baseCell, vertexTemplate.baseElevationMeters, staticWater, false, &opaqueElevationMeters);
-                staticPass->seabedElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-                if (interiorRow && interiorColumn) {
-                    const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
-                                                    static_cast<std::size_t>(gridColumn);
-                    staticPass->seabedTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
-                    staticPass->seabedAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
-                }
-            } else {
-                staticPass->seabedElevations[paddedIndex] = static_cast<float>(vertexTemplate.baseElevationMeters);
-                if (interiorRow && interiorColumn) {
-                    const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
-                                                    static_cast<std::size_t>(gridColumn);
-                    staticPass->seabedTemperatures[vertexIndex] = vertexTemplate.baseTemperatureKelvin;
-                    staticPass->seabedAlbedos[vertexIndex] =
-                        packSurfaceMatteAlbedoToSafeFloat(vertexTemplate.baseMatteAlbedoRgb, 0.0f, false);
-                }
+            double opaqueElevationMeters = vertexTemplate.baseElevationMeters;
+            const SampledSurfaceCell baseCell{
+                .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
+                .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
+            };
+            const SampledSurfaceCell opaqueCell =
+                resolveStaticWaterOpaqueCellFromBase(baseCell, vertexTemplate, &opaqueElevationMeters);
+            staticPass->seabedElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
+            if (interiorRow && interiorColumn) {
+                const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
+                staticPass->seabedTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+                staticPass->seabedAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
             }
         }
     }

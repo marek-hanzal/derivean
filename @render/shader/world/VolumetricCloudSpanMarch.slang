@@ -7,6 +7,15 @@
 #include "world/PlanetaryRayGeometry.slang"
 #include "world/VolumetricCloudLightMarch.slang"
 
+// Keep exact 1e-7 Beer-Lambert transmittance integration within ~5 deg of the Sun or an active Moon photosphere so
+// opaque overcast decks never leak a bright disc ghost, while exiting early at 0.005 across the remaining sky.
+bool isViewNearBrightCelestialDisc(
+    float3 viewDirectionUnit, float3 sunDirectionUnit, VolumetricCloudLightingContext lightingContext
+) {
+    return (dot(viewDirectionUnit, sunDirectionUnit) > 0.996) ||
+        (lightingContext.hasMoon && dot(viewDirectionUnit, lightingContext.normalizedMoonDirection) > 0.996);
+}
+
 VolumetricCloudSample marchVolumetricCloudSingleSpan(
     Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
     PlanetaryRayFrame rayFrame, ActiveCloudSpanState activeSpan, VolumetricCloudLightingContext lightingContext,
@@ -15,18 +24,13 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
     float rayCoverageThreshold, float peakExtinctionPerMeter, float totalSpanMeters, float spanEntryMeters,
     float spanLengthMeters, float spanOffsetBaseMeters, float stretchRate, float inverseExponentialSpan,
     float stepRatio, float ditherFraction, int startStepIndex, int endStepIndex, float priorTransmittance,
-    float maximumSurfaceDistanceMeters
+    float maximumSurfaceDistanceMeters, bool nearBrightCelestialDisc
 ) {
     static const int totalStepCount = 24;
     const float inverseThickness = 1.0 / cloudThicknessMeters;
     const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
     const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
     const bool hasSurfaceDistanceLimit = maximumSurfaceDistanceMeters >= 0.0;
-    // Keep exact 1e-7 Beer-Lambert transmittance integration within ~5 deg of the Sun or Moon photosphere so
-    // opaque overcast decks never leak a bright disc ghost, while exiting early at 0.005 across the remaining sky.
-    const bool nearBrightCelestialDisc =
-        (dot(viewDirectionUnit, sunDirectionUnit) > 0.996) ||
-        (dot(viewDirectionUnit, lightingContext.normalizedMoonDirection) > 0.996);
     const float transmittanceEarlyOutThreshold = nearBrightCelestialDisc ? 1.0e-7 : 0.005;
 
     float exponentialEdge = startStepIndex > 0 ? exp(stretchRate * (float(startStepIndex) / float(totalStepCount))) : 1.0;
@@ -151,16 +155,13 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
         }
         spanTransmittance *= segmentTransmittance;
         if (priorTransmittance * spanTransmittance < transmittanceEarlyOutThreshold) {
-            if (!nearBrightCelestialDisc) {
+            if (!nearBrightCelestialDisc && ((weightSum > 1.0e-4) || (spanTransmittance < 0.9999))) {
                 spanTransmittance = 0.0;
             }
             break;
         }
     }
 
-    if (!nearBrightCelestialDisc && spanTransmittance > 0.0) {
-        spanTransmittance *= smoothstep(0.005, 0.012, priorTransmittance * spanTransmittance);
-    }
     const float fallbackDistanceMeters =
         max(0.0, spanEntryMeters + 0.5 * spanLengthMeters - rayFrame.observerProjectionMeters);
     return finalizeVolumetricCloudSample(

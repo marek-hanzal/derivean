@@ -72,9 +72,9 @@ struct ActiveCloudSpanState {
     bool hasPossibleClouds;
 };
 
-static const float volumetricCloudMesoRepeatMeters = 113000.0;
-static const float volumetricCloudMesoInverseRepeatPerMeter = 1.0 / volumetricCloudMesoRepeatMeters;
-static const float volumetricCloudMesoTexelMeters = volumetricCloudMesoRepeatMeters / 64.0;
+static const float volumetricCloudMesoscaleRepeatMeters = 113000.0;
+static const float volumetricCloudMesoscaleInverseRepeatPerMeter = 1.0 / volumetricCloudMesoscaleRepeatMeters;
+static const float volumetricCloudMesoscaleTexelMeters = volumetricCloudMesoscaleRepeatMeters / 64.0;
 static const float volumetricCloudShapeRepeatMeters = 37000.0;
 static const float volumetricCloudShapeInverseRepeatPerMeter = 1.0 / volumetricCloudShapeRepeatMeters;
 static const float volumetricCloudShapeTexelMeters = volumetricCloudShapeRepeatMeters / 64.0;
@@ -84,7 +84,7 @@ static const float volumetricCloudDetailTexelMeters = volumetricCloudDetailRepea
 
 // Fixed exact-orthonormal mutually oblique 3x3 rotation matrices (||M^T M - I|| < 1.3e-7, det = +1, no axis aligned
 // to planetary X, Y, or Z) eliminate equatorial/polar slice alignment and periodic tile lockstep across octaves.
-static const float3x3 cloudMesoRotationMatrix = float3x3(
+static const float3x3 cloudMesoscaleRotationMatrix = float3x3(
      0.6391426, -0.3271208,  0.6960523,
      0.5719799,  0.8071950, -0.1458603,
     -0.5141360,  0.4913534,  0.7030192

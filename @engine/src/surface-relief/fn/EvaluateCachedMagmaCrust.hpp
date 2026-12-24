@@ -97,8 +97,7 @@ struct MagmaCrustActivationFactors {
     double solidusTemperatureKelvin, double liquidusTemperatureKelvin, double mobileDepthMeters,
     double liquidMassFraction, double meltPercolationThreshold, double elapsedSeconds, bool hasNearbyMoltenFluid,
     double& elevationMetersInOut, float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut) noexcept {
-    if (cachedHits.validScaleMask == 0U ||
-        !canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
+    if (!canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
                                     mobileDepthMeters, hasNearbyMoltenFluid)) {
         return false;
     }
