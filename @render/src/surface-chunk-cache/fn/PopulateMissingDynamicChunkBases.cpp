@@ -2,7 +2,6 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BuildDynamicWaterStaticBase.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
@@ -40,21 +39,12 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
             missingKeys.push_back(key);
         } else {
             iterator->second.lastUsedFrame = frameCounter;
-            if (iterator->second.isContinuousHeightfield && iterator->second.chunk.w != chunk.w) {
+            if (iterator->second.chunk.w != chunk.w) {
                 iterator->second.chunk.w = chunk.w;
                 if (iterator->second.staticWaterHeightfieldOpaquePass &&
                     iterator->second.staticWaterHeightfieldOpaquePass->valid) {
                     static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(
                         iterator->second.staticWaterHeightfieldOpaquePass->opaqueGeometry, chunk));
-                    if (planetary != nullptr && planetary->hasAuthoritativeSeaIce) {
-                        std::array<bool, 4U> refreshedBorders{};
-                        static_cast<void>(scanHeightfieldTemplatesForFloatingSeaIce(
-                            iterator->second.continuousHeightfieldTemplates, refreshedBorders));
-                        std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-                        detectNeighborChunkSeaIceBorders(chunk, planetary, &explorer, radiusMeters, hintTriangleIndex,
-                                                         refreshedBorders);
-                        iterator->second.staticWaterHeightfieldOpaquePass->sideBordersCombinedSeaIce = refreshedBorders;
-                    }
                 }
             }
             if (iterator->second.projectedFlowAnchorGeneration != flowAnchorGeneration) {
@@ -66,22 +56,14 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
         runParallelChunkRange(staleAnchorBases.size(), workQueue, [&](std::size_t index) {
             CachedDynamicChunkBase& entry = *staleAnchorBases[index];
             reprojectDynamicChunkBaseForFlowAnchor(entry, localFlow, explorer, radiusMeters);
-            if (entry.isContinuousHeightfield && entry.hasAnyBlendedCell &&
-                entry.continuousHeightfieldTemplates.empty() &&
+            if (entry.hasAnyBlendedCell && entry.continuousHeightfieldTemplates.empty() &&
                 canCacheDynamicContinuousHeightfield(relief, planetary, localFlow, entry.chunk, explorer,
                                                      radiusMeters)) {
-                buildDynamicContinuousHeightfieldBase(entry, entry.chunk, *planetary, localFlow, explorer,
+                buildDynamicContinuousHeightfieldBase(entry, entry.chunk, relief, planetary, localFlow, explorer,
                                                       radiusMeters);
             } else if (entry.hasAnyBlendedCell && !entry.checkedStaticWaterOpaquePass &&
                        localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
-                std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-                if (entry.isContinuousHeightfield && planetary != nullptr) {
-                    buildStaticWaterHeightfieldOpaquePassIfEligible(entry, entry.chunk, *planetary, localFlow, explorer,
-                                                                    radiusMeters, hintTriangleIndex);
-                } else if (!entry.isContinuousHeightfield) {
-                    buildStaticWaterVoxelOpaquePassIfEligible(entry, relief, planetary, localFlow, explorer,
-                                                              radiusMeters, hintTriangleIndex);
-                }
+                buildStaticWaterHeightfieldOpaquePassIfEligible(entry, entry.chunk, localFlow);
             }
             entry.projectedFlowAnchorGeneration = flowAnchorGeneration;
         });

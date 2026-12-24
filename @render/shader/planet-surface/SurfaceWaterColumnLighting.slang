@@ -1,5 +1,4 @@
-// Multi-light air-water interface specular/subsurface accumulation and top-surface column transmission for
-// vertical translucent water voxel risers.
+// Multi-light air-water interface specular and subsurface accumulation for Pass 2 continuous water surfaces.
 #pragma once
 
 #include "planet-surface/SurfaceFlashlight.slang"
@@ -18,17 +17,10 @@ struct WaterColumnDirectLightingState {
     float flashlightDominanceWeight;
 };
 
-float3 evaluateTopEntryTransmittedIrradianceRgb(
-    float3 irradianceOverPiRgb, float3 lightDirectionUnit, float3 surfaceNormalUnit
-) {
-    const float cosineIncidence = saturate(dot(surfaceNormalUnit, lightDirectionUnit));
-    return irradianceOverPiRgb * ((1.0 - evaluateWaterDielectricFresnel(cosineIncidence)) * cosineIncidence);
-}
-
 WaterColumnDirectLightingState evaluateWaterColumnDirectLighting(
     WaterIncidentLightingState lighting, SurfaceFlashlightLightSample flashlightSample,
     float3 skyDomeDiffuseIrradianceRgb, float3 waterNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float waterEffectiveRoughness, float verticalWallWeight, bool daylightEnabled
+    float waterEffectiveRoughness, bool daylightEnabled
 ) {
     WaterSurfaceLightAccumulator waterLights = makeEmptyWaterSurfaceLightAccumulator();
     float sunSubsurfaceWeight = 0.0;
@@ -67,38 +59,7 @@ WaterColumnDirectLightingState evaluateWaterColumnDirectLighting(
                                          waterRelativeLuminanceWeightsRgb);
     }
 
-    float3 transmittedSubsurfaceIrradianceRgb = waterLights.transmittedSubsurfaceIrradianceRgb;
-    if (verticalWallWeight > 0.001) {
-        const float3 topEntrySunIrradianceRgb = daylightEnabled
-            ? evaluateTopEntryTransmittedIrradianceRgb(
-                  lighting.directSolarIrradianceOverPiRgb, lighting.sunDirectionUnit, radialUpUnit)
-            : float3(0.0, 0.0, 0.0);
-        const float3 topEntryMoonIrradianceRgb = daylightEnabled
-            ? evaluateTopEntryTransmittedIrradianceRgb(
-                  directMoonEffectiveIrradianceOverPiRgb, lighting.moonDirectionUnit, radialUpUnit)
-            : float3(0.0, 0.0, 0.0);
-        const float3 topEntryFlashlightIrradianceRgb = flashlightSample.valid > 0.0
-            ? evaluateTopEntryTransmittedIrradianceRgb(
-                  flashlightSample.incidentIrradianceRgb, flashlightSample.directionToLightUnit, radialUpUnit)
-            : float3(0.0, 0.0, 0.0);
-        const float3 topEntryCombinedIrradianceRgb =
-            topEntrySunIrradianceRgb + topEntryMoonIrradianceRgb + topEntryFlashlightIrradianceRgb;
-        transmittedSubsurfaceIrradianceRgb = lerp(
-            transmittedSubsurfaceIrradianceRgb,
-            max(transmittedSubsurfaceIrradianceRgb, topEntryCombinedIrradianceRgb), verticalWallWeight);
-        sunSubsurfaceWeight = lerp(
-            sunSubsurfaceWeight, max(sunSubsurfaceWeight, dot(topEntrySunIrradianceRgb, waterRelativeLuminanceWeightsRgb)),
-            verticalWallWeight);
-        moonSubsurfaceWeight = lerp(
-            moonSubsurfaceWeight,
-            max(moonSubsurfaceWeight, dot(topEntryMoonIrradianceRgb, waterRelativeLuminanceWeightsRgb)),
-            verticalWallWeight);
-        flashlightSubsurfaceWeight = lerp(
-            flashlightSubsurfaceWeight,
-            max(flashlightSubsurfaceWeight, dot(topEntryFlashlightIrradianceRgb, waterRelativeLuminanceWeightsRgb)),
-            verticalWallWeight);
-    }
-
+    const float3 transmittedSubsurfaceIrradianceRgb = waterLights.transmittedSubsurfaceIrradianceRgb;
     const float skySubsurfaceWeight = dot(skyDomeDiffuseIrradianceRgb, waterRelativeLuminanceWeightsRgb);
     const float celestialWeightSum = sunSubsurfaceWeight + moonSubsurfaceWeight + skySubsurfaceWeight;
     const float effectiveRefractedLightCosine = celestialWeightSum > 1.0e-5
@@ -108,18 +69,17 @@ WaterColumnDirectLightingState evaluateWaterColumnDirectLighting(
         : 0.85;
     const float flashlightDominanceWeight =
         flashlightSubsurfaceWeight / max(celestialWeightSum + flashlightSubsurfaceWeight, 1.0e-5);
-    const float3 incidentIrradianceNormalUnit = normalize(lerp(waterNormalUnit, radialUpUnit, verticalWallWeight));
     const float3 airIncidentIrradianceRgb =
         skyDomeDiffuseIrradianceRgb +
         (daylightEnabled
              ? (lighting.directSolarIrradianceOverPiRgb *
-                    saturate(dot(incidentIrradianceNormalUnit, lighting.sunDirectionUnit)) +
+                    saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
                 directMoonEffectiveIrradianceOverPiRgb *
-                    saturate(dot(incidentIrradianceNormalUnit, lighting.moonDirectionUnit)))
+                    saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)))
              : float3(0.0, 0.0, 0.0)) +
         (flashlightSample.valid > 0.0
              ? (flashlightSample.incidentIrradianceRgb *
-                saturate(dot(incidentIrradianceNormalUnit, flashlightSample.directionToLightUnit)))
+                saturate(dot(waterNormalUnit, flashlightSample.directionToLightUnit)))
              : float3(0.0, 0.0, 0.0));
     const float3 totalSubsurfaceIrradianceRgb = skyDomeDiffuseIrradianceRgb + transmittedSubsurfaceIrradianceRgb;
     const float surfaceEntryTransmission = saturate(

@@ -90,9 +90,6 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
     }
     if (waterSample.inSeaIceZone) {
         gridInOut.cornerSeaIceClass[paddedIndex] = isFloatingIce ? 2U : 1U;
-        if (isFloatingIce) {
-            gridInOut.anySeaIceCorner = true;
-        }
     }
     if (interiorVertex) {
         const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
@@ -104,24 +101,6 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
         }
         gridInOut.opticalDepthHintsMeters[vertexIndex] =
             waterSample.hasWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
-    }
-}
-
-void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridInOut, std::size_t cellRow,
-                                                std::size_t cellColumn,
-                                                const TranslucentWaterSample& waterSample) noexcept {
-    if (!waterSample.hasWater) {
-        return;
-    }
-    gridInOut.anyInteriorWater = true;
-    gridInOut.wetElevationSumMeters += waterSample.liquidWaterElevationMeters;
-    ++gridInOut.wetElevationSampleCount;
-    for (std::size_t rowOffset = 0U; rowOffset <= 1U; ++rowOffset) {
-        for (std::size_t columnOffset = 0U; columnOffset <= 1U; ++columnOffset) {
-            const std::size_t vertexIndex =
-                (cellRow + rowOffset) * heightfieldVerticesPerSide + (cellColumn + columnOffset);
-            gridInOut.interiorCellWaterPresence[vertexIndex] = 1U;
-        }
     }
 }
 
@@ -185,8 +164,7 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
             const std::size_t vertexIndex = gridRow * heightfieldVerticesPerSide + gridColumn;
             const bool vertexIsWet =
                 waterGrid.cornerHasWater[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] != 0U;
-            const bool nearWater = vertexIsWet || waterGrid.interiorCellWaterPresence[vertexIndex] != 0U ||
-                                   hasWetNeighborInPaddedRing(waterGrid, paddedRow, paddedColumn);
+            const bool nearWater = vertexIsWet || hasWetNeighborInPaddedRing(waterGrid, paddedRow, paddedColumn);
             const float waterPresenceWeight = nearWater ? 1.0f : 0.0f;
             hasDryShorelineVertex = hasDryShorelineVertex || (waterPresenceWeight < 0.995f);
             float shorelineContactOcclusion = 0.0f, localWaveExposure = 1.0f;
@@ -213,38 +191,6 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
     destinationOut.push_back(chunk);
     appendPackedWaterScalarWords(destinationOut, finalElevations.data(), heightfieldPaddedElevationWords);
     appendPackedWaterScalarWords(destinationOut, packedAttributes.data(), heightfieldVertexAttributeWords);
-}
-
-void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
-                                          const TranslucentWaterChunkGrid& waterGrid) noexcept {
-    if (!waterGrid.anySeaIceCorner) {
-        return;
-    }
-    const auto originalElevations = continuousGridInOut.cornerElevationsMeters;
-    for (std::size_t paddedRow = 1U; paddedRow <= heightfieldVerticesPerSide; ++paddedRow) {
-        for (std::size_t paddedColumn = 1U; paddedColumn <= heightfieldVerticesPerSide; ++paddedColumn) {
-            const std::size_t centerIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
-            if (waterGrid.cornerSeaIceClass[centerIndex] != 2U) {
-                continue;
-            }
-            bool touchesOpenWater = false;
-            float minimumOpenWaterElevation = originalElevations[centerIndex];
-            for (std::size_t neighborRow = paddedRow - 1U; neighborRow <= paddedRow + 1U; ++neighborRow) {
-                for (std::size_t neighborColumn = paddedColumn - 1U; neighborColumn <= paddedColumn + 1U;
-                     ++neighborColumn) {
-                    const std::size_t neighborIndex = neighborRow * heightfieldPaddedVerticesPerSide + neighborColumn;
-                    if (neighborIndex != centerIndex && waterGrid.cornerSeaIceClass[neighborIndex] == 1U) {
-                        touchesOpenWater = true;
-                        minimumOpenWaterElevation =
-                            std::min(minimumOpenWaterElevation, originalElevations[neighborIndex]);
-                    }
-                }
-            }
-            if (touchesOpenWater) {
-                continuousGridInOut.cornerElevationsMeters[centerIndex] = minimumOpenWaterElevation;
-            }
-        }
-    }
 }
 
 } // namespace derivean::render::world

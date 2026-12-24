@@ -9,10 +9,8 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/PlanetWaterPassUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
-#include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceNoisePrimitives.slang"
-#include "planet-surface/SurfaceVoxelGrid.slang"
 #include "planet-surface/SurfaceWaterColumnLighting.slang"
 #include "planet-surface/SurfaceWaterDirectLighting.slang"
 #include "world/SurfaceWaterOptics.slang"
@@ -68,15 +66,12 @@ float evaluateWindStreakedFoamNoise(uint2 globalVoxelCell, float2 localVoxelFrac
 }
 
 float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, float waterPresenceWeight) {
-    const float verticalWallWeight = saturate(input.waterVoxelParameters.z);
     const float breakingWhitecapFoamFraction = saturate(input.waterAttributes.x);
     const float shorelineContactOcclusion = saturate(input.waterAttributes.z);
     const float opticalDepthHintMeters = max(input.waterAttributes.w, 0.0);
-    const float localWaveExposure = saturate(input.waterVoxelParameters.x);
-    const float voxelDetailWeight = saturate(input.waterVoxelParameters.y);
+    const float localWaveExposure = saturate(input.localWaveExposure);
     const float3 radialUpUnit = normalize(input.planetCenteredPosition);
     const float3 baseSurfaceNormalUnit = normalize(input.surfaceNormalChart);
-    const float3 volumeLightingNormalUnit = normalize(lerp(baseSurfaceNormalUnit, radialUpUnit, verticalWallWeight));
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float eyeDistanceMeters = max(length(input.surfaceOffsetFromEyeMeters), 1.0e-5);
@@ -88,7 +83,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
     const WaterIncidentLightingState lighting = evaluateWaterIncidentLighting(
         atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, input.planetCenteredPosition,
         surfacePointMeters, input.surfaceCoordinatesMeters.xz, input.surfaceCoordinatesMeters.y, radialUpUnit,
-        volumeLightingNormalUnit, planetRadiusMeters);
+        baseSurfaceNormalUnit, planetRadiusMeters);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
@@ -131,7 +126,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
 
     const WaterColumnDirectLightingState columnLighting = evaluateWaterColumnDirectLighting(
         lighting, flashlightSample, waterEnvironmentDome.skyDomeDiffuseIrradianceRgb, waterNormalUnit, radialUpUnit,
-        viewDirectionUnit, waterEffectiveRoughness, verticalWallWeight, daylightEnabled);
+        viewDirectionUnit, waterEffectiveRoughness, daylightEnabled);
 
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -238,12 +233,6 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
     }
 
     const float3 waterSceneRadianceRgb = waterSurfacePreFogRadianceRgb * airTransmittance + airInscatter;
-    float voxelGridDarkeningWeight = 0.0;
-    if (uniforms.voxelGridVisible != 0u && voxelDetailWeight > 0.001) {
-        const float2 faceCoordinates =
-            readSurfaceFaceCoordinates(input.surfaceCoordinatesMeters * float(uniforms.surfaceGrid.z), input.waterFaceAxis);
-        voxelGridDarkeningWeight = voxelDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * 0.35;
-    }
     return resolveSurfaceDisplayOutput(waterSceneRadianceRgb, 1.0, uniforms.cameraExposureScale,
-                                       waterPassUniforms.projectionNearFarAndOutputFlags.z > 0.5, voxelGridDarkeningWeight);
+                                       waterPassUniforms.projectionNearFarAndOutputFlags.z > 0.5);
 }

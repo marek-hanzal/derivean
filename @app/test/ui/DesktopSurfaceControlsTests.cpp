@@ -63,7 +63,7 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Double-click on orbital globe failed to land cleanly in 3D surface.");
     }
 
-    // 3. Compact 1st-person HUD: full-window viewport, no header/toolbar/timeline, crosshair + telemetry + grid ON.
+    // 3. Compact 1st-person HUD: full-window viewport, no header/toolbar/timeline, crosshair + telemetry.
     const auto surfaceViewport = desktop.planetViewport();
     auto computeRadialDistanceFromCenterMeters = [&]() {
         const auto status = scene.planet.read();
@@ -83,25 +83,20 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         !desktop.document()->GetElementById("crosshair")->IsVisible(true) ||
         !desktop.document()->GetElementById("localTerrainStatus")->IsVisible(true) ||
         groundedTerrainStatus.find("Alt ") == std::string::npos ||
-        groundedTerrainStatus.find(expectedGroundedRadialToken) == std::string::npos ||
-        !scene.planet.surfaceState().showVoxelGrid) {
-        return fail("Compact 1st-person 3D HUD or default voxelGrid=true contract violated.");
+        groundedTerrainStatus.find(expectedGroundedRadialToken) == std::string::npos) {
+        return fail("Compact 1st-person 3D HUD contract violated.");
     }
 
-    // 4. G toggles grid; F cycles 4 flashlight modes without toggling flight; D does not toggle daylight.
+    // 4. F cycles 4 flashlight modes without toggling flight; D does not toggle daylight.
     const bool daylightBefore = scene.planet.view().daylight;
     if (!daylightBefore) {
         return fail("Expected solar daylight enabled by default when entering 3D surface.");
     }
-    sendKeyDown(desktop, SDLK_G, SDL_KMOD_NONE, SDL_SCANCODE_G);
-    sendKeyUp(desktop, SDLK_G, SDL_SCANCODE_G);
     sendKeyDown(desktop, SDLK_D, SDL_KMOD_NONE, SDL_SCANCODE_D);
     sendKeyUp(desktop, SDLK_D, SDL_SCANCODE_D);
-    if (scene.planet.surfaceState().showVoxelGrid || scene.planet.view().daylight != daylightBefore) {
-        return fail("G grid toggle failed or D unexpectedly toggled daylight in 3D surface.");
+    if (scene.planet.view().daylight != daylightBefore) {
+        return fail("D unexpectedly toggled daylight in 3D surface.");
     }
-    sendKeyDown(desktop, SDLK_G, SDL_KMOD_NONE, SDL_SCANCODE_G);
-    sendKeyUp(desktop, SDLK_G, SDL_SCANCODE_G);
     // O toggles translucent Pass-2 water rendering visibility and displays WATER OFF in HUD when disabled.
     if (!scene.planet.surfaceState().waterRenderingVisible) {
         return fail("Expected waterRenderingVisible enabled by default when entering 3D surface.");

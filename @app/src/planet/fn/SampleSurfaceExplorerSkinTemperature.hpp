@@ -31,13 +31,14 @@ inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double rad
         .forceAuthoritativeStageB = !highSpeedFlight,
         .allowNonBlockingVisualFallback = highSpeedFlight,
     };
+    double continuousElevationMeters = 0.0;
     const auto surfaceSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
         *surface.relief, engine::surfaceExplorer::surfaceGroundDirection(surface.explorer, radiusMeters), triangleHint,
-        nullptr, &cascadeOptions);
+        &continuousElevationMeters, &cascadeOptions);
     surface.groundElevationMeters =
         (surface.explorer.insideSurfaceGap && engine::surfaceExplorer::hasSurfaceGap(surfaceSample.column))
             ? (surfaceSample.column.floorLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters)
-            : engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(surfaceSample.column);
+            : continuousElevationMeters;
     surface.surfaceSkinTemperatureKelvin =
         (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)

@@ -70,27 +70,15 @@ void finishSurfaceStaticArenaSubmission(SurfaceStaticGpuArenaState& arenaState, 
 }
 
 bool canUploadSurfaceChunksViaPersistentArena(std::span<const CachedSurfaceChunkGeometry* const> chunks) noexcept {
-    std::uint32_t unusedBucketIndex = 0U;
-    std::uint32_t unusedBucketCapacityWords = 0U;
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
         if (entry == nullptr || entry->geometryRevision == 0U) {
             return false;
         }
-        if ((entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
-             entry->heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) ||
-            (entry->roofKind == SurfaceChunkRoofKind::Mixed &&
-             entry->mixedRoofWords.size() != mixedSurfaceChunkDrawWords)) {
+        if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
+            entry->heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) {
             return false;
         }
-        if (!computeArenaWallBucket(static_cast<std::uint32_t>(entry->wallWords.size()), unusedBucketIndex,
-                                    unusedBucketCapacityWords) ||
-            !computeArenaWallBucket(static_cast<std::uint32_t>(entry->waterWallWords.size()), unusedBucketIndex,
-                                    unusedBucketCapacityWords)) {
-            return false;
-        }
-        if ((!entry->waterSurfaceWords.empty() && entry->waterSurfaceWords.size() != waterSurfaceChunkDrawWords) ||
-            (!entry->waterVoxelRoofWords.empty() &&
-             entry->waterVoxelRoofWords.size() != waterVoxelRoofChunkDrawWords)) {
+        if (!entry->waterSurfaceWords.empty() && entry->waterSurfaceWords.size() != waterSurfaceChunkDrawWords) {
             return false;
         }
     }

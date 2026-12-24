@@ -75,7 +75,6 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             return false;
         }
         const render::world::PlanetSurfaceDrawOptions options{
-            .showVoxelGrid = frame.surface.showVoxelGrid,
             .daylightEnabled = frame.view.daylight,
             .waterRenderingVisible = frame.surface.waterRenderingVisible,
             .allowProgressiveChunkStreaming = true,
@@ -101,8 +100,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             frame.surface.relief.get(), options);
         if (drawn) {
             scene.planet.recordSurfaceRenderStats(scene.surfaceRenderer.visibleChunkCount(),
-                                                  scene.surfaceRenderer.mixedChunkCount(),
-                                                  scene.surfaceRenderer.wallCount());
+                                                  scene.surfaceRenderer.heightfieldChunkCount());
         }
         return drawn;
     }

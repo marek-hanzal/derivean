@@ -139,7 +139,6 @@ json definitions() {
          {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
          {"yawRadians", number},
          {"pitchRadians", number},
-         {"voxelGrid", boolean},
          {"flashlightMode", flashlightMode}},
         true);
     add("game_leave_surface", "Return from 3D surface mode cleanly to the orbital globe.");
@@ -160,7 +159,6 @@ json definitions() {
          {"teleportLatitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
          {"teleportLongitudeDegrees", number},
          {"flatMap", boolean},
-         {"voxelGrid", boolean},
          {"flashlightMode", flashlightMode},
          {"liveTimePlaying", boolean},
          {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},

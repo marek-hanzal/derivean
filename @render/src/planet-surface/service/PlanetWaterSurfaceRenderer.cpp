@@ -193,9 +193,8 @@ bool PlanetWaterSurfaceRenderer::drawPass(
         nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, copyOpaqueScene, viewport);
 
     SDL_GPUGraphicsPipeline* activePipeline = nullptr;
-    const auto drawWaterGeometryMode = [&](SDL_GPUGraphicsPipeline* targetPipeline, std::uint32_t offsetWords,
-                                           std::uint32_t geometryMode, std::uint32_t vertexCount,
-                                           std::uint32_t instanceCount) noexcept {
+    const auto drawWaterChunks = [&](SDL_GPUGraphicsPipeline* targetPipeline, std::uint32_t offsetWords,
+                                     std::uint32_t instanceCount) noexcept {
         if (instanceCount == 0U) {
             return;
         }
@@ -210,29 +209,20 @@ bool PlanetWaterSurfaceRenderer::drawPass(
         }
         PlanetWaterPassUniforms waterPassUniforms = baseWaterPassUniforms;
         waterPassUniforms.waterGeometryOffsets.x = offsetWords;
-        waterPassUniforms.waterGeometryOffsets.w = geometryMode;
         SDL_PushGPUVertexUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
-        SDL_DrawGPUPrimitives(renderPass, vertexCount, instanceCount, 0U, 0U);
+        SDL_DrawGPUPrimitives(renderPass, waterSurfaceTransitionVertexCount, instanceCount, 0U, 0U);
     };
     for (const WaterSurfaceDrawBatch& batch : batches) {
-        if (batch.storageBuffer == nullptr) {
-            continue;
-        }
-        if (batch.interiorWaterChunkCount == 0U && batch.shorelineWaterChunkCount == 0U &&
-            batch.waterVoxelRoofChunkCount == 0U && batch.waterWallCount == 0U) {
+        if (batch.storageBuffer == nullptr ||
+            (batch.interiorWaterChunkCount == 0U && batch.shorelineWaterChunkCount == 0U)) {
             continue;
         }
         SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &batch.storageBuffer, 1U);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &batch.uniforms, sizeof(batch.uniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &batch.uniforms, sizeof(batch.uniforms));
-        drawWaterGeometryMode(interiorPipeline, batch.waterVoxelRoofOffsetWords, 1U, waterSurfaceTransitionVertexCount,
-                              batch.waterVoxelRoofChunkCount);
-        drawWaterGeometryMode(interiorPipeline, batch.waterWallOffsetWords, 2U, 6U, batch.waterWallCount);
-        drawWaterGeometryMode(interiorPipeline, batch.interiorWaterOffsetWords, 0U, waterSurfaceTransitionVertexCount,
-                              batch.interiorWaterChunkCount);
-        drawWaterGeometryMode(shorelinePipeline, batch.shorelineWaterOffsetWords, 0U, waterSurfaceTransitionVertexCount,
-                              batch.shorelineWaterChunkCount);
+        drawWaterChunks(interiorPipeline, batch.interiorWaterOffsetWords, batch.interiorWaterChunkCount);
+        drawWaterChunks(shorelinePipeline, batch.shorelineWaterOffsetWords, batch.shorelineWaterChunkCount);
     }
     SDL_EndGPURenderPass(renderPass);
     return true;

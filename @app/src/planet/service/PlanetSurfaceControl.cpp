@@ -34,8 +34,7 @@ void PlanetControl::resetSurfaceState() {
     liveHazards_.liveBolideSystem.reset();
     liveHazards_.liveSeismicSystem.reset();
     surfaceSession_.lastVisibleChunkCount = 0U;
-    surfaceSession_.lastMixedChunkCount = 0U;
-    surfaceSession_.lastWallCount = 0U;
+    surfaceSession_.lastHeightfieldChunkCount = 0U;
     surfaceFlow_.lastStepMilliseconds = 0.0;
     surfaceSession_.lastSurfaceCollisionMilliseconds = 0.0;
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
@@ -91,7 +90,6 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface.active = true;
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
-    surface.showVoxelGrid = true;
     surface.waterRenderingVisible = true;
     surface.liveTimePlaying = true;
     surface.localElapsedSeconds = sameFlowSession ? surfaceFlow_.store->sessionElapsedSeconds : 0.0;

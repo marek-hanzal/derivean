@@ -1,5 +1,5 @@
 // Bit-exact safe-float unpacking for Word A (15-bit piecewise-linear temperature + 14-bit optical channels)
-// and Word B (8-bit sqrt linear RGB albedo + 3-bit snow/ice cover + 2-bit liquid water fraction + mesh mode tag).
+// and Word B (8-bit sqrt linear RGB albedo + 3-bit snow/ice cover + 2-bit liquid water fraction).
 #pragma once
 
 float3 unpackSurfaceMatteAlbedo(float packedWord) {
@@ -15,10 +15,6 @@ float unpackSurfaceSnowIceCover(float packedWord) {
 
 float unpackSurfaceLiquidWaterFraction(float packedWord) {
     return float((asuint(packedWord) >> 27u) & 3u) * (1.0 / 3.0);
-}
-
-bool unpackSurfaceContinuousWaterMesh(float packedWord) {
-    return (asuint(packedWord) & 0x40000000u) != 0u;
 }
 
 float unpackSurfaceTemperatureKelvin(float packedWord) {

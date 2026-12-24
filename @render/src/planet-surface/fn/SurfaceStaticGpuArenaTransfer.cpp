@@ -29,16 +29,11 @@ void appendCoalescedCopyRegion(std::vector<SurfaceArenaCopyRegion>& copyRegions,
     copyRegions.push_back({sourceByteOffset, destinationByteOffset, byteCount});
 }
 
-void copySnapshotArenaBlock(glm::vec4* stagingBase, std::uint32_t baseWord, std::span<const glm::vec4> words,
-                            std::uint32_t paddedWordCount = 0U) noexcept {
+void copySnapshotArenaBlock(glm::vec4* stagingBase, std::uint32_t baseWord, std::span<const glm::vec4> words) noexcept {
     if (words.empty()) {
         return;
     }
-    const auto wordCount = static_cast<std::uint32_t>(words.size());
-    std::memcpy(stagingBase + baseWord, words.data(), wordCount * sizeof(glm::vec4));
-    if (paddedWordCount > wordCount) {
-        std::memset(stagingBase + baseWord + wordCount, 0, (paddedWordCount - wordCount) * sizeof(glm::vec4));
-    }
+    std::memcpy(stagingBase + baseWord, words.data(), words.size() * sizeof(glm::vec4));
 }
 
 void stageDeltaArenaBlock(glm::vec4* stagingBase, std::uint32_t& stagingWordCursor,
@@ -90,22 +85,10 @@ bool stageAndUploadFullArenaSnapshot(SDL_GPUDevice* device, SDL_GPUCommandBuffer
         }
         const SurfaceArenaChunkSlot& slot = arenaState.residentSlots.at(entry->geometryRevision);
         if (slot.roofWordCount != 0U) {
-            const auto& roofWords = entry->roofKind == SurfaceChunkRoofKind::Heightfield ? entry->heightfieldRoofWords
-                                                                                         : entry->mixedRoofWords;
-            copySnapshotArenaBlock(stagingBase, slot.roofBaseWord, roofWords);
-        }
-        if (slot.wallWordCount != 0U) {
-            copySnapshotArenaBlock(stagingBase, slot.wallBaseWord, entry->wallWords, 4U << slot.wallBucketIndex);
+            copySnapshotArenaBlock(stagingBase, slot.roofBaseWord, entry->heightfieldRoofWords);
         }
         if (slot.waterSurfaceWordCount != 0U) {
             copySnapshotArenaBlock(stagingBase, slot.waterSurfaceBaseWord, entry->waterSurfaceWords);
-        }
-        if (slot.waterVoxelRoofWordCount != 0U) {
-            copySnapshotArenaBlock(stagingBase, slot.waterVoxelRoofBaseWord, entry->waterVoxelRoofWords);
-        }
-        if (slot.waterWallWordCount != 0U) {
-            copySnapshotArenaBlock(stagingBase, slot.waterWallBaseWord, entry->waterWallWords,
-                                   4U << slot.waterWallBucketIndex);
         }
     }
     writeArenaTransientPayload(stagingBase + arenaState.arenaHighWaterWords, chunks, arenaState, counts);
@@ -140,8 +123,7 @@ bool stageAndUploadIncrementalArenaDelta(SDL_GPUDevice* device, SDL_GPUCommandBu
     std::uint64_t dirtyWordCount = 0U;
     for (const std::size_t chunkIndex : dirtyChunkIndices) {
         const SurfaceArenaChunkSlot& slot = arenaState.residentSlots.at(chunks[chunkIndex]->geometryRevision);
-        dirtyWordCount += static_cast<std::uint64_t>(slot.roofWordCount) + slot.wallWordCount +
-                          slot.waterSurfaceWordCount + slot.waterVoxelRoofWordCount + slot.waterWallWordCount;
+        dirtyWordCount += static_cast<std::uint64_t>(slot.roofWordCount) + slot.waterSurfaceWordCount;
     }
     const std::uint64_t totalStagedWords = dirtyWordCount + transientWordCount;
     if (totalStagedWords == 0U) {
@@ -166,21 +148,16 @@ bool stageAndUploadIncrementalArenaDelta(SDL_GPUDevice* device, SDL_GPUCommandBu
     auto* stagingBase = static_cast<glm::vec4*>(mappedMemory);
     std::uint32_t stagingWordCursor = 0U;
     std::vector<SurfaceArenaCopyRegion> copyRegions;
-    copyRegions.reserve(dirtyChunkIndices.size() * 5U + 1U);
+    copyRegions.reserve(dirtyChunkIndices.size() * 2U + 1U);
     for (const std::size_t chunkIndex : dirtyChunkIndices) {
         const CachedSurfaceChunkGeometry& entry = *chunks[chunkIndex];
         const SurfaceArenaChunkSlot& slot = arenaState.residentSlots.at(entry.geometryRevision);
         if (slot.roofWordCount != 0U) {
-            const auto& roofWords =
-                entry.roofKind == SurfaceChunkRoofKind::Heightfield ? entry.heightfieldRoofWords : entry.mixedRoofWords;
-            stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.roofBaseWord, roofWords);
+            stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.roofBaseWord,
+                                 entry.heightfieldRoofWords);
         }
-        stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.wallBaseWord, entry.wallWords);
         stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.waterSurfaceBaseWord,
                              entry.waterSurfaceWords);
-        stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.waterVoxelRoofBaseWord,
-                             entry.waterVoxelRoofWords);
-        stageDeltaArenaBlock(stagingBase, stagingWordCursor, copyRegions, slot.waterWallBaseWord, entry.waterWallWords);
     }
     if (transientWordCount != 0U) {
         writeArenaTransientPayload(stagingBase + stagingWordCursor, chunks, arenaState, counts);

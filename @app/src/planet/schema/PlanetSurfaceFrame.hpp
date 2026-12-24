@@ -23,7 +23,6 @@ struct PlanetSurfaceFrame {
     bool active = false;
     bool mapOverlayOpen = false;
     bool flatMap = false;
-    bool showVoxelGrid = true;
     bool waterRenderingVisible = true;
     bool liveTimePlaying = true;
     bool hasActiveSurfaceFlow = false;

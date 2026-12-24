@@ -3,7 +3,6 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
-#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -60,7 +59,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     thread_local TranslucentWaterChunkGrid waterGrid{};
     bool initializedWaterGrid = false;
     bool interiorFloatingSeaIceDetected = false;
-    std::array<bool, 4U> sideBordersCombinedSeaIce{};
+    const bool includeDepositedBolideVoxels =
+        chunk.z <= static_cast<float>(engine::surfaceExplorer::smallestSurfaceChunkMeters);
     const auto recordWaterIfPresent = [&](std::size_t paddedRow, std::size_t paddedColumn,
                                           const TranslucentWaterSample& sample) noexcept {
         if (sample.hasWater || sample.hasNearbyWaterSurface) {
@@ -92,17 +92,14 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         double primaryElevationMeters = 0.0;
         const SurfaceMaterialSample primarySample = sampleStaticPlanetaryWithMagmaCrust(
-            relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters, false,
-            appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters, ghostBorderOnly, activeSingleTriangle);
+            relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters,
+            includeDepositedBolideVoxels, appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters,
+            ghostBorderOnly, activeSingleTriangle);
         const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
         const auto& ocean = primarySample.oceanSurfaceDecomposition;
-        if (separateTranslucentWater && isFloatingSeaIceHeightfieldSample(ocean)) {
-            if (ghostBorderOnly) {
-                recordGhostBorderSeaIceNeighbor(paddedRow, paddedColumn, sideBordersCombinedSeaIce);
-            } else {
-                interiorFloatingSeaIceDetected = true;
-                return;
-            }
+        if (separateTranslucentWater && !ghostBorderOnly && isFloatingSeaIceHeightfieldSample(ocean)) {
+            interiorFloatingSeaIceDetected = true;
+            return;
         }
         if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
             TranslucentWaterSample waterSample{};
@@ -117,7 +114,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             }
             double opaqueElevationMeters = primaryElevationMeters;
             const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
-                primarySample, primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
+                primarySample, primaryElevationMeters, &waterSample, &opaqueElevationMeters);
             recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
@@ -135,7 +132,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
                 primarySample.matteAlbedoRgb,
                 separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(primarySample),
-                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(primarySample),
                 primarySample.opticalProperties.snowIceCover);
         }
     };
@@ -199,12 +195,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
 
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
     if (initializedWaterGrid) {
-        detectNeighborChunkSeaIceBorders(chunk, &planetary, &explorer, radiusMeters, hintTriangleIndex,
-                                         sideBordersCombinedSeaIce);
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid,
                                    &output.waterSurfaceHasDryShorelineVertex);
-        appendWaterHeightfieldClosureSkirts(output.wallWords, chunk, primaryElevations, primaryTemperatures,
-                                            primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }
 
     // Preserve individual overhang cavity cells on intermediate continuous chunks only where gaps overlap this chunk.
@@ -233,7 +225,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                         static_cast<float>(gapSample.column.ceilingLayer * surfaceVoxelHeightMeters),
                         packedGapTemperature, static_cast<float>(cellIndex));
                     const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                        gapSample.matteAlbedoRgb, 0.0f, false, gapSample.opticalProperties.snowIceCover);
+                        gapSample.matteAlbedoRgb, 0.0f, gapSample.opticalProperties.snowIceCover);
                     output.gapWords.emplace_back(packedGapAlbedo, packedGapAlbedo, 0.0f, 1.0f);
                 }
             }

@@ -1,13 +1,8 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
-#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
-#include "surface-chunk-cache/schema/DynamicFlowBorderTemplate.hpp"
 #include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
 
 #include <array>
@@ -18,22 +13,11 @@
 
 namespace derivean::render::world {
 
-// Cached static Pass 1 opaque seabed geometry for ice-free Water dynamic 4 m voxel chunks.
-struct CachedDynamicWaterVoxelOpaquePass {
-    SampledChunkCells opaqueSolidCells{};
-    std::array<SurfaceChunkBorderLine, 4U> opaqueBorderLines{};
-    SurfaceChunkContinuousGrid opaqueContinuousGrid{};
-    CachedSurfaceChunkGeometry opaqueGeometry{};
-    bool hasPotentialDynamicShoreWetting = false;
-    bool valid = false;
-};
-
-// Cached static Pass 1 opaque seabed geometry and neighbor sea-ice border flags for ice-free Water heightfield chunks.
+// Cached static Pass 1 opaque seabed geometry for ice-free Water continuous heightfield chunks (4..32 m).
 struct CachedDynamicWaterHeightfieldOpaquePass {
     std::array<float, heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide + 3U> seabedElevations{};
     std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U> seabedTemperatures{};
     std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U> seabedAlbedos{};
-    std::array<bool, 4U> sideBordersCombinedSeaIce{};
     CachedSurfaceChunkGeometry opaqueGeometry{};
     bool hasPotentialDynamicShoreWetting = false;
     bool valid = false;
@@ -52,25 +36,13 @@ struct CachedDynamicMagmaHeightfieldVertex {
 
 struct CachedDynamicChunkBase {
     glm::vec4 chunk{};
-    SampledChunkCells baseCells{};
-    std::array<DynamicFlowCellTemplate,
-               engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide>
-        interiorTemplates{};
-    std::array<DynamicFlowCellTemplate, heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide>
-        cornerTemplates{};
-    std::vector<DynamicFlowBorderTemplate> borderTemplates;
     std::vector<DynamicFlowCellTemplate> continuousHeightfieldTemplates;
     std::vector<CachedDynamicMagmaHeightfieldVertex> continuousHeightfieldMagmaVertices;
-    std::vector<engine::surfaceExplorer::CachedMagmaCrustVoronoiHits> interiorMagmaVoronoiHits;
-    std::vector<engine::surfaceExplorer::CachedMagmaCrustVoronoiHits> cornerMagmaVoronoiHits;
-    std::vector<engine::surfaceExplorer::CachedMagmaCrustVoronoiHits> borderMagmaVoronoiHits;
-    std::shared_ptr<CachedDynamicWaterVoxelOpaquePass> staticWaterVoxelOpaquePass;
     std::shared_ptr<CachedDynamicWaterHeightfieldOpaquePass> staticWaterHeightfieldOpaquePass;
     std::uint32_t minimumPatchRow = 0U;
     std::uint32_t maximumPatchRow = 0U;
     std::uint32_t minimumPatchColumn = 0U;
     std::uint32_t maximumPatchColumn = 0U;
-    bool isContinuousHeightfield = false;
     bool hasAnyBlendedCell = false;
     bool hasAnyOceanWater = false;
     bool hasPatchCellBounds = false;

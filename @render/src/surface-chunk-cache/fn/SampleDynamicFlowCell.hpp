@@ -14,23 +14,19 @@ struct PackedAlbedoCache {
     glm::vec3 lastAlbedo{-1.0f, -1.0f, -1.0f};
     std::uint32_t lastLiquidWaterTag = 4U;
     std::uint32_t lastSnowIceTag = 8U;
-    bool lastContinuousLiquidWaveMesh = false;
     float lastPacked = 0.0f;
 
     [[nodiscard]] inline float pack(glm::vec3 albedo, float liquidWaterFraction = 0.0f,
-                                    bool continuousLiquidWaveMesh = false, float snowIceCover = 0.0f) noexcept {
+                                    float snowIceCover = 0.0f) noexcept {
         const std::uint32_t waterTag = quantizeSurfaceLiquidWaterFraction(liquidWaterFraction);
         const std::uint32_t snowIceTag = quantizeSurfaceSnowIceCover(snowIceCover);
-        if (albedo == lastAlbedo && waterTag == lastLiquidWaterTag && snowIceTag == lastSnowIceTag &&
-            continuousLiquidWaveMesh == lastContinuousLiquidWaveMesh) {
+        if (albedo == lastAlbedo && waterTag == lastLiquidWaterTag && snowIceTag == lastSnowIceTag) {
             return lastPacked;
         }
         lastAlbedo = albedo;
         lastLiquidWaterTag = waterTag;
         lastSnowIceTag = snowIceTag;
-        lastContinuousLiquidWaveMesh = continuousLiquidWaveMesh;
-        lastPacked =
-            packSurfaceMatteAlbedoToSafeFloat(albedo, liquidWaterFraction, continuousLiquidWaveMesh, snowIceCover);
+        lastPacked = packSurfaceMatteAlbedoToSafeFloat(albedo, liquidWaterFraction, snowIceCover);
         return lastPacked;
     }
 };
@@ -57,9 +53,7 @@ struct PackedAlbedoCache {
         resolveDynamicWaterDepthMeters(localFlow, oceanDecomposition, effectiveBlendWeight, blendedMobileDepthMeters);
     const float liquidWaterFraction = computeLiquidWaterSurfaceFraction(
         dynamicWaterDepthMeters > 0.0, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction);
-    const bool continuousWaterMesh =
-        isContinuousLiquidWaterMesh(dynamicWaterDepthMeters > 0.0, dynamicWaterDepthMeters, effectiveSeaIceBlend);
-    return albedoCache.pack(matteAlbedoRgb, liquidWaterFraction, continuousWaterMesh, snowIceCover);
+    return albedoCache.pack(matteAlbedoRgb, liquidWaterFraction, snowIceCover);
 }
 
 void projectDynamicFlowCellTemplateOntoLocalFlow(const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,

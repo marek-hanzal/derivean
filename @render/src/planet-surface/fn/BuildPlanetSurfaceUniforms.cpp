@@ -61,7 +61,6 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
                                         localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
     }
     surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
-    surface.voxelGridVisible = options.showVoxelGrid ? 1U : 0U;
     const SurfaceFlashlightBeam flashlightBeam = readSurfaceFlashlightBeam(options.flashlightMode);
     surface.flashlightOriginOffsetAndRangeMeters = {glm::vec3(view.right * 0.16 - viewUp * 0.14),
                                                     flashlightBeam.rangeMeters};
@@ -76,12 +75,6 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     const LocalLunarIlluminationState lunarIllumination =
         evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
     surface.localMoonDirectionAndIrradianceScale = lunarIllumination.directionAndIrradianceScale;
-    surface.geomorphAndOutputParameters = {
-        surfaceGeomorphStartMeters,
-        surfaceGeomorphEndMeters,
-        0.0f,
-        0.0f,
-    };
     const glm::dvec3 cascadeAnchorSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
     surface.cascadeAnchorSurfacePointAndReserved = {
         glm::vec3(cascadeAnchorSurfacePoint),

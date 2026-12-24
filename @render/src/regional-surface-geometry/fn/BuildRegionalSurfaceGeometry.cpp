@@ -31,20 +31,13 @@ void appendBakedChunkToRegionalBatch(RegionalSurfaceGeometry& geometry, const Ca
         geometry.transitionRoofScratch.push_back(baked.uniformRoofWords[1]);
         ++geometry.transitionChunkCount;
         break;
-    case SurfaceChunkRoofKind::Mixed:
-        appendRegionalSurfaceRecords(geometry.mixedRoofScratch, baked.mixedRoofWords);
-        ++geometry.mixedChunkCount;
-        break;
     case SurfaceChunkRoofKind::Heightfield:
         appendRegionalSurfaceRecords(geometry.heightfieldRoofScratch, baked.heightfieldRoofWords);
         ++geometry.heightfieldChunkCount;
         break;
     }
     appendRegionalSurfaceRecords(geometry.gapScratch, baked.gapWords);
-    appendRegionalSurfaceRecords(geometry.wallScratch, baked.wallWords);
     appendRegionalSurfaceRecords(geometry.waterSurfaceScratch, baked.waterSurfaceWords);
-    appendRegionalSurfaceRecords(geometry.waterVoxelRoofScratch, baked.waterVoxelRoofWords);
-    appendRegionalSurfaceRecords(geometry.waterWallScratch, baked.waterWallWords);
 }
 
 } // namespace
@@ -91,22 +84,12 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
 
 void finalizeRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms) {
     uniforms.regionalGeometry.w = appendRegionalSurfaceRecords(geometry.drawWords, geometry.transitionRoofScratch);
-    uniforms.regionalGeometry.z = appendRegionalSurfaceRecords(geometry.drawWords, geometry.mixedRoofScratch);
-    uniforms.heightfieldOffset = appendRegionalSurfaceRecords(geometry.drawWords, geometry.heightfieldRoofScratch);
-    uniforms.gapOffset = appendRegionalSurfaceRecords(geometry.drawWords, geometry.gapScratch);
-    uniforms.regionalGeometry.x = appendRegionalSurfaceRecords(geometry.drawWords, geometry.wallScratch);
-    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.farWallScratch));
+    uniforms.regionalGeometry.z = appendRegionalSurfaceRecords(geometry.drawWords, geometry.heightfieldRoofScratch);
+    uniforms.regionalGeometry.x = appendRegionalSurfaceRecords(geometry.drawWords, geometry.gapScratch);
     static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterSurfaceScratch));
-    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterVoxelRoofScratch));
-    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterWallScratch));
     geometry.gapCount = static_cast<std::uint32_t>(geometry.gapScratch.size() / surfaceGapDrawWords);
-    geometry.wallCount = static_cast<std::uint32_t>((geometry.wallScratch.size() + geometry.farWallScratch.size()) /
-                                                    surfaceWallDrawWords);
     geometry.waterSurfaceChunkCount =
         static_cast<std::uint32_t>(geometry.waterSurfaceScratch.size() / waterSurfaceChunkDrawWords);
-    geometry.waterVoxelRoofChunkCount =
-        static_cast<std::uint32_t>(geometry.waterVoxelRoofScratch.size() / waterVoxelRoofChunkDrawWords);
-    geometry.waterWallCount = static_cast<std::uint32_t>(geometry.waterWallScratch.size() / waterWallDrawWords);
 }
 
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,

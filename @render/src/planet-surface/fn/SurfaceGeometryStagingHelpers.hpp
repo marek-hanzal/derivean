@@ -124,10 +124,7 @@ inline void copyUniformRoofChunksByKind(glm::vec4*& writeCursor,
 
 struct SurfaceGeometryWordTotals {
     std::uint32_t gapWordCount = 0U;
-    std::uint32_t wallWordCount = 0U;
     std::uint32_t waterSurfaceWordCount = 0U;
-    std::uint32_t waterVoxelRoofWordCount = 0U;
-    std::uint32_t waterWallWordCount = 0U;
 };
 
 [[nodiscard]] inline SurfaceGeometryWordTotals tallySurfaceGeometryChunkRecords(
@@ -142,9 +139,6 @@ struct SurfaceGeometryWordTotals {
             case SurfaceChunkRoofKind::Transition:
                 ++countsOut.transitionChunkCount;
                 break;
-            case SurfaceChunkRoofKind::Mixed:
-                ++countsOut.mixedChunkCount;
-                break;
             case SurfaceChunkRoofKind::Heightfield:
                 if (isRegularIndexedHeightfieldChunk(*entry)) {
                     ++countsOut.regularHeightfieldChunkCount;
@@ -155,7 +149,6 @@ struct SurfaceGeometryWordTotals {
             }
         }
         totals.gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
-        totals.wallWordCount += static_cast<std::uint32_t>(entry->wallWords.size());
         if (!entry->waterSurfaceWords.empty()) {
             totals.waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
             if (entry->waterSurfaceHasDryShorelineVertex) {
@@ -164,18 +157,12 @@ struct SurfaceGeometryWordTotals {
                 ++countsOut.interiorWaterSurfaceChunkCount;
             }
         }
-        totals.waterVoxelRoofWordCount += static_cast<std::uint32_t>(entry->waterVoxelRoofWords.size());
-        totals.waterWallWordCount += static_cast<std::uint32_t>(entry->waterWallWords.size());
     }
     countsOut.heightfieldChunkCount =
         countsOut.regularHeightfieldChunkCount + countsOut.transitionHeightfieldChunkCount;
     countsOut.gapCount = totals.gapWordCount / static_cast<std::uint32_t>(surfaceGapDrawWords);
-    countsOut.wallCount = totals.wallWordCount / static_cast<std::uint32_t>(surfaceWallDrawWords);
     countsOut.waterSurfaceChunkCount =
         countsOut.interiorWaterSurfaceChunkCount + countsOut.shorelineWaterSurfaceChunkCount;
-    countsOut.waterVoxelRoofChunkCount =
-        totals.waterVoxelRoofWordCount / static_cast<std::uint32_t>(waterVoxelRoofChunkDrawWords);
-    countsOut.waterWallCount = totals.waterWallWordCount / static_cast<std::uint32_t>(waterWallDrawWords);
     return totals;
 }
 

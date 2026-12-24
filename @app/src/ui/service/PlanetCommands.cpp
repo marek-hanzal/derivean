@@ -162,8 +162,9 @@ void DiagnosticHud::activate(const std::string& action) {
             updateLayout();
         }
     } else if (action == "grid") {
-        outcome = (planet_->surfaceActive() && !planet_->surfaceMapOverlayOpen()) ? planet_->toggleSurfaceVoxelGrid()
-                                                                                  : planet_->toggleShowGrid();
+        if (!planet_->surfaceActive() || planet_->surfaceMapOverlayOpen()) {
+            outcome = planet_->toggleShowGrid();
+        }
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
         refreshMapOverlays();
