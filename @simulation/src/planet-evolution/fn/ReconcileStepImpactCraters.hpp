@@ -19,7 +19,7 @@ namespace derivean::simulation::planetEvolution::detail {
 
 [[nodiscard]] std::expected<void, std::string> completePostCatalogThermalAndParitySynchronization(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
-    const time::PhysicalInterval& deferredSecondThermalHalf, double substepAeolianTransportedMassKilograms,
+    const time::PhysicalInterval& deferredSecondThermalHalf, double substepSurfaceTransportedMassKilograms,
     const PlanetStepInputs& inputs, columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut);
 
 } // namespace derivean::simulation::planetEvolution::detail

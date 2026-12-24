@@ -2,8 +2,10 @@
 
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
+#include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
@@ -103,9 +105,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         // Refresh derived isostatic thicknesses and elevation before unified visco-plastic plate evolution.
         planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
 
-        // Engine 3 (Unified Visco-Plastic Plate Tectonics): self-consistent Picard visco-plastic plate velocity,
-        // advected strain-weakening plate-boundary damage, conservative crustal transport, ridge basalt emplacement,
-        // subduction recycling + arc felsic differentiation, and physical surface resurfacing output.
+        // Engine 3: Unified visco-plastic plate tectonics, damage evolution, crustal transport, and differentiation.
         auto tectonics = columnTectonics::evolveColumnTectonics(result.columns, substepInterval, inputs.cancellation,
                                                                 inputs.workQueue, &surfaceResurfacing);
         if (!tectonics) {
@@ -114,10 +114,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         detail::accumulateTectonicsAndFractureSummary(result.tectonics, result.fracture, *tectonics,
                                                       substepImpactFracturedEdges);
 
-        // Engine 4 (Coupled Volatile & Atmosphere Evolution): run right after tectonics so magma-ocean exsolution,
-        // volcanic outgassing, subduction carbonate recycling, weathering, H2O/silicate condensation, and space escape
-        // refresh surfacePressurePascals, surface density, scaleHeightMeters, and condensedSurfaceWaterMassKilograms
-        // BEFORE aeolian wind transport and impact-catalog atmospheric screening/relaxation read them.
+        // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
         if (detail::hasActiveAtmospherePath(result.columns)) {
             const columnAtmosphere::VolcanicAtmosphereForcing volcanicForcing{
                 .ridgeBasaltEmplacedKilograms = tectonics->ridgeBasaltEmplacedKilograms,
@@ -135,13 +132,28 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         }
 
         // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so
-        // condensed oceans/lakes populate authoritative columns.waterMassKilograms BEFORE aeolian wind exposure runs.
+        // condensed oceans/lakes populate authoritative columns.waterMassKilograms BEFORE surface erosion & aeolian.
+        columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
         auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
-            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, true);
+            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
+            inputs.enableSurfaceErosion ? &erosionClimateContext : nullptr);
         if (!preAeolianHydrosphere) {
             return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
         }
         detail::accumulateHydrosphereSummary(result.hydrosphere, *preAeolianHydrosphere);
+
+        // Engine 4c (Slice D3): Conservative deep-time fluvial stream-power incision/deposition & coastal wave
+        // abrasion.
+        double substepErosionTransportedMassKilograms = 0.0;
+        if (inputs.enableSurfaceErosion) {
+            auto erosion = columnErosion::evolveColumnSurfaceErosion(
+                result.columns, substepInterval, erosionClimateContext, inputs.cancellation, inputs.workQueue);
+            if (!erosion) {
+                return std::unexpected("Column surface erosion: " + erosion.error());
+            }
+            detail::accumulateErosionSummary(result.erosion, *erosion);
+            substepErosionTransportedMassKilograms = erosion->transportedCrustMassKilograms;
+        }
 
         // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion reading the fresh post-
         // atmosphere surface pressure, air density, albedo, ocean water state, and refreshed isostatic elevation.
@@ -175,8 +187,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         }
 
         if (auto postCatalogSynchronized = detail::completePostCatalogThermalAndParitySynchronization(
-                result.columns, substepInterval, *deferredSecondThermalHalf, substepAeolianTransportedMassKilograms,
-                inputs, result.atmosphere);
+                result.columns, substepInterval, *deferredSecondThermalHalf,
+                substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms, inputs,
+                result.atmosphere);
             !postCatalogSynchronized) {
             return std::unexpected(std::move(postCatalogSynchronized.error()));
         }

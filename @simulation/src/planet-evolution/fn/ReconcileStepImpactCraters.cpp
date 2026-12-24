@@ -113,7 +113,7 @@ std::expected<void, std::string> synchronizeSurfaceGenerationParityAfterThermal(
 
 std::expected<void, std::string> completePostCatalogThermalAndParitySynchronization(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
-    const time::PhysicalInterval& deferredSecondThermalHalf, double substepAeolianTransportedMassKilograms,
+    const time::PhysicalInterval& deferredSecondThermalHalf, double substepSurfaceTransportedMassKilograms,
     const PlanetStepInputs& inputs, columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut) {
     // Complete symmetric Strang thermal half-step AFTER atmospheric CO2/H2O/albedo evolution so surface skin
     // temperatures and latent heat release reach exact radiative equilibrium with the end-of-substep atmosphere,
@@ -132,10 +132,10 @@ std::expected<void, std::string> completePostCatalogThermalAndParitySynchronizat
         }
         return synchronizeSurfaceGenerationParityAfterThermal(columns, inputs.workQueue);
     }
-    if (substepAeolianTransportedMassKilograms > 0.0 && hasActiveAtmospherePath(columns)) {
+    if (substepSurfaceTransportedMassKilograms > 0.0 && hasActiveAtmospherePath(columns)) {
         if (auto synchronized =
                 synchronizeAtmosphericPhasesAfterThermal(columns, substepInterval, inputs, atmosphereSummaryInOut,
-                                                         "Column atmosphere (post-aeolian phase sync)");
+                                                         "Column atmosphere (post-transport phase sync)");
             !synchronized) {
             return std::unexpected(std::move(synchronized.error()));
         }

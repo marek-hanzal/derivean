@@ -18,12 +18,13 @@
 
 namespace derivean::simulation::columnHydrosphere {
 
-std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere(planetColumns::PlanetColumns& columns,
-                                                                                 const time::PhysicalInterval& interval,
-                                                                                 std::stop_token cancellation,
-                                                                                 core::WorkQueue* workQueue,
-                                                                                 bool applyClimateWeatherCycle) {
+std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
+    core::WorkQueue* workQueue, bool applyClimateWeatherCycle, HydrosphereErosionClimateContext* erosionClimateOut) {
     ColumnHydrosphereStepSummary summary{};
+    if (erosionClimateOut != nullptr) {
+        *erosionClimateOut = HydrosphereErosionClimateContext{};
+    }
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column hydrosphere evolution requires initialized PlanetColumns");
     }
@@ -80,7 +81,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     std::vector<std::uint8_t> subBoilingMask;
     const HydrologicClimateForcingResult forcingResult =
         evaluateHydrologicClimateForcing(columns, unloadedBedrockElevations, durationSeconds, applyClimateWeatherCycle,
-                                         routedColumnWaterMass, subBoilingMask, workQueue);
+                                         routedColumnWaterMass, subBoilingMask, workQueue, erosionClimateOut);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");
