@@ -139,7 +139,8 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
                                                                   float waterTemperatureKelvin,
                                                                   double blendWeight) noexcept {
     if (!std::isfinite(heightAboveWaterlineMeters) || heightAboveWaterlineMeters < 0.0 ||
-        heightAboveWaterlineMeters >= 0.35 || !std::isfinite(blendWeight) || !(blendWeight > 0.0)) {
+        heightAboveWaterlineMeters >= 0.35 || !std::isfinite(waterTemperatureKelvin) || !std::isfinite(blendWeight) ||
+        !(blendWeight > 0.0)) {
         return 0.0f;
     }
     const double temperatureFraction =
@@ -150,26 +151,47 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
     return static_cast<float>(std::clamp(verticalFade * temperatureWeight * blendWeight, 0.0, 1.0));
 }
 
+// Computes C^0-continuous submerged seabed wetness across depth = 0 on dynamic Water flow run-up, matching
+// computeDryCoastalCapillarySwashWetness at height = 0 for open liquid water while remaining 0 at depth -> 0 on
+// frozen water and ramping smoothly with depth, blend weight, and sea-ice cover.
+[[nodiscard]] inline float computeSubmergedWaterFlowWetnessFraction(float baseWetness, double dynamicWaterDepthMeters,
+                                                                    float waterTemperatureKelvin,
+                                                                    double flowBlendWeight,
+                                                                    float effectiveSeaIceBlend = 0.0f) noexcept {
+    const float clampedBaseWetness = sanitizeOpticalUnitFraction(baseWetness);
+    const float clampedSeaIceBlend = sanitizeOpticalUnitFraction(effectiveSeaIceBlend);
+    const float depthWetnessRamp = std::isfinite(dynamicWaterDepthMeters)
+                                       ? static_cast<float>(std::clamp(dynamicWaterDepthMeters / 0.08, 0.0, 1.0))
+                                       : 0.0f;
+    const float waterlineSwashWetness =
+        computeDryCoastalCapillarySwashWetness(0.0, waterTemperatureKelvin, flowBlendWeight) *
+        (1.0f - clampedSeaIceBlend);
+    return std::max({clampedBaseWetness, waterlineSwashWetness, depthWetnessRamp});
+}
+
 // Updates solid-surface optical channels for a dynamic Water flow overlay: clears dry-land snow/ice under water,
-// attenuates wetness proportionally on sea ice, and preserves continuous coastal swash wetness on submerged liquid
-// cells across depth = 0.
+// preserves C^0 coastal swash wetness on submerged liquid cells across depth = 0, and attenuates wetness smoothly on
+// sea ice.
 [[nodiscard]] inline SurfaceOpticalProperties applyWaterFlowOverlaySurfaceOpticalProperties(
     SurfaceOpticalProperties baseProperties, float flowCoverageWeight, double dynamicWaterDepthMeters,
     float effectiveSeaIceBlend, float surfaceTemperatureKelvin) noexcept {
     const float coverage = sanitizeOpticalUnitFraction(flowCoverageWeight);
+    const float clampedSeaIceBlend = sanitizeOpticalUnitFraction(effectiveSeaIceBlend);
     const bool hasWaterDepth = std::isfinite(dynamicWaterDepthMeters) && dynamicWaterDepthMeters > 0.0;
     if (hasWaterDepth) {
         baseProperties.snowIceCover = 0.0f;
         baseProperties.exposedBedrockStrata *= (1.0f - coverage);
-        if (effectiveSeaIceBlend > 0.0f) {
-            applySeaIceSurfaceOpticalProperties(baseProperties, effectiveSeaIceBlend,
-                                                static_cast<double>(surfaceTemperatureKelvin));
-        } else {
-            const float wetWeight = static_cast<float>(std::clamp(dynamicWaterDepthMeters / 0.08, 0.0, 1.0));
+        const float wetWeight = computeSubmergedWaterFlowWetnessFraction(
+            0.0f, dynamicWaterDepthMeters, surfaceTemperatureKelvin, static_cast<double>(coverage), clampedSeaIceBlend);
+        if (wetWeight > baseProperties.wetness + 1.0e-4f) {
             applyCoastalSwashSurfaceOpticalProperties(baseProperties, static_cast<double>(wetWeight));
         }
-    } else if (effectiveSeaIceBlend > 0.0f) {
-        applySeaIceSurfaceOpticalProperties(baseProperties, effectiveSeaIceBlend,
+        if (clampedSeaIceBlend > 0.0f) {
+            applySeaIceSurfaceOpticalProperties(baseProperties, clampedSeaIceBlend,
+                                                static_cast<double>(surfaceTemperatureKelvin));
+        }
+    } else if (clampedSeaIceBlend > 0.0f) {
+        applySeaIceSurfaceOpticalProperties(baseProperties, clampedSeaIceBlend,
                                             static_cast<double>(surfaceTemperatureKelvin));
     }
     return sanitizeSurfaceOpticalProperties(baseProperties, surfaceTemperatureKelvin);

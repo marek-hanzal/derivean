@@ -6,6 +6,7 @@
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -49,6 +50,7 @@ inline void sampleSurfaceClipmapTexel(
     glm::vec3 matteAlbedo{0.18f, 0.17f, 0.16f};
     ImpactCraterOpticalState impactCraterOptical{};
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
+    SurfaceOpticalProperties opticalProperties{};
     glm::dvec3 cachedDirection{0.0};
     bool hasDirection = false;
     const auto resolveDirection = [&]() noexcept -> glm::dvec3 {
@@ -74,6 +76,7 @@ inline void sampleSurfaceClipmapTexel(
             matteAlbedo = sample.matteAlbedoRgb;
             impactCraterOptical = sample.impactCraterOptical;
             oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
+            opticalProperties = sample.opticalProperties;
         }
     }
 
@@ -85,18 +88,35 @@ inline void sampleSurfaceClipmapTexel(
             float blendedTemperatureKelvin = skinTemperatureKelvin;
             glm::vec3 blendedAlbedo = matteAlbedo;
             double flowBlendWeight = 0.0;
+            double dynamicWaterDepthMeters = 0.0;
+            double appliedFreeboardMeters = 0.0;
             glm::vec3 flowPatchAlbedo{0.0f};
             if (sampleLocalSurfaceFlowOverlayWithSeaIce(*activeFlow, oceanSurfaceDecomposition, direction,
                                                         elevationMeters, skinTemperatureKelvin, matteAlbedo,
                                                         blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo,
-                                                        0.25, false, &flowBlendWeight, &flowPatchAlbedo)) {
-                elevationMeters = blendedElevationMeters;
-                skinTemperatureKelvin = blendedTemperatureKelvin;
-                matteAlbedo = blendedAlbedo;
-                if (impactCraterOptical.active) {
-                    impactCraterOptical.overlayBlendWeight =
-                        std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
-                    impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                                                        0.25, false, &flowBlendWeight, &flowPatchAlbedo, nullptr,
+                                                        nullptr, &dynamicWaterDepthMeters, &appliedFreeboardMeters)) {
+                const bool isWaterFlow = activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
+                const double pureLiquidWaterElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
+                const double rawDynamicWaterDepthMeters = dynamicWaterDepthMeters;
+                dynamicWaterDepthMeters = clampDynamicWaterDepthOverDryBedMeters(
+                    activeFlow->fluidKind, oceanSurfaceDecomposition, rawDynamicWaterDepthMeters, elevationMeters,
+                    pureLiquidWaterElevationMeters);
+                if (isWaterFlow && !oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
+                    const bool isDryCoastalWaterCell = !(rawDynamicWaterDepthMeters > 0.0);
+                    applyDryAboveWaterlineCapillarySwashToSurface(oceanSurfaceDecomposition, elevationMeters,
+                                                                  pureLiquidWaterElevationMeters, isDryCoastalWaterCell,
+                                                                  blendedTemperatureKelvin, flowBlendWeight,
+                                                                  matteAlbedo, opticalProperties);
+                } else {
+                    elevationMeters = blendedElevationMeters;
+                    skinTemperatureKelvin = blendedTemperatureKelvin;
+                    matteAlbedo = blendedAlbedo;
+                    if (impactCraterOptical.active) {
+                        impactCraterOptical.overlayBlendWeight =
+                            std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                        impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                    }
                 }
             }
         }

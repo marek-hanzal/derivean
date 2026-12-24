@@ -141,8 +141,13 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     double* appliedFreeboardMetersOut = nullptr, double* appliedDraftMetersOut = nullptr) noexcept {
     const bool hasFloatingSeaIce =
         localFlow.fluidKind == SurfaceFlowFluidKind::Water && hasFloatingSeaIceDecomposition(seaIce);
+    const bool hasDryCoastalReferenceWaterSurface = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                                    !hasFloatingSeaIce && !seaIce.hasWater &&
+                                                    seaIce.hasNearbyWaterSurface;
     const double baseLiquidElevationMeters =
-        hasFloatingSeaIce ? (baseElevationMeters - seaIce.seaIceFreeboardDeltaMeters) : baseElevationMeters;
+        hasFloatingSeaIce
+            ? (baseElevationMeters - seaIce.seaIceFreeboardDeltaMeters)
+            : (hasDryCoastalReferenceWaterSurface ? seaIce.waterSurfaceReferenceElevationMeters : baseElevationMeters);
     const glm::vec3 baseLiquidAlbedoRgb =
         hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(seaIce.dryBedAlbedoRgb, seaIce.effectiveWaterDepthMeters,
                                                           static_cast<double>(seaIce.seabedWetnessFraction))
@@ -157,6 +162,9 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
                                        flowOverlayPatchAlbedoOut, &patchMobileDepthMeters, &patchWaveExposureFraction,
                                        &patchBreakingFoamFraction)) {
         return false;
+    }
+    if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && !(patchMobileDepthMeters > 0.0f) && !seaIce.hasWater) {
+        outElevationMeters = baseElevationMeters;
     }
     if (flowOverlayBlendWeightOut != nullptr) {
         *flowOverlayBlendWeightOut = localBlendWeight;
