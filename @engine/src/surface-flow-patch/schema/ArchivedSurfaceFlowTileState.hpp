@@ -24,6 +24,7 @@ struct ArchivedSurfaceFlowTileState {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool enableOpenBoundaryOceanWaves = true;
+    bool initializedWithAmbientOceanWaves = false;
     surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     std::uint8_t impermeableBorderMask = 0U;
     std::uint64_t lastAccessSequence = 0U;
@@ -42,6 +43,7 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<float> cellInitialSkinTemperaturesKelvin;
     std::vector<float> cellInitialBulkTemperaturesKelvin;
     std::vector<double> cellSubmergedAbyssalDepthsMeters;
+    std::vector<float> cellBreakingFoamFraction;
     std::vector<double> edgeUnitDischargesSquareMetersPerSecond;
     std::map<WorldSurfaceFlowSeamKey, std::uint64_t> seamLastPhysicallyAppliedSubsteps{};
 };

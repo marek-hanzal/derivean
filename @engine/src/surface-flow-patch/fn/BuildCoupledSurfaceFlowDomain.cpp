@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
+#include "surface-flow-patch/fn/CommitCoupledSurfaceFlowStep.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
@@ -42,7 +43,9 @@ namespace {
         store.coupledStateBuffer.cells.size() != tileCount * cellsPerTile ||
         store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.size() !=
             store.cachedCoupledDomainGraph.edges.size() ||
-        store.coupledSkinTemperaturesBuffer.size() != tileCount * cellsPerTile) {
+        store.coupledSkinTemperaturesBuffer.size() != tileCount * cellsPerTile ||
+        (coupledTiles.front()->fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water &&
+         store.coupledBreakingFoamBuffer.size() != tileCount * cellsPerTile)) {
         return false;
     }
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
@@ -188,36 +191,7 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(PersistentSurf
     }
 
     auto& state = store.coupledStateBuffer;
-    auto& skinTemperatures = store.coupledSkinTemperaturesBuffer;
-    const std::size_t tileCount = coupledTiles.size();
-    state.cells.resize(tileCount * cellsPerTile);
-    state.edgeUnitDischargesSquareMetersPerSecond.resize(graph.edges.size());
-    skinTemperatures.resize(tileCount * cellsPerTile);
-
-    const auto packTile = [&](std::size_t tileIndex) noexcept {
-        const auto& tile = *coupledTiles[tileIndex];
-        const std::size_t cellOffset = tileIndex * cellsPerTile;
-        const std::size_t edgeOffset = tileIndex * internalEdgesPerTile;
-        std::copy_n(tile.state.cells.begin(), cellsPerTile,
-                    state.cells.begin() + static_cast<std::ptrdiff_t>(cellOffset));
-        std::copy_n(tile.state.edgeUnitDischargesSquareMetersPerSecond.begin(), internalEdgesPerTile,
-                    state.edgeUnitDischargesSquareMetersPerSecond.begin() + static_cast<std::ptrdiff_t>(edgeOffset));
-        if (tile.cellSkinTemperaturesKelvin.size() == cellsPerTile) {
-            std::copy_n(tile.cellSkinTemperaturesKelvin.begin(), cellsPerTile,
-                        skinTemperatures.begin() + static_cast<std::ptrdiff_t>(cellOffset));
-        } else {
-            for (std::size_t localIndex = 0U; localIndex < cellsPerTile; ++localIndex) {
-                skinTemperatures[cellOffset + localIndex] = tile.state.cells[localIndex].temperatureKelvin;
-            }
-        }
-    };
-    if (workQueue == nullptr || tileCount <= 1U) {
-        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            packTile(tileIndex);
-        }
-    } else {
-        workQueue->runBatch(tileCount, packTile);
-    }
+    packCoupledSurfaceFlowStateFromTiles(store, coupledTiles, layout, workQueue);
 
     const LocalAstronomicalTidalForcing initialForcing =
         evaluateLocalAstronomicalTidalForcing(*coupledTiles.front(), initialClock);

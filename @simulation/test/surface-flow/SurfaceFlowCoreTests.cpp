@@ -911,34 +911,49 @@ void checkSemiImplicitThetaSchemeWavePreservation(int& failures) {
 
     const auto backwardEulerOutcome = runStandingSinusoidalWave(1.0);
     const auto semiImplicitOutcome = runStandingSinusoidalWave(0.55);
+    const auto lowDissipationOutcome = runStandingSinusoidalWave(0.51);
     const auto clampedLowOutcome = runStandingSinusoidalWave(0.10);
 
     if (currentTest.verbose) {
         std::printf("  [theta-scheme] theta=1.00 ampRatio=%.4f iters=%llu volErr=%.3e | "
-                    "theta=0.55 ampRatio=%.4f iters=%llu volErr=%.3e | theta=0.10(clamped) ampRatio=%.4f\n",
+                    "theta=0.55 ampRatio=%.4f iters=%llu volErr=%.3e | "
+                    "theta=0.51 ampRatio=%.4f iters=%llu volErr=%.3e | theta=0.10(clamped) ampRatio=%.4f\n",
                     backwardEulerOutcome.retainedAmplitudeRatio,
                     static_cast<unsigned long long>(backwardEulerOutcome.totalLinearIterations),
                     backwardEulerOutcome.maximumVolumeError, semiImplicitOutcome.retainedAmplitudeRatio,
                     static_cast<unsigned long long>(semiImplicitOutcome.totalLinearIterations),
-                    semiImplicitOutcome.maximumVolumeError, clampedLowOutcome.retainedAmplitudeRatio);
+                    semiImplicitOutcome.maximumVolumeError, lowDissipationOutcome.retainedAmplitudeRatio,
+                    static_cast<unsigned long long>(lowDissipationOutcome.totalLinearIterations),
+                    lowDissipationOutcome.maximumVolumeError, clampedLowOutcome.retainedAmplitudeRatio);
     }
 
-    requireSimulationCondition(
-        failures, backwardEulerOutcome.succeeded && semiImplicitOutcome.succeeded && clampedLowOutcome.succeeded,
-        "Semi-implicit theta-scheme steps succeed across [0.5, 1.0] and clamped inputs");
-    requireSimulationCondition(failures, semiImplicitOutcome.maximumVolumeError < 1.0e-12,
-                               "Semi-implicit theta = 0.55 conserves volume to < 1e-12");
+    requireSimulationCondition(failures,
+                               backwardEulerOutcome.succeeded && semiImplicitOutcome.succeeded &&
+                                   lowDissipationOutcome.succeeded && clampedLowOutcome.succeeded,
+                               "Semi-implicit theta-scheme steps succeed across [0.5, 1.0] and clamped inputs");
+    requireSimulationCondition(failures,
+                               semiImplicitOutcome.maximumVolumeError < 1.0e-12 &&
+                                   lowDissipationOutcome.maximumVolumeError < 1.0e-12,
+                               "Semi-implicit theta = 0.55 and 0.51 conserve volume to < 1e-12");
     requireSimulationCondition(
         failures,
         semiImplicitOutcome.retainedAmplitudeRatio > backwardEulerOutcome.retainedAmplitudeRatio * 2.0 &&
             semiImplicitOutcome.retainedAmplitudeRatio > 0.70 && semiImplicitOutcome.retainedAmplitudeRatio <= 1.001,
         "Semi-implicit theta = 0.55 preserves >2x amplitude vs theta = 1.0 without instability");
     requireSimulationCondition(
+        failures,
+        lowDissipationOutcome.retainedAmplitudeRatio > semiImplicitOutcome.retainedAmplitudeRatio &&
+            lowDissipationOutcome.retainedAmplitudeRatio > 0.90 &&
+            lowDissipationOutcome.retainedAmplitudeRatio <= 1.001,
+        "Low-dissipation theta = 0.51 strictly improves wave preservation (> 90%) without energy amplification");
+    requireSimulationCondition(
         failures, clampedLowOutcome.retainedAmplitudeRatio <= 1.005 && clampedLowOutcome.maximumVolumeError < 1.0e-12,
         "Out-of-range theta < 0.5 clamps safely to 0.5 without blowing up");
     requireSimulationCondition(failures,
-                               semiImplicitOutcome.totalLinearIterations < backwardEulerOutcome.totalLinearIterations,
-                               "Semi-implicit theta = 0.55 reduces conjugate-gradient linear solver iterations");
+                               semiImplicitOutcome.totalLinearIterations < backwardEulerOutcome.totalLinearIterations &&
+                                   lowDissipationOutcome.totalLinearIterations <
+                                       backwardEulerOutcome.totalLinearIterations,
+                               "Semi-implicit theta = 0.55 and 0.51 reduce conjugate-gradient linear iterations");
 }
 
 } // namespace

@@ -70,8 +70,10 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
         store.archivedTiles.erase(archivedIterator);
     } else {
         const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(tileKey, planetRadiusMeters);
+        newEntry.patch.enableAstronomicalForcing = store.enableAstronomicalForcing;
         initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                        populateBaseOverlay, sharedElevationSampler, workQueue);
+                                        populateBaseOverlay, sharedElevationSampler, workQueue,
+                                        store.initializeWithAmbientOceanWaves);
         newEntry.patch.localElapsedSeconds = 0.0;
         newEntry.patch.completedCanonicalSubsteps = 0U;
         synchronizeTilePhysicalApplyWatermarksOnAcquire(store, tileKey, nullptr);
@@ -134,8 +136,10 @@ std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestore
             } else {
                 const glm::dvec3 canonicalCenter =
                     computeWorldSurfaceFlowTileCenterDirection(task.tileKey, planetRadiusMeters);
+                task.builtEntry.patch.enableAstronomicalForcing = store.enableAstronomicalForcing;
                 initializeLocalSurfaceFlowPatch(task.builtEntry.patch, planetSnapshot, canonicalCenter, baseClock,
-                                                nullptr, 0U, false, task.populateBaseOverlay, &sharedElevationSampler);
+                                                nullptr, 0U, false, task.populateBaseOverlay, &sharedElevationSampler,
+                                                nullptr, store.initializeWithAmbientOceanWaves);
                 task.builtEntry.patch.localElapsedSeconds = 0.0;
                 task.builtEntry.patch.completedCanonicalSubsteps = 0U;
             }
