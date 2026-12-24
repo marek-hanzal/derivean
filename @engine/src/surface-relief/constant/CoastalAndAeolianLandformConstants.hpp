@@ -36,8 +36,9 @@ inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0
 inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 65.0, 88.0};
 inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
 inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 10.0, 14.0, 88.0};
-inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.5, 22.0, 52.0};
-inline constexpr SmoothBandBounds seaCliffCragElevationBand{1.4, 4.5, 22.0, 56.0};
+inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.2, 11.5, 17.0};
+inline constexpr SmoothBandBounds seaCliffPlanformContourBand{-0.8, 2.0, 10.5, 17.5};
+inline constexpr SmoothBandBounds seaCliffWallRiseElevationBand{1.8, 3.8, 9.5, 14.5};
 inline constexpr SmoothBandBounds deanShelfDepthBand{0.0, 0.4, 7.5, 14.0};
 inline constexpr SmoothBandBounds beachBermElevationBand{0.0, 1.4, 2.8, 7.5};
 inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9.0};
@@ -69,10 +70,19 @@ inline constexpr double shorePlatformFlattenStrength = 0.72;
 inline constexpr double seaCliffBaseHeightMeters = 20.0;
 inline constexpr double seaCliffWaveBonusMeters = 14.0;
 inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
-inline constexpr double seaCliffButtressWavelengthMeters = 68.0;
-inline constexpr double seaCliffButtressAmplitudeMeters = 5.2;
-inline constexpr double seaCliffFractureWavelengthMeters = 22.0;
-inline constexpr double seaCliffFractureAmplitudeMeters = 2.4;
+inline constexpr double seaCliffButtressWavelengthMeters = 55.0;
+inline constexpr double seaCliffButtressAmplitudeMeters = 11.0;
+inline constexpr double seaCliffFractureWavelengthMeters = 18.0;
+inline constexpr double seaCliffFractureAmplitudeMeters = 5.0;
+inline constexpr double seaCliffMajorStrataWavelengthMeters = 11.0;
+inline constexpr double seaCliffMinorStrataWavelengthMeters = 4.5;
+inline constexpr double seaCliffMajorStrataRadiansPerMeter =
+    6.283185307179586476925286766559 / seaCliffMajorStrataWavelengthMeters;
+inline constexpr double seaCliffMinorStrataRadiansPerMeter =
+    6.283185307179586476925286766559 / seaCliffMinorStrataWavelengthMeters;
+inline constexpr double seaCliffMajorStrataAmplitudeMeters = 0.85;
+inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.30;
+inline constexpr double seaCliffStrataDipMeters = 2.8;
 
 // Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and
 // regularized swash-zone foreshore offset x_0 = 2.0 m (x_0^(2/3) = cbrt(4) = 1.5874010519681994).

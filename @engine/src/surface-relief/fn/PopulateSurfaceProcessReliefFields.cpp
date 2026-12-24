@@ -86,16 +86,38 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
     const bool hasSurfaceHydrosphere = anySurfaceWater || anyPrecipitation;
 
     bool anySolidNonAbyssalColumn = false;
+    double wetAreaSum = 0.0;
+    double wetElevationAreaSum = 0.0;
+    double allAreaSum = 0.0;
+    double allElevationAreaSum = 0.0;
     for (std::size_t index = 0; index < cellCount; ++index) {
+        const double area =
+            (index < grid.cellAreasSquareMeters.size() && std::isfinite(grid.cellAreasSquareMeters[index]) &&
+             grid.cellAreasSquareMeters[index] > 0.0)
+                ? grid.cellAreasSquareMeters[index]
+                : 1.0;
+        const double bedElevationMeters = dataInOut.cellElevationsMeters[index];
+        if (std::isfinite(bedElevationMeters)) {
+            allAreaSum += area;
+            allElevationAreaSum += area * bedElevationMeters;
+        }
         const double temperatureKelvin = dataInOut.cellSurfaceTemperaturesKelvin[index];
         const double liquidFraction = static_cast<double>(dataInOut.cellLiquidMassFractions[index]);
         const double waterDepthMeters =
             index < dataInOut.hydrosphere.cellWaterDepthMeters.size()
                 ? std::max(0.0, static_cast<double>(dataInOut.hydrosphere.cellWaterDepthMeters[index]))
                 : 0.0;
-        if (temperatureKelvin < 1100.0 && liquidFraction < 0.05 && !(waterDepthMeters > 510.0)) {
+        if (hasSurfaceHydrosphere && waterDepthMeters > 0.0 &&
+            index < dataInOut.hydrosphere.cellWaterSurfaceElevationMeters.size()) {
+            const double waterElevationMeters = dataInOut.hydrosphere.cellWaterSurfaceElevationMeters[index];
+            if (std::isfinite(waterElevationMeters)) {
+                wetAreaSum += area;
+                wetElevationAreaSum += area * waterElevationMeters;
+            }
+        }
+        if (!anySolidNonAbyssalColumn && temperatureKelvin < 1100.0 && liquidFraction < 0.05 &&
+            !(waterDepthMeters > 510.0)) {
             anySolidNonAbyssalColumn = true;
-            break;
         }
     }
 
@@ -104,6 +126,9 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
     processFields.hasActiveMultiscaleLandforms = anySolidNonAbyssalColumn;
     processFields.environmentalLapseRateKelvinPerMeter =
         computeAtmosphericEnvironmentalLapseRateKelvinPerMeter(*columns, hasAtmosphere, hasSurfaceHydrosphere);
+    processFields.referenceBaseElevationMeters = (hasSurfaceHydrosphere && wetAreaSum > 0.0)
+                                                     ? (wetElevationAreaSum / wetAreaSum)
+                                                     : (allAreaSum > 0.0 ? (allElevationAreaSum / allAreaSum) : 0.0);
     processFields.cellSurfaceIronMassFraction.resize(cellCount, 0.0f);
     processFields.valid = true;
 

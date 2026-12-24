@@ -108,13 +108,17 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
     };
     const double elevationAboveWaterMeters =
         hasNearbyWater ? (macroElevationMeters - waterSurfaceElevationMeters) : 1.0e6;
+    const double referenceBaseElevationMeters = std::isfinite(inputs.processFields->referenceBaseElevationMeters)
+                                                    ? inputs.processFields->referenceBaseElevationMeters
+                                                    : 0.0;
+    const double datumRelativeElevationMeters = macroElevationMeters - referenceBaseElevationMeters;
 
     // Stage 1 (T3A): Tectonic fold-and-thrust mountains, extensional rift horsts, fault scarps, and continental shield.
     const TectonicLandformSample tectonic = evaluateTectonicMountainRelief(TectonicLandformQuery{
         .unitDirection = inputs.surfaceDirectionUnit,
         .planetRadiusMeters = inputs.planetRadiusMeters,
         .planetSeed = inputs.planetSeed,
-        .macroElevationMeters = macroElevationMeters,
+        .macroElevationMeters = datumRelativeElevationMeters,
         .elevationAboveWaterMeters = elevationAboveWaterMeters,
         .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
         .liquidMassFraction = liquidMassFraction,

@@ -110,6 +110,7 @@ inline constexpr TectonicRampBounds tectonicCragOrogenGateBounds = makeTectonicR
 inline constexpr TectonicRampBounds tectonicCragFaultGateBounds = makeTectonicRampBounds(0.30, 0.85);
 inline constexpr TectonicRampBounds tectonicSteepFaceSlopeBounds = makeTectonicRampBounds(0.28, 0.95);
 inline constexpr TectonicRampBounds tectonicCrestActivityBounds = makeTectonicRampBounds(0.45, 0.78);
+inline constexpr TectonicRampBounds tectonicCrestSlopeGateBounds = makeTectonicRampBounds(0.14, 0.40);
 inline constexpr TectonicRampBounds tectonicFlankLowerSlopeBounds = makeTectonicRampBounds(0.22, 0.58);
 inline constexpr TectonicRampBounds tectonicFlankUpperSlopeBounds = makeTectonicRampBounds(0.95, 1.65);
 inline constexpr TectonicRampBounds tectonicLowerApronElevationMeters = makeTectonicRampBounds(-80.0, 60.0);
@@ -124,10 +125,13 @@ inline constexpr std::array<TectonicOrogenOctaveDescriptor, 4U> tectonicOrogenOc
 }};
 inline constexpr double tectonicOrogenBaseRidgeSharpness = 9.0;
 inline constexpr double tectonicOrogenGlacierSharpnessBoost = 9.0;
-inline constexpr double tectonicOrogenBaseRidgeMean = 0.603;
-inline constexpr double tectonicOrogenGlacierRidgeMeanShift = 0.135;
+inline constexpr double tectonicRidgeCreaseFloor = 0.22;
+inline constexpr double tectonicRidgeCreaseFloorSquared = tectonicRidgeCreaseFloor * tectonicRidgeCreaseFloor;
+inline constexpr double tectonicRidgeAngularWeight = 0.45;
+inline constexpr double tectonicOrogenBaseRidgeMean = 0.562;
+inline constexpr double tectonicOrogenGlacierRidgeMeanShift = 0.130;
 inline constexpr double tectonicFaultShearRidgeSharpness = 10.0;
-inline constexpr double tectonicFaultShearRidgeMean = 0.580;
+inline constexpr double tectonicFaultShearRidgeMean = 0.540;
 
 // Sharp angular faceted rock-crag octave strictly gated on active alpine ridges and brittle fault escarpments.
 inline constexpr double tectonicCragWavelengthMeters = 95.0;

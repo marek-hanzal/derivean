@@ -61,10 +61,12 @@ struct RegimeWeights {
                                (1.0 - 0.85 * extension);
     const double macroSlopeFactor = ramp(tectonicOrogenMacroSlopeGradient, macroSlope);
     const double highlandFactor = ramp(tectonicOrogenHighlandElevationMeters, topographicHeight);
-    const double upliftContext = std::max({convergence, macroSlopeFactor, highlandFactor});
-    weights.orogen = unit(thickening * upliftContext * 0.65 + convergence * 0.55 + damageShear * upliftContext * 0.45 +
-                          macroSlopeFactor * 0.30 + highlandFactor * 0.16) *
-                     envelope;
+    const double activeTectonicOrReliefContext = std::max({convergence, macroSlopeFactor, damageShear});
+    const double highlandBoost = highlandFactor * activeTectonicOrReliefContext;
+    weights.orogen =
+        unit(thickening * activeTectonicOrReliefContext * 0.65 + convergence * 0.55 +
+             damageShear * activeTectonicOrReliefContext * 0.45 + macroSlopeFactor * 0.30 + highlandBoost * 0.16) *
+        envelope;
     weights.rift = extension * ramp(tectonicExtensionDamageBounds, std::max(brittle, 0.60 * edge)) * envelope;
     weights.fault = unit(ramp(tectonicFaultDamageBounds, weights.effectiveDamage) * 0.70 +
                          ramp(tectonicShearRatePerSecond, shearRate) * 0.50) *
@@ -176,7 +178,8 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
 
     const double slope = std::sqrt(glm::dot(totalGradient, totalGradient));
     const double steepFace = ramp(tectonicSteepFaceSlopeBounds, slope);
-    const double crestExposure = weights.orogen * ramp(tectonicCrestActivityBounds, alpineCrest);
+    const double crestExposure =
+        weights.orogen * ramp(tectonicCrestActivityBounds, alpineCrest) * ramp(tectonicCrestSlopeGateBounds, slope);
     const double faultExposure = weights.fault * faultWall;
     const double lowerApron = 1.0 - ramp(tectonicLowerApronElevationMeters, totalElevation);
     const double flankSlope =
