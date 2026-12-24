@@ -168,7 +168,8 @@ SurfaceMaterialSample samplePlanetarySurfaceWithHint(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, cascadeOptions, regionalImpactCraters,
-        &located.vertexCellIndices, elevationOnly, filterWidthMeters);
+        &located.vertexCellIndices, elevationOnly, filterWidthMeters,
+        located.hasProcessSample ? &located.processSample : nullptr);
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
@@ -196,7 +197,8 @@ DualStageSurfaceMaterialSample samplePlanetarySurfaceDualStageWithHint(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint,
-        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters);
+        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters,
+        located.hasProcessSample ? &located.processSample : nullptr);
     output.primaryElevationMeters = evaluated.primary.elevationMeters;
     output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
     output.primary = buildPlanetaryMaterialSample(relief, evaluated.primary, located);

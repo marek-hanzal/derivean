@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -28,6 +29,8 @@ struct LocatedPlanetaryDelaunayTriangle {
     float liquidusTemperatureKelvin = 0.0f;
     float meltPercolationThreshold = 0.40f;
     bool hasNearbyMoltenFluid = false;
+    SurfaceProcessPointSample processSample{};
+    bool hasProcessSample = false;
 };
 
 } // namespace derivean::engine::surfaceExplorer

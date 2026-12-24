@@ -5,6 +5,7 @@
 #include "crustal-impacts/schema/RegionalImpactCraterSet.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SingleDelaunayTriangleRegion.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -172,6 +173,18 @@ inline void prepareChartRegionImpactCraters(
                     planetary.cellMatteAlbedoRgb[firstVertex],
                     planetary.cellMatteAlbedoRgb[secondVertex],
                     planetary.cellMatteAlbedoRgb[thirdVertex],
+                };
+            }
+            singleTriangleOut->hasProcessSamples =
+                planetary.processFields.valid && planetary.processFields.columnCount() == grid.totalCellCount;
+            if (singleTriangleOut->hasProcessSamples) {
+                singleTriangleOut->vertexProcessSamples = {
+                    gatherSurfaceProcessCornerSample(planetary.processFields, planetary.cellPlasticDamages,
+                                                     firstVertex),
+                    gatherSurfaceProcessCornerSample(planetary.processFields, planetary.cellPlasticDamages,
+                                                     secondVertex),
+                    gatherSurfaceProcessCornerSample(planetary.processFields, planetary.cellPlasticDamages,
+                                                     thirdVertex),
                 };
             }
             singleTriangleOut->valid = true;

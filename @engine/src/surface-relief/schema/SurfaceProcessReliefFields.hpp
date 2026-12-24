@@ -1,0 +1,31 @@
+#pragma once
+
+#include "column-aeolian/schema/ColumnAeolianTransportSnapshot.hpp"
+#include "column-hydrosphere/schema/ColumnHydrologicDrainageSnapshot.hpp"
+#include "column-hydrosphere/schema/PlanetarySurfaceWindField.hpp"
+#include "column-tectonics/schema/ColumnDeformationFieldSnapshot.hpp"
+
+#include <cstddef>
+#include <vector>
+
+namespace derivean::engine::surfaceExplorer {
+
+// Authoritative read-only per-column tectonic, wind, hydrologic, cryosphere, and aeolian process fields derived
+// deterministically from committed PlanetColumns state without mutating simulation matter.
+struct SurfaceProcessReliefFields {
+    bool valid = false;
+    bool hasAtmosphere = false;
+    bool hasSurfaceHydrosphere = false;
+    double environmentalLapseRateKelvinPerMeter = 0.0;
+    simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};
+    simulation::columnHydrosphere::PlanetarySurfaceWindField surfaceWind{};
+    simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
+    simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
+    std::vector<float> cellSurfaceIronMassFraction;
+
+    [[nodiscard]] std::size_t columnCount() const noexcept {
+        return deformation.columnCount();
+    }
+};
+
+} // namespace derivean::engine::surfaceExplorer

@@ -4,6 +4,7 @@
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
+#include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -29,6 +30,7 @@ struct PlanetarySurfaceRelief {
     std::vector<SurfaceVoxelColumn> cellColumns;
     std::vector<float> cellSurfaceTemperaturesKelvin;
     SurfaceHydrosphereReliefFields hydrosphere;
+    SurfaceProcessReliefFields processFields{};
     std::vector<float> cellMobileFluidDepthMeters;
     std::vector<float> cellLiquidMassFractions;
     std::vector<float> cellSolidusTemperaturesKelvin;

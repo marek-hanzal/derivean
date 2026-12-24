@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -25,8 +26,10 @@ struct SingleDelaunayTriangleRegion {
     std::array<CellStratigraphySummary, 3U> vertexStratigraphy{};
     std::array<double, 3U> vertexTemperaturesKelvin{};
     std::array<glm::vec3, 3U> vertexMatteAlbedoRgb{};
+    std::array<SurfaceProcessPointSample, 3U> vertexProcessSamples{};
     bool hasTemperatures = false;
     bool hasMatteAlbedos = false;
+    bool hasProcessSamples = false;
     bool valid = false;
 };
 

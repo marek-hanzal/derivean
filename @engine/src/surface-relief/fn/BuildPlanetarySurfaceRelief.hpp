@@ -147,7 +147,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
     } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust || relief.hasAuthoritativeSurfaceWater ||
-               (relief.hasStratigraphy && !relief.isUniformElevation)) {
+               relief.processFields.valid || (relief.hasStratigraphy && !relief.isUniformElevation)) {
         relief.isUniformAlbedo = false;
     } else {
         const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();
@@ -156,11 +156,12 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         });
     }
     if (relief.cellOpticalProperties.empty()) {
-        relief.isUniformOpticalProperties = !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce;
+        relief.isUniformOpticalProperties =
+            !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce && !relief.processFields.valid;
     } else {
         const SurfaceOpticalProperties firstOpticalProperties = relief.cellOpticalProperties.front();
         relief.isUniformOpticalProperties =
-            !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce &&
+            !relief.hasAuthoritativeSurfaceWater && !relief.hasAuthoritativeSeaIce && !relief.processFields.valid &&
             std::ranges::all_of(relief.cellOpticalProperties, [&](const SurfaceOpticalProperties& value) noexcept {
                 return surfaceOpticalPropertiesEqual(value, firstOpticalProperties);
             });

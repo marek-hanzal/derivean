@@ -1,0 +1,88 @@
+#pragma once
+
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceExplorer {
+
+// Measured USGS Spectral Library Version 7 (Kokaly et al. 2017, USGS Data Series 1035; docs/credits.md) linear sRGB
+// visible diffuse albedos and dielectric roughness / grain-scale anchors for continuous planetary surface materials.
+inline constexpr glm::vec3 freshMaficBasaltAlbedoRgb{0.058f, 0.056f, 0.055f};
+inline constexpr float freshMaficBasaltRoughness = 0.78f;
+inline constexpr float freshMaficBasaltGrainScale = 0.67f;
+
+inline constexpr glm::vec3 weatheredMaficRegolithAlbedoRgb{0.135f, 0.105f, 0.088f};
+inline constexpr float weatheredMaficRegolithRoughness = 0.86f;
+inline constexpr float weatheredMaficRegolithGrainScale = 0.50f;
+
+inline constexpr glm::vec3 coolFelsicGraniteAlbedoRgb{0.27f, 0.255f, 0.245f};
+inline constexpr glm::vec3 warmFeldsparGraniteAlbedoRgb{0.34f, 0.295f, 0.265f};
+inline constexpr float felsicGraniteRoughness = 0.70f;
+inline constexpr float felsicGraniteGrainScale = 0.38f;
+
+inline constexpr glm::vec3 aridSandstoneOchreAlbedoRgb{0.39f, 0.255f, 0.165f};
+inline constexpr float aridSandstoneOchreRoughness = 0.86f;
+inline constexpr float aridSandstoneOchreGrainScale = 0.25f;
+
+inline constexpr glm::vec3 quartzArkosicSandAlbedoRgb{0.48f, 0.40f, 0.29f};
+inline constexpr float quartzArkosicSandRoughness = 0.88f;
+inline constexpr float quartzArkosicSandGrainScale = 0.08f;
+
+inline constexpr glm::vec3 maficVolcanicBlackSandAlbedoRgb{0.088f, 0.085f, 0.082f};
+inline constexpr float maficVolcanicBlackSandRoughness = 0.84f;
+inline constexpr float maficVolcanicBlackSandGrainScale = 0.10f;
+
+inline constexpr glm::vec3 humidAlluvialLoamAlbedoRgb{0.175f, 0.148f, 0.115f};
+inline constexpr float humidAlluvialLoamRoughness = 0.74f;
+inline constexpr float humidAlluvialLoamGrainScale = 0.22f;
+
+inline constexpr glm::vec3 aridEvaporitePlayaAlbedoRgb{0.68f, 0.655f, 0.615f};
+inline constexpr float aridEvaporitePlayaRoughness = 0.52f;
+inline constexpr float aridEvaporitePlayaGrainScale = 0.05f;
+
+inline constexpr glm::vec3 deflationIronLagAlbedoRgb{0.135f, 0.108f, 0.092f};
+inline constexpr float deflationIronLagRoughness = 0.72f;
+inline constexpr float deflationIronLagGrainScale = 0.90f;
+
+inline constexpr glm::vec3 metallicIronCrustAlbedoRgb{0.072f, 0.076f, 0.086f};
+
+// Fine alpine/polar snowpack (Wiscombe & Warren 1980) and compacted glacial blue ice (Warren 1982; docs/credits.md).
+inline constexpr glm::vec3 alpineFineSnowpackAlbedoRgb{0.77f, 0.81f, 0.86f};
+inline constexpr float alpineFineSnowpackRoughness = 0.52f;
+inline constexpr float alpineFineSnowpackGrainScale = 0.05f;
+
+inline constexpr glm::vec3 compactedGlacialBlueIceAlbedoRgb{0.34f, 0.55f, 0.69f};
+inline constexpr float compactedGlacialBlueIceRoughness = 0.30f;
+inline constexpr float compactedGlacialBlueIceGrainScale = 0.08f;
+
+// Continuous physical phase, slope, coastal, riparian, and cryosphere gating thresholds.
+inline constexpr double geologicalOpticsHotGuardLowerKelvin = 820.0;
+inline constexpr double geologicalOpticsHotGuardUpperKelvin = 900.0;
+inline constexpr double geologicalOpticsLiquidGuardLowerFraction = 0.01;
+inline constexpr double geologicalOpticsLiquidGuardUpperFraction = 0.05;
+
+inline constexpr double bedrockExposureSlopeLowerGradient = 0.22;
+inline constexpr double bedrockExposureSlopeUpperGradient = 0.72;
+inline constexpr double tectonicConvergenceExposureScalePerSecond = 2.0e-15;
+
+inline constexpr double coastalBeachSandUpperHeightMeters = 8.0;
+inline constexpr double shallowShelfSandMaximumDepthMeters = 30.0;
+inline constexpr double deepSubmergedNoiseSkipDepthMeters = 45.0;
+
+inline constexpr double riparianReferenceRunoffDischargeCubicMetersPerSecond = 250.0;
+inline constexpr double riparianMaximumGroundWetness = 0.40;
+inline constexpr double riparianDampSoilRoughness = 0.48;
+
+inline constexpr double snowSheddingSlopeLowerGradient = 0.67;
+inline constexpr double snowSheddingSlopeUpperGradient = 1.48;
+inline constexpr double snowAltitudeCoolingLowerKelvin = 267.0;
+inline constexpr double snowAltitudeCoolingUpperKelvin = 275.5;
+inline constexpr double snowPrecipitationSupplyLowerMetersPerSecond = 1.0e-10;
+inline constexpr double snowPrecipitationSupplyUpperMetersPerSecond = 3.0e-9;
+
+// Tropospheric moist/dry environmental lapse multipliers relative to dry adiabatic g / c_p.
+inline constexpr double moistEnvironmentalLapseDryAdiabaticRatio = 0.65;
+inline constexpr double dryEnvironmentalLapseDryAdiabaticRatio = 0.75;
+inline constexpr double environmentalLapseThinAtmospherePressureScalePascals = 200.0;
+inline constexpr double maximumEnvironmentalLapseRateKelvinPerMeter = 0.05;
+
+} // namespace derivean::engine::surfaceExplorer
