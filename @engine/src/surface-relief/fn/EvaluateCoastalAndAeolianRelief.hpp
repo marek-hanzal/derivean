@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/CoastalAndAeolianLandformConstants.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/schema/CoastalAndAeolianLandformSample.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 
@@ -38,6 +39,8 @@ struct CoastalAndAeolianReliefQuery {
 
 namespace detail::coastalAeolian {
 
+using SphericalTangentFrame = detail::SphericalTangentFrame;
+
 struct TangentJet {
     double value = 0.0;
     glm::dvec2 gradient{0.0, 0.0};
@@ -68,14 +71,6 @@ struct TrilinearBlendSample {
 struct QuinticLatticeCell {
     glm::dvec3 baseOriginMeters{0.0}, localFraction{0.0}, fade{0.0}, fadeSlope{0.0};
     std::array<glm::u64vec3, 2U> hashAxes{};
-};
-
-// Local spherical (east, north) tangent basis matching core::computeLocalEastNorthTangents with exact surface
-// derivatives.
-struct SphericalTangentFrame {
-    glm::dvec3 unitNormal{0.0, 1.0, 0.0}, eastUnit{1.0, 0.0, 0.0}, northUnit{0.0, 0.0, -1.0};
-    glm::dvec3 eastDerivativeAlongEast{0.0}, eastDerivativeAlongNorth{0.0};
-    glm::dvec3 northDerivativeAlongEast{0.0}, northDerivativeAlongNorth{0.0};
 };
 
 [[nodiscard]] inline double clampUnit(double value) noexcept {
@@ -183,7 +178,7 @@ struct SphericalTangentFrame {
                                                                          const std::array<std::uint32_t, 8U>& hashes,
                                                                          unsigned int hashShift,
                                                                          double inverseWavelength) noexcept {
-    constexpr double inverseRootTwo = 0.7071067811865475;
+    constexpr double inverseSquareRootTwo = 0.7071067811865475;
     std::array<glm::dvec3, 8U> gradients{};
     std::array<double, 8U> dots{};
     for (std::size_t index = 0U; index < 8U; ++index) {
@@ -201,8 +196,8 @@ struct SphericalTangentFrame {
         return lower + cell.fade.y * (upper - lower);
     };
     const glm::dvec3 front = mixLayer(0U), back = mixLayer(4U);
-    return {blended.value * inverseRootTwo,
-            (blended.gradient + (front + cell.fade.z * (back - front)) * inverseWavelength) * inverseRootTwo,
+    return {blended.value * inverseSquareRootTwo,
+            (blended.gradient + (front + cell.fade.z * (back - front)) * inverseWavelength) * inverseSquareRootTwo,
             {}};
 }
 
@@ -216,26 +211,19 @@ struct SphericalTangentFrame {
     return {noise.value, dotAxisPair(noise.gradient, axisEast, axisNorth)};
 }
 
+// Sharp angular rocky headland / cliff-face crease with exact tangent gradient for Sunamura rocky coasts.
+[[nodiscard]] inline TangentJet evaluateAngularCliffCrease(const glm::dvec3& positionMeters, double wavelengthMeters,
+                                                           std::uint64_t seedSalt, const glm::dvec3& axisEast,
+                                                           const glm::dvec3& axisNorth, double creaseFloorSquared,
+                                                           double bevelWeight) noexcept {
+    const TangentJet signal = sampleProjectedNoise(positionMeters, wavelengthMeters, seedSalt, axisEast, axisNorth);
+    const double root = std::sqrt(signal.value * signal.value + creaseFloorSquared);
+    return {(0.34 - root) + bevelWeight * signal.value, ((-signal.value / root) + bevelWeight) * signal.gradient};
+}
+
 [[nodiscard]] inline SphericalTangentFrame buildSphericalTangentFrame(const glm::dvec3& surfaceDirectionUnit,
                                                                       double planetRadiusMeters) noexcept {
-    const double length = glm::length(surfaceDirectionUnit),
-                 inverseRadius = 1.0 / std::max(planetRadiusMeters, 10'000.0);
-    const glm::dvec3 unitNormal =
-        (std::isfinite(length) && length > 1.0e-12) ? (surfaceDirectionUnit / length) : glm::dvec3{0.0, 1.0, 0.0};
-    const bool nearPole = (unitNormal.x * unitNormal.x + unitNormal.z * unitNormal.z) < 1.0e-12;
-    const glm::dvec3 poleAxis = nearPole ? glm::dvec3{0.0, 0.0, 1.0} : glm::dvec3{0.0, 1.0, 0.0};
-    const glm::dvec3 eastRaw = glm::cross(poleAxis, unitNormal);
-    const double eastLength = std::sqrt(std::max(glm::dot(eastRaw, eastRaw), 1.0e-24));
-    const glm::dvec3 eastUnit = eastRaw / eastLength, northUnit = glm::cross(unitNormal, eastUnit);
-    const auto eastDerivative = [&](const glm::dvec3& direction) noexcept {
-        const glm::dvec3 raw = glm::cross(poleAxis, direction) * inverseRadius;
-        return (raw - eastUnit * glm::dot(eastUnit, raw)) / eastLength;
-    };
-    const glm::dvec3 eastAlongEast = eastDerivative(eastUnit), eastAlongNorth = eastDerivative(northUnit),
-                     northAlongEast = glm::cross(unitNormal, eastAlongEast);
-    const glm::dvec3 northAlongNorth =
-        glm::cross(northUnit, eastUnit) * inverseRadius + glm::cross(unitNormal, eastAlongNorth);
-    return {unitNormal, eastUnit, northUnit, eastAlongEast, eastAlongNorth, northAlongEast, northAlongNorth};
+    return buildSharedSphericalTangentFrame(surfaceDirectionUnit, planetRadiusMeters);
 }
 
 } // namespace detail::coastalAeolian

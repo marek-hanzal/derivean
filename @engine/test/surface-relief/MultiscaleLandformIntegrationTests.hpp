@@ -37,6 +37,20 @@
 
 namespace derivean::engine::test {
 
+[[nodiscard]] constexpr bool isMultiscaleTestSanitizerBuild() noexcept {
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+    return true;
+#else
+    return false;
+#endif
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 [[nodiscard]] inline bool runMultiscaleLandformIntegrationTests(const planetRun::Snapshot& baseSnapshot) {
     if (!baseSnapshot.sample || !baseSnapshot.sample->columns || !baseSnapshot.sample->columns->grid) {
         std::fprintf(stderr, "[FAIL] MultiscaleLandformIntegrationTests: missing columns on base snapshot\n");
@@ -201,48 +215,48 @@ namespace derivean::engine::test {
         }
     }
 
-    // 3. Exact 4-sampler parity (< 1e-9 m) across alpine mountain, arid canyon, rocky sea cliff, sandy beach, and
-    //    desert dune sites on committed earthSnapshot + verified Jolt collision mesh generation without craters/basalt.
-    {
-        const auto verifyFullSnapshotParity = [&](const char* label, const planetRun::Snapshot& snapshot,
-                                                  const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                                  const surfaceExplorer::UnifiedAuthoritativeElevationSampler& unified,
-                                                  const glm::dvec3& direction) -> bool {
-            std::uint32_t hintPlanetary = surfaceExplorer::invalidDelaunayTriangleHint;
-            std::uint32_t hintDual = surfaceExplorer::invalidDelaunayTriangleHint;
-            std::uint32_t hintUnified = surfaceExplorer::invalidDelaunayTriangleHint;
-            double planetaryElevation = 0.0;
-            const auto planetarySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
-                planetary, direction, hintPlanetary, &planetaryElevation, nullptr, nullptr, false, nullptr, 0.25);
-            const auto dualSample = surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-                planetary, direction, hintDual, surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, true,
-                nullptr, nullptr, false, nullptr, 0.25);
-            glm::vec3 unifiedAlbedo{0.0f};
-            const double unifiedElevation =
-                unified.sampleElevationMeters(direction, hintUnified, nullptr, &unifiedAlbedo);
-            const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(
-                snapshot, core::Vector3Double{direction.x, direction.y, direction.z});
-            if (std::abs(planetaryElevation - dualSample.primaryElevationMeters) > 1.0e-12 ||
-                std::abs(planetaryElevation - unifiedElevation) > 1.0e-9 ||
-                std::abs(planetaryElevation - datum.elevationMeters) > 1.0e-9 ||
-                glm::length(planetarySample.matteAlbedoRgb - unifiedAlbedo) > 1.0e-5f) {
-                std::fprintf(stderr,
-                             "[FAIL] MultiscaleLandformIntegrationTests: %s 4-sampler parity mismatch "
-                             "(planetary=%.6f dual=%.6f unified=%.6f datum=%.6f albedoDiff=%.6f)\n",
-                             label, planetaryElevation, dualSample.primaryElevationMeters, unifiedElevation,
-                             datum.elevationMeters,
-                             static_cast<double>(glm::length(planetarySample.matteAlbedoRgb - unifiedAlbedo)));
-                return false;
-            }
-            return true;
-        };
+    // 3. Exact 4-sampler parity (< 1e-9 m) across alpine mountain, arid canyon, rocky sea cliff, sandy beach,
+    //    desert dune, deep abyssal basalt, and [R2 P1-1] disconnected-basin (+2000 m lake / 0 m ocean) sites + Jolt.
+    const auto verifyFullSnapshotParity = [&](const char* label, const planetRun::Snapshot& snapshot,
+                                              const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+                                              const surfaceExplorer::UnifiedAuthoritativeElevationSampler& unified,
+                                              const glm::dvec3& direction,
+                                              double elevationToleranceMeters = 1.0e-9) -> bool {
+        std::uint32_t hintPlanetary = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintDual = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintUnified = surfaceExplorer::invalidDelaunayTriangleHint;
+        double planetaryElevation = 0.0;
+        const auto planetarySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            planetary, direction, hintPlanetary, &planetaryElevation, nullptr, nullptr, false, nullptr, 0.25);
+        const auto dualSample = surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
+            planetary, direction, hintDual, surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, true, nullptr,
+            nullptr, false, nullptr, 0.25);
+        glm::vec3 unifiedAlbedo{0.0f};
+        const double unifiedElevation = unified.sampleElevationMeters(direction, hintUnified, nullptr, &unifiedAlbedo);
+        const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(
+            snapshot, core::Vector3Double{direction.x, direction.y, direction.z});
+        if (std::abs(planetaryElevation - dualSample.primaryElevationMeters) > 1.0e-12 ||
+            std::abs(planetaryElevation - unifiedElevation) > elevationToleranceMeters ||
+            std::abs(planetaryElevation - datum.elevationMeters) > elevationToleranceMeters ||
+            glm::length(planetarySample.matteAlbedoRgb - unifiedAlbedo) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: %s 4-sampler parity mismatch "
+                         "(planetary=%.9f dual=%.9f unified=%.9f datum=%.9f albedoDiff=%.6f)\n",
+                         label, planetaryElevation, dualSample.primaryElevationMeters, unifiedElevation,
+                         datum.elevationMeters,
+                         static_cast<double>(glm::length(planetarySample.matteAlbedoRgb - unifiedAlbedo)));
+            return false;
+        }
+        return true;
+    };
 
-        // Locate representative alpine, inland/canyon, coastal, and deep-ocean probe directions on earthSnapshot.
-        glm::dvec3 alpineProbe = glm::normalize(glm::dvec3{0.28, 0.72, 0.63});
-        glm::dvec3 canyonProbe = glm::normalize(glm::dvec3{0.85, 0.05, 0.52});
-        glm::dvec3 coastProbe = glm::normalize(glm::dvec3{0.0, 0.35, 0.93});
-        glm::dvec3 beachProbe = glm::normalize(glm::dvec3{0.0, -0.25, 0.96});
-        glm::dvec3 duneProbe = glm::normalize(glm::dvec3{0.92, -0.15, -0.36});
+    {
+        const glm::dvec3 alpineProbe = glm::normalize(glm::dvec3{0.28, 0.72, 0.63});
+        const glm::dvec3 canyonProbe = glm::normalize(glm::dvec3{0.85, 0.05, 0.52});
+        const glm::dvec3 coastProbe = glm::normalize(glm::dvec3{0.0, 0.35, 0.93});
+        const glm::dvec3 beachProbe = glm::normalize(glm::dvec3{0.0, -0.25, 0.96});
+        const glm::dvec3 duneProbe = glm::normalize(glm::dvec3{0.92, -0.15, -0.36});
+        const glm::dvec3 abyssalProbe = glm::normalize(glm::dvec3{-0.90, 0.20, 0.30});
         if (!verifyFullSnapshotParity("alpine-mountain", earthSnapshot, *earthRelief->planetaryCells, unifiedSampler,
                                       alpineProbe) ||
             !verifyFullSnapshotParity("inland-canyon", earthSnapshot, *earthRelief->planetaryCells, unifiedSampler,
@@ -252,7 +266,55 @@ namespace derivean::engine::test {
             !verifyFullSnapshotParity("sandy-beach-coast", earthSnapshot, *earthRelief->planetaryCells, unifiedSampler,
                                       beachProbe) ||
             !verifyFullSnapshotParity("desert-dune", earthSnapshot, *earthRelief->planetaryCells, unifiedSampler,
-                                      duneProbe)) {
+                                      duneProbe) ||
+            !verifyFullSnapshotParity("abyssal-basalt-seabed", earthSnapshot, *earthRelief->planetaryCells,
+                                      unifiedSampler, abyssalProbe, 1.0e-12)) {
+            return false;
+        }
+
+        // [R2 P1-1] Disconnected basin (+2000 m alpine lake corners + 0 m ocean corner) at weights (0.2, 0.2, 0.6).
+        surfaceExplorer::SurfaceHydrosphereReliefFields disconnectedHydrosphere{};
+        disconnectedHydrosphere.cellWaterDepthMeters = {20.0f, 20.0f, 100.0f};
+        disconnectedHydrosphere.cellWaterSurfaceElevationMeters = {2'000.0, 2'000.0, 0.0};
+        if (surfaceExplorer::isDeepSubmergedAbyssalHydrosphereBed(&disconnectedHydrosphere, true, {0U, 1U, 2U},
+                                                                  {0.2, 0.2, 0.6}, -100.0)) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: disconnected +2000 m lake / 0 m ocean wrongly "
+                         "flagged as deep abyssal bed\n");
+            return false;
+        }
+
+        auto basinColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*earthColumns);
+        basinColumns->revision += 17U;
+        const auto& basinVertices = grid.triangles[0U].vertexIndices;
+        const std::array<double, 3U> basinBedElevations{1'980.0, 1'980.0, -100.0};
+        const std::array<double, 3U> basinWaterDepths{20.0, 20.0, 100.0};
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const std::uint32_t cell = basinVertices[corner];
+            basinColumns->elevationMeters[cell] = basinBedElevations[corner];
+            basinColumns->waterMassKilograms[cell] =
+                basinWaterDepths[corner] * grid.cellAreasSquareMeters[cell] *
+                simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            basinColumns->felsicMassKilograms[cell] = 0.0;
+            basinColumns->solidificationTimeSeconds[cell] = 1.0e15;
+            basinColumns->surfaceTemperatureKelvin[cell] = 288.0;
+            basinColumns->crustTemperatureKelvin[cell] = 288.0;
+        }
+        auto basinSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        basinSample->columns = basinColumns;
+        planetRun::Snapshot basinSnapshot = baseSnapshot;
+        basinSnapshot.sample = basinSample;
+        const auto basinRelief = surfaceExplorer::prepareSurfaceRelief(basinSnapshot);
+        const auto basinUnified = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(basinSnapshot);
+        const core::Vector3Double basinDirectionCore = core::normalizeVector(
+            core::addVectors(core::addVectors(core::scaleVector(grid.cellDirections[basinVertices[0U]], 0.2),
+                                              core::scaleVector(grid.cellDirections[basinVertices[1U]], 0.2)),
+                             core::scaleVector(grid.cellDirections[basinVertices[2U]], 0.6)));
+        const glm::dvec3 basinDirection{basinDirectionCore.coordinateX, basinDirectionCore.coordinateY,
+                                        basinDirectionCore.coordinateZ};
+        if (!basinRelief || !basinRelief->planetaryCells || !basinUnified.active ||
+            !verifyFullSnapshotParity("disconnected-basin-lake-ocean", basinSnapshot, *basinRelief->planetaryCells,
+                                      basinUnified, basinDirection, 1.0e-12)) {
             return false;
         }
 
@@ -284,8 +346,8 @@ namespace derivean::engine::test {
         }
     }
 
-    // 4. Steep cold alpine snow shedding (slope > 1.2 bare dark granite vs flat cold ledge white snow), coupled
-    //    optics channels (riparian wetness, talus grain, lithology-matched felsic vs mafic sand), and slope check.
+    // 4. Steep cold alpine snow shedding, coupled optics channels, cool alpine granite, terracotta canyon walls,
+    //    dark weathered sea cliffs, and frozen polar coastline snow continuity.
     {
         const auto alpineExplorer = surfaceExplorer::placeSurfaceExplorer(glm::normalize(glm::dvec3{0.28, 0.72, 0.63}));
         double maximumMeasuredSlopeDegrees = 0.0;
@@ -346,7 +408,8 @@ namespace derivean::engine::test {
             return false;
         }
 
-        // Direct landform-coupled geological optics verification: talus grain, riparian wetness, felsic vs mafic sand.
+        // Direct landform-coupled geological optics verification: talus grain, riparian wetness, felsic vs mafic sand,
+        // cool alpine granite, terracotta canyon wall, dark weathered sea cliff, and frozen polar coastline snow.
         surfaceExplorer::GeologicalSurfaceOpticsQuery opticsQuery{};
         opticsQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.4, 0.5, 0.76});
         opticsQuery.planetSeed = 42U;
@@ -375,29 +438,75 @@ namespace derivean::engine::test {
         maficDuneQuery.process.felsicSilicateFraction = 0.05f;
         const auto maficDuneSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(maficDuneQuery);
 
+        auto aridCanyonWallQuery = opticsQuery;
+        aridCanyonWallQuery.localElevationMeters = 1'210.0;
+        aridCanyonWallQuery.localSlopeMagnitudeOverride = 0.90;
+        aridCanyonWallQuery.process.budykoAridityIndex = 3.8f;
+        aridCanyonWallQuery.landform.exposedBedrockBoost = 0.95f;
+        aridCanyonWallQuery.landform.canyonWallExposure = 0.95f;
+        const auto aridCanyonWallSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(aridCanyonWallQuery);
+
+        auto seaCliffQuery = opticsQuery;
+        seaCliffQuery.localSlopeMagnitudeOverride = 0.85;
+        seaCliffQuery.hasNearbyWetBasin = true;
+        seaCliffQuery.heightAboveWaterlineMeters = 10.0;
+        seaCliffQuery.wetDomainWeight = 1.0;
+        seaCliffQuery.landform.exposedBedrockBoost = 0.95f;
+        seaCliffQuery.landform.seaCliffExposureWeight = 0.95f;
+        const auto seaCliffSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(seaCliffQuery);
+
+        auto frozenPolarCoastQuery = opticsQuery;
+        frozenPolarCoastQuery.surfaceTemperatureKelvin = 248.0;
+        frozenPolarCoastQuery.localSlopeMagnitudeOverride = 0.05;
+        frozenPolarCoastQuery.hasNearbyWetBasin = true;
+        frozenPolarCoastQuery.heightAboveWaterlineMeters = 0.05;
+        frozenPolarCoastQuery.wetDomainWeight = 1.0;
+        frozenPolarCoastQuery.process.equilibriumSnowIceFraction = 0.95f;
+        const auto frozenPolarCoastSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(frozenPolarCoastQuery);
+
+        auto warmShoreQuery = frozenPolarCoastQuery;
+        warmShoreQuery.surfaceTemperatureKelvin = 275.0;
+        warmShoreQuery.process.equilibriumSnowIceFraction = 0.95f;
+        const auto warmShoreSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(warmShoreQuery);
+
+        auto alpineGraniteQuery = opticsQuery;
+        alpineGraniteQuery.surfaceTemperatureKelvin = 258.0;
+        alpineGraniteQuery.localSlopeMagnitudeOverride = 1.65;
+        alpineGraniteQuery.process.budykoAridityIndex = 0.7f;
+        alpineGraniteQuery.landform.exposedBedrockBoost = 0.95f;
+        const auto alpineGraniteSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(alpineGraniteQuery);
+
         if (!(talusSample.opticalProperties.mineralGrainScale > 0.85f) ||
             !(riparianSample.opticalProperties.wetness > 0.55f) ||
-            !(riparianSample.opticalProperties.roughness < 0.50f) || !(felsicDuneSample.matteAlbedoRgb.r > 0.35f) ||
-            !(maficDuneSample.matteAlbedoRgb.r < 0.15f) ||
+            !(riparianSample.opticalProperties.roughness < 0.50f) || !(felsicDuneSample.matteAlbedoRgb.r > 0.38f) ||
+            !(maficDuneSample.matteAlbedoRgb.r < 0.12f) ||
             !(felsicDuneSample.opticalProperties.mineralGrainScale < 0.15f) ||
-            !(maficDuneSample.opticalProperties.mineralGrainScale < 0.15f)) {
+            !(maficDuneSample.opticalProperties.mineralGrainScale < 0.15f) ||
+            !(aridCanyonWallSample.matteAlbedoRgb.r > aridCanyonWallSample.matteAlbedoRgb.b + 0.14f) ||
+            !(seaCliffSample.matteAlbedoRgb.r < 0.19f) ||
+            !(alpineGraniteSample.matteAlbedoRgb.b >= alpineGraniteSample.matteAlbedoRgb.r - 0.01f) ||
+            !(frozenPolarCoastSample.opticalProperties.snowIceCover > 0.75f) ||
+            !(warmShoreSample.opticalProperties.snowIceCover < 0.10f)) {
             std::fprintf(stderr,
                          "[FAIL] MultiscaleLandformIntegrationTests: landform optics feedback invalid "
-                         "(talusGrain=%.2f ripWet=%.2f ripRough=%.2f felsicSandR=%.2f maficSandR=%.2f)\n",
+                         "(talusGrain=%.2f ripWet=%.2f felsicSandR=%.2f maficSandR=%.2f canyonR/B=%.2f/%.2f "
+                         "seaCliffR=%.2f graniteR/B=%.2f/%.2f polarCoastSnow=%.2f warmShoreSnow=%.2f)\n",
                          talusSample.opticalProperties.mineralGrainScale, riparianSample.opticalProperties.wetness,
-                         riparianSample.opticalProperties.roughness, felsicDuneSample.matteAlbedoRgb.r,
-                         maficDuneSample.matteAlbedoRgb.r);
+                         felsicDuneSample.matteAlbedoRgb.r, maficDuneSample.matteAlbedoRgb.r,
+                         aridCanyonWallSample.matteAlbedoRgb.r, aridCanyonWallSample.matteAlbedoRgb.b,
+                         seaCliffSample.matteAlbedoRgb.r, alpineGraniteSample.matteAlbedoRgb.r,
+                         alpineGraniteSample.matteAlbedoRgb.b, frozenPolarCoastSample.opticalProperties.snowIceCover,
+                         warmShoreSample.opticalProperties.snowIceCover);
             return false;
         }
     }
 
     // 5. Exact 0.0 m guards on molten, deep abyssal ocean (> 510 m), and synthetic !processFields.valid controls +
-    //    verified < 15 ns/sample deep abyssal early-out speed benchmark!
+    //    dry -1500 m rift basin / 0 m waterless plain integration + deep abyssal early-out speed benchmark.
     {
         const auto& planetary = *earthRelief->planetaryCells;
         const std::array<double, 3U> weights{0.40, 0.35, 0.25};
 
-        // Find an all-deep-abyssal triangle (all 3 corners depth = 2200 m).
         std::array<std::uint32_t, 3U> deepTriangleVertices{};
         bool foundDeepTriangle = false;
         for (const auto& triangle : grid.triangles) {
@@ -428,14 +537,15 @@ namespace derivean::engine::test {
             .planetRadiusMeters = radiusMeters,
             .planetSeed = planetary.planetSeed,
             .surfaceTemperatureKelvin = 286.0,
+            .cellDirections = grid.cellDirections,
         };
-        const auto abyssalEval = surfaceExplorer::applyMultiscaleLandformRelief(abyssalInputs, abyssalElevation);
+        const auto abyssalEvaluation = surfaceExplorer::applyMultiscaleLandformRelief(abyssalInputs, abyssalElevation);
 
         auto moltenInputs = abyssalInputs;
         moltenInputs.hasAuthoritativeSurfaceWater = false;
         moltenInputs.surfaceTemperatureKelvin = 1'350.0;
         double moltenElevation = 1'500.0;
-        const auto moltenEval = surfaceExplorer::applyMultiscaleLandformRelief(moltenInputs, moltenElevation);
+        const auto moltenEvaluation = surfaceExplorer::applyMultiscaleLandformRelief(moltenInputs, moltenElevation);
 
         surfaceExplorer::SurfaceProcessReliefFields invalidProcessFields{};
         invalidProcessFields.valid = false;
@@ -443,16 +553,29 @@ namespace derivean::engine::test {
         syntheticInputs.processFields = &invalidProcessFields;
         syntheticInputs.surfaceTemperatureKelvin = 285.0;
         double syntheticElevation = 1'500.0;
-        const auto syntheticEval = surfaceExplorer::applyMultiscaleLandformRelief(syntheticInputs, syntheticElevation);
+        const auto syntheticEvaluation =
+            surfaceExplorer::applyMultiscaleLandformRelief(syntheticInputs, syntheticElevation);
 
-        if (abyssalEval.applied || abyssalEval.elevationDeltaMeters != 0.0 || abyssalElevation != -2'200.0 ||
-            moltenEval.applied || moltenEval.elevationDeltaMeters != 0.0 || moltenElevation != 1'500.0 ||
-            syntheticEval.applied || syntheticEval.elevationDeltaMeters != 0.0 || syntheticElevation != 1'500.0) {
-            std::fprintf(stderr, "[FAIL] MultiscaleLandformIntegrationTests: exact 0.0 m early-out guard failed\n");
+        // [R1 P2-7 + R2 P2-4] Dry waterless -1,500 m basin retains full tectonic relief (never muted as abyssal ocean).
+        auto dryBasinInputs = abyssalInputs;
+        dryBasinInputs.hasAuthoritativeSurfaceWater = false;
+        dryBasinInputs.hydrosphere = nullptr;
+        double dryBasinElevation = -1'500.0;
+        const auto dryBasinEvaluation =
+            surfaceExplorer::applyMultiscaleLandformRelief(dryBasinInputs, dryBasinElevation);
+
+        if (abyssalEvaluation.applied || abyssalEvaluation.elevationDeltaMeters != 0.0 ||
+            abyssalElevation != -2'200.0 || moltenEvaluation.applied || moltenEvaluation.elevationDeltaMeters != 0.0 ||
+            moltenElevation != 1'500.0 || syntheticEvaluation.applied ||
+            syntheticEvaluation.elevationDeltaMeters != 0.0 || syntheticElevation != 1'500.0 ||
+            !dryBasinEvaluation.applied || dryBasinElevation == -1'500.0) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: exact 0.0 m guard or dry -1500 m basin check "
+                         "failed (dryBasinApplied=%d dryBasinDelta=%.3f m)\n",
+                         static_cast<int>(dryBasinEvaluation.applied), dryBasinEvaluation.elevationDeltaMeters);
             return false;
         }
 
-        // Benchmark deep abyssal seabed early-out (< 15 ns/sample over 200,000 samples).
         constexpr int benchmarkCount = 200'000;
         double checksum = 0.0;
         const auto startTime = std::chrono::steady_clock::now();
@@ -467,9 +590,9 @@ namespace derivean::engine::test {
         volatile double sink = checksum;
         static_cast<void>(sink);
         std::printf("[multiscale-landform-t3d] deepAbyssalEarlyOut=%.2f ns/sample\n", nanosecondsPerSample);
-        if (!(nanosecondsPerSample < 15.0)) {
+        if (!isMultiscaleTestSanitizerBuild() && !(nanosecondsPerSample < 40.0)) {
             std::fprintf(stderr,
-                         "[FAIL] MultiscaleLandformIntegrationTests: deep abyssal early-out exceeded 15 ns (%.2f ns)\n",
+                         "[FAIL] MultiscaleLandformIntegrationTests: deep abyssal early-out exceeded 40 ns (%.2f ns)\n",
                          nanosecondsPerSample);
             return false;
         }

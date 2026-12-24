@@ -89,7 +89,6 @@ inline constexpr double inverseGlacialWidthExpansion = 1.0 / glacialWidthExpansi
 // Water Resources Research 35(3):853-870; Carson & Kirkby 1972).
 inline constexpr double majorBenchWavelengthMeters = 55.0;
 inline constexpr double benchPhaseRadiansPerMeter = 6.283185307179586476925286766559 / majorBenchWavelengthMeters;
-inline constexpr double minorBenchWavelengthMeters = 18.0;
 inline constexpr double majorBenchAmplitudeMeters = 2.8;
 inline constexpr double majorHarmonicWeight = 0.12;
 inline constexpr double minorBenchAmplitudeMeters = 0.55;
@@ -111,16 +110,20 @@ inline constexpr double inverseLogarithmOnePlusRiparianReference = 0.30692767658
 
 // 32-byte aligned compile-time branchless isotropic zero-mean 16-direction gradient table (Perlin 2002).
 [[nodiscard]] consteval std::array<glm::dvec4, 16U> buildIsotropicUnitGradientTable() noexcept {
-    constexpr double rootTwo = 0.7071067811865475, rootThree = 0.5773502691896257;
+    constexpr double inverseSquareRootTwo = 0.7071067811865475;
+    constexpr double inverseSquareRootThree = 0.5773502691896257;
     std::array<glm::dvec4, 16U> table{};
     for (std::uint32_t selector = 0U; selector < 16U; ++selector) {
         const double first = (selector & 1U) == 0U ? 1.0 : -1.0, second = (selector & 2U) == 0U ? 1.0 : -1.0;
         table[selector] =
-            selector < 4U ? glm::dvec4{first * rootTwo, second * rootTwo, 0.0, 0.0}
-                          : (selector < 8U ? glm::dvec4{first * rootTwo, 0.0, second * rootTwo, 0.0}
-                                           : (selector < 12U ? glm::dvec4{0.0, first * rootTwo, second * rootTwo, 0.0}
-                                                             : glm::dvec4{first * rootThree, second * rootThree,
-                                                                          first * second * rootThree, 0.0}));
+            selector < 4U
+                ? glm::dvec4{first * inverseSquareRootTwo, second * inverseSquareRootTwo, 0.0, 0.0}
+                : (selector < 8U
+                       ? glm::dvec4{first * inverseSquareRootTwo, 0.0, second * inverseSquareRootTwo, 0.0}
+                       : (selector < 12U
+                              ? glm::dvec4{0.0, first * inverseSquareRootTwo, second * inverseSquareRootTwo, 0.0}
+                              : glm::dvec4{first * inverseSquareRootThree, second * inverseSquareRootThree,
+                                           first * second * inverseSquareRootThree, 0.0}));
     }
     return table;
 }

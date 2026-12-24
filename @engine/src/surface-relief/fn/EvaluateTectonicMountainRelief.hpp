@@ -1,20 +1,15 @@
 #pragma once
 
 #include "surface-relief/constant/TectonicLandformConstants.hpp"
-#include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
-#include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 #include "surface-relief/schema/TectonicLandformSample.hpp"
 
-#include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <span>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -34,6 +29,7 @@ struct TectonicLandformQuery {
     double deviatoricShearRatePerSecond = 0.0;
     double principalStrikeEast = 1.0;
     double principalStrikeNorth = 0.0;
+    double principalStrikeCoherence = 1.0;
     double scarpPolarityCrossStrike = 0.0;
     double topographicGradientEast = 0.0;
     double topographicGradientNorth = 0.0;
@@ -44,6 +40,11 @@ namespace detail {
 struct NoiseValueAndGradient {
     double value = 0.0;
     glm::dvec3 gradientPerMeter{0.0, 0.0, 0.0};
+};
+
+struct ScalarTangentGradient {
+    double value = 0.0;
+    glm::dvec2 gradientEastNorth{0.0, 0.0};
 };
 
 // Rebase-invariant register-passed C2 3D quintic gradient noise with exact double value and analytical 3D gradient
@@ -133,60 +134,52 @@ struct NoiseValueAndGradient {
                 (inverseWavelengthMeters * tectonicPerlinNormalizationGain)};
 }
 
-// Symmetric two-tap strike filter: bit-for-bit invariant under strikeAxisUnit -> -strikeAxisUnit.
-[[nodiscard]] inline NoiseValueAndGradient evaluateStrikeAlignedNoise(const glm::dvec3& worldMeters,
-                                                                      double wavelengthMeters,
-                                                                      double inverseWavelengthMeters,
-                                                                      const glm::dvec3& strikeAxisUnit,
-                                                                      std::uint64_t seedSalt) noexcept {
-    const glm::dvec3 offset = strikeAxisUnit * (tectonicStrikeFilterOffsetRatio * wavelengthMeters);
-    const auto positive = evaluateQuinticNoiseWithGradient(worldMeters.x + offset.x, worldMeters.y + offset.y,
-                                                           worldMeters.z + offset.z, inverseWavelengthMeters, seedSalt);
-    const auto negative = evaluateQuinticNoiseWithGradient(worldMeters.x - offset.x, worldMeters.y - offset.y,
-                                                           worldMeters.z - offset.z, inverseWavelengthMeters, seedSalt);
-    return {tectonicInverseSquareRootTwo * (positive.value + negative.value),
-            tectonicInverseSquareRootTwo * (positive.gradientPerMeter + negative.gradientPerMeter)};
+[[nodiscard]] inline ScalarTangentGradient evaluateProjectedQuinticNoise(const SphericalTangentVector& point,
+                                                                         double inverseWavelengthMeters,
+                                                                         std::uint64_t seedSalt) noexcept {
+    const NoiseValueAndGradient sample = evaluateQuinticNoiseWithGradient(point.value.x, point.value.y, point.value.z,
+                                                                          inverseWavelengthMeters, seedSalt);
+    return {sample.value,
+            {glm::dot(sample.gradientPerMeter, point.eastDerivative),
+             glm::dot(sample.gradientPerMeter, point.northDerivative)}};
+}
+
+// Symmetric coherence-gated two-tap strike filter: invariant under strikeAxis -> -strikeAxis, exact spherical
+// Christoffel derivatives, and C^2 smooth reduction to isotropic noise as effectiveCoherence -> 0 at disclinations
+// or poles.
+[[nodiscard]] inline ScalarTangentGradient evaluateStrikeAlignedNoise(
+    const SphericalTangentVector& worldPoint, double wavelengthMeters, double inverseWavelengthMeters,
+    const SphericalTangentVector& strikeAxis, double effectiveCoherence, glm::dvec2 effectiveCoherenceGradient,
+    std::uint64_t seedSalt) noexcept {
+    if (!(effectiveCoherence > 0.0)) {
+        return evaluateProjectedQuinticNoise(worldPoint, inverseWavelengthMeters, seedSalt);
+    }
+    const double baseOffset = tectonicStrikeFilterOffsetRatio * wavelengthMeters;
+    const double offsetScale = baseOffset * effectiveCoherence;
+    const glm::dvec2 offsetGradient = baseOffset * effectiveCoherenceGradient;
+    const SphericalTangentVector positivePoint =
+        offsetSpatialPoint(worldPoint, strikeAxis, offsetScale, offsetGradient);
+    const SphericalTangentVector negativePoint =
+        offsetSpatialPoint(worldPoint, strikeAxis, -offsetScale, -offsetGradient);
+    const ScalarTangentGradient positive =
+        evaluateProjectedQuinticNoise(positivePoint, inverseWavelengthMeters, seedSalt);
+    const ScalarTangentGradient negative =
+        evaluateProjectedQuinticNoise(negativePoint, inverseWavelengthMeters, seedSalt);
+    const double gainDelta = tectonicInverseSquareRootTwo - 0.5;
+    const double gain = 0.5 + gainDelta * effectiveCoherence;
+    const double sumValue = positive.value + negative.value;
+    return {gain * sumValue, gain * (positive.gradientEastNorth + negative.gradientEastNorth) +
+                                 (gainDelta * sumValue) * effectiveCoherenceGradient};
 }
 
 // Exact C-infinity rational Lorentzian ridge r(x) = 1 / (1 + sharpness * x^2) with zero square-roots.
-[[nodiscard]] inline NoiseValueAndGradient evaluateSmoothRidge(const NoiseValueAndGradient& signal,
+[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal,
                                                                double sharpness) noexcept {
     const double ridgeHeight = 1.0 / (1.0 + sharpness * signal.value * signal.value);
-    return {ridgeHeight, signal.gradientPerMeter * (-2.0 * sharpness * signal.value * ridgeHeight * ridgeHeight)};
+    return {ridgeHeight, signal.gradientEastNorth * (-2.0 * sharpness * signal.value * ridgeHeight * ridgeHeight)};
 }
 
 } // namespace detail
-
-// Populates tectonic deformation, nematically interpolated strike, sign-invariant scarp polarity, and macro gradients
-// of a TectonicLandformQuery from authoritative SurfaceProcessReliefFields across a Delaunay triangle.
-inline void populateTectonicQueryDeformationFields(const SurfaceProcessReliefFields& processFields,
-                                                   const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                                   const std::array<double, 3U>& barycentricWeights,
-                                                   TectonicLandformQuery& targetQuery) noexcept {
-    const auto& deformation = processFields.deformation;
-    const auto blend = [&](std::span<const float> values, float fallback) noexcept -> double {
-        return barycentricWeights[0U] * readSafeProcessVectorValue(values, vertexCellIndices[0U], fallback) +
-               barycentricWeights[1U] * readSafeProcessVectorValue(values, vertexCellIndices[1U], fallback) +
-               barycentricWeights[2U] * readSafeProcessVectorValue(values, vertexCellIndices[2U], fallback);
-    };
-    targetQuery.crustalThicknessMeters = std::max(0.0, blend(deformation.crustalThicknessMeters, 7'000.0f));
-    targetQuery.deviatoricShearRatePerSecond = std::max(0.0, blend(deformation.deviatoricShearRatePerSecond, 0.0f));
-    targetQuery.topographicGradientEast = blend(deformation.topographicGradientEast, 0.0f);
-    targetQuery.topographicGradientNorth = blend(deformation.topographicGradientNorth, 0.0f);
-    std::array<glm::dvec2, 3U> strikes{};
-    std::array<double, 3U> polarities{};
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const std::uint32_t cell = vertexCellIndices[corner];
-        strikes[corner] = {readSafeProcessVectorValue(deformation.principalStrikeEast, cell, 1.0f),
-                           readSafeProcessVectorValue(deformation.principalStrikeNorth, cell, 0.0f)};
-        polarities[corner] = readSafeProcessVectorValue(deformation.scarpPolarityCrossStrike, cell, 0.0f);
-    }
-    const glm::dvec2 resolved = interpolateNematicStrikeDirection(strikes, barycentricWeights);
-    targetQuery.principalStrikeEast = resolved.x;
-    targetQuery.principalStrikeNorth = resolved.y;
-    targetQuery.scarpPolarityCrossStrike =
-        interpolateSignInvariantScarpPolarity(strikes, polarities, barycentricWeights, resolved);
-}
 
 // Evaluates canonical resolution-independent multiscale tectonic mountain, rift, fault-scarp, and continental-shield
 // relief alongside its exact analytical tangent gradient (dElevation/dEast, dElevation/dNorth) in meters per meter.

@@ -36,7 +36,8 @@ inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0
 inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 65.0, 88.0};
 inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
 inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 10.0, 14.0, 88.0};
-inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.5, 4.0, 12.0, 26.0};
+inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.5, 22.0, 52.0};
+inline constexpr SmoothBandBounds seaCliffCragElevationBand{1.4, 4.5, 22.0, 56.0};
 inline constexpr SmoothBandBounds deanShelfDepthBand{0.0, 0.4, 7.5, 14.0};
 inline constexpr SmoothBandBounds beachBermElevationBand{0.0, 1.4, 2.8, 7.5};
 inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9.0};
@@ -45,6 +46,7 @@ inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.01, 0.12};
 inline constexpr SmoothRampBounds cliffWaveEnergyRamp{0.6, 3.2};
 inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.015, 0.14};
 inline constexpr SmoothRampBounds cliffWaveHeightBonusRamp{0.6, 3.5};
+inline constexpr SmoothRampBounds seaCliffCragGateRamp{0.25, 0.55};
 inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};
 inline constexpr SmoothRampBounds moltenTemperatureRamp{950.0, 1'100.0};
 inline constexpr SmoothRampBounds moltenLiquidFractionRamp{0.01, 0.05};
@@ -67,6 +69,10 @@ inline constexpr double shorePlatformFlattenStrength = 0.72;
 inline constexpr double seaCliffBaseHeightMeters = 20.0;
 inline constexpr double seaCliffWaveBonusMeters = 14.0;
 inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
+inline constexpr double seaCliffButtressWavelengthMeters = 68.0;
+inline constexpr double seaCliffButtressAmplitudeMeters = 5.2;
+inline constexpr double seaCliffFractureWavelengthMeters = 22.0;
+inline constexpr double seaCliffFractureAmplitudeMeters = 2.4;
 
 // Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and
 // regularized swash-zone foreshore offset x_0 = 2.0 m (x_0^(2/3) = cbrt(4) = 1.5874010519681994).
@@ -89,9 +95,11 @@ inline constexpr double yardangAdditionalAmplitudeMeters = 6.0;
 inline constexpr std::array<double, 4U> yardangAlongWindOffsetsMeters{-54.0, -18.0, 18.0, 54.0};
 inline constexpr std::array<double, 4U> yardangAlongWindWeights{0.20, 0.30, 0.30, 0.20};
 
+// Amplitude slope factors keep combined peak-warp leeward slip-face slopes strictly below the 34 deg dry-sand Coulomb
+// angle of repose across all planetary aerodynamic drag lengths.
 inline constexpr std::array<AeolianDuneScaleParameters, 2U> aeolianDuneScaleCascade{{
-    {1.0, 2'400.0, 0.48, 0.054, 6.0, 1.0, 180.0, 0.85, 0x4A9C2E71B8350F63ULL, 0x2F85C194E37B6A0DULL},
-    {6.5, 10'000.0, 0.36, 0.018, 11.0, 1.25, 900.0, 0.70, 0x8D31F6B40E7A529DULL, 0xB742E8059C1D3F6BULL},
+    {1.0, 2'400.0, 0.48, 0.046, 6.0, 1.0, 180.0, 0.85, 0x4A9C2E71B8350F63ULL, 0x2F85C194E37B6A0DULL},
+    {6.5, 10'000.0, 0.36, 0.015, 11.0, 1.25, 900.0, 0.70, 0x8D31F6B40E7A529DULL, 0xB742E8059C1D3F6BULL},
 }};
 
 // Precomputed 16-angle unit circle phasors (cos(k*pi/8), sin(k*pi/8)) for branch-free corner phase lookup.
@@ -136,10 +144,11 @@ inline constexpr std::array<std::array<double, 3U>, 16U> perlinEdgeGradientTable
 
 // Deterministic 64-bit domain-separation salts for world-fixed coastal and aeolian noise fields.
 inline constexpr std::uint64_t planformWarpFirstSalt = 0x51C3A7E91204B8D1ULL;
-inline constexpr std::uint64_t planformWarpSecondSalt = 0x9F2E4D7B6183A0C5ULL;
 inline constexpr std::uint64_t planformCoarseSalt = 0x3B7D19E4C250F6A9ULL;
 inline constexpr std::uint64_t planformMediumSalt = 0x7E4A82C1D9035B17ULL;
 inline constexpr std::uint64_t planformFineSalt = 0xC618F3A52E97D40BULL;
+inline constexpr std::uint64_t seaCliffButtressSalt = 0x2B9F6E41C083D5A7ULL;
+inline constexpr std::uint64_t seaCliffFractureSalt = 0x8C4D17A3E952F06BULL;
 inline constexpr std::uint64_t yardangNoiseSalt = 0xE19A53C7406D8B25ULL;
 inline constexpr std::uint64_t coastalAeolianDefaultSeed = 0x434F41535441454FULL;
 

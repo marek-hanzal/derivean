@@ -4,12 +4,15 @@
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <span>
 
 namespace derivean::engine::surfaceExplorer {
@@ -30,17 +33,18 @@ struct MultiscaleLandformReliefInputs {
     std::uint64_t planetSeed = 0U;
     double surfaceTemperatureKelvin = 288.0;
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr;
+    std::span<const core::Vector3Double> cellDirections{};
 };
 
-// Returns true strictly when all 3 Delaunay vertices are deep liquid ocean (> 510 m above bed), where all 3 landform
-// stages (T3A <= -500 m, T3B <= 0 m, T3C <= -45 m) and abyssal basalt relief are identically zero or submerged beneath
-// the equipotential ocean surface.
+// Returns true strictly when all 3 Delaunay vertices are wet and the MINIMUM corner water surface across the 3 wet
+// corners lies > 510 m above bedElevationMeters, guaranteeing safe skipping even across disconnected basins (e.g.
+// alpine lake + ocean on the same triangle).
 [[nodiscard]] inline bool isDeepSubmergedAbyssalHydrosphereBed(const SurfaceHydrosphereReliefFields* hydrosphere,
                                                                bool hasAuthoritativeSurfaceWater,
                                                                const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                                               const std::array<double, 3U>& barycentricWeights,
+                                                               const std::array<double, 3U>& /*barycentricWeights*/,
                                                                double bedElevationMeters) noexcept {
-    if (!hasAuthoritativeSurfaceWater || hydrosphere == nullptr) {
+    if (!hasAuthoritativeSurfaceWater || hydrosphere == nullptr || !std::isfinite(bedElevationMeters)) {
         return false;
     }
     const auto& depths = hydrosphere->cellWaterDepthMeters;
@@ -49,22 +53,20 @@ struct MultiscaleLandformReliefInputs {
     if (cellCount == 0U || waterElevations.size() != cellCount) {
         return false;
     }
-    double weightedWaterElevation = 0.0;
-    double weightSum = 0.0;
+    double minimumWaterElevation = std::numeric_limits<double>::infinity();
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCellIndices[corner];
         if (cellIndex >= cellCount || !(depths[cellIndex] > 0.0f)) {
             return false;
         }
-        const double weight = std::max(0.0, barycentricWeights[corner]);
-        weightedWaterElevation += weight * waterElevations[cellIndex];
-        weightSum += weight;
-    }
-    if (!(weightSum > 1.0e-9)) {
-        return false;
+        const double cornerWaterElevation = waterElevations[cellIndex];
+        if (!std::isfinite(cornerWaterElevation)) {
+            return false;
+        }
+        minimumWaterElevation = std::min(minimumWaterElevation, cornerWaterElevation);
     }
     constexpr double deepAbyssalCrustSkipDepthMeters = 510.0;
-    return (weightedWaterElevation / weightSum) - bedElevationMeters > deepAbyssalCrustSkipDepthMeters;
+    return (minimumWaterElevation - bedElevationMeters) > deepAbyssalCrustSkipDepthMeters;
 }
 
 // Single-owner shared multiscale landform evaluator called identically by EvaluatePlanetaryCascadePoint,

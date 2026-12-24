@@ -1,16 +1,12 @@
 #include "surface-relief/fn/EvaluateCoastalAndAeolianRelief.hpp"
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
+#include "surface-relief/fn/InternalAeolianDunePhasor.hpp"
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
 using namespace detail::coastalAeolian;
-
-struct WindTangentBasis {
-    glm::dvec3 directionUnit{1.0, 0.0, 0.0}, derivativeEast{0.0, 0.0, 0.0}, derivativeNorth{0.0, 0.0, 0.0};
-    glm::dvec2 tangentUnit{1.0, 0.0};
-};
 
 [[nodiscard]] glm::dvec3 warpDiagonal(double first, double second) noexcept {
     return glm::dvec3{first, second, 0.7071067811865475 * (first - second)} * planformWarpMeters;
@@ -50,14 +46,27 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
                              0.05 * clampUnit(process.felsicSilicateFraction) * damage;
     const auto cliffRatio =
         quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) * (1.85 * cliffHeadlandWeight));
-    // Sunamura (1992) wave-cut rocky shore platform and steep coastal sea cliff profile.
+    // Sunamura (1992) wave-cut rocky shore platform, sea cliffs, and angular headland buttresses / fractured crags.
     const auto platformMask = quinticBand(shorePlatformElevationBand, organic),
-               cliffFace = quinticBand(seaCliffFaceElevationBand, organic);
+               cliffWallMask = quinticBand(seaCliffElevationBand, organic),
+               cliffFace = quinticBand(seaCliffFaceElevationBand, organic),
+               cliffCragBand = quinticBand(seaCliffCragElevationBand, organic);
+    TangentJet headlandCrags{};
+    if (cliffRatio.value > seaCliffCragGateRamp.lowerEdge && cliffCragBand.value > 0.0) {
+        const auto buttress =
+            evaluateAngularCliffCrease(worldMeters, seaCliffButtressWavelengthMeters, seed ^ seaCliffButtressSalt,
+                                       frame.eastUnit, frame.northUnit, 0.020, 0.24);
+        const auto fracture =
+            evaluateAngularCliffCrease(worldMeters, seaCliffFractureWavelengthMeters, seed ^ seaCliffFractureSalt,
+                                       frame.eastUnit, frame.northUnit, 0.025, 0.0);
+        headlandCrags = quinticRamp(seaCliffCragGateRamp, cliffRatio) * cliffCragBand *
+                        (buttress * seaCliffButtressAmplitudeMeters + fracture * seaCliffFractureAmplitudeMeters);
+    }
     const double waveScale = quinticStep(cliffWaveHeightBonusRamp, waveHeight) * (0.70 + 0.30 * (1.0 - damage));
     const auto rockyDelta =
         platformMask * (TangentJet{shorePlatformDatumMeters} + organic * -1.0) * shorePlatformFlattenStrength +
-        quinticBand(seaCliffElevationBand, organic) * (seaCliffBaseHeightMeters + seaCliffWaveBonusMeters * waveScale) +
-        cliffFace * seaCliffCragAmplitudeMeters * fine;
+        cliffWallMask * (seaCliffBaseHeightMeters + seaCliffWaveBonusMeters * waveScale) +
+        cliffFace * seaCliffCragAmplitudeMeters * fine + headlandCrags;
     // Dean (1991) concave-up sandy shoreface h(x) = -A * x^(2/3) and gentle sandy beach berm.
     TangentJet shelfDelta{};
     if (const double depth = -organic.value; depth > 0.0 && depth < deanShelfDepthBand.upperEnd) {
@@ -82,71 +91,22 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     sample.gradientNorth += coastal.gradient.y;
     sample.seaCliffRatio = clampUnitFloat(cliff);
     sample.shorePlatformWeight = clampUnitFloat(cliff * platformMask.value * mask);
-    sample.seaCliffExposureWeight = clampUnitFloat(cliff * std::max(cliffFace.value, 0.65 * platformMask.value) * mask);
+    sample.seaCliffExposureWeight = clampUnitFloat(
+        cliff * std::max({cliffFace.value, 0.80 * cliffWallMask.value, 0.72 * platformMask.value}) * mask);
     sample.beachSandWeight = clampUnitFloat((1.0 - cliff) * sandMask * mask);
-}
-
-// Variance-preserving 3D local-tangent phasor dune band with asymmetric windward-stoss / leeward-slip profile.
-[[nodiscard]] TangentJet evaluateDunePhasorBand(const glm::dvec3& worldMeters, const SphericalTangentFrame& frame,
-                                                const WindTangentBasis& wind, double wavelengthMeters,
-                                                const AeolianDuneScaleParameters& band, TangentJet sinuousWarp,
-                                                std::uint64_t seed) noexcept {
-    const auto cell = buildQuinticLatticeCell(worldMeters, band.latticeCellMeters);
-    const auto hashes = hashLatticeCubeCorners(cell, seed ^ band.phasorSeedSalt);
-    const double wavenumber = (2.0 * std::numbers::pi) / wavelengthMeters,
-                 cellWave = wavenumber * band.latticeCellMeters;
-    const glm::dvec3 baseOffset = worldMeters - cell.baseOriginMeters, axisAngle = -cellWave * wind.directionUnit;
-    const glm::dvec3 axisEast = -cellWave * wind.derivativeEast, axisNorth = -cellWave * wind.derivativeNorth;
-    const glm::dvec2 baseGradient =
-        wavenumber * (wind.tangentUnit + dotAxisPair(baseOffset, wind.derivativeEast, wind.derivativeNorth));
-    const glm::dvec2 unit{1.0, 0.0}, stepX = fastUnitPhasor(axisAngle.x), stepY = fastUnitPhasor(axisAngle.y),
-                                     stepZ = fastUnitPhasor(axisAngle.z), stepXY = multiplyPhasors(stepX, stepY),
-                                     stepXZ = multiplyPhasors(stepX, stepZ), stepYZ = multiplyPhasors(stepY, stepZ),
-                                     stepXYZ = multiplyPhasors(stepXY, stepZ);
-    const std::array<glm::dvec2, 8U> cellSteps{unit, stepX, stepY, stepXY, stepZ, stepXZ, stepYZ, stepXYZ};
-    std::array<double, 8U> cosineCorners{}, sineCorners{};
-    for (std::size_t index = 0U; index < 8U; ++index) {
-        const auto& randomUnit = duneCornerUnitPhasors[hashes[index] & 15U];
-        const glm::dvec2 phasor = multiplyPhasors(cellSteps[index], {randomUnit[0U], randomUnit[1U]});
-        cosineCorners[index] = phasor.x;
-        sineCorners[index] = phasor.y;
-    }
-    const auto cosineBlend = blendTrilinearScalar(cosineCorners, cell),
-               sineBlend = blendTrilinearScalar(sineCorners, cell);
-    const TangentJet rawCosine{cosineBlend.value, dotAxisPair(cosineBlend.gradient, frame.eastUnit, frame.northUnit) -
-                                                      dotAxisPair(sineBlend.upperFaceSums, axisEast, axisNorth)};
-    const TangentJet rawSine{sineBlend.value, dotAxisPair(sineBlend.gradient, frame.eastUnit, frame.northUnit) +
-                                                  dotAxisPair(cosineBlend.upperFaceSums, axisEast, axisNorth)};
-    const glm::dvec3 axisSquared = glm::dvec3{1.0} - 2.0 * cell.fade * (glm::dvec3{1.0} - cell.fade),
-                     axisSlope = (4.0 * cell.fade - 2.0) * cell.fadeSlope;
-    const TangentJet squaredWeight{
-        axisSquared.x * axisSquared.y * axisSquared.z,
-        dotAxisPair({axisSlope.x * axisSquared.y * axisSquared.z, axisSquared.x * axisSlope.y * axisSquared.z,
-                     axisSquared.x * axisSquared.y * axisSlope.z},
-                    frame.eastUnit, frame.northUnit)};
-    const auto radiusSquared = rawCosine * rawCosine + rawSine * rawSine;
-    const auto denominator = radiusSquared + squaredWeight * dunePhasorRegularizationSquared,
-               envelope = radiusSquared / denominator;
-    const double phaseAngle = wavenumber * glm::dot(baseOffset, wind.directionUnit) + sinuousWarp.value,
-                 inverseRadius = 1.0 / std::sqrt(radiusSquared.value + 1.0e-30);
-    const glm::dvec2 phaseUnit =
-        multiplyPhasors({rawCosine.value * inverseRadius, rawSine.value * inverseRadius}, fastUnitPhasor(phaseAngle));
-    const glm::dvec2 warpedUnit = multiplyPhasors(phaseUnit, smallAngleUnitPhasor(-band.skewness * phaseUnit.x));
-    const glm::dvec2 gradient =
-        (rawCosine.value * rawSine.gradient - rawSine.value * rawCosine.gradient) * (1.0 / denominator.value) +
-        envelope.value * (baseGradient + sinuousWarp.gradient);
-    return envelope * warpedUnit.x + TangentJet{0.0, gradient} * (-warpedUnit.y * (1.0 + band.skewness * phaseUnit.y));
 }
 
 void accumulateAeolianLandforms(const CoastalAndAeolianReliefQuery& query, const SphericalTangentFrame& frame,
                                 const glm::dvec3& worldMeters, std::uint64_t seed, double solidCrustWeight,
                                 double snowCover, double sandPotential, double deflationPotential,
                                 TangentJet elevationJet, CoastalAndAeolianLandformSample& sample) noexcept {
+    const TangentJet polarEnvelope{frame.polarDirectionGate, {0.0, frame.polarDirectionGateNorthSlope}};
     const auto envelope = (query.hasNearbyWater ? quinticRamp(aeolianSubaerialRamp, elevationJet) : TangentJet{1.0}) *
+                          polarEnvelope *
                           ((1.0 - quinticStep(aeolianSnowSuppressionRamp, snowCover)) * solidCrustWeight);
     const glm::dvec2 windVector{query.windEastMetersPerSecond, query.windNorthMetersPerSecond};
     const double windSpeed = glm::length(windVector);
-    if (!(envelope.value > 1.0e-7) || !(windSpeed > 1.0e-6)) {
+    if (!(envelope.value > 0.0) || !(windSpeed > 1.0e-6)) {
         return;
     }
     const glm::dvec2 windUnit = windVector * (1.0 / windSpeed);
@@ -210,7 +170,7 @@ CoastalAndAeolianLandformSample evaluateCoastalAndAeolianRelief(const CoastalAnd
                  sandPotential = clampUnit(query.process.sandAccumulationPotential),
                  deflationPotential = clampUnit(query.process.deflationLagPotential),
                  snowCover = clampUnit(std::max<double>(query.snowIceCover, query.process.equilibriumSnowIceFraction));
-    const bool coastalActive = query.hasNearbyWater && query.wetDomainWeight > 1.0e-4 &&
+    const bool coastalActive = query.hasNearbyWater && query.wetDomainWeight > 0.0 &&
                                relativeElevation > littoralElevationBand.lowerStart &&
                                relativeElevation < littoralElevationBand.upperEnd;
     const bool aeolianActive =
@@ -223,12 +183,12 @@ CoastalAndAeolianLandformSample evaluateCoastalAndAeolianRelief(const CoastalAnd
     }
     const double solidCrustWeight = (1.0 - quinticStep(moltenTemperatureRamp, query.surfaceTemperatureKelvin)) *
                                     (1.0 - quinticStep(moltenLiquidFractionRamp, query.liquidMassFraction));
-    if (!(solidCrustWeight > 1.0e-7)) {
+    if (!(solidCrustWeight > 0.0)) {
         return sample;
     }
     const double radiusMeters = std::max(query.planetRadiusMeters, 10'000.0);
     const auto frame = buildSphericalTangentFrame(query.surfaceDirectionUnit, radiusMeters);
-    const glm::dvec3 worldMeters = frame.unitNormal * radiusMeters;
+    const glm::dvec3 worldMeters = frame.normalUnit * radiusMeters;
     const std::uint64_t seed = query.planetSeed != 0U ? query.planetSeed : coastalAeolianDefaultSeed;
     const TangentJet elevationJet{relativeElevation,
                                   {std::isfinite(query.preCoastalGradientEast) ? query.preCoastalGradientEast : 0.0,
