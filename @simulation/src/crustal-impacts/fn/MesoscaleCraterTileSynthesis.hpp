@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/CubeSphereTileProjection.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
@@ -13,6 +14,9 @@
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -21,6 +25,57 @@ namespace derivean::simulation::crustalImpacts {
 // Shoemaker sin^2(15 deg): uniform draws >= mesoscaleGrazingUniformThreshold always have impactAngle >= 15 deg
 // (semiMajorFactor == 1.0), deferring std::acos until after distance rejection for 93.3% of slots.
 inline constexpr double mesoscaleGrazingUniformThreshold = 0.06698729810778068;
+
+// Material-space search padding factor: 1.02 on undeformed crust, widened to 1.40 on drifted tectonic crust so
+// craters remain strictly inside the 3x3 cube-sphere stencil while tapering C^2 smoothly across [1.08, 1.40] * R_outer.
+inline constexpr double mesoscaleUndeformedChordPaddingFactor = 1.02;
+inline constexpr double mesoscaleDriftedChordPaddingFactor = 1.40;
+inline constexpr double mesoscaleDriftedFadeStartPaddingFactor = 1.08;
+
+[[nodiscard]] inline double resolveMesoscaleChordPaddingFactor(bool hasAnyMaterialOriginDrift) noexcept {
+    return hasAnyMaterialOriginDrift ? mesoscaleDriftedChordPaddingFactor : mesoscaleUndeformedChordPaddingFactor;
+}
+
+// Smooth C^2 outer material-chord fade weight strictly contained inside the 3x3 cube-sphere stencil on drifted crust;
+// returns exact 1.0 inside [0, 1.08 * R_outer] (leaving rigid/undeformed craters 100% unchanged) and 0.0 at cutoff.
+[[nodiscard]] inline double evaluateMesoscaleMaterialChordEnvelopeWeight(double materialChordSquared,
+                                                                         double pointMaximumMaterialChord,
+                                                                         std::uint32_t gridResolution,
+                                                                         bool hasAnyMaterialOriginDrift) noexcept {
+    if (!hasAnyMaterialOriginDrift) {
+        return materialChordSquared < pointMaximumMaterialChord * pointMaximumMaterialChord ? 1.0 : 0.0;
+    }
+    const double maximumStencilChord = 0.92 / static_cast<double>(std::max(gridResolution, 1U));
+    const double effectiveCutoffChord = std::min(pointMaximumMaterialChord, maximumStencilChord);
+    if (!(effectiveCutoffChord > 0.0) || !(materialChordSquared < effectiveCutoffChord * effectiveCutoffChord)) {
+        return 0.0;
+    }
+    const double fadeStartChord =
+        effectiveCutoffChord * (mesoscaleDriftedFadeStartPaddingFactor / mesoscaleDriftedChordPaddingFactor);
+    if (materialChordSquared <= fadeStartChord * fadeStartChord) {
+        return 1.0;
+    }
+    const double materialChord = std::sqrt(materialChordSquared);
+    const double fadeFraction = (materialChord - fadeStartChord) / (effectiveCutoffChord - fadeStartChord);
+    return evaluateQuinticTaper(fadeFraction);
+}
+
+// Continuous hint-invariant Delaunay triangle support & Cauchy-Green tectonic coherence weight shared by direct and
+// hoisted mesoscale evaluators: returns exact 1.0 on undeformed uniform crust, tapers smoothly to 0.0 before leaving
+// any supporting generation/fluence-bin triangle, and erases craters across sheared/folded tectonic belts.
+[[nodiscard]] double evaluateMesoscaleTriangleCoherenceWeight(
+    const ImpactCraterCatalog& catalog, const ImpactCraterSpatialIndex& spatialIndex,
+    const std::array<std::uint32_t, 3U>& vertexCells, const std::array<double, 3U>& canonicalWeights,
+    std::uint32_t generationIdentifier, std::uint32_t bandIndex, double arrivalFluence, double saturationFluence,
+    std::uint64_t fluenceBinIndex) noexcept;
+
+// Fast per-generation check on an already-canonicalized enclosing Delaunay triangle: returns true iff at least one
+// active vertex matches generationIdentifier with positive tectonic rigid coherence.
+[[nodiscard]] bool hasCoherentTriangleGenerationSupport(const ImpactCraterCatalog& catalog,
+                                                        const ImpactCraterSpatialIndex& spatialIndex,
+                                                        const std::array<std::uint32_t, 3U>& vertexCells,
+                                                        const std::array<double, 3U>& canonicalWeights,
+                                                        std::uint32_t generationIdentifier) noexcept;
 
 [[nodiscard]] MesoscaleBandTileMetrics computeMesoscaleBandTileMetrics(std::uint32_t bandIndex,
                                                                        std::uint32_t gridResolution,

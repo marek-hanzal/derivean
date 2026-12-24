@@ -224,6 +224,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
             OceanAndSeaIceSurfaceDecomposition uniformOcean = firstSample.oceanSurfaceDecomposition;
             if (firstHasWater) {
                 uniformOcean.effectiveWaterDepthMeters = 0.25 * waterDepthSum;
+                uniformOcean.planetaryWaterDepthMeters = 0.25 * waterDepthSum;
                 uniformOcean.waterSurfaceReferenceElevationMeters = 0.25 * waterReferenceElevationSum;
             }
             return {chunk, firstSample.triangleIndex,

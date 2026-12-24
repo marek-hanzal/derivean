@@ -45,9 +45,9 @@ inline void applyImpactCraterOpticalOverlay(double excavationDepthMeters, double
     if (boulderCoverage > 0.0) {
         // Freshly cleaved raw bedrock boulders contrast naturally as darker slate-basalt blocks atop bright dusty
         // ejecta.
-        const float boulderBlend = static_cast<float>(std::clamp(0.68 * boulderCoverage, 0.0, 0.68));
+        const float boulderBlend = static_cast<float>(std::clamp(0.76 * boulderCoverage, 0.0, 0.76));
         const glm::vec3 fracturedBoulderAlbedo =
-            glm::clamp(baseAlbedo * 0.68f + glm::vec3{0.015f, 0.015f, 0.016f}, glm::vec3{0.035f}, glm::vec3{0.28f});
+            glm::clamp(baseAlbedo * 0.54f + glm::vec3{0.010f, 0.011f, 0.013f}, glm::vec3{0.025f}, glm::vec3{0.20f});
         updatedAlbedo = glm::mix(updatedAlbedo, fracturedBoulderAlbedo, boulderBlend);
     }
     matteAlbedoRgbInOut = updatedAlbedo;

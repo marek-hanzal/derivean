@@ -3311,15 +3311,17 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
                               "m");
     }
 
-    // Case F (Codex P1 counterexample): 8.5x stretched Band-4 crater where world distance (12 m) passes world-space
-    // bounding sphere while material distance (~102 m) exceeds the 89.05 m material cutoff, tested unflooded & flooded.
+    // Case F (Codex P1 counterexample + T0a tectonic erasure): 8.5x stretched Band-4 crater is tectonically erased via
+    // Cauchy-Green rigid coherence == 0.0 with exact direct==hoisted parity (unflooded & flooded), while a 1.18x mild
+    // transitional stretch retains active topography inside the smooth [1.08, 1.40] material-chord envelope with
+    // parity.
     {
         auto catalog = makeBaseCatalog();
         const std::uint32_t bandIndex = 4U;
         const std::uint32_t gridResolution =
             crustalImpacts::computeMesoscaleBandGridResolutions(planetRadiusMeters)[bandIndex];
-        const auto metrics =
-            crustalImpacts::computeMesoscaleBandTileMetrics(bandIndex, gridResolution, planetRadiusMeters, 1.18);
+        const auto metrics = crustalImpacts::computeMesoscaleBandTileMetrics(
+            bandIndex, gridResolution, planetRadiusMeters, crustalImpacts::resolveMesoscaleChordPaddingFactor(true));
         const crustalImpacts::CubeSphereTileKey targetTile{0U, 4705U, 4752U};
         const std::uint64_t generationSeed = catalog.bombardmentSeed ^ (1ULL * 0xBF58476D1CE4E5B9ULL);
         const std::array<std::uint64_t, 1U> singleBin{0U};
@@ -3347,7 +3349,7 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
             });
         const bool foundTargetSlot = bestDiameterMeters > 40.0;
         requireSimulationCondition(failures, foundTargetSlot,
-                                   "Found exact Band-4 ~43.1 m crater on tile (0, 4705, 4752) for 8.5x stretch check");
+                                   "Found exact Band-4 ~43.1 m crater on tile (0, 4705, 4752) for stretch check");
         if (foundTargetSlot) {
             catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount,
                                                                static_cast<float>(stretchedBandFourFluence));
@@ -3364,27 +3366,31 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
             core::Vector3Double stretchEast{};
             core::Vector3Double stretchNorth{};
             core::computeLocalEastNorthTangents(worldCenter, stretchEast, stretchNorth);
-            const auto projectWorldToStretchedMaterial = [&](const core::Vector3Double& worldPoint) {
-                const double eastRadians = core::computeDotProduct(worldPoint, stretchEast);
-                const double northRadians = core::computeDotProduct(worldPoint, stretchNorth);
-                const core::Vector3Double localStretched = core::normalizeVector(
-                    core::addVectors(worldCenter, core::addVectors(core::scaleVector(stretchEast, 8.5 * eastRadians),
-                                                                   core::scaleVector(stretchNorth, northRadians))));
-                return crustalImpacts::rotateDirectionMinimal(worldCenter, targetMaterialCenter, localStretched);
+            const auto buildStretchedCatalog = [&](double eastStretchFactor) {
+                auto stretchedCatalog = catalog;
+                const auto projectWorldToStretchedMaterial = [&](const core::Vector3Double& worldPoint) {
+                    const double eastRadians = core::computeDotProduct(worldPoint, stretchEast);
+                    const double northRadians = core::computeDotProduct(worldPoint, stretchNorth);
+                    const core::Vector3Double localStretched = core::normalizeVector(core::addVectors(
+                        worldCenter, core::addVectors(core::scaleVector(stretchEast, eastStretchFactor * eastRadians),
+                                                      core::scaleVector(stretchNorth, northRadians))));
+                    return crustalImpacts::rotateDirectionMinimal(worldCenter, targetMaterialCenter, localStretched);
+                };
+                for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                    const core::Vector3Double originUnit =
+                        projectWorldToStretchedMaterial(grid.cellDirections[cellIndex]);
+                    stretchedCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(originUnit.coordinateX);
+                    stretchedCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(originUnit.coordinateY);
+                    stretchedCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(originUnit.coordinateZ);
+                }
+                return stretchedCatalog;
             };
-            const auto setOrigin = [&](std::uint32_t cellIndex, const core::Vector3Double& originUnit) {
-                catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(originUnit.coordinateX);
-                catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(originUnit.coordinateY);
-                catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(originUnit.coordinateZ);
-            };
-            for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-                setOrigin(cellIndex, projectWorldToStretchedMaterial(grid.cellDirections[cellIndex]));
-            }
-            const core::Vector3Double exactCraterWorldCenter = crustalImpacts::mapMaterialDirectionToWorldDirection(
-                grid, catalog, targetMaterialCenter, 1U, vertexZero, true);
 
-            const auto checkShearedRegime = [&](const char* regimeLabel, bool floodBasin) {
-                auto regimeCatalog = catalog;
+            const auto checkShearedRegime = [&](const char* regimeLabel, double eastStretchFactor, bool floodBasin,
+                                                bool expectActiveTopography) {
+                auto regimeCatalog = buildStretchedCatalog(eastStretchFactor);
+                const core::Vector3Double exactCraterWorldCenter = crustalImpacts::mapMaterialDirectionToWorldDirection(
+                    grid, regimeCatalog, targetMaterialCenter, 1U, vertexZero, true);
                 if (floodBasin) {
                     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
                         auto& track = regimeCatalog.cellImpactHistoryTracks[cellIndex];
@@ -3414,8 +3420,6 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
                     crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, regimeCatalog);
                 verifyPatchParity(regimeLabel, regimeCatalog, spatialIndex, exactCraterWorldCenter, 32.0, true, true);
 
-                // Explicitly probe center (confirming active Band-4 crater) AND 12 m along 8.5x stretch axis (~102 m
-                // in material space > 89.05 m cutoff).
                 std::array<core::Vector3Double, 4U> corners{};
                 std::vector<core::Vector3Double> unusedGrid;
                 makeLocalPatchDirections(exactCraterWorldCenter, 32.0, corners, unusedGrid);
@@ -3443,12 +3447,19 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
                         grid, regimeCatalog, spatialIndex, exactCraterWorldCenter, centerLocation.nearestCellIndex,
                         crustalImpacts::mesoscaleBandCount, false, false, false, &centerLocation.vertexCellIndices,
                         &centerLocation.barycentricWeights);
-                    requireSimulationCondition(failures, std::abs(centerSample.elevationDeltaMeters) > 0.1,
-                                               "8.5x stretched Band-4 crater produces active topography at center");
+                    if (expectActiveTopography) {
+                        requireSimulationCondition(failures, std::abs(centerSample.elevationDeltaMeters) > 0.1,
+                                                   "1.16x mildly strained Band-4 crater preserves active topography");
+                    } else {
+                        requireSimulationNear(failures, "8.5x severely sheared Band-4 crater is tectonically erased",
+                                              centerSample.elevationDeltaMeters, 0.0, 1.0e-12, "m");
+                    }
                 }
             };
-            checkShearedRegime("8.5x stretched Band-4 material-cutoff parity (unflooded)", false);
-            checkShearedRegime("8.5x stretched Band-4 material-cutoff parity (flooded)", true);
+            checkShearedRegime("8.5x sheared Band-4 tectonic erasure parity (unflooded)", 8.5, false, false);
+            checkShearedRegime("8.5x sheared Band-4 tectonic erasure parity (flooded)", 8.5, true, false);
+            checkShearedRegime("1.16x transitional Band-4 material-envelope parity (unflooded)", 1.16, false, true);
+            checkShearedRegime("1.16x transitional Band-4 material-envelope parity (flooded)", 1.16, true, true);
         }
     }
 
@@ -5840,7 +5851,7 @@ void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
     core::Vector3Double localNorth{};
     core::computeLocalEastNorthTangents(triangleCenter, localEast, localNorth);
 
-    const auto verifyDeformedTriangleIsotropy = [&](const char* caseName, auto&& deformWorldToMaterial) {
+    const auto verifyDeformedTriangleAttenuation = [&](const char* caseName, auto&& deformWorldToMaterial) {
         auto deformedCatalog = baseCatalog;
         for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
             const core::Vector3Double deformedOrigin = deformWorldToMaterial(grid.cellDirections[cellIndex]);
@@ -5857,27 +5868,10 @@ void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
             std::string("All three corners drop to zero rigid coherence under ") + caseName;
         requireSimulationCondition(failures, allCornersZeroCoherence, coherenceLabel.c_str());
 
-        const auto evaluateDeformedRegolith = [&](const core::Vector3Double& direction, bool elevationOnly) {
-            const std::uint32_t nearestCell = world::voronoiSphere::locateVoronoiCell(grid, direction);
-            return crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
-                grid, deformedCatalog, deformedIndex, direction, nearestCell, nullptr, nullptr, elevationOnly);
-        };
-        const MeasuredMicroCraterPit pit =
-            locateAndMeasureCleanMicroCraterAspectRatio(triangleCenter, planetRadiusMeters, evaluateDeformedRegolith);
-        const std::string locateLabel = std::string("Located clean broad micro-crater under ") + caseName;
-        requireSimulationCondition(failures, pit.located, locateLabel.c_str());
-        if (pit.located) {
-            const std::string aspectLabel =
-                std::string("Gardened regolith micro-crater stays circular (<= 1.15) under ") + caseName +
-                " (ratio=" + std::to_string(pit.aspectRatio) + ")";
-            requireSimulationCondition(failures, pit.aspectRatio <= 1.15, aspectLabel.c_str());
-        }
-
-        // Verify exact bitwise parity against isotropic unwarped world-space regolith and isotropic relief gradients.
-        double maximumUnwarpedDifferenceMeters = 0.0;
-        double eastGradientEnergy = 0.0;
-        double northGradientEnergy = 0.0;
-        const double stepRadians = 2.0 / planetRadiusMeters;
+        // Heavily deformed tectonic crust must attenuate fine lunar micro-craters & boulders to exact 0.0 rather than
+        // projecting 100% pristine lunar micro-craters/boulders into undeformed world coordinates.
+        double maximumResidualElevationMeters = 0.0;
+        double maximumResidualBoulderCoverage = 0.0;
         for (int offsetY = -5; offsetY <= 5; ++offsetY) {
             for (int offsetX = -5; offsetX <= 5; ++offsetX) {
                 const core::Vector3Double sampleCenter = core::normalizeVector(core::addVectors(
@@ -5888,36 +5882,21 @@ void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
                 const std::uint32_t nearestCell = world::voronoiSphere::locateVoronoiCell(grid, sampleCenter);
                 const auto deformedSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
                     grid, deformedCatalog, deformedIndex, sampleCenter, nearestCell);
-                const auto unwarpedSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
-                    grid, baseCatalog, baseIndex, sampleCenter, nearestCell);
-                maximumUnwarpedDifferenceMeters =
-                    std::max(maximumUnwarpedDifferenceMeters,
-                             std::abs(deformedSample.elevationDeltaMeters - unwarpedSample.elevationDeltaMeters));
-                const core::Vector3Double samplePlusEast =
-                    core::normalizeVector(core::addVectors(sampleCenter, core::scaleVector(localEast, stepRadians)));
-                const core::Vector3Double samplePlusNorth =
-                    core::normalizeVector(core::addVectors(sampleCenter, core::scaleVector(localNorth, stepRadians)));
-                const double eastDelta = evaluateDeformedRegolith(samplePlusEast, true).elevationDeltaMeters -
-                                         deformedSample.elevationDeltaMeters;
-                const double northDelta = evaluateDeformedRegolith(samplePlusNorth, true).elevationDeltaMeters -
-                                          deformedSample.elevationDeltaMeters;
-                eastGradientEnergy += eastDelta * eastDelta;
-                northGradientEnergy += northDelta * northDelta;
+                maximumResidualElevationMeters =
+                    std::max(maximumResidualElevationMeters, std::abs(deformedSample.elevationDeltaMeters));
+                maximumResidualBoulderCoverage =
+                    std::max(maximumResidualBoulderCoverage, deformedSample.boulderCoverage);
             }
         }
-        const double gradientAnisotropy =
-            std::sqrt(std::max(eastGradientEnergy, northGradientEnergy) /
-                      std::max(std::min(eastGradientEnergy, northGradientEnergy), 1.0e-18));
-        const std::string parityLabel =
-            std::string("Fully sheared triangle evaluates strictly unwarped world-space regolith under ") + caseName;
-        const std::string gradientLabel = std::string("Regolith relief gradients stay isotropic (< 1.5x) under ") +
-                                          caseName + " (ratio=" + std::to_string(gradientAnisotropy) + ")";
-        requireSimulationCondition(failures, maximumUnwarpedDifferenceMeters <= 1.0e-12, parityLabel.c_str());
-        requireSimulationCondition(failures, gradientAnisotropy < 1.5, gradientLabel.c_str());
+        const std::string attenuationLabel =
+            std::string("Fully sheared triangle attenuates lunar regolith & boulders to zero under ") + caseName;
+        requireSimulationCondition(failures,
+                                   maximumResidualElevationMeters == 0.0 && maximumResidualBoulderCoverage == 0.0,
+                                   attenuationLabel.c_str());
     };
 
     // 2. Uniaxial 5:1 tectonic stretch/compression across the triangle.
-    verifyDeformedTriangleIsotropy("5:1 uniaxial tectonic stretch", [&](const core::Vector3Double& worldDirection) {
+    verifyDeformedTriangleAttenuation("5:1 uniaxial tectonic stretch", [&](const core::Vector3Double& worldDirection) {
         const double eastCoordinate = core::computeDotProduct(worldDirection, localEast);
         const double northCoordinate = core::computeDotProduct(worldDirection, localNorth);
         const double normalCoordinate = core::computeDotProduct(worldDirection, triangleCenter);
@@ -5928,7 +5907,7 @@ void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
     });
 
     // 3. Area-preserving pure simple shear (gamma = 3.0, det(C) == 1.0, singular value ratio ~= 10.9:1).
-    verifyDeformedTriangleIsotropy(
+    verifyDeformedTriangleAttenuation(
         "gamma=3 area-preserving simple shear", [&](const core::Vector3Double& worldDirection) {
             const double eastCoordinate = core::computeDotProduct(worldDirection, localEast);
             const double northCoordinate = core::computeDotProduct(worldDirection, localNorth);
@@ -6077,6 +6056,520 @@ void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
     }
 }
 
+void checkDeformedPlateMesoscaleContinuityAndParity(int& failures) {
+    // T0a regression: densely sample (0.25 m step) Band-0..4 mesoscale craters across (1) a 1.18x strained plate
+    // entering the smooth [1.08, 1.40] material-chord envelope and cube-sphere tile midpoint, (2) a rigid-to-sheared
+    // tectonic coherence boundary, and (3) an 80 km drifted mixed-generation remelt seam, verifying zero sheer step
+    // discontinuities and exact (< 1e-12 m) direct == region-hoisted == elevation-only parity.
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 4U;
+    parameters.referenceRadiusMeters = 6.371e6;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
+    auto baseState = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, baseState.has_value(),
+                               "L4 planet initializes for deformed-plate mesoscale continuity test");
+    if (!baseState) {
+        return;
+    }
+
+    const auto& grid = *baseState->grid;
+    const double planetRadiusMeters = baseState->parameters.referenceRadiusMeters;
+    const double gravityMetersPerSecondSquared = baseState->parameters.surfaceGravityMetersPerSecondSquared;
+    const auto makePopulatedCatalog = [&]() {
+        crustalImpacts::ImpactCraterCatalog catalog = baseState->impactCraters;
+        catalog.bombardmentSeed = 0x517CC1B727220A95ULL;
+        catalog.referenceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.025F);
+        catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 2U);
+        catalog.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        catalog.cellImpactDegradation.assign(grid.totalCellCount, 0.0F);
+        catalog.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        catalog.cellMaterialOriginX.resize(grid.totalCellCount);
+        catalog.cellMaterialOriginY.resize(grid.totalCellCount);
+        catalog.cellMaterialOriginZ.resize(grid.totalCellCount);
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateZ);
+        }
+        return catalog;
+    };
+
+    const auto verifyDenseTransectContinuityAndParity =
+        [&](const char* transectLabel, const crustalImpacts::ImpactCraterCatalog& catalog,
+            const crustalImpacts::ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& startDirection,
+            const core::Vector3Double& stepAxisUnit, std::uint32_t sampleCount, double stepMeters,
+            double maximumAllowedStepMeters, double& maximumObservedSignalMetersOut) {
+            constexpr double patchHalfWidthMeters = 96.0;
+            const core::Vector3Double transectCenter = core::normalizeVector(core::addVectors(
+                startDirection, core::scaleVector(stepAxisUnit, (0.5 * static_cast<double>(sampleCount) * stepMeters) /
+                                                                    planetRadiusMeters)));
+            core::Vector3Double patchEast{};
+            core::Vector3Double patchNorth{};
+            core::computeLocalEastNorthTangents(transectCenter, patchEast, patchNorth);
+            const auto patchPoint = [&](double eastMeters, double northMeters) noexcept {
+                return core::normalizeVector(core::addVectors(
+                    transectCenter, core::addVectors(core::scaleVector(patchEast, eastMeters / planetRadiusMeters),
+                                                     core::scaleVector(patchNorth, northMeters / planetRadiusMeters))));
+            };
+            const std::array<core::Vector3Double, 4U> patchCorners{
+                patchPoint(-patchHalfWidthMeters, -patchHalfWidthMeters),
+                patchPoint(patchHalfWidthMeters, -patchHalfWidthMeters),
+                patchPoint(-patchHalfWidthMeters, patchHalfWidthMeters),
+                patchPoint(patchHalfWidthMeters, patchHalfWidthMeters),
+            };
+            crustalImpacts::RegionalImpactCraterSet regionSet{};
+            crustalImpacts::prepareRegionalImpactCraterSet(
+                grid, catalog, spatialIndex, transectCenter, std::sqrt(2.0) * patchHalfWidthMeters * 1.02, patchCorners,
+                world::voronoiSphere::locateVoronoiCell(grid, transectCenter), regionSet);
+
+            double previousElevationMeters = 0.0;
+            double maximumStepMeters = 0.0;
+            double maximumHoistedParityErrorMeters = 0.0;
+            double maximumElevationOnlyErrorMeters = 0.0;
+            maximumObservedSignalMetersOut = 0.0;
+            for (std::uint32_t stepIndex = 0U; stepIndex < sampleCount; ++stepIndex) {
+                const core::Vector3Double probeDirection = core::normalizeVector(core::addVectors(
+                    startDirection, core::scaleVector(stepAxisUnit, (static_cast<double>(stepIndex) * stepMeters) /
+                                                                        planetRadiusMeters)));
+                const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, probeDirection);
+                const auto directSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, catalog, spatialIndex, probeDirection, location.nearestCellIndex, false, false,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                const auto hoistedSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, regionSet, probeDirection, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                    false, false);
+                const auto elevationOnlySample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, regionSet, probeDirection, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                    false, true);
+
+                maximumObservedSignalMetersOut =
+                    std::max(maximumObservedSignalMetersOut, std::abs(directSample.elevationDeltaMeters));
+                maximumHoistedParityErrorMeters =
+                    std::max(maximumHoistedParityErrorMeters,
+                             std::abs(hoistedSample.elevationDeltaMeters - directSample.elevationDeltaMeters));
+                maximumElevationOnlyErrorMeters =
+                    std::max(maximumElevationOnlyErrorMeters,
+                             std::abs(elevationOnlySample.elevationDeltaMeters - directSample.elevationDeltaMeters));
+                if (stepIndex > 0U) {
+                    maximumStepMeters = std::max(maximumStepMeters,
+                                                 std::abs(directSample.elevationDeltaMeters - previousElevationMeters));
+                }
+                previousElevationMeters = directSample.elevationDeltaMeters;
+            }
+            char diagnostic[256];
+            std::snprintf(diagnostic, sizeof(diagnostic),
+                          "%s (maxStep=%.4f m <= %.2f m, signal=%.2f m, hoistedErr=%.2e m)", transectLabel,
+                          maximumStepMeters, maximumAllowedStepMeters, maximumObservedSignalMetersOut,
+                          maximumHoistedParityErrorMeters);
+            requireSimulationCondition(failures,
+                                       maximumStepMeters <= maximumAllowedStepMeters &&
+                                           maximumHoistedParityErrorMeters <= 1.0e-12 &&
+                                           maximumElevationOnlyErrorMeters <= 1.0e-12,
+                                       diagnostic);
+        };
+
+    // 1. Deformed plate with genuine rigid (1.0) -> transitional (0,1) -> sheared (0.0) coherence boundary AND 80 km
+    //    drifted mixed-generation remelt seam, densely sampled at 0.25 m with verified active crater topography.
+    {
+        auto deformedCatalog = makePopulatedCatalog();
+        const auto& triangle = grid.triangles[0U];
+        const std::uint32_t vertexZero = triangle.vertexIndices[0U];
+        const std::uint32_t vertexOne = triangle.vertexIndices[1U];
+        const std::uint32_t vertexTwo = triangle.vertexIndices[2U];
+
+        const core::Vector3Double driftAxis = core::normalizeVector({0.42, -0.63, 0.65});
+        const double driftRadians = 80'000.0 / planetRadiusMeters;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const core::Vector3Double origin =
+                rotateVectorRodrigues(grid.cellDirections[cellIndex], driftAxis, -driftRadians);
+            deformedCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+            deformedCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+            deformedCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+        }
+
+        // Shift vertexOne slightly (~14% edge stretch -> transitional coherence in (0, 1)) and a 2-hop neighbor
+        // beyond vertexTwo strongly (~85% -> coherence == 0.0) so rigid, transitional, and sheared zones coexist.
+        std::uint32_t twoHopShearedCell = grid.totalCellCount;
+        const std::uint8_t degreeTwo = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[vertexTwo], 6U);
+        for (std::uint8_t slot = 0U; slot < degreeTwo; ++slot) {
+            const std::uint32_t candidate = grid.cellNeighborIndices[vertexTwo][slot];
+            if (candidate != vertexZero && candidate != vertexOne && candidate < grid.totalCellCount &&
+                !crustalImpacts::areVoronoiCellsAdjacent(grid, vertexZero, candidate) &&
+                !crustalImpacts::areVoronoiCellsAdjacent(grid, vertexOne, candidate)) {
+                twoHopShearedCell = candidate;
+                break;
+            }
+        }
+        requireSimulationCondition(failures, twoHopShearedCell < grid.totalCellCount,
+                                   "Located 2-hop cell for rigid -> transitional -> sheared tectonic belt");
+        const core::Vector3Double originZero{deformedCatalog.cellMaterialOriginX[vertexZero],
+                                             deformedCatalog.cellMaterialOriginY[vertexZero],
+                                             deformedCatalog.cellMaterialOriginZ[vertexZero]};
+        const core::Vector3Double originOne{deformedCatalog.cellMaterialOriginX[vertexOne],
+                                            deformedCatalog.cellMaterialOriginY[vertexOne],
+                                            deformedCatalog.cellMaterialOriginZ[vertexOne]};
+        const core::Vector3Double mildShiftedOne = core::normalizeVector(
+            core::addVectors(originOne, core::scaleVector(core::subtractVectors(originOne, originZero), 0.14)));
+        deformedCatalog.cellMaterialOriginX[vertexOne] = static_cast<float>(mildShiftedOne.coordinateX);
+        deformedCatalog.cellMaterialOriginY[vertexOne] = static_cast<float>(mildShiftedOne.coordinateY);
+        deformedCatalog.cellMaterialOriginZ[vertexOne] = static_cast<float>(mildShiftedOne.coordinateZ);
+        if (twoHopShearedCell < grid.totalCellCount) {
+            const core::Vector3Double originTwo{deformedCatalog.cellMaterialOriginX[vertexTwo],
+                                                deformedCatalog.cellMaterialOriginY[vertexTwo],
+                                                deformedCatalog.cellMaterialOriginZ[vertexTwo]};
+            const core::Vector3Double originSheared{deformedCatalog.cellMaterialOriginX[twoHopShearedCell],
+                                                    deformedCatalog.cellMaterialOriginY[twoHopShearedCell],
+                                                    deformedCatalog.cellMaterialOriginZ[twoHopShearedCell]};
+            const core::Vector3Double stronglyShifted = core::normalizeVector(core::addVectors(
+                originSheared, core::scaleVector(core::subtractVectors(originSheared, originTwo), 0.85)));
+            deformedCatalog.cellMaterialOriginX[twoHopShearedCell] = static_cast<float>(stronglyShifted.coordinateX);
+            deformedCatalog.cellMaterialOriginY[twoHopShearedCell] = static_cast<float>(stronglyShifted.coordinateY);
+            deformedCatalog.cellMaterialOriginZ[twoHopShearedCell] = static_cast<float>(stronglyShifted.coordinateZ);
+        }
+
+        // Stamp a remelt generation seam on a rigid neighbor of vertexZero.
+        std::uint32_t remeltNeighbor = grid.totalCellCount;
+        const std::uint8_t degreeZero = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[vertexZero], 6U);
+        for (std::uint8_t slot = 0U; slot < degreeZero; ++slot) {
+            const std::uint32_t candidate = grid.cellNeighborIndices[vertexZero][slot];
+            if (candidate != vertexOne && candidate != vertexTwo && candidate < grid.totalCellCount) {
+                remeltNeighbor = candidate;
+                break;
+            }
+        }
+        requireSimulationCondition(failures, remeltNeighbor < grid.totalCellCount,
+                                   "Located rigid neighbor for remelt generation seam transect");
+        if (remeltNeighbor < grid.totalCellCount) {
+            deformedCatalog.cellSurfaceGenerationId[remeltNeighbor] = 4U;
+            deformedCatalog.cellImpactFluencePerSquareKilometer[remeltNeighbor] = 0.015F;
+        }
+
+        const auto deformedIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, deformedCatalog);
+        const bool hasActiveTransitionalAndSheared =
+            twoHopShearedCell < grid.totalCellCount &&
+            deformedIndex.cellMaterialRigidCoherence[twoHopShearedCell] == 0.0 &&
+            deformedIndex.cellMaterialRigidCoherence[vertexOne] > 0.0 &&
+            deformedIndex.cellMaterialRigidCoherence[vertexOne] < 1.0;
+        requireSimulationCondition(failures, hasActiveTransitionalAndSheared,
+                                   "Deformed fixture exercises transitional (0,1) and sheared (0.0) coherence zones");
+
+        if (twoHopShearedCell < grid.totalCellCount) {
+            const auto shearedVertexLocation =
+                world::voronoiSphere::locateDelaunayBarycentric(grid, grid.cellDirections[twoHopShearedCell]);
+            const auto shearedVertexSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                grid, deformedCatalog, deformedIndex, grid.cellDirections[twoHopShearedCell],
+                shearedVertexLocation.nearestCellIndex, false, false, &shearedVertexLocation.vertexCellIndices,
+                &shearedVertexLocation.barycentricWeights);
+            requireSimulationNear(failures,
+                                  "Severely sheared tectonic cell erases coherent mesoscale craters & regolith",
+                                  shearedVertexSample.elevationDeltaMeters, 0.0, 1.0e-12, "m");
+        }
+
+        // Dense 0.25 m transect across the transitional coherence edge (vertexZero -> vertexOne).
+        const core::Vector3Double coherenceMidpoint =
+            core::normalizeVector(core::addVectors(grid.cellDirections[vertexZero], grid.cellDirections[vertexOne]));
+        const core::Vector3Double coherenceAxis = core::normalizeVector(
+            core::subtractVectors(grid.cellDirections[vertexOne], grid.cellDirections[vertexZero]));
+        const core::Vector3Double coherenceStart = core::normalizeVector(
+            core::subtractVectors(coherenceMidpoint, core::scaleVector(coherenceAxis, 64.0 / planetRadiusMeters)));
+        double coherenceSignalMeters = 0.0;
+        verifyDenseTransectContinuityAndParity("0.25 m deformed coherence-transition transect", deformedCatalog,
+                                               deformedIndex, coherenceStart, coherenceAxis, 513U, 0.25, 0.40,
+                                               coherenceSignalMeters);
+        requireSimulationCondition(failures, coherenceSignalMeters > 0.2,
+                                   "Deformed coherence-transition transect exercises active non-zero crater relief");
+
+        // Dense 0.25 m transect across the 80 km drifted mixed-generation remelt seam.
+        if (remeltNeighbor < grid.totalCellCount) {
+            const core::Vector3Double seamMidpoint = core::normalizeVector(
+                core::addVectors(grid.cellDirections[vertexZero], grid.cellDirections[remeltNeighbor]));
+            const core::Vector3Double seamAxis = core::normalizeVector(
+                core::subtractVectors(grid.cellDirections[remeltNeighbor], grid.cellDirections[vertexZero]));
+            const core::Vector3Double seamStart = core::normalizeVector(
+                core::subtractVectors(seamMidpoint, core::scaleVector(seamAxis, 64.0 / planetRadiusMeters)));
+            double seamSignalMeters = 0.0;
+            verifyDenseTransectContinuityAndParity("0.25 m drifted mixed-generation remelt transect", deformedCatalog,
+                                                   deformedIndex, seamStart, seamAxis, 513U, 0.25, 0.40,
+                                                   seamSignalMeters);
+            requireSimulationCondition(failures, seamSignalMeters > 0.2,
+                                       "Drifted mixed-generation remelt transect exercises active non-zero relief");
+        }
+    }
+
+    // 2. Band-0 giant crater (4-30 km) dense 0.25 m transect across the [1.08, 1.40] material-chord fade margin and
+    //    rim crest on a 1.20x strained plate (so d_material = 1.08 * R_outer lands inside active ejecta at 0.90 *
+    //    R_outer): zero sheer vertical wall!
+    {
+        auto strainedCatalog = makePopulatedCatalog();
+        const std::uint32_t bandZeroResolution =
+            crustalImpacts::computeMesoscaleBandGridResolutions(planetRadiusMeters)[0U];
+        const auto bandZeroMetrics = crustalImpacts::computeMesoscaleBandTileMetrics(
+            0U, bandZeroResolution, planetRadiusMeters, crustalImpacts::resolveMesoscaleChordPaddingFactor(true));
+        const core::Vector3Double anchorWorld = grid.cellDirections[0U];
+        core::Vector3Double anchorEast{};
+        core::Vector3Double anchorNorth{};
+        core::computeLocalEastNorthTangents(anchorWorld, anchorEast, anchorNorth);
+        const core::Vector3Double anchorMaterial =
+            rotateVectorRodrigues(anchorWorld, core::normalizeVector({0.3, 0.8, -0.5}), 0.08);
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            const double eastRadians = core::computeDotProduct(direction, anchorEast);
+            const double northRadians = core::computeDotProduct(direction, anchorNorth);
+            const double normalProjection = core::computeDotProduct(direction, anchorWorld);
+            const core::Vector3Double localStrained = core::normalizeVector(
+                core::addVectors(core::scaleVector(anchorWorld, normalProjection),
+                                 core::addVectors(core::scaleVector(anchorEast, 1.20 * eastRadians),
+                                                  core::scaleVector(anchorNorth, northRadians))));
+            const core::Vector3Double origin =
+                crustalImpacts::rotateDirectionMinimal(anchorWorld, anchorMaterial, localStrained);
+            strainedCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+            strainedCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+            strainedCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+        }
+        strainedCatalog.cellImpactFluencePerSquareKilometer.assign(
+            grid.totalCellCount, static_cast<float>(0.65 * bandZeroMetrics.saturationFluence));
+        const auto strainedIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, strainedCatalog);
+
+        // Locate a Band-0 crater near anchorMaterial and sample densely across its rim and material-chord fade margin.
+        const auto anchorFace = crustalImpacts::projectUnitDirectionToCubeSphereFace(anchorMaterial);
+        const auto anchorTile = crustalImpacts::quantizeCubeSphereFaceCoordinate(anchorFace, bandZeroResolution);
+        const std::uint64_t generationSeed = strainedCatalog.bombardmentSeed ^ (2ULL * 0xBF58476D1CE4E5B9ULL);
+        const std::array<std::uint64_t, 1U> binZero{0U};
+        std::array<crustalImpacts::CubeSphereTileKey, 9U> nearbyTiles{};
+        const std::uint32_t nearbyTileCount =
+            crustalImpacts::collectCubeSphereNeighborTiles(anchorTile, bandZeroResolution, nearbyTiles, true);
+        core::Vector3Double foundCraterWorld{};
+        double foundOuterRadiusMeters = 0.0;
+        for (std::uint32_t tileSlot = 0U; tileSlot < nearbyTileCount && foundOuterRadiusMeters == 0.0; ++tileSlot) {
+            const auto& tile = nearbyTiles[tileSlot];
+            crustalImpacts::forEachActiveMesoscaleTileSlot(
+                tile, generationSeed, 0U, std::span<const std::uint64_t>{binZero}, bandZeroMetrics.saturationFluence,
+                0.65 * bandZeroMetrics.saturationFluence,
+                [&](std::uint64_t /*binIndex*/, double /*arrivalFluence*/, std::uint64_t hashFirst,
+                    std::uint64_t hashThird, double craterScaledU, double craterScaledV) {
+                    if (foundOuterRadiusMeters > 0.0) {
+                        return;
+                    }
+                    const double uniformDiameter =
+                        std::clamp(crustalImpacts::hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
+                    const double inverseDiameterSquared = bandZeroMetrics.inverseMinimumDiameterSquared +
+                                                          uniformDiameter * bandZeroMetrics.inverseDiameterSquaredSpan;
+                    const double diameterMeters =
+                        std::clamp(1.0 / std::sqrt(inverseDiameterSquared), bandZeroMetrics.minimumDiameterMeters,
+                                   bandZeroMetrics.maximumDiameterMeters);
+                    const double centerU = -1.0 + 2.0 * craterScaledU * bandZeroMetrics.inverseResolution;
+                    const double centerV = -1.0 + 2.0 * craterScaledV * bandZeroMetrics.inverseResolution;
+                    const core::Vector3Double candidateMaterial =
+                        crustalImpacts::cubeSphereCoordinateToUnitDirection(tile.faceIndex, centerU, centerV);
+                    const core::Vector3Double candidateWorld = crustalImpacts::mapMaterialDirectionToWorldDirection(
+                        grid, strainedCatalog, candidateMaterial, 2U, 0U, true);
+                    const double hashFourth = crustalImpacts::hashToUnitOpenClosedDouble(
+                        crustalImpacts::advanceDeterministicImpactHash(hashThird));
+                    const double semiMajor = hashFourth < crustalImpacts::mesoscaleGrazingUniformThreshold
+                                                 ? crustalImpacts::computeObliqueCraterSemiMajorFactor(
+                                                       crustalImpacts::sampleShoemakerImpactAngleRadians(hashFourth))
+                                                 : 1.0;
+                    foundCraterWorld = candidateWorld;
+                    foundOuterRadiusMeters =
+                        0.5 * diameterMeters * crustalImpacts::simpleEjectaOuterRadiusMultiple * semiMajor;
+                });
+        }
+        requireSimulationCondition(failures, foundOuterRadiusMeters > 4'000.0,
+                                   "Located active Band-0 crater for 1.20x strained material-envelope transect");
+        if (foundOuterRadiusMeters > 4'000.0) {
+            core::Vector3Double craterEast{};
+            core::Vector3Double craterNorth{};
+            core::computeLocalEastNorthTangents(foundCraterWorld, craterEast, craterNorth);
+            // Sample densely at 0.25 m across the rim crest AND across d_material == 1.08 * R_outer (0.90 * R_outer
+            // world distance along the 1.20x stretch axis, well inside active ejecta).
+            const core::Vector3Double rimCrossStart = core::normalizeVector(core::addVectors(
+                foundCraterWorld, core::scaleVector(craterEast, (0.28 * foundOuterRadiusMeters) / planetRadiusMeters)));
+            double rimSignalMeters = 0.0;
+            verifyDenseTransectContinuityAndParity("0.25 m Band-0 1.20x strained rim-crest transect", strainedCatalog,
+                                                   strainedIndex, rimCrossStart, craterEast, 401U, 0.25, 0.50,
+                                                   rimSignalMeters);
+            const core::Vector3Double envelopeBoundaryStart = core::normalizeVector(core::addVectors(
+                foundCraterWorld,
+                core::scaleVector(craterEast, (0.90 * foundOuterRadiusMeters - 50.0) / planetRadiusMeters)));
+            double envelopeSignalMeters = 0.0;
+            verifyDenseTransectContinuityAndParity("0.25 m Band-0 1.20x strained material-fade transect",
+                                                   strainedCatalog, strainedIndex, envelopeBoundaryStart, craterEast,
+                                                   401U, 0.25, 0.50, envelopeSignalMeters);
+            requireSimulationCondition(failures, rimSignalMeters > 5.0 && envelopeSignalMeters > 0.2,
+                                       "1.20x strained Band-0 transects exercise active rim and material-fade relief");
+        }
+    }
+}
+
+void checkAtmosphericAndDegradationGardenedRegolithSuppression(int& failures) {
+    // T0b regression: verify (1) airless undegraded crust retains full lunar gardened regolith & angular faceted
+    // low-aspect cleaved blocks (not smooth rounded (1 - r^4)^2 gumdrop domes), (2) 1-bar atmospheric + aeolian
+    // degraded Earth-like crust suppresses sub-40 m lunar micro-craters & boulders cleanly even with high >= 1 km
+    // scalar fluence, and (3) degradation optical depth attenuates regolith monotonically across history tracks.
+    planetColumns::PlanetParameters airlessParameters{};
+    airlessParameters.seed = 42U;
+    airlessParameters.subdivisionLevel = 2U;
+    airlessParameters.mixingAmplitude = 0.0;
+    airlessParameters.uniformInsolationControl = true;
+    airlessParameters.enableAtmosphere = false;
+    airlessParameters.enableBolideBombardment = true;
+
+    auto airlessPlanet = planetEvolution::initializePlanetColumns(airlessParameters);
+    auto atmosphericPlanet = planetEvolution::initializePlanetColumns(airlessParameters);
+    requireSimulationCondition(failures, airlessPlanet.has_value() && atmosphericPlanet.has_value(),
+                               "L2 planets initialize for atmospheric & degradation gardened-regolith check");
+    if (!airlessPlanet || !atmosphericPlanet) {
+        return;
+    }
+
+    configureColdSolidPlanetColumns(*airlessPlanet, 30'000.0, 5'000.0, 280.0, 100'000.0);
+    configureColdSolidPlanetColumns(*atmosphericPlanet, 30'000.0, 5'000.0, 288.0, 100'000.0);
+    atmosphericPlanet->parameters.enableAtmosphere = true;
+    const double radiusMeters = atmosphericPlanet->parameters.referenceRadiusMeters;
+    const double gravity = atmosphericPlanet->parameters.surfaceGravityMetersPerSecondSquared;
+    const double surfaceArea = 4.0 * std::numbers::pi * radiusMeters * radiusMeters;
+    const double oneBarNitrogenMass = (101'325.0 * surfaceArea) / gravity;
+    atmosphericPlanet->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+    atmosphericPlanet->atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+    atmosphericPlanet->atmosphere.atmosphericNitrogenMassKilograms = oneBarNitrogenMass;
+    atmosphericPlanet->atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+    atmosphericPlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+        oneBarNitrogenMass * columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin * 288.0;
+    columnAtmosphere::refreshDerivedAtmosphereState(atmosphericPlanet->atmosphere, gravity, surfaceArea, 288.0);
+
+    // Advance early Hadean bombardment (10 Myr) so >= 1 km scalar fluence is strongly above 0.0008 km^-2 on both
+    // worlds.
+    const time::PhysicalInterval bombardmentInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const columnImpacts::ColumnImpactSurfaceResurfacing airlessResurfacing{};
+    const columnImpacts::ColumnImpactSurfaceResurfacing earthAeolianResurfacing{
+        .aeolianCraterDiffusivitySquareMetersPerSecond = 1.0e-8,
+    };
+    const auto airlessAdvected =
+        columnImpacts::advectAndRelaxColumnImpactCatalog(*airlessPlanet, bombardmentInterval, airlessResurfacing);
+    const auto atmosphericAdvected = columnImpacts::advectAndRelaxColumnImpactCatalog(
+        *atmosphericPlanet, bombardmentInterval, earthAeolianResurfacing);
+    requireSimulationCondition(failures, airlessAdvected.has_value() && atmosphericAdvected.has_value(),
+                               "Airless and 1-bar atmospheric bombardment advection steps succeed");
+
+    const double airlessScalarFluence = airlessPlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U];
+    const double atmosphericScalarFluence = atmosphericPlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U];
+    const double airlessBulkRegolithStrength =
+        crustalImpacts::computeVertexGardenedRegolithStrength(airlessPlanet->impactCraters, 0U);
+    const double atmosphericBulkRegolithStrength =
+        crustalImpacts::computeVertexGardenedRegolithStrength(atmosphericPlanet->impactCraters, 0U);
+    const double airlessRegolithStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(airlessPlanet->impactCraters, 0U);
+    const double atmosphericRegolithStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(atmosphericPlanet->impactCraters, 0U);
+    requireSimulationCondition(failures,
+                               airlessScalarFluence > 0.005 && atmosphericScalarFluence > 0.002 &&
+                                   airlessBulkRegolithStrength > 0.90 && atmosphericBulkRegolithStrength > 0.90 &&
+                                   airlessRegolithStrength > 0.90 && atmosphericRegolithStrength < 1.0e-6,
+                               "1-bar atmosphere screens sub-40 m gardened regolith cleanly while preserving bulk "
+                               "Deep-Time regolith strength");
+
+    // Verify 3D regolith evaluation reflects the screening directly (active relief/boulders on Moon, zero on Earth).
+    const auto& grid = *airlessPlanet->grid;
+    const auto airlessIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, airlessPlanet->impactCraters);
+    const auto atmosphericIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, atmosphericPlanet->impactCraters);
+    double airlessMaximumReliefMeters = 0.0;
+    double atmosphericMaximumReliefMeters = 0.0;
+    double atmosphericMaximumBoulderCoverage = 0.0;
+    const core::Vector3Double anchor = grid.cellDirections[0U];
+    const core::Vector3Double east = grid.cellEastTangents[0U];
+    const core::Vector3Double north = grid.cellNorthTangents[0U];
+    for (int rowIndex = -4; rowIndex <= 4; ++rowIndex) {
+        for (int columnIndex = -4; columnIndex <= 4; ++columnIndex) {
+            const core::Vector3Double probe = core::normalizeVector(core::addVectors(
+                anchor,
+                core::addVectors(core::scaleVector(east, (static_cast<double>(columnIndex) * 14.0) / radiusMeters),
+                                 core::scaleVector(north, (static_cast<double>(rowIndex) * 14.0) / radiusMeters))));
+            const auto airlessSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                grid, airlessPlanet->impactCraters, airlessIndex, probe, 0U);
+            const auto atmosphericSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                grid, atmosphericPlanet->impactCraters, atmosphericIndex, probe, 0U);
+            airlessMaximumReliefMeters =
+                std::max(airlessMaximumReliefMeters, std::abs(airlessSample.elevationDeltaMeters));
+            atmosphericMaximumReliefMeters =
+                std::max(atmosphericMaximumReliefMeters, std::abs(atmosphericSample.elevationDeltaMeters));
+            atmosphericMaximumBoulderCoverage =
+                std::max(atmosphericMaximumBoulderCoverage, atmosphericSample.boulderCoverage);
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        airlessMaximumReliefMeters > 0.25 && atmosphericMaximumReliefMeters < 1.0e-6 &&
+            atmosphericMaximumBoulderCoverage < 1.0e-6,
+        "1-bar atmospheric crust emits zero lunar micro-craters/boulders while airless control retains relief");
+
+    // Verify degradation optical depth monotonically suppresses pre-existing airless regolith (e.g., Hadean regolith
+    // later eroded by wind or tectonics), in both multi-knot Band-4 tracks and scalar degradation fallback.
+    auto degradedCatalog = airlessPlanet->impactCraters;
+    constexpr double highlandsBandFourFluence = 0.005;
+    degradedCatalog.cellMesoscaleBandFluencePerSquareKilometer[0U][crustalImpacts::mesoscaleBandCount - 1U] =
+        static_cast<float>(highlandsBandFourFluence);
+    auto& bandFourTrack = degradedCatalog.cellMesoscaleBandHistoryTracks[0U][crustalImpacts::mesoscaleBandCount - 1U];
+    bandFourTrack = {};
+    crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, 0.0, 0.0, 0.0);
+    crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 0.0);
+    const double strengthZeroDegradation =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
+    crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 3.0);
+    const double strengthModerateDegradation =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
+    crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 10.0);
+    const double strengthHeavyDegradation =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
+
+    // Also verify scalar degradation fallback on manually overridden catalogs with empty tracks.
+    auto scalarDegradedCatalog = airlessPlanet->impactCraters;
+    scalarDegradedCatalog.cellImpactFluencePerSquareKilometer[0U] = 0.005F;
+    scalarDegradedCatalog.cellImpactHistoryTracks[0U] = {};
+    scalarDegradedCatalog.cellImpactDegradation[0U] = 0.0F;
+    const double scalarFreshStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(scalarDegradedCatalog, 0U);
+    scalarDegradedCatalog.cellImpactDegradation[0U] = 0.99F;
+    const double scalarErodedStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(scalarDegradedCatalog, 0U);
+    requireSimulationCondition(
+        failures,
+        strengthZeroDegradation > 0.95 && strengthModerateDegradation < 0.40 &&
+            strengthModerateDegradation < strengthZeroDegradation && strengthHeavyDegradation < 0.01 &&
+            scalarFreshStrength > 0.95 && scalarErodedStrength < 0.10,
+        "Cumulative degradation optical depth monotonically attenuates pre-existing gardened regolith");
+
+    // Verify angular cleaved rock block kernel has crisp sloped faceted flanks (not flat-topped bulbous (1 - r^4)^2
+    // gumdrop plateau where h(0.5) ~= 0.88 * h(0)).
+    double apexHeight = 0.0;
+    double apexInterior = 0.0;
+    crustalImpacts::evaluateAngularCleavedBlockKernel(0.0, 0.0, 0.44, 0x123456789ABCDEF0ULL, apexHeight, apexInterior);
+    double meanMidFlankHeight = 0.0;
+    for (int rayIndex = 0; rayIndex < 16; ++rayIndex) {
+        const double angle = (2.0 * std::numbers::pi * static_cast<double>(rayIndex)) / 16.0;
+        double sampleHeight = 0.0;
+        double sampleInterior = 0.0;
+        crustalImpacts::evaluateAngularCleavedBlockKernel(0.28 * std::cos(angle), 0.28 * std::sin(angle), 0.44,
+                                                          0x123456789ABCDEF0ULL, sampleHeight, sampleInterior);
+        meanMidFlankHeight += sampleHeight / 16.0;
+    }
+    requireSimulationCondition(
+        failures, apexHeight > 0.85 && apexInterior == 1.0 && meanMidFlankHeight < 0.60 * apexHeight,
+        "Angular cleaved rock block kernel produces crisp sloped facets instead of flat-topped bulbous gumdrop domes");
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -6098,6 +6591,8 @@ int runColumnImpactsTests() {
     checkGardenedRegolithCubeSphereCornerIsotropy(failures);
     checkGardenedRegolithTectonicShearIsotropyAndContinuity(failures);
     checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(failures);
+    checkDeformedPlateMesoscaleContinuityAndParity(failures);
+    checkAtmosphericAndDegradationGardenedRegolithSuppression(failures);
     return failures;
 }
 

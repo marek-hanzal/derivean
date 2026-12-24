@@ -14,18 +14,29 @@
 namespace derivean::simulation::crustalImpacts {
 namespace detail {
 
-// Evaluates surviving impact-gardened regolith fluence for a single Voronoi vertex across monotonic
-// CellImpactHistoryTrack knots using a specified burial attenuation depth scale.
+// Evaluates surviving bulk (>= 1 km) impact-gardened regolith fluence for a single Voronoi vertex across monotonic
+// CellImpactHistoryTrack knots using a specified burial attenuation depth scale (Deep-Time aeolian erodibility).
 [[nodiscard]] double computeVertexGardenedRegolithStrengthForBurialScale(const ImpactCraterCatalog& catalog,
                                                                          std::uint32_t cellIndex,
                                                                          double burialAttenuationDepthMeters) noexcept;
 
-// Computes bounded [0, 1] gardened-regolith strength at a single Voronoi vertex BEFORE barycentric interpolation.
+// Computes bounded [0, 1] bulk (>= 1 km) gardened-regolith strength at a single Voronoi vertex BEFORE barycentric
+// interpolation (Deep-Time aeolian erodibility).
 [[nodiscard]] double computeVertexGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
                                                            std::uint32_t cellIndex) noexcept;
 
+// Evaluates surviving sub-40 m 3D surface regolith strength (micro-craters & field boulders) using Band-4 atmospheric
+// entry screening, burial attenuation, and cumulative degradation optical depth.
+[[nodiscard]] double computeSubFortyMeterGardenedRegolithStrengthForBurialScale(
+    const ImpactCraterCatalog& catalog, std::uint32_t cellIndex, double burialAttenuationDepthMeters) noexcept;
+
+// Computes bounded [0, 1] atmospherically screened and erosion-degraded sub-40 m 3D surface regolith strength.
+[[nodiscard]] double computeSubFortyMeterGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
+                                                                  std::uint32_t cellIndex) noexcept;
+
 } // namespace detail
 
+using detail::computeSubFortyMeterGardenedRegolithStrength;
 using detail::computeVertexGardenedRegolithStrength;
 
 // Evaluates fluence-gated, material-bound, strictly zero-mean impact-gardened regolith in one single pass, returning

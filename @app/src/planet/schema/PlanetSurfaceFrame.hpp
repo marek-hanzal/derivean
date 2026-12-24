@@ -32,6 +32,8 @@ struct PlanetSurfaceFrame {
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;
     double surfaceSkinTemperatureKelvin = 0.0;
+    double surfaceWaterDepthMeters = 0.0;
+    double surfaceSeaIceFraction = 0.0;
     double localGravityMetersPerSecondSquared = 9.81;
     std::uint64_t surfaceRevision = 0U;
     engine::surfaceExplorer::SurfaceExplorer explorer{};

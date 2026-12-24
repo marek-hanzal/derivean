@@ -122,7 +122,7 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
             index.cellMaximumOneRingFluence[cellIndex] = maximumFluence;
             index.cellMaximumOneRingBandFluence[cellIndex] = maximumBandFluence;
             index.cellGardenedRegolithStrength[cellIndex] =
-                detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
+                detail::computeSubFortyMeterGardenedRegolithStrength(catalog, cellIndex);
             anyFluence = anyFluence || (maximumFluence > 0.0F);
         }
     }

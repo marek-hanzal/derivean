@@ -1,6 +1,7 @@
-// Cohesive UI validation and notice lifecycle test (~275 lines): disabled button states, storage notices,
-// silent empty-space clicks, horizontal #feedback banner geometry, and click/timeout dismissal.
+// Cohesive UI validation and notice lifecycle test (~230 lines): disabled button states, storage notices,
+// silent empty-space clicks, horizontal #feedback banner geometry, click/timeout dismissal, and surface HUD depth.
 #include "ui/DesktopUiTestHelpers.hpp"
+#include "ui/SurfaceWaterHudContractTestHelper.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <cstdio>
@@ -223,8 +224,9 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
     static_cast<void>(scene.planet.pause());
     static_cast<void>(waitPlanetReady(scene.planet));
 
+    const bool surfaceWaterHudAccurate = verifyDryCoastalLandVsOceanHudContract(desktop, scene);
     scene.releaseRenderResources();
-    return true;
+    return surfaceWaterHudAccurate;
 }
 
 } // namespace derivean::application::test

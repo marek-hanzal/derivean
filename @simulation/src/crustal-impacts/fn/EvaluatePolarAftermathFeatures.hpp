@@ -181,10 +181,10 @@ template <std::size_t ringCount>
     }
 
     const double actualBoulderDiameterMeters = 2.0 * boulderCoreFraction * supportRadius * request.rimRadiusMeters;
-    // DeRivean continuum partially-embedded rock aspect ratio (0.36x exposed height-to-diameter; Bart & Melosh
-    // 2007/2010 constrain horizontal diameter B_max rather than exposed height).
+    // DeRivean continuum partially-embedded rock aspect ratio (0.22x exposed height-to-diameter; Bart & Melosh
+    // 2007/2010 and Watkins et al. 2019 constrain horizontal diameter B_max and partial burial of ejecta blocks).
     const double boulderHeightMeters =
-        std::min(0.36 * actualBoulderDiameterMeters, 0.72 * request.effectiveRimMeters) * request.reliefExposure;
+        std::min(0.22 * actualBoulderDiameterMeters, 0.72 * request.effectiveRimMeters) * request.reliefExposure;
     contribution.elevationDeltaMeters = boulderHeightMeters * blockHeightFactor;
     contribution.boulderCoverage = std::clamp(rockInterior * request.reliefExposure, 0.0, 1.0);
     return contribution;

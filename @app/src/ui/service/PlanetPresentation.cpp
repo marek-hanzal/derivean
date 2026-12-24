@@ -1,5 +1,4 @@
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -11,7 +10,6 @@
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,22 +73,10 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
             std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
                         frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
     }
-    if (const auto* columns = frame.status.snapshot->columns();
-        columns != nullptr && columns->grid && columns->columnCount() > 0U) {
-        const std::uint32_t nearestCell =
-            world::voronoiSphere::locateVoronoiCell(*columns->grid, {direction.x, direction.y, direction.z});
-        if (nearestCell < columns->columnCount()) {
-            const double area = columns->grid->cellAreasSquareMeters[nearestCell];
-            const double waterMass = columns->waterMassKilograms[nearestCell];
-            if (area > 0.0 && waterMass > 0.0) {
-                const double waterDepthMeters =
-                    waterMass / (area * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
-                materialSummary += std::format(" · {} water", formatDistance(waterDepthMeters));
-                const double iceFraction = columns->surfaceIceFraction[nearestCell];
-                if (iceFraction > 0.0) {
-                    materialSummary += std::format(" · {:.0f}% ice", iceFraction * 100.0);
-                }
-            }
+    if (frame.surface.surfaceWaterDepthMeters >= 0.05) {
+        materialSummary += std::format(" · {} water", formatDistance(frame.surface.surfaceWaterDepthMeters));
+        if (frame.surface.surfaceSeaIceFraction >= 0.005) {
+            materialSummary += std::format(" · {:.0f}% ice", frame.surface.surfaceSeaIceFraction * 100.0);
         }
     }
     const std::string flashlightSegment =

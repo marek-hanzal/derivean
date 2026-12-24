@@ -51,14 +51,31 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
                                             overflowFloodConstraints, referenceFloodBurialMeters);
     }
 
-    // Lazily resolved per-vertex material-space coordinate cache (populated only when a mesoscale crater passes the
-    // 32-byte world-space bounding sphere, matching evaluateImpactCraterCatalogAtDirection's exact selection
-    // predicates).
+    // Lazily resolved per-vertex triangle and material-space coordinate cache matching
+    // accumulateMesoscaleImpactBandsAtDirection's exact continuous selection & tectonic coherence weights.
     struct VertexGenerationMaterialProjection {
         std::uint32_t generationIdentifier = 0U;
         core::Vector3Double materialDirection{};
         CubeSphereFaceCoordinate faceCoordinate{};
         bool valid = false;
+    };
+
+    std::array<std::uint32_t, 3U> vertexCells{};
+    std::array<double, 3U> canonicalWeights{};
+    bool triangleResolved = false;
+    const auto ensureCanonicalTriangle = [&]() noexcept {
+        if (triangleResolved) {
+            return;
+        }
+        if (preLocatedVertices != nullptr && preLocatedWeights != nullptr) {
+            vertexCells = *preLocatedVertices;
+            canonicalWeights = canonicalizeDelaunayBarycentricWeights(*preLocatedWeights);
+        } else {
+            std::array<double, 3U> rawWeights{};
+            locateEnclosingDelaunayTriangleFast(surfaceGrid, unitDirection, nearestCellIndex, vertexCells, rawWeights);
+            canonicalWeights = canonicalizeDelaunayBarycentricWeights(rawWeights);
+        }
+        triangleResolved = true;
     };
 
     std::array<VertexGenerationMaterialProjection, 2U> cachedProjections{};
@@ -80,15 +97,15 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
         }
         auto& targetSlot = cachedProjections[0U].valid ? cachedProjections[1U] : cachedProjections[0U];
         targetSlot.generationIdentifier = generationIdentifier;
-        targetSlot.materialDirection = evaluateWorldToMaterialDirectionForGeneration(
+        targetSlot.materialDirection = evaluateWorldToMaterialDirectionForCanonicalTriangle(
             surfaceGrid, catalog, unitDirection, nearestCellIndex, generationIdentifier,
-            spatialIndex.hasAnyMaterialOriginDrift, preNormalizedOrigins, preLocatedVertices, preLocatedWeights);
+            spatialIndex.hasAnyMaterialOriginDrift, preNormalizedOrigins, vertexCells, canonicalWeights);
         targetSlot.faceCoordinate = projectUnitDirectionToCubeSphereFace(targetSlot.materialDirection);
         targetSlot.valid = true;
         return targetSlot;
     };
 
-    const auto passesExactMesoscaleSelection = [&](const PreparedRegionalCrater& candidate) noexcept -> bool {
+    const auto evaluateExactMesoscaleSelectionWeight = [&](const PreparedRegionalCrater& candidate) noexcept -> double {
         if (!regionSet.homogeneousOneRing || nearestCellIndex != regionSet.homogeneousCellIndex) {
             const double maximumBandLocalFluence =
                 (nearestCellIndex < spatialIndex.cellMaximumOneRingBandFluence.size() &&
@@ -97,38 +114,46 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
                           spatialIndex.cellMaximumOneRingBandFluence[nearestCellIndex][candidate.bandIndex])
                     : maximumLocalFluence;
             if (!(maximumBandLocalFluence > 0.0) || candidate.arrivalFluence >= maximumBandLocalFluence) {
-                return false;
+                return 0.0;
             }
             if (!hasOneRingGenerationAndFluenceBin(surfaceGrid, catalog, nearestCellIndex,
                                                    candidate.surfaceGenerationIdentifier, candidate.saturationFluence,
                                                    candidate.fluenceBinIndex, candidate.bandIndex)) {
-                return false;
+                return 0.0;
             }
+        }
+        ensureCanonicalTriangle();
+        const double triangleWeight = evaluateMesoscaleTriangleCoherenceWeight(
+            catalog, spatialIndex, vertexCells, canonicalWeights, candidate.surfaceGenerationIdentifier,
+            candidate.bandIndex, candidate.arrivalFluence, candidate.saturationFluence, candidate.fluenceBinIndex);
+        if (!(triangleWeight > 0.0)) {
+            return 0.0;
         }
         const auto& projection = resolveVertexProjection(candidate.surfaceGenerationIdentifier);
         const CubeSphereTileCoordinate tileCoordinate =
             quantizeCubeSphereFaceCoordinate(projection.faceCoordinate, candidate.gridResolution);
         const CubeSphereTileKey candidateTile{candidate.tileFaceIndex, candidate.tileX, candidate.tileY};
-        if (!isTileInCubeSphereNeighborStencil(tileCoordinate, candidate.gridResolution, candidateTile)) {
-            return false;
+        if (!isTileInCubeSphereNeighborStencil(tileCoordinate, candidate.gridResolution, candidateTile,
+                                               spatialIndex.hasAnyMaterialOriginDrift)) {
+            return 0.0;
         }
         if (candidate.tileFaceIndex == tileCoordinate.faceIndex) {
             const double queryScaledU = static_cast<double>(tileCoordinate.tileX) + tileCoordinate.localFractionX;
             const double queryScaledV = static_cast<double>(tileCoordinate.tileY) + tileCoordinate.localFractionY;
             if (!passesSameFaceTileBoundingBox(queryScaledU, queryScaledV, candidate.tileX, candidate.tileY,
                                                candidate.bandMaximumTileSpanSquared)) {
-                return false;
+                return 0.0;
             }
             const double deltaTileU = candidate.craterScaledU - queryScaledU;
             const double deltaTileV = candidate.craterScaledV - queryScaledV;
             const double deltaTileSquared = deltaTileU * deltaTileU + deltaTileV * deltaTileV;
             if (deltaTileSquared >= candidate.bandMaximumTileSpanSquared ||
                 deltaTileSquared >= candidate.maximumTileSpanSquared) {
-                return false;
+                return 0.0;
             }
             if (!candidate.isGrazingAngle &&
                 deltaTileSquared * candidate.inverseDiameterSquared >= candidate.circularTileRadiusCoefficientSquared) {
-                return false;
+                return 0.0;
             }
         }
         const double materialDeltaX =
@@ -137,8 +162,15 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
             projection.materialDirection.coordinateY - candidate.materialCenterDirection.coordinateY;
         const double materialDeltaZ =
             projection.materialDirection.coordinateZ - candidate.materialCenterDirection.coordinateZ;
-        return materialDeltaX * materialDeltaX + materialDeltaY * materialDeltaY + materialDeltaZ * materialDeltaZ <
-               candidate.maximumMaterialChordSquared;
+        const double materialChordSquared =
+            materialDeltaX * materialDeltaX + materialDeltaY * materialDeltaY + materialDeltaZ * materialDeltaZ;
+        if (!(materialChordSquared < candidate.maximumMaterialChordSquared)) {
+            return 0.0;
+        }
+        const double materialEnvelopeWeight = evaluateMesoscaleMaterialChordEnvelopeWeight(
+            materialChordSquared, candidate.pointMaximumMaterialChord, candidate.gridResolution,
+            spatialIndex.hasAnyMaterialOriginDrift);
+        return triangleWeight * materialEnvelopeWeight;
     };
 
     if (inlineFloodCount == 0U) {
@@ -147,13 +179,14 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
                 continue;
             }
             const auto& mesoscaleCrater = regionSet.mesoscaleCraters[mesoscaleIndex];
-            if (!passesExactMesoscaleSelection(mesoscaleCrater)) {
+            const double contributionWeight = evaluateExactMesoscaleSelectionWeight(mesoscaleCrater);
+            if (!(contributionWeight > 0.0)) {
                 continue;
             }
             accumulatePreparedCraterContribution(mesoscaleCrater.record, mesoscaleCrater.geometry, unitDirection,
                                                  planetRadiusMeters, sample, weightedEjectaDepthNumerator,
                                                  gravityMetersPerSecondSquared, nullptr, computeTangentSlopes,
-                                                 elevationOnly);
+                                                 elevationOnly, contributionWeight);
         }
         if (regionSet.hoistedEndBandIndex < clampedEndBand) {
             accumulateMesoscaleImpactBandsAtDirection(
@@ -173,14 +206,15 @@ ImpactCraterSample evaluateRegionalImpactCraterSetAtDirection(
                 continue;
             }
             const auto& mesoscaleCrater = regionSet.mesoscaleCraters[mesoscaleIndex];
-            if (!passesExactMesoscaleSelection(mesoscaleCrater)) {
+            const double contributionWeight = evaluateExactMesoscaleSelectionWeight(mesoscaleCrater);
+            if (!(contributionWeight > 0.0)) {
                 continue;
             }
             accumulateSplitCohortPreparedCrater(
                 mesoscaleCrater.record, mesoscaleCrater.geometry, mesoscaleCrater.burialFillMeters,
                 referenceFloodBurialMeters, unitDirection, planetRadiusMeters, gravityMetersPerSecondSquared, sample,
                 weightedEjectaDepthNumerator, &preFloodMesoscaleSample, &preFloodWeightedEjectaDepthNumerator,
-                computeTangentSlopes, elevationOnly);
+                computeTangentSlopes, elevationOnly, contributionWeight);
         }
         if (regionSet.hoistedEndBandIndex < clampedEndBand) {
             accumulateMesoscaleImpactBandsAtDirection(

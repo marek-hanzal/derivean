@@ -130,9 +130,13 @@ void accumulatePreparedCraterContribution(const ImpactCraterRecord& crater,
                                           ImpactCraterSample& sampleInOut, double& weightedEjectaDepthNumeratorInOut,
                                           double surfaceGravityMetersPerSecondSquared,
                                           InteriorCraterFloodConstraint* interiorFloodConstraintOut,
-                                          bool computeTangentSlopes, bool elevationOnly) noexcept {
+                                          bool computeTangentSlopes, bool elevationOnly,
+                                          double contributionWeight) noexcept {
     if (interiorFloodConstraintOut != nullptr) {
         *interiorFloodConstraintOut = InteriorCraterFloodConstraint{};
+    }
+    if (!(contributionWeight > 0.0)) {
+        return;
     }
     double radialDistanceMeters = 0.0;
     const CraterProfileEvaluation profile = evaluatePreparedObliqueCraterAtDirection(
@@ -149,7 +153,7 @@ void accumulatePreparedCraterContribution(const ImpactCraterRecord& crater,
     if (interiorFloodConstraintOut != nullptr) {
         *interiorFloodConstraintOut = profile.interiorFlood;
     }
-    mergeCraterProfileIntoSample(crater, geometry, queryDirection, profile, 1.0, sampleInOut,
+    mergeCraterProfileIntoSample(crater, geometry, queryDirection, profile, contributionWeight, sampleInOut,
                                  weightedEjectaDepthNumeratorInOut);
 }
 

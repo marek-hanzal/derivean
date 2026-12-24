@@ -31,6 +31,7 @@
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
+#include "ui/SurfaceWaterHudContractTestHelper.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -941,6 +942,11 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
 
         const double hudSkinKelvin = scene.planet.surfaceState().surfaceSkinTemperatureKelvin;
+        const double hudWaterDepthMeters = scene.planet.surfaceState().surfaceWaterDepthMeters;
+        const double coolestPlanetaryWaterDepthMeters =
+            coolestCell < cells.hydrosphere.cellWaterDepthMeters.size()
+                ? static_cast<double>(cells.hydrosphere.cellWaterDepthMeters[coolestCell])
+                : 0.0;
         std::string statusText;
         if (auto* element = desktop.document()->GetElementById("localTerrainStatus")) {
             statusText = element->GetInnerRML();
@@ -959,11 +965,18 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         const bool hudMatchesSkin = hudSkinKelvin > 100.0 && hudSkinKelvin < 600.0 &&
                                     (deepSelection.temperatureKelvin - hudSkinKelvin) > 300.0 &&
                                     statusText.find(expectedToken) != std::string::npos;
+        const bool deepOceanDepthPreserved =
+            !(coolestPlanetaryWaterDepthMeters > 500.0) ||
+            (hudWaterDepthMeters > 500.0 && statusText.find("16.0 m water") == std::string::npos &&
+             statusText.find("km water") != std::string::npos);
         const bool subsurfaceRemainsHot = deepSelection.occupied && deepSelection.temperatureKelvin > 700.0;
-        std::printf("[surface-lighting] hud-skin-temperature skin=%.1f K status=\"%s\" deep60km=%.1f K\n",
-                    hudSkinKelvin, statusText.c_str(), deepSelection.temperatureKelvin);
-        passed &= hudMatchesSkin && subsurfaceRemainsHot;
+        std::printf("[surface-lighting] hud-skin-temperature skin=%.1f K waterDepth=%.1f m (planetary=%.1f m) "
+                    "status=\"%s\" deep60km=%.1f K\n",
+                    hudSkinKelvin, hudWaterDepthMeters, coolestPlanetaryWaterDepthMeters, statusText.c_str(),
+                    deepSelection.temperatureKelvin);
+        passed &= hudMatchesSkin && deepOceanDepthPreserved && subsurfaceRemainsHot;
         passed &= scene.planet.leaveLocalSurface().has_value();
+        passed &= verifyDryCoastalLandVsOceanHudContract(desktop, scene);
 
         if (passed && generateProofs) {
             generatePhase4R2VisualProofs(headless, desktop, scene, frame, proofDirectory, passed);
@@ -1118,7 +1131,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const std::unique_ptr<SDL_GPUTexture, decltype(releaseGpuTexture)> fallbackColorTexture(
         createWaterPassTexture2d(gpuDevice, 1U, 1U, hdrSceneTextureFormat, fallbackTextureUsage), releaseGpuTexture);
     const std::unique_ptr<SDL_GPUTexture, decltype(releaseGpuTexture)> fallbackDepthTexture(
-        createWaterPassTexture2d(gpuDevice, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, fallbackTextureUsage),
+        createWaterPassTexture2d(gpuDevice, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, fallbackTextureUsage),
         releaseGpuTexture);
     const std::unique_ptr<SDL_GPUSampler, decltype(releaseGpuSampler)> nearestClampSampler(
         createNearestClampWaterSampler(gpuDevice), releaseGpuSampler);
@@ -1343,6 +1356,187 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return zeroShorelineLeak && controlsRenderWater;
 }
 
+[[nodiscard]] bool verifyShallowWaterScanlineAndSeaIceShorelineContract(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace engine::surfaceExplorer;
+    using namespace simulation::columnAtmosphere;
+
+    // 1. Shallow receding submerged seabed (0.35 m deep warm tan shelf) viewed obliquely from Alt 22 m (pitch -0.18
+    //    rad) through Pass 2 translucent water: verify zero even-vs-odd scanline zebra striping and no olive fallback.
+    const auto grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, testPlanetRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    auto shallowSlopePlanetary = std::make_shared<PlanetarySurfaceRelief>();
+    shallowSlopePlanetary->grid = grid;
+    shallowSlopePlanetary->planetSeed = 42U;
+    shallowSlopePlanetary->referenceRadiusMeters = testPlanetRadiusMeters;
+    shallowSlopePlanetary->cellElevationsMeters.assign(cellCount, -0.35);
+    shallowSlopePlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-0.35));
+    shallowSlopePlanetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 288.0f);
+    shallowSlopePlanetary->cellMatteAlbedoRgb.assign(cellCount, {0.48f, 0.38f, 0.26f});
+    shallowSlopePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 0.35f);
+    shallowSlopePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    refreshPlanetarySurfaceReliefBounds(*shallowSlopePlanetary);
+
+    SurfaceRelief shallowSlopeRelief{};
+    shallowSlopeRelief.reference = makeSurfaceVoxelColumn(0.0);
+    shallowSlopeRelief.planetaryCells = shallowSlopePlanetary;
+    shallowSlopeRelief.sourceRunIdentity = 94U;
+    shallowSlopeRelief.sourceMatterRevision = 9401U;
+    shallowSlopeRelief.baseRevision = 9401U;
+    shallowSlopeRelief.revision = 9401U;
+
+    const double area = earthReferenceSurfaceAreaSquareMeters;
+    const double gravity = earthReferenceSurfaceGravityMetersPerSecondSquared;
+    const double massPerBar = standardAtmospherePascals * (area / gravity);
+    PlanetAtmosphereState earthAtmosphere{};
+    earthAtmosphere.atmosphericNitrogenMassKilograms = 0.79 * massPerBar;
+    earthAtmosphere.atmosphericCarbonDioxideMassKilograms = 0.0004 * massPerBar;
+    earthAtmosphere.atmosphericWaterVaporMassKilograms = 0.012 * massPerBar;
+    earthAtmosphere.condensedSurfaceWaterMassKilograms = earthReferenceOceanMassKilograms;
+    refreshDerivedAtmosphereState(earthAtmosphere, gravity, area, 288.0, 0.08);
+    auto earthOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(earthAtmosphere, gravity, 288.0);
+    earthOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+    earthOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+
+    constexpr std::uint32_t widthPixels = 320U;
+    constexpr std::uint32_t heightPixels = 200U;
+    const auto obliqueExplorer = makeTestSurfaceExplorer(true, 22.0, 0.0, -0.18);
+    const auto daySunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.65, 0.76, 0.0}));
+    SurfaceChunkStream stream{};
+    updateSurfaceChunkStream(stream, obliqueExplorer.chartMeters, obliqueExplorer.altitudeMeters);
+    render::world::PlanetSurfaceDrawOptions drawOptions{};
+    drawOptions.daylightEnabled = true;
+    drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
+    drawOptions.surfaceAtmosphericPressureScale =
+        static_cast<float>(earthAtmosphere.surfacePressurePascals / standardAtmospherePascals);
+    drawOptions.atmosphericScaleHeightMeters = static_cast<float>(earthAtmosphere.scaleHeightMeters);
+    drawOptions.atmosphericOptics = earthOptics;
+
+    SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+    if (depthTarget == nullptr) {
+        return false;
+    }
+    const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+    const auto obliqueFrame = readGpuImage(
+        graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+        [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+            return renderer.draw(commands, colorTarget, depthTarget, skyTextures, obliqueExplorer, stream,
+                                 testPlanetRadiusMeters, aspectRatio, daySunSky, &shallowSlopeRelief, drawOptions);
+        });
+    renderer.finishSubmission(static_cast<bool>(obliqueFrame));
+    if (!obliqueFrame) {
+        return false;
+    }
+
+    constexpr int startColumn = 60;
+    constexpr int endColumn = 260;
+    constexpr int startRow = 104;
+    constexpr int endRow = 160;
+    std::vector<double> rowMeanLuminances(static_cast<std::size_t>(endRow - startRow), 0.0);
+    std::vector<double> rowMeanReds(static_cast<std::size_t>(endRow - startRow), 0.0);
+    for (int row = startRow; row < endRow; ++row) {
+        const auto* rowPixels = static_cast<const std::uint8_t*>(obliqueFrame->pixels) + row * obliqueFrame->pitch;
+        double luminanceSum = 0.0;
+        double redSum = 0.0;
+        for (int column = startColumn; column < endColumn; ++column) {
+            const double red = static_cast<double>(rowPixels[column * 3 + 0]);
+            const double green = static_cast<double>(rowPixels[column * 3 + 1]);
+            const double blue = static_cast<double>(rowPixels[column * 3 + 2]);
+            redSum += red;
+            luminanceSum += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        }
+        const double inverseWidth = 1.0 / static_cast<double>(endColumn - startColumn);
+        rowMeanLuminances[static_cast<std::size_t>(row - startRow)] = luminanceSum * inverseWidth;
+        rowMeanReds[static_cast<std::size_t>(row - startRow)] = redSum * inverseWidth;
+    }
+    double evenLuminanceSum = 0.0, oddLuminanceSum = 0.0;
+    double evenRedSum = 0.0, oddRedSum = 0.0;
+    double centeredSecondDifferenceSum = 0.0;
+    std::size_t evenRowCount = 0U, oddRowCount = 0U, pairCount = 0U;
+    for (int row = startRow; row < endRow; ++row) {
+        const std::size_t index = static_cast<std::size_t>(row - startRow);
+        if ((row & 1) == 0) {
+            evenLuminanceSum += rowMeanLuminances[index];
+            evenRedSum += rowMeanReds[index];
+            ++evenRowCount;
+        } else {
+            oddLuminanceSum += rowMeanLuminances[index];
+            oddRedSum += rowMeanReds[index];
+            ++oddRowCount;
+        }
+        if (row > startRow && row + 1 < endRow && (row & 1) == 0) {
+            const double neighborAverage = 0.5 * (rowMeanLuminances[index - 1U] + rowMeanLuminances[index + 1U]);
+            centeredSecondDifferenceSum += std::abs(rowMeanLuminances[index] - neighborAverage);
+            ++pairCount;
+        }
+    }
+    const double meanEvenLuminance = evenLuminanceSum / static_cast<double>(std::max<std::size_t>(evenRowCount, 1U));
+    const double meanOddLuminance = oddLuminanceSum / static_cast<double>(std::max<std::size_t>(oddRowCount, 1U));
+    const double meanEvenRed = evenRedSum / static_cast<double>(std::max<std::size_t>(evenRowCount, 1U));
+    const double meanOddRed = oddRedSum / static_cast<double>(std::max<std::size_t>(oddRowCount, 1U));
+    const double meanEvenOddAlternation =
+        centeredSecondDifferenceSum / static_cast<double>(std::max<std::size_t>(pairCount, 1U));
+    const bool zeroZebraScanlineStriping = std::abs(meanEvenLuminance - meanOddLuminance) < 2.5 &&
+                                           meanEvenOddAlternation < 1.5 && meanEvenLuminance > 45.0 &&
+                                           meanEvenRed > 45.0 && std::abs(meanEvenRed - meanOddRed) < 2.5;
+
+    // 2. Smooth sea-ice shoreline taper across water depths 0.01 m -> 0.30 m -> 2.0 m on a frozen polar coast.
+    constexpr std::array<std::uint32_t, 3U> uniformVertices{0U, 1U, 2U};
+    constexpr std::array<double, 3U> uniformWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    constexpr glm::vec3 dryPolarRockAlbedo{0.24f, 0.19f, 0.15f};
+    const auto evaluateFrozenShoreAtDepth = [&](double waterDepthMeters, const glm::dvec3& directionUnit,
+                                                glm::vec3& albedoOut) {
+        SurfaceHydrosphereReliefFields fields{};
+        fields.cellWaterDepthMeters = {static_cast<float>(waterDepthMeters), static_cast<float>(waterDepthMeters),
+                                       static_cast<float>(waterDepthMeters)};
+        fields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+        fields.cellSurfaceIceFraction = {0.95f, 0.95f, 0.95f};
+        fields.cellSeaIceThicknessMeters = {1.8f, 1.8f, 1.8f};
+        double elevationMeters = -waterDepthMeters;
+        albedoOut = dryPolarRockAlbedo;
+        OceanAndSeaIceSurfaceDecomposition decomposition{};
+        applyOceanAndSeaIceSurfaceOverlay(fields, uniformVertices, uniformWeights, directionUnit,
+                                          testPlanetRadiusMeters, 42U, 255.0, elevationMeters, &albedoOut, 0.25,
+                                          &decomposition);
+        return decomposition;
+    };
+    glm::dvec3 floeInteriorDirection{1.0, 0.0, 0.0};
+    float deepPeakSeaIceBlend = 0.0f;
+    for (int probeIndex = 0; probeIndex < 32; ++probeIndex) {
+        const glm::dvec3 candidate =
+            glm::normalize(glm::dvec3{1.0, (static_cast<double>(probeIndex) * 5.0) / testPlanetRadiusMeters, 0.0});
+        glm::vec3 probeAlbedo{};
+        const auto probeDecomposition = evaluateFrozenShoreAtDepth(2.0, candidate, probeAlbedo);
+        if (probeDecomposition.seaIceBlendWeight > deepPeakSeaIceBlend) {
+            deepPeakSeaIceBlend = probeDecomposition.seaIceBlendWeight;
+            floeInteriorDirection = candidate;
+        }
+    }
+    glm::vec3 ultraShallowAlbedo{};
+    glm::vec3 midShoreAlbedo{};
+    glm::vec3 deepFloeAlbedo{};
+    const auto ultraShallowDecomposition = evaluateFrozenShoreAtDepth(0.01, floeInteriorDirection, ultraShallowAlbedo);
+    const auto midShoreDecomposition = evaluateFrozenShoreAtDepth(0.30, floeInteriorDirection, midShoreAlbedo);
+    const auto deepFloeDecomposition = evaluateFrozenShoreAtDepth(2.0, floeInteriorDirection, deepFloeAlbedo);
+    const glm::vec3 expectedUltraShallowLiquidAlbedo = evaluatePopeFryWaterAlbedoRgb(
+        dryPolarRockAlbedo, 0.01, static_cast<double>(ultraShallowDecomposition.seabedWetnessFraction));
+    const bool smoothSeaIceShorelineRamp =
+        ultraShallowDecomposition.seaIceBlendWeight == 0.0f &&
+        glm::length(ultraShallowAlbedo - expectedUltraShallowLiquidAlbedo) < 1.0e-5f &&
+        midShoreDecomposition.seaIceBlendWeight > 0.30f && midShoreDecomposition.seaIceBlendWeight < 0.60f &&
+        deepFloeDecomposition.seaIceBlendWeight > 0.95f && midShoreAlbedo.b > ultraShallowAlbedo.b + 0.05f &&
+        deepFloeAlbedo.b > midShoreAlbedo.b + 0.05f;
+
+    std::printf("[surface-lighting] shallow-scanline-and-ice-shore evenL=%.2f oddL=%.2f evenRed=%.2f oddRed=%.2f "
+                "rowAlt=%.3f | iceBlend=(0.01m:%.4f 0.30m:%.4f 2.0m:%.4f)\n",
+                meanEvenLuminance, meanOddLuminance, meanEvenRed, meanOddRed, meanEvenOddAlternation,
+                ultraShallowDecomposition.seaIceBlendWeight, midShoreDecomposition.seaIceBlendWeight,
+                deepFloeDecomposition.seaIceBlendWeight);
+    return zeroZebraScanlineStriping && smoothSeaIceShorelineRamp;
+}
+
 } // namespace
 
 bool verifySurfaceLighting(render::device::GraphicsDevice&) {
@@ -1368,6 +1562,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyOceanFresnelAndOvercastExposureContract(headless, renderer, skyTextures);
             passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
             passed &= verifyMorphOnlyShorelineWaterVoxelRoofContract(headless);
+            passed &= verifyShallowWaterScanlineAndSeaIceShorelineContract(headless, renderer, skyTextures);
         }
         skyTextures.release();
         renderer.release();

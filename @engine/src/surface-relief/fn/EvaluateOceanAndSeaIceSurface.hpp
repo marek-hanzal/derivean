@@ -40,7 +40,7 @@ void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double hei
                                     double localSignificantWaveHeightMeters, double shoreWetnessWeight) noexcept;
 
 // Resolves band-limited polygonal sea-ice floe diffuse albedo and edge blend weight over liquid water (Perovich 1996).
-void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double iceMarginTaper, double albedoWeightSum,
+void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double combinedIceTaper, double albedoWeightSum,
                                        double totalCascadeAlbedoWeight, double resolvedAlbedoFloePresence,
                                        double combinedEdgeMask, double meanRoughness, const glm::vec3& waterAlbedoRgb,
                                        glm::vec3& matteAlbedoRgbInOut,
