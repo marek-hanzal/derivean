@@ -1,7 +1,11 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
 // consistency, and external bolide momentum diagnostics regression suite (2,287 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
+<<<<<<< HEAD
 #include "surface-relief/TectonicLandformTests.hpp"
+=======
+#include "surface-relief/CoastalAndAeolianTests.hpp"
+>>>>>>> terrain/t3c-coastal-aeolian
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -5722,7 +5726,7 @@ bool checkUnifiedSurfaceRelief() {
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
            checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
            checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runTectonicLandformTests() &&
-           runFluvialCanyonTests();
+           runFluvialCanyonTests() && runCoastalAndAeolianTests();
 }
 
 } // namespace derivean::engine::test

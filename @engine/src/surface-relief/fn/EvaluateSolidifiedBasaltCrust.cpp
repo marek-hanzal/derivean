@@ -21,8 +21,9 @@ struct SolidifiedBasaltScaleDescriptor {
 };
 
 // Reuses the exact 3D warped Voronoi plate seed salts from magmaCrustScaleCascade so molten magma-ocean rafts freeze
-// in place as cold fractured basalt plates, buckled pressure ridges, and sweeping mare wrinkle ridges (Hon et al.
-// 1994; Keszthelyi & Denlinger 1996, with DeRivean multi-scale morphological amplitudes documented in docs/credits.md).
+// in place as stepped flood-basalt lava-flow terraces with sharp angular flow-front ledges, buckled pressure rims, and
+// deeply recessed polygonal cooling joints (Hon et al. 1994; Keszthelyi & Denlinger 1996; Goehring, Mahadevan & Morris
+// 2009, PNAS 106(2):387-392; docs/credits.md).
 constexpr std::array<SolidifiedBasaltScaleDescriptor, 4U> solidifiedBasaltScaleCascade{{
     {10.5, 0.28, 0.42, 0.55, 0x33F1A2B4C5D6E701ULL},
     {25.0, 0.68, 1.00, 0.70, 0x1A2B3C4D5E6F7081ULL},
@@ -75,13 +76,27 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
             rimDistance < 1.0 ? ((1.0 - rimDistance * rimDistance) * (1.0 - rimDistance * rimDistance)) : 0.0;
         const double interiorWeight = magmaCrustSmoothRamp(hit.edgeDistanceMeters, riftHalfWidth,
                                                            riftHalfWidth + 0.12 * descriptor.cellSizeMeters);
+        const double flowFrontWeight = magmaCrustSmoothRamp(hit.edgeDistanceMeters, riftHalfWidth,
+                                                            riftHalfWidth + 0.055 * descriptor.cellSizeMeters);
 
-        // Near-zero-mean slab morphology ([-7.37 m, +7.88 m] worst-case envelope across 4 scales): raised buckled
-        // pressure rims + terraced plate interiors - recessed quenched seams.
-        const double normalizedRelief =
-            (0.34 * interiorWeight + 0.58 * buckledRim +
-             interiorWeight * (0.14 * hit.plateThicknessBias + 0.12 * hit.surfaceRoughness)) -
-            0.46 * resolvedRift - 0.29;
+        // Stepped flood-basalt lava-flow terrace tiering (3 soft-quantized stacked flow sheets derived monotonically
+        // from plateThicknessBias so thick magma-ocean rafts freeze directly into elevated flood-basalt trap ledges)
+        // paired with sharp angular flow-front edges and deeper polygonal cooling joints (Goehring et al. 2009).
+        const double normalizedThickness = std::clamp(0.5 * (hit.plateThicknessBias + 1.0), 0.0, 1.0);
+        const double scaledTier = 3.0 * normalizedThickness;
+        const double tierFloor = std::floor(scaledTier);
+        const double steppedTier = (tierFloor + magmaCrustSmoothRamp(scaledTier - tierFloor, 0.22, 0.78)) / 3.0;
+        const double terraceStep = std::clamp(0.75 * steppedTier + 0.25 * normalizedThickness, 0.0, 1.0);
+        const double signedTerraceTone = 2.0 * terraceStep - 1.0;
+        const double coolingJointNotch = resolvedRift * resolvedRift;
+        const double flowFrontEscarpmentMask = flowFrontWeight * (1.0 - interiorWeight);
+
+        // Near-zero-mean stepped trap morphology ([-11.49 m, +7.76 m] worst-case envelope across 4 scales, strictly
+        // within the +12 m flight safety ceiling): stacked flow lobes + buckled pressure rims - deep polygonal
+        // cooling joints.
+        const double normalizedRelief = (0.32 * flowFrontWeight + 0.34 * buckledRim +
+                                         flowFrontWeight * (0.34 * terraceStep + 0.10 * hit.surfaceRoughness)) -
+                                        0.64 * resolvedRift - 0.22 * coolingJointNotch - 0.31;
         totalElevationDeltaMeters += descriptor.reliefAmplitudeMeters * normalizedRelief;
 
         if (!elevationOnly) {
@@ -90,10 +105,12 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
                                            0.42 * descriptor.cellSizeMeters);
             if (albedoFadeOut > 1.0e-4) {
                 const double scaleAlbedoWeight = albedoFadeOut * descriptor.albedoWeight;
-                seamDarkeningAccumulation = std::max(seamDarkeningAccumulation, scaleAlbedoWeight * resolvedRift);
-                rimExposureAccumulation = std::max(rimExposureAccumulation, scaleAlbedoWeight * buckledRim);
+                seamDarkeningAccumulation = std::max(
+                    seamDarkeningAccumulation, scaleAlbedoWeight * (0.75 * resolvedRift + 0.25 * coolingJointNotch));
+                rimExposureAccumulation = std::max(
+                    rimExposureAccumulation, scaleAlbedoWeight * std::max(buckledRim, 0.80 * flowFrontEscarpmentMask));
                 slabToneAccumulation +=
-                    scaleAlbedoWeight * (0.09 * hit.plateThicknessBias + 0.06 * hit.surfaceRoughness) * interiorWeight;
+                    scaleAlbedoWeight * (0.14 * signedTerraceTone + 0.08 * hit.surfaceRoughness) * flowFrontWeight;
                 albedoWeightSum += scaleAlbedoWeight;
             }
         }
@@ -101,11 +118,11 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
 
     result.elevationDeltaMeters = clampedWeight * totalElevationDeltaMeters;
     if (!elevationOnly && albedoWeightSum > 1.0e-5) {
-        const double slabToneDelta = std::clamp(slabToneAccumulation / albedoWeightSum, -0.14, 0.14);
-        const double seamFactor = 1.0 - 0.40 * std::clamp(seamDarkeningAccumulation, 0.0, 1.0);
-        const double rimFactor = 1.0 - 0.16 * std::clamp(rimExposureAccumulation, 0.0, 1.0);
+        const double slabToneDelta = std::clamp(slabToneAccumulation / albedoWeightSum, -0.18, 0.18);
+        const double seamFactor = 1.0 - 0.52 * std::clamp(seamDarkeningAccumulation, 0.0, 1.0);
+        const double rimFactor = 1.0 - 0.18 * std::clamp(rimExposureAccumulation, 0.0, 1.0);
         const float modulatedScale =
-            static_cast<float>(std::clamp((1.0 + slabToneDelta) * seamFactor * rimFactor, 0.50, 1.18));
+            static_cast<float>(std::clamp((1.0 + slabToneDelta) * seamFactor * rimFactor, 0.42, 1.22));
         const glm::vec3 frozenBasaltAlbedo =
             glm::clamp(baseMatteAlbedoRgb * modulatedScale, glm::vec3{0.015f}, glm::vec3{0.95f});
         result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, frozenBasaltAlbedo, static_cast<float>(clampedWeight));
