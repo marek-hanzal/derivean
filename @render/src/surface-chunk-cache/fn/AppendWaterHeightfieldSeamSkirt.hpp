@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -221,12 +222,12 @@ inline void appendWaterHeightfieldClosureSkirts(
             }
             const std::size_t firstVertex = readVertexIndex(firstCorner);
             const std::size_t secondVertex = readVertexIndex(secondCorner);
-            const float averageTemperature =
-                0.5f * (seabedTemperatures[firstVertex] + seabedTemperatures[secondVertex]);
+            const float blendedPackedTemperature = blendPackedSurfaceTemperatureAndAttributes(
+                seabedTemperatures[firstVertex], seabedTemperatures[secondVertex], 0.5f);
             // Permanent closure skirt: bypasses 56 m wall geomorph collapse and uses upward seabed shading normal.
             appendSlopedSurfaceWallPacked(wallWords, chunk, secondCorner, firstCorner, secondSeabed, firstSeabed,
-                                          secondTop, firstTop, averageTemperature, seabedAlbedos[firstVertex], false,
-                                          nullptr, true);
+                                          secondTop, firstTop, blendedPackedTemperature, seabedAlbedos[firstVertex],
+                                          false, nullptr, true);
         }
     }
 }

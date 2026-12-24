@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
@@ -215,8 +216,12 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
             if (!ghostBorderOnly) {
                 const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
                                                 static_cast<std::size_t>(gridColumn);
-                primaryTemperatures[vertexIndex] = temperatureKelvin;
-                primaryAlbedos[vertexIndex] = albedoCache.pack(albedoRgb);
+                const SurfaceOpticalProperties vertexOpticalProperties =
+                    sanitizeSurfaceOpticalProperties(vertexTemplate.baseOpticalProperties, temperatureKelvin);
+                primaryTemperatures[vertexIndex] =
+                    packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin, vertexOpticalProperties);
+                primaryAlbedos[vertexIndex] =
+                    albedoCache.pack(albedoRgb, 0.0f, false, vertexOpticalProperties.snowIceCover);
             }
         }
     }

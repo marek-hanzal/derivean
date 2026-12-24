@@ -2,6 +2,7 @@
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -90,7 +91,8 @@ glm::vec3 evaluateKoepkeWhitecapFoamAlbedoRgb(const glm::vec3& waterAlbedoRgb, d
 }
 
 void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double heightAboveWaterlineMeters,
-                                    double localSignificantWaveHeightMeters, double shoreWetnessWeight) noexcept {
+                                    double localSignificantWaveHeightMeters, double shoreWetnessWeight,
+                                    SurfaceOpticalProperties* opticalPropertiesInOut) noexcept {
     if (!std::isfinite(heightAboveWaterlineMeters) || heightAboveWaterlineMeters < 0.0 ||
         !std::isfinite(shoreWetnessWeight) || !(shoreWetnessWeight > 1.0e-4)) {
         return;
@@ -108,6 +110,9 @@ void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double hei
     const double verticalFade = 1.0 - magmaCrustSmoothRamp(heightAboveWaterlineMeters, 0.0, swashBandMeters);
     const double effectiveWetness = std::clamp(shoreWetnessWeight * verticalFade, 0.0, 1.0);
     dryRockAlbedoRgbInOut = evaluateLeknerDorfWetRockAlbedoRgb(dryRockAlbedoRgbInOut, effectiveWetness);
+    if (opticalPropertiesInOut != nullptr) {
+        applyCoastalSwashSurfaceOpticalProperties(*opticalPropertiesInOut, effectiveWetness);
+    }
 }
 
 glm::vec3 evaluateSeaIceTopAlbedoRgb(double surfaceTemperatureKelvin) noexcept {
@@ -168,7 +173,8 @@ void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double c
                                        double totalCascadeAlbedoWeight, double resolvedAlbedoFloePresence,
                                        double combinedEdgeMask, double meanRoughness, const glm::vec3& waterAlbedoRgb,
                                        glm::vec3& matteAlbedoRgbInOut,
-                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept {
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut,
+                                       SurfaceOpticalProperties* opticalPropertiesInOut) noexcept {
     const glm::vec3 seaIceTopAlbedo = evaluateSeaIceTopAlbedoRgb(surfaceTemperatureKelvin);
     // Smoothly band-limit Voronoi floe albedo toward area-conserving localIceFraction across far LODs (zero pop).
     const double albedoVisibility =
@@ -184,6 +190,10 @@ void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double c
     if (decompositionOut != nullptr) {
         decompositionOut->seaIceBlendWeight = static_cast<float>(resolvedFloeBlend);
         decompositionOut->seaIceSurfaceAlbedoRgb = floeSurfaceAlbedo;
+    }
+    if (opticalPropertiesInOut != nullptr) {
+        applySeaIceSurfaceOpticalProperties(*opticalPropertiesInOut, static_cast<float>(resolvedFloeBlend),
+                                            surfaceTemperatureKelvin);
     }
     matteAlbedoRgbInOut = glm::mix(waterAlbedoRgb, floeSurfaceAlbedo, static_cast<float>(resolvedFloeBlend));
 }

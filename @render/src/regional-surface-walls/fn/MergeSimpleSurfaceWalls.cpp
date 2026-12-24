@@ -1,6 +1,7 @@
 #include "regional-surface-walls/fn/MergeSimpleSurfaceWalls.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -29,7 +30,9 @@ void pushSimpleSpan(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::i
     if (strip.active && strip.reverseEndpoints == reverseEndpoints && !strip.insideOverhangCavity &&
         strip.endSlot == slot && (slot + 1 - strip.startSlot) <= maximumMergedCells &&
         strip.bottomLayer == bottomLayer && strip.topLayer == topLayer && continuousEdgeLinear &&
-        packedSurfaceAlbedosCompatible(strip.packedMatteAlbedo, packedAlbedo)) {
+        packedSurfaceAlbedosCompatible(strip.packedMatteAlbedo, packedAlbedo) &&
+        packedSurfaceOpticalAttributesMatch(strip.opticalProperties, rockCell.opticalProperties,
+                                            strip.minimumTemperatureKelvin, temperatureKelvin)) {
         const float nextMinimum = std::min(strip.minimumTemperatureKelvin, temperatureKelvin);
         const float nextMaximum = std::max(strip.maximumTemperatureKelvin, temperatureKelvin);
         if (nextMaximum - nextMinimum <= maximumMergedWallTemperatureSpanKelvin) {
@@ -55,6 +58,7 @@ void pushSimpleSpan(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::i
         .maximumTemperatureKelvin = temperatureKelvin,
         .temperatureSumKelvin = temperatureKelvin,
         .mergedSegmentCount = 1,
+        .opticalProperties = rockCell.opticalProperties,
     };
 }
 
@@ -136,10 +140,11 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
             const glm::ivec2 endVertex = reverseEndpoints ? firstVertex : secondVertex;
             const glm::vec4 geomorphWord =
                 continuousGrid != nullptr ? continuousGrid->buildWallGeomorphWord(startVertex, endVertex) : glm::vec4{};
-            appendRegionalSurfaceWallPacked(destination, chunk, startVertex, endVertex,
-                                            bottomLayer * surfaceVoxelHeightMeters, topLayer * surfaceVoxelHeightMeters,
-                                            rock.surfaceTemperatureKelvin, readSurfaceCellPackedAlbedo(rock), false,
-                                            continuousGrid != nullptr ? &geomorphWord : nullptr);
+            appendRegionalSurfaceWallPacked(
+                destination, chunk, startVertex, endVertex, bottomLayer * surfaceVoxelHeightMeters,
+                topLayer * surfaceVoxelHeightMeters,
+                packSurfaceTemperatureAndAttributesToSafeFloat(rock.surfaceTemperatureKelvin, rock.opticalProperties),
+                readSurfaceCellPackedAlbedo(rock), false, continuousGrid != nullptr ? &geomorphWord : nullptr);
             continue;
         }
         pushSimpleSpan(destination, chunk, lineOrigin, lineTangent, reverseEndpoints, slot, bottomLayer, topLayer, rock,
@@ -161,14 +166,15 @@ bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexc
         return true;
     }
     if (readPackedSurfaceLiquidWaterTag(firstPacked) != readPackedSurfaceLiquidWaterTag(secondPacked) ||
+        readPackedSurfaceSnowIceCoverTag(firstPacked) != readPackedSurfaceSnowIceCoverTag(secondPacked) ||
         isPackedSurfaceContinuousLiquidWaterMesh(firstPacked) !=
             isPackedSurfaceContinuousLiquidWaterMesh(secondPacked)) {
         return false;
     }
-    const int deltaRed = static_cast<int>(firstBits & 511U) - static_cast<int>(secondBits & 511U);
-    const int deltaGreen = static_cast<int>((firstBits >> 9U) & 511U) - static_cast<int>((secondBits >> 9U) & 511U);
-    const int deltaBlue = static_cast<int>((firstBits >> 18U) & 511U) - static_cast<int>((secondBits >> 18U) & 511U);
-    return std::abs(deltaRed) <= 2 && std::abs(deltaGreen) <= 2 && std::abs(deltaBlue) <= 2;
+    const int deltaRed = static_cast<int>(firstBits & 255U) - static_cast<int>(secondBits & 255U);
+    const int deltaGreen = static_cast<int>((firstBits >> 8U) & 255U) - static_cast<int>((secondBits >> 8U) & 255U);
+    const int deltaBlue = static_cast<int>((firstBits >> 16U) & 255U) - static_cast<int>((secondBits >> 16U) & 255U);
+    return std::abs(deltaRed) <= 1 && std::abs(deltaGreen) <= 1 && std::abs(deltaBlue) <= 1;
 }
 
 void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
@@ -188,8 +194,9 @@ void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, 
         continuousGrid != nullptr ? continuousGrid->buildWallGeomorphWord(startVertex, endVertex) : glm::vec4{};
     appendRegionalSurfaceWallPacked(
         destination, chunk, startVertex, endVertex, strip.bottomLayer * surfaceVoxelHeightMeters,
-        strip.topLayer * surfaceVoxelHeightMeters, averageTemperature, strip.packedMatteAlbedo,
-        strip.insideOverhangCavity, continuousGrid != nullptr ? &geomorphWord : nullptr);
+        strip.topLayer * surfaceVoxelHeightMeters,
+        packSurfaceTemperatureAndAttributesToSafeFloat(averageTemperature, strip.opticalProperties),
+        strip.packedMatteAlbedo, strip.insideOverhangCavity, continuousGrid != nullptr ? &geomorphWord : nullptr);
     strip.active = false;
 }
 

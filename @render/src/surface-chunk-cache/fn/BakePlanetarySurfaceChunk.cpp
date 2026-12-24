@@ -143,9 +143,11 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
                 sample.matteAlbedoRgb,
                 separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample),
-                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample),
+                sample.opticalProperties.snowIceCover),
             .stratigraphy =
                 touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
+            .opticalProperties = sample.opticalProperties,
         };
     };
 

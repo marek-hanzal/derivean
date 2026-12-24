@@ -5,6 +5,7 @@
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -63,13 +64,15 @@ void projectDynamicFlowCellTemplateOntoLocalFlow(const LocalSurfaceFlowSnapshot&
 DynamicFlowCellTemplate buildDynamicFlowCellTemplate(const LocalSurfaceFlowSnapshot& localFlow,
                                                      glm::dvec3 surfaceDirection, double baseElevationMeters,
                                                      float baseTemperatureKelvin, glm::vec3 baseMatteAlbedoRgb,
-                                                     bool& hasAnyBlendedCell) noexcept {
+                                                     bool& hasAnyBlendedCell,
+                                                     SurfaceOpticalProperties baseOpticalProperties) noexcept {
     DynamicFlowCellTemplate result{
         .baseElevationMeters = baseElevationMeters,
         .baseTemperatureKelvin = baseTemperatureKelvin,
         .baseMoltenBulkTemperatureKelvin = baseTemperatureKelvin,
         .baseMatteAlbedoRgb = baseMatteAlbedoRgb,
         .surfaceDirectionUnit = surfaceDirection,
+        .baseOpticalProperties = baseOpticalProperties,
     };
     projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, result, hasAnyBlendedCell);
     return result;
@@ -89,6 +92,8 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                                               outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation,
                                               outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true)) {
             outerCell.column = makeSurfaceVoxelColumn(outerElevation);
+            outerCell.opticalProperties =
+                sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, outerCell.surfaceTemperatureKelvin);
             outerCell.packedMatteAlbedo = albedoCache.pack(outerCell.matteAlbedoRgb);
             outerCell.stratigraphy = StratigraphicWallProfile{};
         } else if (localFlow.useUniformAmbientShaderCooling) {
@@ -134,7 +139,8 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             dryCell.packedMatteAlbedo = albedoCache.pack(
                 dryCell.matteAlbedoRgb,
                 computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
-                computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition));
+                computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition),
+                dryCell.opticalProperties.snowIceCover);
         }
         return dryCell;
     }
@@ -189,13 +195,20 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             finalElevation - appliedFreeboardMeters, finalTemperature, appliedFreeboardMeters, appliedDraftMeters,
             effectiveSeaIceBlend, breakingFoamFraction, effectiveWaveExposure);
     }
+    SurfaceOpticalProperties finalOpticalProperties = cellTemplate.baseOpticalProperties;
+    if (effectiveSeaIceBlend > 0.0f) {
+        applySeaIceSurfaceOpticalProperties(finalOpticalProperties, effectiveSeaIceBlend,
+                                            static_cast<double>(finalTemperature));
+    }
+    finalOpticalProperties = sanitizeSurfaceOpticalProperties(finalOpticalProperties, finalTemperature);
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
         .packedMatteAlbedo = packDynamicWaterCellAlbedo(
             localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
-            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache),
+            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache, finalOpticalProperties.snowIceCover),
+        .opticalProperties = finalOpticalProperties,
     };
 }
 

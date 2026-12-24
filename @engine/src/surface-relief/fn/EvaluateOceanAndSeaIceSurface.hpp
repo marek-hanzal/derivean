@@ -2,6 +2,7 @@
 
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 
 #include <array>
 #include <cstdint>
@@ -37,14 +38,16 @@ namespace derivean::engine::surfaceExplorer {
 // Applies coastal shoreline capillary and Stockdon et al. (2006) wave-swash run-up wet-rock darkening (Lekner & Dorf
 // 1988) to dry coastal rock within [0, swashBandMeters] above the local liquid ocean waterline (docs/credits.md).
 void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double heightAboveWaterlineMeters,
-                                    double localSignificantWaveHeightMeters, double shoreWetnessWeight) noexcept;
+                                    double localSignificantWaveHeightMeters, double shoreWetnessWeight,
+                                    SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
 
 // Resolves band-limited polygonal sea-ice floe diffuse albedo and edge blend weight over liquid water (Perovich 1996).
 void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double combinedIceTaper, double albedoWeightSum,
                                        double totalCascadeAlbedoWeight, double resolvedAlbedoFloePresence,
                                        double combinedEdgeMask, double meanRoughness, const glm::vec3& waterAlbedoRgb,
                                        glm::vec3& matteAlbedoRgbInOut,
-                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept;
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut,
+                                       SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
 
 // Orbital and flat-map natural diffuse reflectance for authoritative column water and sea-ice cover (Pope & Fry 1997;
 // Perovich 1996). Dry columns (including dry sub-zero depressions) return seabedAlbedoRgb untouched.
@@ -62,6 +65,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        std::uint64_t planetSeed, double surfaceTemperatureKelvin,
                                        double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
                                        double filterWidthMeters = 0.25,
-                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr) noexcept;
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr,
+                                       SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

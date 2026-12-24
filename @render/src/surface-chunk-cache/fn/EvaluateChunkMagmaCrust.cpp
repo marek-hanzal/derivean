@@ -4,6 +4,7 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -17,6 +18,8 @@ void finalizeNonWaterOverlaySurfaceSample(engine::surfaceExplorer::SurfaceMateri
                                           double elevationMeters) noexcept {
     sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(elevationMeters);
     sample.stratigraphy.valid = false;
+    sample.opticalProperties = engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(
+        sample.opticalProperties, sample.surfaceTemperatureKelvin);
     engine::surfaceExplorer::clearSurfaceSampleOceanWaterState(sample);
 }
 

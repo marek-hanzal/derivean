@@ -45,11 +45,16 @@ inline void sampleDynamicChunkBaseCell(
             static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
         craterOpticalState = sample.impactCraterOptical;
         oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
-        cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
-                   packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb,
-                                                     computeSurfaceMaterialLiquidWaterFraction(sample),
-                                                     computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
-                   makeStratigraphicWallProfile(sample.stratigraphy)};
+        cellOut = SampledSurfaceCell{
+            .column = sample.column,
+            .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
+            .matteAlbedoRgb = sample.matteAlbedoRgb,
+            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
+                sample.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample),
+                computeSurfaceMaterialContinuousWaterMeshFlag(sample), sample.opticalProperties.snowIceCover),
+            .stratigraphy = makeStratigraphicWallProfile(sample.stratigraphy),
+            .opticalProperties = sample.opticalProperties,
+        };
     } else {
         elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);
         cellOut = {relief.reference, 0.0f, defaultMatteSurfaceAlbedoRgb,
@@ -68,6 +73,8 @@ inline void sampleDynamicChunkBaseCell(
             cellOut.matteAlbedoRgb = craterAlbedoRgb;
             cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(craterAlbedoRgb);
             cellOut.stratigraphy = StratigraphicWallProfile{};
+            cellOut.opticalProperties =
+                sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, craterTemperatureKelvin);
             oceanSurfaceDecomposition = {};
         }
     }
@@ -83,11 +90,14 @@ inline void sampleDynamicChunkBaseCell(
             cellOut.matteAlbedoRgb = seismicAlbedoRgb;
             cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seismicAlbedoRgb);
             cellOut.stratigraphy = StratigraphicWallProfile{};
+            cellOut.opticalProperties =
+                sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, seismicTemperatureKelvin);
             oceanSurfaceDecomposition = {};
         }
     }
-    templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
-                                               cellOut.matteAlbedoRgb, hasAnyBlendedCellInOut);
+    templateOut =
+        buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature, cellOut.matteAlbedoRgb,
+                                     hasAnyBlendedCellInOut, cellOut.opticalProperties);
     templateOut.baseMoltenBulkTemperatureKelvin = blendBaseMoltenBulkTemperature;
     templateOut.oceanSurfaceDecomposition = oceanSurfaceDecomposition;
 }

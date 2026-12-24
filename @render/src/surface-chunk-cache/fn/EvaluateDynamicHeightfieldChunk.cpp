@@ -119,7 +119,7 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             DynamicFlowCellTemplate vertexTemplate = buildDynamicFlowCellTemplate(
                 localFlow, direction, primaryElevationMeters, primarySample.surfaceTemperatureKelvin,
-                primarySample.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
+                primarySample.matteAlbedoRgb, baseOutput.hasAnyBlendedCell, primarySample.opticalProperties);
             vertexTemplate.oceanSurfaceDecomposition = primarySample.oceanSurfaceDecomposition;
             baseOutput.continuousHeightfieldTemplates[paddedIndex] = vertexTemplate;
             if (isMagmaFlow) {

@@ -1,6 +1,7 @@
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-walls/fn/StratigraphicWallSpans.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -35,7 +36,7 @@ std::uint32_t readSurfaceWallVertexStitchBits(unsigned coarseEdges, glm::ivec2 v
 
 void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
                                    glm::ivec2 end, float startLowerMeters, float endLowerMeters, float startUpperMeters,
-                                   float endUpperMeters, float surfaceTemperatureKelvin, float packedMatteAlbedo,
+                                   float endUpperMeters, float packedTemperatureAndAttributes, float packedMatteAlbedo,
                                    bool insideOverhangCavity, const glm::vec4* geomorphWord,
                                    bool permanentWaterClosureSkirt) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
@@ -60,27 +61,28 @@ void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec
 
     destination.emplace_back(startMeters, endMeters);
     destination.emplace_back(startLowerMeters, endLowerMeters, startUpperMeters, endUpperMeters);
-    destination.emplace_back(surfaceTemperatureKelvin, packedMatteAlbedo, spacingMeters,
+    destination.emplace_back(packedTemperatureAndAttributes, packedMatteAlbedo, spacingMeters,
                              std::bit_cast<float>(packedAttributes));
     destination.push_back(resolvedGeomorphWord);
 }
 
 void appendRegionalSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
                                      glm::ivec2 end, double lowerElevationMeters, double upperElevationMeters,
-                                     float surfaceTemperatureKelvin, float packedMatteAlbedo, bool insideOverhangCavity,
-                                     const glm::vec4* geomorphWord) {
+                                     float packedTemperatureAndAttributes, float packedMatteAlbedo,
+                                     bool insideOverhangCavity, const glm::vec4* geomorphWord) {
     const float lowerMeters = static_cast<float>(lowerElevationMeters);
     const float upperMeters = static_cast<float>(upperElevationMeters);
     appendSlopedSurfaceWallPacked(destination, chunk, start, end, lowerMeters, lowerMeters, upperMeters, upperMeters,
-                                  surfaceTemperatureKelvin, packedMatteAlbedo, insideOverhangCavity, geomorphWord);
+                                  packedTemperatureAndAttributes, packedMatteAlbedo, insideOverhangCavity,
+                                  geomorphWord);
 }
 
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                double lowerElevationMeters, double upperElevationMeters, float surfaceTemperatureKelvin,
                                glm::vec3 matteAlbedoRgb, float cavityOcclusion) {
     appendRegionalSurfaceWallPacked(destination, chunk, start, end, lowerElevationMeters, upperElevationMeters,
-                                    surfaceTemperatureKelvin, packSurfaceMatteAlbedoToSafeFloat(matteAlbedoRgb),
-                                    cavityOcclusion > 0.5f);
+                                    packSurfaceTemperatureAndAttributesToSafeFloat(surfaceTemperatureKelvin),
+                                    packSurfaceMatteAlbedoToSafeFloat(matteAlbedoRgb), cavityOcclusion > 0.5f);
 }
 
 void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
@@ -97,11 +99,13 @@ void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 ch
                                               topLayer <= neighbor.column.ceilingLayer;
             forEachStratigraphicWallBand(rock, bottomLayer, topLayer,
                                          [&](std::int32_t bandBottom, std::int32_t bandTop, float bandPackedAlbedo) {
-                                             appendRegionalSurfaceWallPacked(destination, chunk, first, second,
-                                                                             bandBottom * surfaceVoxelHeightMeters,
-                                                                             bandTop * surfaceVoxelHeightMeters,
-                                                                             rock.surfaceTemperatureKelvin,
-                                                                             bandPackedAlbedo, insideOverhangCavity);
+                                             appendRegionalSurfaceWallPacked(
+                                                 destination, chunk, first, second,
+                                                 bandBottom * surfaceVoxelHeightMeters,
+                                                 bandTop * surfaceVoxelHeightMeters,
+                                                 packSurfaceTemperatureAndAttributesToSafeFloat(
+                                                     rock.surfaceTemperatureKelvin, rock.opticalProperties),
+                                                 bandPackedAlbedo, insideOverhangCavity);
                                          });
         });
     };

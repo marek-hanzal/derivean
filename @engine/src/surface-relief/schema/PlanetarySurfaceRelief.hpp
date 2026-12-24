@@ -3,6 +3,7 @@
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -38,6 +39,7 @@ struct PlanetarySurfaceRelief {
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellMatteAlbedoRgb;
+    std::vector<SurfaceOpticalProperties> cellOpticalProperties;
     std::vector<CellStratigraphySummary> cellStratigraphy;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
@@ -46,6 +48,7 @@ struct PlanetarySurfaceRelief {
     bool isUniformElevation = true;
     bool isUniformTemperature = true;
     bool isUniformAlbedo = true;
+    bool isUniformOpticalProperties = true;
     bool hasSurfaceGaps = false;
     bool hasPlasticDamage = false;
     bool hasStratigraphy = false;

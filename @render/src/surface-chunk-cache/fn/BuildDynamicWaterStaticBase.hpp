@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -94,7 +95,8 @@ inline void accumulateStaticWaterOpaqueEligibility(const DynamicFlowCellTemplate
         *opaqueElevationMetersOut = flowTemplate.baseElevationMeters;
     }
     SampledSurfaceCell solidCell = baseCell;
-    solidCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(solidCell.matteAlbedoRgb, 0.0f, false);
+    solidCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(solidCell.matteAlbedoRgb, 0.0f, false,
+                                                                    solidCell.opticalProperties.snowIceCover);
     return solidCell;
 }
 
@@ -220,13 +222,15 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
             const SampledSurfaceCell baseCell{
                 .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
                 .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
+                .opticalProperties = vertexTemplate.baseOpticalProperties,
             };
             const SampledSurfaceCell opaqueCell =
                 resolveStaticWaterOpaqueCellFromBase(baseCell, vertexTemplate, &opaqueElevationMeters);
             staticPass->seabedElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
             if (interiorRow && interiorColumn) {
                 const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
-                staticPass->seabedTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+                staticPass->seabedTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
+                    opaqueCell.surfaceTemperatureKelvin, opaqueCell.opticalProperties);
                 staticPass->seabedAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
             }
         }

@@ -82,10 +82,13 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
     const uint continuousElevationBase = albedoBase + cellValueWords;
 
     const float quantizedElevation = loadPackedScalar(elevationBase, cellIndex);
-    const float surfaceTemperatureKelvin = loadPackedScalar(temperatureBase, cellIndex);
+    const float packedTemperatureWord = loadPackedScalar(temperatureBase, cellIndex);
     const float packedAlbedoWord = loadPackedScalar(albedoBase, cellIndex);
+    const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
     const float3 matteAlbedo = unpackSurfaceMatteAlbedo(packedAlbedoWord);
     const float liquidWaterFraction = unpackSurfaceLiquidWaterFraction(packedAlbedoWord);
+    const float4 surfaceOpticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
+    const float mineralGrainScale = unpackSurfaceMineralGrainScale(packedTemperatureWord);
     // Open liquid ocean water and breaking whitecap crests evaluate continuously at every distance (zero 25 cm
     // stair terraces); solid rock, beaches, craters, and floating sea-ice floes remain crisp quantized voxels close up.
     const bool isContinuousWater = unpackSurfaceContinuousWaterMesh(packedAlbedoWord);
@@ -136,8 +139,8 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
         const float3 finalNormal =
             usePureContinuous ? continuousNormal : normalize(lerp(outward, continuousNormal, morph));
         return buildHeightfieldVertexOutput(0.5 * (projectSurfaceClip(firstPoint) + projectSurfaceClip(secondPoint)),
-            finalNormal, 0.5 * (firstPoint + secondPoint), chart,
-            0.5 * (firstMorphed + secondMorphed), matteAlbedo, surfaceTemperatureKelvin, radius, liquidWaterFraction);
+            finalNormal, 0.5 * (firstPoint + secondPoint), chart, 0.5 * (firstMorphed + secondMorphed), matteAlbedo,
+            surfaceTemperatureKelvin, radius, liquidWaterFraction, surfaceOpticalChannels, mineralGrainScale);
     }
     const float rawContinuousElevation =
         readMixedContinuousCornerElevation(firstCorner, paddedVerticesPerSide, continuousElevationBase);
@@ -157,7 +160,6 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
         cornerBoundaryStepWeight, morph);
     const float3 finalNormal =
         usePureContinuous ? continuousNormal : normalize(lerp(outward, continuousNormal, morph));
-    return buildHeightfieldVertexOutput(projectSurfaceClip(point),
-        finalNormal, point, chart, elevation, matteAlbedo,
-        surfaceTemperatureKelvin, radius, liquidWaterFraction);
+    return buildHeightfieldVertexOutput(projectSurfaceClip(point), finalNormal, point, chart, elevation, matteAlbedo,
+        surfaceTemperatureKelvin, radius, liquidWaterFraction, surfaceOpticalChannels, mineralGrainScale);
 }

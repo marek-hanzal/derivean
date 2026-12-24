@@ -1537,6 +1537,180 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return zeroZebraScanlineStriping && smoothSeaIceShorelineRamp;
 }
 
+[[nodiscard]] bool verifyDielectricMicrofacetAndStratigraphicBeddingContract(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace engine::surfaceExplorer;
+    using namespace simulation::columnAtmosphere;
+    constexpr std::uint32_t widthPixels = 320U;
+    constexpr std::uint32_t heightPixels = 200U;
+    const auto grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, testPlanetRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+
+    const double area = earthReferenceSurfaceAreaSquareMeters;
+    const double gravity = earthReferenceSurfaceGravityMetersPerSecondSquared;
+    const double massPerBar = standardAtmospherePascals * (area / gravity);
+    PlanetAtmosphereState earthAtmosphere{};
+    earthAtmosphere.atmosphericNitrogenMassKilograms = 0.79 * massPerBar;
+    earthAtmosphere.atmosphericCarbonDioxideMassKilograms = 0.0004 * massPerBar;
+    earthAtmosphere.atmosphericWaterVaporMassKilograms = 0.012 * massPerBar;
+    earthAtmosphere.condensedSurfaceWaterMassKilograms = earthReferenceOceanMassKilograms;
+    refreshDerivedAtmosphereState(earthAtmosphere, gravity, area, 288.0, 0.08);
+    auto clearEarthOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(earthAtmosphere, gravity, 288.0);
+    clearEarthOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+    clearEarthOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+
+    const auto buildUniformOpticalRelief = [&](glm::vec3 albedoRgb, float temperatureKelvin,
+                                               SurfaceOpticalProperties opticalProperties, std::uint64_t revision) {
+        auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+        planetary->grid = grid;
+        planetary->planetSeed = 42U;
+        planetary->referenceRadiusMeters = testPlanetRadiusMeters;
+        planetary->cellElevationsMeters.assign(cellCount, 0.0);
+        planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(0.0));
+        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, temperatureKelvin);
+        planetary->cellMatteAlbedoRgb.assign(cellCount, albedoRgb);
+        planetary->cellOpticalProperties.assign(cellCount, opticalProperties);
+        refreshPlanetarySurfaceReliefBounds(*planetary);
+        SurfaceRelief relief{};
+        relief.reference = makeSurfaceVoxelColumn(0.0);
+        relief.planetaryCells = std::move(planetary);
+        relief.sourceRunIdentity = 96U;
+        relief.sourceMatterRevision = revision;
+        relief.baseRevision = revision;
+        relief.revision = revision;
+        return relief;
+    };
+
+    const auto renderOpticalFrame = [&](const SurfaceExplorer& explorer, const SurfaceRelief& relief,
+                                        const render::world::SpaceSkyLayout& skyLayout,
+                                        render::world::SurfaceFlashlightMode flashlightMode =
+                                            render::world::SurfaceFlashlightMode::Off) {
+        SurfaceChunkStream stream{};
+        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
+        render::world::PlanetSurfaceDrawOptions drawOptions{};
+        drawOptions.daylightEnabled = true;
+        drawOptions.flashlightMode = flashlightMode;
+        drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
+        drawOptions.surfaceAtmosphericPressureScale =
+            static_cast<float>(earthAtmosphere.surfacePressurePascals / standardAtmospherePascals);
+        drawOptions.atmosphericScaleHeightMeters = static_cast<float>(earthAtmosphere.scaleHeightMeters);
+        drawOptions.atmosphericOptics = clearEarthOptics;
+        SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+        const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+        auto image =
+            readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                         [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                                  testPlanetRadiusMeters, aspectRatio, skyLayout, &relief, drawOptions);
+                         });
+        renderer.finishSubmission(static_cast<bool>(image));
+        return image;
+    };
+
+    // 1. Wet rock (wetness=1.0, roughness=0.15) produces strictly stronger sun & flashlight specular glint than dry.
+    const SurfaceOpticalProperties dryMatteOpticalProperties{.roughness = 0.90f, .wetness = 0.0f};
+    const SurfaceOpticalProperties wetGlossOpticalProperties{.roughness = 0.15f, .wetness = 1.0f};
+    const auto dryRockRelief =
+        buildUniformOpticalRelief({0.14f, 0.13f, 0.12f}, 288.0f, dryMatteOpticalProperties, 9601U);
+    const auto wetRockRelief =
+        buildUniformOpticalRelief({0.14f, 0.13f, 0.12f}, 288.0f, wetGlossOpticalProperties, 9602U);
+    const auto lowEastSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.94, 0.34, 0.0}));
+    const auto deepNightSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.0, -0.80, 0.60}));
+    const auto grazingEastExplorer = makeTestSurfaceExplorer(true, 2.0, 0.5 * std::numbers::pi, -0.06);
+    const auto grazingNorthExplorer = makeTestSurfaceExplorer(true, 2.0, 0.0, -0.06);
+    const auto nadirFlashlightExplorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -1.52);
+
+    const auto drySunFrame = renderOpticalFrame(grazingEastExplorer, dryRockRelief, lowEastSunSky);
+    const auto wetSunFrame = renderOpticalFrame(grazingEastExplorer, wetRockRelief, lowEastSunSky);
+    const auto dryFlashlightFrame = renderOpticalFrame(nadirFlashlightExplorer, dryRockRelief, deepNightSky,
+                                                       render::world::SurfaceFlashlightMode::Pocket);
+    const auto wetFlashlightFrame = renderOpticalFrame(nadirFlashlightExplorer, wetRockRelief, deepNightSky,
+                                                       render::world::SurfaceFlashlightMode::Pocket);
+
+    // 2. Steep cliff wall (exposedBedrockStrata=1.0) exhibits measurable vertical stratigraphic banding luminance
+    //    variance while flat ground has zero horizontal-band bias (flat strata=1 matches flat strata=0 closely).
+    const SurfaceOpticalProperties strataOpticalProperties{
+        .roughness = 0.84f, .wetness = 0.0f, .exposedBedrockStrata = 1.0f};
+    const auto flatNoStrataRelief =
+        buildUniformOpticalRelief({0.26f, 0.24f, 0.22f}, 288.0f, dryMatteOpticalProperties, 9603U);
+    const auto flatWithStrataRelief =
+        buildUniformOpticalRelief({0.26f, 0.24f, 0.22f}, 288.0f, strataOpticalProperties, 9604U);
+    const auto cliffFacingExplorer = makeTestSurfaceExplorer(true, 18.0, -0.5 * std::numbers::pi, -0.02, {10.0, 0.0});
+    auto steepCliffRelief = buildSyntheticSurfaceRelief(cliffFacingExplorer, testPlanetRadiusMeters, 2.0, 128U, 9605U,
+                                                        [](double eastMeters, double, double& elevationMetersOut,
+                                                           float& temperatureKelvinOut, glm::vec3& matteAlbedoOut) {
+                                                            elevationMetersOut = eastMeters <= -4.0 ? 44.0 : 0.0;
+                                                            temperatureKelvinOut = 288.0f;
+                                                            matteAlbedoOut = {0.26f, 0.24f, 0.22f};
+                                                        });
+    steepCliffRelief.planetaryCells = flatWithStrataRelief.planetaryCells;
+    const auto flatNadirExplorer = makeTestSurfaceExplorer(true, 12.0, 0.0, -1.35);
+    const auto daySunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.78, 0.62, 0.10}));
+    const auto flatNoStrataFrame = renderOpticalFrame(flatNadirExplorer, flatNoStrataRelief, daySunSky);
+    const auto flatWithStrataFrame = renderOpticalFrame(flatNadirExplorer, flatWithStrataRelief, daySunSky);
+    const auto steepCliffFrame = renderOpticalFrame(cliffFacingExplorer, steepCliffRelief, daySunSky);
+
+    // 3. Cold snow/ice surface (snowIceCover=1.0) exhibits clean high-albedo reflectance & non-zero directional sheen.
+    const SurfaceOpticalProperties snowIceOpticalProperties{.roughness = 0.34f,
+                                                            .wetness = 0.0f,
+                                                            .exposedBedrockStrata = 0.0f,
+                                                            .snowIceCover = 1.0f,
+                                                            .mineralGrainScale = 0.0f};
+    const auto snowIceRelief =
+        buildUniformOpticalRelief({0.62f, 0.66f, 0.72f}, 250.0f, snowIceOpticalProperties, 9606U);
+    const auto snowAwayFrame = renderOpticalFrame(grazingNorthExplorer, snowIceRelief, lowEastSunSky);
+    const auto snowSunwardFrame = renderOpticalFrame(grazingEastExplorer, snowIceRelief, lowEastSunSky);
+
+    if (!drySunFrame || !wetSunFrame || !dryFlashlightFrame || !wetFlashlightFrame || !flatNoStrataFrame ||
+        !flatWithStrataFrame || !steepCliffFrame || !snowAwayFrame || !snowSunwardFrame) {
+        return false;
+    }
+
+    const auto drySunPatch = measureSurfacePatchColor(*drySunFrame, 110, 112, 100, 48);
+    const auto wetSunPatch = measureSurfacePatchColor(*wetSunFrame, 110, 112, 100, 48);
+    const auto dryFlashlightPatch = measureSurfacePatchColor(*dryFlashlightFrame, 144, 84, 32, 32);
+    const auto wetFlashlightPatch = measureSurfacePatchColor(*wetFlashlightFrame, 144, 84, 32, 32);
+    const auto flatNoStrataPatch = measureSurfacePatchColor(*flatNoStrataFrame, 100, 70, 120, 60);
+    const auto flatWithStrataPatch = measureSurfacePatchColor(*flatWithStrataFrame, 100, 70, 120, 60);
+    const auto snowAwayPatch = measureSurfacePatchColor(*snowAwayFrame, 80, 112, 160, 48);
+    const auto snowSunwardPatch = measureSurfacePatchColor(*snowSunwardFrame, 110, 112, 100, 48);
+
+    // Measure vertical row-mean luminance standard deviation across the sunlit vertical cliff face.
+    double cliffRowSum = 0.0;
+    double cliffRowSquaredSum = 0.0;
+    constexpr int cliffStartRow = 55;
+    constexpr int cliffEndRow = 145;
+    std::size_t cliffRowCount = 0U;
+    for (int row = cliffStartRow; row < cliffEndRow; ++row) {
+        const auto rowStatistics = measureSurfacePatchColor(*steepCliffFrame, 110, row, 100, 1);
+        cliffRowSum += rowStatistics.meanLuminance;
+        cliffRowSquaredSum += rowStatistics.meanLuminance * rowStatistics.meanLuminance;
+        ++cliffRowCount;
+    }
+    const double cliffRowMean = cliffRowSum / static_cast<double>(std::max<std::size_t>(cliffRowCount, 1U));
+    const double cliffRowVariance =
+        std::max(0.0, cliffRowSquaredSum / static_cast<double>(std::max<std::size_t>(cliffRowCount, 1U)) -
+                          cliffRowMean * cliffRowMean);
+    const double cliffRowStandardDeviation = std::sqrt(cliffRowVariance);
+
+    const bool wetGlintStronger = wetSunPatch.meanLuminance > drySunPatch.meanLuminance + 20.0 &&
+                                  wetFlashlightPatch.meanLuminance > dryFlashlightPatch.meanLuminance + 12.0;
+    const bool strataVerticalOnly = cliffRowStandardDeviation > 2.5 &&
+                                    std::abs(flatWithStrataPatch.meanLuminance - flatNoStrataPatch.meanLuminance) < 1.5;
+    const bool snowReflectiveWithSheen =
+        snowAwayPatch.meanLuminance > 90.0 && snowSunwardPatch.meanLuminance > snowAwayPatch.meanLuminance + 5.0;
+
+    std::printf("[surface-lighting] pbr-and-strata drySunL=%.1f wetSunL=%.1f dryFlashL=%.1f wetFlashL=%.1f | "
+                "cliffStrataRowStdDev=%.2f flatStrataDelta=%.3f | snowAwayL=%.1f snowSunwardL=%.1f\n",
+                drySunPatch.meanLuminance, wetSunPatch.meanLuminance, dryFlashlightPatch.meanLuminance,
+                wetFlashlightPatch.meanLuminance, cliffRowStandardDeviation,
+                std::abs(flatWithStrataPatch.meanLuminance - flatNoStrataPatch.meanLuminance),
+                snowAwayPatch.meanLuminance, snowSunwardPatch.meanLuminance);
+    return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen;
+}
+
 } // namespace
 
 bool verifySurfaceLighting(render::device::GraphicsDevice&) {
@@ -1563,6 +1737,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
             passed &= verifyMorphOnlyShorelineWaterVoxelRoofContract(headless);
             passed &= verifyShallowWaterScanlineAndSeaIceShorelineContract(headless, renderer, skyTextures);
+            passed &= verifyDielectricMicrofacetAndStratigraphicBeddingContract(headless, renderer, skyTextures);
         }
         skyTextures.release();
         renderer.release();
