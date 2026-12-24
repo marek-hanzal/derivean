@@ -30,10 +30,12 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
         maximumElevation = planetary.maximumTopLayer * surfaceVoxelHeightMeters;
         // Include conservative regional Stage A/B peak and crater rim envelope so free-air flight never
         // skips terrain collision checks above elevated regional relief.
-        if (planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) {
-            maximumElevation += 2'500.0;
-        } else if (planetary.processFields.valid) {
-            maximumElevation += 1'200.0;
+        const bool hasRegionalMargins =
+            planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation);
+        const bool hasActiveLandforms =
+            planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
+        if (hasRegionalMargins || hasActiveLandforms) {
+            maximumElevation += (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'200.0 : 0.0);
         } else if (planetary.hasSolidifiedBasaltCrust) {
             maximumElevation += 12.0;
         }

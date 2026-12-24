@@ -11,6 +11,7 @@
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
+#include "planet-surface/SurfaceNoisePrimitives.slang"
 #include "planet-surface/SurfaceVoxelGrid.slang"
 #include "planet-surface/SurfaceWaterColumnLighting.slang"
 #include "planet-surface/SurfaceWaterDirectLighting.slang"
@@ -149,11 +150,60 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         columnLighting.directSpecularRadianceRgb;
 
     float3 waterSurfacePreFogRadianceRgb = cleanWaterRadianceRgb;
-    if (breakingWhitecapFoamFraction > 0.0) {
-        const float3 breakingFoamRadianceRgb =
-            koepkeBreakingWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb;
-        waterSurfacePreFogRadianceRgb =
-            lerp(cleanWaterRadianceRgb, breakingFoamRadianceRgb, breakingWhitecapFoamFraction);
+    const float significantWaveHeightMeters = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y;
+    const float waveFieldActiveWeight =
+        (uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5)
+            ? smoothstep(0.05, 0.35, significantWaveHeightMeters)
+            : 0.0;
+    const float shallowBeachProximity =
+        (1.0 - smoothstep(0.03, 0.45, refractionResult.submergedDepthMeters)) *
+        smoothstep(0.0, 0.04, waterPresenceWeight);
+    const float cliffWashProximity = smoothstep(0.08, 0.48, shorelineContactOcclusion) *
+                                     (1.0 - smoothstep(0.25, 1.40, refractionResult.submergedDepthMeters));
+    const float rawShorelineSurfBand =
+        max(shallowBeachProximity, 0.65 * cliffWashProximity) *
+        smoothstep(0.15, 0.55, localWaveExposure) * waveFieldActiveWeight;
+    if (breakingWhitecapFoamFraction > 1.0e-4 || rawShorelineSurfBand > 1.0e-4) {
+        const float broadFoamWeight = 1.0 - smoothstep(65.0, 180.0, eyeDistanceMeters);
+        const float fineFoamWeight = 1.0 - smoothstep(14.0, 42.0, eyeDistanceMeters);
+        float foamLaceNoise = 0.5;
+        if (broadFoamWeight > 1.0e-3) {
+            const float cellsPerMeter = max(float(uniforms.surfaceGrid.z), 1.0);
+            const float foamDriftPhase = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x * 0.14;
+            const float3 foamCoordinates = float3(
+                input.surfaceCoordinatesMeters.x * cellsPerMeter,
+                input.surfaceCoordinatesMeters.y * cellsPerMeter + foamDriftPhase,
+                input.surfaceCoordinatesMeters.z * cellsPerMeter);
+            const float3 foamFloor = floor(foamCoordinates);
+            const float3 foamFraction = foamCoordinates - foamFloor;
+            const uint3 foamBiasedCell = asuint(int3(foamFloor)) +
+                uint3(uniforms.surfaceGrid.x, 0u, uniforms.surfaceGrid.y) +
+                uint3(0x40000000u, 0x40000000u, 0x40000000u);
+            const float broadSample = evaluateRebaseInvariantOctaveThreeDimensional(
+                foamBiasedCell, foamFraction, 9u, 6u, uint3(431u, 197u, 619u)).x;
+            const float broadFilaments = saturate(1.0 - abs(broadSample) * 2.1);
+            foamLaceNoise = lerp(0.5, broadFilaments, broadFoamWeight);
+            if (fineFoamWeight > 1.0e-3) {
+                const float fineSample = evaluateRebaseInvariantOctaveThreeDimensional(
+                    foamBiasedCell, foamFraction, 11u, 4u, uint3(83u, 313u, 547u)).x;
+                const float fineBubbles = saturate(0.5 + 0.9 * fineSample);
+                foamLaceNoise = lerp(foamLaceNoise, broadFilaments * 0.62 + fineBubbles * 0.38, fineFoamWeight);
+            }
+        }
+        const float resolvedBreakingFoam = breakingWhitecapFoamFraction *
+            smoothstep(0.16, 0.84, foamLaceNoise + 0.85 * breakingWhitecapFoamFraction - 0.32);
+        const float shorelineSurfFoam =
+            0.52 * rawShorelineSurfBand * smoothstep(0.24, 0.82, foamLaceNoise + 0.55 * rawShorelineSurfBand - 0.16);
+        const float totalFoamCoverage = saturate(max(resolvedBreakingFoam, shorelineSurfFoam));
+        if (totalFoamCoverage > 1.0e-4) {
+            const float waveNormalDirectionalModulation =
+                daylightEnabled ? (0.72 + 0.28 * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit))) : 0.85;
+            const float3 aeratedFoamRadianceRgb =
+                koepkeBreakingWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb *
+                waveNormalDirectionalModulation;
+            waterSurfacePreFogRadianceRgb =
+                lerp(cleanWaterRadianceRgb, aeratedFoamRadianceRgb, totalFoamCoverage);
+        }
     }
     if (waterPresenceWeight < 1.0 && waterPassUniforms.projectionNearFarAndOutputFlags.w > 0.5) {
         waterSurfacePreFogRadianceRgb =

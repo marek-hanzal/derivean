@@ -29,6 +29,20 @@ namespace derivean::render::world::detail {
                                                        cellTemplate.baseMatteAlbedoRgb, 0.0f);
 }
 
+[[nodiscard]] inline double resolveDynamicFlowOuterBaseElevationMeters(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
+    bool hasFloatingSeaIce, bool hasBlendedMobileWater) noexcept {
+    if (hasFloatingSeaIce) {
+        return cellTemplate.baseElevationMeters - cellTemplate.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters;
+    }
+    if (localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water && hasBlendedMobileWater &&
+        !cellTemplate.oceanSurfaceDecomposition.hasWater &&
+        cellTemplate.oceanSurfaceDecomposition.hasNearbyWaterSurface) {
+        return cellTemplate.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters;
+    }
+    return cellTemplate.baseElevationMeters;
+}
+
 [[nodiscard]] inline float resolveBlendedDynamicWaveExposureFraction(double effectiveBlendDouble,
                                                                      float patchWaveExposureFraction) noexcept {
     const float clampedPatchExposure = std::clamp(patchWaveExposureFraction, 0.0f, 1.0f);
@@ -74,6 +88,7 @@ namespace derivean::render::world::detail {
         .hasNearbyWaterSurface = hasWater || ocean.hasNearbyWaterSurface,
         .inSeaIceZone = hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f ||
                                      effectiveSeaIceBlend > 1.0e-4f),
+        .hasSolidBedElevation = true,
     };
 }
 

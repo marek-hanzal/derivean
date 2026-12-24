@@ -102,7 +102,9 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        const bool hasRegionalRelief = planetary->hasImpactCraters || planetary->processFields.valid ||
+        const bool hasActiveLandforms =
+            planetary->processFields.valid && planetary->processFields.hasActiveMultiscaleLandforms;
+        const bool hasRegionalRelief = planetary->hasImpactCraters || hasActiveLandforms ||
                                        (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
         const std::size_t probeSampleCount = (hasRegionalRelief && chunk.edgeMeters >= 16) ? 9U : 5U;
         thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
@@ -111,15 +113,22 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                                               regionalImpactCraters, &triangleHint, nullptr);
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+        bool allProbesSmoothMoltenOrAbyssal = !planetary->hasImpactCraters;
         const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
             double sampledElevationMeters = 0.0;
-            static_cast<void>(engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+            const auto sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
                 *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters,
-                true));
+                true);
             localMinimum = std::min(localMinimum, sampledElevationMeters);
             localMaximum = std::max(localMaximum, sampledElevationMeters);
+            if (allProbesSmoothMoltenOrAbyssal) {
+                const bool isMolten = sample.surfaceTemperatureKelvin >= 1100.0f || sample.liquidMassFraction >= 0.05f;
+                const bool isDeepAbyssal = sample.oceanSurfaceDecomposition.hasWater &&
+                                           sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 510.0;
+                allProbesSmoothMoltenOrAbyssal = isMolten || isDeepAbyssal;
+            }
         };
         for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
             sampleElevationAtChart(sampleDirections[sampleIndex]);
@@ -139,8 +148,12 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const bool hasOceanWindWaves = planetary->hasAuthoritativeSurfaceWater &&
                                        !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();
         const double smoothInteriorFloor = (planetary->hasSolidifiedBasaltCrust || hasOceanWindWaves) ? 16.0 : 4.0;
-        const double interiorReliefPadding =
-            hasRegionalRelief ? std::clamp(0.65 * edge, 48.0, 1'200.0) : smoothInteriorFloor;
+        double interiorReliefPadding = smoothInteriorFloor;
+        if (hasRegionalRelief && !allProbesSmoothMoltenOrAbyssal) {
+            const double fineChunkFloor =
+                planetary->hasImpactCraters ? 48.0 : std::min(48.0, std::max(smoothInteriorFloor, 3.0 * edge));
+            interiorReliefPadding = std::clamp(0.65 * edge, fineChunkFloor, 1'200.0);
+        }
         const double verticalMargin =
             std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit
