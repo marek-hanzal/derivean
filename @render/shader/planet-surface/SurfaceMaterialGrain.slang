@@ -4,6 +4,7 @@
 #pragma once
 
 #include "planet-surface/SurfaceNoisePrimitives.slang"
+#include "planet-surface/SurfaceRockCleavage.slang"
 
 struct SurfaceMicroReliefSample {
     float3 albedoTintMultiplier;
@@ -55,10 +56,6 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
     float unresolvedVariance = 0.0;
     float macroWarpNoise = 0.0;
-    float mediumNoiseValue = 0.0;
-    float3 mediumNoiseGradient = float3(0.0, 0.0, 0.0);
-    float coarseNoiseValue = 0.0;
-    float3 coarseNoiseGradient = float3(0.0, 0.0, 0.0);
 
     // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
     const float weightFine =
@@ -81,8 +78,6 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float4 sampleMedium = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 19u, 6u, uint3(211u, 131u, 37u));
         signedAlbedoNoise += 0.30 * mediumScalePreference * sampleMedium.x * weightMedium;
         combinedGradientChart += sampleMedium.yzw * (mediumSlopeAmplitude * weightMedium);
-        mediumNoiseValue = sampleMedium.x;
-        mediumNoiseGradient = sampleMedium.yzw;
     }
 
     // Octave 2 (~4.27 m): rock outcrop blocks, talus facets, and wind-scoured snow sastrugi.
@@ -94,8 +89,6 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         signedAlbedoNoise += 0.26 * coarseScalePreference * sampleCoarse.x * weightCoarse;
         combinedGradientChart += sampleCoarse.yzw * (coarseSlopeAmplitude * weightCoarse);
         macroWarpNoise += 0.45 * sampleCoarse.x * weightCoarse;
-        coarseNoiseValue = sampleCoarse.x;
-        coarseNoiseGradient = sampleCoarse.yzw;
     }
 
     // Octave 3 (~22.26 m): broad geological weathering, snowdrift undulations, & lateral strata dip warp.
@@ -133,18 +126,21 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         float strataSignal = 0.0;
         float strataMineralChroma = 0.0;
         if (fineBedWeight > 1.0e-3) {
-            const float2 fineBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 0.85, 41u);
+            const float2 fineBed = evaluateSteppedStratigraphicLedgeOneDimensional(
+                warpedElevationMeters, 0.85, effectiveVerticalFootprintMeters, 41u);
             strataSignal += 0.34 * fineBed.x * fineBedWeight;
             strataLedgeSlope += 0.14 * fineBed.y * fineBedWeight;
         }
         if (mediumBedWeight > 1.0e-3) {
-            const float2 mediumBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 3.50, 179u);
+            const float2 mediumBed = evaluateSteppedStratigraphicLedgeOneDimensional(
+                warpedElevationMeters, 3.50, effectiveVerticalFootprintMeters, 179u);
             strataSignal += 0.46 * mediumBed.x * mediumBedWeight;
             strataMineralChroma += 0.60 * mediumBed.x * mediumBedWeight;
             strataLedgeSlope += 0.44 * mediumBed.y * mediumBedWeight;
         }
         if (broadBedWeight > 1.0e-3) {
-            const float2 broadBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 14.0, 509u);
+            const float2 broadBed = evaluateSteppedStratigraphicLedgeOneDimensional(
+                warpedElevationMeters, 14.0, effectiveVerticalFootprintMeters, 509u);
             strataSignal += 0.36 * broadBed.x * broadBedWeight;
             strataMineralChroma -= 0.45 * broadBed.x * broadBedWeight;
             strataLedgeSlope += 0.52 * broadBed.y * broadBedWeight;
@@ -154,27 +150,17 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float3 mineralTint = float3(1.0 + 0.032 * chromaShift, 1.0 + 0.006 * chromaShift, 1.0 - 0.038 * chromaShift);
         strataAlbedoMultiplier = luminanceBand * mineralTint;
         strataLedgeSlope *= strataWeight * (1.0 - 0.45 * wetness);
-
-        // Subtle vertical rock jointing/fracture crevices on very steep bare rock faces reusing coarse/medium octaves.
-        if (steepness > 0.40 && strataWeight > 0.05) {
-            const float jointMask =
-                smoothstep(0.40, 0.78, steepness) * smoothstep(0.05, 0.15, strataWeight) * (1.0 - 0.45 * wetness);
-            const float coarseCreviceEnvelope = saturate(1.0 - coarseNoiseValue * coarseNoiseValue * 12.75);
-            const float mediumCreviceEnvelope = saturate(1.0 - mediumNoiseValue * mediumNoiseValue * 11.10);
-            const float jointCreviceDepth =
-                (0.65 * coarseCreviceEnvelope * coarseCreviceEnvelope * weightCoarse +
-                 0.35 * mediumCreviceEnvelope * mediumCreviceEnvelope * weightMedium) * jointMask;
-            const float3 coarseJointDerivative = float3(coarseNoiseGradient.x, 0.15 * coarseNoiseGradient.y, coarseNoiseGradient.z) *
-                (0.085 * coarseCreviceEnvelope * coarseNoiseValue * weightCoarse);
-            const float3 mediumJointDerivative = float3(mediumNoiseGradient.x, 0.15 * mediumNoiseGradient.y, mediumNoiseGradient.z) *
-                (0.055 * mediumCreviceEnvelope * mediumNoiseValue * weightMedium);
-            combinedGradientChart += (coarseJointDerivative + mediumJointDerivative) * (4.0 * jointMask);
-            strataAlbedoMultiplier *= (1.0 - 0.18 * jointCreviceDepth);
-        }
     }
 
+    const RockCleavageReliefSample cleavageRelief = evaluateExposedBedrockCleavageRelief(
+        biasedVoxelCell, voxelFraction, surfaceNormalUnit, radialUpUnit, effectiveFootprintMeters,
+        effectiveVerticalFootprintMeters, eyeDistanceMeters, float4(surfaceOpticalChannels.xyz, snowIceCover),
+        clampedGrainScale);
+    combinedGradientChart += cleavageRelief.cleavageGradientChart;
+    unresolvedVariance += cleavageRelief.unresolvedCleavageVariance;
+
     const float grainAlbedoScale = clamp(1.0 + 0.16 * signedAlbedoNoise * (1.0 - 0.55 * snowIceCover), 0.84, 1.16);
-    result.albedoTintMultiplier = grainAlbedoScale * strataAlbedoMultiplier;
+    result.albedoTintMultiplier = grainAlbedoScale * strataAlbedoMultiplier * cleavageRelief.albedoMultiplier;
     result.unresolvedNormalVariance = unresolvedVariance;
 
     // Project chart-space analytical gradient and horizontal strata ledge derivative onto surface tangent plane.
