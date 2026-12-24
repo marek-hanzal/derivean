@@ -174,7 +174,9 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float chromaShift = clamp(strataMineralChroma * strataWeight, -1.0, 1.0);
         const float3 mineralTint = float3(1.0 + 0.032 * chromaShift, 1.0 + 0.006 * chromaShift, 1.0 - 0.038 * chromaShift);
         strataAlbedoMultiplier = luminanceBand * mineralTint;
-        strataLedgeSlope *= strataWeight * (1.0 - 0.45 * wetness);
+        const float beddedFabricLedgeBoost =
+            1.0 + 0.35 * evaluateBeddedRockFabricWeight(clampedGrainScale, surfaceOpticalChannels.x);
+        strataLedgeSlope *= strataWeight * beddedFabricLedgeBoost * (1.0 - 0.45 * wetness);
     }
 
     const RockCleavageReliefSample cleavageRelief = evaluateExposedBedrockCleavageRelief(
