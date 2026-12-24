@@ -6,6 +6,9 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "planet-surface/fn/AcquirePlanetWaterSurfacePipeline.hpp"
+#include "planet-surface/fn/BuildAtmosphereLookupUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
@@ -961,6 +964,40 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return passed;
 }
 
+[[nodiscard]] bool verifyAtmosphereLookupAndWaterInteriorContract(render::device::GraphicsDevice& graphicsDevice) {
+    using namespace render::world;
+    SDL_GPUGraphicsPipeline* shorelinePipeline = acquirePlanetWaterSurfacePipeline(
+        graphicsDevice, hdrSceneTextureFormat, PlanetWaterSurfacePipelineKind::Shoreline);
+    SDL_GPUGraphicsPipeline* interiorPipeline = acquirePlanetWaterSurfacePipeline(
+        graphicsDevice, hdrSceneTextureFormat, PlanetWaterSurfacePipelineKind::Interior);
+    const bool distinctWaterPipelines =
+        shorelinePipeline != nullptr && interiorPipeline != nullptr && shorelinePipeline != interiorPipeline;
+
+    const glm::vec3 earthAfterglow = evaluateNormalizedSunsetAfterglowRgb(0.097f);
+    const bool warmSunsetAfterglow = std::abs(earthAfterglow.x - 1.0f) < 1.0e-5f &&
+                                     earthAfterglow.x > earthAfterglow.y && earthAfterglow.y > earthAfterglow.z &&
+                                     earthAfterglow.z >= 0.0f;
+
+    PlanetSurfaceUniforms firstUniforms{};
+    firstUniforms.eyeMetersAndRadius = {0.0f, 10.0f, 0.0f, 6'371'000.0f};
+    firstUniforms.solarIrradianceAndLightingOptions = {1.0f, 1.0f, 1.0f, 8400.0f};
+    firstUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry = {0.042f, 0.097f, 0.240f, 0.74f};
+    const AtmosphereTransmittanceBakeUniforms firstBake = buildAtmosphereTransmittanceBakeUniforms(firstUniforms, true);
+    PlanetSurfaceUniforms secondUniforms = firstUniforms;
+    secondUniforms.solarIrradianceAndLightingOptions.w = 12000.0f;
+    const AtmosphereTransmittanceBakeUniforms secondBake =
+        buildAtmosphereTransmittanceBakeUniforms(secondUniforms, true);
+
+    const bool cacheDetectsChanges = didAtmosphereTransmittanceBakeUniformsChange(false, firstBake, firstBake) &&
+                                     !didAtmosphereTransmittanceBakeUniformsChange(true, firstBake, firstBake) &&
+                                     didAtmosphereTransmittanceBakeUniformsChange(true, firstBake, secondBake);
+    std::printf("[surface-lighting] atmosphere-lookup-and-water-interior distinctPipelines=%d "
+                "afterglow=(%.3f,%.3f,%.3f) cacheValid=%d\n",
+                distinctWaterPipelines ? 1 : 0, earthAfterglow.x, earthAfterglow.y, earthAfterglow.z,
+                cacheDetectsChanges ? 1 : 0);
+    return distinctWaterPipelines && warmSunsetAfterglow && cacheDetectsChanges;
+}
+
 } // namespace
 
 bool verifySurfaceLighting(render::device::GraphicsDevice&) {
@@ -984,6 +1021,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyPartialMeltOceanHorizonContinuity();
             passed &= verifyBolideAndMagmaCrustAmbientUniformIsolation();
             passed &= verifyOceanFresnelAndOvercastExposureContract(headless, renderer, skyTextures);
+            passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
         }
         skyTextures.release();
         renderer.release();

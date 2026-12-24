@@ -2,6 +2,7 @@
 // output resolve shared across PlanetSurface, DynamicSurfaceVoxel, and VolumetricPlume fragment shaders.
 #pragma once
 
+#include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/SkyAtmosphericShell.slang"
 
@@ -28,6 +29,74 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
         atmosphericSkyDomeTint * (optics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
                                   solarIrradianceScale * skyDomeOcclusionFactor) +
         thermalSkyDomeAmbient;
+}
+
+void evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
+    Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
+    float3 surfaceNormalUnit, float3 sunDirectionUnit, float planetRadiusMeters, float densityScaleHeightMeters,
+    float atmospherePressureScale, float solarAngularRadiusRadians, float solarIrradianceScale,
+    float solarElevationFactor, float horizonSkyVisibility, float skyDomeOcclusionFactor,
+    AtmosphericOpticalUniforms optics, bool daylightEnabled, out float3 directSunTransmittanceOut,
+    out float3 atmosphericSkyDomeBoostOut
+) {
+    directSunTransmittanceOut = float3(1.0, 1.0, 1.0);
+    atmosphericSkyDomeBoostOut = float3(0.0, 0.0, 0.0);
+    if (!daylightEnabled || atmospherePressureScale <= 0.0) {
+        return;
+    }
+    if (lookupUniforms.aerialRangeAndLookupFlags.w <= 0.5) {
+        evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
+            surfacePointMeters, surfaceNormalUnit, sunDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+            atmospherePressureScale, solarAngularRadiusRadians, solarIrradianceScale, solarElevationFactor,
+            horizonSkyVisibility, skyDomeOcclusionFactor, optics, daylightEnabled, directSunTransmittanceOut,
+            atmosphericSkyDomeBoostOut
+        );
+        return;
+    }
+    const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
+    const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
+    const float solarZenithCosine = clamp(dot(surfacePointMeters / surfaceRadiusMeters, sunDirectionUnit), -1.0, 1.0);
+    directSunTransmittanceOut = sampleAtmosphereDirectTransmittanceLookup(
+        directTransmittanceTexture, surfaceAltitudeMeters, solarZenithCosine, planetRadiusMeters,
+        densityScaleHeightMeters
+    );
+    const float3 atmosphericSkyDomeTint = evaluateSurfaceAtmosphericSkyDomeTintFromTransmittance(
+        surfacePointMeters, surfaceNormalUnit, sunDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+        optics, horizonSkyVisibility, directSunTransmittanceOut, lookupUniforms.normalizedAfterglowAndReserved.xyz
+    );
+    const float3 thermalSkyDomeAmbient = evaluateThermalSkyDomeAmbient(optics) * skyDomeOcclusionFactor;
+    atmosphericSkyDomeBoostOut =
+        atmosphericSkyDomeTint * (optics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
+                                  solarIrradianceScale * skyDomeOcclusionFactor) +
+        thermalSkyDomeAmbient;
+}
+
+float3 evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
+    Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
+    float3 moonDirectionUnit, float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
+    AtmosphericOpticalUniforms optics, float3 lunarTintRgb, float directMoonVisibility, float lunarIrradianceScale,
+    out float3 directMoonTransmittanceOut
+) {
+    directMoonTransmittanceOut = float3(1.0, 1.0, 1.0);
+    if (directMoonVisibility <= 0.0 || lunarIrradianceScale <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    if (atmospherePressureScale > 0.0 && lookupUniforms.aerialRangeAndLookupFlags.w > 0.5) {
+        const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
+        const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
+        const float lunarZenithCosine =
+            clamp(dot(surfacePointMeters / surfaceRadiusMeters, moonDirectionUnit), -1.0, 1.0);
+        directMoonTransmittanceOut = sampleAtmosphereDirectTransmittanceLookup(
+            directTransmittanceTexture, surfaceAltitudeMeters, lunarZenithCosine, planetRadiusMeters,
+            densityScaleHeightMeters
+        );
+    } else {
+        directMoonTransmittanceOut = evaluateSurfaceAtmosphericDirectTransmittance(
+            surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+            atmospherePressureScale, 0.0085, optics
+        );
+    }
+    return lunarTintRgb * directMoonTransmittanceOut * (directMoonVisibility * lunarIrradianceScale);
 }
 
 // Evaluates linear RGB lunar light chromaticity: cool silver-white moonlight outside eclipse, smoothly transitioning

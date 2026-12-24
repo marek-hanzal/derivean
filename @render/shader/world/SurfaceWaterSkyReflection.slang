@@ -13,7 +13,8 @@ float3 evaluateWaterReflectedSkyRadiance(
     float3 sunDirectionUnit, float solarIrradianceScale, float solarEclipseVisibility, float horizonFraction,
     float3 directSunTransmittance, float3 moonDirection, float lunarIrradianceScale, float3 directLunarLightTint,
     float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
-    float skyDomeOcclusionFactor, AtmosphericOpticalUniforms optics, bool daylightEnabled
+    float skyDomeOcclusionFactor, AtmosphericOpticalUniforms optics, bool daylightEnabled,
+    float3 precomputedDirectMoonTransmittance = float3(-1.0, -1.0, -1.0)
 ) {
     if (atmospherePressureScale <= 0.0 || !daylightEnabled) {
         return float3(0.0, 0.0, 0.0);
@@ -99,10 +100,12 @@ float3 evaluateWaterReflectedSkyRadiance(
                 evaluateHenyeyGreensteinPhase(cosineReflectionToMoon, unpackedOptics.mieAsymmetry),
                 1.5 * atmosphericInverseFourPi
             );
-            const float3 directMoonTransmittance = evaluateSurfaceAtmosphericDirectTransmittance(
-                surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
-                atmospherePressureScale, 0.0085, optics
-            );
+            const float3 directMoonTransmittance = precomputedDirectMoonTransmittance.x >= 0.0
+                ? precomputedDirectMoonTransmittance
+                : evaluateSurfaceAtmosphericDirectTransmittance(
+                      surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+                      atmospherePressureScale, 0.0085, optics
+                  );
             const float lunarOvercastWeight = smoothstep(0.35, 0.85, unpackedOptics.multiScatterWeight);
             const float lunarOvercastTransmission = 1.0 - lunarOvercastWeight;
             const float3 lunarSingleScatterSky =

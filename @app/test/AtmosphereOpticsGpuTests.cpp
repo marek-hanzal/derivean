@@ -113,7 +113,7 @@ namespace {
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
     const render::world::AtmosphericOpticalUniforms& atmosphericOptics, std::uint32_t widthPixels,
-    std::uint32_t heightPixels, bool daylightEnabled = true) {
+    std::uint32_t heightPixels, bool daylightEnabled = true, std::optional<SDL_Rect> customViewport = std::nullopt) {
     constexpr double planetRadiusMeters = 6'371'000.0;
 
     engine::surfaceExplorer::SurfaceChunkStream stream{};
@@ -125,12 +125,15 @@ namespace {
         atmosphereState.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals);
     options.atmosphericScaleHeightMeters = static_cast<float>(atmosphereState.scaleHeightMeters);
     options.atmosphericOptics = atmosphericOptics;
+    options.viewport = customViewport;
 
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
     if (depthTarget == nullptr) {
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
     }
-    const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+    const float aspectRatio = (customViewport && customViewport->w > 0 && customViewport->h > 0)
+                                  ? (static_cast<float>(customViewport->w) / static_cast<float>(customViewport->h))
+                                  : (static_cast<float>(widthPixels) / static_cast<float>(heightPixels));
     auto image =
         readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                      [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
@@ -1987,6 +1990,29 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     halfResolutionMountainMaxColumnSeam < 7.0 && halfResolutionPitchZeroStepExcess < 2.5 &&
                     halfResolutionOpaqueSunGhost < 1.5 && halfResolutionDualCrossingGhost < 3.0;
 
+                // Sub-viewport froxel UV alignment check: offset 240x150 viewport inside a 320x200 target must match
+                // a full 240x150 render of golden-hour atmospheric terrain with zero froxel coordinate shift.
+                const auto fullViewportSunsetFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                    headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, sunsetSunLayout,
+                    modernEarthState, clearModernOptics, 240U, 150U, true);
+                const auto offsetSubViewportSunsetFrame = renderSurfaceSkyWithAtmosphereAtResolution(
+                    headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, sunsetSunLayout,
+                    modernEarthState, clearModernOptics, 320U, 200U, true, SDL_Rect{40, 25, 240, 150});
+                bool froxelSubViewportAligned = false;
+                if (fullViewportSunsetFrame && offsetSubViewportSunsetFrame) {
+                    const auto fullPatch = measureSurfacePatchColor(*fullViewportSunsetFrame, 80, 60, 80, 50);
+                    const auto offsetPatch =
+                        measureSurfacePatchColor(*offsetSubViewportSunsetFrame, 40 + 80, 25 + 60, 80, 50);
+                    const double maximumChannelDelta = std::max({std::abs(offsetPatch.meanRed - fullPatch.meanRed),
+                                                                 std::abs(offsetPatch.meanGreen - fullPatch.meanGreen),
+                                                                 std::abs(offsetPatch.meanBlue - fullPatch.meanBlue)});
+                    froxelSubViewportAligned = fullPatch.meanRed > 15.0 && maximumChannelDelta < 1.5;
+                    std::printf("[atmosphere-optics] froxel-subviewport full=(%.1f,%.1f,%.1f) offset=(%.1f,%.1f,%.1f) "
+                                "maxDelta=%.3f\n",
+                                fullPatch.meanRed, fullPatch.meanGreen, fullPatch.meanBlue, offsetPatch.meanRed,
+                                offsetPatch.meanGreen, offsetPatch.meanBlue, maximumChannelDelta);
+                }
+
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
@@ -1994,7 +2020,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                          shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
                          cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean &&
                          mountainHorizonCloudsSeamless && cloudAntiTilingDecorrelated &&
-                         halfResolutionSkyUpsamplingClean;
+                         halfResolutionSkyUpsamplingClean && froxelSubViewportAligned;
             }
         }
         globeBuffers.release();

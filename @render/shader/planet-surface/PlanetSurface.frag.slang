@@ -1,3 +1,4 @@
+#include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceFaceCoordinates.slang"
@@ -12,21 +13,23 @@
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
+ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 [[vk::binding(5, 2)]] Sampler2D oceanWaveSwellFieldTexture : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler2D oceanWaveChopFieldTexture : register(t6, space2) : register(s6, space2);
+[[vk::binding(7, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t7, space2) : register(s7, space2);
+[[vk::binding(8, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t8, space2) : register(s8, space2);
+[[vk::binding(9, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t9, space2) : register(s9, space2);
 
-// Strictly matte Lambertian diffuse reflectance on solid rock/ice/magma and dielectric water Fresnel + Cox-Munk
-// glitter on open liquid water, driven by authoritative Voronoi albedo, passive matte micro-grain, multi-ring
-// heightfield horizon shadows (Max 1988), direct physical Moonlight (Russell 1916; Kieffer & Stone 2005),
-// world-space horizon ambient occlusion (Jimenez et al. 2016), unified 1-bounce colored global illumination
-// (sunlit rock + moonlit rock + incandescent lava), Planck blackbody emission, matte handheld flashlight,
-// optional atmospheric shell, and 16.5 exposure-value AgX tone mapping.
+// Matte Lambertian solid rock/ice/magma + dielectric water Fresnel/Cox-Munk with heightfield horizon shadows
+// (Max 1988), Moonlight (Russell 1916; Kieffer & Stone 2005), horizon AO/1-bounce GI (Jimenez et al. 2016),
+// Planck blackbody emission, froxel aerial perspective (Hillaire 2020), and AgX tone mapping (docs/credits.md).
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
@@ -45,8 +48,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
     const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition;
     const float3 sunDirection = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
-
-    // Weight direct sunlight by the analytical fraction of the solar disc above the local spherical horizon.
     const float horizonFraction = hasSolarDisc ?
         evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUp) :
         (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
@@ -60,9 +61,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
     const float matteAlbedoGrainScale =
         evaluateSurfaceMatteAlbedoGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
-
-    // Strictly Lambertian diffuse illumination on solid rock/ice/magma; dielectric Fresnel + Cox-Munk glitter on water.
-    // Surfaces inside rock overhang cavities receive physical sky and sun roof occlusion while keeping flashlight lighting.
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     const float waterWeight = saturate(input.liquidWaterFraction);
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
@@ -73,8 +71,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, sunDirection,
             planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
             baseClipmapRingIndex);
-        // Fast analytic planetary cloud-deck shadow attenuation (2-octave macro weather lookup, zero raymarch loop,
-        // coherent with both sky volumetric clouds and orbital ThermalGlobe cloud shadows).
         if (atmospherePressureScale > 0.0) {
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -88,6 +84,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 directLunarLightTint = evaluateSurfaceLunarLightTintRgb(
         uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
+    float3 directMoonTransmittance = float3(-1.0, -1.0, -1.0);
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
@@ -108,10 +105,14 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
                     planetRadiusMeters, surfaceElevationMeters, uniforms.atmosphericOptics);
             }
         }
-        directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPi(
-            surfacePointMeters, moonDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-            atmospherePressureScale, uniforms.atmosphericOptics, directLunarLightTint, directMoonVisibility,
-            lunarIrradianceScale);
+        directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
+            atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, moonDirectionUnit,
+            planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+            uniforms.atmosphericOptics, directLunarLightTint, directMoonVisibility, lunarIrradianceScale,
+            directMoonTransmittance);
+        if (directMoonVisibility <= 0.0) {
+            directMoonTransmittance = float3(-1.0, -1.0, -1.0);
+        }
         directMoonIrradiance = directMoonIrradianceOverPi * moonFacing;
     }
 
@@ -122,8 +123,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
 
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
-    // Smoothly fade voxel-riser contrast and voxel grid overlay across the continuous geomorph range
-    // (preserving full close-range voxel riser legibility with zero L-shaped LOD ring seam).
     const float geomorphStartMeters = uniforms.geomorphAndOutputParameters.x;
     const float geomorphEndMeters = uniforms.geomorphAndOutputParameters.y;
     const float closeRiserDetailWeight = geomorphEndMeters > geomorphStartMeters
@@ -135,8 +134,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    // Keep airless vacuum and deep night ambient unchanged; under sunlit atmospheres, let physical spectral sky-dome
-    // irradiance carry the daylight ambient rather than washing out golden hour and twilight shadows with white fill.
     const float atmosphericWhiteFloorScale =
         daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
     const float baseAmbientIrradiance =
@@ -150,13 +147,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
-    evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
-        surfacePointMeters, surfaceNormal, sunDirection, planetRadiusMeters,
-        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+    evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, surfaceNormal,
+        sunDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, horizonSkyVisibility, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
-        directSunTransmittance, atmosphericSkyDomeBoost
-    );
+        directSunTransmittance, atmosphericSkyDomeBoost);
     const float3 diffuseSkyAndBounceIrradiance =
         (daylightEnabled
              ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost)
@@ -194,7 +190,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             uniforms.solarIrradianceAndLightingOptions.x, solarEclipseVisibility, horizonFraction,
             directSunTransmittance, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
             directLunarLightTint, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-            atmospherePressureScale, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled);
+            atmospherePressureScale, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
+            directMoonTransmittance);
         waterEnvironmentDome.skyDomeDiffuseIrradianceRgb = diffuseSkyAndBounceIrradiance;
         waterEnvironmentDome.emissiveSkyPhenomenaRadianceRgb = float3(0.0, 0.0, 0.0);
 
@@ -218,13 +215,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             matteAlbedo, waterNormal, viewDirectionUnit, waterEffectiveRoughness, waterEnvironmentDome, waterLights);
         reflectedRadiance = lerp(matteReflectedRadiance, waterReflectedRadiance, waterWeight);
     }
-    // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
-    // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.
     const float thermalStepRelief =
         lerp(1.0, lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
-    const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspective(
-        volumetricCloudShapeTexture, volumetricCloudDetailTexture, reflectedRadiance + emissionRadiance,
+    const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+        volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
+        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + emissionRadiance,
         surfacePointMeters, input.surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
         uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
         uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,
@@ -232,15 +228,11 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
-        uniforms.cascadeAnchorSurfacePointAndReserved.w
-    );
-
+        uniforms.cascadeAnchorSurfacePointAndReserved.w);
     const float voxelGridDarkeningWeight =
         (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001)
             ? (closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * (1.0 - 0.90 * waterWeight))
             : 0.0;
-    return resolveSurfaceDisplayOutput(
-        surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.geomorphAndOutputParameters.z > 0.5,
-        voxelGridDarkeningWeight
-    );
+    return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale,
+                                       uniforms.geomorphAndOutputParameters.z > 0.5, voxelGridDarkeningWeight);
 }
