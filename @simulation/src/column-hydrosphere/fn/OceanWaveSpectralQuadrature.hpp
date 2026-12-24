@@ -151,8 +151,12 @@ inline void ensurePreparedJonswapQuadratureCache(PreparedJonswapQuadratureCache&
     ensurePreparedJonswapQuadratureCache(quadratureCache, query.peakWavePeriodSeconds, gravity,
                                          effectiveFilterWidthMeters);
 
-    const bool deepOpenWaterFastPath = !applyIceAttenuation && !applyFloeHeaveTransfer &&
-                                       (minimumSpectralDeepWavenumberRadiansPerMeter * depthMeters >= 12.0);
+    // When swell is suppressed (chop-only dynamic corners, k >= oceanWaveCrossoverLowerWavenumber = 2*pi/36 m),
+    // tanh(k * d) >= 0.999988 once k_lower * d >= 6.0 (d >= ~34.4 m vs 489 m), avoiding ~17,000 coastal tanh calls.
+    const bool deepOpenWaterFastPath =
+        !applyIceAttenuation && !applyFloeHeaveTransfer &&
+        (query.suppressResolvedSwellScale ? (oceanWaveCrossoverLowerWavenumber * depthMeters >= 6.0)
+                                          : (minimumSpectralDeepWavenumberRadiansPerMeter * depthMeters >= 12.0));
     transfer.peakWavenumberRadiansPerMeter = quadratureCache.peakWavenumberRadiansPerMeter;
     transfer.rootSurfaceGravity = quadratureCache.rootSurfaceGravity;
 

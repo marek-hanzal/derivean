@@ -160,3 +160,80 @@ float3 evaluateWaterSurfaceRadiance(
         (environmentDome.skyDomeReflectionRadianceRgb + environmentDome.emissiveSkyPhenomenaRadianceRgb);
     return subsurfaceRadianceRgb + reflectedEnvironmentRadianceRgb + directLights.directSpecularRadianceRgb;
 }
+
+float evaluateModularGridPhaseCycles(
+    uint originCellCount, float localMeters, float cyclesPerMeter, float metersPerCell
+) {
+    const float cyclesPerCell = cyclesPerMeter * metersPerCell;
+    return frac(
+        frac(float(originCellCount & 255u) * cyclesPerCell) +
+        frac(float((originCellCount >> 8u) & 255u) * frac(256.0 * cyclesPerCell)) +
+        frac(float(originCellCount >> 16u) * frac(65536.0 * cyclesPerCell)) +
+        localMeters * cyclesPerMeter
+    );
+}
+
+// Physical sub-voxel atmospheric micro-capillary wavelets (wavelengths 0.22, 0.15, 0.105, 0.072 m < 0.25 m voxel,
+// amplitude < 1.5 mm, dispersion omega = sqrt(g * k + (gamma / rho) * k^3) with gamma / rho = 7.28e-5 m^3/s^2).
+// Produces Cox & Munk (1954) clean-water baseline slope RMS ~0.048 rad with rebase-invariant coordinates and
+// zero texture fetches, transferring sub-pixel variance into Toksvig roughness past ~35..75 m.
+void applySubVoxelAtmosphericMicroCapillaryWavelets(
+    uint2 originCells, float2 localChartMeters, float metersPerCell, float elapsedSeconds, float eyeDistanceMeters,
+    float atmospherePressureScale, float shorelineContactOcclusion, float3 radialUpUnit, float3 viewDirectionUnit,
+    inout float3 waterNormalUnitInOut, inout float unresolvedSlopeVarianceInOut
+) {
+    const float microCapillaryGate =
+        smoothstep(0.0, 0.15, atmospherePressureScale) * (1.0 - 0.50 * saturate(shorelineContactOcclusion));
+    if (microCapillaryGate <= 1.0e-4) {
+        return;
+    }
+    static const float4 waveletWavelengthsMeters = float4(0.22, 0.15, 0.105, 0.072);
+    static const float4 waveletFrequenciesHertz = float4(2.6715916, 3.2466446, 3.9063601, 4.7856978);
+    static const float4 waveletSlopeAmplitudes = float4(0.038, 0.035, 0.033, 0.029);
+    static const float4 waveletPhaseOffsetsCycles = float4(0.17, 0.43, 0.71, 0.89);
+    static const float2 waveletDirections[4] = {
+        float2(0.9523336, 0.3050587), float2(0.3716625, 0.9283679),
+        float2(-0.4874815, 0.8731333), float2(-0.9204501, 0.3908599),
+    };
+    const float4 resolveWeights = float4(
+        1.0 - smoothstep(35.0, 75.0, eyeDistanceMeters), 1.0 - smoothstep(26.0, 58.0, eyeDistanceMeters),
+        1.0 - smoothstep(18.0, 44.0, eyeDistanceMeters), 1.0 - smoothstep(12.0, 32.0, eyeDistanceMeters)
+    );
+    const float4 gatedSlopeAmplitudes = waveletSlopeAmplitudes * microCapillaryGate;
+    const float4 componentVariances = 0.5 * gatedSlopeAmplitudes * gatedSlopeAmplitudes;
+    unresolvedSlopeVarianceInOut +=
+        dot(componentVariances, max(float4(1.0, 1.0, 1.0, 1.0) - resolveWeights * resolveWeights, 0.0));
+    if (resolveWeights.x <= 1.0e-4) {
+        return;
+    }
+    float2 microSlope = float2(0.0, 0.0);
+    [unroll]
+    for (int componentIndex = 0; componentIndex < 4; ++componentIndex) {
+        const float resolveWeight = resolveWeights[componentIndex];
+        if (resolveWeight <= 1.0e-4) {
+            continue;
+        }
+        const float inverseWavelength = 1.0 / waveletWavelengthsMeters[componentIndex];
+        const float2 direction = waveletDirections[componentIndex];
+        const float phaseEast = evaluateModularGridPhaseCycles(
+            originCells.x, localChartMeters.x, direction.x * inverseWavelength, metersPerCell);
+        const float phaseSouth = evaluateModularGridPhaseCycles(
+            originCells.y, localChartMeters.y, direction.y * inverseWavelength, metersPerCell);
+        const float timeCycles = frac(elapsedSeconds * waveletFrequenciesHertz[componentIndex]);
+        const float phaseRadians =
+            (2.0 * atmosphericPi) * frac(phaseEast + phaseSouth - timeCycles + waveletPhaseOffsetsCycles[componentIndex]);
+        microSlope += direction * (gatedSlopeAmplitudes[componentIndex] * resolveWeight * cos(phaseRadians));
+    }
+    const float3 tangentEastUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
+    const float3 tangentSouthUnit = normalize(cross(tangentEastUnit, radialUpUnit));
+    float3 perturbedNormal =
+        normalize(waterNormalUnitInOut - (microSlope.x * tangentEastUnit + microSlope.y * tangentSouthUnit));
+    if (dot(perturbedNormal, radialUpUnit) < 0.25) {
+        perturbedNormal = normalize(lerp(perturbedNormal, radialUpUnit, 0.5));
+    }
+    const float normalDotView = dot(perturbedNormal, viewDirectionUnit);
+    if (normalDotView < 0.02) {
+        perturbedNormal = normalize(perturbedNormal + viewDirectionUnit * (0.02 - normalDotView));
+    }
+    waterNormalUnitInOut = perturbedNormal;
+}

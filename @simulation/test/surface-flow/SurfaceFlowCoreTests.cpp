@@ -830,6 +830,117 @@ void checkColdBedRemeltingHighCflAndThinFilmConservation(int& failures) {
     }
 }
 
+void checkSemiImplicitThetaSchemeWavePreservation(int& failures) {
+    // Casulli & Cattani (1994): semi-implicit theta = 0.55 preserves < 1e-12 volume conservation, cuts numerical
+    // amplitude decay dramatically vs backward Euler (theta = 1.0) on a 28 m standing/traveling wave, stays
+    // unconditionally stable (non-amplifying), and reduces conjugate-gradient solver iterations.
+    constexpr std::uint32_t cellCount = 140U; // 10 wavelengths at 28 m / 2 m = 14 cells per wavelength
+    constexpr double cellSpacingMeters = 2.0;
+    constexpr double wavelengthMeters = 28.0;
+    constexpr double baseDepthMeters = 10.0;
+    constexpr double gravityMetersPerSecondSquared = 9.81;
+    constexpr double waveAmplitudeMeters = 0.15;
+    constexpr double stepDurationSeconds = 0.05;
+    constexpr int stepCount = 160; // 8.0 s (~2.8 wave periods)
+
+    auto graph = buildRegularGridSurfaceFlowGraph(cellCount, 1U, cellSpacingMeters);
+    requireSimulationCondition(failures, graph.has_value(), "Theta-scheme wave channel graph builds cleanly");
+    if (!graph) {
+        return;
+    }
+
+    const auto runStandingSinusoidalWave = [&](double requestedTheta) {
+        SurfaceFlowState state{};
+        state.cells.resize(cellCount);
+        state.edgeUnitDischargesSquareMetersPerSecond.assign(graph->edges.size(), 0.0);
+        const double wavenumber = (2.0 * 3.14159265358979323846) / wavelengthMeters;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double coordinateMeters = (static_cast<double>(cellIndex) + 0.5) * cellSpacingMeters;
+            const double perturbationMeters = waveAmplitudeMeters * std::cos(wavenumber * coordinateMeters);
+            auto cell = makeSilicateLikeCell(0.0, baseDepthMeters + perturbationMeters, 2200.0);
+            cell.liquidViscosityPascalSeconds = 1.0e-3;
+            cell.gravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+            state.cells[cellIndex] = cell;
+        }
+        SurfaceFlowConfiguration configuration{};
+        configuration.turbulentDragCoefficient = 0.0;
+        configuration.freeSurfaceImplicitnessTheta = requestedTheta;
+        configuration.enableThermalEvolution = false;
+        configuration.enablePhaseExchange = false;
+        configuration.enableViscousHeating = false;
+
+        SurfaceFlowWorkspace workspace{};
+        double maximumVolumeError = 0.0;
+        double initialMechanicalEnergy = 0.0;
+        double finalMechanicalEnergy = 0.0;
+        std::uint64_t totalLinearIterations = 0U;
+        const auto computeChannelWaveEnergy = [&]() {
+            double potentialEnergy = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double deviation = state.cells[cellIndex].mobileDepthMeters - baseDepthMeters;
+                potentialEnergy += 0.5 * gravityMetersPerSecondSquared * deviation * deviation * cellSpacingMeters;
+            }
+            double kineticEnergy = 0.0;
+            for (std::size_t edgeIndex = 0U; edgeIndex < graph->edges.size(); ++edgeIndex) {
+                const double discharge = state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex];
+                kineticEnergy += 0.5 * (discharge * discharge / baseDepthMeters) * cellSpacingMeters;
+            }
+            return potentialEnergy + kineticEnergy;
+        };
+        initialMechanicalEnergy = computeChannelWaveEnergy();
+        bool allStepsSucceeded = true;
+        for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+            auto ledger = evolveSurfaceFlow(*graph, state, stepDurationSeconds, configuration, workspace);
+            if (!ledger) {
+                allStepsSucceeded = false;
+                break;
+            }
+            maximumVolumeError = std::max(maximumVolumeError, ledger->relativeVolumeConservationError);
+            totalLinearIterations += ledger->linearSolverIterations;
+        }
+        finalMechanicalEnergy = computeChannelWaveEnergy();
+        const double retainedAmplitudeRatio = std::sqrt(std::max(finalMechanicalEnergy, 0.0) / initialMechanicalEnergy);
+        struct Outcome {
+            bool succeeded = false;
+            double maximumVolumeError = 1.0;
+            double retainedAmplitudeRatio = 0.0;
+            std::uint64_t totalLinearIterations = 0U;
+        };
+        return Outcome{allStepsSucceeded, maximumVolumeError, retainedAmplitudeRatio, totalLinearIterations};
+    };
+
+    const auto backwardEulerOutcome = runStandingSinusoidalWave(1.0);
+    const auto semiImplicitOutcome = runStandingSinusoidalWave(0.55);
+    const auto clampedLowOutcome = runStandingSinusoidalWave(0.10);
+
+    if (currentTest.verbose) {
+        std::printf("  [theta-scheme] theta=1.00 ampRatio=%.4f iters=%llu volErr=%.3e | "
+                    "theta=0.55 ampRatio=%.4f iters=%llu volErr=%.3e | theta=0.10(clamped) ampRatio=%.4f\n",
+                    backwardEulerOutcome.retainedAmplitudeRatio,
+                    static_cast<unsigned long long>(backwardEulerOutcome.totalLinearIterations),
+                    backwardEulerOutcome.maximumVolumeError, semiImplicitOutcome.retainedAmplitudeRatio,
+                    static_cast<unsigned long long>(semiImplicitOutcome.totalLinearIterations),
+                    semiImplicitOutcome.maximumVolumeError, clampedLowOutcome.retainedAmplitudeRatio);
+    }
+
+    requireSimulationCondition(
+        failures, backwardEulerOutcome.succeeded && semiImplicitOutcome.succeeded && clampedLowOutcome.succeeded,
+        "Semi-implicit theta-scheme steps succeed across [0.5, 1.0] and clamped inputs");
+    requireSimulationCondition(failures, semiImplicitOutcome.maximumVolumeError < 1.0e-12,
+                               "Semi-implicit theta = 0.55 conserves volume to < 1e-12");
+    requireSimulationCondition(
+        failures,
+        semiImplicitOutcome.retainedAmplitudeRatio > backwardEulerOutcome.retainedAmplitudeRatio * 2.0 &&
+            semiImplicitOutcome.retainedAmplitudeRatio > 0.70 && semiImplicitOutcome.retainedAmplitudeRatio <= 1.001,
+        "Semi-implicit theta = 0.55 preserves >2x amplitude vs theta = 1.0 without instability");
+    requireSimulationCondition(
+        failures, clampedLowOutcome.retainedAmplitudeRatio <= 1.005 && clampedLowOutcome.maximumVolumeError < 1.0e-12,
+        "Out-of-range theta < 0.5 clamps safely to 0.5 without blowing up");
+    requireSimulationCondition(failures,
+                               semiImplicitOutcome.totalLinearIterations < backwardEulerOutcome.totalLinearIterations,
+                               "Semi-implicit theta = 0.55 reduces conjugate-gradient linear solver iterations");
+}
+
 } // namespace
 
 int runSurfaceFlowCoreTests() {
@@ -843,6 +954,7 @@ int runSurfaceFlowCoreTests() {
     checkZeroForcingQuiescentBasin(failures);
     checkKnownImpulseAndMultiSubstepLedgerAggregation(failures);
     checkColdBedRemeltingHighCflAndThinFilmConservation(failures);
+    checkSemiImplicitThetaSchemeWavePreservation(failures);
     return failures;
 }
 

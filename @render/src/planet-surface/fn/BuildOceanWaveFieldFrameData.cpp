@@ -1,7 +1,8 @@
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 
-#include "column-hydrosphere/fn/ExportOceanWaveGpuField.hpp"
+#include "planet-surface/fn/OceanWaveGpuExportCache.hpp"
 #include "planet-surface/fn/ProbeCoastalOceanWaveState.hpp"
+#include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -29,6 +30,7 @@ constexpr double primaryCapillaryCosineAngle = 0.9205048534524404;
 constexpr double primaryCapillarySineAngle = 0.39073112848927377;
 constexpr double secondaryCapillaryCosineAngle = 0.8571673007021123;
 constexpr double secondaryCapillarySineAngle = -0.5150380749100542;
+constexpr double localFlowFarFieldHandoffDurationSeconds = 12.0;
 
 [[nodiscard]] float wrapPhaseCycleFloat(double coordinateMeters, double patchLengthMeters) noexcept {
     const double normalized = coordinateMeters / std::max(patchLengthMeters, 1.0);
@@ -56,8 +58,18 @@ constexpr double secondaryCapillarySineAngle = -0.5150380749100542;
 } // namespace
 
 OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& explorer, const SurfaceExplorerView& view,
-                                                     double radiusMeters, const SurfaceRelief* relief) noexcept {
+                                                     double radiusMeters, const SurfaceRelief* relief,
+                                                     const OceanWaveFieldTextures* uploadedTextures) noexcept {
     OceanWaveFieldFrameData frameData{};
+    const LocalSurfaceFlowSnapshot* authoritativeFlow =
+        (relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
+            ? relief->localFlow.get()
+            : nullptr;
+    // Always forward authoritative simulation time so calm bays, lakes, and pools animate physical sub-voxel
+    // micro-capillary wavelets even when macro ocean swell/chop fields are inactive (.w == 0.0).
+    const double authoritativeElapsedSeconds =
+        authoritativeFlow != nullptr ? authoritativeFlow->sessionElapsedSeconds : 0.0;
+    frameData.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.x = static_cast<float>(authoritativeElapsedSeconds);
     if (relief == nullptr || !relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells) ||
         !relief->planetaryCells->hasAuthoritativeSurfaceWater) {
         return frameData;
@@ -85,8 +97,6 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         return frameData;
     }
 
-    const LocalSurfaceFlowSnapshot* authoritativeFlow =
-        (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) ? relief->localFlow.get() : nullptr;
     const LocalSurfaceFlowSnapshot* activeWaterFlow =
         (authoritativeFlow != nullptr && !authoritativeFlow->ambientOnly &&
          authoritativeFlow->fluidKind == SurfaceFlowFluidKind::Water)
@@ -96,10 +106,6 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         (authoritativeFlow != nullptr && authoritativeFlow->worldCrustSeed != 0U)
             ? authoritativeFlow->worldCrustSeed
             : derivePlanetaryBasaltCrustSeed(planetary.planetSeed);
-    // Keep wave phase strictly on authoritative simulation time (0.0 when no live flow clock is attached) so paused
-    // frames and deterministic tests never drift on wall-clock time or teleport when activeWaterFlow attaches.
-    const double authoritativeElapsedSeconds =
-        authoritativeFlow != nullptr ? authoritativeFlow->sessionElapsedSeconds : 0.0;
     const simulation::columnHydrosphere::DispersiveOceanWaveQuery waveQuery{
         .surfaceDirectionUnit = {selectedDirectionWorld.x, selectedDirectionWorld.y, selectedDirectionWorld.z},
         .planetRadiusMeters = (activeWaterFlow != nullptr && activeWaterFlow->planetRadiusMeters > 0.0)
@@ -124,36 +130,46 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         .floatingFloeDiameterMeters = 0.0,
     };
 
-    frameData.snapshot = simulation::columnHydrosphere::exportOceanWaveGpuFieldSnapshot(waveQuery);
-    if (!frameData.snapshot.active) {
+    const auto& cachedSnapshot = detail::resolveCachedOceanWaveGpuSnapshot(waveQuery);
+    if (!cachedSnapshot.active) {
         return frameData;
     }
+    if (uploadedTextures != nullptr && uploadedTextures->matchesUploadedSnapshot(cachedSnapshot)) {
+        detail::copyOceanWaveSnapshotMetadata(cachedSnapshot, frameData.snapshot);
+    } else {
+        frameData.snapshot = cachedSnapshot;
+    }
 
+    // Smoothly ramp far-field suppression over the initial 0..12 s SWE fill transient instead of snapping at t = 0.05
+    // s, preserving exact t = 0 hydrostatic continuity and packing suppression into active channel w in [1.0, 2.0].
     glm::dvec3 localFlowCenterChartMeters{0.0, 0.0, 0.0};
     float fadeStartMeters = 0.0f;
     float fadeEndMeters = 0.0f;
-    // At t = 0 on an obstacle-aware shallow-water patch, CPU waves are still at rest; keep GPU far-field waves
-    // continuous across 0..infinity (fadeStart = fadeEnd = 0) to eliminate any flat-calm circular hole at t = 0.
-    const bool suppressFarFieldInsideLocalFlow =
-        activeWaterFlow != nullptr &&
-        (!activeWaterFlow->carriesObstacleAwareWaves || activeWaterFlow->sessionElapsedSeconds > 0.0);
-    if (suppressFarFieldInsideLocalFlow) {
-        const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
-        if (centerLength > 1.0e-9) {
-            const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;
-            const glm::dvec3 deltaWorldMeters = (centerWorldUnit - explorer.up) * safeRadiusMeters;
-            localFlowCenterChartMeters = {
-                glm::dot(deltaWorldMeters, explorer.east),
-                glm::dot(deltaWorldMeters, explorer.up),
-                glm::dot(deltaWorldMeters, explorer.south),
-            };
+    float activeAndSuppressionCode = 1.0f;
+    if (activeWaterFlow != nullptr) {
+        double localFlowSuppressionWeight = 1.0;
+        if (activeWaterFlow->carriesObstacleAwareWaves) {
+            const double fillProgress =
+                std::clamp(activeWaterFlow->sessionElapsedSeconds / localFlowFarFieldHandoffDurationSeconds, 0.0, 1.0);
+            localFlowSuppressionWeight = fillProgress * fillProgress * (3.0 - 2.0 * fillProgress);
         }
-        fadeEndMeters = static_cast<float>(std::max(0.0, activeWaterFlow->halfExtentMeters));
-        fadeStartMeters = static_cast<float>(
-            std::max(0.0, activeWaterFlow->halfExtentMeters - activeWaterFlow->edgeBlendMarginMeters));
+        if (localFlowSuppressionWeight > 0.0) {
+            const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
+            if (centerLength > 1.0e-9) {
+                const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;
+                const glm::dvec3 deltaWorldMeters = (centerWorldUnit - explorer.up) * safeRadiusMeters;
+                localFlowCenterChartMeters = {glm::dot(deltaWorldMeters, explorer.east),
+                                              glm::dot(deltaWorldMeters, explorer.up),
+                                              glm::dot(deltaWorldMeters, explorer.south)};
+            }
+            fadeEndMeters = static_cast<float>(std::max(0.0, activeWaterFlow->halfExtentMeters));
+            fadeStartMeters = static_cast<float>(
+                std::max(0.0, activeWaterFlow->halfExtentMeters - activeWaterFlow->edgeBlendMarginMeters));
+            activeAndSuppressionCode = static_cast<float>(2.0 - localFlowSuppressionWeight);
+        }
     }
 
-    const auto& snapshot = frameData.snapshot;
+    const auto& snapshot = cachedSnapshot;
     const glm::dvec3 faceNormalWorld{snapshot.faceNormalWorldUnit.coordinateX, snapshot.faceNormalWorldUnit.coordinateY,
                                      snapshot.faceNormalWorldUnit.coordinateZ};
     const glm::dvec3 faceHorizontalWorld{snapshot.faceHorizontalTangentWorldUnit.coordinateX,
@@ -169,8 +185,6 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         snapshot.stereographicScaledRadiusMeters * (originHorizontalDot / originDenominator);
     const double originVerticalMeters =
         snapshot.stereographicScaledRadiusMeters * (originVerticalDot / originDenominator);
-    // Exact conformal stereographic wind pushforward at explorer.up + double-precision mod-1 capillary phase wrap so
-    // both short-wave octaves stay invariant to chart rebases and free of float32 drift at large elapsedSeconds.
     const glm::dvec3 windWorld{snapshot.dominantWindDirectionWorldUnit.coordinateX,
                                snapshot.dominantWindDirectionWorldUnit.coordinateY,
                                snapshot.dominantWindDirectionWorldUnit.coordinateZ};
@@ -206,7 +220,8 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
                                                       static_cast<float>(snapshot.chopSlopeVariance)},
         .elapsedSecondsWaveHeightIceDampingAndActive = {static_cast<float>(snapshot.elapsedSeconds),
                                                         static_cast<float>(snapshot.significantWaveHeightMeters),
-                                                        static_cast<float>(snapshot.seaIceWaveDampingFactor), 1.0f},
+                                                        static_cast<float>(snapshot.seaIceWaveDampingFactor),
+                                                        activeAndSuppressionCode},
         .chartOriginTilePhaseCoordinates = {wrapPhaseCycleFloat(originHorizontalMeters,
                                                                 snapshot.swellPatchLengthMeters),
                                             wrapPhaseCycleFloat(originVerticalMeters, snapshot.swellPatchLengthMeters),
