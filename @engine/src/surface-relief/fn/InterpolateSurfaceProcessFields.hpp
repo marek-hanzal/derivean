@@ -50,6 +50,7 @@ namespace derivean::engine::surfaceExplorer {
         .signedConvergencePerSecond =
             readSafeProcessVectorValue(deformation.signedConvergencePerSecond, cellIndex, 0.0f),
         .macroSlopeMagnitude = std::hypot(gradientEast, gradientNorth),
+        .topographicReliefSlope = nonNegative(processFields.cellTopographicReliefSlope),
         .grossPrecipitationMetersPerSecond = nonNegative(drainage.grossPrecipitationMetersPerSecond),
         .budykoAridityIndex =
             std::clamp(readSafeProcessVectorValue(drainage.budykoAridityIndex, cellIndex, 100.0f), 0.0f, 100.0f),
@@ -98,6 +99,7 @@ namespace derivean::engine::surfaceExplorer {
         .maximumIncidentEdgeDamage = blend(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
         .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),
         .macroSlopeMagnitude = blend(&SurfaceProcessPointSample::macroSlopeMagnitude),
+        .topographicReliefSlope = blend(&SurfaceProcessPointSample::topographicReliefSlope),
         .grossPrecipitationMetersPerSecond = blend(&SurfaceProcessPointSample::grossPrecipitationMetersPerSecond),
         .budykoAridityIndex = blend(&SurfaceProcessPointSample::budykoAridityIndex),
         .runoffDischargeCubicMetersPerSecond = blend(&SurfaceProcessPointSample::runoffDischargeCubicMetersPerSecond),

@@ -330,9 +330,71 @@ namespace derivean::engine::test {
     // must keep orogen identically zero, and an L=4 thickened alpine belt (42S 78W: +2,912 m ASL, 38 km crust, 0.0055
     // macro slope) must restore sharp craggy mountain peaks.
     TectonicLandformQuery deadFlatInteriorCraton = flatElevatedCraton;
-    deadFlatInteriorCraton.topographicGradientEast = 0.0012;
-    deadFlatInteriorCraton.processSample.macroSlopeMagnitude = 0.0012f;
+    deadFlatInteriorCraton.topographicGradientEast = 0.001;
+    deadFlatInteriorCraton.processSample.macroSlopeMagnitude = 0.001f;
+    deadFlatInteriorCraton.processSample.topographicReliefSlope = 0.001f;
     const PlateauStatistics deadFlatCratonStatistics = measurePlateau(deadFlatInteriorCraton, 4'500.0);
+    double deadFlatCratonMaximumAbsoluteMeters = 0.0;
+    {
+        core::Vector3Double eastCore{};
+        core::Vector3Double northCore{};
+        core::computeLocalEastNorthTangents(core::Vector3Double{deadFlatInteriorCraton.unitDirection.x,
+                                                                deadFlatInteriorCraton.unitDirection.y,
+                                                                deadFlatInteriorCraton.unitDirection.z},
+                                            eastCore, northCore);
+        const glm::dvec3 eastAxis{eastCore.coordinateX, eastCore.coordinateY, eastCore.coordinateZ};
+        const glm::dvec3 northAxis{northCore.coordinateX, northCore.coordinateY, northCore.coordinateZ};
+        for (int row = -6; row <= 6; ++row) {
+            for (int column = -6; column <= 6; ++column) {
+                TectonicLandformQuery probe = deadFlatInteriorCraton;
+                probe.unitDirection = glm::normalize(
+                    deadFlatInteriorCraton.unitDirection +
+                    (static_cast<double>(column) * 900.0 * eastAxis + static_cast<double>(row) * 900.0 * northAxis) /
+                        deadFlatInteriorCraton.planetRadiusMeters);
+                deadFlatCratonMaximumAbsoluteMeters =
+                    std::max(deadFlatCratonMaximumAbsoluteMeters,
+                             std::abs(evaluateTectonicMountainRelief(probe).elevationDeltaMeters));
+            }
+        }
+    }
+
+    // Symmetric mid-elevation mountain summit (+2,200 m ASL, nabla h == 0, 1-ring RMS relief slope 0.0055) must
+    // preserve strong alpine peaks via S_rms alone, AND high Airy-isostatic cordillera massif (+3,106 m ASL, 37.1 km
+    // crust, S_rms == 0.0002) must preserve alpine peaks while +2,703 m / 34.1 km elevated craton stays calm.
+    TectonicLandformQuery mountainSummitQuery = makeShieldQuery();
+    mountainSummitQuery.unitDirection = makeDirection(-0.733, -1.361);
+    mountainSummitQuery.macroElevationMeters = 2'200.0;
+    mountainSummitQuery.elevationAboveWaterMeters = 2'200.0;
+    mountainSummitQuery.surfaceTemperatureKelvin = 268.0;
+    mountainSummitQuery.crustalThicknessMeters = 40'000.0;
+    mountainSummitQuery.topographicGradientEast = 0.0;
+    mountainSummitQuery.topographicGradientNorth = 0.0;
+    mountainSummitQuery.processSample.felsicSilicateFraction = 0.85f;
+    mountainSummitQuery.processSample.macroSlopeMagnitude = 0.0f;
+    mountainSummitQuery.processSample.topographicReliefSlope = 0.0055f;
+    mountainSummitQuery.processSample.equilibriumGlacierFraction = 0.30f;
+    const PlateauStatistics mountainSummitStatistics = measurePlateau(mountainSummitQuery, 6'500.0);
+    if (!verifyTectonicAnalyticalGradientParity("mountainSummitZeroGradient", mountainSummitQuery)) {
+        return false;
+    }
+
+    TectonicLandformQuery highCordilleraMassif = mountainSummitQuery;
+    highCordilleraMassif.macroElevationMeters = 3'106.0;
+    highCordilleraMassif.elevationAboveWaterMeters = 3'106.0;
+    highCordilleraMassif.crustalThicknessMeters = 37'126.0;
+    highCordilleraMassif.processSample.topographicReliefSlope = 0.00022f;
+    const PlateauStatistics cordilleraMassifStatistics = measurePlateau(highCordilleraMassif, 6'500.0);
+    if (!verifyTectonicAnalyticalGradientParity("highCordilleraMassif", highCordilleraMassif)) {
+        return false;
+    }
+
+    TectonicLandformQuery highCratonControl = deadFlatInteriorCraton;
+    highCratonControl.macroElevationMeters = 2'703.0;
+    highCratonControl.crustalThicknessMeters = 34'059.0;
+    highCratonControl.topographicGradientEast = 0.00014;
+    highCratonControl.processSample.macroSlopeMagnitude = 0.00014f;
+    highCratonControl.processSample.topographicReliefSlope = 0.00016f;
+    const PlateauStatistics highCratonControlStatistics = measurePlateau(highCratonControl, 4'500.0);
 
     TectonicLandformQuery planetaryAlpineBelt = makeShieldQuery();
     planetaryAlpineBelt.unitDirection = makeDirection(-0.733, -1.361);
@@ -372,9 +434,15 @@ namespace derivean::engine::test {
         !(riftStatistics.crossStrikeRootMeanSquareGradient > riftStatistics.alongStrikeRootMeanSquareGradient) ||
         !(quietPlateauStatistics.standardDeviationMeters < 0.35 * alpineStatistics.standardDeviationMeters) ||
         !(flatCratonMaximumAbsoluteMeters < 50.0) || !(flatCratonStatistics.standardDeviationMeters < 30.0) ||
-        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) ||
+        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) || !(deadFlatCratonMaximumAbsoluteMeters < 50.0) ||
         !(deadFlatCratonStatistics.standardDeviationMeters < 25.0) ||
         !(deadFlatCratonStatistics.maximumBedrockBoost == 0.0f) ||
+        !(mountainSummitStatistics.standardDeviationMeters > 140.0) ||
+        !(mountainSummitStatistics.maximumBedrockBoost > 0.80f) ||
+        !(cordilleraMassifStatistics.standardDeviationMeters > 140.0) ||
+        !(cordilleraMassifStatistics.maximumBedrockBoost > 0.80f) ||
+        !(highCratonControlStatistics.standardDeviationMeters < 25.0) ||
+        !(highCratonControlStatistics.maximumBedrockBoost == 0.0f) ||
         !(planetaryAlpineStatistics.standardDeviationMeters > 120.0) ||
         !(planetaryAlpineStatistics.maximumSlopeDegrees > 35.0) ||
         !(planetaryAlpineStatistics.maximumBedrockBoost > 0.50f) ||
@@ -382,15 +450,19 @@ namespace derivean::engine::test {
         std::fprintf(stderr,
                      "[FAIL] TectonicLandformTests: plateau causality/zero-mean check failed "
                      "(alpine mean=%.2f std=%.2f slope=%.1f unglaciatedMean=%.2f quietPlateauStd=%.2f "
-                     "flatCratonMax=%.2f flatCratonStd=%.2f flatCratonBedrock=%.3f deadFlatStd=%.2f "
-                     "planetaryAlpineStd=%.2f planetaryAlpineSlope=%.1f dryRiftStd=%.2f dryPlainStd=%.2f "
-                     "riftAnisotropy=%.2f faultMean=%.2f breccia=%.2f)\n",
+                     "flatCratonMax=%.2f flatCratonStd=%.2f flatCratonBedrock=%.3f deadFlatMax=%.2f deadFlatStd=%.2f "
+                     "summitStd=%.2f summitBedrock=%.3f cordilleraStd=%.2f highCratonStd=%.2f "
+                     "planetaryAlpineStd=%.2f planetaryAlpineSlope=%.1f "
+                     "dryRiftStd=%.2f dryPlainStd=%.2f riftAnisotropy=%.2f faultMean=%.2f breccia=%.2f)\n",
                      alpineStatistics.meanElevationMeters, alpineStatistics.standardDeviationMeters,
                      alpineStatistics.maximumSlopeDegrees, unglaciatedStatistics.meanElevationMeters,
                      quietPlateauStatistics.standardDeviationMeters, flatCratonMaximumAbsoluteMeters,
                      flatCratonStatistics.standardDeviationMeters,
-                     static_cast<double>(flatCratonStatistics.maximumBedrockBoost),
-                     deadFlatCratonStatistics.standardDeviationMeters,
+                     static_cast<double>(flatCratonStatistics.maximumBedrockBoost), deadFlatCratonMaximumAbsoluteMeters,
+                     deadFlatCratonStatistics.standardDeviationMeters, mountainSummitStatistics.standardDeviationMeters,
+                     static_cast<double>(mountainSummitStatistics.maximumBedrockBoost),
+                     cordilleraMassifStatistics.standardDeviationMeters,
+                     highCratonControlStatistics.standardDeviationMeters,
                      planetaryAlpineStatistics.standardDeviationMeters, planetaryAlpineStatistics.maximumSlopeDegrees,
                      dryRiftStatistics.standardDeviationMeters, dryPlainStatistics.standardDeviationMeters,
                      riftStatistics.crossStrikeRootMeanSquareGradient /

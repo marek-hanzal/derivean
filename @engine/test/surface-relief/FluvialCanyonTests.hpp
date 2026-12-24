@@ -489,29 +489,73 @@ namespace derivean::engine::test {
             }
         }
 
+        surfaceExplorer::FluvialCanyonQuery aridFlatPlateauQuery{};
+        aridFlatPlateauQuery.planetRadiusMeters = earthRadiusMeters;
+        aridFlatPlateauQuery.planetSeed = 1337U;
+        aridFlatPlateauQuery.preFluvialElevationMeters = 5'006.0;
+        aridFlatPlateauQuery.waterSurfaceElevationMeters = 3'022.0;
+        aridFlatPlateauQuery.hasNearbyWaterBaseLevel = false;
+        aridFlatPlateauQuery.preFluvialGradientEastNorth = glm::dvec2{0.001, 0.0};
+        aridFlatPlateauQuery.downhillFlowEastNorth = glm::dvec2{1.0, 0.15};
+        aridFlatPlateauQuery.surfaceTemperatureKelvin = 286.0;
+        aridFlatPlateauQuery.hasSurfaceHydrosphere = true;
+        aridFlatPlateauQuery.processSample.macroSlopeMagnitude = 0.001f;
+        aridFlatPlateauQuery.processSample.budykoAridityIndex = 2.80f;
+        aridFlatPlateauQuery.processSample.runoffDischargeCubicMetersPerSecond = 10.0f;
+        aridFlatPlateauQuery.processSample.grossPrecipitationMetersPerSecond = 2.0e-9f;
+        aridFlatPlateauQuery.processSample.felsicSilicateFraction = 0.78f;
+        aridFlatPlateauQuery.processSample.brittleDamage = 0.25f;
+
+        double aridFlatPlateauMinimumDeltaMeters = 0.0;
+        float aridFlatPlateauMaximumWallExposure = 0.0f;
+        double aridFlatPlateauMaximumSlope = 0.0;
+        surfaceExplorer::FluvialCanyonQuery aridFlatPlateauWallProbe{};
+        for (int eastStep = -18; eastStep <= 18; ++eastStep) {
+            for (int northStep = -18; northStep <= 18; ++northStep) {
+                aridFlatPlateauQuery.unitDirection =
+                    directionAtMeters(static_cast<double>(eastStep) * 180.0, static_cast<double>(northStep) * 180.0);
+                const auto result = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(aridFlatPlateauQuery);
+                aridFlatPlateauMinimumDeltaMeters =
+                    std::min(aridFlatPlateauMinimumDeltaMeters, result.elevationDeltaMeters);
+                aridFlatPlateauMaximumWallExposure =
+                    std::max(aridFlatPlateauMaximumWallExposure, result.canyonWallExposure);
+                const double slope =
+                    glm::length(aridFlatPlateauQuery.preFluvialGradientEastNorth + result.analyticalGradientEastNorth);
+                if (slope > aridFlatPlateauMaximumSlope) {
+                    aridFlatPlateauMaximumSlope = slope;
+                    aridFlatPlateauWallProbe = aridFlatPlateauQuery;
+                }
+            }
+        }
+
         surfaceExplorer::FluvialCanyonQuery endorheicBasinQuery = flatCratonQuery;
         endorheicBasinQuery.unitDirection = patchCenterUnit;
         endorheicBasinQuery.preFluvialElevationMeters = 2'900.0;
         const auto endorheicResult = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(endorheicBasinQuery);
 
-        std::printf("[fluvial-canyon] flatCraton(Q=20)=%.1f m exp=%.3f | flatCraton(Q=1000)=%.1f m exp=%.3f | "
-                    "slopedCanyon(Q=120)=%.1f m slope=%.2f exp=%.2f\n",
-                    flatCratonMinimumDeltaMeters, static_cast<double>(flatCratonMaximumWallExposure),
-                    highFlowCratonMinimumDeltaMeters, static_cast<double>(highFlowCratonMaximumWallExposure),
-                    highlandCanyonMinimumDeltaMeters, highlandCanyonMaximumSlope,
-                    static_cast<double>(highlandCanyonMaximumWallExposure));
+        std::printf(
+            "[fluvial-canyon] flatCraton(Q=20)=%.1f m exp=%.3f | flatCraton(Q=1000)=%.1f m exp=%.3f | "
+            "aridFlatPlateau(Q=10)=%.1f m slope=%.2f exp=%.2f | slopedCanyon(Q=120)=%.1f m slope=%.2f exp=%.2f\n",
+            flatCratonMinimumDeltaMeters, static_cast<double>(flatCratonMaximumWallExposure),
+            highFlowCratonMinimumDeltaMeters, static_cast<double>(highFlowCratonMaximumWallExposure),
+            aridFlatPlateauMinimumDeltaMeters, aridFlatPlateauMaximumSlope,
+            static_cast<double>(aridFlatPlateauMaximumWallExposure), highlandCanyonMinimumDeltaMeters,
+            highlandCanyonMaximumSlope, static_cast<double>(highlandCanyonMaximumWallExposure));
         if (!(flatCratonMinimumDeltaMeters < -5.0) || !(flatCratonMinimumDeltaMeters > -55.0) ||
             !(flatCratonMaximumWallExposure < 0.05f) || !(highFlowCratonMinimumDeltaMeters > -55.0) ||
-            !(highFlowCratonMaximumWallExposure < 0.05f) || !(highlandCanyonMinimumDeltaMeters < -90.0) ||
+            !(highFlowCratonMaximumWallExposure < 0.05f) || !(aridFlatPlateauMinimumDeltaMeters < -90.0) ||
+            !(aridFlatPlateauMaximumWallExposure > 0.70f) || !(highlandCanyonMinimumDeltaMeters < -90.0) ||
             !(highlandCanyonMaximumSlope > 0.55) || !(highlandCanyonMaximumWallExposure > 0.65f) ||
             endorheicResult.elevationDeltaMeters != 0.0 ||
+            !verifyFluvialAnalyticalGradientParity("arid-flat-plateau-canyon", aridFlatPlateauWallProbe, 2.0e-4) ||
             !verifyFluvialAnalyticalGradientParity("sloped-highland-canyon", highlandCanyonWallProbe)) {
             std::fprintf(stderr,
                          "[FAIL] FluvialCanyonTests: planetary macro-slope datum regression failed "
-                         "(flatQ20=%.2f m exp=%.3f flatQ1000=%.2f m exp=%.3f highland=%.2f m slope=%.2f exp=%.3f "
-                         "endorheic=%.4f m)\n",
+                         "(flatQ20=%.2f m exp=%.3f flatQ1000=%.2f m exp=%.3f aridPlateau=%.2f m exp=%.3f "
+                         "highland=%.2f m slope=%.2f exp=%.3f endorheic=%.4f m)\n",
                          flatCratonMinimumDeltaMeters, static_cast<double>(flatCratonMaximumWallExposure),
                          highFlowCratonMinimumDeltaMeters, static_cast<double>(highFlowCratonMaximumWallExposure),
+                         aridFlatPlateauMinimumDeltaMeters, static_cast<double>(aridFlatPlateauMaximumWallExposure),
                          highlandCanyonMinimumDeltaMeters, highlandCanyonMaximumSlope,
                          static_cast<double>(highlandCanyonMaximumWallExposure), endorheicResult.elevationDeltaMeters);
             return false;

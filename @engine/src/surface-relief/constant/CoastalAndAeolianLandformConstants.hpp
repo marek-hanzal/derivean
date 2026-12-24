@@ -80,8 +80,8 @@ inline constexpr double seaCliffMajorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMajorStrataWavelengthMeters;
 inline constexpr double seaCliffMinorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMinorStrataWavelengthMeters;
-inline constexpr double seaCliffMajorStrataAmplitudeMeters = 1.15;
-inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.40;
+inline constexpr double seaCliffMajorStrataAmplitudeMeters = 1.35;
+inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.46;
 inline constexpr double seaCliffStrataDipMeters = 2.8;
 
 // Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and

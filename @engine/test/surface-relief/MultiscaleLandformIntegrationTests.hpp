@@ -744,6 +744,70 @@ namespace derivean::engine::test {
             return false;
         }
 
+        // Symmetric mountain summit column: central nabla h cancels near zero on a peak surrounded by lower neighbors,
+        // so PopulateSurfaceProcessReliefFields must capture 1-ring RMS neighbor chord slope in
+        // cellTopographicReliefSlope while keeping dead-flat plateaus near zero.
+        {
+            auto summitColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*earthColumns);
+            summitColumns->revision += 41U;
+            const std::uint32_t summitCell = 0U;
+            std::uint32_t flatCell = cellCount - 1U;
+            for (std::uint32_t candidate = 1U; candidate < cellCount; ++candidate) {
+                bool touchesSummit = false;
+                const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[candidate], 6U);
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    if (grid.cellNeighborIndices[candidate][slot] == summitCell) {
+                        touchesSummit = true;
+                        break;
+                    }
+                }
+                if (!touchesSummit) {
+                    flatCell = candidate;
+                    break;
+                }
+            }
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                summitColumns->elevationMeters[cellIndex] = 2'000.0;
+                summitColumns->waterMassKilograms[cellIndex] = 0.0;
+                summitColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+                summitColumns->crustTemperatureKelvin[cellIndex] = 270.0;
+            }
+            summitColumns->elevationMeters[summitCell] = 4'500.0;
+            auto summitSample =
+                std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+            summitSample->columns = summitColumns;
+            planetRun::Snapshot summitSnapshot = baseSnapshot;
+            summitSnapshot.sample = summitSample;
+            const auto summitRelief = surfaceExplorer::prepareSurfaceRelief(summitSnapshot);
+            if (!summitRelief || !summitRelief->planetaryCells ||
+                summitRelief->planetaryCells->processFields.cellTopographicReliefSlope.size() != cellCount) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: cellTopographicReliefSlope not populated\n");
+                return false;
+            }
+            const auto& summitFields = summitRelief->planetaryCells->processFields;
+            const double summitCentralGradient =
+                std::hypot(static_cast<double>(summitFields.deformation.topographicGradientEast[summitCell]),
+                           static_cast<double>(summitFields.deformation.topographicGradientNorth[summitCell]));
+            const float summitReliefSlope = summitFields.cellTopographicReliefSlope[summitCell];
+            const float flatReliefSlope = summitFields.cellTopographicReliefSlope[flatCell];
+            const double expectedChordSlopeFloor =
+                0.75 * (2'500.0 / std::max(summitRelief->planetaryCells->characteristicCellSpacingMeters, 1.0));
+            std::printf("[multiscale-landform-t3d] summit centralGrad=%.5f rmsReliefSlope=%.5f (floor=%.5f) | "
+                        "flatReliefSlope=%.5f\n",
+                        summitCentralGradient, static_cast<double>(summitReliefSlope), expectedChordSlopeFloor,
+                        static_cast<double>(flatReliefSlope));
+            if (!(summitCentralGradient < 0.0005) ||
+                !(static_cast<double>(summitReliefSlope) > expectedChordSlopeFloor) || !(flatReliefSlope < 1.0e-5f)) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: 1-ring RMS summit relief slope check failed "
+                             "(centralGrad=%.5f summitRms=%.5f flatRms=%.5f)\n",
+                             summitCentralGradient, static_cast<double>(summitReliefSlope),
+                             static_cast<double>(flatReliefSlope));
+                return false;
+            }
+        }
+
         // Full T3A -> T3B -> T3C dense grid sweeps for zero needle spikes across upstream extrema (fluvial + coastal).
         const auto verifyNoNeedleSpikes = [&](const char* label,
                                               const surfaceExplorer::SurfaceProcessReliefFields& fields,
