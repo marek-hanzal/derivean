@@ -1,30 +1,36 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
+#include "device/fn/UploadDeviceBuffers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "planet-surface/fn/BuildDynamicBoulderAtlas.hpp"
+#include "planet-surface/fn/PackDynamicBoulderInstances.hpp"
 
+#include <algorithm>
+#include <array>
 #include <bit>
-#include <cmath>
-#include <glm/geometric.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/mat3x3.hpp>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
 namespace {
 
-constexpr std::uint32_t wordsPerDynamicVoxelInstance = 4U;
-constexpr std::uint32_t verticesPerDynamicVoxelCube = 36U;
+struct alignas(16) DynamicSurfaceVoxelBatchUniforms {
+    std::uint32_t firstInstanceOffset = 0U;
+    std::uint32_t reservedZero = 0U;
+    std::uint32_t reservedOne = 0U;
+    std::uint32_t reservedTwo = 0U;
+};
+
+static_assert(sizeof(DynamicSurfaceVoxelBatchUniforms) == 16U);
 
 [[nodiscard]] SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelPipeline(const device::GraphicsDevice& graphicsDevice,
                                                                           SDL_GPUTextureFormat requestedColorFormat) {
     const device::ShaderLoadSpecification vertexShaderSpecification{
         .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 1U,
-        .uniformBufferCount = 1U,
+        .storageBufferCount = 2U,
+        .uniformBufferCount = 2U,
     };
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.frag",
@@ -34,7 +40,7 @@ constexpr std::uint32_t verticesPerDynamicVoxelCube = 36U;
     };
     return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-dynamic-voxels", requestedColorFormat,
                                                vertexShaderSpecification, fragmentShaderSpecification, true,
-                                               SDL_GPU_COMPAREOP_GREATER);
+                                               SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
 }
 
 } // namespace
@@ -68,12 +74,22 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         if (storageBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, storageBuffer_);
         }
+        if (boulderVertexBuffer_ != nullptr) {
+            SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
+        }
+        if (boulderIndexBuffer_ != nullptr) {
+            SDL_ReleaseGPUBuffer(device_, boulderIndexBuffer_);
+        }
     }
     device_ = nullptr;
     hdrPipeline_ = nullptr;
     sdrPipeline_ = nullptr;
     storageBuffer_ = nullptr;
     transferBuffer_ = nullptr;
+    boulderVertexBuffer_ = nullptr;
+    boulderIndexBuffer_ = nullptr;
+    archetypeRanges_ = {};
+    archetypeBuckets_ = {};
     capacityBytes_ = 0U;
     uploadedInstanceCount_ = 0U;
 }
@@ -106,18 +122,45 @@ bool DynamicSurfaceVoxelRenderer::ensureBufferCapacity(std::uint32_t requiredByt
     return true;
 }
 
+bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass) {
+    if (boulderVertexBuffer_ != nullptr && boulderIndexBuffer_ != nullptr) {
+        return true;
+    }
+    const DynamicBoulderAtlasData& atlas = acquireSharedDynamicBoulderAtlas();
+    if (atlas.packedVertexWords.empty() || atlas.triangleIndices.empty()) {
+        return false;
+    }
+
+    SDL_GPUBuffer* vertexBuffer = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+                                                          std::as_bytes(std::span{atlas.packedVertexWords}), copyPass);
+    if (vertexBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUBuffer* indexBuffer = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX,
+                                                         std::as_bytes(std::span{atlas.triangleIndices}), copyPass);
+    if (indexBuffer == nullptr) {
+        SDL_ReleaseGPUBuffer(device_, vertexBuffer);
+        return false;
+    }
+    boulderVertexBuffer_ = vertexBuffer;
+    boulderIndexBuffer_ = indexBuffer;
+    archetypeRanges_ = atlas.archetypeRanges;
+    return true;
+}
+
 bool DynamicSurfaceVoxelRenderer::uploadInstances(
     SDL_GPUCommandBuffer* commands, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> instances) {
     uploadedInstanceCount_ = 0U;
+    archetypeBuckets_ = {};
     if (device_ == nullptr || commands == nullptr || instances.empty()) {
         return true;
     }
 
     const std::uint32_t instanceCount = static_cast<std::uint32_t>(instances.size());
     const std::uint32_t byteCount =
-        instanceCount * wordsPerDynamicVoxelInstance * static_cast<std::uint32_t>(sizeof(glm::vec4));
+        instanceCount * wordsPerDynamicBoulderInstance * static_cast<std::uint32_t>(sizeof(glm::vec4));
     if (!ensureBufferCapacity(byteCount)) {
         return false;
     }
@@ -126,40 +169,24 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
     if (mappedMemory == nullptr) {
         return false;
     }
-
-    const glm::dvec3 observerWorldMeters =
-        engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});
-    const glm::mat3 worldToChartMatrix =
-        glm::transpose(glm::mat3(glm::vec3(explorer.east), glm::vec3(explorer.up), glm::vec3(explorer.south)));
-    const glm::quat worldToChartQuaternion = glm::normalize(glm::quat_cast(worldToChartMatrix));
-
-    auto* writeCursor = static_cast<glm::vec4*>(mappedMemory);
-    for (const auto& instance : instances) {
-        const glm::dvec3 deltaWorldMeters = instance.worldPositionMeters - observerWorldMeters;
-        const glm::vec3 eyeRelativeChartMeters{
-            static_cast<float>(glm::dot(deltaWorldMeters, explorer.east)),
-            static_cast<float>(glm::dot(deltaWorldMeters, explorer.up)),
-            static_cast<float>(glm::dot(deltaWorldMeters, explorer.south)),
-        };
-        const glm::quat chartOrientation = glm::normalize(worldToChartQuaternion * instance.worldOrientation);
-        const float halfEdgeMeters = std::max(0.5f * instance.voxelEdgeMeters, 0.02f);
-
-        writeCursor[0] = glm::vec4(eyeRelativeChartMeters, halfEdgeMeters);
-        writeCursor[1] = glm::vec4(chartOrientation.x, chartOrientation.y, chartOrientation.z, chartOrientation.w);
-        writeCursor[2] = glm::vec4(instance.matteAlbedoRgb, instance.temperatureKelvin);
-        writeCursor[3] = glm::vec4(std::bit_cast<float>(instance.materialSeed), 0.0f, 0.0f, 0.0f);
-        writeCursor += wordsPerDynamicVoxelInstance;
-    }
-
+    const auto stagedBuckets = packBucketedDynamicBoulderInstances(explorer, view, radiusMeters, instances,
+                                                                   static_cast<glm::vec4*>(mappedMemory));
     SDL_UnmapGPUTransferBuffer(device_, transferBuffer_);
+
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
+        return false;
+    }
+    if (!ensureBoulderAtlasUploaded(copyPass)) {
+        SDL_EndGPUCopyPass(copyPass);
         return false;
     }
     const SDL_GPUTransferBufferLocation source{transferBuffer_, 0U};
     const SDL_GPUBufferRegion destination{storageBuffer_, 0U, byteCount};
     SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
     SDL_EndGPUCopyPass(copyPass);
+
+    archetypeBuckets_ = stagedBuckets;
     uploadedInstanceCount_ = instanceCount;
     return true;
 }
@@ -167,7 +194,8 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
 void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                                        const PlanetSurfaceUniforms& uniforms,
                                        bool useLinearHdrPipeline) const noexcept {
-    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr) {
+    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
+        boulderIndexBuffer_ == nullptr) {
         return;
     }
     SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrPipeline_ : sdrPipeline_;
@@ -175,10 +203,24 @@ void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCom
         return;
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &storageBuffer_, 1U);
+    const std::array<SDL_GPUBuffer*, 2U> vertexStorageBuffers{storageBuffer_, boulderVertexBuffer_};
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers.data(),
+                                    static_cast<std::uint32_t>(vertexStorageBuffers.size()));
+    const SDL_GPUBufferBinding indexBinding{boulderIndexBuffer_, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-    SDL_DrawGPUPrimitives(renderPass, verticesPerDynamicVoxelCube, uploadedInstanceCount_, 0U, 0U);
+
+    for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
+        const DynamicBoulderInstanceBucket& bucket = archetypeBuckets_[archetypeIndex];
+        const DynamicBoulderArchetypeRange& range = archetypeRanges_[archetypeIndex];
+        if (bucket.instanceCount == 0U || range.indexCount == 0U) {
+            continue;
+        }
+        const DynamicSurfaceVoxelBatchUniforms batchUniforms{.firstInstanceOffset = bucket.firstInstance};
+        SDL_PushGPUVertexUniformData(commands, 1U, &batchUniforms, sizeof(batchUniforms));
+        SDL_DrawGPUIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
+    }
 }
 
 } // namespace derivean::render::world
