@@ -136,12 +136,15 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
     const glm::dvec2 postTectonicGradientEastNorth = macroGradientEastNorth + tectonic.analyticalGradientEastNorth;
 
     // Stage 2 (T3B): Fluvial valleys, terraced canyons, glacial U-troughs, caprock ledges, and hillslope talus.
+    const double fluvialReferenceBaseLevelMeters =
+        hasNearbyWater ? waterSurfaceElevationMeters
+                       : (inputs.processFields->hasSurfaceHydrosphere ? referenceBaseElevationMeters : 0.0);
     const FluvialCanyonSample fluvial = evaluateFluvialCanyonAndTalusRelief(FluvialCanyonQuery{
         .unitDirection = inputs.surfaceDirectionUnit,
         .planetRadiusMeters = inputs.planetRadiusMeters,
         .planetSeed = inputs.planetSeed,
         .preFluvialElevationMeters = postTectonicElevationMeters,
-        .waterSurfaceElevationMeters = waterSurfaceElevationMeters,
+        .waterSurfaceElevationMeters = fluvialReferenceBaseLevelMeters,
         .hasNearbyWaterBaseLevel = hasNearbyWater,
         .preFluvialGradientEastNorth = postTectonicGradientEastNorth,
         .downhillFlowEastNorth = {static_cast<double>(processSample.downhillFlowEast),

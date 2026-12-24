@@ -29,15 +29,26 @@ inline constexpr double subaerialShoreRampUpperMeters = 8.0;
 inline constexpr double streamPowerDischargeExponent = 0.45;
 inline constexpr double streamPowerSlopeExponent = 0.85;
 inline constexpr double referenceDischargeCubicMetersPerSecond = 25.0;
-inline constexpr double referenceSlopeGradient = 0.015;
+inline constexpr double referenceSlopeGradient = 0.0065;
 inline constexpr double headwaterCatchmentAreaSquareMeters = 4.0e6;
 inline constexpr double glacialCatchmentAreaSquareMeters = 6.0e8;
-inline constexpr double regionalReachLengthMeters = 35'000.0;
+inline constexpr double regionalReachLengthMeters = 450'000.0;
 inline constexpr double inverseRegionalReachSquared = 1.0 / (regionalReachLengthMeters * regionalReachLengthMeters);
 inline constexpr double referenceSlopeGradientSquared = referenceSlopeGradient * referenceSlopeGradient;
 inline constexpr double depthHalfSaturationStreamPower = 1.15;
 inline constexpr double maximumHeadIncisionRatio = 0.68;
 inline constexpr double maximumTrunkIncisionDepthMeters = 240.0;
+inline constexpr double flatPlainIncisionDepthFraction = 0.20;
+inline constexpr double reliefDepthLowerSlopeGradient = 0.0015;
+inline constexpr double reliefDepthUpperSlopeGradient = 0.0075;
+inline constexpr double canyonBenchDepthLowerMeters = 35.0;
+inline constexpr double canyonBenchDepthUpperMeters = 95.0;
+inline constexpr double wallExposureDepthLowerMeters = 30.0;
+inline constexpr double wallExposureDepthUpperMeters = 70.0;
+inline constexpr double wallExposureSlopeLowerGradient = 0.26;
+inline constexpr double wallExposureSlopeUpperGradient = 0.58;
+inline constexpr double canyonTalusDepthLowerMeters = 25.0;
+inline constexpr double canyonTalusDepthUpperMeters = 65.0;
 
 // Three-tier hierarchical dendritic valley network wavelengths and meander/elongation scales (Perron et al. 2008,
 // 2009, JGR Earth Surface 113:F04016 & Nature 460:502-505).

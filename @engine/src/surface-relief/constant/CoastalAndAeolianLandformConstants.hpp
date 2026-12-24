@@ -43,9 +43,9 @@ inline constexpr SmoothBandBounds deanShelfDepthBand{0.0, 0.4, 7.5, 14.0};
 inline constexpr SmoothBandBounds beachBermElevationBand{0.0, 1.4, 2.8, 7.5};
 inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9.0};
 
-inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.01, 0.12};
+inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.0015, 0.012};
 inline constexpr SmoothRampBounds cliffWaveEnergyRamp{0.6, 3.2};
-inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.015, 0.14};
+inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.0018, 0.012};
 inline constexpr SmoothRampBounds cliffWaveHeightBonusRamp{0.6, 3.5};
 inline constexpr SmoothRampBounds seaCliffCragGateRamp{0.25, 0.55};
 inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};
@@ -71,17 +71,17 @@ inline constexpr double seaCliffBaseHeightMeters = 20.0;
 inline constexpr double seaCliffWaveBonusMeters = 14.0;
 inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
 inline constexpr double seaCliffButtressWavelengthMeters = 55.0;
-inline constexpr double seaCliffButtressAmplitudeMeters = 11.0;
+inline constexpr double seaCliffButtressAmplitudeMeters = 12.5;
 inline constexpr double seaCliffFractureWavelengthMeters = 18.0;
-inline constexpr double seaCliffFractureAmplitudeMeters = 5.0;
+inline constexpr double seaCliffFractureAmplitudeMeters = 5.2;
 inline constexpr double seaCliffMajorStrataWavelengthMeters = 11.0;
 inline constexpr double seaCliffMinorStrataWavelengthMeters = 4.5;
 inline constexpr double seaCliffMajorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMajorStrataWavelengthMeters;
 inline constexpr double seaCliffMinorStrataRadiansPerMeter =
     6.283185307179586476925286766559 / seaCliffMinorStrataWavelengthMeters;
-inline constexpr double seaCliffMajorStrataAmplitudeMeters = 0.85;
-inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.30;
+inline constexpr double seaCliffMajorStrataAmplitudeMeters = 1.15;
+inline constexpr double seaCliffMinorStrataAmplitudeMeters = 0.40;
 inline constexpr double seaCliffStrataDipMeters = 2.8;
 
 // Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and
@@ -89,7 +89,7 @@ inline constexpr double seaCliffStrataDipMeters = 2.8;
 inline constexpr double deanSandProfileScaleMetersOneThird = 0.10;
 inline constexpr double deanForeshoreOffsetMeters = 2.0;
 inline constexpr double deanForeshoreOffsetTwoThirdsPower = 1.5874010519681994;
-inline constexpr double deanShelfMinimumSlope = 0.008;
+inline constexpr double deanShelfMinimumSlope = 0.035;
 inline constexpr double deanShelfMaximumSlope = 0.18;
 inline constexpr double beachBermBaseHeightMeters = 1.45;
 inline constexpr double beachBermWaveBonusMeters = 0.55;
