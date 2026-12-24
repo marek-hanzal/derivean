@@ -5,7 +5,6 @@
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 
@@ -30,7 +29,6 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     const bool worldHasLiquidWater =
         planetary.hasAuthoritativeSurfaceWater ||
         (usesLocalFlow && relief.localFlow && relief.localFlow->fluidKind == SurfaceFlowFluidKind::Water);
@@ -55,20 +53,20 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
     const auto sampleVertex = [&](glm::ivec2 vertex) -> SeamVertexSample {
         const glm::dvec2 chartPoint = origin + glm::dvec2(vertex) * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-            relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-            highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
-            regionalImpactCraters);
-        const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        double primaryElevationMeters = 0.0;
+        const SurfaceMaterialSample primarySample = sampleStaticPlanetaryWithMagmaCrust(
+            relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters * 2.0, false,
+            unusedAppliedCrust, primaryElevationMeters, regionalImpactCraters);
+        const auto& ocean = primarySample.oceanSurfaceDecomposition;
         const bool vertexHasWater = ocean.hasWater || ocean.hasNearbyWaterSurface;
         const float vertexWaterElevation = static_cast<float>(
-            ocean.hasWater ? (ocean.waterSurfaceReferenceElevationMeters + ocean.liquidWaveDisplacementMeters)
-                           : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
-                                                          : sample.primaryElevationMeters));
+            ocean.hasWater
+                ? (ocean.waterSurfaceReferenceElevationMeters + ocean.liquidWaveDisplacementMeters)
+                : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters : primaryElevationMeters));
         if (separateNeighborWater && !isFloatingSeaIceHeightfieldSample(ocean)) {
-            double opaqueElevationMeters = sample.primaryElevationMeters;
+            double opaqueElevationMeters = primaryElevationMeters;
             const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
-                sample.primary, sample.primaryElevationMeters, false, false, nullptr, &opaqueElevationMeters);
+                primarySample, primaryElevationMeters, false, false, nullptr, &opaqueElevationMeters);
             return SeamVertexSample{
                 .elevationMeters = static_cast<float>(opaqueElevationMeters),
                 .waterElevationMeters = vertexWaterElevation,
@@ -78,22 +76,22 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             };
         }
         return SeamVertexSample{
-            .elevationMeters = static_cast<float>(sample.primaryElevationMeters),
+            .elevationMeters = static_cast<float>(primaryElevationMeters),
             .waterElevationMeters = vertexWaterElevation,
-            .temperatureKelvin = sample.primary.surfaceTemperatureKelvin,
+            .temperatureKelvin = primarySample.surfaceTemperatureKelvin,
             .packedAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-                computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary)),
+                primarySample.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(primarySample),
+                computeSurfaceMaterialContinuousWaterMeshFlag(primarySample)),
             .hasWater = vertexHasWater,
         };
     };
 
     int insideIndex = descriptor.insideStartIndex;
+    SeamVertexSample firstSample = sampleVertex(descriptor.startVertex);
     for (int offset = 0; offset < cellsPerSide; offset += 2) {
         const glm::ivec2 firstCorner = descriptor.startVertex + offset * descriptor.tangentDirection;
         const glm::ivec2 middleCorner = firstCorner + descriptor.tangentDirection;
         const glm::ivec2 lastCorner = firstCorner + 2 * descriptor.tangentDirection;
-        const SeamVertexSample firstSample = sampleVertex(firstCorner);
         const SeamVertexSample lastSample = sampleVertex(lastCorner);
         const SeamVertexSample middleSample{
             .elevationMeters = 0.5f * (firstSample.elevationMeters + lastSample.elevationMeters),
@@ -176,6 +174,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             cells != nullptr ? (*cells)[static_cast<std::size_t>(insideIndex)] : *uniformCell;
         emitHalfSkirt(middleCorner, lastCorner, middleSample, lastSample, secondInside);
         insideIndex += descriptor.insideStride;
+        firstSample = lastSample;
     }
 }
 

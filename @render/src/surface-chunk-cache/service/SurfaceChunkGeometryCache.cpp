@@ -4,6 +4,7 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/AdvanceSurfaceChunkMorphTransitions.hpp"
 #include "surface-chunk-cache/fn/BakeMissingStaticSurfaceChunks.hpp"
+#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
@@ -108,8 +109,9 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
 
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
+    std::vector<CachedSurfaceChunkGeometry*> warmResolvedEntries;
     collectMissingAndStaleStaticSurfaceChunks(staticChunks, staticEntries_, magmaCrustContext, missingChunks,
-                                              missingKeys);
+                                              missingKeys, &warmResolvedEntries, isHighSpeedSurfaceFlight(explorer));
 
     if (!missingChunks.empty()) {
         remeshedCountOut = missingChunks.size();
@@ -124,18 +126,32 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                                                       missingKeys, builtChunks, explorer, radiusMeters);
         evictStaticSurfaceChunkEntriesIfNeeded(staticEntries_, activeTransitionKeys_, totalStaticEstimatedBytes_,
                                                frameCounter_);
-    }
-
-    for (const glm::vec4 chunk : staticChunks) {
-        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        auto iterator = staticEntries_.find(key);
-        if (iterator != staticEntries_.end()) {
-            iterator->second.lastUsedFrame = frameCounter_;
-            static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(iterator->second, chunk));
-            advanceStaticChunkTransitionAndAccounting(key, iterator->second, displayTimeEnabled_,
-                                                      currentDisplayTimeSeconds_, totalStaticEstimatedBytes_,
-                                                      activeTransitionKeys_, lastFrameTransitionUpdatedCount_);
-            resolvedEntriesOut.push_back(&iterator->second);
+        for (const glm::vec4 chunk : staticChunks) {
+            const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+            auto iterator = staticEntries_.find(key);
+            if (iterator != staticEntries_.end()) {
+                iterator->second.lastUsedFrame = frameCounter_;
+                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(iterator->second, chunk));
+                advanceStaticChunkTransitionAndAccounting(key, iterator->second, displayTimeEnabled_,
+                                                          currentDisplayTimeSeconds_, totalStaticEstimatedBytes_,
+                                                          activeTransitionKeys_, lastFrameTransitionUpdatedCount_);
+                resolvedEntriesOut.push_back(&iterator->second);
+            }
+        }
+    } else {
+        for (std::size_t index = 0U; index < staticChunks.size(); ++index) {
+            CachedSurfaceChunkGeometry* entry = warmResolvedEntries[index];
+            if (entry != nullptr) {
+                entry->lastUsedFrame = frameCounter_;
+                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(*entry, staticChunks[index]));
+                if (entry->transitionActive) {
+                    advanceStaticChunkTransitionAndAccounting(makeSurfaceChunkCacheKey(staticChunks[index]), *entry,
+                                                              displayTimeEnabled_, currentDisplayTimeSeconds_,
+                                                              totalStaticEstimatedBytes_, activeTransitionKeys_,
+                                                              lastFrameTransitionUpdatedCount_);
+                }
+                resolvedEntriesOut.push_back(entry);
+            }
         }
     }
     if (anyTransitionUpdatedOut != nullptr) {
@@ -210,6 +226,7 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         for (std::size_t missingSlot = 0U; missingSlot < missingIndices.size(); ++missingSlot) {
             const std::size_t activeIndex = missingIndices[missingSlot];
             builtChunks[missingSlot].lastUsedFrame = frameCounter_;
+            builtChunks[missingSlot].geometryRevision = allocateNextSurfaceChunkGeometryRevision();
             builtChunks[missingSlot].bakedPatchRevision = localFlow.patchRevision;
             builtChunks[missingSlot].bakedWithActiveMobileFluid = missingActiveFluidFlags[missingSlot];
             dynamicBakedEntries_.insert_or_assign(activeKeys[activeIndex], std::move(builtChunks[missingSlot]));

@@ -22,13 +22,18 @@ float loadPackedScalar(uint baseWordIndex, uint scalarIndex) {
     return loadSurfaceGeometryWord(baseWordIndex + scalarIndex / 4u)[scalarIndex % 4u];
 }
 
+uint resolveSurfaceRecordWord(uint baseOffsetWords, uint instanceIdentifier, uint recordStrideWords,
+                              bool useIndirectionTable) {
+    if (useIndirectionTable) {
+        return asuint(loadPackedScalar(baseOffsetWords, instanceIdentifier)) & 0x1FFFFFFFu;
+    }
+    return baseOffsetWords + recordStrideWords * instanceIdentifier;
+}
+
 float3 unpackSurfaceMatteAlbedo(float packedWord) {
     const uint bits = asuint(packedWord);
-    const float3 encoded = float3(
-        float(bits & 511u),
-        float((bits >> 9u) & 511u),
-        float((bits >> 18u) & 511u)
-    ) * (1.0 / 511.0);
+    const float3 encoded = float3(float(bits & 511u), float((bits >> 9u) & 511u), float((bits >> 18u) & 511u)) *
+                           (1.0 / 511.0);
     return encoded * encoded;
 }
 
@@ -90,8 +95,10 @@ float evaluateSurfaceGeomorphFactor(float eyeDistanceMeters) {
     return smoothstep(startMeters, endMeters, eyeDistanceMeters);
 }
 
-PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
-    const uint record = uniforms.regionalGeometry.x + 4u * instanceIdentifier;
+PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius,
+    bool useIndirectionTable) {
+    const uint record = resolveSurfaceRecordWord(uniforms.regionalGeometry.x, instanceIdentifier, 4u,
+                                                 useIndirectionTable);
     const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
     const uint vertexIndex = corner[vertexIdentifier];
     const float4 chartEdge = loadSurfaceGeometryWord(record);
@@ -208,30 +215,33 @@ PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceId
 PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     const float radius = uniforms.eyeMetersAndRadius.w;
-    if (uniforms.surfaceGrid.w == 1u) {
-        return drawRegionalGap(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
+    const uint terrainPass = uniforms.surfaceGrid.w & 0xFu;
+    const bool useIndirectionTable = (uniforms.surfaceGrid.w & 0x10u) != 0u;
+    if (terrainPass == 1u) return drawRegionalGap(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
+    if (terrainPass == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius, useIndirectionTable);
+    if (terrainPass == 6u) {
+        return drawIndexedRegularHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
+                                             useIndirectionTable);
     }
-    if (uniforms.surfaceGrid.w == 2u) {
-        return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
+    if (terrainPass == 5u) {
+        return drawContinuousHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
+                                         useIndirectionTable);
     }
-    if (uniforms.surfaceGrid.w == 5u) {
-        return drawContinuousHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
+    if (terrainPass == 3u) {
+        return drawGeomorphMixedRoof(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
+                                     useIndirectionTable);
     }
-    if (uniforms.surfaceGrid.w == 3u) {
-        return drawGeomorphMixedRoof(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
-    }
-    if (uniforms.surfaceGrid.w == 4u) {
-        const uint record = uniforms.regionalGeometry.w + 2u * instanceIdentifier;
-        const float4 chunk = loadSurfaceGeometryWord(record);
+    const uint record = uniforms.regionalGeometry.w + 2u * instanceIdentifier;
+    const float4 chunk = loadSurfaceGeometryWord(record);
+    const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);
+    if (terrainPass == 4u) {
         const SurfaceRoofVertex vertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, uint(chunk.w) >> 4u);
-        const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);
         return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, uniformWord.x,
             uniformWord.y, unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0,
             unpackSurfaceLiquidWaterFraction(uniformWord.z));
     }
-    const int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
-    const float4 uniformWord = loadSurfaceGeometryWord(2u * instanceIdentifier + 1u);
-    return drawHorizontalSurface(float2(grid), float2(0.0), cellsPerChunkSide,
-        loadSurfaceGeometryWord(2u * instanceIdentifier), uniformWord.x, uniformWord.y,
+    const int2 grid = int2(int(vertexIdentifier) % (cellsPerChunkSide + 1),
+                           int(vertexIdentifier) / (cellsPerChunkSide + 1));
+    return drawHorizontalSurface(float2(grid), float2(0.0), cellsPerChunkSide, chunk, uniformWord.x, uniformWord.y,
         unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0, unpackSurfaceLiquidWaterFraction(uniformWord.z));
 }

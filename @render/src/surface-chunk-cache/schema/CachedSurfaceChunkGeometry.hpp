@@ -27,6 +27,7 @@ struct CachedSurfaceChunkGeometry {
     std::vector<glm::vec4> waterSurfaceWords;
     std::vector<glm::vec4> waterVoxelRoofWords;
     std::vector<glm::vec4> waterWallWords;
+    std::uint64_t geometryRevision = 0U;
     std::uint64_t bakedMagmaCrustEpoch = 0U;
     std::uint64_t bakedPatchRevision = 0U;
     std::uint64_t lastUsedFrame = 0U;
@@ -39,6 +40,7 @@ struct CachedSurfaceChunkGeometry {
     bool bakedWithActiveMobileFluid = false;
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
+    bool bakedAsHighSpeedHeightfield = false;
     bool transitionActive = false;
 };
 

@@ -4,9 +4,9 @@
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
+#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -29,7 +29,11 @@ struct PreparedHeightfieldRegionContext {
     std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
     engine::surfaceExplorer::SingleDelaunayTriangleRegion singleTriangleRegion{};
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
-    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTriangle = nullptr;
+
+    [[nodiscard]] const engine::surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTrianglePointer()
+        const noexcept {
+        return singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
+    }
 };
 
 [[nodiscard]] inline PreparedHeightfieldRegionContext prepareContinuousHeightfieldRegionContext(
@@ -42,13 +46,28 @@ struct PreparedHeightfieldRegionContext {
     context.originMeters = glm::dvec2{chunk.x, chunk.y};
     context.hintTriangleIndex = hintSeed;
     regionalImpactCratersStorage.valid = false;
-    engine::surfaceExplorer::prepareChartRegionImpactCraters(
+    prepareRenderChartRegionImpactCraters(
         planetary, explorer, radiusMeters, context.originMeters - glm::dvec2{context.spacingMeters},
-        context.originMeters + glm::dvec2{static_cast<double>(chunk.z) + context.spacingMeters},
-        regionalImpactCratersStorage, &context.hintTriangleIndex, &context.singleTriangleRegion);
+        context.originMeters + glm::dvec2{static_cast<double>(chunk.z) + context.spacingMeters}, context.spacingMeters,
+        continuousHeightfieldPaddedElevationCount - 4U, regionalImpactCratersStorage, &context.hintTriangleIndex,
+        &context.singleTriangleRegion);
     context.activeRegionalCraters = regionalImpactCratersStorage.valid ? &regionalImpactCratersStorage : nullptr;
-    context.activeSingleTriangle = context.singleTriangleRegion.valid ? &context.singleTriangleRegion : nullptr;
     return context;
+}
+
+inline void resetContinuousHeightfieldChunkOutput(CachedSurfaceChunkGeometry& output) noexcept {
+    output.mixedRoofWords.clear();
+    output.heightfieldRoofWords.clear();
+    output.gapWords.clear();
+    output.wallWords.clear();
+    output.waterSurfaceWords.clear();
+    output.waterVoxelRoofWords.clear();
+    output.waterWallWords.clear();
+    output.roofKind = SurfaceChunkRoofKind::Heightfield;
+    output.bakedMagmaCrustEpoch = 0U;
+    output.bakedWithNonBlockingFallback = false;
+    output.bakedWithMagmaCrust = false;
+    output.bakedAsHighSpeedHeightfield = false;
 }
 
 void commitContinuousHeightfieldRoofWords(

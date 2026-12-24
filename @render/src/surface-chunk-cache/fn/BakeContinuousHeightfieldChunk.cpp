@@ -5,11 +5,10 @@
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <array>
@@ -50,17 +49,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                     const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
                                     const SurfaceExplorer& explorer, double radiusMeters, bool usesLocalFlow,
                                     const ChunkMagmaCrustContext* magmaCrustOverride, bool separateTranslucentWater) {
-    output.mixedRoofWords.clear();
-    output.heightfieldRoofWords.clear();
-    output.gapWords.clear();
-    output.wallWords.clear();
-    output.waterSurfaceWords.clear();
-    output.waterVoxelRoofWords.clear();
-    output.waterWallWords.clear();
-    output.roofKind = SurfaceChunkRoofKind::Heightfield;
-    output.bakedMagmaCrustEpoch = 0U;
-    output.bakedWithNonBlockingFallback = false;
-    output.bakedWithMagmaCrust = false;
+    resetContinuousHeightfieldChunkOutput(output);
 
     constexpr std::size_t paddedElevationCount = heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
     constexpr std::size_t vertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
@@ -82,20 +71,17 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         }
     };
 
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     bool appliedAnyMagmaCrust = false;
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
-    PreparedHeightfieldRegionContext regionContext = prepareContinuousHeightfieldRegionContext(
-        chunk, hintSeed, planetary, explorer, radiusMeters, regionalImpactCraters);
-    const double spacingMeters = regionContext.spacingMeters;
-    const glm::dvec2 origin = regionContext.originMeters;
-    std::uint32_t& hintTriangleIndex = regionContext.hintTriangleIndex;
-    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
-        regionContext.activeRegionalCraters;
-    const SingleDelaunayTriangleRegion* activeSingleTriangle = regionContext.activeSingleTriangle;
+    const double spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
+    const glm::dvec2 origin{chunk.x, chunk.y};
+    std::uint32_t hintTriangleIndex = hintSeed;
+    SingleDelaunayTriangleRegion singleTriangleRegion{};
+    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle = nullptr;
 
     const auto sampleAndStoreVertex = [&](std::size_t paddedRow, std::size_t paddedColumn, bool interiorRow,
                                           bool interiorColumn) {
@@ -105,12 +91,12 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
                                                           static_cast<double>(gridRow) * spacingMeters};
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-            relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly, highSpeedFlight,
-            usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust, activeRegionalCraters,
-            ghostBorderOnly, activeSingleTriangle);
+        double primaryElevationMeters = 0.0;
+        const SurfaceMaterialSample primarySample = sampleStaticPlanetaryWithMagmaCrust(
+            relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters, false,
+            appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters, ghostBorderOnly, activeSingleTriangle);
         const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
-        const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        const auto& ocean = primarySample.oceanSurfaceDecomposition;
         if (separateTranslucentWater && isFloatingSeaIceHeightfieldSample(ocean)) {
             if (ghostBorderOnly) {
                 recordGhostBorderSeaIceNeighbor(paddedRow, paddedColumn, sideBordersCombinedSeaIce);
@@ -123,16 +109,16 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             TranslucentWaterSample waterSample{};
             if (ghostBorderOnly) {
                 waterSample = makeTranslucentWaterSampleFromDecomposition(
-                    ocean, sample.primaryElevationMeters, sample.primary.surfaceTemperatureKelvin,
-                    sample.primary.matteAlbedoRgb, sample.primary.breakingWaveFoamFraction);
+                    ocean, primaryElevationMeters, primarySample.surfaceTemperatureKelvin, primarySample.matteAlbedoRgb,
+                    primarySample.breakingWaveFoamFraction);
                 recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
                 primaryElevations[paddedIndex] = static_cast<float>(
-                    resolveOpaquePassElevationForTranslucentWater(sample.primaryElevationMeters, waterSample));
+                    resolveOpaquePassElevationForTranslucentWater(primaryElevationMeters, waterSample));
                 return;
             }
-            double opaqueElevationMeters = sample.primaryElevationMeters;
+            double opaqueElevationMeters = primaryElevationMeters;
             const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
-                sample.primary, sample.primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
+                primarySample, primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
             recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
@@ -141,30 +127,58 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
             return;
         }
-        primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
+        primaryElevations[paddedIndex] = static_cast<float>(primaryElevationMeters);
         if (interiorRow && interiorColumn) {
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
-            primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
+            primaryTemperatures[vertexIndex] = primarySample.surfaceTemperatureKelvin;
             primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
-                sample.primary.matteAlbedoRgb,
-                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
+                primarySample.matteAlbedoRgb,
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(primarySample),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(primarySample));
         }
     };
 
-    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected;
-         ++paddedRow) {
-        const int gridRow = static_cast<int>(paddedRow) - 1;
-        const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
-        for (std::size_t paddedColumn = 0U;
-             paddedColumn < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected; ++paddedColumn) {
-            const int gridColumn = static_cast<int>(paddedColumn) - 1;
-            const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
-            if (!interiorRow && !interiorColumn) {
-                continue;
+    const auto sampleQuadrant = [&](std::size_t rowBegin, std::size_t rowEnd, std::size_t columnBegin,
+                                    std::size_t columnEnd) {
+        const glm::dvec2 minimumChart =
+            origin +
+            glm::dvec2{static_cast<double>(columnBegin) - 1.0, static_cast<double>(rowBegin) - 1.0} * spacingMeters;
+        const glm::dvec2 maximumChart =
+            origin +
+            glm::dvec2{static_cast<double>(columnEnd) - 1.0, static_cast<double>(rowEnd) - 1.0} * spacingMeters;
+        prepareRenderChartRegionImpactCraters(planetary, explorer, radiusMeters, minimumChart, maximumChart,
+                                              spacingMeters, (rowEnd - rowBegin) * (columnEnd - columnBegin),
+                                              regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
+        activeRegionalCraters = regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+        activeSingleTriangle = singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
+        for (std::size_t paddedRow = rowBegin; paddedRow < rowEnd && !interiorFloatingSeaIceDetected; ++paddedRow) {
+            const bool interiorRow = paddedRow >= 1U && paddedRow <= cellsPerSurfaceChunkSide + 1U;
+            for (std::size_t paddedColumn = columnBegin; paddedColumn < columnEnd && !interiorFloatingSeaIceDetected;
+                 ++paddedColumn) {
+                const bool interiorColumn = paddedColumn >= 1U && paddedColumn <= cellsPerSurfaceChunkSide + 1U;
+                if (interiorRow || interiorColumn) {
+                    sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
+                }
             }
-            sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
+        }
+    };
+    const std::size_t segmentCount =
+        (!planetary.hasImpactCraters || separateTranslucentWater || chunk.z < 4096.0f || chunk.z > 65536.0f)
+            ? 1U
+            : (chunk.z == 8192.0f ? 3U : 2U);
+    constexpr std::array<std::size_t, 4U> twoWaySplits{0U, 10U, heightfieldPaddedVerticesPerSide, 0U};
+    constexpr std::array<std::size_t, 4U> threeWaySplits{0U, 7U, 13U, heightfieldPaddedVerticesPerSide};
+    const auto& splitOffsets = segmentCount == 3U ? threeWaySplits : twoWaySplits;
+    if (segmentCount == 1U) {
+        sampleQuadrant(0U, heightfieldPaddedVerticesPerSide, 0U, heightfieldPaddedVerticesPerSide);
+    } else {
+        for (std::size_t rowSegment = 0U; rowSegment < segmentCount && !interiorFloatingSeaIceDetected; ++rowSegment) {
+            for (std::size_t columnSegment = 0U; columnSegment < segmentCount && !interiorFloatingSeaIceDetected;
+                 ++columnSegment) {
+                sampleQuadrant(splitOffsets[rowSegment], splitOffsets[rowSegment + 1U], splitOffsets[columnSegment],
+                               splitOffsets[columnSegment + 1U]);
+            }
         }
     }
     if (interiorFloatingSeaIceDetected) {
@@ -174,14 +188,10 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     }
     if (initializedWaterGrid && waterGrid.anyInteriorWater) {
         constexpr std::size_t lastPaddedIndex = heightfieldPaddedVerticesPerSide - 1U;
-        constexpr std::array<std::pair<std::size_t, std::size_t>, 4U> diagonalGhostCorners{{
-            {0U, 0U},
-            {0U, lastPaddedIndex},
-            {lastPaddedIndex, 0U},
-            {lastPaddedIndex, lastPaddedIndex},
-        }};
-        for (const auto [paddedRow, paddedColumn] : diagonalGhostCorners) {
-            sampleAndStoreVertex(paddedRow, paddedColumn, false, false);
+        for (const std::size_t paddedRow : {std::size_t{0U}, lastPaddedIndex}) {
+            for (const std::size_t paddedColumn : {std::size_t{0U}, lastPaddedIndex}) {
+                sampleAndStoreVertex(paddedRow, paddedColumn, false, false);
+            }
         }
     }
 
@@ -203,23 +213,21 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 const glm::dvec2 chartPoint =
                     origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
                 const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-                const auto sample =
+                const auto gapSample =
                     usesLocalFlow
-                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                               PlanetaryCascadeEvaluationMode::BaseOnly,
-                                                               highSpeedFlight, nullptr, false, activeRegionalCraters)
-                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                  PlanetaryCascadeEvaluationMode::BaseOnly,
-                                                                  highSpeedFlight, nullptr, activeRegionalCraters);
-                if (hasSurfaceGap(sample.primary.column)) {
+                        ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, nullptr,
+                                                      activeRegionalCraters, false, activeSingleTriangle)
+                        : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr, nullptr,
+                                                         activeRegionalCraters, false, activeSingleTriangle);
+                if (hasSurfaceGap(gapSample.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
                     output.gapWords.push_back(chunk);
                     output.gapWords.emplace_back(
-                        static_cast<float>(sample.primary.column.floorLayer * surfaceVoxelHeightMeters),
-                        static_cast<float>(sample.primary.column.ceilingLayer * surfaceVoxelHeightMeters),
-                        sample.primary.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
-                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+                        static_cast<float>(gapSample.column.floorLayer * surfaceVoxelHeightMeters),
+                        static_cast<float>(gapSample.column.ceilingLayer * surfaceVoxelHeightMeters),
+                        gapSample.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
+                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(gapSample.matteAlbedoRgb);
                     output.gapWords.emplace_back(packedGapAlbedo, packedGapAlbedo, 0.0f, 1.0f);
                 }
             }

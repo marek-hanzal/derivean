@@ -42,8 +42,8 @@ PlanetWaterSurfaceVertexOutput makeDegenerateWaterVertexOutput() {
 
 PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint instanceIdentifier,
     int cellsPerChunkSide, int paddedVerticesPerSide, float planetRadiusMeters) {
-    const uint recordBaseWord =
-        waterPassUniforms.waterGeometryOffsets.x + waterVoxelRoofChunkDrawWords * instanceIdentifier;
+    const uint recordBaseWord = resolveWaterRecordWord(waterPassUniforms.waterGeometryOffsets.x,
+                                                       waterVoxelRoofChunkDrawWords, instanceIdentifier);
     const float4 chunkHeader = loadWaterGeometryWord(recordBaseWord);
     const uint coarseEdges = uint(chunkHeader.w);
     const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
@@ -137,7 +137,8 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
 
 PlanetWaterSurfaceVertexOutput drawWaterVoxelWall(uint vertexIdentifier, uint instanceIdentifier,
     float planetRadiusMeters) {
-    const uint recordBaseWord = waterPassUniforms.waterGeometryOffsets.x + waterWallDrawWords * instanceIdentifier;
+    const uint recordBaseWord =
+        resolveWaterRecordWord(waterPassUniforms.waterGeometryOffsets.x, waterWallDrawWords, instanceIdentifier);
     const uint cornerIndices[6] = {0u, 1u, 2u, 2u, 1u, 3u};
     const uint vertexIndex = cornerIndices[vertexIdentifier];
     const float4 chartEdge = loadWaterGeometryWord(recordBaseWord);
