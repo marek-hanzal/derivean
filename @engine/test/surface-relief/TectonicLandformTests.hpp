@@ -33,8 +33,8 @@ namespace derivean::engine::test {
 
 [[nodiscard]] inline bool verifyTectonicAnalyticalGradientParity(const char* label,
                                                                  const surfaceExplorer::TectonicLandformQuery& probe,
-                                                                 double stepMeters = 0.5,
-                                                                 double maximumAllowedRelativeError = 0.03) {
+                                                                 double stepMeters = 0.05,
+                                                                 double maximumAllowedRelativeError = 2.0e-4) {
     const auto centerSample = surfaceExplorer::evaluateTectonicMountainRelief(probe);
     core::Vector3Double eastCore{};
     core::Vector3Double northCore{};
@@ -433,20 +433,20 @@ namespace derivean::engine::test {
         !(faultStatistics.maximumBrecciaWeight > 0.5f) ||
         !(riftStatistics.crossStrikeRootMeanSquareGradient > riftStatistics.alongStrikeRootMeanSquareGradient) ||
         !(quietPlateauStatistics.standardDeviationMeters < 0.35 * alpineStatistics.standardDeviationMeters) ||
-        !(flatCratonMaximumAbsoluteMeters < 50.0) || !(flatCratonStatistics.standardDeviationMeters < 30.0) ||
-        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) || !(deadFlatCratonMaximumAbsoluteMeters < 50.0) ||
-        !(deadFlatCratonStatistics.standardDeviationMeters < 25.0) ||
+        !(flatCratonMaximumAbsoluteMeters < 14.0) || !(flatCratonStatistics.standardDeviationMeters < 6.0) ||
+        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) || !(deadFlatCratonMaximumAbsoluteMeters < 14.0) ||
+        !(deadFlatCratonStatistics.standardDeviationMeters < 6.0) ||
         !(deadFlatCratonStatistics.maximumBedrockBoost == 0.0f) ||
         !(mountainSummitStatistics.standardDeviationMeters > 140.0) ||
         !(mountainSummitStatistics.maximumBedrockBoost > 0.80f) ||
         !(cordilleraMassifStatistics.standardDeviationMeters > 140.0) ||
         !(cordilleraMassifStatistics.maximumBedrockBoost > 0.80f) ||
-        !(highCratonControlStatistics.standardDeviationMeters < 25.0) ||
+        !(highCratonControlStatistics.standardDeviationMeters < 6.0) ||
         !(highCratonControlStatistics.maximumBedrockBoost == 0.0f) ||
         !(planetaryAlpineStatistics.standardDeviationMeters > 120.0) ||
         !(planetaryAlpineStatistics.maximumSlopeDegrees > 35.0) ||
         !(planetaryAlpineStatistics.maximumBedrockBoost > 0.50f) ||
-        !(dryRiftStatistics.standardDeviationMeters > 30.0) || !(dryPlainStatistics.standardDeviationMeters < 35.0)) {
+        !(dryRiftStatistics.standardDeviationMeters > 30.0) || !(dryPlainStatistics.standardDeviationMeters < 6.0)) {
         std::fprintf(stderr,
                      "[FAIL] TectonicLandformTests: plateau causality/zero-mean check failed "
                      "(alpine mean=%.2f std=%.2f slope=%.1f unglaciatedMean=%.2f quietPlateauStd=%.2f "
@@ -489,6 +489,150 @@ namespace derivean::engine::test {
         !(seamountStatistics.standardDeviationMeters < 0.35 * alpineStatistics.standardDeviationMeters)) {
         std::fprintf(stderr, "[FAIL] TectonicLandformTests: molten, abyssal, or seamount envelope check failed\n");
         return false;
+    }
+
+    // 3b. Krok 3 landform geography checks: gentle 465.5 m interior ramp (< 1.2 deg), dead-flat evaporite playa
+    //     (< 0.5 m), convex summit Laplacian activation, and alpine massif-vs-intermontane-basin bimodality.
+    {
+        TectonicLandformQuery gentleInteriorRamp = makeShieldQuery();
+        gentleInteriorRamp.macroElevationMeters = 465.5;
+        gentleInteriorRamp.elevationAboveWaterMeters = 465.5;
+        gentleInteriorRamp.crustalThicknessMeters = 32'000.0;
+        gentleInteriorRamp.topographicGradientEast = 0.0028;
+        gentleInteriorRamp.processSample.macroSlopeMagnitude = 0.0028f;
+        gentleInteriorRamp.processSample.topographicReliefSlope = 0.0028f;
+        const PlateauStatistics interiorRampStatistics = measurePlateau(gentleInteriorRamp, 1'800.0);
+
+        TectonicLandformQuery evaporitePlaya = makeShieldQuery();
+        evaporitePlaya.macroElevationMeters = 320.0;
+        evaporitePlaya.elevationAboveWaterMeters = 320.0;
+        evaporitePlaya.processSample.closedBasinEvaporiteIndex = 0.60f;
+        double maximumPlayaReliefMeters = 0.0;
+        for (int index = 0; index < 32; ++index) {
+            TectonicLandformQuery probe = evaporitePlaya;
+            probe.unitDirection = makeDirection(-0.55 + static_cast<double>(index) * 0.0005, -1.95);
+            maximumPlayaReliefMeters = std::max(maximumPlayaReliefMeters,
+                                                std::abs(evaluateTectonicMountainRelief(probe).elevationDeltaMeters));
+        }
+
+        TectonicLandformQuery pureMassifBelt = alpineBase;
+        pureMassifBelt.processSample.brittleDamage = 0.05f;
+        pureMassifBelt.processSample.maximumIncidentEdgeDamage = 0.05f;
+        pureMassifBelt.deviatoricShearRatePerSecond = 0.0;
+        core::Vector3Double eastCore{};
+        core::Vector3Double northCore{};
+        core::computeLocalEastNorthTangents(core::Vector3Double{pureMassifBelt.unitDirection.x,
+                                                                pureMassifBelt.unitDirection.y,
+                                                                pureMassifBelt.unitDirection.z},
+                                            eastCore, northCore);
+        const glm::dvec3 eastAxis{eastCore.coordinateX, eastCore.coordinateY, eastCore.coordinateZ};
+        const glm::dvec3 northAxis{northCore.coordinateX, northCore.coordinateY, northCore.coordinateZ};
+        constexpr int bimodalitySide = 32;
+        constexpr int bimodalityTotal = bimodalitySide * bimodalitySide;
+        int calmBasinSamples = 0;
+        int steepMassifSamples = 0;
+        for (int row = 0; row < bimodalitySide; ++row) {
+            for (int column = 0; column < bimodalitySide; ++column) {
+                TectonicLandformQuery probe = pureMassifBelt;
+                const double eastOffset = (static_cast<double>(column) - 15.5) * 4'000.0;
+                const double northOffset = (static_cast<double>(row) - 15.5) * 4'000.0;
+                probe.unitDirection =
+                    glm::normalize(pureMassifBelt.unitDirection + (eastOffset * eastAxis + northOffset * northAxis) /
+                                                                      pureMassifBelt.planetRadiusMeters);
+                const auto sample = evaluateTectonicMountainRelief(probe);
+                const double slopeDegrees =
+                    std::atan(glm::length(sample.analyticalGradientEastNorth)) * (180.0 / std::numbers::pi);
+                if (slopeDegrees < 5.0) {
+                    ++calmBasinSamples;
+                }
+                if (slopeDegrees > 30.0) {
+                    ++steepMassifSamples;
+                }
+            }
+        }
+        const double calmBasinFraction = static_cast<double>(calmBasinSamples) / static_cast<double>(bimodalityTotal);
+        const double steepMassifFraction =
+            static_cast<double>(steepMassifSamples) / static_cast<double>(bimodalityTotal);
+        // Measure macro mountain-chain elongation anisotropy at 3 km cross-strike vs along-strike chord scale.
+        const glm::dvec2 strikeUnit =
+            glm::normalize(glm::dvec2{pureMassifBelt.principalStrikeEast, pureMassifBelt.principalStrikeNorth});
+        const glm::dvec2 crossUnit{strikeUnit.y, -strikeUnit.x};
+        const glm::dvec3 strikeAxisWorld = strikeUnit.x * eastAxis + strikeUnit.y * northAxis;
+        const glm::dvec3 crossAxisWorld = crossUnit.x * eastAxis + crossUnit.y * northAxis;
+        double sumSquaredMacroCross = 0.0;
+        double sumSquaredMacroAlong = 0.0;
+        constexpr double macroChordMeters = 3'000.0;
+        for (int row = 0; row < 16; ++row) {
+            for (int column = 0; column < 16; ++column) {
+                const double eastOffset = (static_cast<double>(column) - 7.5) * 6'000.0;
+                const double northOffset = (static_cast<double>(row) - 7.5) * 6'000.0;
+                const glm::dvec3 centerDirection =
+                    glm::normalize(pureMassifBelt.unitDirection + (eastOffset * eastAxis + northOffset * northAxis) /
+                                                                      pureMassifBelt.planetRadiusMeters);
+                auto probeCrossPlus = pureMassifBelt;
+                auto probeCrossMinus = pureMassifBelt;
+                auto probeAlongPlus = pureMassifBelt;
+                auto probeAlongMinus = pureMassifBelt;
+                probeCrossPlus.unitDirection = glm::normalize(
+                    centerDirection + (macroChordMeters / pureMassifBelt.planetRadiusMeters) * crossAxisWorld);
+                probeCrossMinus.unitDirection = glm::normalize(
+                    centerDirection - (macroChordMeters / pureMassifBelt.planetRadiusMeters) * crossAxisWorld);
+                probeAlongPlus.unitDirection = glm::normalize(
+                    centerDirection + (macroChordMeters / pureMassifBelt.planetRadiusMeters) * strikeAxisWorld);
+                probeAlongMinus.unitDirection = glm::normalize(
+                    centerDirection - (macroChordMeters / pureMassifBelt.planetRadiusMeters) * strikeAxisWorld);
+                const double crossDifference = evaluateTectonicMountainRelief(probeCrossPlus).elevationDeltaMeters -
+                                               evaluateTectonicMountainRelief(probeCrossMinus).elevationDeltaMeters;
+                const double alongDifference = evaluateTectonicMountainRelief(probeAlongPlus).elevationDeltaMeters -
+                                               evaluateTectonicMountainRelief(probeAlongMinus).elevationDeltaMeters;
+                sumSquaredMacroCross += crossDifference * crossDifference;
+                sumSquaredMacroAlong += alongDifference * alongDifference;
+            }
+        }
+        const double strikeAnisotropy = std::sqrt(sumSquaredMacroCross / std::max(sumSquaredMacroAlong, 1.0e-12));
+        // Direct 4-tap strike-filter elongation ratio check on the primary 16 km fold-belt signal.
+        double filterCrossSquared = 0.0;
+        double filterAlongSquared = 0.0;
+        for (int row = 0; row < 16; ++row) {
+            for (int column = 0; column < 16; ++column) {
+                const double eastOffset = (static_cast<double>(column) - 7.5) * 4'000.0;
+                const double northOffset = (static_cast<double>(row) - 7.5) * 4'000.0;
+                const glm::dvec3 direction =
+                    glm::normalize(pureMassifBelt.unitDirection + (eastOffset * eastAxis + northOffset * northAxis) /
+                                                                      pureMassifBelt.planetRadiusMeters);
+                const auto tangentFrame = surfaceExplorer::detail::buildSharedSphericalTangentFrame(
+                    direction, pureMassifBelt.planetRadiusMeters);
+                const surfaceExplorer::detail::SphericalTangentVector worldPoint{
+                    tangentFrame.normalUnit * pureMassifBelt.planetRadiusMeters, tangentFrame.eastUnit,
+                    tangentFrame.northUnit};
+                const auto strikeSample = surfaceExplorer::detail::evaluateStrikeAlignedNoise(
+                    worldPoint, 16'000.0, 1.0 / 16'000.0, tangentFrame.tangentVector(strikeUnit.x, strikeUnit.y), 1.0,
+                    {0.0, 0.0}, testSeed);
+                const double crossComponent = glm::dot(strikeSample.gradientEastNorth, crossUnit);
+                const double alongComponent = glm::dot(strikeSample.gradientEastNorth, strikeUnit);
+                filterCrossSquared += crossComponent * crossComponent;
+                filterAlongSquared += alongComponent * alongComponent;
+            }
+        }
+        const double fourTapFilterAnisotropy = std::sqrt(filterCrossSquared / std::max(filterAlongSquared, 1.0e-18));
+        std::printf("[tectonic-landform-k3] interiorRampStd=%.2f m maxSlope=%.2f deg | playaMax=%.3f m | "
+                    "massifBimodality calm(<5deg)=%.1f%% alpine(>30deg)=%.1f%% macroChainAnisotropy=%.2fx "
+                    "fourTapStrikeRatio=%.2fx\n",
+                    interiorRampStatistics.standardDeviationMeters, interiorRampStatistics.maximumSlopeDegrees,
+                    maximumPlayaReliefMeters, calmBasinFraction * 100.0, steepMassifFraction * 100.0, strikeAnisotropy,
+                    fourTapFilterAnisotropy);
+        if (!(interiorRampStatistics.standardDeviationMeters < 6.0) ||
+            !(interiorRampStatistics.maximumSlopeDegrees < 1.2) ||
+            !(interiorRampStatistics.maximumBedrockBoost == 0.0f) || !(maximumPlayaReliefMeters < 0.5) ||
+            !(calmBasinFraction >= 0.20) || !(steepMassifFraction >= 0.15) || !(strikeAnisotropy > 1.4) ||
+            !(fourTapFilterAnisotropy > 1.70)) {
+            std::fprintf(stderr,
+                         "[FAIL] TectonicLandformTests: Krok 3 plain/playa/massif-bimodality check failed "
+                         "(rampStd=%.2f rampSlope=%.2f playa=%.3f calm=%.2f steep=%.2f aniso=%.2f)\n",
+                         interiorRampStatistics.standardDeviationMeters, interiorRampStatistics.maximumSlopeDegrees,
+                         maximumPlayaReliefMeters, calmBasinFraction, steepMassifFraction, strikeAnisotropy);
+            return false;
+        }
     }
 
     // 4. [R1 P1-1] Macro ridge-crest continuity across topographicGradientEast == 0 (-1e-3 .. +1e-3).
@@ -540,13 +684,13 @@ namespace derivean::engine::test {
             TectonicLandformQuery highLatitudeProbe = alpineBase;
             highLatitudeProbe.unitDirection =
                 makeDirection(poleSign * latitudeDegrees * (std::numbers::pi / 180.0), 0.73);
-            if (!verifyTectonicAnalyticalGradientParity("high-latitude-christoffel", highLatitudeProbe, 0.25)) {
+            if (!verifyTectonicAnalyticalGradientParity("high-latitude-christoffel", highLatitudeProbe, 0.05)) {
                 return false;
             }
         }
         TectonicLandformQuery taperProbe = alpineBase;
         taperProbe.unitDirection = polarDirectionAtMeters(500.0, 0.73);
-        if (!verifyTectonicAnalyticalGradientParity("polar-taper-ring", taperProbe, 0.25)) {
+        if (!verifyTectonicAnalyticalGradientParity("polar-taper-ring", taperProbe, 0.05)) {
             return false;
         }
     }

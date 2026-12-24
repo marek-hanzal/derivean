@@ -1,5 +1,7 @@
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
 
+#include "surface-relief/fn/InternalFluvialValleyProfile.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -34,8 +36,15 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                                      : 0.0;
     const double discharge = std::max<double>(0.0, process.runoffDischargeCubicMetersPerSecond);
     const double precipitation = std::max<double>(0.0, process.grossPrecipitationMetersPerSecond);
+    const double drainageAreaRatio =
+        std::isfinite(process.drainageAreaRatio) ? std::max(1.0, static_cast<double>(process.drainageAreaRatio)) : 1.0;
+    const double channelActivation = std::max(
+        {smoothStep(channelDrainageAreaRatioLower, channelDrainageAreaRatioUpper, drainageAreaRatio),
+         smoothStep(channelDischargeLowerCubicMetersPerSecond, channelDischargeUpperCubicMetersPerSecond, discharge),
+         channelSlopeActivationWeight *
+             smoothStep(channelSlopeLowerGradient, channelSlopeUpperGradient, regionalSlope)});
     const bool fluvialActive = query.hasSurfaceHydrosphere && (discharge > 0.0 || precipitation > 0.0) &&
-                               rawHead > minimumHeadAboveBaseLevelMeters;
+                               channelActivation > 0.0 && rawHead > minimumHeadAboveBaseLevelMeters;
     if ((query.hasNearbyWaterBaseLevel && rawHead <= 0.0) ||
         (!fluvialActive && !(localWallSlope > cliffTalusLowerSlope))) {
         return {};
@@ -48,7 +57,8 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     }
 
     const double felsic = std::clamp<double>(process.felsicSilicateFraction, 0.0, 1.0);
-    const double damage = std::clamp<double>(process.brittleDamage, 0.0, 1.0), intact = 1.0 - 0.50 * damage;
+    const double damage = std::clamp<double>(process.brittleDamage, 0.0, 1.0);
+    const double intact = 1.0 - 0.50 * damage;
     const double aridity = std::clamp<double>(process.budykoAridityIndex, 0.0, 100.0);
     const double glacier = std::clamp<double>(process.equilibriumGlacierFraction, 0.0, 1.0);
     const auto shore = query.hasNearbyWaterBaseLevel ? smoothRampWithSlope(0.0, subaerialShoreRampUpperMeters, rawHead)
@@ -68,7 +78,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const WarpedSpatialPoint worldPoint{worldMeters, frame.eastUnit, frame.northUnit};
     const auto warpBasis = buildQuinticLatticeBasis(worldMeters, inverseDomainWarpWavelength, seed ^ warpSeedSalt);
     const DualScalar dipNoise = evaluateQuinticChannel(warpBasis, 0U, worldPoint);
-    DualScalar clampedIncision{}, canyonBench{};
+    DualScalar clampedIncision{}, canyonBench{}, valleyFloorFlattening{};
     double wallExposure = 0.0, riparianWetness = 0.0, alluvialFloor = 0.0, canyonTalus = 0.0;
 
     if (fluvialActive) {
@@ -82,7 +92,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         const double totalFlow = discharge + precipitation * (headwaterCatchmentAreaSquareMeters +
                                                               glacial * glacialCatchmentAreaSquareMeters);
         const double slopeSquared =
-            std::max(regionalSlope * regionalSlope + rawHead * rawHead * inverseRegionalReachSquared, 1e-24);
+            std::max(regionalSlope * regionalSlope + rawHead * rawHead * inverseRegionalReachSquared, 1.0e-24);
         const double rawPower =
             (0.85 + 0.35 * felsic) * (1.0 + 0.65 * damage) *
             std::exp(streamPowerDischargeExponent * std::log(totalFlow / referenceDischargeCubicMetersPerSecond) +
@@ -101,82 +111,71 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
             (flatPlainIncisionDepthFraction + (1.0 - flatPlainIncisionDepthFraction) * canyonDepthFactor);
         const auto headCap = smoothCapPowerFourScalar({maximumHeadIncisionRatio * rawHead, maximumHeadIncisionRatio},
                                                       reliefDepthCeilingMeters);
-        const auto depthHead =
+        const auto rawDepthHead =
             multiplyPairs(multiplyPairs(headCap, {rawPower / saturation, depthHalfSaturationStreamPower * powerSlope /
                                                                              (saturation * saturation)}),
                           activity);
+        const ScalarSlopePair depthHead{channelActivation * rawDepthHead.value, channelActivation * rawDepthHead.slope};
         const DualScalar activeDepth{depthHead.value, depthHead.slope * gradient};
 
-        // Pole-free 3D meander warp stretched smoothly along downhill flow (vanishing smoothly across divides & poles).
-        const DualScalar warpSecond = evaluateQuinticChannel(warpBasis, 4U, worldPoint);
-        const DualScalar warpThird = 0.7071067811865475 * (dipNoise - warpSecond);
-        const glm::dvec2 rawFlow = query.useGradientFlowFallback ? -gradient : query.downhillFlowEastNorth;
-        const double flowSquared =
-            (std::isfinite(rawFlow.x) && std::isfinite(rawFlow.y)) ? glm::dot(rawFlow, rawFlow) : 0.0;
-        const double flowLength = std::sqrt(flowSquared);
-        const double baseFlowWeight = smoothStep(0.025, 0.22, flowLength);
-        const double flowWeight = baseFlowWeight * frame.polarDirectionGate;
-        const glm::dvec2 flowWeightGradient{0.0, baseFlowWeight * frame.polarDirectionGateNorthSlope};
-        const glm::dvec2 flowUnit = flowLength > 0.0 ? (rawFlow / flowLength) : glm::dvec2{0.0, 0.0};
-        const auto flowTangent = frame.tangentVector(flowUnit.x, flowUnit.y);
-        const auto crossTangent = frame.tangentVector(-flowUnit.y, flowUnit.x);
-        const auto dipGradient = dipNoise.gradientEastNorth, secondGradient = warpSecond.gradientEastNorth;
-        const auto thirdGradient = warpThird.gradientEastNorth;
-        const double warpScale = domainWarpAmplitudeMeters, stretch = trunkFlowElongationMeters * flowWeight;
-        const auto warpedPoint = offsetByTangent(
-            {worldPoint.value + warpScale * glm::dvec3{dipNoise.value, warpSecond.value, warpThird.value},
-             worldPoint.eastDerivative + warpScale * glm::dvec3{dipGradient.x, secondGradient.x, thirdGradient.x},
-             worldPoint.northDerivative + warpScale * glm::dvec3{dipGradient.y, secondGradient.y, thirdGradient.y}},
-            flowTangent, warpSecond.value * stretch,
-            secondGradient * stretch + (warpSecond.value * trunkFlowElongationMeters) * flowWeightGradient);
+        const FluvialFlowMeanderFrame meander =
+            buildFluvialFlowMeanderFrame(frame, worldPoint, warpBasis, dipNoise,
+                                         query.useGradientFlowFallback ? -gradient : query.downhillFlowEastNorth);
 
-        // Tier 1 (trunk ~4,500 m) and Tier 2 (dendritic herringbone tributaries ~1,250 m graded into Tier 1 floor).
-        const DualScalar trunkPotential = sampleQuinticNoise(warpedPoint, inverseTrunkWavelength, seed ^ trunkSeedSalt);
+        // Tier 1 (sparsified flow-filtered 8,500 m trunks) and Tier 2 (slope/arid/trunk-proximity gated 2,200 m).
+        const DualScalar trunkPotential = evaluateAlongFlowFilteredTrunkNoise(
+            meander.warpedPoint, meander.flowTangent, meander.flowWeight, meander.flowWeightGradient, seed);
         const DualScalar trunkDistance = evaluateCrease(trunkPotential, trunkCreaseFloor, inverseTrunkHalfWidth);
         const DualScalar trunkProfile = evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial);
-        DualScalar sideDistance{10.0, {0.0, 0.0}}, profile = trunkProfile;
-        if (trunkProfile.value > 0.0) {
-            const double signSquared = trunkPotential.value * trunkPotential.value + tributarySignSmoothingSquared;
-            const double inverseRoot = 1.0 / std::sqrt(signSquared), sideSign = trunkPotential.value * inverseRoot;
-            const double sideScale = tributaryFlowElongationMeters * flowWeight,
-                         sineScale = sideScale * tributaryConfluenceSine;
-            const auto sidePoint = offsetByTangent(
-                offsetByTangent(warpedPoint, flowTangent, sideScale * tributaryConfluenceCosine,
-                                (tributaryFlowElongationMeters * tributaryConfluenceCosine) * flowWeightGradient),
-                crossTangent, sineScale * sideSign,
-                (sineScale * tributarySignSmoothingSquared * inverseRoot / signSquared) *
-                        trunkPotential.gradientEastNorth +
-                    (tributaryFlowElongationMeters * tributaryConfluenceSine * sideSign) * flowWeightGradient);
-            const auto sideNoise = sampleQuinticNoise(sidePoint, inverseTributaryWavelength, seed ^ tributarySeedSalt);
-            sideDistance = evaluateCrease(sideNoise, tributaryCreaseFloor, inverseTributaryHalfWidth);
-            const DualScalar sideProfile = evaluateValleyProfile(sideDistance, aridRatio, humid, glacial);
-            if (sideProfile.value < 1.0) {
-                profile = trunkProfile *
-                          (1.0 - (0.30 * (1.0 - smoothStep(0.65, 2.20, trunkDistance)) + 0.36) * (1.0 - sideProfile));
-            }
-        }
+        const double tributaryRegimeGate = std::clamp(
+            smoothStep(tributaryRegionalSlopeLowerGradient, tributaryRegionalSlopeUpperGradient, regionalSlope) +
+                tributaryAridActivationWeight * aridClimate,
+            0.0, 1.0);
+        DualScalar sideDistance{10.0, {0.0, 0.0}};
+        const DualScalar profile =
+            evaluateTributaryValleyCoupling(meander, trunkPotential, trunkDistance, trunkProfile, aridRatio, humid,
+                                            glacial, tributaryRegimeGate, seed, sideDistance);
 
-        // Tier 3 (hillslope gullies ~260 m) gated by Perron (2008) advective-vs-diffusive Peclet scaling.
+        // Tier 3 (hillslope gullies 320 m): strictly gated to deep steep slopes / canyon walls (0.0 m on flat plains).
         DualScalar rawIncision = profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{};
-        if (rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * regionalSlope) >
-                gullyPecletLowerThreshold &&
-            profile.value > 0.0) {
+        const double gullySlopeGate =
+            std::max(smoothStep(gullyWallSlopeLowerGradient, gullyWallSlopeUpperGradient, localWallSlope),
+                     smoothStep(gullyRegionalSlopeLowerGradient, gullyRegionalSlopeUpperGradient, regionalSlope));
+        if (activeDepth.value > gullyDepthLowerMeters && gullySlopeGate > 0.0 && profile.value > 0.0 &&
+            rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * regionalSlope) >
+                gullyPecletLowerThreshold) {
             const auto peclet =
                 DualScalar{rawPower, powerSlope * gradient} * (5.50 * profile * (1.0 - profile) + 3.50 * regionalSlope);
-            const auto gullyActivity =
-                (1.0 - 0.75 * glacial) * smoothStep(gullyPecletLowerThreshold, gullyPecletUpperThreshold, peclet);
+            const auto gullyActivity = ((1.0 - 0.75 * glacial) * gullySlopeGate) *
+                                       smoothStep(gullyDepthLowerMeters, gullyDepthUpperMeters, activeDepth) *
+                                       smoothStep(gullyPecletLowerThreshold, gullyPecletUpperThreshold, peclet);
             const auto gullyCap = smoothCapPowerFourScalar(
                 {gullyMaximumRelativeDepth * depthHead.value, gullyMaximumRelativeDepth * depthHead.slope},
                 gullyMaximumAbsoluteDepthMeters);
-            const auto gullyNoise = sampleQuinticNoise(warpedPoint, inverseGullyWavelength, seed ^ gullySeedSalt);
+            const auto gullyNoise =
+                sampleQuinticNoise(meander.warpedPoint, inverseGullyWavelength, seed ^ gullySeedSalt);
             const auto gullyDistance = evaluateCrease(gullyNoise, gullyCreaseFloor, inverseGullyHalfWidth);
             rawIncision = rawIncision + profile * DualScalar{gullyCap.value, gullyCap.slope * gradient} *
                                             gullyActivity * (1.0 - smoothStep(0.05, 0.90, gullyDistance));
         }
+
+        const double alluvialSlopeGate = 1.0 - smoothStep(valleyFloorAlluvialSlopeLowerGradient,
+                                                          valleyFloorAlluvialSlopeUpperGradient, regionalSlope);
+        if (trunkDistance.value < valleyFloorFlatteningOuterDistance && humid > 0.0 && alluvialSlopeGate > 0.0 &&
+            activity.value > 0.0) {
+            valleyFloorFlattening =
+                (solidMask * channelActivation * humid * alluvialSlopeGate * (1.0 - 0.70 * glacial)) *
+                DualScalar{activity.value, activity.slope * gradient} * (1.0 - 0.85 * aridRatio) *
+                (1.0 -
+                 smoothStep(valleyFloorFlatteningInnerDistance, valleyFloorFlatteningOuterDistance, trunkDistance));
+        }
+
         if (rawIncision.value > 0.0) {
             clampedIncision = smoothCapPowerFour(rawIncision, DualScalar{rawHead - baseLevelClearanceMeters, gradient});
-            const double profileFraction = profile.value, depthMeters = depthHead.value;
-            const double trunkValue = trunkDistance.value, sideValue = sideDistance.value;
+            const double profileFraction = profile.value;
+            const double depthMeters = depthHead.value;
+            const double trunkValue = trunkDistance.value;
+            const double sideValue = sideDistance.value;
             if (profileFraction > 0.08 && profileFraction < 0.98 && depthMeters > wallExposureDepthLowerMeters) {
                 canyonBench = ((1.0 - 0.80 * glacial) * intact) * smoothStep(0.18, 0.36, profile) *
                               (1.0 - smoothStep(0.84, 0.98, profile)) *
@@ -189,23 +188,27 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                                           glm::length(clampedIncision.gradientEastNorth)) *
                                (0.55 + 0.45 * aridRatio.value) * (1.0 - 0.35 * glacial);
             }
-            if (trunkValue < 0.36 || sideValue < 0.28) {
+            if (trunkValue < 0.52 || sideValue < 0.34) {
                 const double floorSlope = glm::length(gradient - clampedIncision.gradientEastNorth);
                 const double thalweg =
-                    std::max(1.0 - smoothStep(0.0, 0.32, trunkValue), 0.70 * (1.0 - smoothStep(0.0, 0.28, sideValue)));
+                    std::max(1.0 - smoothStep(0.0, 0.44, trunkValue), 0.70 * (1.0 - smoothStep(0.0, 0.32, sideValue)));
                 const double moisture = std::clamp(std::log1p(discharge / riparianReferenceDischarge) *
                                                        inverseLogarithmOnePlusRiparianReference,
                                                    0.0, 1.0);
                 const double freeze = smoothStep(riparianFreezingLowerKelvin, riparianFreezingUpperKelvin, temperature);
-                riparianWetness = activity.value * thalweg * std::clamp(0.65 * humid + 0.55 * moisture, 0.0, 1.0) *
-                                  freeze * (1.0 - 0.80 * glacial) * (1.0 - smoothStep(0.25, 0.60, floorSlope));
-                const double alluvialMask = std::max(1.0 - smoothStep(0.05, 0.36, trunkValue),
-                                                     0.55 * (1.0 - smoothStep(0.04, 0.26, sideValue)));
-                alluvialFloor = activity.value * alluvialMask * (0.30 + 0.70 * humid) * (1.0 - 0.55 * aridRatio.value) *
-                                (1.0 - 0.65 * glacial) * (1.0 - smoothStep(0.08, 0.30, floorSlope));
+                riparianWetness = channelActivation * activity.value * thalweg *
+                                  std::clamp(0.65 * humid + 0.55 * moisture, 0.0, 1.0) * freeze *
+                                  (1.0 - 0.80 * glacial) * (1.0 - smoothStep(0.25, 0.60, floorSlope));
+                const double alluvialMask = std::max(1.0 - smoothStep(0.18, 0.48, trunkValue),
+                                                     0.55 * (1.0 - smoothStep(0.08, 0.30, sideValue)));
+                alluvialFloor = channelActivation * activity.value * alluvialMask * (0.30 + 0.70 * humid) *
+                                (1.0 - 0.55 * aridRatio.value) * (1.0 - 0.65 * glacial) *
+                                (1.0 - smoothStep(0.08, 0.30, floorSlope));
             }
+            const double wallDistance = aridRatio.value * (aridCanyonWidthCompressionFactor * trunkValue) +
+                                        (1.0 - aridRatio.value) * trunkValue;
             canyonTalus = smoothStep(canyonTalusDepthLowerMeters, canyonTalusDepthUpperMeters, depthMeters) *
-                          smoothStep(0.06, 0.16, trunkValue) * (1.0 - smoothStep(0.32, 0.52, trunkValue)) *
+                          smoothStep(0.06, 0.16, wallDistance) * (1.0 - smoothStep(0.32, 0.52, wallDistance)) *
                           (0.55 + 0.45 * aridRatio.value) * (0.60 + 0.40 * damage) * (1.0 - 0.70 * glacial);
         }
     }
@@ -213,25 +216,13 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     // Process B: Dry & wet steep-slope stratigraphic caprock benches and Roering (1999) Coulomb talus scree.
     const DualScalar combinedBench = 1.0 - (1.0 - canyonBench) * (1.0 - cliffBench);
     const DualScalar incised = DualScalar{query.preFluvialElevationMeters, gradient} - clampedIncision;
-    DualScalar benchDelta{};
-    if (combinedBench.value > 0.0) {
-        const auto fade = query.hasNearbyWaterBaseLevel
-                              ? smoothStep(benchBaseLevelLowerMeters, benchBaseLevelUpperMeters, incised + (-baseLevel))
-                              : DualScalar{1.0, {0.0, 0.0}};
-        const DualScalar phase = benchPhaseRadiansPerMeter * (incised + regionalDipAmplitudeMeters * dipNoise);
-        const double sine = std::sin(phase.value), cosine = std::cos(phase.value);
-        const double sineSquared = sine * sine, cosineSquared = cosine * cosine;
-        const double major = majorBenchAmplitudeMeters, minor = minorBenchAmplitudeMeters;
-        benchDelta = combinedBench * fade *
-                     DualScalar{major * (sine + majorHarmonicWeight * 2.0 * sine * cosine) +
-                                    minor * (sine * (3.0 - 4.0 * sineSquared)),
-                                (major * (cosine + majorHarmonicWeight * 2.0 * (cosineSquared - sineSquared)) +
-                                 minor * (3.0 * cosine * (4.0 * cosineSquared - 3.0))) *
-                                    phase.gradientEastNorth};
-    }
+    const DualScalar benchDelta = evaluateStratigraphicCaprockBenchDelta(combinedBench, incised, dipNoise, baseLevel,
+                                                                         query.hasNearbyWaterBaseLevel);
     const DualScalar finalDelta = solidMask * (benchDelta - clampedIncision);
     return {.elevationDeltaMeters = finalDelta.value,
             .analyticalGradientEastNorth = finalDelta.gradientEastNorth,
+            .valleyFloorFlattening = valleyFloorFlattening.value,
+            .valleyFloorFlatteningGradientEastNorth = valleyFloorFlattening.gradientEastNorth,
             .canyonWallExposure = clampUnitFloat(std::max(wallExposure, 0.45 * cliffBench.value) * solidMask),
             .riparianWetnessBoost = clampUnitFloat(riparianWetness * solidMask),
             .alluvialFloorWeight = clampUnitFloat(alluvialFloor * solidMask),

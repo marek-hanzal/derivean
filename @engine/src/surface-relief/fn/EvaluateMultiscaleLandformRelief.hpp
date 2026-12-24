@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <span>
@@ -68,6 +69,57 @@ struct MultiscaleLandformReliefInputs {
     constexpr double deepAbyssalCrustSkipDepthMeters = 510.0;
     return (minimumWaterElevation - bedElevationMeters) > deepAbyssalCrustSkipDepthMeters;
 }
+
+namespace detail {
+
+[[nodiscard]] inline double evaluateBedrockRoughnessBurialScale(const SurfaceProcessPointSample& processSample,
+                                                                bool hasAtmosphere,
+                                                                bool hasSurfaceHydrosphere) noexcept {
+    const auto smoothUnit = [](double lowerEdge, double upperEdge, double value) noexcept -> double {
+        const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
+        return fraction * fraction * (3.0 - 2.0 * fraction);
+    };
+    const double macroFlatness =
+        1.0 - smoothUnit(0.004, 0.018, std::max<double>(0.0, processSample.macroSlopeMagnitude));
+    const double sandBurial =
+        hasAtmosphere ? smoothUnit(0.35, 0.72, std::clamp<double>(processSample.sandAccumulationPotential, 0.0, 1.0)) *
+                            macroFlatness
+                      : 0.0;
+    const double evaporiteBurial =
+        (hasAtmosphere && hasSurfaceHydrosphere)
+            ? smoothUnit(0.20, 0.60, std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0))
+            : 0.0;
+    return 1.0 - 0.85 * std::max(sandBurial, evaporiteBurial);
+}
+
+inline void applyAlluvialValleyFloorAggradation(double valleyFloorFlattening,
+                                                const glm::dvec2& valleyFloorFlatteningGradient, bool hasNearbyWater,
+                                                double elevationAboveWaterMeters,
+                                                const glm::dvec2& macroGradientEastNorth, double aggradationAttenuation,
+                                                double& tectonicElevationInOut,
+                                                glm::dvec2& tectonicGradientInOut) noexcept {
+    if (!(valleyFloorFlattening > 0.0)) {
+        return;
+    }
+    double shoreValue = 1.0;
+    double shoreSlope = 0.0;
+    if (hasNearbyWater) {
+        constexpr double lowerElevation = 18.0;
+        constexpr double inverseSpan = 1.0 / (65.0 - lowerElevation);
+        const double fraction = std::clamp((elevationAboveWaterMeters - lowerElevation) * inverseSpan, 0.0, 1.0);
+        shoreValue = fraction * fraction * (3.0 - 2.0 * fraction);
+        shoreSlope = (6.0 * fraction * (1.0 - fraction)) * inverseSpan;
+    }
+    const double weight = aggradationAttenuation * valleyFloorFlattening * shoreValue;
+    const glm::dvec2 weightGradient =
+        aggradationAttenuation *
+        (shoreValue * valleyFloorFlatteningGradient + (valleyFloorFlattening * shoreSlope) * macroGradientEastNorth);
+    const double originalElevation = tectonicElevationInOut;
+    tectonicElevationInOut = (1.0 - weight) * originalElevation;
+    tectonicGradientInOut = (1.0 - weight) * tectonicGradientInOut - originalElevation * weightGradient;
+}
+
+} // namespace detail
 
 // Single-owner shared multiscale landform evaluator called identically by EvaluatePlanetaryCascadePoint,
 // UnifiedAuthoritativeElevationSampler, and sampleAuthoritativeSurfaceDatum.

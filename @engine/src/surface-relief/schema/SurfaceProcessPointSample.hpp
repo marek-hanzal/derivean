@@ -11,6 +11,8 @@ struct SurfaceProcessPointSample {
     float signedConvergencePerSecond = 0.0f;
     float macroSlopeMagnitude = 0.0f;
     float topographicReliefSlope = 0.0f;
+    float topographicLaplacianPerMeter = 0.0f;
+    float drainageAreaRatio = 1.0f;
     float grossPrecipitationMetersPerSecond = 0.0f;
     float budykoAridityIndex = 100.0f;
     float runoffDischargeCubicMetersPerSecond = 0.0f;

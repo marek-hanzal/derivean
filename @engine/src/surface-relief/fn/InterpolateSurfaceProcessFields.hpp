@@ -51,6 +51,10 @@ namespace derivean::engine::surfaceExplorer {
             readSafeProcessVectorValue(deformation.signedConvergencePerSecond, cellIndex, 0.0f),
         .macroSlopeMagnitude = std::hypot(gradientEast, gradientNorth),
         .topographicReliefSlope = nonNegative(processFields.cellTopographicReliefSlope),
+        .topographicLaplacianPerMeter =
+            readSafeProcessVectorValue(processFields.cellTopographicLaplacianPerMeter, cellIndex, 0.0f),
+        .drainageAreaRatio =
+            std::max(1.0f, readSafeProcessVectorValue(processFields.cellDrainageAreaRatio, cellIndex, 1.0f)),
         .grossPrecipitationMetersPerSecond = nonNegative(drainage.grossPrecipitationMetersPerSecond),
         .budykoAridityIndex =
             std::clamp(readSafeProcessVectorValue(drainage.budykoAridityIndex, cellIndex, 100.0f), 0.0f, 100.0f),
@@ -100,6 +104,8 @@ namespace derivean::engine::surfaceExplorer {
         .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),
         .macroSlopeMagnitude = blend(&SurfaceProcessPointSample::macroSlopeMagnitude),
         .topographicReliefSlope = blend(&SurfaceProcessPointSample::topographicReliefSlope),
+        .topographicLaplacianPerMeter = blend(&SurfaceProcessPointSample::topographicLaplacianPerMeter),
+        .drainageAreaRatio = blend(&SurfaceProcessPointSample::drainageAreaRatio),
         .grossPrecipitationMetersPerSecond = blend(&SurfaceProcessPointSample::grossPrecipitationMetersPerSecond),
         .budykoAridityIndex = blend(&SurfaceProcessPointSample::budykoAridityIndex),
         .runoffDischargeCubicMetersPerSecond = blend(&SurfaceProcessPointSample::runoffDischargeCubicMetersPerSecond),
