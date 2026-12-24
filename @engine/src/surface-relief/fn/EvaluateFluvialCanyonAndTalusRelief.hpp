@@ -1,0 +1,245 @@
+#pragma once
+
+#include "surface-relief/constant/FluvialCanyonConstants.hpp"
+#include "surface-relief/schema/FluvialCanyonSample.hpp"
+#include "surface-relief/schema/SurfaceProcessPointSample.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+namespace derivean::engine::surfaceExplorer {
+
+// Canonical LOD-independent physical query for multiscale fluvial valleys, terraced canyons, glacial troughs,
+// and nonlinear hillslope caprock benches / talus scree (strictly independent of filter width or chunk spacing).
+struct FluvialCanyonQuery {
+    glm::dvec3 unitDirection{0.0, 1.0, 0.0};
+    double planetRadiusMeters = 6'371'000.0;
+    std::uint64_t planetSeed = 0U;
+    double preFluvialElevationMeters = 0.0;
+    double waterSurfaceElevationMeters = 0.0;
+    bool hasNearbyWaterBaseLevel = false;
+    glm::dvec2 preFluvialGradientEastNorth{0.0, 0.0};
+    glm::dvec2 downhillFlowEastNorth{0.0, 0.0};
+    double surfaceTemperatureKelvin = 288.0;
+    double liquidMassFraction = 0.0;
+    SurfaceProcessPointSample processSample{};
+    bool hasSurfaceHydrosphere = false;
+};
+
+// Evaluates continuous physics-driven multiscale 3D fluvial canyons, branching valleys, parabolic glacial troughs,
+// stratigraphic caprock ledges, Roering (1999) talus aprons, and exact analytical east/north tangent gradients.
+[[nodiscard]] FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery& query) noexcept;
+
+namespace detail {
+
+struct ScalarSlopePair {
+    double value = 0.0;
+    double slope = 0.0;
+};
+
+// Register-resident 3-double homogeneous floating-point aggregate dual scalar with exact east/north tangent gradient.
+struct DualScalar {
+    double value = 0.0;
+    glm::dvec2 gradientEastNorth{0.0, 0.0};
+
+    [[nodiscard]] friend DualScalar operator+(DualScalar first, DualScalar second) noexcept {
+        return {first.value + second.value, first.gradientEastNorth + second.gradientEastNorth};
+    }
+
+    [[nodiscard]] friend DualScalar operator+(DualScalar operand, double scalar) noexcept {
+        return {operand.value + scalar, operand.gradientEastNorth};
+    }
+
+    [[nodiscard]] friend DualScalar operator-(DualScalar first, DualScalar second) noexcept {
+        return {first.value - second.value, first.gradientEastNorth - second.gradientEastNorth};
+    }
+
+    [[nodiscard]] friend DualScalar operator-(double scalar, DualScalar operand) noexcept {
+        return {scalar - operand.value, -operand.gradientEastNorth};
+    }
+
+    [[nodiscard]] friend DualScalar operator*(DualScalar first, DualScalar second) noexcept {
+        return {first.value * second.value,
+                first.gradientEastNorth * second.value + second.gradientEastNorth * first.value};
+    }
+
+    [[nodiscard]] friend DualScalar operator*(double scalar, DualScalar operand) noexcept {
+        return {scalar * operand.value, scalar * operand.gradientEastNorth};
+    }
+};
+
+struct WarpedSpatialPoint {
+    glm::dvec3 positionMeters{0.0, 0.0, 0.0};
+    glm::dvec3 eastDerivative{0.0, 0.0, 0.0};
+    glm::dvec3 northDerivative{0.0, 0.0, 0.0};
+};
+
+struct SphericalTangentFrame {
+    glm::dvec3 normalUnit{0.0, 1.0, 0.0};
+    glm::dvec3 eastUnit{1.0, 0.0, 0.0};
+    glm::dvec3 northUnit{0.0, 0.0, 1.0};
+    glm::dvec3 eastDerivativeOfEast{0.0, 0.0, 0.0};
+    glm::dvec3 eastDerivativeOfNorth{0.0, 0.0, 0.0};
+    glm::dvec3 northDerivativeOfNorth{0.0, 0.0, 0.0};
+
+    [[nodiscard]] WarpedSpatialPoint tangentVector(double east, double north) const noexcept {
+        return {east * eastUnit + north * northUnit, east * eastDerivativeOfEast + north * eastDerivativeOfNorth,
+                north * northDerivativeOfNorth};
+    }
+};
+
+struct QuinticLatticeBasis {
+    std::array<std::uint32_t, 8U> cornerHashes{};
+    glm::dvec3 fraction{0.0, 0.0, 0.0};
+    glm::dvec3 fade{0.0, 0.0, 0.0};
+    glm::dvec3 fadeDerivative{0.0, 0.0, 0.0};
+    double inverseWavelength = 1.0;
+};
+
+[[nodiscard]] inline double smoothStep(double lower, double upper, double value) noexcept {
+    const double clamped = std::clamp((value - lower) / (upper - lower), 0.0, 1.0);
+    return clamped * clamped * (3.0 - 2.0 * clamped);
+}
+
+[[nodiscard]] inline ScalarSlopePair smoothRampWithSlope(double lower, double upper, double input) noexcept {
+    const double inverseSpan = 1.0 / (upper - lower);
+    const double clamped = std::clamp((input - lower) * inverseSpan, 0.0, 1.0);
+    return {clamped * clamped * (3.0 - 2.0 * clamped), (6.0 * clamped * (1.0 - clamped)) * inverseSpan};
+}
+
+[[nodiscard]] inline DualScalar smoothStep(double lower, double upper, DualScalar input) noexcept {
+    const ScalarSlopePair ramp = smoothRampWithSlope(lower, upper, input.value);
+    return {ramp.value, ramp.slope * input.gradientEastNorth};
+}
+
+[[nodiscard]] inline ScalarSlopePair multiplyPairs(ScalarSlopePair first, ScalarSlopePair second) noexcept {
+    return {first.value * second.value, first.slope * second.value + first.value * second.slope};
+}
+
+[[nodiscard]] inline ScalarSlopePair smoothCapPowerFourScalar(ScalarSlopePair rawDepth, double limit) noexcept {
+    if (!(rawDepth.value > 0.0) || !(limit > 0.0)) {
+        return {};
+    }
+    const double ratio = rawDepth.value / limit, denominator = 1.0 + (ratio * ratio) * (ratio * ratio);
+    const double inverseScale = 1.0 / std::sqrt(std::sqrt(denominator));
+    return {rawDepth.value * inverseScale, (inverseScale / denominator) * rawDepth.slope};
+}
+
+[[nodiscard]] inline DualScalar smoothCapPowerFour(DualScalar rawDepth, DualScalar limit) noexcept {
+    if (!(rawDepth.value > 0.0) || !(limit.value > 0.0)) {
+        return {};
+    }
+    const double ratio = rawDepth.value / limit.value, ratioFourth = (ratio * ratio) * (ratio * ratio);
+    const double denominator = 1.0 + ratioFourth, inverseScale = 1.0 / std::sqrt(std::sqrt(denominator));
+    const double factor = inverseScale / denominator;
+    return {rawDepth.value * inverseScale,
+            factor * rawDepth.gradientEastNorth + (ratioFourth * factor) * limit.gradientEastNorth};
+}
+
+[[nodiscard]] inline DualScalar evaluateCrease(DualScalar potential, double floorValue,
+                                               double inverseHalfWidth) noexcept {
+    const double root = std::sqrt(potential.value * potential.value + floorValue * floorValue);
+    return {(root - floorValue) * inverseHalfWidth,
+            ((potential.value / root) * inverseHalfWidth) * potential.gradientEastNorth};
+}
+
+[[nodiscard]] inline WarpedSpatialPoint offsetByTangent(const WarpedSpatialPoint& base,
+                                                        const WarpedSpatialPoint& tangent, double weight,
+                                                        glm::dvec2 weightGradient) noexcept {
+    return {base.positionMeters + weight * tangent.positionMeters,
+            base.eastDerivative + weightGradient.x * tangent.positionMeters + weight * tangent.eastDerivative,
+            base.northDerivative + weightGradient.y * tangent.positionMeters + weight * tangent.northDerivative};
+}
+
+// Fast exact spherical east/north orthonormal frame and analytical spherical Christoffel derivatives on S^2.
+[[nodiscard]] inline SphericalTangentFrame buildSphericalTangentFrame(glm::dvec3 unitDirection,
+                                                                      double planetRadiusMeters) noexcept {
+    SphericalTangentFrame frame{};
+    frame.normalUnit = glm::normalize(unitDirection);
+    const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 10'000.0);
+    const double horizontalSquared = frame.normalUnit.x * frame.normalUnit.x + frame.normalUnit.z * frame.normalUnit.z;
+    const bool nearPole = horizontalSquared < 1.0e-12;
+    const double axisSquared = nearPole
+                                   ? (frame.normalUnit.x * frame.normalUnit.x + frame.normalUnit.y * frame.normalUnit.y)
+                                   : horizontalSquared;
+    const double inverseAxis = 1.0 / std::sqrt(std::max(axisSquared, 1.0e-24));
+    frame.eastUnit = nearPole ? glm::dvec3{-frame.normalUnit.y * inverseAxis, frame.normalUnit.x * inverseAxis, 0.0}
+                              : glm::dvec3{frame.normalUnit.z * inverseAxis, 0.0, -frame.normalUnit.x * inverseAxis};
+    frame.northUnit = glm::cross(frame.normalUnit, frame.eastUnit);
+    const double curvature = (nearPole ? frame.normalUnit.z : frame.normalUnit.y) * inverseAxis * inverseRadius;
+    frame.eastDerivativeOfEast = -inverseRadius * frame.normalUnit + curvature * frame.northUnit;
+    frame.eastDerivativeOfNorth = -curvature * frame.eastUnit;
+    frame.northDerivativeOfNorth = -inverseRadius * frame.normalUnit;
+    return frame;
+}
+
+[[nodiscard]] inline QuinticLatticeBasis buildQuinticLatticeBasis(glm::dvec3 positionMeters, double inverseWavelength,
+                                                                  std::uint64_t seed) noexcept {
+    const glm::dvec3 scaled = positionMeters * inverseWavelength, floored = glm::floor(scaled);
+    const glm::dvec3 fraction = scaled - floored;
+    const auto seedWord = static_cast<std::uint32_t>(seed ^ (seed >> 32U));
+    const auto cellX = static_cast<std::uint32_t>(static_cast<std::int64_t>(floored.x)),
+               cellY = static_cast<std::uint32_t>(static_cast<std::int64_t>(floored.y)),
+               cellZ = static_cast<std::uint32_t>(static_cast<std::int64_t>(floored.z));
+    const std::uint32_t hashX0 = cellX * 0x9E3779B1U, hashX1 = (cellX + 1U) * 0x9E3779B1U;
+    const std::uint32_t hashY0 = (cellY * 0x85EBCA77U) ^ seedWord, hashY1 = ((cellY + 1U) * 0x85EBCA77U) ^ seedWord;
+    const std::uint32_t hashZ0 = cellZ * 0xC2B2AE3DU, hashZ1 = (cellZ + 1U) * 0xC2B2AE3DU;
+    std::array<std::uint32_t, 8U> hashes{hashX0 ^ hashY0 ^ hashZ0, hashX1 ^ hashY0 ^ hashZ0, hashX0 ^ hashY1 ^ hashZ0,
+                                         hashX1 ^ hashY1 ^ hashZ0, hashX0 ^ hashY0 ^ hashZ1, hashX1 ^ hashY0 ^ hashZ1,
+                                         hashX0 ^ hashY1 ^ hashZ1, hashX1 ^ hashY1 ^ hashZ1};
+    for (std::uint32_t& mixed : hashes) {
+        mixed ^= mixed >> 15U;
+        mixed *= 0x2C1B3C6DU;
+        mixed ^= mixed >> 12U;
+    }
+    return {hashes, fraction, fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0),
+            30.0 * fraction * fraction * (fraction - 1.0) * (fraction - 1.0), inverseWavelength};
+}
+
+// Rebase-invariant C^2 3D quintic gradient noise with exact double-precision analytical 3D gradient (Perlin 2002).
+[[nodiscard]] inline DualScalar evaluateQuinticChannel(const QuinticLatticeBasis& basis, std::uint32_t hashShift,
+                                                       const WarpedSpatialPoint& point) noexcept {
+    double valuesX[4U]{}, deltasX[4U]{};
+    glm::dvec4 gradientsX[4U]{};
+    const double fractionX = basis.fraction.x, fractionXMinusOne = fractionX - 1.0, fadeX = basis.fade.x;
+    const auto& table = fluvialCanyon::isotropicUnitGradientTable;
+    for (std::uint32_t edge = 0U; edge < 4U; ++edge) {
+        const glm::dvec4 gradientZero = table[(basis.cornerHashes[edge * 2U] >> hashShift) & 15U];
+        const glm::dvec4 gradientOne = table[(basis.cornerHashes[edge * 2U + 1U] >> hashShift) & 15U];
+        const double offsetY = basis.fraction.y - static_cast<double>(edge & 1U);
+        const double offsetZ = basis.fraction.z - static_cast<double>((edge >> 1U) & 1U);
+        const double dotZero = gradientZero.x * fractionX + gradientZero.y * offsetY + gradientZero.z * offsetZ;
+        const double dotOne = gradientOne.x * fractionXMinusOne + gradientOne.y * offsetY + gradientOne.z * offsetZ;
+        deltasX[edge] = dotOne - dotZero;
+        valuesX[edge] = dotZero + fadeX * deltasX[edge];
+        gradientsX[edge] = gradientZero + fadeX * (gradientOne - gradientZero);
+    }
+    const double fadeY = basis.fade.y, fadeZ = basis.fade.z;
+    const double deltaY0 = valuesX[1U] - valuesX[0U], deltaY1 = valuesX[3U] - valuesX[2U];
+    const double valueY0 = valuesX[0U] + fadeY * deltaY0, valueY1 = valuesX[2U] + fadeY * deltaY1;
+    const double slopeX0 = deltasX[0U] + fadeY * (deltasX[1U] - deltasX[0U]);
+    const double slopeX1 = deltasX[2U] + fadeY * (deltasX[3U] - deltasX[2U]);
+    const glm::dvec4 gradientY0 = gradientsX[0U] + fadeY * (gradientsX[1U] - gradientsX[0U]);
+    const glm::dvec4 gradientY1 = gradientsX[2U] + fadeY * (gradientsX[3U] - gradientsX[2U]);
+    const glm::dvec4 blended = gradientY0 + fadeZ * (gradientY1 - gradientY0);
+    const glm::dvec3 gradientPerMeter{
+        (blended.x + (slopeX0 + fadeZ * (slopeX1 - slopeX0)) * basis.fadeDerivative.x) * basis.inverseWavelength,
+        (blended.y + (deltaY0 + fadeZ * (deltaY1 - deltaY0)) * basis.fadeDerivative.y) * basis.inverseWavelength,
+        (blended.z + (valueY1 - valueY0) * basis.fadeDerivative.z) * basis.inverseWavelength};
+    return {valueY0 + fadeZ * (valueY1 - valueY0),
+            {glm::dot(gradientPerMeter, point.eastDerivative), glm::dot(gradientPerMeter, point.northDerivative)}};
+}
+
+[[nodiscard]] inline DualScalar sampleQuinticNoise(const WarpedSpatialPoint& point, double inverseWavelength,
+                                                   std::uint64_t seed) noexcept {
+    return evaluateQuinticChannel(buildQuinticLatticeBasis(point.positionMeters, inverseWavelength, seed), 0U, point);
+}
+
+} // namespace detail
+} // namespace derivean::engine::surfaceExplorer
