@@ -40,7 +40,7 @@ void accumulatePreparedCraterContribution(
     double& weightedEjectaDepthNumeratorInOut,
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
     InteriorCraterFloodConstraint* interiorFloodConstraintOut = nullptr, bool computeTangentSlopes = true,
-    bool elevationOnly = false) noexcept;
+    bool elevationOnly = false, double contributionWeight = 1.0) noexcept;
 
 void accumulateSingleCraterContribution(
     const ImpactCraterRecord& crater, const core::Vector3Double& queryDirection, double planetRadiusMeters,

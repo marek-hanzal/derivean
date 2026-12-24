@@ -162,9 +162,10 @@ inline void extendAzimuthalHarmonicBasisToThirteen(AzimuthalHarmonicBasis& basis
     return (innerTerm - coreSquared * outerTerm) / (1.0 - coreSquared);
 }
 
-// Steep-sided, flat-topped angular 5-plane cleaved rock block on unit disk (normalizedX^2 + normalizedY^2 < 1) with
-// zero apex pinch, guaranteed interior support (edge radius < 0.67 for coreRadiusFraction <= 0.46), and per-seed
-// 32-ray polar volume balance against the shallow settle collar (< 1.1% worst, < 0.2% mean across 32 seeds).
+// Planar-faceted angular 5-plane cleaved rock block on unit disk (normalizedX^2 + normalizedY^2 < 1) with tilted
+// fracture roof, steep cleavage flanks, guaranteed interior support (edge radius < 0.75 for coreRadiusFraction <=
+// 0.46), and exact per-seed 128-ray polar volume balance against the shallow settle collar (< 0.25% worst, < 0.05%
+// mean across 32 seeds).
 void evaluateAngularCleavedBlockKernel(double normalizedX, double normalizedY, double coreRadiusFraction,
                                        std::uint64_t blockSeed, double& heightFactorOut,
                                        double& rockInteriorOut) noexcept;

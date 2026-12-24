@@ -185,16 +185,17 @@ struct CubeSphereFaceCoordinate {
 }
 
 // Collects all neighbor cube-sphere tiles that can contain a crater whose ejecta disk touches the query point.
-// Uses an exact 2x2 same-face stencil on >99% interior tiles and a deduplicated 3x3 cross-face stencil on edges.
-[[nodiscard]] inline std::uint32_t collectCubeSphereNeighborTiles(
-    const CubeSphereTileCoordinate& coordinate, std::uint32_t gridResolution,
-    std::array<CubeSphereTileKey, 9U>& tilesOut) noexcept {
+// Uses an exact 2x2 same-face stencil on interior tiles without drift and a 3x3 stencil on face edges or drifted crust.
+[[nodiscard]] inline std::uint32_t collectCubeSphereNeighborTiles(const CubeSphereTileCoordinate& coordinate,
+                                                                  std::uint32_t gridResolution,
+                                                                  std::array<CubeSphereTileKey, 9U>& tilesOut,
+                                                                  bool forceThreeByThree = false) noexcept {
     if (gridResolution == 0U) {
         return 0U;
     }
     const bool isInteriorTile = coordinate.tileX > 0U && (coordinate.tileX + 1U) < gridResolution &&
                                 coordinate.tileY > 0U && (coordinate.tileY + 1U) < gridResolution;
-    if (isInteriorTile) {
+    if (!forceThreeByThree && isInteriorTile) {
         const std::int32_t stepX = coordinate.localFractionX < 0.5 ? -1 : 1;
         const std::int32_t stepY = coordinate.localFractionY < 0.5 ? -1 : 1;
         const std::uint32_t neighborX = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileX) + stepX);
@@ -208,11 +209,11 @@ struct CubeSphereFaceCoordinate {
     return collectCubeSphereThreeByThreeTiles(coordinate, gridResolution, tilesOut);
 }
 
-// Exact O(1) membership test matching collectCubeSphereNeighborTiles without constructing the full tile array on
-// interior tiles (>99% of surface), falling back cleanly to the exact 3x3 cross-face stencil on face edges.
+// Exact O(1) membership test matching collectCubeSphereNeighborTiles on interior tiles, falling back to 3x3 on edges.
 [[nodiscard]] inline bool isTileInCubeSphereNeighborStencil(const CubeSphereTileCoordinate& coordinate,
                                                             std::uint32_t gridResolution,
-                                                            const CubeSphereTileKey& candidateTile) noexcept {
+                                                            const CubeSphereTileKey& candidateTile,
+                                                            bool forceThreeByThree = false) noexcept {
     if (gridResolution == 0U) {
         return false;
     }
@@ -221,6 +222,10 @@ struct CubeSphereFaceCoordinate {
     if (isInteriorTile) {
         if (candidateTile.faceIndex != coordinate.faceIndex) {
             return false;
+        }
+        if (forceThreeByThree) {
+            return (candidateTile.tileX + 1U >= coordinate.tileX && coordinate.tileX + 1U >= candidateTile.tileX) &&
+                   (candidateTile.tileY + 1U >= coordinate.tileY && coordinate.tileY + 1U >= candidateTile.tileY);
         }
         const std::int32_t stepX = coordinate.localFractionX < 0.5 ? -1 : 1;
         const std::int32_t stepY = coordinate.localFractionY < 0.5 ? -1 : 1;
