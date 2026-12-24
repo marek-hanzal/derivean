@@ -73,8 +73,7 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
                                      std::span<const double> potentialEvaporationMetersPerSecond,
                                      std::vector<double>& catchmentAreaInOut, std::vector<double>& runoffDischargeInOut,
                                      std::vector<std::uint32_t>& activeOwnerOut,
-                                     std::vector<std::uint8_t>& nodeOverflowedOut,
-                                     std::vector<std::uint8_t>& pitSpilledOut) {
+                                     std::vector<std::uint8_t>& nodeOverflowedOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t nodeCount = mergeTree.nodes.size();
@@ -176,9 +175,6 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         const double spillDischarge = nodePendingDischarge[nodeIndex];
         nodePendingArea[nodeIndex] = 0.0;
         nodePendingDischarge[nodeIndex] = 0.0;
-        if (nodeActivePitCell[nodeIndex] != invalidHydrologicCellIndex) {
-            pitSpilledOut[nodeActivePitCell[nodeIndex]] = 1U;
-        }
 
         std::uint32_t currentSpillCell = node.spillCellIndex;
         std::uint32_t currentTargetSubtree = receivingSibling;

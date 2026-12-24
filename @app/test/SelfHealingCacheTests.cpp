@@ -24,7 +24,9 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicFlowPassHelpers.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicMagmaHeightfield.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
@@ -2216,6 +2218,148 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+// Verifies Fix 3 [T2 P2-1]: molten (1500 K) and quenched basalt crust (750 K) magma overlays over a snowy wet base cell
+// (snowIceCover=1.0, wetness=0.35) clear snow/wetness across Word A and Word B, and evaluateFastDynamicMagmaCell stays
+// bit-for-bit identical in both Word A and Word B to evaluateDynamicFlowCell across outer, dry, and blended cells.
+[[nodiscard]] bool verifyVolcanicAndDynamicMagmaOpticalContracts() {
+    constexpr double radiusMeters = 6'371'000.0;
+    const glm::dvec3 siteDirection = glm::normalize(glm::dvec3{0.25, 0.92, 0.30});
+    const SurfaceExplorer frame = placeSurfaceExplorer(siteDirection);
+
+    LocalSurfaceFlowSnapshot magmaFlow{};
+    magmaFlow.fluidKind = SurfaceFlowFluidKind::Magma;
+    magmaFlow.centerDirectionUnit = frame.up;
+    magmaFlow.eastAxisUnit = frame.east;
+    magmaFlow.southAxisUnit = frame.south;
+    magmaFlow.planetRadiusMeters = radiusMeters;
+    magmaFlow.gridSideCells = 2U;
+    magmaFlow.cellSpacingMeters = 2.0;
+    magmaFlow.halfExtentMeters = 2.0;
+    magmaFlow.hasActiveMobileFlow = true;
+    magmaFlow.useUniformAmbientShaderCooling = false;
+    magmaFlow.ambientSkinSolidusKelvin = 1280.0;
+    magmaFlow.ambientSkinLiquidusKelvin = 1480.0;
+    magmaFlow.ambientSkinPercolationThreshold = 0.40;
+    magmaFlow.sessionElapsedSeconds = 12.0;
+    magmaFlow.worldCrustSeed = 4242U;
+    magmaFlow.surfaceElevationMeters = {100.0, 100.0, 100.0, 100.0};
+    magmaFlow.mobileDepthMeters = {1.5f, 1.5f, 1.5f, 1.5f};
+    magmaFlow.temperatureKelvin = {1500.0f, 1500.0f, 1500.0f, 1500.0f};
+    magmaFlow.bulkTemperatureKelvin = {1500.0f, 1500.0f, 1500.0f, 1500.0f};
+    magmaFlow.liquidMassFraction = {0.85f, 0.85f, 0.85f, 0.85f};
+    magmaFlow.matteAlbedoRgb = {
+        {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}, {0.05f, 0.048f, 0.045f}};
+
+    const SurfaceOpticalProperties snowyBaseOptical{
+        .roughness = 0.52f,
+        .wetness = 0.35f,
+        .exposedBedrockStrata = 0.60f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.05f,
+    };
+    const glm::vec3 snowyBaseAlbedo{0.82f, 0.85f, 0.90f};
+    const SampledSurfaceCell snowyBaseCell{
+        .column = makeSurfaceVoxelColumn(100.0),
+        .surfaceTemperatureKelvin = 250.0f,
+        .matteAlbedoRgb = snowyBaseAlbedo,
+        .packedMatteAlbedo = 0.0f,
+        .opticalProperties = snowyBaseOptical,
+    };
+
+    const CachedMagmaCrustVoronoiHits cachedHits =
+        precomputeMagmaCrustVoronoiHits(siteDirection, radiusMeters, magmaFlow.worldCrustSeed, 0.25);
+
+    const auto compareFastAndGeneral = [&](const LocalSurfaceFlowSnapshot& flow,
+                                           const DynamicFlowCellTemplate& cellTemplate,
+                                           const SampledSurfaceCell& baseCell, SampledSurfaceCell& generalOut,
+                                           SampledSurfaceCell& fastOut) noexcept -> bool {
+        PackedAlbedoCache generalCache{};
+        PackedAlbedoCache fastCache{};
+        generalOut = evaluateDynamicFlowCell(flow, cellTemplate, baseCell, generalCache);
+        fastOut = evaluateFastDynamicMagmaCell(flow, cellTemplate, baseCell, cachedHits, fastCache);
+        const std::uint32_t generalWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(generalOut));
+        const std::uint32_t fastWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(fastOut));
+        const std::uint32_t generalWordB = std::bit_cast<std::uint32_t>(generalOut.packedMatteAlbedo);
+        const std::uint32_t fastWordB = std::bit_cast<std::uint32_t>(fastOut.packedMatteAlbedo);
+        return generalWordA == fastWordA && generalWordB == fastWordB &&
+               surfaceOpticalPropertiesEqual(generalOut.opticalProperties, fastOut.opticalProperties);
+    };
+
+    // 1. Hot 1500 K magma flow interior over snowy base cell.
+    const DynamicFlowCellTemplate hotInteriorTemplate{
+        .southWestIndex = 0U,
+        .weightEast = 0.5f,
+        .weightSouth = 0.5f,
+        .blendWeight = 1.0f,
+        .baseElevationMeters = 100.0,
+        .baseTemperatureKelvin = 250.0f,
+        .baseMoltenBulkTemperatureKelvin = 250.0f,
+        .baseMatteAlbedoRgb = snowyBaseAlbedo,
+        .surfaceDirectionUnit = siteDirection,
+        .baseOpticalProperties = snowyBaseOptical,
+    };
+    SampledSurfaceCell hotGeneral{};
+    SampledSurfaceCell hotFast{};
+    const bool hotParity = compareFastAndGeneral(magmaFlow, hotInteriorTemplate, snowyBaseCell, hotGeneral, hotFast);
+    const bool hotCleared = unpackSurfaceSnowIceCoverFromSafeFloat(hotGeneral.packedMatteAlbedo) == 0.0f &&
+                            hotGeneral.opticalProperties.snowIceCover == 0.0f &&
+                            hotGeneral.opticalProperties.wetness == 0.0f;
+
+    // 2. Quenched 750 K basalt crust magma flow (both interior blend=1 and partial edge blend=0.5) over snowy base
+    // cell.
+    LocalSurfaceFlowSnapshot quenchedFlow = magmaFlow;
+    quenchedFlow.temperatureKelvin = {750.0f, 750.0f, 750.0f, 750.0f};
+    quenchedFlow.bulkTemperatureKelvin = {750.0f, 750.0f, 750.0f, 750.0f};
+    quenchedFlow.liquidMassFraction = {0.0f, 0.0f, 0.0f, 0.0f};
+    SampledSurfaceCell quenchedGeneral{};
+    SampledSurfaceCell quenchedFast{};
+    const bool quenchedParity =
+        compareFastAndGeneral(quenchedFlow, hotInteriorTemplate, snowyBaseCell, quenchedGeneral, quenchedFast);
+    const bool quenchedCleared = unpackSurfaceSnowIceCoverFromSafeFloat(quenchedGeneral.packedMatteAlbedo) == 0.0f &&
+                                 quenchedGeneral.opticalProperties.snowIceCover == 0.0f &&
+                                 quenchedGeneral.opticalProperties.wetness == 0.0f &&
+                                 std::abs(quenchedGeneral.opticalProperties.roughness - 0.78f) < 1.0e-5f;
+
+    DynamicFlowCellTemplate partialEdgeTemplate = hotInteriorTemplate;
+    partialEdgeTemplate.blendWeight = 0.5f;
+    SampledSurfaceCell edgeGeneral{};
+    SampledSurfaceCell edgeFast{};
+    const bool edgeParity =
+        compareFastAndGeneral(quenchedFlow, partialEdgeTemplate, snowyBaseCell, edgeGeneral, edgeFast);
+    const bool edgeCleared = unpackSurfaceSnowIceCoverFromSafeFloat(edgeGeneral.packedMatteAlbedo) == 0.0f &&
+                             edgeGeneral.opticalProperties.wetness == 0.0f;
+
+    // 3. Outer magma crust cell (southWestIndex == invalid) over snowy base cell.
+    DynamicFlowCellTemplate outerTemplate = hotInteriorTemplate;
+    outerTemplate.southWestIndex = invalidLocalFlowCellIndex;
+    outerTemplate.baseMoltenBulkTemperatureKelvin = 1480.0f;
+    SampledSurfaceCell outerGeneral{};
+    SampledSurfaceCell outerFast{};
+    const bool outerParity = compareFastAndGeneral(magmaFlow, outerTemplate, snowyBaseCell, outerGeneral, outerFast);
+    const bool outerCleared = unpackSurfaceSnowIceCoverFromSafeFloat(outerGeneral.packedMatteAlbedo) == 0.0f &&
+                              outerGeneral.opticalProperties.wetness == 0.0f;
+
+    // 4. Dry fallback cell (!(effectiveBlend > 0.0)) preserves base snowIceCover bit-for-bit across both paths.
+    LocalSurfaceFlowSnapshot dryFlow = magmaFlow;
+    dryFlow.mobileDepthMeters = {0.0f, 0.0f, 0.0f, 0.0f};
+    dryFlow.hasActiveMobileFlow = false;
+    DynamicFlowCellTemplate dryTemplate = hotInteriorTemplate;
+    dryTemplate.blendWeight = 0.0f;
+    SampledSurfaceCell dryGeneral{};
+    SampledSurfaceCell dryFast{};
+    const bool dryParity = compareFastAndGeneral(dryFlow, dryTemplate, snowyBaseCell, dryGeneral, dryFast);
+    const bool dryPreserved = unpackSurfaceSnowIceCoverFromSafeFloat(dryGeneral.packedMatteAlbedo) == 1.0f &&
+                              dryGeneral.opticalProperties.snowIceCover == 1.0f;
+
+    const bool passed = hotParity && hotCleared && quenchedParity && quenchedCleared && edgeParity && edgeCleared &&
+                        outerParity && outerCleared && dryParity && dryPreserved;
+    std::printf("  [magma-optics-parity] hot=%d/%d quenched750K=%d/%d edge=%d/%d outer=%d/%d dry=%d/%d\n",
+                hotParity ? 1 : 0, hotCleared ? 1 : 0, quenchedParity ? 1 : 0, quenchedCleared ? 1 : 0,
+                edgeParity ? 1 : 0, edgeCleared ? 1 : 0, outerParity ? 1 : 0, outerCleared ? 1 : 0, dryParity ? 1 : 0,
+                dryPreserved ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2305,7 +2449,7 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
            verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts() &&
-           verifyZeroWordSurfaceAttributePackingContract();
+           verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts();
 }
 
 } // namespace derivean::application::test

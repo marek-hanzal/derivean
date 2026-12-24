@@ -1732,6 +1732,144 @@ int runColumnHydrosphereCoreTests() {
                 "Arid subtropical endorheic sink produces strong closed-basin evaporite index while dry waterless "
                 "and vacuum planets return exact 0.0 hydrologic, evaporite, snow, and glacier fields");
         }
+
+        // Compound two-pit arid endorheic basin (deep sub-pit -600 m spilling across internal saddle into shallower
+        // sub-pit -100 m): when the merged compound basin does NOT overflow its outer rim, the true deepest floor
+        // (-600 m) retains closedBasinEvaporiteIndex > 0.5f; once the outer rim overflows to ocean, it drops to 0.0f.
+        // Also verify Budyko asymptotic limits (+inf -> 1.0, -inf/NaN -> 0.0).
+        {
+            const double positiveInfinityEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(std::numeric_limits<double>::infinity());
+            const double negativeInfinityEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(-std::numeric_limits<double>::infinity());
+            const double notANumberEvaporativeIndex =
+                columnHydrosphere::evaluateBudykoEvaporativeIndex(std::numeric_limits<double>::quiet_NaN());
+            requireSimulationCondition(failures,
+                                       positiveInfinityEvaporativeIndex == 1.0 &&
+                                           negativeInfinityEvaporativeIndex == 0.0 && notANumberEvaporativeIndex == 0.0,
+                                       "Budyko evaporative index returns 1.0 at +infinity and 0.0 at -infinity/NaN");
+        }
+        auto compoundBasinPlanet = buildTemperateSolidPlanet(3U, true, false);
+        if (compoundBasinPlanet) {
+            auto& columns = *compoundBasinPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            std::uint32_t deepPitCell = 0U;
+            double bestDistance = std::numeric_limits<double>::infinity();
+            const double targetSine = std::sin(27.0 * std::numbers::pi / 180.0);
+            const double targetCosine = std::cos(27.0 * std::numbers::pi / 180.0);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double distance =
+                    std::hypot(direction.coordinateX - targetCosine, direction.coordinateY - targetSine) +
+                    std::abs(direction.coordinateZ);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    deepPitCell = cellIndex;
+                }
+            }
+            const auto areDirectNeighbors = [&](std::uint32_t firstCell, std::uint32_t secondCell) noexcept {
+                const std::uint8_t count = grid.cellPolygonVertexCounts[firstCell];
+                for (std::uint8_t slot = 0U; slot < count; ++slot) {
+                    if (grid.cellNeighborIndices[firstCell][slot] == secondCell) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            std::uint32_t internalSaddleCell = cellCount;
+            std::uint32_t shallowPitCell = cellCount;
+            const std::uint8_t deepNeighborCount = grid.cellPolygonVertexCounts[deepPitCell];
+            for (std::uint8_t slot = 0U; slot < deepNeighborCount && shallowPitCell == cellCount; ++slot) {
+                const std::uint32_t candidateSaddle = grid.cellNeighborIndices[deepPitCell][slot];
+                if (candidateSaddle >= cellCount) {
+                    continue;
+                }
+                const std::uint8_t saddleNeighborCount = grid.cellPolygonVertexCounts[candidateSaddle];
+                for (std::uint8_t secondSlot = 0U; secondSlot < saddleNeighborCount; ++secondSlot) {
+                    const std::uint32_t candidateShallow = grid.cellNeighborIndices[candidateSaddle][secondSlot];
+                    if (candidateShallow < cellCount && candidateShallow != deepPitCell &&
+                        !areDirectNeighbors(deepPitCell, candidateShallow)) {
+                        internalSaddleCell = candidateSaddle;
+                        shallowPitCell = candidateShallow;
+                        break;
+                    }
+                }
+            }
+            const auto& pitDirection = grid.cellDirections[deepPitCell];
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double angle = std::acos(std::clamp(core::computeDotProduct(direction, pitDirection), -1.0, 1.0));
+                if (cellIndex == deepPitCell) {
+                    columns.elevationMeters[cellIndex] = -600.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (cellIndex == shallowPitCell) {
+                    columns.elevationMeters[cellIndex] = -100.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (cellIndex == internalSaddleCell) {
+                    columns.elevationMeters[cellIndex] = 150.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 294.0;
+                } else if (areDirectNeighbors(deepPitCell, cellIndex)) {
+                    columns.elevationMeters[cellIndex] = 450.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 274.0;
+                } else if (angle < 0.48) {
+                    columns.elevationMeters[cellIndex] = 500.0 + 900.0 * (angle / 0.48);
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 302.0;
+                } else if (angle < 0.60) {
+                    columns.elevationMeters[cellIndex] = 1800.0;
+                    columns.waterMassKilograms[cellIndex] = 0.0;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 274.0;
+                } else {
+                    columns.elevationMeters[cellIndex] = -2000.0;
+                    columns.waterMassKilograms[cellIndex] =
+                        1500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                    columns.surfaceTemperatureKelvin[cellIndex] = 296.0;
+                }
+            }
+            const auto closedCompoundDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(columns);
+            const bool deepPitSpilledIntoShallowPit = closedCompoundDrainage.catchmentAreaSquareMeters[shallowPitCell] >
+                                                      closedCompoundDrainage.catchmentAreaSquareMeters[deepPitCell];
+
+            // Now cool surrounding compound-basin rim/bowl slopes (leaving deepPitCell warm & arid at 294 K) and warm
+            // the ocean so the merged compound basin overflows its outer rim saddle into the ocean -> evaporite == 0.0.
+            auto overflowingCompoundPlanet = columns;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (cellIndex == deepPitCell) {
+                    continue;
+                }
+                if (overflowingCompoundPlanet.waterMassKilograms[cellIndex] > 0.0) {
+                    overflowingCompoundPlanet.surfaceTemperatureKelvin[cellIndex] = 310.0;
+                } else {
+                    overflowingCompoundPlanet.surfaceTemperatureKelvin[cellIndex] = 273.5;
+                }
+            }
+            const auto overflowingCompoundDrainage =
+                columnHydrosphere::evaluateColumnHydrologicDrainage(overflowingCompoundPlanet);
+            if (currentTest.verbose) {
+                std::printf("  [t1b-compound-basin] deepArea=%.2e shallowArea=%.2e spilled=%d closedPhi=%.2f "
+                            "closedEvap=%.3f overflowPhi=%.2f overflowEvap=%.3f\n",
+                            closedCompoundDrainage.catchmentAreaSquareMeters[deepPitCell],
+                            closedCompoundDrainage.catchmentAreaSquareMeters[shallowPitCell],
+                            static_cast<int>(deepPitSpilledIntoShallowPit),
+                            closedCompoundDrainage.budykoAridityIndex[deepPitCell],
+                            closedCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell],
+                            overflowingCompoundDrainage.budykoAridityIndex[deepPitCell],
+                            overflowingCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell]);
+            }
+            requireSimulationCondition(
+                failures,
+                internalSaddleCell < cellCount && shallowPitCell < cellCount && deepPitSpilledIntoShallowPit &&
+                    closedCompoundDrainage.budykoAridityIndex[deepPitCell] > 2.0f &&
+                    closedCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell] > 0.5f &&
+                    overflowingCompoundDrainage.closedBasinEvaporiteIndex[deepPitCell] == 0.0f,
+                "Merged non-overflowing compound endorheic basin retains evaporite > 0.5 on its deepest (-600 m) floor "
+                "after spilling into its shallower (-100 m) sub-pit, and drops to 0.0 once the outer rim overflows");
+        }
     }
 
     // 19. Slice T1B cold wet vs cold dry vs warm wet terrestrial snow & glacier equilibrium.

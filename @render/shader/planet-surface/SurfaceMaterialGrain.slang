@@ -42,8 +42,11 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     const float mediumScalePreference = lerp(0.55, 1.15, smoothstep(0.0, 0.55, clampedGrainScale));
     const float coarseScalePreference = lerp(0.35, 1.25, smoothstep(0.25, 1.0, clampedGrainScale));
     const float macroScalePreference = lerp(0.30, 1.05, clampedGrainScale);
+    const float sastrugiCoarsePreference = lerp(coarseScalePreference, 0.82, snowIceCover);
+    const float sastrugiMacroPreference = lerp(macroScalePreference, 0.90, snowIceCover);
 
-    const float microSmoothnessAttenuation = (1.0 - 0.55 * snowIceCover) * (1.0 - 0.70 * wetness);
+    const float closeMicroSmoothnessAttenuation = (1.0 - 0.55 * snowIceCover) * (1.0 - 0.70 * wetness);
+    const float driftReliefAttenuation = (1.0 - 0.18 * snowIceCover) * (1.0 - 0.70 * wetness);
 
     float signedAlbedoNoise = 0.0;
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
@@ -53,7 +56,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
     const float weightFine =
         (1.0 - smoothstep(0.028, 0.075, effectiveFootprintMeters)) * (1.0 - smoothstep(18.0, 42.0, eyeDistanceMeters));
-    const float fineSlopeAmplitude = 0.085 * fineScalePreference * microSmoothnessAttenuation;
+    const float fineSlopeAmplitude = 0.085 * fineScalePreference * closeMicroSmoothnessAttenuation;
     unresolvedVariance += fineSlopeAmplitude * fineSlopeAmplitude * max(1.0 - weightFine * weightFine, 0.0);
     if (weightFine > 1.0e-3) {
         const float4 sampleFine = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 13u, 3u, uint3(17u, 53u, 97u));
@@ -64,7 +67,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 
     // Octave 1 (~0.842 m): granite/sandstone/basalt fracture grain.
     const float weightMedium = 1.0 - smoothstep(0.15, 0.42, effectiveFootprintMeters);
-    const float mediumSlopeAmplitude = 0.115 * mediumScalePreference * microSmoothnessAttenuation;
+    const float mediumSlopeAmplitude = 0.115 * mediumScalePreference * closeMicroSmoothnessAttenuation;
     unresolvedVariance += mediumSlopeAmplitude * mediumSlopeAmplitude * max(1.0 - weightMedium * weightMedium, 0.0);
     if (weightMedium > 1.0e-3) {
         const float4 sampleMedium = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 19u, 6u, uint3(211u, 131u, 37u));
@@ -72,9 +75,9 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         combinedGradientChart += sampleMedium.yzw * (mediumSlopeAmplitude * weightMedium);
     }
 
-    // Octave 2 (~4.27 m): rock outcrop blocks & talus facets.
+    // Octave 2 (~4.27 m): rock outcrop blocks, talus facets, and wind-scoured snow sastrugi.
     const float weightCoarse = 1.0 - smoothstep(0.75, 2.15, effectiveFootprintMeters);
-    const float coarseSlopeAmplitude = 0.095 * coarseScalePreference * microSmoothnessAttenuation;
+    const float coarseSlopeAmplitude = 0.095 * sastrugiCoarsePreference * driftReliefAttenuation;
     unresolvedVariance += coarseSlopeAmplitude * coarseSlopeAmplitude * max(1.0 - weightCoarse * weightCoarse, 0.0);
     if (weightCoarse > 1.0e-3) {
         const float4 sampleCoarse = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 15u, 8u, uint3(389u, 277u, 613u));
@@ -83,12 +86,12 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         macroWarpNoise += 0.45 * sampleCoarse.x * weightCoarse;
     }
 
-    // Octave 3 (~22.26 m): broad geological weathering & lateral strata dip warp.
+    // Octave 3 (~22.26 m): broad geological weathering, snowdrift undulations, & lateral strata dip warp.
     const float weightMacro = 1.0 - smoothstep(4.0, 11.5, effectiveFootprintMeters);
     if (weightMacro > 1.0e-3) {
         const float4 sampleMacro = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 23u, 11u, uint3(733u, 919u, 521u));
         signedAlbedoNoise += 0.20 * macroScalePreference * sampleMacro.x * weightMacro;
-        combinedGradientChart += sampleMacro.yzw * (0.045 * macroScalePreference * microSmoothnessAttenuation * weightMacro);
+        combinedGradientChart += sampleMacro.yzw * (0.055 * sastrugiMacroPreference * driftReliefAttenuation * weightMacro);
         macroWarpNoise += 1.90 * sampleMacro.x * weightMacro;
     }
 

@@ -90,9 +90,9 @@ inline constexpr double topsoilWetnessHalfAridityIndex = 0.75;
 inline constexpr double topsoilWettingPrecipitationScaleMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 
 // Andreotti, Claudin & Douady (2002) EPJB 28:321-352 & Claudin & Andreotti (2006) EPSL 252:30-44 aerodynamic drag
-// length L_drag = (rho_p / rho_a) * d_opt governing elementary dune wavelength lambda_dune ~ 20 * L_drag, plus
+// length L_drag = (rho_p / rho_a) * d_opt governing elementary dune wavelength lambda_dune ~ 53 * L_drag, plus
 // reference saltation flux floor for normalized erg/deflation bedform diagnostics across thin and dense atmospheres.
-inline constexpr double andreottiElementaryDuneWavelengthDragLengthRatio = 20.0;
+inline constexpr double andreottiElementaryDuneWavelengthDragLengthRatio = 53.0;
 inline constexpr double minimumReferenceSaltationMassFluxKilogramsPerMeterSecond = 1.0e-6;
 
 } // namespace derivean::simulation::columnAeolian

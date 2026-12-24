@@ -3,6 +3,8 @@
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -83,6 +85,51 @@ namespace derivean::render::world::detail {
     return engine::surfaceExplorer::sampleLocalFlowGridAttributes(
         localFlow, southWestIndex, southWestIndex + 1U, southWestIndex + stride, southWestIndex + stride + 1U,
         static_cast<double>(cellTemplate.weightEast), static_cast<double>(cellTemplate.weightSouth), patchElevationOut);
+}
+
+// Shared exact finalizers ensuring Word A (temperature + optical attributes) and Word B (albedo + snow/water tags)
+// stay bit-for-bit identical between evaluateDynamicFlowCell and evaluateFastDynamicMagmaCell.
+inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, double outerElevationMeters,
+                                        float outerCrustActivityWeight, PackedAlbedoCache& albedoCache) noexcept {
+    outerCellInOut.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(outerElevationMeters);
+    outerCellInOut.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
+        outerCellInOut.opticalProperties, outerCrustActivityWeight, outerCellInOut.surfaceTemperatureKelvin);
+    outerCellInOut.packedMatteAlbedo =
+        albedoCache.pack(outerCellInOut.matteAlbedoRgb, 0.0f, false, outerCellInOut.opticalProperties.snowIceCover);
+    outerCellInOut.stratigraphy = StratigraphicWallProfile{};
+}
+
+[[nodiscard]] inline SampledSurfaceCell finalizeDryFlowFallbackCell(const SampledSurfaceCell& baseCell,
+                                                                    const DynamicFlowCellTemplate& cellTemplate,
+                                                                    PackedAlbedoCache& albedoCache) noexcept {
+    SampledSurfaceCell dryCell = baseCell;
+    if (dryCell.packedMatteAlbedo == 0.0f) {
+        dryCell.packedMatteAlbedo =
+            albedoCache.pack(dryCell.matteAlbedoRgb,
+                             computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
+                             computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition),
+                             dryCell.opticalProperties.snowIceCover);
+    }
+    return dryCell;
+}
+
+[[nodiscard]] inline SampledSurfaceCell makeBlendedMagmaFlowCell(const DynamicFlowCellTemplate& cellTemplate,
+                                                                 double finalElevationMeters,
+                                                                 float finalTemperatureKelvin, glm::vec3 finalAlbedoRgb,
+                                                                 float flowBlendFloat, float outerCrustActivityWeight,
+                                                                 PackedAlbedoCache& albedoCache) noexcept {
+    const float volcanicCoverage =
+        flowBlendFloat + (1.0f - flowBlendFloat) * std::clamp(outerCrustActivityWeight, 0.0f, 1.0f);
+    const engine::surfaceExplorer::SurfaceOpticalProperties finalOpticalProperties =
+        engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(cellTemplate.baseOpticalProperties,
+                                                                              volcanicCoverage, finalTemperatureKelvin);
+    return SampledSurfaceCell{
+        .column = engine::surfaceExplorer::makeSurfaceVoxelColumn(finalElevationMeters),
+        .surfaceTemperatureKelvin = finalTemperatureKelvin,
+        .matteAlbedoRgb = finalAlbedoRgb,
+        .packedMatteAlbedo = albedoCache.pack(finalAlbedoRgb, 0.0f, false, finalOpticalProperties.snowIceCover),
+        .opticalProperties = finalOpticalProperties,
+    };
 }
 
 } // namespace derivean::render::world::detail

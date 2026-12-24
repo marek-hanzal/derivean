@@ -19,7 +19,6 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
                                      std::span<const double> potentialEvaporationMetersPerSecond,
                                      std::vector<double>& catchmentAreaInOut, std::vector<double>& runoffDischargeInOut,
                                      std::vector<std::uint32_t>& activeOwnerOut,
-                                     std::vector<std::uint8_t>& nodeOverflowedOut,
-                                     std::vector<std::uint8_t>& pitSpilledOut);
+                                     std::vector<std::uint8_t>& nodeOverflowedOut);
 
 } // namespace derivean::simulation::columnHydrosphere::detail

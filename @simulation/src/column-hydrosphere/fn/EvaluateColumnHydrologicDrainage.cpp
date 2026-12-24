@@ -81,6 +81,9 @@ void evaluateTerrestrialCryosphereEquilibrium(double surfaceTemperatureKelvin, d
 } // namespace
 
 double evaluateBudykoEvaporativeIndex(double aridityIndex) noexcept {
+    if (std::isinf(aridityIndex) && aridityIndex > 0.0) {
+        return 1.0;
+    }
     if (!std::isfinite(aridityIndex) || !(aridityIndex > 0.0)) {
         return 0.0;
     }

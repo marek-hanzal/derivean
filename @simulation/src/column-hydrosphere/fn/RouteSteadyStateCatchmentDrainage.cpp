@@ -70,11 +70,10 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
         activeOwner[nodeIndex] = nodeIndex;
     }
     std::vector<std::uint8_t> nodeOverflowed(nodeCount, 0U);
-    std::vector<std::uint8_t> pitSpilledOut(cellCount, 0U);
     if (hasActiveHydrology && nodeCount > 0U) {
         propagateCatchmentBasinOverflow(columns, mergeTree, subBoilingMask, isStandingWater,
                                         grossPrecipitationMetersPerSecond, potentialEvaporationMetersPerSecond,
-                                        catchmentArea, runoffDischarge, activeOwner, nodeOverflowed, pitSpilledOut);
+                                        catchmentArea, runoffDischarge, activeOwner, nodeOverflowed);
     }
 
     // 3. Export catchment area, runoff discharge, and continuous endorheic closed-basin evaporite potential.
@@ -87,7 +86,7 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
             continue;
         }
         const std::uint32_t pitCell = mergeTree.leafPitCellIndices[cellIndex];
-        if (pitCell == invalidHydrologicCellIndex || pitSpilledOut[pitCell] != 0U) {
+        if (pitCell == invalidHydrologicCellIndex) {
             continue;
         }
         const std::uint32_t leafNode = mergeTree.pitCellToLeafNodeIndices[pitCell];

@@ -24,9 +24,9 @@ namespace {
     const double radiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double selfElevation = elevationMeters[cellIndex];
     double eastCross = 0.0;
-    double eastNorm = 0.0;
+    double eastSquaredOffsetSum = 0.0;
     double northCross = 0.0;
-    double northNorm = 0.0;
+    double northSquaredOffsetSum = 0.0;
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t neighbor = grid.cellNeighborIndices[cellIndex][slot];
@@ -38,12 +38,12 @@ namespace {
         const double deltaNorth = core::computeDotProduct(offset, northAxis) * radiusMeters;
         const double deltaHeight = elevationMeters[neighbor] - selfElevation;
         eastCross += deltaHeight * deltaEast;
-        eastNorm += deltaEast * deltaEast;
+        eastSquaredOffsetSum += deltaEast * deltaEast;
         northCross += deltaHeight * deltaNorth;
-        northNorm += deltaNorth * deltaNorth;
+        northSquaredOffsetSum += deltaNorth * deltaNorth;
     }
-    const double slopeEast = eastNorm > 1.0 ? (eastCross / eastNorm) : 0.0;
-    const double slopeNorth = northNorm > 1.0 ? (northCross / northNorm) : 0.0;
+    const double slopeEast = eastSquaredOffsetSum > 1.0 ? (eastCross / eastSquaredOffsetSum) : 0.0;
+    const double slopeNorth = northSquaredOffsetSum > 1.0 ? (northCross / northSquaredOffsetSum) : 0.0;
     return std::hypot(slopeEast, slopeNorth);
 }
 

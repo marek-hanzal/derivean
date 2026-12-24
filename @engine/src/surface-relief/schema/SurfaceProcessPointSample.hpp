@@ -18,6 +18,7 @@ struct SurfaceProcessPointSample {
     float equilibriumGlacierFraction = 0.0f;
     float sandAccumulationPotential = 0.0f;
     float deflationLagPotential = 0.0f;
+    float windSpeedTenMetersPerSecond = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

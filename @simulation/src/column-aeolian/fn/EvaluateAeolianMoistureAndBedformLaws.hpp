@@ -71,7 +71,7 @@ namespace derivean::simulation::columnAeolian {
 }
 
 // Andreotti, Claudin & Douady (2002) & Claudin & Andreotti (2006) aerodynamic drag length L_drag = (rho_p / rho_a) * d
-// [m] setting the planetary elementary dune wavelength scale (lambda_dune ~ 20 * L_drag). Returns 0.0 in vacuum.
+// [m] setting the planetary elementary dune wavelength scale (lambda_dune ~ 53 * L_drag). Returns 0.0 in vacuum.
 [[nodiscard]] inline double computeAerodynamicDragLengthMeters(double particleDensityKilogramsPerCubicMeter,
                                                                double airDensityKilogramsPerCubicMeter,
                                                                double grainDiameterMeters) noexcept {

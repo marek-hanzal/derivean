@@ -46,7 +46,7 @@ inline constexpr float deflationIronLagGrainScale = 0.90f;
 inline constexpr glm::vec3 metallicIronCrustAlbedoRgb{0.072f, 0.076f, 0.086f};
 
 // Fine alpine/polar snowpack (Wiscombe & Warren 1980) and compacted glacial blue ice (Warren 1982; docs/credits.md).
-inline constexpr glm::vec3 alpineFineSnowpackAlbedoRgb{0.77f, 0.81f, 0.86f};
+inline constexpr glm::vec3 alpineFineSnowpackAlbedoRgb{0.82f, 0.85f, 0.90f};
 inline constexpr float alpineFineSnowpackRoughness = 0.52f;
 inline constexpr float alpineFineSnowpackGrainScale = 0.05f;
 
@@ -76,8 +76,8 @@ inline constexpr double snowSheddingSlopeLowerGradient = 0.67;
 inline constexpr double snowSheddingSlopeUpperGradient = 1.48;
 inline constexpr double snowAltitudeCoolingLowerKelvin = 267.0;
 inline constexpr double snowAltitudeCoolingUpperKelvin = 275.5;
-inline constexpr double snowPrecipitationSupplyLowerMetersPerSecond = 1.0e-10;
-inline constexpr double snowPrecipitationSupplyUpperMetersPerSecond = 3.0e-9;
+inline constexpr double snowPrecipitationSupplyLowerMetersPerSecond = 1.0e-9;
+inline constexpr double snowPrecipitationSupplyUpperMetersPerSecond = 1.2e-8;
 
 // Tropospheric moist/dry environmental lapse multipliers relative to dry adiabatic g / c_p.
 inline constexpr double moistEnvironmentalLapseDryAdiabaticRatio = 0.65;

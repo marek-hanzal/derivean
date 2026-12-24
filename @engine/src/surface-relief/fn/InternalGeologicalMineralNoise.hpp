@@ -112,28 +112,44 @@ namespace derivean::engine::surfaceExplorer::detail {
                       1.0);
 }
 
-[[nodiscard]] inline double evaluateBandLimitedMineralNoise(const GeologicalSurfaceOpticsQuery& query) noexcept {
+struct BandLimitedMineralNoiseSample {
+    double mineralNoise = 0.0;
+    double chromaNoise = 0.0;
+    double snowPatchNoise = 0.0;
+    double snowPatchVisibility = 0.0;
+};
+
+[[nodiscard]] inline BandLimitedMineralNoiseSample evaluateBandLimitedMineralNoise(
+    const GeologicalSurfaceOpticsQuery& query) noexcept {
+    BandLimitedMineralNoiseSample sample{};
     if (query.isSubmerged && -query.heightAboveWaterlineMeters > deepSubmergedNoiseSkipDepthMeters) {
-        return 0.0;
+        return sample;
     }
     const double filterWidth = std::max(0.0, query.filterWidthMeters);
     const double coarseWeight = 1.0 - simulation::math::evaluateSmoothStep(800.0, 2400.0, filterWidth);
     const double fineWeight = 1.0 - simulation::math::evaluateSmoothStep(80.0, 240.0, filterWidth);
-    if (!(coarseWeight > 1.0e-4) && !(fineWeight > 1.0e-4)) {
-        return 0.0;
+    const double patchWeight = 1.0 - simulation::math::evaluateSmoothStep(17.0, 51.0, filterWidth);
+    if (!(coarseWeight > 1.0e-4) && !(fineWeight > 1.0e-4) && !(patchWeight > 1.0e-4)) {
+        return sample;
     }
     const glm::dvec3 worldMeters = query.surfaceDirectionUnit * std::max(query.planetRadiusMeters, 10'000.0);
     const std::uint64_t seed = query.planetSeed != 0U ? query.planetSeed : 0x47454F4C4F475931ULL;
-    double combinedNoise = 0.0;
-    if (coarseWeight > 1.0e-4) {
-        combinedNoise +=
-            0.55 * coarseWeight * evaluateWorldQuinticGradientNoise(worldMeters, 4000.0, seed ^ 0xA3C59AC3ULL);
-    }
-    if (fineWeight > 1.0e-4) {
-        combinedNoise +=
-            0.45 * fineWeight * evaluateWorldQuinticGradientNoise(worldMeters, 400.0, seed ^ 0x5D1E7F29ULL);
-    }
-    return std::clamp(combinedNoise, -1.0, 1.0);
+    const double coarseNoise =
+        coarseWeight > 1.0e-4 ? evaluateWorldQuinticGradientNoise(worldMeters, 4000.0, seed ^ 0xA3C59AC3ULL) : 0.0;
+    const double fineNoise =
+        fineWeight > 1.0e-4 ? evaluateWorldQuinticGradientNoise(worldMeters, 400.0, seed ^ 0x5D1E7F29ULL) : 0.0;
+    const double outcropPatchNoise =
+        patchWeight > 1.0e-4 ? evaluateWorldQuinticGradientNoise(worldMeters, 85.0, seed ^ 0xC94B2E17ULL) : 0.0;
+    sample.mineralNoise = std::clamp(0.42 * coarseWeight * coarseNoise + 0.33 * fineWeight * fineNoise +
+                                         0.25 * patchWeight * outcropPatchNoise,
+                                     -1.0, 1.0);
+    sample.chromaNoise = std::clamp(0.55 * coarseWeight * coarseNoise - 0.45 * patchWeight * outcropPatchNoise +
+                                        0.25 * fineWeight * fineNoise,
+                                    -1.0, 1.0);
+    sample.snowPatchNoise =
+        std::clamp(1.35 * (0.55 * patchWeight * outcropPatchNoise + 0.45 * fineWeight * fineNoise), -1.0, 1.0);
+    sample.snowPatchVisibility = std::clamp(std::max(patchWeight, 0.65 * fineWeight), 0.0, 1.0);
+    return sample;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

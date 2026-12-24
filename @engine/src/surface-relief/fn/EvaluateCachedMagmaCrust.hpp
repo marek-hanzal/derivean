@@ -96,7 +96,11 @@ struct MagmaCrustActivationFactors {
     std::uint64_t worldCrustSeed, double filterWidthMeters, double bulkTemperatureKelvin,
     double solidusTemperatureKelvin, double liquidusTemperatureKelvin, double mobileDepthMeters,
     double liquidMassFraction, double meltPercolationThreshold, double elapsedSeconds, bool hasNearbyMoltenFluid,
-    double& elevationMetersInOut, float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut) noexcept {
+    double& elevationMetersInOut, float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut,
+    float* crustActivityWeightOut = nullptr) noexcept {
+    if (crustActivityWeightOut != nullptr) {
+        *crustActivityWeightOut = 0.0f;
+    }
     if (!canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
                                     mobileDepthMeters, hasNearbyMoltenFluid)) {
         return false;
@@ -112,6 +116,9 @@ struct MagmaCrustActivationFactors {
         temperatureKelvinInOut = static_cast<float>(std::max(1.0, activation.baseBeforeCrustKelvin));
         matteAlbedoRgbInOut =
             glm::mix(matteAlbedoRgbInOut, darkBasaltRgb, static_cast<float>(0.65 * activation.quenchedCollarWeight));
+        if (crustActivityWeightOut != nullptr) {
+            *crustActivityWeightOut = static_cast<float>(activation.quenchedCollarWeight);
+        }
         return true;
     }
 
@@ -169,6 +176,9 @@ struct MagmaCrustActivationFactors {
         elevationMetersInOut += fallback.elevationDeltaMeters;
         temperatureKelvinInOut = fallback.surfaceTemperatureKelvin;
         matteAlbedoRgbInOut = fallback.matteAlbedoRgb;
+        if (crustActivityWeightOut != nullptr) {
+            *crustActivityWeightOut = fallback.crustActivityWeight;
+        }
         return true;
     }
 
@@ -205,6 +215,9 @@ struct MagmaCrustActivationFactors {
     temperatureKelvinInOut = static_cast<float>(std::max(1.0, finalKelvin));
     matteAlbedoRgbInOut =
         glm::mix(matteAlbedoRgbInOut, glm::mix(darkBasaltRgb, scoriaRgb, exposedFraction), activityWeight);
+    if (crustActivityWeightOut != nullptr) {
+        *crustActivityWeightOut = activityWeight;
+    }
     return true;
 }
 

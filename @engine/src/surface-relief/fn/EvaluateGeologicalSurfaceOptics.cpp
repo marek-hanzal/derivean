@@ -50,16 +50,21 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     const double felsicSedimentFraction = simulation::math::evaluateSmoothStep(0.35, 0.85, felsicFraction);
     const double ironFraction = std::clamp(static_cast<double>(process.surfaceIronMassFraction), 0.0, 1.0);
 
-    const double mineralNoise = detail::evaluateBandLimitedMineralNoise(query);
-    const float mineralToneScale = static_cast<float>(1.0 + 0.12 * mineralNoise);
-    const float sandToneScale = static_cast<float>(1.0 + 0.06 * mineralNoise);
-    const float graniteWarmth = static_cast<float>(std::clamp(0.5 + 0.5 * mineralNoise, 0.0, 1.0));
+    const detail::BandLimitedMineralNoiseSample mineralNoiseSample = detail::evaluateBandLimitedMineralNoise(query);
+    const double luminanceVariation = 1.0 + 0.16 * mineralNoiseSample.mineralNoise;
+    const glm::vec3 mineralTintRgb{
+        static_cast<float>(luminanceVariation * (1.0 + 0.065 * mineralNoiseSample.chromaNoise)),
+        static_cast<float>(luminanceVariation * (1.0 + 0.010 * mineralNoiseSample.chromaNoise)),
+        static_cast<float>(luminanceVariation * (1.0 - 0.075 * mineralNoiseSample.chromaNoise)),
+    };
+    const float sandToneScale = static_cast<float>(1.0 + 0.08 * mineralNoiseSample.mineralNoise);
+    const float graniteWarmth = static_cast<float>(std::clamp(0.5 + 0.5 * mineralNoiseSample.chromaNoise, 0.0, 1.0));
 
     const glm::vec3 felsicGraniteAlbedo =
         glm::mix(coolFelsicGraniteAlbedoRgb, warmFeldsparGraniteAlbedoRgb, graniteWarmth);
     glm::vec3 baseBedrockAlbedo =
         glm::mix(freshMaficBasaltAlbedoRgb, felsicGraniteAlbedo, static_cast<float>(felsicOpticalWeight)) *
-        mineralToneScale;
+        mineralTintRgb;
     if (ironFraction > 1.0e-4) {
         const float ironDarkenWeight = static_cast<float>(std::clamp(ironFraction * 2.5, 0.0, 0.85));
         baseBedrockAlbedo = glm::mix(baseBedrockAlbedo, metallicIronCrustAlbedoRgb, ironDarkenWeight);
@@ -154,7 +159,7 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     const glm::vec3 maficMantleAlbedo =
         glm::mix(freshMaficBasaltAlbedoRgb, weatheredMaficRegolithAlbedoRgb, static_cast<float>(weatheringIntensity));
     glm::vec3 mantleAlbedo =
-        glm::mix(maficMantleAlbedo, felsicGraniteAlbedo, static_cast<float>(felsicOpticalWeight)) * mineralToneScale;
+        glm::mix(maficMantleAlbedo, felsicGraniteAlbedo, static_cast<float>(felsicOpticalWeight)) * mineralTintRgb;
     double mantleRoughness =
         mixDouble(mixDouble(freshMaficBasaltRoughness, weatheredMaficRegolithRoughness, weatheringIntensity),
                   felsicGraniteRoughness, felsicOpticalWeight);
@@ -164,14 +169,14 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
 
     const double aridOchreWeight = aridFactor * felsicSedimentFraction * flatness * 0.78;
     mantleAlbedo =
-        glm::mix(mantleAlbedo, aridSandstoneOchreAlbedoRgb * mineralToneScale, static_cast<float>(aridOchreWeight));
+        glm::mix(mantleAlbedo, aridSandstoneOchreAlbedoRgb * mineralTintRgb, static_cast<float>(aridOchreWeight));
     mantleRoughness = mixDouble(mantleRoughness, aridSandstoneOchreRoughness, aridOchreWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, aridSandstoneOchreGrainScale, aridOchreWeight);
 
     const double humidClayWeight = humidFactor * (0.45 + 0.55 * runoffNormalized) * (0.35 + 0.65 * flatness) * 0.72;
     const glm::vec3 humidLoamTarget = glm::mix(weatheredMaficRegolithAlbedoRgb * 0.90f, humidAlluvialLoamAlbedoRgb,
                                                static_cast<float>(0.35 + 0.65 * felsicOpticalWeight)) *
-                                      mineralToneScale;
+                                      mineralTintRgb;
     mantleAlbedo = glm::mix(mantleAlbedo, humidLoamTarget, static_cast<float>(humidClayWeight));
     mantleRoughness = mixDouble(mantleRoughness, humidAlluvialLoamRoughness, humidClayWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, humidAlluvialLoamGrainScale, humidClayWeight);
@@ -185,7 +190,7 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     const double deflationLagWeight =
         std::clamp(0.75 * deflationPotential + 0.55 * ironFraction * (0.35 + 0.65 * deflationPotential), 0.0, 0.85);
     mantleAlbedo =
-        glm::mix(mantleAlbedo, deflationIronLagAlbedoRgb * mineralToneScale, static_cast<float>(deflationLagWeight));
+        glm::mix(mantleAlbedo, deflationIronLagAlbedoRgb * mineralTintRgb, static_cast<float>(deflationLagWeight));
     mantleRoughness = mixDouble(mantleRoughness, deflationIronLagRoughness, deflationLagWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, deflationIronLagGrainScale, deflationLagWeight);
 
@@ -214,10 +219,10 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
 
     double surfaceWetness = 0.0;
     double snowIceCover = 0.0;
-    detail::applyRiparianAndTerrestrialCryosphereOptics(query, effectiveSlope, flatness, humidFactor, runoffNormalized,
-                                                        precipitationSupply, evaporiteWeight, hasActiveRainfall,
-                                                        surfaceAlbedo, surfaceRoughness, surfaceGrainScale,
-                                                        exposedBedrockStrata, surfaceWetness, snowIceCover);
+    detail::applyRiparianAndTerrestrialCryosphereOptics(
+        query, effectiveSlope, flatness, humidFactor, runoffNormalized, precipitationSupply, evaporiteWeight,
+        hasActiveRainfall, mineralNoiseSample.snowPatchNoise, mineralNoiseSample.snowPatchVisibility, surfaceAlbedo,
+        surfaceRoughness, surfaceGrainScale, exposedBedrockStrata, surfaceWetness, snowIceCover);
 
     output.matteAlbedoRgb = glm::clamp(surfaceAlbedo, glm::vec3{0.015f}, glm::vec3{0.95f});
     output.opticalProperties = sanitizeSurfaceOpticalProperties(

@@ -58,6 +58,8 @@ namespace derivean::engine::surfaceExplorer {
             readSafeProcessVectorValue(processFields.aeolian.sandAccumulationPotential, cellIndex, 0.0f), 0.0f, 1.0f),
         .deflationLagPotential = std::clamp(
             readSafeProcessVectorValue(processFields.aeolian.deflationLagPotential, cellIndex, 0.0f), 0.0f, 1.0f),
+        .windSpeedTenMetersPerSecond = std::max(
+            0.0f, readSafeProcessVectorValue(processFields.surfaceWind.windSpeedTenMetersPerSecond, cellIndex, 0.0f)),
     };
 }
 
@@ -87,6 +89,7 @@ namespace derivean::engine::surfaceExplorer {
         .equilibriumGlacierFraction = blendField(&SurfaceProcessPointSample::equilibriumGlacierFraction),
         .sandAccumulationPotential = blendField(&SurfaceProcessPointSample::sandAccumulationPotential),
         .deflationLagPotential = blendField(&SurfaceProcessPointSample::deflationLagPotential),
+        .windSpeedTenMetersPerSecond = blendField(&SurfaceProcessPointSample::windSpeedTenMetersPerSecond),
     };
 }
 

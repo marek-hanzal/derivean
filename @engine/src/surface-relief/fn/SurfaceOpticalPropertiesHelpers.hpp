@@ -14,6 +14,9 @@ namespace derivean::engine::surfaceExplorer {
 inline constexpr float minimumSurfaceOpticalRoughness = 0.08f;
 inline constexpr float maximumSurfaceOpticalRoughness = 0.98f;
 inline constexpr float incandescentDrySurfaceTemperatureThresholdKelvin = 1100.0f;
+inline constexpr float volcanicOverlayRoughness = 0.78f;
+inline constexpr float volcanicOverlayMineralGrainScale = 0.67f;
+inline constexpr float hotVolcanicDrySurfaceThresholdKelvin = 450.0f;
 
 [[nodiscard]] inline float sanitizeOpticalUnitFraction(float value) noexcept {
     return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
@@ -110,6 +113,49 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
     opticalPropertiesInOut.wetness *= (1.0f - clampedIce);
     opticalPropertiesInOut.mineralGrainScale =
         opticalPropertiesInOut.mineralGrainScale + clampedIce * (0.06f - opticalPropertiesInOut.mineralGrainScale);
+}
+
+// Clears stale snow/ice and moisture proportionally to overlay coverage (and unconditionally at >= 450 K or full
+// coverage) while blending roughness and grain scale toward molten/quenched volcanic rock.
+[[nodiscard]] inline SurfaceOpticalProperties applyVolcanicOverlaySurfaceOpticalProperties(
+    SurfaceOpticalProperties baseProperties, float overlayCoverageWeight, float surfaceTemperatureKelvin) noexcept {
+    const float coverage = sanitizeOpticalUnitFraction(overlayCoverageWeight);
+    const bool thermallyDry =
+        std::isfinite(surfaceTemperatureKelvin) && surfaceTemperatureKelvin >= hotVolcanicDrySurfaceThresholdKelvin;
+    const float retainBase = 1.0f - coverage;
+    baseProperties.roughness =
+        baseProperties.roughness + coverage * (volcanicOverlayRoughness - baseProperties.roughness);
+    baseProperties.mineralGrainScale = baseProperties.mineralGrainScale +
+                                       coverage * (volcanicOverlayMineralGrainScale - baseProperties.mineralGrainScale);
+    baseProperties.exposedBedrockStrata *= retainBase;
+    baseProperties.wetness = thermallyDry ? 0.0f : (baseProperties.wetness * retainBase);
+    baseProperties.snowIceCover = thermallyDry ? 0.0f : (baseProperties.snowIceCover * retainBase);
+    return sanitizeSurfaceOpticalProperties(baseProperties, surfaceTemperatureKelvin);
+}
+
+// Updates solid-surface optical channels for a dynamic Water flow overlay: clears dry-land snow/ice and wetness under
+// water, applies sea-ice optics whenever effectiveSeaIceBlend > 0, and applies wet roughness on submerged liquid cells.
+[[nodiscard]] inline SurfaceOpticalProperties applyWaterFlowOverlaySurfaceOpticalProperties(
+    SurfaceOpticalProperties baseProperties, float flowCoverageWeight, double dynamicWaterDepthMeters,
+    float effectiveSeaIceBlend, float surfaceTemperatureKelvin) noexcept {
+    const float coverage = sanitizeOpticalUnitFraction(flowCoverageWeight);
+    const bool hasWaterDepth = std::isfinite(dynamicWaterDepthMeters) && dynamicWaterDepthMeters > 0.0;
+    if (hasWaterDepth) {
+        baseProperties.snowIceCover = 0.0f;
+        baseProperties.wetness = 0.0f;
+        baseProperties.exposedBedrockStrata *= (1.0f - coverage);
+        if (effectiveSeaIceBlend > 0.0f) {
+            applySeaIceSurfaceOpticalProperties(baseProperties, effectiveSeaIceBlend,
+                                                static_cast<double>(surfaceTemperatureKelvin));
+        } else {
+            const float wetWeight = static_cast<float>(std::clamp(dynamicWaterDepthMeters / 0.08, 0.0, 1.0));
+            applyCoastalSwashSurfaceOpticalProperties(baseProperties, static_cast<double>(wetWeight));
+        }
+    } else if (effectiveSeaIceBlend > 0.0f) {
+        applySeaIceSurfaceOpticalProperties(baseProperties, effectiveSeaIceBlend,
+                                            static_cast<double>(surfaceTemperatureKelvin));
+    }
+    return sanitizeSurfaceOpticalProperties(baseProperties, surfaceTemperatureKelvin);
 }
 
 [[nodiscard]] inline bool surfaceOpticalPropertiesEqual(const SurfaceOpticalProperties& first,

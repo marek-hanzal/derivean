@@ -15,11 +15,11 @@ namespace derivean::render::world {
 namespace {
 
 void finalizeNonWaterOverlaySurfaceSample(engine::surfaceExplorer::SurfaceMaterialSample& sample,
-                                          double elevationMeters) noexcept {
+                                          double elevationMeters, float overlayCoverageWeight = 1.0f) noexcept {
     sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(elevationMeters);
     sample.stratigraphy.valid = false;
-    sample.opticalProperties = engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(
-        sample.opticalProperties, sample.surfaceTemperatureKelvin);
+    sample.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
+        sample.opticalProperties, overlayCoverageWeight, sample.surfaceTemperatureKelvin);
     engine::surfaceExplorer::clearSurfaceSampleOceanWaterState(sample);
 }
 
@@ -104,7 +104,8 @@ bool applyChunkMagmaCrustToPlanetarySample(const ChunkMagmaCrustContext& context
     elevationMetersInOut += crust.elevationDeltaMeters;
     sample.surfaceTemperatureKelvin = crust.surfaceTemperatureKelvin;
     sample.matteAlbedoRgb = crust.matteAlbedoRgb;
-    finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersInOut);
+    finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersInOut,
+                                         std::clamp(crust.crustActivityWeight, 0.0f, 1.0f));
     if (sample.impactCraterOptical.active) {
         sample.impactCraterOptical.overlayBlendWeight = std::clamp(crust.crustActivityWeight, 0.0f, 1.0f);
         sample.impactCraterOptical.overlayAlbedoRgb = crust.matteAlbedoRgb;
@@ -151,6 +152,18 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
             sample.stratigraphy.valid = false;
+            if (relief.localFlow->fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+                sample.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
+                    sample.opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
+                sample.opticalProperties.snowIceCover = 0.0f;
+                sample.opticalProperties.wetness = 0.0f;
+                sample.opticalProperties = engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(
+                    sample.opticalProperties, blendedTemperature);
+            } else {
+                sample.opticalProperties = engine::surfaceExplorer::applyWaterFlowOverlaySurfaceOpticalProperties(
+                    sample.opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters,
+                    effectiveSeaIceBlend, blendedTemperature);
+            }
             engine::surfaceExplorer::updateSurfaceSampleOceanStateFromFlowOverlay(
                 relief.localFlow->fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction,
                 sample, blendedElevation - appliedFreeboardMeters, appliedFreeboardMeters, appliedDraftMeters, true);

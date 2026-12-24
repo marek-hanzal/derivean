@@ -1,9 +1,11 @@
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
+#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -26,6 +28,22 @@ void applyGeologicalSurfaceOpticsOverlay(
         return;
     }
 
+    const SurfaceProcessPointSample processSample =
+        preInterpolatedProcess != nullptr
+            ? *preInterpolatedProcess
+            : interpolateSurfaceProcessPoint(processFields, cellPlasticDamages, vertexCellIndices, barycentricWeights);
+    const auto& basaltEquation = simulation::thermodynamics::basaltEquationOfState;
+    const auto& felsicEquation = simulation::thermodynamics::felsicEquationOfState;
+    const glm::vec3 basaltAlbedo{static_cast<float>(basaltEquation.matteAlbedoRed),
+                                 static_cast<float>(basaltEquation.matteAlbedoGreen),
+                                 static_cast<float>(basaltEquation.matteAlbedoBlue)};
+    const glm::vec3 felsicAlbedo{static_cast<float>(felsicEquation.matteAlbedoRed),
+                                 static_cast<float>(felsicEquation.matteAlbedoGreen),
+                                 static_cast<float>(felsicEquation.matteAlbedoBlue)};
+    const glm::vec3 rawCrustalAlbedo = computeCrustalMatteSurfaceAlbedoRgb(
+        basaltAlbedo, felsicAlbedo, static_cast<double>(processSample.felsicSilicateFraction),
+        static_cast<double>(processSample.surfaceIronMassFraction));
+
     double liquidMassFraction = 0.0;
     if (cellLiquidMassFractions.size() == cellCount) {
         liquidMassFraction = std::clamp(
@@ -34,8 +52,14 @@ void applyGeologicalSurfaceOpticsOverlay(
                 barycentricWeights[2U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[2U]]),
             0.0, 1.0);
     }
+    const SurfaceOpticalProperties baseOpticalProperties =
+        sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, static_cast<float>(surfaceTemperatureKelvin));
     if (surfaceTemperatureKelvin > geologicalOpticsHotGuardUpperKelvin ||
         liquidMassFraction > geologicalOpticsLiquidGuardUpperFraction) {
+        matteAlbedoRgbInOut = rawCrustalAlbedo;
+        if (opticalPropertiesInOut != nullptr) {
+            *opticalPropertiesInOut = baseOpticalProperties;
+        }
         return;
     }
 
@@ -61,10 +85,6 @@ void applyGeologicalSurfaceOpticsOverlay(
         }
     }
 
-    const SurfaceProcessPointSample processSample =
-        preInterpolatedProcess != nullptr
-            ? *preInterpolatedProcess
-            : interpolateSurfaceProcessPoint(processFields, cellPlasticDamages, vertexCellIndices, barycentricWeights);
     const GeologicalSurfaceOpticsSample evaluated = evaluateGeologicalSurfaceOptics(GeologicalSurfaceOpticsQuery{
         .surfaceDirectionUnit = surfaceDirectionUnit,
         .planetRadiusMeters = planetRadiusMeters,
@@ -85,12 +105,16 @@ void applyGeologicalSurfaceOpticsOverlay(
         .process = processSample,
     });
     if (!evaluated.applied) {
+        matteAlbedoRgbInOut = rawCrustalAlbedo;
+        if (opticalPropertiesInOut != nullptr) {
+            *opticalPropertiesInOut = baseOpticalProperties;
+        }
         return;
     }
-    matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, evaluated.matteAlbedoRgb, evaluated.blendWeight);
+    matteAlbedoRgbInOut = glm::mix(rawCrustalAlbedo, evaluated.matteAlbedoRgb, evaluated.blendWeight);
     if (opticalPropertiesInOut != nullptr) {
         *opticalPropertiesInOut =
-            blendSurfaceOpticalProperties(*opticalPropertiesInOut, evaluated.opticalProperties, evaluated.blendWeight);
+            blendSurfaceOpticalProperties(baseOpticalProperties, evaluated.opticalProperties, evaluated.blendWeight);
     }
 }
 

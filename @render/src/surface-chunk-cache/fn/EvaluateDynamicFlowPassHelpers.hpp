@@ -37,13 +37,12 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
         double outerElevation = cellTemplate.baseElevationMeters;
         const double outerBulk =
             detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerCell.surfaceTemperatureKelvin);
+        float outerCrustWeight = 0.0f;
         if (applyCachedMagmaCrustToSurfaceValues(cachedHits, cellTemplate.surfaceDirectionUnit, radiusMeters, seed,
                                                  0.25, outerBulk, solidus, liquidus, 1.0, 1.0, percolation, elapsed,
                                                  true, outerElevation, outerCell.surfaceTemperatureKelvin,
-                                                 outerCell.matteAlbedoRgb)) {
-            outerCell.column = makeSurfaceVoxelColumn(outerElevation);
-            outerCell.packedMatteAlbedo = albedoCache.pack(outerCell.matteAlbedoRgb);
-            outerCell.stratigraphy = StratigraphicWallProfile{};
+                                                 outerCell.matteAlbedoRgb, &outerCrustWeight)) {
+            detail::finalizeOuterMagmaCrustCell(outerCell, outerElevation, outerCrustWeight, albedoCache);
         }
         return outerCell;
     }
@@ -62,16 +61,13 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
     const double effectiveBlend =
         resolveLocalFlowOverlayBlendWeight(localFlow, blended, static_cast<double>(cellTemplate.blendWeight));
     if (!(effectiveBlend > 0.0)) {
-        SampledSurfaceCell dryCell = baseCell;
-        if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = albedoCache.pack(dryCell.matteAlbedoRgb, 0.0f, false);
-        }
-        return dryCell;
+        return detail::finalizeDryFlowFallbackCell(baseCell, cellTemplate, albedoCache);
     }
     double finalElevation = patchElevation;
     float finalTemperature = patchTemperature;
     glm::vec3 finalAlbedo = patchAlbedo;
     const float blendFloat = static_cast<float>(effectiveBlend);
+    float outerCrustWeight = 0.0f;
     if (blendFloat < 1.0f) {
         double outerElevation = cellTemplate.baseElevationMeters;
         float outerTemperature = cellTemplate.baseTemperatureKelvin;
@@ -79,17 +75,13 @@ inline SampledSurfaceCell evaluateFastDynamicMagmaCell(
         const double outerBulk = detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerTemperature);
         static_cast<void>(applyCachedMagmaCrustToSurfaceValues(
             cachedHits, cellTemplate.surfaceDirectionUnit, radiusMeters, seed, 0.25, outerBulk, solidus, liquidus, 1.0,
-            1.0, percolation, elapsed, true, outerElevation, outerTemperature, outerAlbedo));
+            1.0, percolation, elapsed, true, outerElevation, outerTemperature, outerAlbedo, &outerCrustWeight));
         finalElevation = outerElevation + effectiveBlend * (patchElevation - outerElevation);
         finalTemperature = outerTemperature + blendFloat * (patchTemperature - outerTemperature);
         finalAlbedo = outerAlbedo + blendFloat * (patchAlbedo - outerAlbedo);
     }
-    return SampledSurfaceCell{
-        .column = makeSurfaceVoxelColumn(finalElevation),
-        .surfaceTemperatureKelvin = finalTemperature,
-        .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedo),
-    };
+    return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,
+                                            outerCrustWeight, albedoCache);
 }
 
 inline float evaluateFastDynamicMagmaCornerElevationMeters(

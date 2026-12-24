@@ -14,8 +14,9 @@ namespace derivean::engine::surfaceExplorer::detail {
 inline void applyRiparianAndTerrestrialCryosphereOptics(
     const GeologicalSurfaceOpticsQuery& query, double effectiveSlope, double flatness, double humidFactor,
     double runoffNormalized, double precipitationSupply, double evaporiteWeight, bool hasActiveRainfall,
-    glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut, double& surfaceGrainScaleInOut,
-    double& exposedBedrockStrataInOut, double& surfaceWetnessOut, double& snowIceCoverOut) noexcept {
+    double snowPatchNoise, double snowPatchVisibility, glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
+    double& surfaceGrainScaleInOut, double& exposedBedrockStrataInOut, double& surfaceWetnessOut,
+    double& snowIceCoverOut) noexcept {
     surfaceWetnessOut = 0.0;
     snowIceCoverOut = 0.0;
     if (!query.hasSurfaceHydrosphere || !hasActiveRainfall) {
@@ -40,13 +41,14 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         surfaceWetnessOut = riparianWetness;
     }
 
-    const double localTemperatureKelvin =
+    const double baseLocalTemperatureKelvin =
         query.surfaceTemperatureKelvin - std::max(0.0, query.environmentalLapseRateKelvinPerMeter) *
                                              (query.localElevationMeters - query.macroBaseElevationMeters);
-    const double warmValleyRetention = 1.0 - simulation::math::evaluateSmoothStep(273.5, 277.5, localTemperatureKelvin);
+    const double patchTemperatureKelvin = baseLocalTemperatureKelvin - 2.2 * snowPatchNoise * snowPatchVisibility;
+    const double warmValleyRetention = 1.0 - simulation::math::evaluateSmoothStep(273.5, 277.5, patchTemperatureKelvin);
     const double coldAltitudeSnow =
         (1.0 - simulation::math::evaluateSmoothStep(snowAltitudeCoolingLowerKelvin, snowAltitudeCoolingUpperKelvin,
-                                                    localTemperatureKelvin)) *
+                                                    patchTemperatureKelvin)) *
         precipitationSupply;
     const double rawSnowCover = std::max(
         std::clamp(static_cast<double>(query.process.equilibriumSnowIceFraction), 0.0, 1.0) * warmValleyRetention,
@@ -58,12 +60,30 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         (query.hasNearbyWetBasin && query.wetDomainWeight > 0.0)
             ? simulation::math::evaluateSmoothStep(0.0, 0.6, query.heightAboveWaterlineMeters)
             : 1.0;
-    const double snowIceCover = std::clamp(rawSnowCover * slopeSnowRetention * waterlineSnowTaper, 0.0, 1.0);
-    if (!(snowIceCover > 1.0e-4)) {
+    const double baseSnowCover = std::clamp(rawSnowCover * slopeSnowRetention * waterlineSnowTaper, 0.0, 1.0);
+    if (!(baseSnowCover > 1.0e-4)) {
         return;
     }
 
     const double glacierFraction = std::clamp(static_cast<double>(query.process.equilibriumGlacierFraction), 0.0, 1.0);
+    double snowIceCover = baseSnowCover;
+    if (snowPatchVisibility > 1.0e-4) {
+        const double windSpeed = std::max(0.0, static_cast<double>(query.process.windSpeedTenMetersPerSecond));
+        const double windScourStrength = simulation::math::evaluateSmoothStep(5.5, 13.5, windSpeed);
+        const double coldThermalMargin = simulation::math::evaluateSmoothStep(245.0, 268.0, baseLocalTemperatureKelvin);
+        const double effectiveWindScour =
+            windScourStrength * (1.0 - 0.75 * glacierFraction) * (0.25 + 0.75 * coldThermalMargin);
+        const double driftOffset = 0.24 * snowPatchNoise * (1.0 - 0.42 * baseSnowCover);
+        const double windScourLoss = 0.65 * effectiveWindScour * std::max(0.0, 0.45 - snowPatchNoise);
+        const double windDriftGain = 0.14 * effectiveWindScour * std::max(0.0, snowPatchNoise);
+        const double modulatedSnow = std::clamp(baseSnowCover + driftOffset - windScourLoss + windDriftGain, 0.0, 1.0);
+        const double sharpenedSnow = simulation::math::evaluateSmoothStep(0.28, 0.72, modulatedSnow);
+        snowIceCover = std::clamp(mixDouble(baseSnowCover, sharpenedSnow, snowPatchVisibility), 0.0, 1.0);
+    }
+    if (!(snowIceCover > 1.0e-4)) {
+        return;
+    }
+
     const double blueIceShare = std::clamp(
         glacierFraction * (0.08 + 0.70 * simulation::math::evaluateSmoothStep(0.15, 0.60, effectiveSlope)), 0.0, 0.78);
     const glm::vec3 cryosphereAlbedo =

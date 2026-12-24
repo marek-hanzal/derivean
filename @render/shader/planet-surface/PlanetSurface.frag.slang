@@ -175,7 +175,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
             verticalFootprintMeters, surfaceNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
             input.surfaceOpticalChannels, mineralGrainScale);
-        const float3 solidSurfaceAlbedo = baseSurfaceAlbedo * lerp(microRelief.albedoTintMultiplier, float3(1.0), waterWeight);
+        const float3 solidSurfaceAlbedo = min(
+            baseSurfaceAlbedo * lerp(microRelief.albedoTintMultiplier, float3(1.0), waterWeight), float3(0.98, 0.98, 0.98));
         reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
             solidSurfaceAlbedo, microRelief.perturbedNormalUnit, surfaceNormal, viewDirectionUnit,
             input.surfaceOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
