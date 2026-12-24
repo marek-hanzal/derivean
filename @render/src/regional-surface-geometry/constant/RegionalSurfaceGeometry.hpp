@@ -25,12 +25,12 @@ inline constexpr std::size_t mixedSurfaceChunkDrawWords =
     3U * (engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide / 4U) +
     heightfieldPaddedElevationWords;
 // Word 0: chunk header (west, north, edge, encodedEdgeFlags).
-// Word 1: cascade blend parameters (blendStartMeters, blendEndMeters, blendEnabledFlag, 0.0).
-// Followed by primary and secondary stage payloads, each containing 19x19 padded elevations (1-cell ghost border for
-// symmetric central-difference normals), 17x17 temperatures, and 17x17 packed albedos.
+// Word 1: reserved header word (kept zero for single-stage transition layout compatibility).
+// Words 2..238: single-stage payload containing 19x19 padded elevations (1-cell ghost border for symmetric
+// central-difference normals), 17x17 temperatures, and 17x17 packed albedos.
 inline constexpr std::size_t heightfieldStageWords =
     heightfieldPaddedElevationWords + 2U * heightfieldVertexAttributeWords;
-inline constexpr std::size_t heightfieldSurfaceChunkDrawWords = 2U + 2U * heightfieldStageWords;
+inline constexpr std::size_t heightfieldSurfaceChunkDrawWords = 2U + heightfieldStageWords;
 // Word 0: chunk header (west, north, edge, encodedEdgeFlags).
 // Words 1..91: 19x19 padded pure continuous liquid waterSurfaceElevationMeters.
 // Words 92..164: 17x17 safe-float packed water attributes (PackWaterSurfaceAttributes.hpp).
@@ -54,7 +54,7 @@ static_assert(heightfieldVertexAttributeWords == 73U);
 static_assert(heightfieldPaddedElevationWords == 91U);
 static_assert(mixedSurfaceChunkDrawWords == 284U);
 static_assert(heightfieldStageWords == 237U);
-static_assert(heightfieldSurfaceChunkDrawWords == 476U);
+static_assert(heightfieldSurfaceChunkDrawWords == 239U);
 static_assert(waterSurfaceChunkDrawWords == 165U);
 static_assert(waterVoxelRoofCellWords == 64U);
 static_assert(waterVoxelRoofChunkDrawWords == 220U);

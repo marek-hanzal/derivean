@@ -2,12 +2,15 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
+#include <array>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -34,6 +37,24 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
             missingKeys.push_back(key);
         } else {
             iterator->second.lastUsedFrame = frameCounter;
+            if (iterator->second.isContinuousHeightfield && iterator->second.chunk.w != chunk.w) {
+                iterator->second.chunk.w = chunk.w;
+                if (iterator->second.staticWaterHeightfieldOpaquePass &&
+                    iterator->second.staticWaterHeightfieldOpaquePass->valid) {
+                    if (!iterator->second.staticWaterHeightfieldOpaquePass->heightfieldRoofWords.empty()) {
+                        iterator->second.staticWaterHeightfieldOpaquePass->heightfieldRoofWords[0U].w = chunk.w;
+                    }
+                    if (planetary != nullptr && planetary->hasAuthoritativeSeaIce) {
+                        std::array<bool, 4U> refreshedBorders{};
+                        static_cast<void>(scanHeightfieldTemplatesForFloatingSeaIce(
+                            iterator->second.continuousHeightfieldTemplates, refreshedBorders));
+                        std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+                        detectNeighborChunkSeaIceBorders(chunk, planetary, &explorer, radiusMeters, hintTriangleIndex,
+                                                         refreshedBorders);
+                        iterator->second.staticWaterHeightfieldOpaquePass->sideBordersCombinedSeaIce = refreshedBorders;
+                    }
+                }
+            }
             if (iterator->second.projectedFlowAnchorGeneration != flowAnchorGeneration) {
                 staleAnchorBases.push_back(&iterator->second);
             }
@@ -45,7 +66,8 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
             reprojectDynamicChunkBaseForFlowAnchor(entry, localFlow, explorer, radiusMeters);
             if (entry.isContinuousHeightfield && entry.hasAnyBlendedCell &&
                 entry.continuousHeightfieldTemplates.empty() &&
-                canCacheDynamicContinuousHeightfield(relief, planetary, localFlow, entry.chunk)) {
+                canCacheDynamicContinuousHeightfield(relief, planetary, localFlow, entry.chunk, explorer,
+                                                     radiusMeters)) {
                 buildDynamicContinuousHeightfieldBase(entry, entry.chunk, *planetary, localFlow, explorer,
                                                       radiusMeters);
             }

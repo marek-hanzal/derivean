@@ -183,12 +183,17 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         if (window) {
-            const bool mapWorkInFlight = scene.planet.hasMapPreparationInFlight();
-            int waitMilliseconds = (activeSurfaceMotion || connection || redraw) ? 2 : (mapWorkInFlight ? 4 : 16);
-            if (desktop) {
-                waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
+            const bool windowConcealed = (SDL_GetWindowFlags(window) & concealedWindow) != 0U;
+            if ((activeSurfaceMotion || redraw) && !windowConcealed) {
+                SDL_PumpEvents();
+            } else {
+                const bool mapWorkInFlight = scene.planet.hasMapPreparationInFlight();
+                int waitMilliseconds = connection ? 2 : (mapWorkInFlight ? 4 : 16);
+                if (desktop) {
+                    waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
+                }
+                SDL_WaitEventTimeout(nullptr, waitMilliseconds);
             }
-            SDL_WaitEventTimeout(nullptr, waitMilliseconds);
         } else {
             SDL_Delay(5);
         }

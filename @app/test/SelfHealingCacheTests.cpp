@@ -19,6 +19,7 @@
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
@@ -29,7 +30,9 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateCachedMagmaCrust.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -1367,6 +1370,203 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyHeightfieldCompactionAndCachingContracts() {
+    constexpr double radiusMeters = 6'371'000.0;
+    auto grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
+    const std::vector<double> elevations(grid->totalCellCount, 12.0);
+    PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, {}, {}, true);
+    planetary.usesCrustalSurfaceGrid = true;
+    planetary.isUniformElevation = false;
+
+    // 1. Mark one antipodal column with a surface gap; local chunks must skip gap overhead while overlapping chunks do.
+    std::uint32_t antipodalCellIndex = 0U;
+    std::uint32_t localCellIndex = 0U;
+    double minimumDot = 2.0;
+    double maximumDot = -2.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid->totalCellCount; ++cellIndex) {
+        const double zCoordinate = grid->cellDirections[cellIndex].coordinateZ;
+        if (zCoordinate < minimumDot) {
+            minimumDot = zCoordinate;
+            antipodalCellIndex = cellIndex;
+        }
+        if (zCoordinate > maximumDot) {
+            maximumDot = zCoordinate;
+            localCellIndex = cellIndex;
+        }
+    }
+    planetary.hasSurfaceGaps = true;
+    planetary.cellColumns[antipodalCellIndex].floorLayer = 1;
+    planetary.cellColumns[antipodalCellIndex].ceilingLayer = 4;
+
+    const SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
+    const glm::vec4 localChunk{0.0f, 0.0f, 32.0f, 0.0f};
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    const bool remoteGapOverlap =
+        chunkMayHavePlanetarySurfaceGaps(localChunk, planetary, explorer, radiusMeters, triangleHint);
+    LocalSurfaceFlowSnapshot waterFlow{};
+    waterFlow.fluidKind = SurfaceFlowFluidKind::Water;
+    waterFlow.planetRadiusMeters = radiusMeters;
+    waterFlow.gridSideCells = 8U;
+    waterFlow.cellSpacingMeters = 8.0;
+    waterFlow.halfExtentMeters = 32.0;
+    waterFlow.centerDirectionUnit = {0.0, 0.0, 1.0};
+    waterFlow.eastAxisUnit = explorer.east;
+    waterFlow.southAxisUnit = explorer.south;
+    waterFlow.minimumNormalDot = 0.99;
+    waterFlow.hasActiveMobileFlow = true;
+    waterFlow.patchRevision = 1U;
+    const SurfaceRelief remoteGapRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(planetary),
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    const bool cacheableWithoutLocalGap = canCacheDynamicContinuousHeightfield(
+        remoteGapRelief, remoteGapRelief.planetaryCells.get(), waterFlow, localChunk, explorer, radiusMeters);
+
+    PlanetarySurfaceRelief localGapPlanetary = planetary;
+    localGapPlanetary.cellColumns[localCellIndex].floorLayer = 1;
+    localGapPlanetary.cellColumns[localCellIndex].ceilingLayer = 4;
+    triangleHint = invalidDelaunayTriangleHint;
+    const bool localGapOverlap =
+        chunkMayHavePlanetarySurfaceGaps(localChunk, localGapPlanetary, explorer, radiusMeters, triangleHint);
+    const SurfaceRelief localGapRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(localGapPlanetary)),
+        .baseRevision = 2U,
+        .revision = 2U,
+    };
+    const bool cacheableWithLocalGap = canCacheDynamicContinuousHeightfield(
+        localGapRelief, localGapRelief.planetaryCells.get(), waterFlow, localChunk, explorer, radiusMeters);
+
+    // 2. Verify compact 239-word heightfield record and encodedEdgeFlags decoupling across chunk.w shifts.
+    SurfaceChunkGeometryCache chunkCache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t firstRemeshed = 0U;
+    std::size_t shiftedEdgeRemeshed = 0U;
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(std::span<const glm::vec4>{&localChunk, 1U}, explorer, radiusMeters,
+                                   &remoteGapRelief, nullptr, resolvedEntries, firstRemeshed);
+    const std::size_t bakedWordCount = resolvedEntries.empty() ? 0U : resolvedEntries[0U]->heightfieldRoofWords.size();
+    const glm::vec4 shiftedEdgeChunk{0.0f, 0.0f, 32.0f, 5.0f};
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(std::span<const glm::vec4>{&shiftedEdgeChunk, 1U}, explorer, radiusMeters,
+                                   &remoteGapRelief, nullptr, resolvedEntries, shiftedEdgeRemeshed);
+    const float updatedHeaderEdgeFlags =
+        (!resolvedEntries.empty() && !resolvedEntries[0U]->heightfieldRoofWords.empty())
+            ? resolvedEntries[0U]->heightfieldRoofWords[0U].w
+            : -1.0f;
+
+    // 3. Verify cached magma-crust fast path matches reference evaluateMagmaOceanCrust across filter widths.
+    double maximumMagmaElevationDifference = 0.0;
+    float maximumMagmaTemperatureDifference = 0.0f;
+    float maximumMagmaAlbedoDifference = 0.0f;
+    const std::array<double, 4U> testFilters{0.25, 0.50, 1.0, 2.0};
+    const glm::dvec3 sampleDirection = glm::normalize(glm::dvec3{0.23, 0.41, 0.88});
+    constexpr std::uint64_t crustSeed = 0x123456789ABCDEF0ULL;
+    for (const double filterWidth : testFilters) {
+        const auto cachedHits = precomputeMagmaCrustVoronoiHits(sampleDirection, radiusMeters, crustSeed, filterWidth);
+        const MagmaOceanCrustQuery referenceQuery{
+            .surfaceDirectionUnit = sampleDirection,
+            .planetRadiusMeters = radiusMeters,
+            .bulkTemperatureKelvin = 1950.0,
+            .solidusTemperatureKelvin = 1350.0,
+            .liquidusTemperatureKelvin = 1850.0,
+            .mobileDepthMeters = 6.0,
+            .liquidMassFraction = 0.92,
+            .meltPercolationThreshold = 0.40,
+            .elapsedSeconds = 37.5,
+            .filterWidthMeters = filterWidth,
+            .worldCrustSeed = crustSeed,
+            .hasNearbyMoltenFluid = false,
+        };
+        const glm::vec3 baseAlbedo{0.18f, 0.14f, 0.12f};
+        const MagmaOceanCrustSample reference = evaluateMagmaOceanCrust(referenceQuery, baseAlbedo);
+        double fastElevation = 100.0;
+        float fastTemperature = 1950.0f;
+        glm::vec3 fastAlbedo = baseAlbedo;
+        const bool applied = applyCachedMagmaCrustToSurfaceValues(
+            cachedHits, sampleDirection, radiusMeters, crustSeed, filterWidth, 1950.0, 1350.0, 1850.0, 6.0, 0.92, 0.40,
+            37.5, false, fastElevation, fastTemperature, fastAlbedo);
+        const double fastElevationOnly = evaluateCachedMagmaCrustElevationDelta(cachedHits, 1950.0, 1350.0, 1850.0, 6.0,
+                                                                                0.92, 0.40, 37.5, filterWidth, false);
+        if (!applied) {
+            maximumMagmaElevationDifference = 1.0e9;
+        }
+        maximumMagmaElevationDifference = std::max({maximumMagmaElevationDifference,
+                                                    std::abs((fastElevation - 100.0) - reference.elevationDeltaMeters),
+                                                    std::abs(fastElevationOnly - reference.elevationDeltaMeters)});
+        maximumMagmaTemperatureDifference =
+            std::max(maximumMagmaTemperatureDifference, std::abs(fastTemperature - reference.surfaceTemperatureKelvin));
+        const glm::vec3 albedoDifference = glm::abs(fastAlbedo - reference.matteAlbedoRgb);
+        maximumMagmaAlbedoDifference =
+            std::max({maximumMagmaAlbedoDifference, albedoDifference.r, albedoDifference.g, albedoDifference.b});
+    }
+
+    // 4. Verify Water clipmap skips sub-1.0 m wave revisions and refreshes on >= 1.0 m surge.
+    auto waterSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(waterFlow);
+    const std::size_t flowCells = static_cast<std::size_t>(waterSnapshot->gridSideCells) * waterSnapshot->gridSideCells;
+    waterSnapshot->surfaceElevationMeters.assign(flowCells, 12.0);
+    waterSnapshot->temperatureKelvin.assign(flowCells, 288.0f);
+    waterSnapshot->bulkTemperatureKelvin.assign(flowCells, 288.0f);
+    waterSnapshot->liquidMassFraction.assign(flowCells, 1.0f);
+    waterSnapshot->mobileDepthMeters.assign(flowCells, 4.0f);
+    waterSnapshot->accretedBedThicknessMeters.assign(flowCells, 0.0f);
+    waterSnapshot->matteAlbedoRgb.assign(flowCells, glm::vec3{0.05f, 0.10f, 0.16f});
+    waterSnapshot->initialWaterMask.assign(flowCells, 1U);
+    waterSnapshot->minimumElevationMeters = 12.0;
+    waterSnapshot->maximumElevationMeters = 12.2;
+    waterSnapshot->peakWaveHeightMeters = 0.2;
+    SurfaceRelief waterClipmapRelief = remoteGapRelief;
+    waterClipmapRelief.localFlow = waterSnapshot;
+    std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> rings{};
+    SurfaceClipmapTrackingState tracking{};
+    static_cast<void>(updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr));
+    auto mildWaveSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(*waterSnapshot);
+    mildWaveSnapshot->patchRevision = 2U;
+    mildWaveSnapshot->maximumElevationMeters = 12.45;
+    mildWaveSnapshot->peakWaveHeightMeters = 0.45;
+    waterClipmapRelief.localFlow = mildWaveSnapshot;
+    const SurfaceClipmapUpdateResult mildWaveResult =
+        updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr);
+    auto surgeSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>(*mildWaveSnapshot);
+    surgeSnapshot->patchRevision = 3U;
+    surgeSnapshot->maximumElevationMeters = 13.8;
+    surgeSnapshot->peakWaveHeightMeters = 1.8;
+    waterClipmapRelief.localFlow = surgeSnapshot;
+    const SurfaceClipmapUpdateResult surgeResult =
+        updateSurfaceClipmapRings(rings, tracking, explorer, radiusMeters, &waterClipmapRelief, nullptr);
+
+    // 5. Verify shallow-water wave exposure BFS cache preserves exact parity across steady and changed wet topologies.
+    engine::surfaceFlowPatch::PatchOceanWaveForcingState forcing{};
+    forcing.valid = true;
+    forcing.dominantWaveDirectionUnit = explorer.east;
+    LocalSurfaceFlowSnapshot exposureSnapshot = *waterSnapshot;
+    exposureSnapshot.mobileDepthMeters[3U * 8U + 3U] = 0.0f;
+    engine::surfaceFlowPatch::computeSnapshotWaveExposureAndFoam(forcing, exposureSnapshot);
+    const std::vector<float> firstExposure = exposureSnapshot.waveExposureFraction;
+    exposureSnapshot.waveExposureFraction.clear();
+    engine::surfaceFlowPatch::computeSnapshotWaveExposureAndFoam(forcing, exposureSnapshot);
+    const bool exposureCacheBitExact = (exposureSnapshot.waveExposureFraction == firstExposure);
+    exposureSnapshot.mobileDepthMeters[3U * 8U + 4U] = 0.0f;
+    engine::surfaceFlowPatch::computeSnapshotWaveExposureAndFoam(forcing, exposureSnapshot);
+    const bool exposureUpdatedOnTopologyChange = (exposureSnapshot.waveExposureFraction != firstExposure);
+
+    const bool passed = !remoteGapOverlap && cacheableWithoutLocalGap && localGapOverlap && !cacheableWithLocalGap &&
+                        bakedWordCount == heightfieldSurfaceChunkDrawWords &&
+                        heightfieldSurfaceChunkDrawWords == 239U && firstRemeshed == 1U && shiftedEdgeRemeshed == 0U &&
+                        updatedHeaderEdgeFlags == 5.0f && maximumMagmaElevationDifference < 1.0e-12 &&
+                        maximumMagmaTemperatureDifference == 0.0f && maximumMagmaAlbedoDifference == 0.0f &&
+                        mildWaveResult.updatedTexelCount == 0U && surgeResult.updatedTexelCount > 0U &&
+                        exposureCacheBitExact && exposureUpdatedOnTopologyChange;
+    std::printf("  [wave1c-contracts] localGaps=%d/%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
+                "waterClipmapSkip=%zu->%zu bfsCache=%d/%d\n",
+                remoteGapOverlap ? 1 : 0, localGapOverlap ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed,
+                maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, mildWaveResult.updatedTexelCount,
+                surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0, exposureUpdatedOnTopologyChange ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -1454,7 +1654,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyDynamicFlowCellCrispShoreline() && verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture) &&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
-           verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture);
+           verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
+           verifyHeightfieldCompactionAndCachingContracts();
 }
 
 } // namespace derivean::application::test

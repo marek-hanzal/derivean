@@ -44,7 +44,6 @@ void commitContinuousHeightfieldRoofWords(
     packScalarGridWords(output.heightfieldRoofWords, primaryElevations, heightfieldPaddedElevationWords);
     packScalarGridWords(output.heightfieldRoofWords, primaryTemperatures, heightfieldVertexAttributeWords);
     packScalarGridWords(output.heightfieldRoofWords, primaryAlbedos, heightfieldVertexAttributeWords);
-    output.heightfieldRoofWords.resize(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
 }
 
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
@@ -195,8 +194,10 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                             primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }
 
-    // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.
-    if (planetary.hasSurfaceGaps && chunk.z < 256.0f) {
+    // Preserve individual overhang cavity cells on intermediate continuous chunks only where gaps overlap this chunk.
+    if (planetary.hasSurfaceGaps && chunk.z < 256.0f &&
+        chunkMayHavePlanetarySurfaceGaps(chunk, planetary, explorer, radiusMeters, hintTriangleIndex,
+                                         activeSingleTriangle)) {
         for (int row = 0; row < cellsPerSide; ++row) {
             for (int column = 0; column < cellsPerSide; ++column) {
                 const glm::dvec2 chartPoint =

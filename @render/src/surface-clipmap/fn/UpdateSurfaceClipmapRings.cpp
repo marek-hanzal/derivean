@@ -4,6 +4,7 @@
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
+#include "surface-clipmap/fn/TrackWaterClipmapElevation.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapGridRegionTask.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
@@ -81,7 +82,16 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     tracking.lastLiveBolideThermalRevision = currentLiveBolideThermalRevision;
 
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
-    const bool flowOverlayInvalidated = activeFlowPresenceChanged || flowAnchorChanged;
+    bool flowFluidKindChanged = false;
+    const bool flowElevationRequiresClipmapRefresh = detail::evaluateWaterClipmapElevationRefresh(
+        tracking, activeFlow,
+        fullResetRequired || activeFlowPresenceChanged || flowAnchorChanged || liveBolideLedgerChanged,
+        flowFluidKindChanged);
+    const bool flowOverlayInvalidated = activeFlowPresenceChanged || flowAnchorChanged || flowFluidKindChanged;
+    if (activeFlow != nullptr && activeFlow->fluidKind == SurfaceFlowFluidKind::Water &&
+        !flowElevationRequiresClipmapRefresh) {
+        flowPatchRevisionChanged = false;
+    }
     if (fullResetRequired) {
         tracking.baseIdentity = currentBaseIdentity;
         tracking.hasBaseIdentity = true;
@@ -111,12 +121,10 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         const std::int64_t targetOriginY =
             static_cast<std::int64_t>(std::floor(explorer.chartMeters.y / spacingMeters)) - halfResolution;
         const bool ringCanOverlapFlow = activeFlow != nullptr && ringIndex <= 1U;
-
         const glm::dvec2 ringMinimumMeters{static_cast<double>(targetOriginX) * spacingMeters,
                                            static_cast<double>(targetOriginY) * spacingMeters};
         const glm::dvec2 ringMaximumMeters =
             ringMinimumMeters + glm::dvec2{static_cast<double>(surfaceClipmapResolution) * spacingMeters};
-
         const bool elevationRebaseRequired =
             !ring.initialized || std::abs(observerElevationMeters - ring.baseElevationMeters) >
                                      surfaceClipmapBaseElevationRebaseThresholdMeters;
@@ -145,7 +153,6 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             result.updatedTexelCount += texelsPerRing;
             continue;
         }
-
         const auto enqueueWrappedRegion = [&](std::int64_t startX, std::int64_t startY, std::uint32_t width,
                                               std::uint32_t height, bool sampleFlow) {
             tasks.push_back({ringIndex, startX, startY, width, height, sampleFlow});
@@ -170,34 +177,22 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
                                : targetOriginX;
                 const std::int64_t stripStartY =
                     deltaY < 0 ? (targetOriginY + static_cast<std::int64_t>(verticalStripHeight)) : targetOriginY;
-                const std::uint32_t remainingHeight = surfaceClipmapResolution - verticalStripHeight;
-                enqueueWrappedRegion(stripStartX, stripStartY, stripWidth, remainingHeight, ringCanOverlapFlow);
+                enqueueWrappedRegion(stripStartX, stripStartY, stripWidth,
+                                     surfaceClipmapResolution - verticalStripHeight, ringCanOverlapFlow);
             }
         }
-
         if (ringCanOverlapFlow && flowPatchRevisionChanged) {
-            std::int64_t flowStartX = 0;
-            std::int64_t flowStartY = 0;
-            std::uint32_t flowWidth = 0U;
-            std::uint32_t flowHeight = 0U;
+            std::int64_t flowStartX = 0, flowStartY = 0;
+            std::uint32_t flowWidth = 0U, flowHeight = 0U;
             if (computeLocalFlowClipmapGridRange(*activeFlow, explorer, radiusMeters, ring, spacingMeters, flowStartX,
                                                  flowStartY, flowWidth, flowHeight)) {
-                // Clip the local-flow dirty rectangle to the retained (unscrolled) ring interior so scroll strips
-                // (which already bake with sampleFlow = true) and flow updates never write overlapping texels
-                // concurrently inside the parallel WorkQueue tile batch.
                 const std::int64_t resolutionSigned = static_cast<std::int64_t>(surfaceClipmapResolution);
-                const std::int64_t retainedStartX = std::max(targetOriginX, oldOriginX);
-                const std::int64_t retainedEndX =
-                    std::min(targetOriginX + resolutionSigned, oldOriginX + resolutionSigned);
-                const std::int64_t retainedStartY = std::max(targetOriginY, oldOriginY);
-                const std::int64_t retainedEndY =
-                    std::min(targetOriginY + resolutionSigned, oldOriginY + resolutionSigned);
-                const std::int64_t clippedStartX = std::max(flowStartX, retainedStartX);
-                const std::int64_t clippedEndX =
-                    std::min(flowStartX + static_cast<std::int64_t>(flowWidth), retainedEndX);
-                const std::int64_t clippedStartY = std::max(flowStartY, retainedStartY);
-                const std::int64_t clippedEndY =
-                    std::min(flowStartY + static_cast<std::int64_t>(flowHeight), retainedEndY);
+                const std::int64_t clippedStartX = std::max(flowStartX, std::max(targetOriginX, oldOriginX));
+                const std::int64_t clippedEndX = std::min(flowStartX + static_cast<std::int64_t>(flowWidth),
+                                                          std::min(targetOriginX, oldOriginX) + resolutionSigned);
+                const std::int64_t clippedStartY = std::max(flowStartY, std::max(targetOriginY, oldOriginY));
+                const std::int64_t clippedEndY = std::min(flowStartY + static_cast<std::int64_t>(flowHeight),
+                                                          std::min(targetOriginY, oldOriginY) + resolutionSigned);
                 if (clippedStartX < clippedEndX && clippedStartY < clippedEndY) {
                     enqueueWrappedRegion(clippedStartX, clippedStartY,
                                          static_cast<std::uint32_t>(clippedEndX - clippedStartX),
