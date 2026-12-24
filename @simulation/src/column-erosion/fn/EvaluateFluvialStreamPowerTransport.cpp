@@ -180,7 +180,6 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
         workspace.incomingSedimentBasaltKilograms[receiver] += passThroughBasalt + erodedBasalt;
         workspace.incomingSedimentFelsicKilograms[receiver] += passThroughFelsic + erodedFelsic;
         workspace.incomingSedimentEnergyJoules[receiver] += passThroughEnergy + erodedEnergy;
-        workspace.catchmentAreaSquareMeters[receiver] += workspace.catchmentAreaSquareMeters[cellIndex];
         workspace.runoffDischargeCubicMetersPerSecond[receiver] += discharge;
     }
 

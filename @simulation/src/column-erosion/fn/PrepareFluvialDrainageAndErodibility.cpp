@@ -49,7 +49,6 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                 workspace.deltaBasaltKilograms[cellIndex] = 0.0;
                 workspace.deltaFelsicKilograms[cellIndex] = 0.0;
                 workspace.deltaCrustEnergyJoules[cellIndex] = 0.0;
-                workspace.catchmentAreaSquareMeters[cellIndex] = cellArea;
                 workspace.sortedCellIndices[cellIndex] = cellIndex;
 
                 double netRunoff = 0.0;
@@ -98,7 +97,6 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                         }
                     }
                 }
-                workspace.netRunoffSurplusMetersPerSecond[cellIndex] = netRunoff;
                 workspace.runoffDischargeCubicMetersPerSecond[cellIndex] = cellArea * netRunoff;
                 workspace.fluvialEffectiveErodibilityMetersPerSecond[cellIndex] = effectiveErodibility;
                 if (netRunoff > 0.0) {
