@@ -124,9 +124,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
                         ? resolveWaterPatchCellSkinTemperatureKelvin(patch, cellIndex, cell)
                         : cell.temperatureKelvin;
             }
-            if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
-                advanceTileBreakingFoamFraction(patch, substepSeconds, scratchBreakingFoam);
-            }
+        }
+        if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            advanceTileBreakingFoamFraction(patch, substepSeconds, scratchBreakingFoam);
         }
         ledger->availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;
         substepLedgers.push_back(*ledger);

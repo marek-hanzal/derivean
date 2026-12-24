@@ -80,6 +80,8 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     privateStore.sourceRunIdentity = tileKey.sourceRunIdentity;
     privateStore.sourceMatterRevision = tileKey.sourceMatterRevision;
     if (archivedDomain) {
+        privateStore.enableAstronomicalForcing = archivedDomain->enableAstronomicalForcing;
+        privateStore.initializeWithAmbientOceanWaves = archivedDomain->initializeWithAmbientOceanWaves;
         privateStore.archivedTiles = std::move(archivedDomain->archivedTiles);
         privateStore.seamEdgeDischargesSquareMetersPerSecond =
             std::move(archivedDomain->seamEdgeDischargesSquareMetersPerSecond);

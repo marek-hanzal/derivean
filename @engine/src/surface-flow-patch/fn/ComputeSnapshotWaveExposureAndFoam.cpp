@@ -32,12 +32,12 @@ constexpr std::array<DirectionalSpreadingRay, 5U> hasselmannDirectionalRays{{
 constexpr std::uint32_t neumannDiffractionPassCount = 2U;
 constexpr float neumannDiffractionCoefficient = 0.12f;
 
-constexpr double shallowSurfDepthLowerMeters = 0.35;
+constexpr double shallowSurfDepthLowerMeters = 0.40;
 constexpr double shallowSurfDepthUpperMeters = 3.5;
-constexpr double deepWaterBreakingOnsetSlope = 0.18;
-constexpr double shallowWaterBreakingSlopeReduction = 0.08;
-constexpr double deepWaterFullFoamSlope = 0.42;
-constexpr double shallowWaterFullFoamSlopeReduction = 0.14;
+constexpr double deepWaterBreakingOnsetSlope = 0.32;
+constexpr double shallowWaterBreakingSlopeReduction = 0.18;
+constexpr double deepWaterFullFoamSlope = 0.52;
+constexpr double shallowWaterFullFoamSlopeReduction = 0.20;
 
 void computeShallowWaterBreakingFoamField(surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
     const std::uint32_t side = snapshotInOut.gridSideCells;
@@ -211,14 +211,13 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
                                                             cache.frontierQueue);
         computeCardinalWaveExposureField(side, cache.connectedMask, hasWaveDirection, projectedEast, projectedSouth,
                                          snapshotInOut.waveExposureFraction);
-        cache.valid = std::isfinite(snapshotInOut.sessionElapsedSeconds);
+        cache.valid = true;
         cache.gridSideCells = side;
         cache.cellSpacingMeters = snapshotInOut.cellSpacingMeters;
         cache.worldCrustSeed = snapshotInOut.worldCrustSeed;
         cache.centerDirectionUnit = snapshotInOut.centerDirectionUnit;
         cache.eastAxisUnit = snapshotInOut.eastAxisUnit;
         cache.southAxisUnit = snapshotInOut.southAxisUnit;
-        cache.lastComputedSessionElapsedSeconds = cache.valid ? snapshotInOut.sessionElapsedSeconds : 0.0;
         cache.hasWaveDirection = hasWaveDirection;
         cache.projectedEast = projectedEast;
         cache.projectedSouth = projectedSouth;

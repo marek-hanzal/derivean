@@ -59,10 +59,7 @@ void appendCoupledSeamEdges(const LocalSurfaceFlowPatch& firstTile, const LocalS
 
     for (std::uint32_t slot = 0U; slot < side; ++slot) {
         const std::uint32_t secondSlot = descriptor.reverseSecondTileSlotOrder ? (side - 1U - slot) : slot;
-        std::uint32_t firstRow = 0U;
-        std::uint32_t firstColumn = 0U;
-        std::uint32_t secondRow = 0U;
-        std::uint32_t secondColumn = 0U;
+        std::uint32_t firstRow = 0U, firstColumn = 0U, secondRow = 0U, secondColumn = 0U;
         borderCellRowColumn(descriptor.firstTileBorderSide, slot, side, firstRow, firstColumn);
         borderCellRowColumn(descriptor.secondTileBorderSide, secondSlot, side, secondRow, secondColumn);
 
@@ -125,17 +122,16 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
                                       secondTile.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water &&
                                       firstTile.initializedWithAmbientOceanWaves &&
                                       secondTile.initializedWithAmbientOceanWaves && firstTile.oceanWaveForcing.valid &&
-                                      secondTile.oceanWaveForcing.valid;
+                                      secondTile.oceanWaveForcing.valid &&
+                                      tileBorderAmbientWaveStateValid(firstTile.initialBorderAmbientWaveState, side) &&
+                                      tileBorderAmbientWaveStateValid(secondTile.initialBorderAmbientWaveState, side);
     if (!enableAstronomy && !hasGlobalVelocity && !hasAmbientOceanWaves) {
         return;
     }
 
     for (std::uint32_t slot = 0U; slot < side; ++slot) {
         const std::uint32_t secondSlot = descriptor.reverseSecondTileSlotOrder ? (side - 1U - slot) : slot;
-        std::uint32_t firstRow = 0U;
-        std::uint32_t firstColumn = 0U;
-        std::uint32_t secondRow = 0U;
-        std::uint32_t secondColumn = 0U;
+        std::uint32_t firstRow = 0U, firstColumn = 0U, secondRow = 0U, secondColumn = 0U;
         borderCellRowColumn(descriptor.firstTileBorderSide, slot, side, firstRow, firstColumn);
         borderCellRowColumn(descriptor.secondTileBorderSide, secondSlot, side, secondRow, secondColumn);
 
@@ -149,13 +145,26 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
             hasGlobalVelocity ? (0.5 * (firstTile.cellInitialGlobalTangentVelocitiesMetersPerSecond[firstIndex] +
                                         secondTile.cellInitialGlobalTangentVelocitiesMetersPerSecond[secondIndex]))
                               : glm::dvec3{0.0, 0.0, 0.0};
-        double seamDischarge = evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
-            firstTile.state.cells[firstIndex], secondTile.state.cells[secondIndex], midpointDirection, edgeTangent,
-            globalVelocity, forcing, firstTile.planetRadiusMeters,
-            firstTile.solverConfiguration.turbulentDragCoefficient, enableAstronomy);
+        simulation::surfaceFlow::SurfaceFlowCellState firstBaseCell = firstTile.state.cells[firstIndex];
+        simulation::surfaceFlow::SurfaceFlowCellState secondBaseCell = secondTile.state.cells[secondIndex];
+        const std::size_t firstBorderIndex = borderAmbientWaveSlotIndex(descriptor.firstTileBorderSide, slot, side);
+        const std::size_t secondBorderIndex =
+            borderAmbientWaveSlotIndex(descriptor.secondTileBorderSide, secondSlot, side);
         if (hasAmbientOceanWaves) {
-            seamDischarge = combineCoupledSeamAmbientWaveDischarge(firstTile, secondTile, firstIndex, secondIndex,
-                                                                   edgeTangent, seamDischarge);
+            firstBaseCell.mobileDepthMeters =
+                firstTile.initialBorderAmbientWaveState.initialBorderUnperturbedDepthMeters[firstBorderIndex];
+            secondBaseCell.mobileDepthMeters =
+                secondTile.initialBorderAmbientWaveState.initialBorderUnperturbedDepthMeters[secondBorderIndex];
+        }
+        double seamDischarge = evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
+            firstBaseCell, secondBaseCell, midpointDirection, edgeTangent, globalVelocity, forcing,
+            firstTile.planetRadiusMeters, firstTile.solverConfiguration.turbulentDragCoefficient, enableAstronomy);
+        if (hasAmbientOceanWaves) {
+            seamDischarge = combineCoupledSeamAmbientWaveDischarge(
+                firstTile, secondTile, firstIndex, secondIndex,
+                firstTile.initialBorderAmbientWaveState.initialBorderWaveExposureFraction[firstBorderIndex],
+                secondTile.initialBorderAmbientWaveState.initialBorderWaveExposureFraction[secondBorderIndex],
+                firstBaseCell.mobileDepthMeters, secondBaseCell.mobileDepthMeters, edgeTangent, seamDischarge);
         }
         dischargesOut[slot] = seamDischarge;
     }
@@ -183,10 +192,7 @@ bool tilesSharePermeableWetSeam(const LocalSurfaceFlowPatch& firstTile,
     const std::uint32_t side = orderedFirst.gridSideCells;
     for (std::uint32_t slot = 0U; slot < side; ++slot) {
         const std::uint32_t secondSlot = descriptor->reverseSecondTileSlotOrder ? (side - 1U - slot) : slot;
-        std::uint32_t firstRow = 0U;
-        std::uint32_t firstColumn = 0U;
-        std::uint32_t secondRow = 0U;
-        std::uint32_t secondColumn = 0U;
+        std::uint32_t firstRow = 0U, firstColumn = 0U, secondRow = 0U, secondColumn = 0U;
         borderCellRowColumn(descriptor->firstTileBorderSide, slot, side, firstRow, firstColumn);
         borderCellRowColumn(descriptor->secondTileBorderSide, secondSlot, side, secondRow, secondColumn);
         const auto& firstCell = orderedFirst.state.cells[static_cast<std::size_t>(firstRow) * side + firstColumn];
