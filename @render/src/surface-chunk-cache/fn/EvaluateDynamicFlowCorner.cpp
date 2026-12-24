@@ -14,8 +14,8 @@ using namespace engine::surfaceExplorer;
 
 float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& localFlow,
                                                const DynamicFlowCellTemplate& cornerTemplate,
-                                               TranslucentWaterSample* waterSampleOut,
-                                               bool evaluateBreakingFoam) noexcept {
+                                               TranslucentWaterSample* waterSampleOut, bool evaluateBreakingFoam,
+                                               glm::vec4 patchToChartVelocityBasis) noexcept {
     if (cornerTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         double outerElevation = cornerTemplate.baseElevationMeters;
         float outerTemperature = cornerTemplate.baseTemperatureKelvin;
@@ -111,12 +111,18 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
             isDryAboveWaterlineCorner ? cornerTemplate.baseTemperatureKelvin
                                       : (outerBaseTemperature + static_cast<float>(blendDouble) *
                                                                     (blended.temperatureKelvin - outerBaseTemperature));
-        const float effectiveWaveExposure =
-            detail::resolveBlendedDynamicWaveExposureFraction(blendDouble, blended.waveExposureFraction);
+        const float effectiveWaveExposure = detail::resolveBlendedDynamicWaveExposureFraction(
+            blendDouble, blended.waveExposureFraction,
+            cornerTemplate.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
+        float velocityEastChart = 0.0f;
+        float velocitySouthChart = 0.0f;
+        detail::rotatePatchVelocityToChartMetersPerSecond(
+            blended.surfaceVelocityEastMetersPerSecond, blended.surfaceVelocitySouthMetersPerSecond,
+            patchToChartVelocityBasis, static_cast<float>(blendDouble), velocityEastChart, velocitySouthChart);
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
             localFlow, cornerTemplate, blendDouble, blended.mobileDepthMeters, pureLiquidWaterElevationMeters,
             finalTemperature, appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction,
-            effectiveWaveExposure);
+            effectiveWaveExposure, velocityEastChart, velocitySouthChart);
     }
     return static_cast<float>(finalElevation);
 }

@@ -9,10 +9,44 @@
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
+#include <glm/vec4.hpp>
 
 namespace derivean::render::world::detail {
+
+[[nodiscard]] inline glm::vec4 computePatchToChartVelocityBasis(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer) noexcept {
+    if (glm::dot(localFlow.eastAxisUnit, localFlow.eastAxisUnit) <= 1.0e-12 ||
+        glm::dot(localFlow.southAxisUnit, localFlow.southAxisUnit) <= 1.0e-12) {
+        return glm::vec4{1.0f, 0.0f, 0.0f, 1.0f};
+    }
+    return glm::vec4{
+        static_cast<float>(glm::dot(localFlow.eastAxisUnit, explorer.east)),
+        static_cast<float>(glm::dot(localFlow.southAxisUnit, explorer.east)),
+        static_cast<float>(glm::dot(localFlow.eastAxisUnit, explorer.south)),
+        static_cast<float>(glm::dot(localFlow.southAxisUnit, explorer.south)),
+    };
+}
+
+inline void rotatePatchVelocityToChartMetersPerSecond(float patchVelocityEastMetersPerSecond,
+                                                      float patchVelocitySouthMetersPerSecond,
+                                                      glm::vec4 patchToChartVelocityBasis, float blendFloat,
+                                                      float& velocityEastChartOut,
+                                                      float& velocitySouthChartOut) noexcept {
+    if (!std::isfinite(patchVelocityEastMetersPerSecond) || !std::isfinite(patchVelocitySouthMetersPerSecond) ||
+        !(blendFloat > 0.0f)) {
+        velocityEastChartOut = 0.0f;
+        velocitySouthChartOut = 0.0f;
+        return;
+    }
+    velocityEastChartOut = blendFloat * (patchToChartVelocityBasis.x * patchVelocityEastMetersPerSecond +
+                                         patchToChartVelocityBasis.y * patchVelocitySouthMetersPerSecond);
+    velocitySouthChartOut = blendFloat * (patchToChartVelocityBasis.z * patchVelocityEastMetersPerSecond +
+                                          patchToChartVelocityBasis.w * patchVelocitySouthMetersPerSecond);
+}
 
 [[nodiscard]] inline double resolveTemplateOuterBulkTemperatureKelvin(const DynamicFlowCellTemplate& cellTemplate,
                                                                       float fallbackTemperatureKelvin) noexcept {
@@ -47,9 +81,13 @@ namespace derivean::render::world::detail {
 }
 
 [[nodiscard]] inline float resolveBlendedDynamicWaveExposureFraction(double effectiveBlendDouble,
-                                                                     float patchWaveExposureFraction) noexcept {
+                                                                     float patchWaveExposureFraction,
+                                                                     float oceanSignificantWaveHeightMeters) noexcept {
+    const float farFieldExposure = evaluateFarFieldWaveExposureBaseline(oceanSignificantWaveHeightMeters);
     const float clampedPatchExposure = std::clamp(patchWaveExposureFraction, 0.0f, 1.0f);
-    return std::clamp(1.0f + static_cast<float>(effectiveBlendDouble) * (clampedPatchExposure - 1.0f), 0.0f, 1.0f);
+    return std::clamp(farFieldExposure +
+                          static_cast<float>(effectiveBlendDouble) * (clampedPatchExposure - farFieldExposure),
+                      0.0f, 1.0f);
 }
 
 [[nodiscard]] inline double resolveClampedDynamicWaterDepthMeters(
@@ -73,7 +111,8 @@ namespace derivean::render::world::detail {
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     double effectiveBlendDouble, float blendedMobileDepthMeters, double pureLiquidWaterElevationMeters,
     float waterTemperatureKelvin, double appliedFreeboardMeters, double appliedDraftMeters, float effectiveSeaIceBlend,
-    float breakingFoamFraction, float waveExposureFraction = 1.0f) noexcept {
+    float breakingFoamFraction, float waveExposureFraction = 1.0f, float velocityEastChartMetersPerSecond = 0.0f,
+    float velocitySouthChartMetersPerSecond = 0.0f) noexcept {
     if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
         return {};
     }
@@ -109,6 +148,10 @@ namespace derivean::render::world::detail {
         .effectiveSeaIceBlend = hasWater ? std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f) : 0.0f,
         .breakingFoamFraction = hasWater ? std::clamp(breakingFoamFraction, 0.0f, 1.0f) : 0.0f,
         .waveExposureFraction = hasWater ? std::clamp(waveExposureFraction, 0.0f, 1.0f) : 0.0f,
+        .velocityEastChartMetersPerSecond =
+            (hasWater && std::isfinite(velocityEastChartMetersPerSecond)) ? velocityEastChartMetersPerSecond : 0.0f,
+        .velocitySouthChartMetersPerSecond =
+            (hasWater && std::isfinite(velocitySouthChartMetersPerSecond)) ? velocitySouthChartMetersPerSecond : 0.0f,
         .waterTemperatureKelvin = waterTemperatureKelvin,
         .seabedWetnessFraction = seabedWetnessFraction,
         .dryBedAlbedoRgb = dryBedAlbedoRgb,

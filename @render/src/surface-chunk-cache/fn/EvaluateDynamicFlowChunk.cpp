@@ -28,7 +28,7 @@ void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
                                             const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
                                             double radiusMeters) noexcept {
     if (!baseInOut.continuousHeightfieldTemplates.empty()) {
-        reprojectDynamicContinuousHeightfieldBase(baseInOut, localFlow);
+        reprojectDynamicContinuousHeightfieldBase(baseInOut, localFlow, explorer);
         return;
     }
     baseInOut.hasAnyBlendedCell =

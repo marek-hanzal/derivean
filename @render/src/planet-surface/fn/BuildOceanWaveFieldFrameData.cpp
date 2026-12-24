@@ -30,7 +30,6 @@ constexpr double primaryCapillaryCosineAngle = 0.9205048534524404;
 constexpr double primaryCapillarySineAngle = 0.39073112848927377;
 constexpr double secondaryCapillaryCosineAngle = 0.8571673007021123;
 constexpr double secondaryCapillarySineAngle = -0.5150380749100542;
-constexpr double localFlowFarFieldHandoffDurationSeconds = 12.0;
 
 [[nodiscard]] float wrapPhaseCycleFloat(double coordinateMeters, double patchLengthMeters) noexcept {
     const double normalized = coordinateMeters / std::max(patchLengthMeters, 1.0);
@@ -140,33 +139,25 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
         frameData.snapshot = cachedSnapshot;
     }
 
-    // Smoothly ramp far-field suppression over the initial 0..12 s SWE fill transient instead of snapping at t = 0.05
-    // s, preserving exact t = 0 hydrostatic continuity and packing suppression into active channel w in [1.0, 2.0].
+    // Suppress far-field GPU ocean waves inside the active SWE patch disk immediately (zero 12 s bleed ramp),
+    // packing localFlowSuppressionWeight = 1.0 into active channel w = 2.0 - 1.0 = 1.0.
     glm::dvec3 localFlowCenterChartMeters{0.0, 0.0, 0.0};
     float fadeStartMeters = 0.0f;
     float fadeEndMeters = 0.0f;
     float activeAndSuppressionCode = 1.0f;
     if (activeWaterFlow != nullptr) {
-        double localFlowSuppressionWeight = 1.0;
-        if (activeWaterFlow->carriesObstacleAwareWaves) {
-            const double fillProgress =
-                std::clamp(activeWaterFlow->sessionElapsedSeconds / localFlowFarFieldHandoffDurationSeconds, 0.0, 1.0);
-            localFlowSuppressionWeight = fillProgress * fillProgress * (3.0 - 2.0 * fillProgress);
+        const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
+        if (centerLength > 1.0e-9) {
+            const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;
+            const glm::dvec3 deltaWorldMeters = (centerWorldUnit - explorer.up) * safeRadiusMeters;
+            localFlowCenterChartMeters = {glm::dot(deltaWorldMeters, explorer.east),
+                                          glm::dot(deltaWorldMeters, explorer.up),
+                                          glm::dot(deltaWorldMeters, explorer.south)};
         }
-        if (localFlowSuppressionWeight > 0.0) {
-            const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
-            if (centerLength > 1.0e-9) {
-                const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;
-                const glm::dvec3 deltaWorldMeters = (centerWorldUnit - explorer.up) * safeRadiusMeters;
-                localFlowCenterChartMeters = {glm::dot(deltaWorldMeters, explorer.east),
-                                              glm::dot(deltaWorldMeters, explorer.up),
-                                              glm::dot(deltaWorldMeters, explorer.south)};
-            }
-            fadeEndMeters = static_cast<float>(std::max(0.0, activeWaterFlow->halfExtentMeters));
-            fadeStartMeters = static_cast<float>(
-                std::max(0.0, activeWaterFlow->halfExtentMeters - activeWaterFlow->edgeBlendMarginMeters));
-            activeAndSuppressionCode = static_cast<float>(2.0 - localFlowSuppressionWeight);
-        }
+        fadeEndMeters = static_cast<float>(std::max(0.0, activeWaterFlow->halfExtentMeters));
+        fadeStartMeters = static_cast<float>(
+            std::max(0.0, activeWaterFlow->halfExtentMeters - activeWaterFlow->edgeBlendMarginMeters));
+        activeAndSuppressionCode = 1.0f;
     }
 
     const auto& snapshot = cachedSnapshot;

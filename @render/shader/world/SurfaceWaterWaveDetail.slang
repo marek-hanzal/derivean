@@ -5,6 +5,7 @@
 #pragma once
 
 #include "world/OceanWaveFieldUniforms.slang"
+#include "world/SurfaceWaterWaveFrame.slang"
 
 static const float oceanWaveSwellPatchLengthMeters = 256.0;
 static const float oceanWaveChopPatchLengthMeters = 41.3;
@@ -12,31 +13,10 @@ static const float oceanWaveHalfTexelOffset = 0.5 / 64.0;
 static const float oceanWavePrimaryCapillaryPatchMeters = 4.7;
 static const float oceanWaveSecondaryCapillaryPatchMeters = 1.65;
 
-// Quintic Hermite fade matching SampleDynamicFlowCell.cpp edgeBlendMargin identically for a 0.000 m seam at 168..192 m.
-float evaluateQuinticHermiteFade(float edgeStartMeters, float edgeEndMeters, float radialDistanceMeters) {
-    if (edgeEndMeters <= 0.0 || radialDistanceMeters >= edgeEndMeters) {
-        return 0.0;
-    }
-    if (edgeEndMeters <= edgeStartMeters || radialDistanceMeters <= edgeStartMeters) {
-        return 1.0;
-    }
-    const float normalizedClearance =
-        saturate((edgeEndMeters - radialDistanceMeters) / (edgeEndMeters - edgeStartMeters));
-    return normalizedClearance * normalizedClearance * normalizedClearance *
-           (10.0 - 15.0 * normalizedClearance + 6.0 * normalizedClearance * normalizedClearance);
-}
-
-float2 rotateTwoDimensionalVector(float2 vector, float cosineAngle, float sineAngle) {
-    return float2(
-        vector.x * cosineAngle - vector.y * sineAngle,
-        vector.x * sineAngle + vector.y * cosineAngle
-    );
-}
-
 // Evaluates the authoritative GPU liquid-water normal and unresolved Toksvig slope variance from the uploaded 64x64
-// CPU JONSWAP swell & chop tiles. Inside the active local-flow disk (0..168 m), the CPU mesh owns swell/chop geometry
-// and GPU adds only unresolved wind-driven gravity-capillary ripples; across 168..192 m, GPU far-field JONSWAP slopes
-// smoothly take over identically to the horizon while sub-pixel wave variance transfers into GGX effective roughness.
+// CPU JONSWAP swell & chop tiles. Inside the active local-flow SWE core (0..98 m), cpuMeshWaveBlend == 1 so ZERO
+// global-wind GPU swell, chop, or capillary normals execute (sub-grid capillary variance transfers cleanly into
+// Toksvig roughness); across the 98..128 m transition, GPU far-field waves take over smoothly out to the horizon.
 float3 evaluateOceanWaveSurfaceNormalAndVariance(
     Sampler2D swellFieldTexture,
     Sampler2D chopFieldTexture,
@@ -60,24 +40,10 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     }
 
     const float safePlanetRadiusMeters = max(planetRadiusMeters, 1.0);
-    const float3 pointWorldMeters = surfacePointChartMeters.x * chartEastWorldUnit +
-                                    surfacePointChartMeters.y * chartUpWorldUnit +
-                                    surfacePointChartMeters.z * chartSouthWorldUnit;
     const float3 originWorldUnit = normalize(chartUpWorldUnit);
-    // Exact elevation-invariant unit-sphere chord displacement relative to explorer.up (sub-millimeter float32 precision
-    // at any ocean basin or highland sea elevation h != 0, eliminating (h / R) * d phase drift and rebase jumps).
-    const float radialOffsetMeters = dot(pointWorldMeters, originWorldUnit);
-    const float3 rawTangentMeters = pointWorldMeters - radialOffsetMeters * originWorldUnit;
-    const float scaledRadial = 1.0 + radialOffsetMeters / safePlanetRadiusMeters;
-    const float scaledTangent = length(rawTangentMeters) / safePlanetRadiusMeters;
-    const float inverseRadiusScale = rsqrt(max(scaledRadial * scaledRadial + scaledTangent * scaledTangent, 1.0e-6));
-    const float3 tangentDisplacementMeters = rawTangentMeters * inverseRadiusScale;
-    const float tangentLengthSquared = dot(tangentDisplacementMeters, tangentDisplacementMeters);
-    const float normalizedTangentSquared =
-        min(tangentLengthSquared / (safePlanetRadiusMeters * safePlanetRadiusMeters), 0.25);
-    const float radialSagMeters =
-        tangentLengthSquared / (safePlanetRadiusMeters * (1.0 + sqrt(max(1.0 - normalizedTangentSquared, 1.0e-4))));
-    const float3 chordDisplacementMeters = tangentDisplacementMeters - radialSagMeters * originWorldUnit;
+    const float3 chordDisplacementMeters = computeOceanWaveUnitSphereChordDisplacement(
+        surfacePointChartMeters, safePlanetRadiusMeters, chartEastWorldUnit, chartUpWorldUnit, chartSouthWorldUnit,
+        originWorldUnit);
 
     const float3 faceNormalWorld = waveField.faceNormalWorldAndScaledRadiusMeters.xyz;
     const float3 faceHorizontalWorld = waveField.faceHorizontalWorldAndSwellAmplitudeMeters.xyz;
@@ -106,21 +72,11 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
     const float swellSlopeVariance = max(waveField.stokesSteepnessCapillaryAndSlopeVariances.z, 0.0);
     const float chopSlopeVariance = max(waveField.stokesSteepnessCapillaryAndSlopeVariances.w, 0.0);
 
-    // Elevation-invariant unit-sphere chord distance matches CPU projectDirectionOntoLocalFlowPatch identically at any h.
-    const float3 referenceSurfaceChartMeters = float3(
-        dot(chordDisplacementMeters, chartEastWorldUnit),
-        dot(chordDisplacementMeters, chartUpWorldUnit),
-        dot(chordDisplacementMeters, chartSouthWorldUnit)
-    );
-    const float localFlowDistanceMeters =
-        length(referenceSurfaceChartMeters - waveField.localFlowCenterChartAndFadeStartMeters.xyz);
-    const float localFlowSuppressionScale = saturate(2.0 - waveField.elapsedSecondsWaveHeightIceDampingAndActive.w);
-    const float cpuMeshWaveBlend = evaluateQuinticHermiteFade(
-        waveField.localFlowCenterChartAndFadeStartMeters.w, waveField.dominantWindWorldAndFadeEndMeters.w,
-        localFlowDistanceMeters
-    ) * localFlowSuppressionScale;
+    const float cpuMeshWaveBlend = evaluateOceanWaveCpuMeshBlend(
+        waveField, chordDisplacementMeters, chartEastWorldUnit, chartUpWorldUnit, chartSouthWorldUnit);
+    const float farFieldWaveWeightFactor = 1.0 - cpuMeshWaveBlend;
     // Authoritative swell/chop amplitudes & variances already include Meylan (2014) ice attenuation once; do not damp twice.
-    const float farFieldWaveWeight = (1.0 - cpuMeshWaveBlend) * clampedWaveExposure;
+    const float farFieldWaveWeight = farFieldWaveWeightFactor * clampedWaveExposure;
 
     // Distance-aware anti-aliasing filter footprint so resolved wave bands smoothly transfer into Toksvig roughness.
     const float pixelFootprintMeters = max(eyeDistanceMeters * 0.0014, 0.02);
@@ -146,9 +102,12 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
         ) * (farFieldWaveWeight * stokesSlopeBoost);
     }
 
-    // Wind-driven gravity-capillary ripples (4.7 m & 1.65 m), gated strictly by localWaveExposure from 0 m to horizon.
-    float capillaryVarianceUnresolved = effectiveCapillarySlopeScale * effectiveCapillarySlopeScale;
-    if (effectiveCapillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
+    // Far-field wind-driven gravity-capillary ripples (4.7 m & 1.65 m), gated strictly by farFieldWaveWeightFactor so
+    // zero global-wind GPU chop normals run inside the 0..98 m SWE core; unresolved energy transfers to Toksvig roughness.
+    const float totalCapillaryVariance = effectiveCapillarySlopeScale * effectiveCapillarySlopeScale;
+    const float resolvedCapillarySlopeScale = effectiveCapillarySlopeScale * farFieldWaveWeightFactor;
+    float capillaryVarianceUnresolved = totalCapillaryVariance;
+    if (resolvedCapillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
         const float inverseChopRootMeanSquareSlope = 1.0 / max(sqrt(chopSlopeVariance) / chopAmplitudeMeters, 0.05);
         float2 capillarySlope = float2(0.0, 0.0);
         if (primaryCapillaryResolveWeight > 1.0e-4) {
@@ -172,12 +131,12 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
                               (0.62 * secondaryCapillaryResolveWeight);
         }
         // Two uncorrelated octaves weighted 0.78 / 0.62 -> sqrt(0.78^2 + 0.62^2) ~= 1.0 exact Cox-Munk variance match.
-        totalStereographicSlope += capillarySlope * effectiveCapillarySlopeScale;
+        totalStereographicSlope += capillarySlope * resolvedCapillarySlopeScale;
         const float resolvedCapillaryFraction =
-            0.61 * (primaryCapillaryResolveWeight * primaryCapillaryResolveWeight) +
-            0.39 * (secondaryCapillaryResolveWeight * secondaryCapillaryResolveWeight);
-        capillaryVarianceUnresolved =
-            max(1.0 - resolvedCapillaryFraction, 0.0) * (effectiveCapillarySlopeScale * effectiveCapillarySlopeScale);
+            (0.61 * (primaryCapillaryResolveWeight * primaryCapillaryResolveWeight) +
+             0.39 * (secondaryCapillaryResolveWeight * secondaryCapillaryResolveWeight)) *
+            (farFieldWaveWeightFactor * farFieldWaveWeightFactor);
+        capillaryVarianceUnresolved = max(1.0 - resolvedCapillaryFraction, 0.0) * totalCapillaryVariance;
     }
 
     const float farFieldVarianceWeight = farFieldWaveWeight * farFieldWaveWeight;

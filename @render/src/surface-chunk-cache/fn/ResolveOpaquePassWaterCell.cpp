@@ -18,7 +18,8 @@ namespace {
 using namespace engine::surfaceExplorer;
 
 [[nodiscard]] glm::vec3 evaluateSubmergedSeabedAlbedoRgb(const TranslucentWaterSample& waterSample,
-                                                         glm::vec3 fallbackAlbedoRgb) noexcept {
+                                                         glm::vec3 fallbackAlbedoRgb,
+                                                         float* abyssalBlendWeightOut = nullptr) noexcept {
     const glm::vec3 dryBedAlbedoRgb = glm::dot(waterSample.dryBedAlbedoRgb, waterSample.dryBedAlbedoRgb) > 1.0e-12f
                                           ? waterSample.dryBedAlbedoRgb
                                           : fallbackAlbedoRgb;
@@ -28,6 +29,9 @@ using namespace engine::surfaceExplorer;
                                                                                    waterSample.solidBedElevationMeters);
     const float abyssalBlendWeight = static_cast<float>(magmaCrustSmoothRamp(
         trueWaterDepthMeters, abyssalSeabedAlbedoBlendStartDepthMeters, maximumOpaqueSeabedDepthBelowWaterMeters));
+    if (abyssalBlendWeightOut != nullptr) {
+        *abyssalBlendWeightOut = abyssalBlendWeight;
+    }
     return glm::mix(wettedRockAlbedoRgb, deepOceanAbyssalScatterRgb, abyssalBlendWeight);
 }
 
@@ -57,6 +61,9 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
         .seaIceDraftMeters = decomposition.hasWater ? std::max(0.0, decomposition.seaIceDraftMeters) : 0.0,
         .effectiveSeaIceBlend = decomposition.hasWater ? std::clamp(decomposition.seaIceBlendWeight, 0.0f, 1.0f) : 0.0f,
         .breakingFoamFraction = decomposition.hasWater ? std::clamp(breakingFoamFraction, 0.0f, 1.0f) : 0.0f,
+        .waveExposureFraction = decomposition.hasWater ? evaluateFarFieldWaveExposureBaseline(
+                                                             decomposition.oceanSignificantWaveHeightMeters)
+                                                       : 0.0f,
         .waterTemperatureKelvin = surfaceTemperatureKelvin,
         .seabedWetnessFraction = decomposition.seabedWetnessFraction,
         .dryBedAlbedoRgb = dryBedAlbedoRgb,
@@ -120,7 +127,9 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         return dryCell;
     }
 
-    const glm::vec3 seabedAlbedoRgb = evaluateSubmergedSeabedAlbedoRgb(waterSample, originalCell.matteAlbedoRgb);
+    float abyssalBlendWeight = 0.0f;
+    const glm::vec3 seabedAlbedoRgb =
+        evaluateSubmergedSeabedAlbedoRgb(waterSample, originalCell.matteAlbedoRgb, &abyssalBlendWeight);
     const double clampedSeabedElevationMeters = computeClampedOpaqueSeabedElevationMeters(
         waterSample.solidBedElevationMeters, waterSample.stillWaterReferenceElevationMeters,
         waterSample.liquidWaterElevationMeters);
@@ -162,6 +171,9 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
     SurfaceOpticalProperties seabedOpticalProperties =
         sanitizeSurfaceOpticalProperties(originalCell.opticalProperties, originalCell.surfaceTemperatureKelvin);
     seabedOpticalProperties.snowIceCover = 0.0f;
+    const float solidSeabedVisibility = 1.0f - abyssalBlendWeight;
+    seabedOpticalProperties.exposedBedrockStrata *= solidSeabedVisibility;
+    seabedOpticalProperties.mineralGrainScale *= solidSeabedVisibility;
     return SampledSurfaceCell{
         .column = seabedColumn,
         .surfaceTemperatureKelvin = originalCell.surfaceTemperatureKelvin,

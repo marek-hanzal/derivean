@@ -434,6 +434,78 @@ bool verifyTranslucentWaterPassGeometryContract() {
         return false;
     }
 
+    // 1b. Exhaustive 7-bit signed-sqrt dual-vertex velocity packing check (0..126 codes, exact 0.0 at 63, strictly
+    //     monotonic, IEEE-754 finite positive normal float with bit 29 = 1, bits 30..31 = 0, exponent in [64, 95]).
+    float previousVelocity = -9.0f;
+    for (std::uint32_t code = 0U; code <= render::world::waterSurfaceVelocityMaximumCode; ++code) {
+        const float decodedVelocity = render::world::unpackWaterSurfaceVelocityComponent7Bit(code);
+        const std::uint32_t repackedCode = render::world::packWaterSurfaceVelocityComponent7Bit(decodedVelocity);
+        if (!(decodedVelocity > previousVelocity) || repackedCode != code ||
+            (code == render::world::waterSurfaceVelocityZeroCode && decodedVelocity != 0.0f) ||
+            (code == 0U && decodedVelocity != -render::world::maximumWaterSurfaceVelocityMetersPerSecond) ||
+            (code == render::world::waterSurfaceVelocityMaximumCode &&
+             decodedVelocity != render::world::maximumWaterSurfaceVelocityMetersPerSecond)) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: 7-bit velocity code %u round-trip failed (v=%.5f repacked=%u)\n",
+                         code, decodedVelocity, repackedCode);
+            return false;
+        }
+        previousVelocity = decodedVelocity;
+    }
+    constexpr std::array<float, 9U> testVelocitiesMetersPerSecond{-8.0f, -2.5f, -0.25f, -0.0f, 0.0f,
+                                                                  0.15f, 0.75f, 3.25f,  8.0f};
+    for (const float evenEast : testVelocitiesMetersPerSecond) {
+        for (const float evenSouth : testVelocitiesMetersPerSecond) {
+            for (const float oddEast : {-8.0f, 0.0f, 1.25f, 8.0f}) {
+                for (const float oddSouth : {-8.0f, -0.35f, 0.0f, 8.0f}) {
+                    const float packedPair =
+                        render::world::packWaterSurfaceVelocityPair(evenEast, evenSouth, oddEast, oddSouth);
+                    const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedPair);
+                    const std::uint32_t biasedExponent = (bits >> 23U) & 0xFFU;
+                    const float decodedEvenEast =
+                        render::world::unpackWaterSurfaceVelocityEastFromPair(packedPair, false);
+                    const float decodedEvenSouth =
+                        render::world::unpackWaterSurfaceVelocitySouthFromPair(packedPair, false);
+                    const float decodedOddEast =
+                        render::world::unpackWaterSurfaceVelocityEastFromPair(packedPair, true);
+                    const float decodedOddSouth =
+                        render::world::unpackWaterSurfaceVelocitySouthFromPair(packedPair, true);
+                    const auto checkVelocityClose = [](float actual, float expected) noexcept {
+                        if (expected == 0.0f) {
+                            return actual == 0.0f;
+                        }
+                        const float tolerance = 0.02f + 0.035f * std::abs(expected);
+                        return std::abs(actual - expected) <= tolerance;
+                    };
+                    if (!std::isfinite(packedPair) || !std::isnormal(packedPair) || !(packedPair > 0.0f) ||
+                        (bits & 0xE0000000U) != 0x20000000U || biasedExponent < 64U || biasedExponent > 95U ||
+                        !checkVelocityClose(decodedEvenEast, evenEast) ||
+                        !checkVelocityClose(decodedEvenSouth, evenSouth) ||
+                        !checkVelocityClose(decodedOddEast, oddEast) ||
+                        !checkVelocityClose(decodedOddSouth, oddSouth)) {
+                        std::fprintf(
+                            stderr,
+                            "[FAIL] PlanetSurfaceTests: dual-vertex velocity packing failed (bits=0x%08x exp=%u)\n",
+                            bits, biasedExponent);
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    const float nonFiniteVelocityPair = render::world::packWaterSurfaceVelocityPair(
+        std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -99.0f, 99.0f);
+    if (!std::isfinite(nonFiniteVelocityPair) || !std::isnormal(nonFiniteVelocityPair) ||
+        render::world::unpackWaterSurfaceVelocityEastFromPair(nonFiniteVelocityPair, false) != 0.0f ||
+        render::world::unpackWaterSurfaceVelocitySouthFromPair(nonFiniteVelocityPair, false) != 0.0f ||
+        render::world::unpackWaterSurfaceVelocityEastFromPair(nonFiniteVelocityPair, true) !=
+            -render::world::maximumWaterSurfaceVelocityMetersPerSecond ||
+        render::world::unpackWaterSurfaceVelocitySouthFromPair(nonFiniteVelocityPair, true) !=
+            render::world::maximumWaterSurfaceVelocityMetersPerSecond) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: velocity packing edge clamp failed\n");
+        return false;
+    }
+
     // 2. Opaque Pass 1 seabed & sea-ice resolution: untouched dry cell, crisp floating sea-ice freeboard elevation,
     //    and deep open-water seabed clamped to -64 m with abyssal scatter albedo and zero liquidWaterFraction.
     const render::world::SampledSurfaceCell dryOriginalCell{
@@ -502,7 +574,7 @@ bool verifyTranslucentWaterPassGeometryContract() {
         return false;
     }
 
-    // 3. bakeWaterSurfaceChunkWords: 0 words on dry/magma chunks; exact 165 words on wet chunks with zero freeboard
+    // 3. bakeWaterSurfaceChunkWords: 0 words on dry/magma chunks; exact 202 words on wet chunks with zero freeboard
     //    or rock-cliff contamination and exact 1-ring shoreline waterPresenceWeight.
     std::vector<glm::vec4> waterWords;
     render::world::TranslucentWaterChunkGrid dryGrid{};
@@ -580,7 +652,7 @@ bool verifyTranslucentWaterPassGeometryContract() {
         return false;
     }
 
-    // 4. End-to-end static chunk size cutoff (<= 32 m emits 165 waterSurfaceWords with zero sea-ice freeboard
+    // 4. End-to-end static chunk size cutoff (<= 32 m emits 202 waterSurfaceWords with zero sea-ice freeboard
     //    contamination; 64 m emits 0) + Magma dynamic chunk stays untouched (0 waterSurfaceWords).
     core::WorkQueue workQueue(2U);
     engine::planetRun::Configuration configuration{};
@@ -670,7 +742,7 @@ bool verifyTranslucentWaterPassGeometryContract() {
     const bool polarFourMeterHeightfieldFlat = verifyFlatPolarHeightfield(fineChunkFourMeters);
     const bool polarThirtyTwoMeterHeightfieldFlat = verifyFlatPolarHeightfield(midPolarChunkThirtyTwoMeters);
 
-    // Ice-free 4 m and 32 m open ocean chunks BOTH emit unified continuous Heightfield + 165-word Pass 2
+    // Ice-free 4 m and 32 m open ocean chunks BOTH emit unified continuous Heightfield + 202-word Pass 2
     // waterSurfaceWords (zero closure skirts), while 64 m chunks stay on combined Pass 1 (0 waterSurfaceWords).
     auto openOceanColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*polarColumns);
     openOceanColumns->revision += 1U;
@@ -831,8 +903,8 @@ bool verifyTranslucentWaterPassGeometryContract() {
     }
 
     // 5. Continuous Pass 2 water on 4 m chunks: dry chunk emits 0 waterSurfaceWords; coastal cliff + open ocean chunk
-    //    emits 165-word waterSurfaceWords with hasDryShorelineVertex == true, full presence in open ocean, 0 presence
-    //    on dry rock, and pure open-ocean 4 m chunk emits 165-word waterSurfaceWords with hasDryShorelineVertex ==
+    //    emits 202-word waterSurfaceWords with hasDryShorelineVertex == true, full presence in open ocean, 0 presence
+    //    on dry rock, and pure open-ocean 4 m chunk emits 202-word waterSurfaceWords with hasDryShorelineVertex ==
     //    false (routing to discard-free Early-Z interiorPipeline).
     {
         const glm::vec4 finestChunk{0.0f, 0.0f, 4.0f, 0.0f};
@@ -860,6 +932,8 @@ bool verifyTranslucentWaterPassGeometryContract() {
                 cornerSample.liquidWaterElevationMeters = 0.5;
                 cornerSample.waterDepthMeters = wetCorner ? 3.5 : 0.0;
                 cornerSample.waveExposureFraction = wetCorner ? 1.0f : 0.0f;
+                cornerSample.velocityEastChartMetersPerSecond = wetCorner ? 1.45f : 3.0f;
+                cornerSample.velocitySouthChartMetersPerSecond = wetCorner ? -0.65f : -2.0f;
                 render::world::recordTranslucentWaterGridSample(coastalWaterGrid, paddedRow, paddedColumn,
                                                                 cornerSample);
             }
@@ -872,18 +946,34 @@ bool verifyTranslucentWaterPassGeometryContract() {
             return waterSurfaceWords[attributeBaseWord + vertexIndex / 4U]
                                     [static_cast<glm::length_t>(vertexIndex % 4U)];
         };
+        const auto readWaterVelocity = [&](std::size_t vertexRow, std::size_t vertexColumn) noexcept {
+            const std::size_t vertexIndex = vertexRow * render::world::heightfieldVerticesPerSide + vertexColumn;
+            const std::size_t pairIndex = vertexIndex >> 1U;
+            const float packedPair = waterSurfaceWords[render::world::waterSurfaceVelocityOffsetWords + pairIndex / 4U]
+                                                      [static_cast<glm::length_t>(pairIndex % 4U)];
+            const bool oddVertex = (vertexIndex & 1U) != 0U;
+            return glm::vec2{render::world::unpackWaterSurfaceVelocityEastFromPair(packedPair, oddVertex),
+                             render::world::unpackWaterSurfaceVelocitySouthFromPair(packedPair, oddVertex)};
+        };
         const float openOceanAttribute = readWaterAttribute(8U, 2U);
         const float inlandDryCliffAttribute = readWaterAttribute(8U, 14U);
+        const glm::vec2 evenWetVelocity = readWaterVelocity(8U, 2U);
+        const glm::vec2 oddWetVelocity = readWaterVelocity(8U, 3U);
+        const glm::vec2 dryCliffVelocity = readWaterVelocity(8U, 14U);
         if (waterSurfaceWords.size() != render::world::waterSurfaceChunkDrawWords || !hasDryShorelineVertex ||
             render::world::unpackWaterSurfacePresenceWeight(openOceanAttribute) < 0.99f ||
             render::world::unpackWaterSurfaceLocalWaveExposure(openOceanAttribute) < 0.99f ||
-            render::world::unpackWaterSurfacePresenceWeight(inlandDryCliffAttribute) > 0.01f) {
+            render::world::unpackWaterSurfacePresenceWeight(inlandDryCliffAttribute) > 0.01f ||
+            std::abs(evenWetVelocity.x - 1.45f) > 0.08f || std::abs(evenWetVelocity.y - (-0.65f)) > 0.06f ||
+            std::abs(oddWetVelocity.x - 1.45f) > 0.08f || std::abs(oddWetVelocity.y - (-0.65f)) > 0.06f ||
+            dryCliffVelocity.x != 0.0f || dryCliffVelocity.y != 0.0f) {
             std::fprintf(stderr,
                          "[FAIL] PlanetSurfaceTests: coastal 4 m continuous water contract failed "
-                         "(words=%zu dryShore=%d openPres=%.2f dryPres=%.2f)\n",
+                         "(words=%zu dryShore=%d openPres=%.2f dryPres=%.2f wetVel=(%.2f,%.2f) dryVel=(%.2f,%.2f))\n",
                          waterSurfaceWords.size(), hasDryShorelineVertex ? 1 : 0,
                          render::world::unpackWaterSurfacePresenceWeight(openOceanAttribute),
-                         render::world::unpackWaterSurfacePresenceWeight(inlandDryCliffAttribute));
+                         render::world::unpackWaterSurfacePresenceWeight(inlandDryCliffAttribute), evenWetVelocity.x,
+                         evenWetVelocity.y, dryCliffVelocity.x, dryCliffVelocity.y);
             return false;
         }
 
@@ -966,6 +1056,7 @@ bool verifyTranslucentWaterPassGeometryContract() {
                     .solidBedElevationMeters = -2.0,
                     .effectiveWaterDepthMeters = 2.0,
                     .waterSurfaceReferenceElevationMeters = 0.0,
+                    .oceanSignificantWaveHeightMeters = 2.0f,
                     .hasWater = true,
                     .hasNearbyWaterSurface = true,
                 },
@@ -980,9 +1071,26 @@ bool verifyTranslucentWaterPassGeometryContract() {
         if (std::abs(cellHalfBlendSample.waveExposureFraction - 0.5f) > 1.0e-4f ||
             std::abs(cornerHalfBlendSample.waveExposureFraction - 0.5f) > 1.0e-4f) {
             std::fprintf(stderr,
-                         "[FAIL] PlanetSurfaceTests: radial waveExposureFraction did not blend smoothly "
+                         "[FAIL] PlanetSurfaceTests: open-ocean radial waveExposureFraction did not blend smoothly "
                          "(cell=%.4f corner=%.4f expected=0.5000)\n",
                          cellHalfBlendSample.waveExposureFraction, cornerHalfBlendSample.waveExposureFraction);
+            return false;
+        }
+
+        // Enclosed inland lake sister check (oceanSignificantWaveHeightMeters = 0.0f): zero far-field exposure leak.
+        render::world::DynamicFlowCellTemplate enclosedLakeTemplate = radialTemplate;
+        enclosedLakeTemplate.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters = 0.0f;
+        render::world::TranslucentWaterSample lakeCellSample{};
+        render::world::TranslucentWaterSample lakeCornerSample{};
+        static_cast<void>(render::world::evaluateDynamicFlowCell(radialExposureFlow, enclosedLakeTemplate, {},
+                                                                 radialAlbedoCache, nullptr, &lakeCellSample));
+        static_cast<void>(render::world::evaluateDynamicFlowCornerElevationMeters(
+            radialExposureFlow, enclosedLakeTemplate, &lakeCornerSample));
+        if (lakeCellSample.waveExposureFraction != 0.0f || lakeCornerSample.waveExposureFraction != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: enclosed-lake radial waveExposureFraction leaked non-zero "
+                         "exposure (cell=%.4f corner=%.4f expected=0.0000)\n",
+                         lakeCellSample.waveExposureFraction, lakeCornerSample.waveExposureFraction);
             return false;
         }
     }

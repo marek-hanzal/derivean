@@ -22,7 +22,8 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
     PackedAlbedoCache& albedoCache, TranslucentWaterChunkGrid& waterGrid, bool& initializedWaterGrid,
     std::array<float, continuousHeightfieldPaddedElevationCount + 3U>& primaryElevations,
     std::array<float, continuousHeightfieldVertexCount + 3U>& primaryTemperatures,
-    std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos) noexcept {
+    std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos,
+    glm::vec4 patchToChartVelocityBasis = {1.0f, 0.0f, 0.0f, 1.0f}) noexcept {
     const std::size_t vertexIndex =
         static_cast<std::size_t>(static_cast<int>(paddedRow) - 1) * heightfieldVerticesPerSide +
         static_cast<std::size_t>(static_cast<int>(paddedColumn) - 1);
@@ -47,9 +48,9 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
         .opticalProperties = vertexTemplate.baseOpticalProperties,
     };
     TranslucentWaterSample vertexWaterSample{};
-    const SampledSurfaceCell evaluated =
-        evaluateDynamicFlowCell(localFlow, vertexTemplate, baseCell, albedoCache, &continuousElevationMeters,
-                                separateTranslucentWater ? &vertexWaterSample : nullptr);
+    const SampledSurfaceCell evaluated = evaluateDynamicFlowCell(
+        localFlow, vertexTemplate, baseCell, albedoCache, &continuousElevationMeters,
+        separateTranslucentWater ? &vertexWaterSample : nullptr, false, patchToChartVelocityBasis);
     if (separateTranslucentWater) {
         recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn,
                                               vertexWaterSample);
