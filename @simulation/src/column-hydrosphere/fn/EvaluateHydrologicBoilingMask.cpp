@@ -17,10 +17,8 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnHydrosphere::detail {
-namespace {
 
-[[nodiscard]] bool isColumnMoltenOrSupercritical(const planetColumns::PlanetColumns& columns,
-                                                 std::size_t columnIndex) noexcept {
+bool isColumnMoltenOrSupercritical(const planetColumns::PlanetColumns& columns, std::size_t columnIndex) noexcept {
     if (!columns.parameters.enableAtmosphere) {
         return false;
     }
@@ -28,8 +26,8 @@ namespace {
            columns.surfaceTemperatureKelvin[columnIndex] >= columnAtmosphere::waterCriticalPointTemperatureKelvin;
 }
 
-[[nodiscard]] double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetColumns& columns,
-                                                                 double meanSurfaceTemperatureKelvin) noexcept {
+double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetColumns& columns,
+                                                   double meanSurfaceTemperatureKelvin) noexcept {
     const double totalPressure = columns.atmosphere.surfacePressurePascals;
     if (!columns.parameters.enableAtmosphere || !(totalPressure > 0.0)) {
         return 0.0;
@@ -57,6 +55,8 @@ namespace {
     const double boilingPoint = computeWaterBoilingPointKelvin(effectiveBoilingPressure);
     return boilingPoint > 0.0 ? (boilingPoint + localBoilingSuperheatMarginKelvin) : 0.0;
 }
+
+namespace {
 
 void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColumns& columns,
                                                       double totalBoiledSpatialMassKilograms,

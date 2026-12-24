@@ -16,6 +16,7 @@ inline constexpr double referenceEvaporationTemperatureKelvin = 288.15;
 // Characteristic horizontal atmospheric moisture transport length L_moist ~ 2,500 km (~9-day vapor residence time at
 // ~3-4 m/s net meridional/zonal eddy dispersion; Trenberth 1998; Held & Soden 2006).
 inline constexpr double atmosphericMoistureTransportLengthMeters = 2.5e6;
+inline constexpr double atmosphericMoistureResidenceTimeSeconds = 9.0 * chronology::secondsPerJulianDay;
 
 // Bounded Clausius-Clapeyron evaporation enhancement factor for extreme hot greenhouse atmospheres, plus smooth
 // frozen-surface sublimation attenuation below 273.15 K (~8% of open liquid evaporation rate).
@@ -43,6 +44,22 @@ inline constexpr double budykoAridityEvaporativeDemandWeight = 0.85;
 
 // Characteristic topographic slope scale for windward orographic uplift and leeward rain shadow (Roe 2005).
 inline constexpr double orographicSlopeReferenceGradient = 0.008;
+
+// Steady-state Budyko (1974) aridity index bounds, closed-basin evaporite geometry scales, and diagnostic terrestrial
+// cryosphere mass-balance constants (Jennings et al. 2018 rain-snow transition; Hock 2003 degree-day melt factor).
+inline constexpr double maximumBudykoAridityIndex = 100.0;
+inline constexpr double budykoAridityDenominatorFloorMetersPerSecond = 1.0e-15;
+inline constexpr double evaporiteShallowWaterCeilingMeters = 15.0;
+inline constexpr double evaporiteMaximumBasinFloorThicknessMeters = 300.0;
+inline constexpr double cryosphereSnowfallTransitionLowerKelvin = 271.15;
+inline constexpr double cryosphereSnowfallTransitionUpperKelvin = 276.0;
+inline constexpr double cryosphereAnnualMeltOnsetKelvin = 266.0;
+inline constexpr double cryosphereAnnualMeltRampLowerKelvin = 264.0;
+inline constexpr double cryosphereAnnualMeltRampUpperKelvin = 274.0;
+inline constexpr double cryosphereDegreeDayMeltRateMetersPerSecondKelvin = 2.0e-8;
+inline constexpr double cryosphereMechanicalAblationFloorMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
+inline constexpr double cryosphereFirnSupplyScaleMetersPerSecond = 0.05 / chronology::secondsPerJulianYear;
+inline constexpr double cryosphereGlacierFullCoverTemperatureKelvin = 265.0;
 
 // Sea-ice Ice Ih physical constants (Feistel & Wagner 2006, JPCRD 35:1021-1047; Millero & Poisson 1981 / UNESCO EOS-80
 // & IOC, SCOR and IAPSO 2010 TEOS-10 reference seawater density 1025.0 kg/m^3; Maykut & Untersteiner 1971, JGR

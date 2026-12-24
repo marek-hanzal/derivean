@@ -7,11 +7,15 @@
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
+#include "column-aeolian/fn/EvaluateAeolianMoistureAndBedformLaws.hpp"
 #include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
+#include "column-hydrosphere/fn/EvaluatePlanetarySurfaceWindField.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
@@ -1467,6 +1471,185 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                                   static_cast<double>(singleCraterPlanet->impactCraters.cellImpactDegradation[0U]),
                                   static_cast<double>(splitCraterPlanet.impactCraters.cellImpactDegradation[0U]),
                                   1.0e-5, "");
+        }
+    }
+    // 4. Slice T1B local aeolian saltation & bedform snapshot: Fecan (1999) moisture inhibition, Andreotti (2002)
+    //    drag-length planetary density scaling (Mars > Earth > Venus), water/snow masking, zero-wind/vacuum controls,
+    //    and 1T == 4T bitwise parity without mutating PlanetColumns.
+    {
+        auto aeolianPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+        if (aeolianPlanet) {
+            auto& columns = *aeolianPlanet;
+            columns.parameters.uniformInsolationControl = true;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                columns.elevationMeters[cellIndex] = 200.0;
+                columns.waterMassKilograms[cellIndex] = 0.0;
+                columns.surfaceIceFraction[cellIndex] = 0.0;
+                columns.brittleDamage[cellIndex] = 0.5;
+            }
+
+            const std::uint32_t humidCell = 0U;
+            const std::uint32_t aridCell = 1U;
+            const std::uint32_t underwaterCell = 2U;
+            const std::uint32_t snowCoveredCell = 3U;
+            const std::uint32_t ironLagCell = 4U;
+
+            columns.elevationMeters[underwaterCell] = -600.0;
+            columns.waterMassKilograms[underwaterCell] = 500.0 * grid.cellAreasSquareMeters[underwaterCell] *
+                                                         planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            columns.surfaceIronMassKilograms[ironLagCell] = 8'000.0 * grid.cellAreasSquareMeters[ironLagCell] *
+                                                            planetColumns::referenceIronDensityKilogramsPerCubicMeter;
+
+            const auto windField = columnHydrosphere::evaluatePlanetarySurfaceWindField(columns);
+            columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
+            drainage.grossPrecipitationMetersPerSecond.assign(cellCount, 0.0f);
+            drainage.budykoAridityIndex.assign(cellCount, 5.0f);
+            drainage.downhillFlowEast.assign(cellCount, 0.0f);
+            drainage.downhillFlowNorth.assign(cellCount, 0.0f);
+            drainage.equilibriumSnowIceFraction.assign(cellCount, 0.0f);
+            drainage.equilibriumGlacierFraction.assign(cellCount, 0.0f);
+
+            // Identical wind on humidCell (Phi = 0.3 < 0.5) vs aridCell (Phi = 5.0 > 3.0).
+            drainage.budykoAridityIndex[humidCell] = 0.3f;
+            drainage.grossPrecipitationMetersPerSecond[humidCell] =
+                static_cast<float>(1.5 / chronology::secondsPerJulianYear);
+            drainage.budykoAridityIndex[aridCell] = 5.0f;
+            drainage.grossPrecipitationMetersPerSecond[aridCell] =
+                static_cast<float>(0.05 / chronology::secondsPerJulianYear);
+            drainage.equilibriumSnowIceFraction[snowCoveredCell] = 1.0f;
+
+            const auto beforeColumns = columns;
+            core::WorkQueue parityQueue(4U);
+            const auto snapshotSingle = columnAeolian::evaluateColumnAeolianTransport(columns, windField, drainage);
+            const auto snapshotMulti = columnAeolian::evaluateColumnAeolianTransport(
+                columns, windField, drainage, static_cast<double>(chronology::planetGenerationEnd.epochSeconds),
+                &parityQueue);
+
+            const bool bitwiseParity =
+                snapshotSingle.localFrictionVelocityMetersPerSecond ==
+                    snapshotMulti.localFrictionVelocityMetersPerSecond &&
+                snapshotSingle.moistureInhibitedThresholdVelocityMetersPerSecond ==
+                    snapshotMulti.moistureInhibitedThresholdVelocityMetersPerSecond &&
+                snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond ==
+                    snapshotMulti.localSaltationMassFluxKilogramsPerMeterSecond &&
+                snapshotSingle.aerodynamicDragLengthMeters == snapshotMulti.aerodynamicDragLengthMeters &&
+                snapshotSingle.sandAccumulationPotential == snapshotMulti.sandAccumulationPotential &&
+                snapshotSingle.deflationLagPotential == snapshotMulti.deflationLagPotential;
+
+            // Zero-wind control on atmospheric planet: saltation & bedform potentials must vanish identically.
+            columnHydrosphere::PlanetarySurfaceWindField calmWind = windField;
+            std::fill(calmWind.windEastMetersPerSecond.begin(), calmWind.windEastMetersPerSecond.end(), 0.0f);
+            std::fill(calmWind.windNorthMetersPerSecond.begin(), calmWind.windNorthMetersPerSecond.end(), 0.0f);
+            std::fill(calmWind.windSpeedTenMetersPerSecond.begin(), calmWind.windSpeedTenMetersPerSecond.end(), 0.0f);
+            const auto calmSnapshot = columnAeolian::evaluateColumnAeolianTransport(columns, calmWind, drainage);
+
+            // Vacuum control: all 6 snapshot vectors must equal exact 0.0f.
+            auto vacuumColumns = columns;
+            vacuumColumns.atmosphere.surfacePressurePascals = 0.0;
+            const auto vacuumWind = columnHydrosphere::evaluatePlanetarySurfaceWindField(vacuumColumns);
+            const auto vacuumDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(vacuumColumns);
+            const auto vacuumSnapshot =
+                columnAeolian::evaluateColumnAeolianTransport(vacuumColumns, vacuumWind, vacuumDrainage);
+
+            bool calmAndVacuumStrictlyZero = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (calmSnapshot.localFrictionVelocityMetersPerSecond[cellIndex] != 0.0f ||
+                    calmSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[cellIndex] != 0.0f ||
+                    calmSnapshot.sandAccumulationPotential[cellIndex] != 0.0f ||
+                    calmSnapshot.deflationLagPotential[cellIndex] != 0.0f) {
+                    calmAndVacuumStrictlyZero = false;
+                }
+                if (vacuumSnapshot.localFrictionVelocityMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumSnapshot.moistureInhibitedThresholdVelocityMetersPerSecond[cellIndex] != 0.0f ||
+                    vacuumSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[cellIndex] != 0.0f ||
+                    vacuumSnapshot.aerodynamicDragLengthMeters[cellIndex] != 0.0f ||
+                    vacuumSnapshot.sandAccumulationPotential[cellIndex] != 0.0f ||
+                    vacuumSnapshot.deflationLagPotential[cellIndex] != 0.0f) {
+                    calmAndVacuumStrictlyZero = false;
+                }
+            }
+
+            if (currentTest.verbose) {
+                std::printf("  [t1b-aeolian] u*H=%.3f u*A=%.3f utH=%.3f utA=%.3f qH=%.3e qA=%.3e ergA=%.3f ergH=%.3f "
+                            "lagFe=%.3f lagA=%.3f uwQ=%.2e uwE=%.2e snQ=%.2e snE=%.2e calmVac=%d\n",
+                            snapshotSingle.localFrictionVelocityMetersPerSecond[humidCell],
+                            snapshotSingle.localFrictionVelocityMetersPerSecond[aridCell],
+                            snapshotSingle.moistureInhibitedThresholdVelocityMetersPerSecond[humidCell],
+                            snapshotSingle.moistureInhibitedThresholdVelocityMetersPerSecond[aridCell],
+                            snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[humidCell],
+                            snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[aridCell],
+                            snapshotSingle.sandAccumulationPotential[aridCell],
+                            snapshotSingle.sandAccumulationPotential[humidCell],
+                            snapshotSingle.deflationLagPotential[ironLagCell],
+                            snapshotSingle.deflationLagPotential[aridCell],
+                            snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[underwaterCell],
+                            snapshotSingle.sandAccumulationPotential[underwaterCell],
+                            snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[snowCoveredCell],
+                            snapshotSingle.sandAccumulationPotential[snowCoveredCell],
+                            static_cast<int>(calmAndVacuumStrictlyZero));
+            }
+            requireSimulationCondition(
+                failures,
+                bitwiseParity && columns.elevationMeters == beforeColumns.elevationMeters &&
+                    columns.basaltMassKilograms == beforeColumns.basaltMassKilograms &&
+                    snapshotSingle.localFrictionVelocityMetersPerSecond[humidCell] ==
+                        snapshotSingle.localFrictionVelocityMetersPerSecond[aridCell] &&
+                    snapshotSingle.moistureInhibitedThresholdVelocityMetersPerSecond[humidCell] >
+                        2.0f * snapshotSingle.moistureInhibitedThresholdVelocityMetersPerSecond[aridCell] &&
+                    snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[aridCell] > 0.0f &&
+                    snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[humidCell] <
+                        0.25f * snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[aridCell] &&
+                    snapshotSingle.sandAccumulationPotential[aridCell] > 0.2f &&
+                    snapshotSingle.sandAccumulationPotential[humidCell] == 0.0f &&
+                    snapshotSingle.deflationLagPotential[ironLagCell] >
+                        snapshotSingle.deflationLagPotential[aridCell] &&
+                    snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[underwaterCell] == 0.0f &&
+                    snapshotSingle.sandAccumulationPotential[underwaterCell] == 0.0f &&
+                    snapshotSingle.localSaltationMassFluxKilogramsPerMeterSecond[snowCoveredCell] == 0.0f &&
+                    snapshotSingle.sandAccumulationPotential[snowCoveredCell] == 0.0f && calmAndVacuumStrictlyZero,
+                "Fecan (1999) moisture inhibition suppresses humid saltation, underwater/snow cells yield exact 0.0 "
+                "saltation and dune potential, iron lag elevates deflation potential, and calm/vacuum controls are "
+                "exact zero with 1T == 4T parity");
+
+            // Andreotti et al. (2002) / Claudin & Andreotti (2006) drag-length scaling: Mars > Earth > Venus.
+            auto marsColumns = columns;
+            marsColumns.parameters.surfaceGravityMetersPerSecondSquared = 3.72;
+            marsColumns.atmosphere.surfacePressurePascals = 600.0;
+            marsColumns.atmosphere.meanMolarMassKilogramsPerMole = 0.04401;
+            std::fill(marsColumns.surfaceTemperatureKelvin.begin(), marsColumns.surfaceTemperatureKelvin.end(), 215.0);
+
+            auto venusColumns = columns;
+            venusColumns.parameters.surfaceGravityMetersPerSecondSquared = 8.87;
+            venusColumns.atmosphere.surfacePressurePascals = 9.2e6;
+            venusColumns.atmosphere.meanMolarMassKilogramsPerMole = 0.04345;
+            std::fill(venusColumns.surfaceTemperatureKelvin.begin(), venusColumns.surfaceTemperatureKelvin.end(),
+                      735.0);
+
+            const auto marsSnapshot = columnAeolian::evaluateColumnAeolianTransport(
+                marsColumns, columnHydrosphere::evaluatePlanetarySurfaceWindField(marsColumns), drainage);
+            const auto venusSnapshot = columnAeolian::evaluateColumnAeolianTransport(
+                venusColumns, columnHydrosphere::evaluatePlanetarySurfaceWindField(venusColumns), drainage);
+
+            const double marsDragLength = static_cast<double>(marsSnapshot.aerodynamicDragLengthMeters[aridCell]);
+            const double earthDragLength = static_cast<double>(snapshotSingle.aerodynamicDragLengthMeters[aridCell]);
+            const double venusDragLength = static_cast<double>(venusSnapshot.aerodynamicDragLengthMeters[aridCell]);
+            const double expectedMarsDragLength = columnAeolian::computeAerodynamicDragLengthMeters(
+                columnAeolian::referenceSilicateGrainDensityKilogramsPerCubicMeter,
+                columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(600.0, 0.04401, 215.0),
+                columnAeolian::computeShaoLuOptimalGrainDiameterMeters(
+                    columnAeolian::referenceSilicateGrainDensityKilogramsPerCubicMeter,
+                    columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(600.0, 0.04401, 215.0),
+                    3.72));
+
+            requireSimulationCondition(
+                failures,
+                marsDragLength > 50.0 * earthDragLength && earthDragLength > 20.0 * venusDragLength &&
+                    venusDragLength > 0.0 &&
+                    std::abs(marsDragLength - expectedMarsDragLength) <= 1.0e-5 * expectedMarsDragLength,
+                "Aerodynamic drag length L_drag = (rho_p / rho_a) * d_opt scales strictly monotonically with lower "
+                "atmospheric density (Mars >> Earth >> Venus)");
         }
     }
 }
