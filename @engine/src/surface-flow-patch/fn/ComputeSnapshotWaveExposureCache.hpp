@@ -7,14 +7,29 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch::detail {
 
 inline constexpr float wetConnectivityMinimumDepthMeters = 0.05f;
+// Wet/dry hysteresis band preventing single swash cells oscillating around 0.05 m from forcing a 16,384-cell BFS
+// every frame: a cached wet cell stays wet until depth < 0.02 m and a cached dry cell stays dry until depth > 0.08 m.
+inline constexpr float wetConnectivityDryHysteresisDepthMeters = 0.02f;
+inline constexpr float wetConnectivityWetHysteresisDepthMeters = 0.08f;
+// Deterministic simulation-time reuse window and shoreline flicker tolerance for cached wave-exposure topology.
+inline constexpr double waveExposureCacheMaximumAgeSeconds = 0.25;
+inline constexpr double waveExposureCacheMaximumChangedCellFraction = 0.005;
 
 struct CachedWaveExposureTopology {
+    bool valid = false;
     std::uint32_t gridSideCells = 0U;
+    double cellSpacingMeters = 0.0;
+    std::uint64_t worldCrustSeed = 0U;
+    glm::dvec3 centerDirectionUnit{0.0, 0.0, 0.0};
+    glm::dvec3 eastAxisUnit{0.0, 0.0, 0.0};
+    glm::dvec3 southAxisUnit{0.0, 0.0, 0.0};
+    double lastComputedSessionElapsedSeconds = 0.0;
     bool hasWaveDirection = false;
     double projectedEast = 0.0;
     double projectedSouth = 0.0;
@@ -44,20 +59,52 @@ inline void resolveProjectedWaveDirection(const PatchOceanWaveForcingState& ocea
     }
 }
 
-[[nodiscard]] inline bool matchesCachedWaveExposureTopology(const CachedWaveExposureTopology& cache, std::uint32_t side,
+[[nodiscard]] inline bool matchesCachedWaveExposureTopology(const CachedWaveExposureTopology& cache,
+                                                            const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
                                                             std::size_t cellCount, bool hasWaveDirection,
-                                                            double projectedEast, double projectedSouth,
-                                                            const std::vector<float>& mobileDepthMeters) noexcept {
-    if (cache.gridSideCells != side || cache.wetMask.size() != cellCount ||
-        cache.waveExposureFraction.size() != cellCount || cache.hasWaveDirection != hasWaveDirection ||
+                                                            double projectedEast, double projectedSouth) noexcept {
+    if (!cache.valid || cache.gridSideCells != snapshot.gridSideCells || cache.wetMask.size() != cellCount ||
+        cache.waveExposureFraction.size() != cellCount || cache.cellSpacingMeters != snapshot.cellSpacingMeters ||
+        cache.worldCrustSeed != snapshot.worldCrustSeed || cache.centerDirectionUnit != snapshot.centerDirectionUnit ||
+        cache.eastAxisUnit != snapshot.eastAxisUnit || cache.southAxisUnit != snapshot.southAxisUnit ||
+        cache.hasWaveDirection != hasWaveDirection ||
         (hasWaveDirection && (cache.projectedEast != projectedEast || cache.projectedSouth != projectedSouth))) {
         return false;
     }
+    if (!std::isfinite(snapshot.sessionElapsedSeconds) || !std::isfinite(cache.lastComputedSessionElapsedSeconds)) {
+        return false;
+    }
+    const double elapsedSinceRecomputeSeconds =
+        snapshot.sessionElapsedSeconds - cache.lastComputedSessionElapsedSeconds;
+    if (!std::isfinite(elapsedSinceRecomputeSeconds) || elapsedSinceRecomputeSeconds < 0.0 ||
+        elapsedSinceRecomputeSeconds >= waveExposureCacheMaximumAgeSeconds - 1.0e-9) {
+        return false;
+    }
+    const std::vector<float>& mobileDepthMeters = snapshot.mobileDepthMeters;
+    if (elapsedSinceRecomputeSeconds == 0.0) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto wetFlag =
+                static_cast<std::uint8_t>(mobileDepthMeters[cellIndex] > wetConnectivityMinimumDepthMeters);
+            if (cache.wetMask[cellIndex] != wetFlag) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    const auto maximumToleratedChangedCells =
+        static_cast<std::size_t>(static_cast<double>(cellCount) * waveExposureCacheMaximumChangedCellFraction);
+    std::size_t changedCellCount = 0U;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto wetFlag =
-            static_cast<std::uint8_t>(mobileDepthMeters[cellIndex] > wetConnectivityMinimumDepthMeters);
-        if (cache.wetMask[cellIndex] != wetFlag) {
-            return false;
+        const float depthMeters = mobileDepthMeters[cellIndex];
+        const bool wasWet = cache.wetMask[cellIndex] != 0U;
+        const bool crossedHysteresis = wasWet ? (depthMeters < wetConnectivityDryHysteresisDepthMeters)
+                                              : (depthMeters > wetConnectivityWetHysteresisDepthMeters);
+        if (crossedHysteresis) {
+            ++changedCellCount;
+            if (changedCellCount > maximumToleratedChangedCells) {
+                return false;
+            }
         }
     }
     return true;

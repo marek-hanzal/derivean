@@ -110,7 +110,8 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectDryTileNeighborhoodSurf
         dryActivePatch.lastSimulationClock = firstSynchronizedWetNeighbor->lastSimulationClock;
         if (dryActivePatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-            static_cast<void>(populateNeighborhoodBaseOverlay(dryActivePatch, planetSnapshot, columnCache));
+            static_cast<void>(
+                populateNeighborhoodBaseOverlay(dryActivePatch, planetSnapshot, columnCache, nullptr, workQueue));
         }
         static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, dryActivePatch,
                                                                            ++store.nextPatchRevision, workQueue));

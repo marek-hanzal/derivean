@@ -69,8 +69,14 @@ struct SurfaceChunkBoundsKeyHash {
 [[nodiscard]] inline bool heightfieldEdgeFlagsRequireClosureSkirtRebake(
     const CachedSurfaceChunkGeometry& entry, glm::vec4 chunk,
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary) noexcept {
-    if (entry.roofKind != SurfaceChunkRoofKind::Heightfield || entry.heightfieldRoofWords.empty() ||
-        entry.waterSurfaceWords.empty() || entry.heightfieldRoofWords[0U].w == chunk.w) {
+    if (entry.waterSurfaceWords.empty()) {
+        return false;
+    }
+    const float currentEdgeFlags = (!entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
+                                    !entry.heightfieldRoofWords.empty())
+                                       ? entry.heightfieldRoofWords[0U].w
+                                       : entry.waterSurfaceWords[0U].w;
+    if (currentEdgeFlags == chunk.w) {
         return false;
     }
     const bool hasAuthoritativeSeaIce = planetary != nullptr && planetary->hasAuthoritativeSeaIce;
@@ -102,6 +108,14 @@ inline void evictStaleStaticWaterHeightfieldSkirts(std::span<const glm::vec4> st
 
 [[nodiscard]] inline bool synchronizeCachedHeightfieldHeaderEdgeFlags(CachedSurfaceChunkGeometry& entry,
                                                                       glm::vec4 chunk) noexcept {
+    if (entry.omitOpaqueRoofPass) {
+        if (!entry.waterSurfaceWords.empty() && entry.waterSurfaceWords[0U].w != chunk.w) {
+            entry.waterSurfaceWords[0U].w = chunk.w;
+            entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
+            return true;
+        }
+        return false;
+    }
     if (entry.roofKind == SurfaceChunkRoofKind::Heightfield && !entry.heightfieldRoofWords.empty()) {
         if (entry.heightfieldRoofWords[0U].w == chunk.w) {
             return false;
@@ -150,53 +164,6 @@ inline void synchronizeRebuiltStaticChunkHeaders(std::span<const glm::vec4> miss
     }
 }
 
-template <typename BaseMap, typename GeometryMap>
-inline void partitionDynamicChunkCandidates(
-    std::span<const glm::vec4> dynamicCandidates, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-    std::uint64_t frameCounter, BaseMap& dynamicBases, GeometryMap& dynamicBakedEntries,
-    std::vector<glm::vec4>& staticFallbackChunksOut, std::vector<SurfaceChunkCacheKey>& activeKeysOut,
-    std::vector<glm::vec4>& activeChunksOut, std::vector<const typename BaseMap::mapped_type*>& activeBasesOut) {
-    activeKeysOut.reserve(dynamicCandidates.size());
-    activeChunksOut.reserve(dynamicCandidates.size());
-    activeBasesOut.reserve(dynamicCandidates.size());
-    for (const glm::vec4 chunk : dynamicCandidates) {
-        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        auto iterator = dynamicBases.find(key);
-        if (iterator == dynamicBases.end()) {
-            continue;
-        }
-        iterator->second.lastUsedFrame = frameCounter;
-        iterator->second.chunk.w = chunk.w;
-        if (!iterator->second.hasAnyBlendedCell) {
-            staticFallbackChunksOut.push_back(chunk);
-            continue;
-        }
-        if (auto bakedIterator = dynamicBakedEntries.find(key);
-            bakedIterator != dynamicBakedEntries.end() &&
-            heightfieldEdgeFlagsRequireClosureSkirtRebake(bakedIterator->second, chunk, planetary)) {
-            dynamicBakedEntries.erase(bakedIterator);
-        }
-        activeKeysOut.push_back(key);
-        activeChunksOut.push_back(chunk);
-        activeBasesOut.push_back(&iterator->second);
-    }
-}
-
-template <typename GeometryMap>
-[[nodiscard]] inline bool resolveSynchronizedDynamicEntries(
-    std::span<const SurfaceChunkCacheKey> activeKeys, std::span<const glm::vec4> activeChunks,
-    GeometryMap& dynamicBakedEntries, std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut) {
-    bool anyHeaderUpdated = false;
-    resolvedEntriesOut.reserve(activeKeys.size());
-    for (std::size_t activeIndex = 0U; activeIndex < activeKeys.size(); ++activeIndex) {
-        auto& entry = dynamicBakedEntries.at(activeKeys[activeIndex]);
-        anyHeaderUpdated =
-            synchronizeCachedHeightfieldHeaderEdgeFlags(entry, activeChunks[activeIndex]) || anyHeaderUpdated;
-        resolvedEntriesOut.push_back(&entry);
-    }
-    return anyHeaderUpdated;
-}
-
 [[nodiscard]] inline SurfaceChunkCacheIdentity makeSurfaceChunkCacheIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
@@ -230,6 +197,24 @@ template <typename GeometryMap>
         .halfExtentMeters = localFlow.halfExtentMeters,
         .edgeBlendMarginMeters = localFlow.edgeBlendMarginMeters,
     };
+}
+
+template <typename GeometryMap>
+inline void commitBakedDynamicSurfaceChunks(std::span<const std::size_t> missingIndices,
+                                            const std::vector<bool>& missingActiveFluidFlags,
+                                            std::span<const SurfaceChunkCacheKey> activeKeys,
+                                            std::vector<CachedSurfaceChunkGeometry>& builtChunks,
+                                            std::uint64_t frameCounter, std::uint64_t patchRevision,
+                                            GeometryMap& dynamicBakedEntries) {
+    dynamicBakedEntries.reserve(dynamicBakedEntries.size() + missingIndices.size());
+    for (std::size_t missingSlot = 0U; missingSlot < missingIndices.size(); ++missingSlot) {
+        const std::size_t activeIndex = missingIndices[missingSlot];
+        builtChunks[missingSlot].lastUsedFrame = frameCounter;
+        builtChunks[missingSlot].geometryRevision = allocateNextSurfaceChunkGeometryRevision();
+        builtChunks[missingSlot].bakedPatchRevision = patchRevision;
+        builtChunks[missingSlot].bakedWithActiveMobileFluid = missingActiveFluidFlags[missingSlot];
+        dynamicBakedEntries.insert_or_assign(activeKeys[activeIndex], std::move(builtChunks[missingSlot]));
+    }
 }
 
 } // namespace derivean::render::world

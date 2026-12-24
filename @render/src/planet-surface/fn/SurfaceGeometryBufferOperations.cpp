@@ -34,8 +34,12 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
         counts.transitionHeightfieldOffsetWords +
         counts.transitionHeightfieldChunkCount * static_cast<std::uint32_t>(heightfieldSurfaceChunkDrawWords);
     counts.wallOffsetWords = counts.gapOffsetWords + totals.gapWordCount;
-    counts.waterSurfaceOffsetWords = counts.wallOffsetWords + totals.wallWordCount;
-    counts.waterVoxelRoofOffsetWords = counts.waterSurfaceOffsetWords + totals.waterSurfaceWordCount;
+    counts.interiorWaterSurfaceOffsetWords = counts.wallOffsetWords + totals.wallWordCount;
+    counts.waterSurfaceOffsetWords = counts.interiorWaterSurfaceOffsetWords;
+    counts.shorelineWaterSurfaceOffsetWords =
+        counts.interiorWaterSurfaceOffsetWords +
+        counts.interiorWaterSurfaceChunkCount * static_cast<std::uint32_t>(waterSurfaceChunkDrawWords);
+    counts.waterVoxelRoofOffsetWords = counts.interiorWaterSurfaceOffsetWords + totals.waterSurfaceWordCount;
     counts.waterWallOffsetWords = counts.waterVoxelRoofOffsetWords + totals.waterVoxelRoofWordCount;
     counts.totalWordCount = counts.waterWallOffsetWords + totals.waterWallWordCount;
     counts.usesArenaIndirection = false;
@@ -78,24 +82,23 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
                                 [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
                                     return entry.mixedRoofWords;
                                 });
-    if (counts.regularHeightfieldChunkCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (isRegularIndexedHeightfieldChunk(*entry)) {
-                std::memcpy(writeCursor, entry->heightfieldRoofWords.data(),
-                            entry->heightfieldRoofWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->heightfieldRoofWords.size();
-            }
-        }
-    }
-    if (counts.transitionHeightfieldChunkCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Heightfield && !isRegularIndexedHeightfieldChunk(*entry)) {
-                std::memcpy(writeCursor, entry->heightfieldRoofWords.data(),
-                            entry->heightfieldRoofWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->heightfieldRoofWords.size();
-            }
-        }
-    }
+    copyFilteredSurfaceChunkWordVectors(
+        writeCursor, chunks, counts.regularHeightfieldChunkCount,
+        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+            return isRegularIndexedHeightfieldChunk(entry);
+        },
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.heightfieldRoofWords;
+        });
+    copyFilteredSurfaceChunkWordVectors(
+        writeCursor, chunks, counts.transitionHeightfieldChunkCount,
+        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+            return !entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
+                   !isRegularIndexedHeightfieldChunk(entry);
+        },
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.heightfieldRoofWords;
+        });
     copySurfaceChunkWordVectors(writeCursor, chunks, counts.gapCount,
                                 [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
                                     return entry.gapWords;
@@ -104,10 +107,22 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
                                 [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
                                     return entry.wallWords;
                                 });
-    copySurfaceChunkWordVectors(writeCursor, chunks, counts.waterSurfaceChunkCount,
-                                [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
-                                    return entry.waterSurfaceWords;
-                                });
+    copyFilteredSurfaceChunkWordVectors(
+        writeCursor, chunks, counts.interiorWaterSurfaceChunkCount,
+        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+            return !entry.waterSurfaceWords.empty() && !entry.waterSurfaceHasDryShorelineVertex;
+        },
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.waterSurfaceWords;
+        });
+    copyFilteredSurfaceChunkWordVectors(
+        writeCursor, chunks, counts.shorelineWaterSurfaceChunkCount,
+        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+            return !entry.waterSurfaceWords.empty() && entry.waterSurfaceHasDryShorelineVertex;
+        },
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.waterSurfaceWords;
+        });
     copySurfaceChunkWordVectors(writeCursor, chunks, counts.waterVoxelRoofChunkCount,
                                 [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
                                     return entry.waterVoxelRoofWords;

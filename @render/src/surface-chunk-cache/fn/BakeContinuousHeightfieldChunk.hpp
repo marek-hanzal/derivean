@@ -68,6 +68,8 @@ inline void resetContinuousHeightfieldChunkOutput(CachedSurfaceChunkGeometry& ou
     output.bakedWithNonBlockingFallback = false;
     output.bakedWithMagmaCrust = false;
     output.bakedAsHighSpeedHeightfield = false;
+    output.waterSurfaceHasDryShorelineVertex = false;
+    output.omitOpaqueRoofPass = false;
 }
 
 void commitContinuousHeightfieldRoofWords(

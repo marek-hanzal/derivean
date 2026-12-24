@@ -189,10 +189,12 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     const bool isDryAboveWaterlineBeachCell = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                               !cellTemplate.oceanSurfaceDecomposition.hasWater &&
                                               !(resolvedDynamicWaterDepthMeters > 1.0e-4);
+    if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && !(resolvedDynamicWaterDepthMeters > 1.0e-4)) {
+        breakingFoamFraction = 0.0f;
+    }
     if (isDryAboveWaterlineBeachCell) {
         finalElevation = cellTemplate.baseElevationMeters;
         finalAlbedo = cellTemplate.baseMatteAlbedoRgb;
-        breakingFoamFraction = 0.0f;
     }
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;

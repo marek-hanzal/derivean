@@ -31,7 +31,7 @@ PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
     const double maximumHalfWidthMeters = std::clamp(0.85 + 0.75 * magnitudeScale, 0.75, 2.0);
     const double maximumDepthMeters = std::clamp(2.25 + 1.75 * magnitudeScale, 2.0, 4.5);
     const double branchHalfLengthMeters = 0.42 * halfLengthMeters;
-    const double boundingRadiusMeters = halfLengthMeters + maximumHalfWidthMeters * 2.5 + 3.0;
+    const double boundingRadiusMeters = halfLengthMeters + maximumHalfWidthMeters * 2.5 + 5.0;
     const double angularExtentRadians = std::min(boundingRadiusMeters / safeRadius, std::numbers::pi);
     const std::uint64_t roughnessSeed =
         simulation::crustalImpacts::advanceDeterministicImpactHash(eventIdentifier ^ 0xF15504EULL);
@@ -66,9 +66,9 @@ PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
     }
 
     const glm::vec3 wallAlbedo =
-        glm::clamp(elasticProperties.surfaceMatteAlbedoRgb * 0.65f, glm::vec3{0.045f}, glm::vec3{0.24f});
+        glm::clamp(elasticProperties.surfaceMatteAlbedoRgb * 0.72f, glm::vec3{0.055f}, glm::vec3{0.28f});
     const glm::vec3 floorAlbedo = emergentMelt ? meltAvailability.meltMatteAlbedoRgb
-                                               : glm::clamp(wallAlbedo * 0.72f, glm::vec3{0.038f}, glm::vec3{0.18f});
+                                               : glm::clamp(wallAlbedo * 0.78f, glm::vec3{0.045f}, glm::vec3{0.22f});
     return PersistentSeismicFissureEdit{
         .eventIdentifier = eventIdentifier,
         .ruptureTimestamp = ruptureTimestamp,

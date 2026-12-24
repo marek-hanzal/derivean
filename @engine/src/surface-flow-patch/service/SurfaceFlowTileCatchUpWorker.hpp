@@ -22,6 +22,7 @@ struct CompletedSurfaceFlowDomainCatchUp {
     WorldSurfaceFlowTileKey domainIdentityKey{};
     PreparedSurfaceFlowDomain domain{};
     bool speculativePrefetch = false;
+    bool requiresBackgroundTopUp = false;
 };
 
 // Owns a dedicated background thread that builds, catches up, and keeps proactively prefetched canonical coupled
@@ -41,6 +42,12 @@ class SurfaceFlowTileCatchUpWorker final {
     void requestCatchUp(std::shared_ptr<const planetRun::Snapshot> snapshot, const WorldSurfaceFlowTileKey& tileKey,
                         std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain,
                         double targetSessionElapsedSeconds, bool speculativePrefetch = false);
+
+    // Non-blocking: returns an already-built domain to the worker for in-place background top-up without rebuilding
+    // tiles when live session time outran the synchronous main-thread commit budget.
+    void requestPreparedDomainTopUp(const WorldSurfaceFlowTileKey& tileKey,
+                                    const WorldSurfaceFlowTileKey& domainIdentityKey,
+                                    PreparedSurfaceFlowDomain preparedDomain, double targetSessionElapsedSeconds);
 
     // Non-blocking lock-free update of the live session clock so an in-flight worker chases elapsed frames and any
     // ready speculative prefetch automatically keeps warm in small background increments.

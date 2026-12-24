@@ -142,15 +142,10 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                             presentation_.prepared.reset();
                             promotedReadyPrefetch = true;
                         }
-                    } else if (const auto status = read();
-                               matchesFlowStoreSnapshot(status.snapshot, *surfaceFlow_.store)) {
-                        if (auto bundle =
-                                archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlow_.store, readyDomain->domain);
-                            bundle) {
-                            surfaceFlow_.catchUpWorker->requestCatchUp(status.snapshot, targetKey, std::move(*bundle),
-                                                                       effectiveSessionSeconds, false);
-                            promotedReadyPrefetch = true;
-                        }
+                    } else {
+                        surfaceFlow_.catchUpWorker->requestPreparedDomainTopUp(
+                            targetKey, targetDomainKey, std::move(readyDomain->domain), effectiveSessionSeconds);
+                        return;
                     }
                 }
             }

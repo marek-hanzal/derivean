@@ -35,17 +35,20 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
             liquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
             albedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
         }
+        const float resolvedMobileDepthMeters =
+            (applyLiquidShorelineWetting && allDry) ? 0.0f : static_cast<float>(interpolatedDepthMeters);
         return BlendedShorelineOverlayAttributes{
             .temperatureKelvin = static_cast<float>(temperatureSum),
             .bulkTemperatureKelvin = static_cast<float>(bulkTemperatureSum),
             .liquidMassFraction = static_cast<float>(liquidFractionSum),
-            .mobileDepthMeters = static_cast<float>(interpolatedDepthMeters),
+            .mobileDepthMeters = resolvedMobileDepthMeters,
             .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
             .matteAlbedoRgb = albedoSum,
         };
     }
 
     double wetWeightSum = 0.0;
+    double wetDepthSum = 0.0;
     double wetTemperatureSum = 0.0;
     double wetBulkTemperatureSum = 0.0;
     double wetLiquidFractionSum = 0.0;
@@ -58,6 +61,7 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     for (const auto& corner : corners) {
         if (corner.mobileDepthMeters > wettingThresholdMeters) {
             wetWeightSum += corner.bilinearWeight;
+            wetDepthSum += corner.bilinearWeight * static_cast<double>(corner.mobileDepthMeters);
             wetTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
             wetBulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
             wetLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
@@ -80,6 +84,16 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     const float depthGate = smoothstepUnit(static_cast<float>(interpolatedDepthMeters), 0.005f, 0.06f);
     const float wetEdgeContinuity = smoothstepUnit(wetFractionFloat, 0.85f, 1.0f);
     const float shorelineBlend = occupancyBlend * std::max(depthGate, wetEdgeContinuity);
+    // For Water patches, preserve wet-only mobile depth across the active-water footprint so sub-voxel shoreline
+    // submergence is governed by exact 0.25 m bed geometry (pureLiquidWaterElevationMeters > solidBedElevationMeters)
+    // instead of punching dry holes whenever wetFractionFloat falls below 0.42, while tapering smoothly to 0 across
+    // drained initially-water neighbors (activeWaterWeightSum = wetWeightSum + drainedWaterWeightSum).
+    const float resolvedWaterMobileDepthMeters = (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
+                                                     ? static_cast<float>(wetDepthSum / activeWaterWeightSum)
+                                                     : 0.0f;
+    const float resolvedMobileDepthMeters = applyLiquidShorelineWetting
+                                                ? resolvedWaterMobileDepthMeters
+                                                : (shorelineBlend * static_cast<float>(interpolatedDepthMeters));
 
     const float dryTemperature = dryWeightSum > 1.0e-9
                                      ? static_cast<float>(dryTemperatureSum / dryWeightSum)
@@ -111,7 +125,7 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
         .temperatureKelvin = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature),
         .bulkTemperatureKelvin = dryBulkTemperature + shorelineBlend * (wetBulkTemperature - dryBulkTemperature),
         .liquidMassFraction = dryLiquidFraction + shorelineBlend * (wetLiquidFraction - dryLiquidFraction),
-        .mobileDepthMeters = shorelineBlend * static_cast<float>(interpolatedDepthMeters),
+        .mobileDepthMeters = resolvedMobileDepthMeters,
         .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
         .matteAlbedoRgb = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo),
     };

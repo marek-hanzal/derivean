@@ -78,6 +78,8 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.waterSurfaceWords.clear();
     output.waterVoxelRoofWords.clear();
     output.waterWallWords.clear();
+    output.waterSurfaceHasDryShorelineVertex = false;
+    output.omitOpaqueRoofPass = false;
     output.bakedWithNonBlockingFallback = false;
     const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
     output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
@@ -107,6 +109,8 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.waterSurfaceWords.clear();
     output.waterVoxelRoofWords.clear();
     output.waterWallWords.clear();
+    output.waterSurfaceHasDryShorelineVertex = false;
+    output.omitOpaqueRoofPass = false;
 
     const auto& firstCell = cells.front();
     const float firstPackedAlbedo = resolveSampledCellPackedAlbedo(firstCell);

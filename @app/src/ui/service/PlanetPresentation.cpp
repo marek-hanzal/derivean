@@ -83,6 +83,8 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         frame.surface.flashlightMode == render::world::SurfaceFlashlightMode::Off
             ? std::string{}
             : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
+    const std::string waterVisibilitySegment =
+        frame.surface.waterRenderingVisible ? std::string{} : std::string{"  |  WATER OFF"};
     const std::size_t streamChunks = frame.surface.chunkStream.chunks.size();
     const std::string chunkText = std::format("{} chunks", streamChunks);
     const std::string liveClockText = frame.surface.liveTimePlaying
@@ -115,12 +117,12 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     }
 
     label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}  |  {}", liveSegment,
+          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}{}  |  {}", liveSegment,
                       flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
                       formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
-                      materialSummary, atmosphereSummary, flashlightSegment, chunkText));
+                      materialSummary, atmosphereSummary, flashlightSegment, waterVisibilitySegment, chunkText));
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {

@@ -96,7 +96,7 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
         // cooling joints.
         const double normalizedRelief = (0.32 * flowFrontWeight + 0.34 * buckledRim +
                                          flowFrontWeight * (0.34 * terraceStep + 0.10 * hit.surfaceRoughness)) -
-                                        0.64 * resolvedRift - 0.22 * coolingJointNotch - 0.31;
+                                        0.64 * resolvedRift - 0.12 * coolingJointNotch - 0.31;
         totalElevationDeltaMeters += descriptor.reliefAmplitudeMeters * normalizedRelief;
 
         if (!elevationOnly) {
@@ -119,7 +119,7 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
     result.elevationDeltaMeters = clampedWeight * totalElevationDeltaMeters;
     if (!elevationOnly && albedoWeightSum > 1.0e-5) {
         const double slabToneDelta = std::clamp(slabToneAccumulation / albedoWeightSum, -0.18, 0.18);
-        const double seamFactor = 1.0 - 0.52 * std::clamp(seamDarkeningAccumulation, 0.0, 1.0);
+        const double seamFactor = 1.0 - 0.24 * std::clamp(seamDarkeningAccumulation, 0.0, 1.0);
         const double rimFactor = 1.0 - 0.18 * std::clamp(rimExposureAccumulation, 0.0, 1.0);
         const float modulatedScale =
             static_cast<float>(std::clamp((1.0 + slabToneDelta) * seamFactor * rimFactor, 0.42, 1.22));

@@ -37,11 +37,13 @@ void SurfaceFlowTileCatchUpWorker::refreshAtomicsLocked() noexcept {
     const bool pendingActive = pendingRequest_.has_value() && !pendingRequest_->speculativePrefetch;
     const bool runningActive = activeDomainIdentityKey_.has_value() && !activeSpeculativePrefetch_;
     const bool completedActive = completedResult_.has_value() && !completedResult_->speculativePrefetch;
+    const bool completedReady = completedResult_.has_value() && !completedResult_->requiresBackgroundTopUp;
     hasActiveNonSpeculativeWork_.store(pendingActive || runningActive || completedActive, std::memory_order_release);
-    hasInFlightWork_.store(pendingRequest_.has_value() || activeDomainIdentityKey_.has_value(),
+    hasInFlightWork_.store(pendingRequest_.has_value() || activeDomainIdentityKey_.has_value() ||
+                               (completedResult_.has_value() && completedResult_->requiresBackgroundTopUp),
                            std::memory_order_release);
-    hasCompletedResult_.store(completedResult_.has_value(), std::memory_order_release);
-    completedResultIsSpeculative_.store(completedResult_.has_value() && completedResult_->speculativePrefetch,
+    hasCompletedResult_.store(completedReady, std::memory_order_release);
+    completedResultIsSpeculative_.store(completedReady && completedResult_->speculativePrefetch,
                                         std::memory_order_release);
     completedDomainElapsedSeconds_.store(
         completedResult_.has_value() ? readPreparedDomainElapsedSeconds(completedResult_->domain) : 0.0,
@@ -53,11 +55,16 @@ void SurfaceFlowTileCatchUpWorker::updateLatestSessionElapsedSeconds(double sess
         return;
     }
     latestRequestedSessionSeconds_.store(sessionElapsedSeconds, std::memory_order_release);
-    if (hasCompletedResult_.load(std::memory_order_acquire) &&
-        completedResultIsSpeculative_.load(std::memory_order_acquire) &&
-        (sessionElapsedSeconds - completedDomainElapsedSeconds_.load(std::memory_order_acquire)) >=
-            proactivePrefetchKeepWarmLagSeconds) {
-        wakeCondition_.notify_one();
+    if (hasCompletedResult_.load(std::memory_order_acquire)) {
+        const double lagSeconds =
+            sessionElapsedSeconds - completedDomainElapsedSeconds_.load(std::memory_order_acquire);
+        const double wakeThresholdSeconds = completedResultIsSpeculative_.load(std::memory_order_acquire)
+                                                ? proactivePrefetchKeepWarmLagSeconds
+                                                : (maximumPollSynchronousTopUpSeconds + 1.0e-6);
+        if (lagSeconds >= wakeThresholdSeconds) {
+            const std::lock_guard lock{mutex_};
+            wakeCondition_.notify_one();
+        }
     }
 }
 
@@ -77,6 +84,11 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
     {
         const std::lock_guard lock{mutex_};
         if (shuttingDown_) {
+            return;
+        }
+        if (speculativePrefetch && ((pendingRequest_ && !pendingRequest_->speculativePrefetch) ||
+                                    (activeDomainIdentityKey_ && !activeSpeculativePrefetch_) ||
+                                    (completedResult_ && !completedResult_->speculativePrefetch))) {
             return;
         }
         // Preserve work already queued, running, or completed for the same canonical domain, promoting speculative to
@@ -108,14 +120,12 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
             refreshAtomicsLocked();
             return;
         }
-        if (speculativePrefetch && ((pendingRequest_ && !pendingRequest_->speculativePrefetch) ||
-                                    (activeDomainIdentityKey_ && !activeSpeculativePrefetch_) ||
-                                    (completedResult_ && !completedResult_->speculativePrefetch))) {
-            return;
-        }
 
         const std::uint64_t nextGeneration = activeGeneration_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
         activeJobStopSource_.request_stop();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
+        activeSpeculativePrefetch_ = false;
         completedResult_.reset();
         pendingRequest_ = PendingCatchUpRequest{
             .requestGeneration = nextGeneration,
@@ -137,7 +147,7 @@ std::optional<CompletedSurfaceFlowDomainCatchUp> SurfaceFlowTileCatchUpWorker::t
         return std::nullopt;
     }
     const std::lock_guard lock{mutex_};
-    if (!completedResult_ || completedResult_->speculativePrefetch) {
+    if (!completedResult_ || completedResult_->speculativePrefetch || completedResult_->requiresBackgroundTopUp) {
         refreshAtomicsLocked();
         return std::nullopt;
     }
@@ -159,7 +169,8 @@ std::optional<CompletedSurfaceFlowDomainCatchUp> SurfaceFlowTileCatchUpWorker::t
         return std::nullopt;
     }
     const std::lock_guard lock{mutex_};
-    if (!completedResult_ || completedResult_->domainIdentityKey != domainIdentityKey) {
+    if (!completedResult_ || completedResult_->requiresBackgroundTopUp ||
+        completedResult_->domainIdentityKey != domainIdentityKey) {
         return std::nullopt;
     }
     const std::uint64_t latestGeneration = activeGeneration_.load(std::memory_order_acquire);
@@ -182,7 +193,8 @@ bool SurfaceFlowTileCatchUpWorker::hasReadyDomain(const WorldSurfaceFlowTileKey&
         return false;
     }
     const std::lock_guard lock{mutex_};
-    return completedResult_.has_value() && completedResult_->domainIdentityKey == domainIdentityKey &&
+    return completedResult_.has_value() && !completedResult_->requiresBackgroundTopUp &&
+           completedResult_->domainIdentityKey == domainIdentityKey &&
            completedResult_->requestGeneration == activeGeneration_.load(std::memory_order_acquire);
 }
 
@@ -195,6 +207,9 @@ void SurfaceFlowTileCatchUpWorker::cancelIfDomainMatches(const WorldSurfaceFlowT
     }
     if (activeDomainIdentityKey_ && *activeDomainIdentityKey_ == domainIdentityKey) {
         activeJobStopSource_.request_stop();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
+        activeSpeculativePrefetch_ = false;
         cancelledAny = true;
     }
     if (completedResult_ && completedResult_->domainIdentityKey == domainIdentityKey) {

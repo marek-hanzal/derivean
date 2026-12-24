@@ -105,7 +105,8 @@ bool preparePlanetSurfaceFrame(
         surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w,
     };
     if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue,
-                               clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics)) {
+                               clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics,
+                               options.allowProgressiveChunkStreaming)) {
         return false;
     }
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();

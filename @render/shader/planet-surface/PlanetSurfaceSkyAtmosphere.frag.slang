@@ -34,12 +34,18 @@ PlanetSurfaceSkyAtmosphereOutput fragmentMain(PlanetSurfaceSkyVertexOutput input
         evaluateEffectiveSolidOccluderRadius(requestedOccluderRadiusMeters, rayFrame.observerRadiusMeters);
     const bool occludedBySolidPlanet = (rayFrame.observerProjectionMeters < 0.0) &&
         (rayFrame.impactDistanceSquared < effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters);
+    const float limbCosine = clamp(effectiveOccluderRadiusMeters / max(rayFrame.observerRadiusMeters, 1.0), 0.0, 1.0);
+    const float limbSine = sqrt(max(0.0, 1.0 - limbCosine * limbCosine));
+    const float rayUpwardSine = rayFrame.observerProjectionMeters / max(rayFrame.observerRadiusMeters, 1.0);
+    // Rays pitching more than ~2.6 degrees below the solid-planet occluder limb sit strictly behind solid terrain
+    // and outside bilinear upsampling support of above-horizon sky texels, skipping wasted cloud/sky raymarches.
+    const bool deeplyOccludedBySolidPlanet = occludedBySolidPlanet && (rayUpwardSine < -(limbSine + 0.045));
 
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
     float3 totalInscatter = float3(0.0, 0.0, 0.0);
 
-    if (atmospherePressureScale > 0.0) {
+    if (atmospherePressureScale > 0.0 && !deeplyOccludedBySolidPlanet) {
         const float3 sunDirectionUnit = uniforms.layout.sunDirectionAndIrradianceScale.xyz;
         const float solarLuminosityScale = uniforms.layout.sunDirectionAndIrradianceScale.w;
         const float densityScaleHeightMeters = uniforms.atmosphericShellParameters.y;

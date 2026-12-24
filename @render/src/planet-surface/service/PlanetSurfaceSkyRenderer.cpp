@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
+#include "planet-surface/fn/ComputeSkyHorizonScissor.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 
@@ -134,7 +135,7 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
                                                       const PlanetSurfaceSkyUniforms& skyUniforms,
                                                       const VolumetricCloudNoiseTextures& volumetricCloudNoise,
                                                       std::uint32_t viewportWidthPixels,
-                                                      std::uint32_t viewportHeightPixels) {
+                                                      std::uint32_t viewportHeightPixels, bool hasOpaquePlanetSurface) {
     if (skyUniforms.atmosphericShellParameters.x <= 0.0f) {
         return true;
     }
@@ -153,24 +154,46 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         targetWidth = std::max(1U, (targetWidth + 1U) / 2U);
         targetHeight = std::max(1U, (targetHeight + 1U) / 2U);
     }
+    const bool texturesAlreadyResident = inscatterTexture_ != nullptr && transmittanceTexture_ != nullptr &&
+                                         layerWidthPixels_ == targetWidth && layerHeightPixels_ == targetHeight;
     if (!ensureAtmosphereTextures(targetWidth, targetHeight)) {
         return false;
     }
+    const std::uint32_t horizonScissorHeight =
+        computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, hasOpaquePlanetSurface);
+    if (horizonScissorHeight == 0U && texturesAlreadyResident) {
+        return true;
+    }
 
+    const bool clearAtmosphereTargets =
+        (horizonScissorHeight == 0U) || (!texturesAlreadyResident && horizonScissorHeight < targetHeight);
+    const SDL_GPULoadOp targetLoadOperation = clearAtmosphereTargets ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_DONT_CARE;
     const std::array<SDL_GPUColorTargetInfo, 2U> colorTargets{{
-        {.texture = inscatterTexture_, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
-        {.texture = transmittanceTexture_, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
+        {.texture = inscatterTexture_,
+         .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f},
+         .load_op = targetLoadOperation,
+         .store_op = SDL_GPU_STOREOP_STORE},
+        {.texture = transmittanceTexture_,
+         .clear_color = SDL_FColor{32.0f, 32.0f, 32.0f, 1.0f},
+         .load_op = targetLoadOperation,
+         .store_op = SDL_GPU_STOREOP_STORE},
     }};
     SDL_GPURenderPass* atmospherePass = SDL_BeginGPURenderPass(
         commandBuffer, colorTargets.data(), static_cast<std::uint32_t>(colorTargets.size()), nullptr);
     if (atmospherePass == nullptr) {
         return false;
     }
-    SDL_BindGPUGraphicsPipeline(atmospherePass, atmosphereLayerPipeline_);
-    volumetricCloudNoise.bind(atmospherePass, 0U);
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-    SDL_DrawGPUPrimitives(atmospherePass, 3U, 1U, 0U, 0U);
+    if (horizonScissorHeight > 0U && horizonScissorHeight < targetHeight) {
+        const SDL_Rect scissorRectangle{0, 0, static_cast<int>(targetWidth), static_cast<int>(horizonScissorHeight)};
+        SDL_SetGPUScissor(atmospherePass, &scissorRectangle);
+    }
+    if (horizonScissorHeight > 0U) {
+        SDL_BindGPUGraphicsPipeline(atmospherePass, atmosphereLayerPipeline_);
+        volumetricCloudNoise.bind(atmospherePass, 0U);
+        SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+        SDL_DrawGPUPrimitives(atmospherePass, 3U, 1U, 0U, 0U);
+    }
     SDL_EndGPURenderPass(atmospherePass);
     return true;
 }

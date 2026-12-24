@@ -83,7 +83,7 @@ bool restoreArchivedSurfaceFlowTile(
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
     patch.enableOpenBoundaryOceanWaves = archivedState.enableOpenBoundaryOceanWaves;
     initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                    populateBaseOverlay, sharedElevationSampler);
+                                    populateBaseOverlay, sharedElevationSampler, workQueue);
 
     const std::size_t expectedCells = patch.state.cells.size();
     const std::size_t expectedEdges = patch.state.edgeUnitDischargesSquareMetersPerSecond.size();

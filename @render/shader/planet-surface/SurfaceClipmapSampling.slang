@@ -88,8 +88,9 @@ float computeClipmapOuterFadeWeight(SurfaceClipmapUniforms clipmap, float2 chart
     return smoothstep(0.0, fadeMarginMeters, edgeClearance);
 }
 
-// Computes a smooth 0..1 cross-fade weight across the outer 18 percent of rings 0, 1, and 2 so adjacent clipmap
-// rings transition seamlessly without square boundaries. Ring 3 fades via computeClipmapOuterFadeWeight instead.
+// Computes a smooth C2 quintic 0..1 circular cross-fade weight across the outer 28 percent of the ring span
+// (radialDistance in [0.44, 1.0]) so adjacent clipmap rings transition seamlessly with radial contours and reach
+// 1.0 strictly before every square edge and corner. Ring 3 fades via computeClipmapOuterFadeWeight instead.
 float computeClipmapRingCrossFadeWeight(SurfaceClipmapUniforms clipmap, float2 chartMeters, int ringIndex) {
     if (ringIndex < 0 || ringIndex >= 3) {
         return 0.0;
@@ -97,8 +98,12 @@ float computeClipmapRingCrossFadeWeight(SurfaceClipmapUniforms clipmap, float2 c
     const float4 ringBounds =
         ringIndex == 0 ? clipmap.ringValidBoundsMeters[0]
                        : (ringIndex == 1 ? clipmap.ringValidBoundsMeters[1] : clipmap.ringValidBoundsMeters[2]);
-    const float2 clearance = min(chartMeters - ringBounds.xy, ringBounds.zw - chartMeters);
-    const float edgeClearance = min(clearance.x, clearance.y);
-    const float fadeMarginMeters = max(0.18 * (ringBounds.z - ringBounds.x), 1.0);
-    return 1.0 - smoothstep(0.0, fadeMarginMeters, edgeClearance);
+    const float2 ringCenterMeters = 0.5 * (ringBounds.xy + ringBounds.zw);
+    const float2 ringHalfExtentMeters = max(0.5 * (ringBounds.zw - ringBounds.xy), float2(1.0, 1.0));
+    const float2 normalizedOffset = (chartMeters - ringCenterMeters) / ringHalfExtentMeters;
+    const float radialDistance = length(normalizedOffset);
+    const float fadeStartFraction = 1.0 - 2.0 * 0.28;
+    const float linearFade =
+        saturate((radialDistance - fadeStartFraction) / max(1.0 - fadeStartFraction, 1.0e-4));
+    return linearFade * linearFade * linearFade * (linearFade * (6.0 * linearFade - 15.0) + 10.0);
 }

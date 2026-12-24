@@ -24,8 +24,10 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
+#include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
@@ -5693,6 +5695,111 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
     return true;
 }
 
+[[nodiscard]] bool checkSeismicFissureMeanderPinchAndLipFeathering() {
+    constexpr double radiusMeters = 6'371'000.0;
+    const glm::dvec3 centerUnit{0.0, 1.0, 0.0};
+    const glm::dvec3 strikeUnit{1.0, 0.0, 0.0};
+    const glm::dvec3 crossUnit{0.0, 0.0, 1.0};
+    const glm::vec3 hostRockAlbedoRgb{0.34f, 0.27f, 0.20f};
+    seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
+    elasticProperties.surfaceMatteAlbedoRgb = hostRockAlbedoRgb;
+    seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{};
+    dryMelt.surfaceSkinTemperatureKelvin = 285.0;
+    seismicMechanics::PersistentSeismicFissureEdit fissure = seismicMechanics::buildBrittleSeismicFissureEdit(
+        12'345U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, centerUnit, strikeUnit, radiusMeters, 5.8,
+        elasticProperties, dryMelt);
+    fissure.branchHalfLengthMeters = 0.0;
+    seismicMechanics::LiveSeismicLedger ledger{};
+    ledger.currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
+    if (!ledger.fissures.append(fissure).has_value()) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to append seismic fissure\n");
+        return false;
+    }
+
+    const auto probeFissure = [&](double alongMeters, double crossMeters, double& carvedDepthOut,
+                                  glm::vec3& albedoOut) noexcept -> bool {
+        const glm::dvec3 direction = glm::normalize(centerUnit + strikeUnit * (alongMeters / radiusMeters) +
+                                                    crossUnit * (crossMeters / radiusMeters));
+        double elevationMeters = 100.0;
+        float temperatureKelvin = 285.0f;
+        albedoOut = hostRockAlbedoRgb;
+        const bool modified = seismicMechanics::applyLiveSeismicLedgerOverlay(ledger, direction, elevationMeters,
+                                                                              temperatureKelvin, albedoOut, false);
+        carvedDepthOut = 100.0 - elevationMeters;
+        return modified;
+    };
+
+    // 1. Multi-octave irregular centerline meander over ~50 m (not a ruler-straight trench).
+    double minimumCenterlineCrossMeters = 1.0e9;
+    double maximumCenterlineCrossMeters = -1.0e9;
+    double midCenterlineCrossMeters = 0.0;
+    for (int alongStep = -20; alongStep <= 20; ++alongStep) {
+        const double alongMeters = static_cast<double>(alongStep) * (0.90 * fissure.halfLengthMeters / 20.0);
+        double deepestMeters = 0.0;
+        double deepestCrossMeters = 0.0;
+        for (int crossStep = -100; crossStep <= 100; ++crossStep) {
+            const double crossMeters = static_cast<double>(crossStep) * 0.05;
+            double depthMeters = 0.0;
+            glm::vec3 albedoRgb{};
+            if (probeFissure(alongMeters, crossMeters, depthMeters, albedoRgb) && depthMeters > deepestMeters) {
+                deepestMeters = depthMeters;
+                deepestCrossMeters = crossMeters;
+            }
+        }
+        if (deepestMeters > 0.25) {
+            minimumCenterlineCrossMeters = std::min(minimumCenterlineCrossMeters, deepestCrossMeters);
+            maximumCenterlineCrossMeters = std::max(maximumCenterlineCrossMeters, deepestCrossMeters);
+            if (alongStep == 0) {
+                midCenterlineCrossMeters = deepestCrossMeters;
+            }
+        }
+    }
+    const double centerlineMeanderSpanMeters = maximumCenterlineCrossMeters - minimumCenterlineCrossMeters;
+
+    // 2. Smooth tip pinch to 0.0 m (no hard 0.26 m minimum width floor near fissure endpoints).
+    const double nearTipAlongMeters = 0.996 * fissure.halfLengthMeters;
+    double tipMinimumCrossMeters = 1.0e9;
+    double tipMaximumCrossMeters = -1.0e9;
+    for (int crossStep = -120; crossStep <= 120; ++crossStep) {
+        const double crossMeters = static_cast<double>(crossStep) * 0.02;
+        double depthMeters = 0.0;
+        glm::vec3 albedoRgb{};
+        if (probeFissure(nearTipAlongMeters, crossMeters, depthMeters, albedoRgb)) {
+            tipMinimumCrossMeters = std::min(tipMinimumCrossMeters, crossMeters);
+            tipMaximumCrossMeters = std::max(tipMaximumCrossMeters, crossMeters);
+        }
+    }
+    const double nearTipHalfWidthMeters =
+        tipMaximumCrossMeters >= tipMinimumCrossMeters ? 0.5 * (tipMaximumCrossMeters - tipMinimumCrossMeters) : 0.0;
+
+    // 3. Smooth albedo darkening feathering across the fissure lip (no hard binary cliff-edge jump).
+    double floorDepthMeters = 0.0;
+    glm::vec3 floorAlbedoRgb{};
+    static_cast<void>(probeFissure(0.0, midCenterlineCrossMeters, floorDepthMeters, floorAlbedoRgb));
+    const float floorAlbedoDrop = hostRockAlbedoRgb.r - floorAlbedoRgb.r;
+    float outermostLipAlbedoDrop = floorAlbedoDrop;
+    for (int offsetStep = 1; offsetStep <= 300; ++offsetStep) {
+        const double crossMeters = midCenterlineCrossMeters + static_cast<double>(offsetStep) * 0.01;
+        double depthMeters = 0.0;
+        glm::vec3 albedoRgb{};
+        if (!probeFissure(0.0, crossMeters, depthMeters, albedoRgb)) {
+            break;
+        }
+        outermostLipAlbedoDrop = hostRockAlbedoRgb.r - albedoRgb.r;
+    }
+
+    if (!(centerlineMeanderSpanMeters >= 1.5) || !(nearTipHalfWidthMeters < 0.22) || !(floorAlbedoDrop > 0.05f) ||
+        !(outermostLipAlbedoDrop < 0.35f * floorAlbedoDrop)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: seismic fissure natural geometry/feathering failed "
+                     "(meanderSpan=%.3f m tipHalfWidth=%.3f m floorDrop=%.4f lipDrop=%.4f)\n",
+                     centerlineMeanderSpanMeters, nearTipHalfWidthMeters, static_cast<double>(floorAlbedoDrop),
+                     static_cast<double>(outermostLipAlbedoDrop));
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -5731,6 +5838,9 @@ bool checkUnifiedSurfaceRelief() {
     const double sampleB = surfaceExplorer::sampleSurfaceReliefElevationMeters(*relief, glm::dvec3{1.0, 0.0, 0.0});
     if (!std::isfinite(sampleA) || sampleA != sampleB) {
         std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: non-deterministic elevation sampling\n");
+        return false;
+    }
+    if (!checkSeismicFissureMeanderPinchAndLipFeathering()) {
         return false;
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&

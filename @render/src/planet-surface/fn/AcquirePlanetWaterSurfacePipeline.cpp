@@ -89,7 +89,8 @@ std::uint32_t countActiveWaterSurfaceDrawItems(std::span<const WaterSurfaceDrawB
     std::uint32_t totalWaterDrawItems = 0U;
     for (const WaterSurfaceDrawBatch& batch : batches) {
         if (batch.storageBuffer != nullptr) {
-            totalWaterDrawItems += batch.waterChunkCount + batch.waterVoxelRoofChunkCount + batch.waterWallCount;
+            totalWaterDrawItems += batch.interiorWaterChunkCount + batch.shorelineWaterChunkCount +
+                                   batch.waterVoxelRoofChunkCount + batch.waterWallCount;
         }
     }
     return totalWaterDrawItems;

@@ -30,7 +30,8 @@ class PlanetSurfaceSkyRenderer final {
     [[nodiscard]] bool prepareAtmosphereLayer(SDL_GPUCommandBuffer* commandBuffer,
                                               const PlanetSurfaceSkyUniforms& skyUniforms,
                                               const VolumetricCloudNoiseTextures& volumetricCloudNoise,
-                                              std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels);
+                                              std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                                              bool hasOpaquePlanetSurface = false);
 
     void drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceSkyUniforms& skyUniforms, const SpaceSkyTextures& skyTextures,
