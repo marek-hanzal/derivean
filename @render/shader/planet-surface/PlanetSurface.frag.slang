@@ -2,12 +2,10 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceDielectricShading.slang"
-#include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceLightingClipmap.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
-#include "planet-surface/SurfaceVoxelGrid.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterWaveDetail.slang"
 #include "world/VolumetricCloudShell.slang"
@@ -40,8 +38,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float horizontalHalfCellMeters = 0.5 / float(uniforms.surfaceGrid.z);
     const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
-    const float surfaceElevationMeters = input.materialCoordinatesMeters.y +
-        (input.materialFaceAxis == 1u ? (horizontalSign * horizontalHalfCellMeters) : 0.0);
+    const float surfaceElevationMeters = input.materialCoordinatesMeters.y + horizontalSign * horizontalHalfCellMeters;
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
@@ -59,7 +56,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float solarFacing = saturate(dot(surfaceNormal, sunDirection));
 
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
-    const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     const float flatWaterMask = smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
     const float waterWeight = saturate(input.liquidWaterAndGrainScale.x) * flatWaterMask;
@@ -123,22 +119,15 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.surfaceClipmap, chartPositionMeters, radialUp, surfaceNormal, clipmapOuterFadeWeight,
         baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
 
-    const float geomorphStartMeters = uniforms.geomorphAndOutputParameters.x;
-    const float geomorphEndMeters = uniforms.geomorphAndOutputParameters.y;
-    const float closeRiserDetailWeight = geomorphEndMeters > geomorphStartMeters
-        ? (1.0 - smoothstep(geomorphStartMeters, geomorphEndMeters, eyeDistanceMeters))
-        : 1.0;
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
-    const float verticalFaceContrast =
-        lerp(1.0, lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     const float atmosphericWhiteFloorScale =
         daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
     const float baseAmbientIrradiance =
-        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion *
-        (1.0 - 0.35 * roofOcclusion) * atmosphericWhiteFloorScale;
+        (0.020 + 0.016 * upwardFacing) * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion) *
+        atmosphericWhiteFloorScale;
     const float skyDomeOcclusionFactor = effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion);
     const float daylightSkyDomeIrradiance = daylightEnabled
         ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
@@ -226,9 +215,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             waterLights);
         reflectedRadiance = lerp(reflectedRadiance, waterReflectedRadiance, waterWeight);
     }
-    const float thermalStepRelief =
-        lerp(1.0, lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
-    const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
+    const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz;
     const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
         aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + emissionRadiance,
@@ -240,10 +227,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         uniforms.cascadeAnchorSurfacePointAndReserved.w);
-    const float voxelGridDarkeningWeight =
-        (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001)
-            ? (closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * (1.0 - 0.90 * waterWeight))
-            : 0.0;
     return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale,
-                                       uniforms.geomorphAndOutputParameters.z > 0.5, voxelGridDarkeningWeight);
+                                       uniforms.linearHdrOutput > 0.5);
 }

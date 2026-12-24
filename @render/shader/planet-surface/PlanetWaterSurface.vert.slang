@@ -105,7 +105,7 @@ float4 projectWaterSurfaceClip(float3 chartPointMeters) {
 
 PlanetWaterSurfaceVertexOutput buildWaterVertexOutput(float4 clipPosition, float3 surfaceNormalChart,
     float3 chartPointMeters, float2 chartMeters, float elevationMeters, float planetRadiusMeters,
-    float4 waterAttributes, float4 waterVoxelParameters, uint waterFaceAxis) {
+    float4 waterAttributes, float localWaveExposure) {
     PlanetWaterSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.surfaceNormalChart = surfaceNormalChart;
@@ -113,8 +113,7 @@ PlanetWaterSurfaceVertexOutput buildWaterVertexOutput(float4 clipPosition, float
     output.surfaceOffsetFromEyeMeters = chartPointMeters - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = chartPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.waterAttributes = waterAttributes;
-    output.waterVoxelParameters = waterVoxelParameters;
-    output.waterFaceAxis = waterFaceAxis;
+    output.localWaveExposure = localWaveExposure;
     return output;
 }
 
@@ -127,22 +126,12 @@ uint resolveWaterRecordWord(uint packedOffsetWords, uint recordWordStride, uint 
     return asuint(packedEntry[instanceIdentifier & 3u]) & waterArenaWordOffsetMask;
 }
 
-#include "planet-surface/WaterVoxelVertex.slang"
-
 [shader("vertex")]
 PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     const int verticesPerSide = cellsPerChunkSide + 1;
     const int paddedVerticesPerSide = verticesPerSide + 2;
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
-    const uint geometryMode = waterPassUniforms.waterGeometryOffsets.w;
-    if (geometryMode == 1u) {
-        return drawWaterVoxelRoof(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, paddedVerticesPerSide,
-                                  planetRadiusMeters);
-    }
-    if (geometryMode == 2u) {
-        return drawWaterVoxelWall(vertexIdentifier, instanceIdentifier, planetRadiusMeters);
-    }
 
     const uint recordBaseWord =
         resolveWaterRecordWord(waterPassUniforms.waterGeometryOffsets.x, waterSurfaceChunkDrawWords, instanceIdentifier);
@@ -170,7 +159,7 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
             0.5 * (firstSample.chartPointMeters + secondSample.chartPointMeters), chartMeters,
             0.5 * (firstSample.elevationMeters + secondSample.elevationMeters), planetRadiusMeters,
             0.5 * (firstSample.waterAttributes + secondSample.waterAttributes),
-            float4(0.5 * (firstSample.localWaveExposure + secondSample.localWaveExposure), 0.0, 0.0, 0.0), 1u);
+            0.5 * (firstSample.localWaveExposure + secondSample.localWaveExposure));
     }
 
     const WaterSurfaceCornerSample cornerSample = sampleWaterCorner(
@@ -179,5 +168,5 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
     return buildWaterVertexOutput(
         projectWaterSurfaceClip(cornerSample.chartPointMeters), cornerSample.surfaceNormalChart,
         cornerSample.chartPointMeters, chartMeters, cornerSample.elevationMeters, planetRadiusMeters,
-        cornerSample.waterAttributes, float4(cornerSample.localWaveExposure, 0.0, 0.0, 0.0), 1u);
+        cornerSample.waterAttributes, cornerSample.localWaveExposure);
 }

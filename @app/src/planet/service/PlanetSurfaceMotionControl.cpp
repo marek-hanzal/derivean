@@ -103,17 +103,6 @@ PlanetControl::Result PlanetControl::setSurfaceCruiseSpeed(double speedMetersPer
     return {};
 }
 
-PlanetControl::Result PlanetControl::setSurfaceVoxelGrid(bool visible) {
-    surfaceSession_.surface.showVoxelGrid = visible;
-    surfaceSession_.surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
-    return {};
-}
-
-PlanetControl::Result PlanetControl::toggleSurfaceVoxelGrid() {
-    return setSurfaceVoxelGrid(!surfaceSession_.surface.showVoxelGrid);
-}
-
 PlanetControl::Result PlanetControl::setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {

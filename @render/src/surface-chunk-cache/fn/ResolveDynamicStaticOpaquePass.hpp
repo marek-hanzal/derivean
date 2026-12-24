@@ -112,13 +112,13 @@ inline void emitWarmResolvedStaticSurfaceEntries(
     }
 }
 
-template <typename BaseMap, typename GeometryMap>
-inline void partitionDynamicChunkCandidates(
-    std::span<const glm::vec4> dynamicCandidates, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-    std::uint64_t frameCounter, BaseMap& dynamicBases, GeometryMap& dynamicBakedEntries,
-    std::vector<glm::vec4>& staticFallbackChunksOut, std::vector<SurfaceChunkCacheKey>& activeKeysOut,
-    std::vector<glm::vec4>& activeChunksOut, std::vector<const typename BaseMap::mapped_type*>& activeBasesOut,
-    SurfaceChunkKeySet* deferredDynamicKeysOut = nullptr) {
+template <typename BaseMap>
+inline void partitionDynamicChunkCandidates(std::span<const glm::vec4> dynamicCandidates, std::uint64_t frameCounter,
+                                            BaseMap& dynamicBases, std::vector<glm::vec4>& staticFallbackChunksOut,
+                                            std::vector<SurfaceChunkCacheKey>& activeKeysOut,
+                                            std::vector<glm::vec4>& activeChunksOut,
+                                            std::vector<const typename BaseMap::mapped_type*>& activeBasesOut,
+                                            SurfaceChunkKeySet* deferredDynamicKeysOut = nullptr) {
     activeKeysOut.reserve(dynamicCandidates.size());
     activeChunksOut.reserve(dynamicCandidates.size());
     activeBasesOut.reserve(dynamicCandidates.size());
@@ -142,11 +142,6 @@ inline void partitionDynamicChunkCandidates(
         if (!iterator->second.hasAnyBlendedCell) {
             staticFallbackChunksOut.push_back(chunk);
             continue;
-        }
-        if (auto bakedIterator = dynamicBakedEntries.find(key);
-            bakedIterator != dynamicBakedEntries.end() &&
-            heightfieldEdgeFlagsRequireClosureSkirtRebake(bakedIterator->second, chunk, planetary)) {
-            dynamicBakedEntries.erase(bakedIterator);
         }
         activeKeysOut.push_back(key);
         activeChunksOut.push_back(chunk);
@@ -179,9 +174,7 @@ inline void collectDecoupledDynamicStaticOpaqueEntries(
             continue;
         }
         const CachedDynamicChunkBase& base = *activeBases[activeIndex];
-        if (base.staticWaterVoxelOpaquePass && base.staticWaterVoxelOpaquePass->valid) {
-            resolvedStaticOpaqueEntriesOut.push_back(&base.staticWaterVoxelOpaquePass->opaqueGeometry);
-        } else if (base.staticWaterHeightfieldOpaquePass && base.staticWaterHeightfieldOpaquePass->valid) {
+        if (base.staticWaterHeightfieldOpaquePass && base.staticWaterHeightfieldOpaquePass->valid) {
             resolvedStaticOpaqueEntriesOut.push_back(&base.staticWaterHeightfieldOpaquePass->opaqueGeometry);
         }
     }
@@ -193,11 +186,8 @@ inline void collectStaticOpaqueEntriesWhenWaterPassSkipped(
     std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut) {
     for (std::size_t activeIndex = 0U; activeIndex < activeBases.size(); ++activeIndex) {
         const CachedDynamicChunkBase& base = *activeBases[activeIndex];
-        if (resolvedStaticOpaqueEntriesOut != nullptr && base.staticWaterVoxelOpaquePass &&
-            base.staticWaterVoxelOpaquePass->valid) {
-            resolvedStaticOpaqueEntriesOut->push_back(&base.staticWaterVoxelOpaquePass->opaqueGeometry);
-        } else if (resolvedStaticOpaqueEntriesOut != nullptr && base.staticWaterHeightfieldOpaquePass &&
-                   base.staticWaterHeightfieldOpaquePass->valid) {
+        if (resolvedStaticOpaqueEntriesOut != nullptr && base.staticWaterHeightfieldOpaquePass &&
+            base.staticWaterHeightfieldOpaquePass->valid) {
             resolvedStaticOpaqueEntriesOut->push_back(&base.staticWaterHeightfieldOpaquePass->opaqueGeometry);
         } else {
             staticFallbackChunksOut.push_back(activeChunks[activeIndex]);

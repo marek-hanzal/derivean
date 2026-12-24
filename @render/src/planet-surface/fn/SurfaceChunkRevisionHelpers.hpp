@@ -21,10 +21,6 @@ namespace derivean::render::world {
             chunkOut = entry.heightfieldRoofWords[0U];
             return true;
         }
-        if (entry.roofKind == SurfaceChunkRoofKind::Mixed && !entry.mixedRoofWords.empty()) {
-            chunkOut = entry.mixedRoofWords[0U];
-            return true;
-        }
         if (entry.roofKind == SurfaceChunkRoofKind::Uniform || entry.roofKind == SurfaceChunkRoofKind::Transition) {
             chunkOut = entry.uniformRoofWords[0U];
             return true;
@@ -33,29 +29,6 @@ namespace derivean::render::world {
     if (!entry.waterSurfaceWords.empty()) {
         chunkOut = entry.waterSurfaceWords[0U];
         return true;
-    }
-    if (!entry.waterVoxelRoofWords.empty()) {
-        chunkOut = entry.waterVoxelRoofWords[0U];
-        return true;
-    }
-    if (entry.waterWallWords.size() >= waterWallDrawWords) {
-        const glm::vec4& wallEndpoints = entry.waterWallWords[0U];
-        const float spacingMeters = entry.waterWallWords[2U].y;
-        if (spacingMeters > 0.0f) {
-            const float chunkEdgeMeters =
-                spacingMeters * static_cast<float>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
-            const float midpointEastMeters = 0.5f * (wallEndpoints.x + wallEndpoints.z);
-            const float midpointSouthMeters = 0.5f * (wallEndpoints.y + wallEndpoints.w);
-            const bool verticalWall = std::abs(wallEndpoints.x - wallEndpoints.z) < 0.25f * spacingMeters;
-            const float interiorEastMeters =
-                verticalWall ? (midpointEastMeters - 0.5f * spacingMeters) : midpointEastMeters;
-            const float interiorSouthMeters =
-                verticalWall ? midpointSouthMeters : (midpointSouthMeters - 0.5f * spacingMeters);
-            chunkOut =
-                glm::vec4{std::floor(interiorEastMeters / chunkEdgeMeters) * chunkEdgeMeters,
-                          std::floor(interiorSouthMeters / chunkEdgeMeters) * chunkEdgeMeters, chunkEdgeMeters, 0.0f};
-            return true;
-        }
     }
     return false;
 }

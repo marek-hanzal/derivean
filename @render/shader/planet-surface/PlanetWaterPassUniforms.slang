@@ -10,8 +10,7 @@ struct PlanetWaterPassUniforms {
     // xyz: normalized camera look direction in chart coordinates, w: reserved (0.0).
     float4 cameraLookChartAndReserved;
     // x: record offset words in surfaceGeometry storage buffer, y: viewportWidthPixels (0 -> full target),
-    // z: viewportHeightPixels (0 -> full target), w: geometry mode (0 = continuous heightfield, 1 = 3D voxel roof,
-    // 2 = 3D translucent vertical water wall).
+    // z: viewportHeightPixels (0 -> full target), w: reserved (0).
     uint4 waterGeometryOffsets;
 };
 
@@ -23,8 +22,5 @@ struct PlanetWaterSurfaceVertexOutput {
     float3 planetCenteredPosition : TEXCOORD3;
     // x: breakingWhitecapFoamFraction, y: waterPresenceWeight, z: shorelineContactOcclusion, w: opticalDepthHintMeters.
     float4 waterAttributes : TEXCOORD4;
-    // x: localWaveExposure, y: voxelDetailWeight (1 = crisp 3D voxel, 0 = continuous heightfield),
-    // z: verticalWallWeight (1 = translucent vertical water wall, 0 = horizontal top face), w: reserved.
-    float4 waterVoxelParameters : TEXCOORD5;
-    nointerpolation uint waterFaceAxis : TEXCOORD6;
+    float localWaveExposure : TEXCOORD5;
 };

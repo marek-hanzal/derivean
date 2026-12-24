@@ -456,13 +456,9 @@ struct SharedEdgeAuditMetrics {
     return first.roofKind == second.roofKind &&
            std::memcmp(first.uniformRoofWords.data(), second.uniformRoofWords.data(),
                        first.uniformRoofWords.size() * sizeof(glm::vec4)) == 0 &&
-           geometryWordBuffersMatchBitExact(first.mixedRoofWords, second.mixedRoofWords) &&
            geometryWordBuffersMatchBitExact(first.heightfieldRoofWords, second.heightfieldRoofWords) &&
            geometryWordBuffersMatchBitExact(first.gapWords, second.gapWords) &&
-           geometryWordBuffersMatchBitExact(first.wallWords, second.wallWords) &&
-           geometryWordBuffersMatchBitExact(first.waterSurfaceWords, second.waterSurfaceWords) &&
-           geometryWordBuffersMatchBitExact(first.waterVoxelRoofWords, second.waterVoxelRoofWords) &&
-           geometryWordBuffersMatchBitExact(first.waterWallWords, second.waterWallWords);
+           geometryWordBuffersMatchBitExact(first.waterSurfaceWords, second.waterSurfaceWords);
 }
 
 [[nodiscard]] engine::surfaceBolides::UpcomingBolideForecast makeTestBolideCraterForecast(
@@ -593,9 +589,8 @@ struct SharedEdgeAuditMetrics {
     cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
     const std::size_t postExtinctionRemeshed = remeshedCount;
 
-    // Also verify CachedDynamicChunkBase invalidates once on live bolide thermal extinction using a 4 m fine mixed-roof
-    // chunk (< continuousHeightfieldMinimumChunkMeters) straddling the flow boundary so bakeDynamicFlowChunkFromBase
-    // reads cached baseCells directly instead of resampling relief.
+    // Also verify CachedDynamicChunkBase invalidates once on live bolide thermal extinction using a 4 m fine
+    // continuous heightfield chunk straddling the flow boundary.
     auto flowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
     const glm::dvec3 flowCenterDirection =
         computeSurfaceChartDirection(explorer, glm::dvec2{4.0, 0.0}, fixture.radiusMeters);
@@ -637,8 +632,8 @@ struct SharedEdgeAuditMetrics {
     dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicHotRelief, *flowSnapshot,
                                       nullptr, staticFallbackChunks, dynamicResolved, dynamicRemeshed, dynamicChanged);
     const bool dynamicHotBaked = dynamicRemeshed == 1U && dynamicChanged && dynamicResolved.size() == 1U &&
-                                 dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Mixed &&
-                                 !dynamicResolved[0U]->mixedRoofWords.empty();
+                                 dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Heightfield &&
+                                 !dynamicResolved[0U]->heightfieldRoofWords.empty();
     const CachedSurfaceChunkGeometry hotDynamicSnapshot =
         dynamicResolved.empty() ? CachedSurfaceChunkGeometry{} : *dynamicResolved[0U];
 
@@ -646,8 +641,8 @@ struct SharedEdgeAuditMetrics {
     dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicColdRelief, *flowSnapshot,
                                       nullptr, staticFallbackChunks, dynamicResolved, dynamicRemeshed, dynamicChanged);
     const bool dynamicExtinctionRemeshed = dynamicRemeshed == 1U && dynamicChanged && dynamicResolved.size() == 1U &&
-                                           dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Mixed &&
-                                           !dynamicResolved[0U]->mixedRoofWords.empty();
+                                           dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Heightfield &&
+                                           !dynamicResolved[0U]->heightfieldRoofWords.empty();
 
     SurfaceChunkGeometryCache freshColdDynamicCache;
     std::vector<glm::vec4> freshStaticFallback;
@@ -1399,14 +1394,14 @@ struct SharedEdgeAuditMetrics {
     const CachedSurfaceChunkGeometry arenaChunkFour = makeValidHeightfieldChunk(104U, 24.0f);
     CachedSurfaceChunkGeometry malformedHeightfieldChunk = arenaChunkOne;
     malformedHeightfieldChunk.heightfieldRoofWords.resize(10U);
-    CachedSurfaceChunkGeometry malformedMixedChunk{};
-    malformedMixedChunk.roofKind = SurfaceChunkRoofKind::Mixed;
-    malformedMixedChunk.geometryRevision = 105U;
-    malformedMixedChunk.mixedRoofWords.resize(10U);
+    CachedSurfaceChunkGeometry malformedWaterSurfaceChunk{};
+    malformedWaterSurfaceChunk.roofKind = SurfaceChunkRoofKind::Uniform;
+    malformedWaterSurfaceChunk.geometryRevision = 105U;
+    malformedWaterSurfaceChunk.waterSurfaceWords.resize(10U);
     const std::array<const CachedSurfaceChunkGeometry*, 1U> malformedHeightfieldSpan{&malformedHeightfieldChunk};
-    const std::array<const CachedSurfaceChunkGeometry*, 1U> malformedMixedSpan{&malformedMixedChunk};
+    const std::array<const CachedSurfaceChunkGeometry*, 1U> malformedWaterSpan{&malformedWaterSurfaceChunk};
     const bool rejectedMalformedRoofs = !canUploadSurfaceChunksViaPersistentArena(malformedHeightfieldSpan) &&
-                                        !canUploadSurfaceChunksViaPersistentArena(malformedMixedSpan);
+                                        !canUploadSurfaceChunksViaPersistentArena(malformedWaterSpan);
 
     SurfaceGeometryGpuBuffer arenaBuffer{};
     const auto runArenaUpload = [&](std::span<const CachedSurfaceChunkGeometry* const> chunkSpan, bool cancelUpload,
@@ -1775,7 +1770,6 @@ struct SharedEdgeAuditMetrics {
 
         CachedDynamicChunkBase cachedBase{};
         cachedBase.chunk = {0.0f, 0.0f, 4.0f, 0.0f};
-        cachedBase.isContinuousHeightfield = true;
         cachedBase.hasAnyBlendedCell = true;
         cachedBase.continuousHeightfieldTemplates.assign(continuousHeightfieldPaddedElevationCount, vertexTemplate);
         cachedBase.continuousHeightfieldMagmaVertices.assign(continuousHeightfieldPaddedElevationCount, magmaVertex);
@@ -1786,15 +1780,14 @@ struct SharedEdgeAuditMetrics {
         CachedSurfaceChunkGeometry cachedBaked{};
         bakeDynamicMagmaHeightfieldFromStaticBase(cachedBaked, cachedBase, magmaFlow, nullptr, radiusMeters);
         CachedSurfaceChunkGeometry uncachedBaked{};
-        bakeDynamicContinuousHeightfieldFromBase(uncachedBaked, uncachedBase, magmaFlow, false, nullptr, nullptr,
-                                                 radiusMeters);
+        bakeDynamicContinuousHeightfieldFromBase(uncachedBaked, uncachedBase, magmaFlow, false, nullptr, radiusMeters);
 
         PackedAlbedoCache directAlbedoCache{};
         double directElevationMeters = vertexTemplate.baseElevationMeters;
         const SampledSurfaceCell directBaseCell{
             .surfaceTemperatureKelvin = outerTemperatureKelvin,
             .matteAlbedoRgb = outerAlbedoRgb,
-            .packedMatteAlbedo = directAlbedoCache.pack(outerAlbedoRgb, 0.0f, false),
+            .packedMatteAlbedo = directAlbedoCache.pack(outerAlbedoRgb, 0.0f),
         };
         const SampledSurfaceCell directCell = evaluateDynamicFlowCell(magmaFlow, vertexTemplate, directBaseCell,
                                                                       directAlbedoCache, &directElevationMeters);
@@ -1899,14 +1892,14 @@ struct SharedEdgeAuditMetrics {
         .baseRevision = 1U,
         .revision = 1U,
     };
-    const glm::vec4 coastalVoxelChunk{0.0f, 0.0f, 4.0f, 0.0f};
-    const glm::vec4 coastalHeightfieldChunk{0.0f, 0.0f, 8.0f, 0.0f};
-    CachedDynamicChunkBase coastalVoxelBase{};
-    buildDynamicChunkBase(coastalVoxelBase, coastalVoxelChunk, coastalRelief, coastalRelief.planetaryCells.get(),
-                          *calmCoastalFlow, coastalExplorer, radiusMeters);
-    CachedDynamicChunkBase coastalHeightfieldBase{};
-    buildDynamicContinuousHeightfieldBase(coastalHeightfieldBase, coastalHeightfieldChunk,
-                                          *coastalRelief.planetaryCells, *calmCoastalFlow, coastalExplorer,
+    const glm::vec4 coastalFourMeterChunk{0.0f, 0.0f, 4.0f, 0.0f};
+    const glm::vec4 coastalEightMeterChunk{0.0f, 0.0f, 8.0f, 0.0f};
+    CachedDynamicChunkBase coastalFourMeterBase{};
+    buildDynamicChunkBase(coastalFourMeterBase, coastalFourMeterChunk, coastalRelief,
+                          coastalRelief.planetaryCells.get(), *calmCoastalFlow, coastalExplorer, radiusMeters);
+    CachedDynamicChunkBase coastalEightMeterBase{};
+    buildDynamicContinuousHeightfieldBase(coastalEightMeterBase, coastalEightMeterChunk, coastalRelief,
+                                          coastalRelief.planetaryCells.get(), *calmCoastalFlow, coastalExplorer,
                                           radiusMeters);
 
     auto runupCoastalFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmCoastalFlow);
@@ -1918,34 +1911,36 @@ struct SharedEdgeAuditMetrics {
     SurfaceRelief runupCoastalRelief = coastalRelief;
     runupCoastalRelief.localFlow = runupCoastalFlow;
 
-    CachedSurfaceChunkGeometry runupVoxelBaked{};
-    bakeDynamicFlowChunkFromBase(runupVoxelBaked, coastalVoxelBase, runupCoastalRelief,
+    CachedSurfaceChunkGeometry runupFourMeterBaked{};
+    bakeDynamicFlowChunkFromBase(runupFourMeterBaked, coastalFourMeterBase, runupCoastalRelief,
                                  runupCoastalRelief.planetaryCells.get(), *runupCoastalFlow, coastalExplorer,
                                  radiusMeters, true);
-    CachedSurfaceChunkGeometry runupHeightfieldBaked{};
-    bakeDynamicContinuousHeightfieldFromBase(runupHeightfieldBaked, coastalHeightfieldBase, *runupCoastalFlow, true,
-                                             runupCoastalRelief.planetaryCells.get(), &coastalExplorer, radiusMeters);
-    const float voxelFloodedPackedAlbedo =
-        runupVoxelBaked.roofKind == SurfaceChunkRoofKind::Mixed
-            ? loadBakedHeightfieldScalar(runupVoxelBaked.mixedRoofWords, 1U + 2U * waterVoxelRoofCellWords, 0U)
-            : runupVoxelBaked.uniformRoofWords[1U].z;
-    const glm::vec3 voxelFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(voxelFloodedPackedAlbedo);
-    const float heightfieldFloodedPackedAlbedo = loadBakedHeightfieldScalar(
-        runupHeightfieldBaked.heightfieldRoofWords,
+    CachedSurfaceChunkGeometry runupEightMeterBaked{};
+    bakeDynamicContinuousHeightfieldFromBase(runupEightMeterBaked, coastalEightMeterBase, *runupCoastalFlow, true,
+                                             runupCoastalRelief.planetaryCells.get(), radiusMeters);
+    const float fourMeterFloodedPackedAlbedo = loadBakedHeightfieldScalar(
+        runupFourMeterBaked.heightfieldRoofWords,
         2U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords, 8U * heightfieldVerticesPerSide + 8U);
-    const glm::vec3 heightfieldFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(heightfieldFloodedPackedAlbedo);
+    const glm::vec3 fourMeterFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(fourMeterFloodedPackedAlbedo);
+    const float eightMeterFloodedPackedAlbedo = loadBakedHeightfieldScalar(
+        runupEightMeterBaked.heightfieldRoofWords,
+        2U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords, 8U * heightfieldVerticesPerSide + 8U);
+    const glm::vec3 eightMeterFloodedAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(eightMeterFloodedPackedAlbedo);
     const float expectedLeknerDorfWetRed =
         (1.0f - 0.02037f) * (1.0f - 0.475f) * dryShoreAlbedo.r / (1.0f - 0.475f * dryShoreAlbedo.r);
     const bool coastalRunupWettedPassed =
-        !coastalVoxelBase.interiorTemplates[0U].oceanSurfaceDecomposition.hasWater &&
-        coastalVoxelBase.staticWaterVoxelOpaquePass && coastalVoxelBase.staticWaterVoxelOpaquePass->valid &&
-        coastalVoxelBase.staticWaterVoxelOpaquePass->hasPotentialDynamicShoreWetting &&
-        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass &&
-        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass->valid &&
-        coastalHeightfieldBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
-        !runupVoxelBaked.waterVoxelRoofWords.empty() && !runupHeightfieldBaked.waterSurfaceWords.empty() &&
-        std::abs(voxelFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f &&
-        std::abs(heightfieldFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f;
+        !coastalFourMeterBase.continuousHeightfieldTemplates[9U * heightfieldPaddedVerticesPerSide + 9U]
+             .oceanSurfaceDecomposition.hasWater &&
+        coastalFourMeterBase.staticWaterHeightfieldOpaquePass &&
+        coastalFourMeterBase.staticWaterHeightfieldOpaquePass->valid &&
+        coastalFourMeterBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
+        coastalEightMeterBase.staticWaterHeightfieldOpaquePass &&
+        coastalEightMeterBase.staticWaterHeightfieldOpaquePass->valid &&
+        coastalEightMeterBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
+        runupFourMeterBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
+        runupEightMeterBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
+        std::abs(fourMeterFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f &&
+        std::abs(eightMeterFloodedAlbedo.r - expectedLeknerDorfWetRed) < 0.02f;
 
     std::vector<double> deepOceanElevations(planetaryCellCount, -12.15);
     PlanetarySurfaceRelief deepOceanPlanetary =
@@ -1999,35 +1994,36 @@ struct SharedEdgeAuditMetrics {
     CachedDynamicChunkBase spikeDeepBase{};
     buildDynamicChunkBase(spikeDeepBase, deepSeamChunk, spikeDeepRelief, spikeDeepRelief.planetaryCells.get(),
                           *frameZeroSpikeDeepFlow, explorer, radiusMeters);
-    const bool seamSkirtWaveInvariantPassed =
-        calmDeepBase.staticWaterVoxelOpaquePass && calmDeepBase.staticWaterVoxelOpaquePass->valid &&
-        spikeDeepBase.staticWaterVoxelOpaquePass && spikeDeepBase.staticWaterVoxelOpaquePass->valid &&
-        !calmDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords.empty() &&
-        calmDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords ==
-            spikeDeepBase.staticWaterVoxelOpaquePass->opaqueGeometry.wallWords;
+    const bool staticSeabedWaveInvariantPassed =
+        calmDeepBase.staticWaterHeightfieldOpaquePass && calmDeepBase.staticWaterHeightfieldOpaquePass->valid &&
+        spikeDeepBase.staticWaterHeightfieldOpaquePass && spikeDeepBase.staticWaterHeightfieldOpaquePass->valid &&
+        !calmDeepBase.staticWaterHeightfieldOpaquePass->opaqueGeometry.heightfieldRoofWords.empty() &&
+        calmDeepBase.staticWaterHeightfieldOpaquePass->opaqueGeometry.heightfieldRoofWords ==
+            spikeDeepBase.staticWaterHeightfieldOpaquePass->opaqueGeometry.heightfieldRoofWords;
 
-    CachedSurfaceChunkGeometry decoupledDeepVoxelBaked{};
-    bakeDynamicFlowChunkFromBase(decoupledDeepVoxelBaked, calmDeepBase, calmDeepRelief,
+    CachedSurfaceChunkGeometry decoupledDeepFourMeterBaked{};
+    bakeDynamicFlowChunkFromBase(decoupledDeepFourMeterBaked, calmDeepBase, calmDeepRelief,
                                  calmDeepRelief.planetaryCells.get(), *calmDeepFlow, explorer, radiusMeters, true,
                                  true);
-    const bool decoupledVoxelOpaqueOmissionPassed =
-        decoupledDeepVoxelBaked.omitOpaqueRoofPass && decoupledDeepVoxelBaked.mixedRoofWords.empty() &&
-        decoupledDeepVoxelBaked.wallWords.empty() && !decoupledDeepVoxelBaked.waterVoxelRoofWords.empty();
+    const bool decoupledFourMeterOpaqueOmissionPassed =
+        decoupledDeepFourMeterBaked.omitOpaqueRoofPass && decoupledDeepFourMeterBaked.heightfieldRoofWords.empty() &&
+        decoupledDeepFourMeterBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
+        !decoupledDeepFourMeterBaked.waterSurfaceHasDryShorelineVertex;
 
     CachedDynamicChunkBase calmDeepHeightfieldBase{};
     buildDynamicChunkBase(calmDeepHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, calmDeepRelief,
                           calmDeepRelief.planetaryCells.get(), *calmDeepFlow, explorer, radiusMeters);
     CachedSurfaceChunkGeometry pureWaterHeightfieldBaked{};
     bakeDynamicContinuousHeightfieldFromBase(pureWaterHeightfieldBaked, calmDeepHeightfieldBase, *calmDeepFlow, true,
-                                             calmDeepRelief.planetaryCells.get(), &explorer, radiusMeters, true);
+                                             calmDeepRelief.planetaryCells.get(), radiusMeters, true);
     TranslucentWaterChunkGrid mixedShoreWaterGrid{};
     mixedShoreWaterGrid.anyInteriorWater = true;
     for (std::size_t rowIndex = 0U; rowIndex < heightfieldPaddedVerticesPerSide; ++rowIndex) {
         for (std::size_t columnIndex = 0U; columnIndex < heightfieldPaddedVerticesPerSide; ++columnIndex) {
             const bool isWetHalf = columnIndex < (heightfieldPaddedVerticesPerSide / 2U);
             const TranslucentWaterSample sample{
-                .liquidWaterElevationMeters = 0.0,
                 .solidBedElevationMeters = isWetHalf ? -4.0 : 2.0,
+                .liquidWaterElevationMeters = 0.0,
                 .waterDepthMeters = isWetHalf ? 4.0 : 0.0,
                 .waterTemperatureKelvin = 288.0f,
                 .hasWater = isWetHalf,
@@ -2078,112 +2074,28 @@ struct SharedEdgeAuditMetrics {
         firstRemeshed == 1U && shiftedEdgeRemeshed == 0U && updatedHeaderEdgeFlags == 5.0f &&
         maximumMagmaElevationDifference < 1.0e-12 && maximumMagmaTemperatureDifference == 0.0f &&
         maximumMagmaAlbedoDifference == 0.0f && farCollarParity && coldShoreOuterBlendPassed &&
-        solidifiedEdgeOuterBlendPassed && coastalRunupWettedPassed && seamSkirtWaveInvariantPassed &&
-        decoupledVoxelOpaqueOmissionPassed && pureWaterEarlyZPassed && progressiveQuadtreeFallbackPassed &&
+        solidifiedEdgeOuterBlendPassed && coastalRunupWettedPassed && staticSeabedWaveInvariantPassed &&
+        decoupledFourMeterOpaqueOmissionPassed && pureWaterEarlyZPassed && progressiveQuadtreeFallbackPassed &&
         mildWaveResult.updatedTexelCount == 0U && anchorShiftResult.updatedTexelCount == 0U &&
         surgeResult.updatedTexelCount > 0U && exposureCacheBitExact && exposureUpdatedOnTopologyChange;
     std::printf("  [wave1c-contracts] localGaps=%d/%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
-                "farCollar=%d magmaOuterBlend=%d/%d(%.1fK,%.1fK) coastalRunup=%d seamSkirtInvariant=%d "
-                "decoupledWater=%d earlyZWater=%d progressiveCut=%d waterClipmapSkip=%zu/%zu->%zu bfsCache=%d/%d\n",
+                "farCollar=%d magmaOuterBlend=%d/%d(%.1fK,%.1fK) coastalRunup=%d seabedWaveInvariant=%d "
+                "decoupled4mWater=%d earlyZWater=%d progressiveCut=%d waterClipmapSkip=%zu/%zu->%zu bfsCache=%d/%d\n",
                 remoteGapOverlap ? 1 : 0, localGapOverlap ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed,
                 maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, farCollarParity ? 1 : 0,
                 coldShoreOuterBlendPassed ? 1 : 0, solidifiedEdgeOuterBlendPassed ? 1 : 0, coldShoreMarginTemperature,
-                solidifiedEdgeMarginTemperature, coastalRunupWettedPassed ? 1 : 0, seamSkirtWaveInvariantPassed ? 1 : 0,
-                decoupledVoxelOpaqueOmissionPassed ? 1 : 0, pureWaterEarlyZPassed ? 1 : 0,
-                progressiveQuadtreeFallbackPassed ? 1 : 0, mildWaveResult.updatedTexelCount,
-                anchorShiftResult.updatedTexelCount, surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0,
-                exposureUpdatedOnTopologyChange ? 1 : 0);
-    return passed;
-}
-
-[[nodiscard]] bool verifyHighSpeedFineChunkCoherence(HighReliefColumnFixture& fixture) {
-    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
-    alignTerrainChart(explorer, fixture.radiusMeters);
-    explorer.flying = true;
-    explorer.altitudeMeters = 25.0;
-    explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
-
-    const std::array<glm::vec4, 3U> fineChunks{
-        glm::vec4{0.0f, 0.0f, 4.0f, 0.0f},
-        glm::vec4{4.0f, 0.0f, 4.0f, 0.0f},
-        glm::vec4{200.0f, 200.0f, 4.0f, 0.0f},
-    };
-    auto baseRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
-    SurfaceChunkGeometryCache cache;
-    std::vector<const CachedSurfaceChunkGeometry*> resolved;
-    std::size_t remeshed = 0U;
-
-    const auto allHaveRoofKind = [&](SurfaceChunkRoofKind expectedKind, bool expectedHighSpeedFlag) noexcept {
-        if (resolved.size() != fineChunks.size()) {
-            return false;
-        }
-        for (const CachedSurfaceChunkGeometry* entry : resolved) {
-            if (entry == nullptr || entry->roofKind != expectedKind ||
-                entry->bakedAsHighSpeedHeightfield != expectedHighSpeedFlag) {
-                return false;
-            }
-        }
-        return true;
-    };
-
-    cache.beginFrame();
-    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
-                              remeshed);
-    const bool hoverMixed = remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
-
-    explorer.lastObservedFlightVelocityMetersPerSecond = {250.0, 0.0};
-    cache.beginFrame();
-    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
-                              remeshed);
-    const bool fastSwitchedTogether =
-        remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Heightfield, true);
-
-    cache.beginFrame();
-    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, baseRelief.get(), nullptr, resolved,
-                              remeshed);
-    const bool fastSteadyIdle = remeshed == 0U && allHaveRoofKind(SurfaceChunkRoofKind::Heightfield, true);
-
-    const auto catalog =
-        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
-    const auto forecast = makeTestBolideCraterForecast(fixture.siteDirection, 9201U, 10.0f, 3.0f, 0.8f,
-                                                       0.25 * std::numbers::pi, 1.5, 13'907.0);
-    auto craterLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
-    craterLedger->ledgerRevision = 1U;
-    craterLedger->thermalBucketRevision = 1U;
-    craterLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 2.0);
-    if (!craterLedger->craters.append(
-            engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog))) {
-        return false;
-    }
-    auto craterRelief = attachLiveBolideCraterLedger(baseRelief, craterLedger);
-
-    cache.beginFrame();
-    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, craterRelief.get(), nullptr, resolved,
-                              remeshed);
-    const bool fastOverlaySwitchedBackTogether =
-        remeshed == fineChunks.size() && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
-
-    cache.beginFrame();
-    cache.resolveStaticChunks(fineChunks, explorer, fixture.radiusMeters, craterRelief.get(), nullptr, resolved,
-                              remeshed);
-    const bool fastOverlaySteadyIdle = remeshed == 0U && allHaveRoofKind(SurfaceChunkRoofKind::Mixed, false);
-
-    const bool passed = hoverMixed && fastSwitchedTogether && fastSteadyIdle && fastOverlaySwitchedBackTogether &&
-                        fastOverlaySteadyIdle;
-    std::printf("  [high-speed-4m] hoverMixed=%d fastSwitch=%d fastIdle=%d overlaySwitch=%d overlayIdle=%d\n",
-                hoverMixed ? 1 : 0, fastSwitchedTogether ? 1 : 0, fastSteadyIdle ? 1 : 0,
-                fastOverlaySwitchedBackTogether ? 1 : 0, fastOverlaySteadyIdle ? 1 : 0);
-    if (!passed) {
-        std::fprintf(stderr, "[high-speed-4m] High-speed 4 m chunk coherence verification FAILED.\n");
-    }
+                solidifiedEdgeMarginTemperature, coastalRunupWettedPassed ? 1 : 0,
+                staticSeabedWaveInvariantPassed ? 1 : 0, decoupledFourMeterOpaqueOmissionPassed ? 1 : 0,
+                pureWaterEarlyZPassed ? 1 : 0, progressiveQuadtreeFallbackPassed ? 1 : 0,
+                mildWaveResult.updatedTexelCount, anchorShiftResult.updatedTexelCount, surgeResult.updatedTexelCount,
+                exposureCacheBitExact ? 1 : 0, exposureUpdatedOnTopologyChange ? 1 : 0);
     return passed;
 }
 
 [[nodiscard]] bool verifyZeroWordSurfaceAttributePackingContract() {
     // 1. Exact GPU record word budgets must remain strictly unchanged (zero extra GPU words).
-    const bool wordBudgetsUnchanged = heightfieldSurfaceChunkDrawWords == 239U && mixedSurfaceChunkDrawWords == 284U &&
-                                      surfaceWallDrawWords == 4U && surfaceChunkDrawWords == 2U &&
-                                      surfaceGapDrawWords == 3U;
+    const bool wordBudgetsUnchanged = heightfieldSurfaceChunkDrawWords == 239U && waterSurfaceChunkDrawWords == 165U &&
+                                      surfaceChunkDrawWords == 2U && surfaceGapDrawWords == 3U;
 
     // 2. Piecewise-linear temperature round-trip: exact 0 K, <= 0.125 K across [0 .. 4,095.75 K], and <= 0.5 K across
     //    [4,096 .. 20,479 K], with safe-float bit 29 == 1 and bits 30..31 == 0 everywhere.
@@ -2279,10 +2191,8 @@ struct SharedEdgeAuditMetrics {
         glm::vec4{packSurfaceTemperatureAndAttributesToSafeFloat(260.0f, dryOpticalProperties)};
     targetWords[temperatureBaseWord] =
         glm::vec4{packSurfaceTemperatureAndAttributesToSafeFloat(340.0f, wetSnowOpticalProperties)};
-    sourceWords[albedoBaseWord] =
-        glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.10f, 0.10f, 0.10f}, 0.0f, false, 0.0f)};
-    targetWords[albedoBaseWord] =
-        glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.70f, 0.70f, 0.70f}, 0.0f, false, 1.0f)};
+    sourceWords[albedoBaseWord] = glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.10f, 0.10f, 0.10f}, 0.0f, 0.0f)};
+    targetWords[albedoBaseWord] = glm::vec4{packSurfaceMatteAlbedoToSafeFloat({0.70f, 0.70f, 0.70f}, 0.0f, 1.0f)};
     std::vector<glm::vec4> blendedWords;
     blendHeightfieldRoofWords(sourceWords, targetWords, 0.5f, blendedWords);
     const float midpointTemperature = unpackSurfaceTemperatureKelvinFromSafeFloat(blendedWords[temperatureBaseWord].x);
@@ -2354,20 +2264,37 @@ struct SharedEdgeAuditMetrics {
     const CachedMagmaCrustVoronoiHits cachedHits =
         precomputeMagmaCrustVoronoiHits(siteDirection, radiusMeters, magmaFlow.worldCrustSeed, 0.25);
 
-    const auto compareFastAndGeneral = [&](const LocalSurfaceFlowSnapshot& flow,
-                                           const DynamicFlowCellTemplate& cellTemplate,
-                                           const SampledSurfaceCell& baseCell, SampledSurfaceCell& generalOut,
-                                           SampledSurfaceCell& fastOut) noexcept -> bool {
+    const auto compareFastAndGeneral =
+        [&](const LocalSurfaceFlowSnapshot& flow, const DynamicFlowCellTemplate& cellTemplate,
+            const SampledSurfaceCell& baseCell, SampledSurfaceCell& generalOut) noexcept -> bool {
         PackedAlbedoCache generalCache{};
-        PackedAlbedoCache fastCache{};
         generalOut = evaluateDynamicFlowCell(flow, cellTemplate, baseCell, generalCache);
-        fastOut = evaluateFastDynamicMagmaCell(flow, cellTemplate, baseCell, cachedHits, fastCache);
+        const CachedDynamicMagmaHeightfieldVertex magmaVertex{
+            .voronoiHits = cachedHits,
+            .mobileFluidDepthMeters = 1.0f,
+            .liquidMassFraction = 1.0f,
+            .solidusTemperatureKelvin = 0.0f,
+            .liquidusTemperatureKelvin = 0.0f,
+            .meltPercolationThreshold = 0.0f,
+            .hasNearbyMoltenFluid = false,
+        };
+        CachedDynamicChunkBase fastBase{};
+        fastBase.chunk = {0.0f, 0.0f, 4.0f, 0.0f};
+        fastBase.hasAnyBlendedCell = true;
+        fastBase.continuousHeightfieldTemplates.assign(continuousHeightfieldPaddedElevationCount, cellTemplate);
+        fastBase.continuousHeightfieldMagmaVertices.assign(continuousHeightfieldPaddedElevationCount, magmaVertex);
+        CachedSurfaceChunkGeometry fastBaked{};
+        bakeDynamicMagmaHeightfieldFromStaticBase(fastBaked, fastBase, flow, nullptr, radiusMeters);
+        constexpr std::size_t probeVertexIndex = 8U * heightfieldVerticesPerSide + 8U;
+        constexpr std::size_t temperatureBaseWord = 2U + heightfieldPaddedElevationWords;
+        constexpr std::size_t albedoBaseWord = temperatureBaseWord + heightfieldVertexAttributeWords;
         const std::uint32_t generalWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(generalOut));
-        const std::uint32_t fastWordA = std::bit_cast<std::uint32_t>(packSampledCellTemperatureWord(fastOut));
+        const std::uint32_t fastWordA = std::bit_cast<std::uint32_t>(
+            loadBakedHeightfieldScalar(fastBaked.heightfieldRoofWords, temperatureBaseWord, probeVertexIndex));
         const std::uint32_t generalWordB = std::bit_cast<std::uint32_t>(generalOut.packedMatteAlbedo);
-        const std::uint32_t fastWordB = std::bit_cast<std::uint32_t>(fastOut.packedMatteAlbedo);
-        return generalWordA == fastWordA && generalWordB == fastWordB &&
-               surfaceOpticalPropertiesEqual(generalOut.opticalProperties, fastOut.opticalProperties);
+        const std::uint32_t fastWordB = std::bit_cast<std::uint32_t>(
+            loadBakedHeightfieldScalar(fastBaked.heightfieldRoofWords, albedoBaseWord, probeVertexIndex));
+        return generalWordA == fastWordA && generalWordB == fastWordB;
     };
 
     // 1. Hot 1500 K magma flow interior over snowy base cell.
@@ -2384,8 +2311,7 @@ struct SharedEdgeAuditMetrics {
         .baseOpticalProperties = snowyBaseOptical,
     };
     SampledSurfaceCell hotGeneral{};
-    SampledSurfaceCell hotFast{};
-    const bool hotParity = compareFastAndGeneral(magmaFlow, hotInteriorTemplate, snowyBaseCell, hotGeneral, hotFast);
+    const bool hotParity = compareFastAndGeneral(magmaFlow, hotInteriorTemplate, snowyBaseCell, hotGeneral);
     const bool hotCleared = unpackSurfaceSnowIceCoverFromSafeFloat(hotGeneral.packedMatteAlbedo) == 0.0f &&
                             hotGeneral.opticalProperties.snowIceCover == 0.0f &&
                             hotGeneral.opticalProperties.wetness == 0.0f;
@@ -2397,9 +2323,8 @@ struct SharedEdgeAuditMetrics {
     quenchedFlow.bulkTemperatureKelvin = {750.0f, 750.0f, 750.0f, 750.0f};
     quenchedFlow.liquidMassFraction = {0.0f, 0.0f, 0.0f, 0.0f};
     SampledSurfaceCell quenchedGeneral{};
-    SampledSurfaceCell quenchedFast{};
     const bool quenchedParity =
-        compareFastAndGeneral(quenchedFlow, hotInteriorTemplate, snowyBaseCell, quenchedGeneral, quenchedFast);
+        compareFastAndGeneral(quenchedFlow, hotInteriorTemplate, snowyBaseCell, quenchedGeneral);
     const bool quenchedCleared = unpackSurfaceSnowIceCoverFromSafeFloat(quenchedGeneral.packedMatteAlbedo) == 0.0f &&
                                  quenchedGeneral.opticalProperties.snowIceCover == 0.0f &&
                                  quenchedGeneral.opticalProperties.wetness == 0.0f &&
@@ -2408,9 +2333,7 @@ struct SharedEdgeAuditMetrics {
     DynamicFlowCellTemplate partialEdgeTemplate = hotInteriorTemplate;
     partialEdgeTemplate.blendWeight = 0.5f;
     SampledSurfaceCell edgeGeneral{};
-    SampledSurfaceCell edgeFast{};
-    const bool edgeParity =
-        compareFastAndGeneral(quenchedFlow, partialEdgeTemplate, snowyBaseCell, edgeGeneral, edgeFast);
+    const bool edgeParity = compareFastAndGeneral(quenchedFlow, partialEdgeTemplate, snowyBaseCell, edgeGeneral);
     const bool edgeCleared = unpackSurfaceSnowIceCoverFromSafeFloat(edgeGeneral.packedMatteAlbedo) == 0.0f &&
                              edgeGeneral.opticalProperties.wetness == 0.0f;
 
@@ -2419,8 +2342,7 @@ struct SharedEdgeAuditMetrics {
     outerTemplate.southWestIndex = invalidLocalFlowCellIndex;
     outerTemplate.baseMoltenBulkTemperatureKelvin = 1480.0f;
     SampledSurfaceCell outerGeneral{};
-    SampledSurfaceCell outerFast{};
-    const bool outerParity = compareFastAndGeneral(magmaFlow, outerTemplate, snowyBaseCell, outerGeneral, outerFast);
+    const bool outerParity = compareFastAndGeneral(magmaFlow, outerTemplate, snowyBaseCell, outerGeneral);
     const bool outerCleared = unpackSurfaceSnowIceCoverFromSafeFloat(outerGeneral.packedMatteAlbedo) == 0.0f &&
                               outerGeneral.opticalProperties.wetness == 0.0f;
 
@@ -2431,8 +2353,7 @@ struct SharedEdgeAuditMetrics {
     DynamicFlowCellTemplate dryTemplate = hotInteriorTemplate;
     dryTemplate.blendWeight = 0.0f;
     SampledSurfaceCell dryGeneral{};
-    SampledSurfaceCell dryFast{};
-    const bool dryParity = compareFastAndGeneral(dryFlow, dryTemplate, snowyBaseCell, dryGeneral, dryFast);
+    const bool dryParity = compareFastAndGeneral(dryFlow, dryTemplate, snowyBaseCell, dryGeneral);
     const bool dryPreserved = unpackSurfaceSnowIceCoverFromSafeFloat(dryGeneral.packedMatteAlbedo) == 1.0f &&
                               dryGeneral.opticalProperties.snowIceCover == 1.0f;
 
@@ -2505,7 +2426,7 @@ struct SharedEdgeAuditMetrics {
             waterShore, cellTemplate, baseCell, albedoCache, &evaluatedElevationMeters, &cellWaterSample, true);
         double resolvedOpaqueElevationMeters = 0.0;
         const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
-            evaluatedCell, evaluatedElevationMeters, cellWaterSample, true, &resolvedOpaqueElevationMeters);
+            evaluatedCell, evaluatedElevationMeters, cellWaterSample, &resolvedOpaqueElevationMeters);
         const double cellElevationError = std::abs(resolvedOpaqueElevationMeters - continuousBedElevationMeters);
         maximumPassOneErrorMeters = std::max(maximumPassOneErrorMeters, cellElevationError);
         passOneContinuous = passOneContinuous && cellElevationError < 1.0e-6 &&
@@ -2514,7 +2435,7 @@ struct SharedEdgeAuditMetrics {
         TranslucentWaterSample cornerWaterSample{};
         const float rawCornerElevationMeters =
             evaluateDynamicFlowCornerElevationMeters(waterShore, cellTemplate, &cornerWaterSample, false);
-        const double resolvedCornerElevationMeters = resolveMixedChunkOpaqueCornerElevationMeters(
+        const double resolvedCornerElevationMeters = resolveOpaquePassElevationForTranslucentWater(
             static_cast<double>(rawCornerElevationMeters), cornerWaterSample);
         const double cornerElevationError = std::abs(resolvedCornerElevationMeters - continuousBedElevationMeters);
         maximumPassOneErrorMeters = std::max(maximumPassOneErrorMeters, cornerElevationError);
@@ -2548,14 +2469,14 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
-// Regression checks for Krok 1 review fixes:
-// 1. > 96 staleHighSpeedMode chunks converge cleanly under allowProgressiveStreaming = true without livelock.
+// Regression checks for progressive streaming & decoupled shore-wetting:
+// 1. > 96 4 m continuous heightfield chunks converge cleanly under allowProgressiveStreaming = true without livelock.
 // 2. Decoupled shore-wetting parity: (a) calm dry beach at waterReference + 0.15 m with mobileDepth == 0 keeps
 //    omitOpaqueRoofPass == true with zero spurious wetting, (b) dry sub-waterline coastal depression (rawHeight < 0)
 //    stays strictly dry matching evaluateDynamicFlowCell, (c) > 6 m tsunami flooding a dry terrace wets cleanly, and
-//    (d) border-only 4 m waterWallWords chunks are suppressed under progressive fallback ancestors.
-[[nodiscard]] bool verifyProgressiveStaleConvergenceAndDecoupledShoreWetting(HighReliefColumnFixture& fixture) {
-    // 1. > 96 staleHighSpeedMode chunks under progressive streaming.
+//    (d) waterSurfaceWords-only 4 m decoupled entries are suppressed under progressive fallback ancestors.
+[[nodiscard]] bool verifyProgressiveStreamingAndDecoupledShoreWetting(HighReliefColumnFixture& fixture) {
+    // 1. > 96 4 m continuous heightfield chunks under progressive streaming.
     SurfaceExplorer streamingExplorer = placeSurfaceExplorer(fixture.siteDirection);
     alignTerrainChart(streamingExplorer, fixture.radiusMeters);
     streamingExplorer.flying = true;
@@ -2575,13 +2496,13 @@ struct SharedEdgeAuditMetrics {
     std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
     std::size_t remeshedCount = 0U;
 
-    const auto allEntriesMatchMode = [&](SurfaceChunkRoofKind expectedKind, bool expectedHighSpeed) noexcept {
+    const auto allEntriesAreHeightfields = [&]() noexcept {
         if (resolvedEntries.size() != fineChunks.size()) {
             return false;
         }
         for (const CachedSurfaceChunkGeometry* entry : resolvedEntries) {
-            if (entry == nullptr || entry->roofKind != expectedKind ||
-                entry->bakedAsHighSpeedHeightfield != expectedHighSpeed) {
+            if (entry == nullptr || entry->roofKind != SurfaceChunkRoofKind::Heightfield ||
+                entry->heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) {
                 return false;
             }
         }
@@ -2591,48 +2512,32 @@ struct SharedEdgeAuditMetrics {
     progressiveCache.beginFrame(0.0, true);
     progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
                                          resolvedEntries, remeshedCount);
-    const bool initialMixedReady =
-        remeshedCount == fineChunks.size() && allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false);
+    const bool initialHeightfieldsReady = remeshedCount == fineChunks.size() && allEntriesAreHeightfields();
 
-    streamingExplorer.lastObservedFlightVelocityMetersPerSecond = {250.0, 0.0};
-    int fastConvergenceFrames = 0;
-    bool fastFirstFrameBudgeted = false;
+    std::vector<glm::vec4> shiftedFineChunks;
+    shiftedFineChunks.reserve(128U);
+    for (int rowIndex = 0; rowIndex < 8; ++rowIndex) {
+        for (int columnIndex = 0; columnIndex < 16; ++columnIndex) {
+            shiftedFineChunks.emplace_back(static_cast<float>(256 + columnIndex * 4), static_cast<float>(rowIndex * 4),
+                                           4.0f, 0.0f);
+        }
+    }
+    int progressiveConvergenceFrames = 0;
     for (int frameIndex = 1; frameIndex <= 6; ++frameIndex) {
         progressiveCache.beginFrame(static_cast<double>(frameIndex) * 0.016, true);
-        progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(),
-                                             nullptr, resolvedEntries, remeshedCount);
-        if (frameIndex == 1) {
-            fastFirstFrameBudgeted = remeshedCount > 0U && remeshedCount <= staticProgressiveChunkBudgetPerFrame &&
-                                     resolvedEntries.size() == fineChunks.size();
-        }
-        if (allEntriesMatchMode(SurfaceChunkRoofKind::Heightfield, true)) {
-            fastConvergenceFrames = frameIndex;
+        progressiveCache.resolveStaticChunks(shiftedFineChunks, streamingExplorer, fixture.radiusMeters,
+                                             baseRelief.get(), nullptr, resolvedEntries, remeshedCount);
+        if (allEntriesAreHeightfields()) {
+            progressiveConvergenceFrames = frameIndex;
             break;
         }
     }
     progressiveCache.beginFrame(0.20, true);
-    progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
-                                         resolvedEntries, remeshedCount);
-    const bool fastSteadyIdle = remeshedCount == 0U && allEntriesMatchMode(SurfaceChunkRoofKind::Heightfield, true);
-
-    streamingExplorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
-    int slowConvergenceFrames = 0;
-    for (int frameIndex = 1; frameIndex <= 6; ++frameIndex) {
-        progressiveCache.beginFrame(0.30 + static_cast<double>(frameIndex) * 0.016, true);
-        progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(),
-                                             nullptr, resolvedEntries, remeshedCount);
-        if (allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false)) {
-            slowConvergenceFrames = frameIndex;
-            break;
-        }
-    }
-    progressiveCache.beginFrame(0.50, true);
-    progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
-                                         resolvedEntries, remeshedCount);
-    const bool slowSteadyIdle = remeshedCount == 0U && allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false);
-    const bool progressiveStalePassed = initialMixedReady && fastFirstFrameBudgeted && fastConvergenceFrames > 0 &&
-                                        fastConvergenceFrames <= 4 && fastSteadyIdle && slowConvergenceFrames > 0 &&
-                                        slowConvergenceFrames <= 4 && slowSteadyIdle;
+    progressiveCache.resolveStaticChunks(shiftedFineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(),
+                                         nullptr, resolvedEntries, remeshedCount);
+    const bool steadyIdle = remeshedCount == 0U && allEntriesAreHeightfields();
+    const bool progressiveStreamingPassed =
+        initialHeightfieldsReady && progressiveConvergenceFrames > 0 && progressiveConvergenceFrames <= 6 && steadyIdle;
 
     // 2a & 2b. Direct cell-level parity: dry beach at waterReference + 0.15 m with mobileDepth == 0 (no spurious
     // wetting)
@@ -2642,7 +2547,7 @@ struct SharedEdgeAuditMetrics {
         .column = makeSurfaceVoxelColumn(12.15),
         .surfaceTemperatureKelvin = 288.0f,
         .matteAlbedoRgb = dryBeachAlbedo,
-        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryBeachAlbedo, 0.0f, false, 0.0f),
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryBeachAlbedo, 0.0f, 0.0f),
     };
     const DynamicFlowCellTemplate calmBeachTemplate{
         .southWestIndex = 0U,
@@ -2747,20 +2652,19 @@ struct SharedEdgeAuditMetrics {
         .baseRevision = 1U,
         .revision = 1U,
     };
-    CachedDynamicChunkBase calmVoxelBase{};
-    buildDynamicChunkBase(calmVoxelBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, calmBeachRelief,
+    CachedDynamicChunkBase calmFourMeterBase{};
+    buildDynamicChunkBase(calmFourMeterBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, calmBeachRelief,
                           calmBeachRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer, fixture.radiusMeters);
-    CachedDynamicChunkBase calmHeightfieldBase{};
-    buildDynamicContinuousHeightfieldBase(calmHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f},
-                                          *calmBeachRelief.planetaryCells, *calmBeachFlow, beachExplorer,
+    CachedDynamicChunkBase calmEightMeterBase{};
+    buildDynamicContinuousHeightfieldBase(calmEightMeterBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, calmBeachRelief,
+                                          calmBeachRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer,
                                           fixture.radiusMeters);
-    CachedSurfaceChunkGeometry calmVoxelBaked{};
-    bakeDynamicWaterVoxelFromStaticBase(calmVoxelBaked, calmVoxelBase, calmBeachRelief.planetaryCells.get(),
-                                        *calmBeachFlow, fixture.radiusMeters, true);
-    CachedSurfaceChunkGeometry calmHeightfieldBaked{};
-    bakeDynamicWaterHeightfieldFromStaticBase(calmHeightfieldBaked, calmHeightfieldBase, *calmBeachFlow, true);
+    CachedSurfaceChunkGeometry calmFourMeterBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(calmFourMeterBaked, calmFourMeterBase, *calmBeachFlow, true);
+    CachedSurfaceChunkGeometry calmEightMeterBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(calmEightMeterBaked, calmEightMeterBase, *calmBeachFlow, true);
     const bool calmChunkStaticCacheHitPassed =
-        calmVoxelBaked.omitOpaqueRoofPass && calmHeightfieldBaked.omitOpaqueRoofPass;
+        calmFourMeterBaked.omitOpaqueRoofPass && calmEightMeterBaked.omitOpaqueRoofPass;
 
     // 2b. Dry sub-waterline coastal depression (rawHeight = -1.5 m < 0) bordering a drained initially-water cell
     //     (wetCornerWeight = 0.25 -> effectiveBlend > 0, mobileDepth == 0 -> isDryCoastalWaterCell == true).
@@ -2801,12 +2705,12 @@ struct SharedEdgeAuditMetrics {
         .baseRevision = 1U,
         .revision = 1U,
     };
-    CachedDynamicChunkBase terraceVoxelBase{};
-    buildDynamicChunkBase(terraceVoxelBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, terraceRelief,
+    CachedDynamicChunkBase terraceFourMeterBase{};
+    buildDynamicChunkBase(terraceFourMeterBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, terraceRelief,
                           terraceRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer, fixture.radiusMeters);
-    CachedDynamicChunkBase terraceHeightfieldBase{};
-    buildDynamicContinuousHeightfieldBase(terraceHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f},
-                                          *terraceRelief.planetaryCells, *calmBeachFlow, beachExplorer,
+    CachedDynamicChunkBase terraceEightMeterBase{};
+    buildDynamicContinuousHeightfieldBase(terraceEightMeterBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, terraceRelief,
+                                          terraceRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer,
                                           fixture.radiusMeters);
     auto tsunamiFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmBeachFlow);
     tsunamiFlow->patchRevision = 2U;
@@ -2814,48 +2718,42 @@ struct SharedEdgeAuditMetrics {
     tsunamiFlow->mobileDepthMeters.assign(patchCells, 2.0f);
     tsunamiFlow->maximumElevationMeters = 22.0;
     tsunamiFlow->peakWaveHeightMeters = 10.0;
-    CachedSurfaceChunkGeometry tsunamiVoxelBaked{};
-    bakeDynamicWaterVoxelFromStaticBase(tsunamiVoxelBaked, terraceVoxelBase, terraceRelief.planetaryCells.get(),
-                                        *tsunamiFlow, fixture.radiusMeters, true);
-    CachedSurfaceChunkGeometry tsunamiHeightfieldBaked{};
-    bakeDynamicWaterHeightfieldFromStaticBase(tsunamiHeightfieldBaked, terraceHeightfieldBase, *tsunamiFlow, true);
+    CachedSurfaceChunkGeometry tsunamiFourMeterBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(tsunamiFourMeterBaked, terraceFourMeterBase, *tsunamiFlow, true);
+    CachedSurfaceChunkGeometry tsunamiEightMeterBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(tsunamiEightMeterBaked, terraceEightMeterBase, *tsunamiFlow, true);
     const bool highTsunamiWettedPassed =
-        terraceVoxelBase.staticWaterVoxelOpaquePass &&
-        !terraceVoxelBase.staticWaterVoxelOpaquePass->hasPotentialDynamicShoreWetting &&
-        terraceHeightfieldBase.staticWaterHeightfieldOpaquePass &&
-        !terraceHeightfieldBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
-        !tsunamiVoxelBaked.omitOpaqueRoofPass && !tsunamiHeightfieldBaked.omitOpaqueRoofPass &&
-        !tsunamiVoxelBaked.waterVoxelRoofWords.empty() && !tsunamiHeightfieldBaked.waterSurfaceWords.empty();
+        terraceFourMeterBase.staticWaterHeightfieldOpaquePass &&
+        !terraceFourMeterBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
+        terraceEightMeterBase.staticWaterHeightfieldOpaquePass &&
+        !terraceEightMeterBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
+        !tsunamiFourMeterBaked.omitOpaqueRoofPass && !tsunamiEightMeterBaked.omitOpaqueRoofPass &&
+        !tsunamiFourMeterBaked.waterSurfaceWords.empty() && !tsunamiEightMeterBaked.waterSurfaceWords.empty();
 
-    // 2d. Advisory #4: border-only 4 m waterWallWords entry is suppressed under progressive fallback ancestors.
-    CachedSurfaceChunkGeometry borderOnlyWaterWallEntry{};
-    borderOnlyWaterWallEntry.omitOpaqueRoofPass = true;
-    borderOnlyWaterWallEntry.waterWallWords = {
-        glm::vec4{12.0f, 4.0f, 12.0f, 8.0f},
-        glm::vec4{0.0f, 0.0f, 1.0f, 1.0f},
-        glm::vec4{0.0f, 0.25f, 0.0f, 0.0f},
-        glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
-    };
+    // 2d. Decoupled waterSurfaceWords-only 4 m entry is suppressed cleanly under progressive fallback ancestors.
+    CachedSurfaceChunkGeometry decoupledWaterOnlyEntry{};
+    decoupledWaterOnlyEntry.omitOpaqueRoofPass = true;
+    decoupledWaterOnlyEntry.waterSurfaceWords.assign(waterSurfaceChunkDrawWords, glm::vec4{0.0f});
+    decoupledWaterOnlyEntry.waterSurfaceWords[0U] = glm::vec4{8.0f, 4.0f, 4.0f, 0.0f};
     glm::vec4 recoveredChunk{};
-    std::vector<const CachedSurfaceChunkGeometry*> wallFilterList{&borderOnlyWaterWallEntry};
+    std::vector<const CachedSurfaceChunkGeometry*> waterFilterList{&decoupledWaterOnlyEntry};
     const std::array<SurfaceChunkCacheKey, 1U> fallbackCover{
         SurfaceChunkCacheKey{.westMeters = 0, .northMeters = 0, .edgeMeters = 128, .encodedEdgeFlags = 0U},
     };
-    const bool wallHeaderRecovered = readCachedSurfaceEntryChunkHeader(borderOnlyWaterWallEntry, recoveredChunk) &&
-                                     recoveredChunk == glm::vec4{8.0f, 4.0f, 4.0f, 0.0f};
-    filterEntriesCoveredByStaticFallback(wallFilterList, fallbackCover);
-    const bool borderWaterWallSuppressedPassed = wallHeaderRecovered && wallFilterList.empty();
+    const bool waterHeaderRecovered = readCachedSurfaceEntryChunkHeader(decoupledWaterOnlyEntry, recoveredChunk) &&
+                                      recoveredChunk == glm::vec4{8.0f, 4.0f, 4.0f, 0.0f};
+    filterEntriesCoveredByStaticFallback(waterFilterList, fallbackCover);
+    const bool decoupledWaterSuppressedPassed = waterHeaderRecovered && waterFilterList.empty();
 
-    const bool passed = progressiveStalePassed && calmBeachCellPassed && calmChunkStaticCacheHitPassed &&
-                        subWaterlineDepressionDryPassed && highTsunamiWettedPassed && borderWaterWallSuppressedPassed;
-    std::printf("  [krok1-review-fixes] staleProgressive=%d(fast=%df slow=%df) calmBeach=%d/%d subWaterlineDry=%d "
-                "tsunamiTerrace=%d borderWaterWallFallback=%d\n",
-                progressiveStalePassed ? 1 : 0, fastConvergenceFrames, slowConvergenceFrames,
-                calmBeachCellPassed ? 1 : 0, calmChunkStaticCacheHitPassed ? 1 : 0,
-                subWaterlineDepressionDryPassed ? 1 : 0, highTsunamiWettedPassed ? 1 : 0,
-                borderWaterWallSuppressedPassed ? 1 : 0);
+    const bool passed = progressiveStreamingPassed && calmBeachCellPassed && calmChunkStaticCacheHitPassed &&
+                        subWaterlineDepressionDryPassed && highTsunamiWettedPassed && decoupledWaterSuppressedPassed;
+    std::printf("  [progressive-shore-wetting] streaming=%d(frames=%d) calmBeach=%d/%d subWaterlineDry=%d "
+                "tsunamiTerrace=%d decoupledWaterFallback=%d\n",
+                progressiveStreamingPassed ? 1 : 0, progressiveConvergenceFrames, calmBeachCellPassed ? 1 : 0,
+                calmChunkStaticCacheHitPassed ? 1 : 0, subWaterlineDepressionDryPassed ? 1 : 0,
+                highTsunamiWettedPassed ? 1 : 0, decoupledWaterSuppressedPassed ? 1 : 0);
     if (!passed) {
-        std::fprintf(stderr, "[krok1-review-fixes] FAILED.\n");
+        std::fprintf(stderr, "[progressive-shore-wetting] FAILED.\n");
     }
     return passed;
 }
@@ -2948,10 +2846,9 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
-           verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts() &&
-           verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts() &&
-           verifyWaterShorelinePassContinuityAndWetOnlyElevation() &&
-           verifyProgressiveStaleConvergenceAndDecoupledShoreWetting(highReliefFixture);
+           verifyHeightfieldCompactionAndCachingContracts() && verifyZeroWordSurfaceAttributePackingContract() &&
+           verifyVolcanicAndDynamicMagmaOpticalContracts() && verifyWaterShorelinePassContinuityAndWetOnlyElevation() &&
+           verifyProgressiveStreamingAndDecoupledShoreWetting(highReliefFixture);
 }
 
 } // namespace derivean::application::test

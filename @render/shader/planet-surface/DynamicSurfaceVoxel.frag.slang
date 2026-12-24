@@ -116,6 +116,6 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     );
 
     return resolveSurfaceDisplayOutput(
-        voxelRadiance, 1.0, uniforms.cameraExposureScale, uniforms.geomorphAndOutputParameters.z > 0.5
+        voxelRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5
     );
 }

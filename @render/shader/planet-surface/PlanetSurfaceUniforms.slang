@@ -20,23 +20,21 @@ struct PlanetSurfaceUniforms {
     // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).
     float4 localObserverAndSolarRadiusRadians;
     uint4 surfaceGrid; // xy: origin in cells, z: cells per meter, w: terrain pass.
-    uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs.
+    uint4 regionalGeometry; // x: gap offset, y: solar shadow possible, z: heightfield offset, w: uniform/transition roofs.
     EclipseGeometry localEclipseGeometry;
     float4 flashlightOriginOffsetAndRangeMeters;
     float4 flashlightDirectionAndPower;
     float4 flashlightConeAndReferenceDistance;
-    uint voxelGridVisible;
-    uint gapOffset;
-    uint heightfieldOffset;
     float cameraExposureScale;
+    float linearHdrOutput; // > 0.5 selects linear HDR radiance output.
+    float reservedOutputPaddingZero;
+    float reservedOutputPaddingOne;
     // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
     // z: skin cooling gate start (K), w: skin cooling gate end (K).
     float4 ambientMoltenSkinParameters;
     // xyz: local Moon unit direction (east, up, south), w: physical dark-adapted lunar irradiance scale.
     float4 localMoonDirectionAndIrradianceScale;
     SurfaceClipmapUniforms surfaceClipmap;
-    // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
-    float4 geomorphAndOutputParameters;
     // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending,
     // w: lunar eclipse umbra depth in [0.0, 1.0] for coppery-red terrestrial umbra tinting.
     float4 cascadeAnchorSurfacePointAndReserved;
@@ -54,11 +52,10 @@ struct PlanetSurfaceVertexOutput {
     float3 materialCoordinatesMeters : TEXCOORD1;
     float4 matteAlbedoAndOcclusion : TEXCOORD2;
     float2 liquidWaterAndGrainScale : TEXCOORD3;
-    nointerpolation uint materialFaceAxis : TEXCOORD4;
-    float4 emissionRadianceAndTemperature : TEXCOORD5;
-    float3 surfaceOffsetFromEyeMeters : TEXCOORD6;
-    float3 planetCenteredPosition : TEXCOORD7;
-    float4 surfaceOpticalChannels : TEXCOORD8;
+    float4 emissionRadianceAndTemperature : TEXCOORD4;
+    float3 surfaceOffsetFromEyeMeters : TEXCOORD5;
+    float3 planetCenteredPosition : TEXCOORD6;
+    float4 surfaceOpticalChannels : TEXCOORD7;
 };
 
 struct PlanetSurfaceSkyUniforms {

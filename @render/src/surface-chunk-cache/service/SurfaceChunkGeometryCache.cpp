@@ -2,7 +2,6 @@
 
 #include "surface-chunk-cache/fn/AdvanceSurfaceChunkMorphTransitions.hpp"
 #include "surface-chunk-cache/fn/BakeMissingStaticSurfaceChunks.hpp"
-#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
@@ -95,15 +94,11 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 
-    evictStaleStaticWaterHeightfieldSkirts(staticChunks, context.planetary, staticEntries_, activeTransitionKeys_,
-                                           totalStaticEstimatedBytes_);
-
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<CachedSurfaceChunkGeometry*> warmResolvedEntries;
-    collectMissingAndStaleStaticSurfaceChunks(
-        staticChunks, staticEntries_, context.magmaCrustContext, missingChunks, missingKeys, &warmResolvedEntries,
-        !context.uniformPlanet && canUseHighSpeedFineHeightfield(explorer, relief, context.planetary));
+    collectMissingAndStaleStaticSurfaceChunks(staticChunks, staticEntries_, context.magmaCrustContext, missingChunks,
+                                              missingKeys, &warmResolvedEntries);
 
     const auto bakeAndCommitBatch = [&](std::span<const glm::vec4> batchChunks,
                                         std::span<const SurfaceChunkCacheKey> batchKeys) {
@@ -198,9 +193,8 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
     std::vector<SurfaceChunkCacheKey> activeKeys;
     std::vector<glm::vec4> activeChunks;
     std::vector<const CachedDynamicChunkBase*> activeBases;
-    partitionDynamicChunkCandidates(dynamicCandidates, planetary, frameCounter_, dynamicBases_, dynamicBakedEntries_,
-                                    staticFallbackChunksOut, activeKeys, activeChunks, activeBases,
-                                    &lastDeferredDynamicKeys_);
+    partitionDynamicChunkCandidates(dynamicCandidates, frameCounter_, dynamicBases_, staticFallbackChunksOut,
+                                    activeKeys, activeChunks, activeBases, &lastDeferredDynamicKeys_);
     if (skipDynamicWaterPass && localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
         collectStaticOpaqueEntriesWhenWaterPassSkipped(activeChunks, activeBases, staticFallbackChunksOut,
                                                        resolvedStaticOpaqueEntriesOut);

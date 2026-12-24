@@ -97,7 +97,6 @@ double resolveOpaquePassElevationForTranslucentWater(double originalElevationMet
 SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSurfaceCell& originalCell,
                                                                  double originalElevationMeters,
                                                                  const TranslucentWaterSample& waterSample,
-                                                                 bool emitFloatingIceKeelGap,
                                                                  double* opaqueElevationMetersOut) noexcept {
     if (!waterSample.hasWater) {
         const double dryElevationMeters =
@@ -115,8 +114,8 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
             dryCell.column = dryColumn;
         }
         if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryCell.matteAlbedoRgb, 0.0f, false,
-                                                                          dryCell.opticalProperties.snowIceCover);
+            dryCell.packedMatteAlbedo =
+                packSurfaceMatteAlbedoToSafeFloat(dryCell.matteAlbedoRgb, 0.0f, dryCell.opticalProperties.snowIceCover);
         }
         return dryCell;
     }
@@ -128,19 +127,7 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
     if (waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold) {
         const double iceTopElevationMeters =
             waterSample.liquidWaterElevationMeters + std::max(0.0, waterSample.seaIceFreeboardDeltaMeters);
-        SurfaceVoxelColumn iceColumn = makeSurfaceVoxelColumn(iceTopElevationMeters);
-        if (emitFloatingIceKeelGap) {
-            const double keelBottomElevationMeters =
-                std::max(clampedSeabedElevationMeters,
-                         waterSample.liquidWaterElevationMeters - std::max(0.0, waterSample.seaIceDraftMeters));
-            const std::int32_t seabedFloorLayer = makeSurfaceVoxelColumn(clampedSeabedElevationMeters).topLayer;
-            const std::int32_t keelCeilingLayer =
-                std::min(makeSurfaceVoxelColumn(keelBottomElevationMeters).topLayer, iceColumn.topLayer - 1);
-            if (keelCeilingLayer > seabedFloorLayer + 1) {
-                iceColumn.floorLayer = seabedFloorLayer;
-                iceColumn.ceilingLayer = keelCeilingLayer;
-            }
-        }
+        const SurfaceVoxelColumn iceColumn = makeSurfaceVoxelColumn(iceTopElevationMeters);
         const glm::vec3 seaIceAlbedoRgb =
             glm::dot(waterSample.seaIceSurfaceAlbedoRgb, waterSample.seaIceSurfaceAlbedoRgb) > 1.0e-12f
                 ? waterSample.seaIceSurfaceAlbedoRgb
@@ -158,9 +145,8 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
             .surfaceTemperatureKelvin = originalCell.surfaceTemperatureKelvin,
             .matteAlbedoRgb = seaIceAlbedoRgb,
             .packedMatteAlbedo =
-                packSurfaceMatteAlbedoToSafeFloat(seaIceAlbedoRgb, 0.0f, false, iceOpticalProperties.snowIceCover),
-            .stratigraphy = StratigraphicWallProfile{},
-            .packedGapFloorAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f, false),
+                packSurfaceMatteAlbedoToSafeFloat(seaIceAlbedoRgb, 0.0f, iceOpticalProperties.snowIceCover),
+            .packedGapFloorAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f),
             .opticalProperties = iceOpticalProperties,
         };
     }
@@ -180,15 +166,13 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         .column = seabedColumn,
         .surfaceTemperatureKelvin = originalCell.surfaceTemperatureKelvin,
         .matteAlbedoRgb = seabedAlbedoRgb,
-        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f, false),
-        .stratigraphy = StratigraphicWallProfile{},
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f),
         .opticalProperties = seabedOpticalProperties,
     };
 }
 
 SampledSurfaceCell resolveOpaquePassCellFromMaterialSample(const SurfaceMaterialSample& materialSample,
-                                                           double originalElevationMeters, bool includeStratigraphy,
-                                                           bool emitFloatingIceKeelGap,
+                                                           double originalElevationMeters,
                                                            TranslucentWaterSample* waterSampleOut,
                                                            double* opaqueElevationMetersOut) noexcept {
     const TranslucentWaterSample waterSample = makeTranslucentWaterSampleFromDecomposition(
@@ -201,14 +185,12 @@ SampledSurfaceCell resolveOpaquePassCellFromMaterialSample(const SurfaceMaterial
         .column = materialSample.column,
         .surfaceTemperatureKelvin = materialSample.surfaceTemperatureKelvin,
         .matteAlbedoRgb = materialSample.matteAlbedoRgb,
-        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(materialSample.matteAlbedoRgb, 0.0f, false,
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(materialSample.matteAlbedoRgb, 0.0f,
                                                                materialSample.opticalProperties.snowIceCover),
-        .stratigraphy = includeStratigraphy ? makeStratigraphicWallProfile(materialSample.stratigraphy)
-                                            : StratigraphicWallProfile{},
         .opticalProperties = materialSample.opticalProperties,
     };
     return resolveOpaquePassSolidCellForTranslucentWater(rawCell, originalElevationMeters, waterSample,
-                                                         emitFloatingIceKeelGap, opaqueElevationMetersOut);
+                                                         opaqueElevationMetersOut);
 }
 
 } // namespace derivean::render::world

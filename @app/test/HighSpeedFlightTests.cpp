@@ -264,7 +264,7 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                                                          scene.planet.surfaceState().explorer, radiusMeters, true);
                 const bool usedContinuousHeightfield =
                     coarseGeometry.roofKind == render::world::SurfaceChunkRoofKind::Heightfield &&
-                    coarseGeometry.wallWords.empty() && coarseGeometry.mixedRoofWords.empty();
+                    coarseGeometry.heightfieldRoofWords.size() == render::world::heightfieldSurfaceChunkDrawWords;
 
                 std::uint32_t cullingTriangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
                 const engine::surfaceExplorer::SurfaceChunk sampleChunk{0, 0, 256, 0U, 0U};

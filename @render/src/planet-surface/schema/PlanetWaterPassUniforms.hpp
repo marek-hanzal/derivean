@@ -14,8 +14,7 @@ struct alignas(16) PlanetWaterPassUniforms {
     // xyz: normalized camera look direction in chart coordinates, w: reserved (0.0).
     glm::vec4 cameraLookChartAndReserved{0.0f, 0.0f, -1.0f, 0.0f};
     // x: record offset words in surfaceGeometry storage buffer, y: viewportWidthPixels (0 -> full target),
-    // z: viewportHeightPixels (0 -> full target), w: geometry mode (0 = continuous heightfield, 1 = 3D voxel roof,
-    // 2 = 3D translucent vertical water wall).
+    // z: viewportHeightPixels (0 -> full target), w: reserved (0).
     glm::uvec4 waterGeometryOffsets{0U, 0U, 0U, 0U};
 };
 

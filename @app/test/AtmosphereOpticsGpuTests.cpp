@@ -34,6 +34,8 @@
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"

@@ -138,15 +138,14 @@ namespace derivean::render::world::detail {
 }
 
 // Shared exact finalizers ensuring Word A (temperature + optical attributes) and Word B (albedo + snow/water tags)
-// stay bit-for-bit identical between evaluateDynamicFlowCell and evaluateFastDynamicMagmaCell.
+// stay bit-for-bit identical across dynamic flow evaluation paths.
 inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, double outerElevationMeters,
                                         float outerCrustActivityWeight, PackedAlbedoCache& albedoCache) noexcept {
     outerCellInOut.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(outerElevationMeters);
     outerCellInOut.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
         outerCellInOut.opticalProperties, outerCrustActivityWeight, outerCellInOut.surfaceTemperatureKelvin);
     outerCellInOut.packedMatteAlbedo =
-        albedoCache.pack(outerCellInOut.matteAlbedoRgb, 0.0f, false, outerCellInOut.opticalProperties.snowIceCover);
-    outerCellInOut.stratigraphy = StratigraphicWallProfile{};
+        albedoCache.pack(outerCellInOut.matteAlbedoRgb, 0.0f, outerCellInOut.opticalProperties.snowIceCover);
 }
 
 [[nodiscard]] inline SampledSurfaceCell finalizeDryFlowFallbackCell(const SampledSurfaceCell& baseCell,
@@ -157,7 +156,6 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
         dryCell.packedMatteAlbedo =
             albedoCache.pack(dryCell.matteAlbedoRgb,
                              computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
-                             computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition),
                              dryCell.opticalProperties.snowIceCover);
     }
     return dryCell;
@@ -177,7 +175,7 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
         .column = engine::surfaceExplorer::makeSurfaceVoxelColumn(finalElevationMeters),
         .surfaceTemperatureKelvin = finalTemperatureKelvin,
         .matteAlbedoRgb = finalAlbedoRgb,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedoRgb, 0.0f, false, finalOpticalProperties.snowIceCover),
+        .packedMatteAlbedo = albedoCache.pack(finalAlbedoRgb, 0.0f, finalOpticalProperties.snowIceCover),
         .opticalProperties = finalOpticalProperties,
     };
 }
@@ -198,7 +196,7 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
         .column = engine::surfaceExplorer::makeSurfaceVoxelColumn(cellTemplate.baseElevationMeters),
         .surfaceTemperatureKelvin = dryTemperatureKelvin,
         .matteAlbedoRgb = dryAlbedoRgb,
-        .packedMatteAlbedo = albedoCache.pack(dryAlbedoRgb, 0.0f, false, dryOpticalProperties.snowIceCover),
+        .packedMatteAlbedo = albedoCache.pack(dryAlbedoRgb, 0.0f, dryOpticalProperties.snowIceCover),
         .opticalProperties = dryOpticalProperties,
     };
 }

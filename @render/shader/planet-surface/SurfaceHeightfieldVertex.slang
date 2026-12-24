@@ -52,7 +52,6 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.matteAlbedoAndOcclusion = float4(matteAlbedo, 0.0);
     output.liquidWaterAndGrainScale = float2(liquidWaterFraction, mineralGrainScale);
     output.surfaceOpticalChannels = surfaceOpticalChannels;
-    output.materialFaceAxis = 1u;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(temperatureKelvin), temperatureKelvin);
     return output;
@@ -114,7 +113,7 @@ uint resolveHeightfieldRecordWord(uint instanceIdentifier, int cellsPerChunkSide
     const uint paddedElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
     const uint vertexAttributeWords = uint((verticesPerSide * verticesPerSide + 3) / 4);
     const uint heightfieldWords = 2u + paddedElevationWords + 2u * vertexAttributeWords;
-    return resolveSurfaceRecordWord(uniforms.heightfieldOffset, instanceIdentifier, heightfieldWords,
+    return resolveSurfaceRecordWord(uniforms.regionalGeometry.z, instanceIdentifier, heightfieldWords,
                                     useIndirectionTable);
 }
 
