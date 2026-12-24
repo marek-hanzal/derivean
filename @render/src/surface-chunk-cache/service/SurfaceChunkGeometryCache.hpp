@@ -37,8 +37,9 @@ class SurfaceChunkGeometryCache {
 
     // Pass non-negative monotonic displayTimeSeconds to drive lockstep temporal cross-fade even while paused.
     // Negative (default) disables temporal cross-fade for instant synchronous replacement checks.
-    void beginFrame(double displayTimeSeconds = -1.0) noexcept {
+    void beginFrame(double displayTimeSeconds = -1.0, bool allowProgressiveStreaming = false) noexcept {
         ++frameCounter_;
+        allowProgressiveStreaming_ = allowProgressiveStreaming && (displayTimeSeconds >= 0.0);
         if (displayTimeSeconds >= 0.0) {
             displayTimeEnabled_ = true;
             currentDisplayTimeSeconds_ =
@@ -60,7 +61,13 @@ class SurfaceChunkGeometryCache {
                               const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
                               core::WorkQueue* workQueue, std::vector<glm::vec4>& staticFallbackChunksOut,
                               std::vector<const CachedSurfaceChunkGeometry*>& resolvedDynamicEntriesOut,
-                              std::size_t& remeshedDynamicCountOut, bool& dynamicGeometryChangedOut);
+                              std::size_t& remeshedDynamicCountOut, bool& dynamicGeometryChangedOut,
+                              std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut = nullptr,
+                              bool skipDynamicWaterPass = false);
+
+    [[nodiscard]] const std::vector<SurfaceChunkCacheKey>& lastStaticFallbackAncestors() const noexcept {
+        return lastStaticFallbackAncestors_;
+    }
 
     [[nodiscard]] std::uint64_t cacheEpoch() const noexcept {
         return cacheEpoch_;
@@ -87,6 +94,8 @@ class SurfaceChunkGeometryCache {
     std::uint64_t frameCounter_ = 0U;
     double currentDisplayTimeSeconds_ = 0.0;
     bool displayTimeEnabled_ = false;
+    bool allowProgressiveStreaming_ = false;
+    bool progressiveStreamingArmed_ = false;
     std::size_t totalStaticEstimatedBytes_ = 0U;
     std::size_t lastFrameTransitionUpdatedCount_ = 0U;
     std::uint64_t lastDynamicPatchRevision_ = 0U;
@@ -102,6 +111,8 @@ class SurfaceChunkGeometryCache {
     double lastFlowAmbientPercolation_ = 0.0;
     bool hasDynamicBaked_ = false;
     std::vector<SurfaceChunkCacheKey> lastDynamicKeys_;
+    std::vector<SurfaceChunkCacheKey> lastStaticFallbackAncestors_;
+    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> lastDeferredDynamicKeys_;
 
     std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash> staticEntries_;
     std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> activeTransitionKeys_;

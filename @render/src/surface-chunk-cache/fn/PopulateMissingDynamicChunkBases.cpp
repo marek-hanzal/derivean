@@ -3,10 +3,12 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
+#include "surface-chunk-cache/fn/BuildDynamicWaterStaticBase.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
+#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
@@ -17,16 +19,16 @@
 #include <vector>
 
 namespace derivean::render::world {
+using namespace engine::surfaceExplorer;
 
 void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicCandidates,
                                              DynamicChunkBaseMap& dynamicBases,
                                              SurfaceChunkGeometryMap& dynamicBakedEntries, std::uint64_t frameCounter,
-                                             std::uint64_t flowAnchorGeneration,
-                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                             double radiusMeters, const engine::surfaceExplorer::SurfaceRelief& relief,
-                                             const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                             const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                             core::WorkQueue* workQueue) {
+                                             std::uint64_t flowAnchorGeneration, const SurfaceExplorer& explorer,
+                                             double radiusMeters, const SurfaceRelief& relief,
+                                             const PlanetarySurfaceRelief* planetary,
+                                             const LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue,
+                                             std::size_t maximumNewBasesPerFrame) {
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<CachedDynamicChunkBase*> staleAnchorBases;
@@ -42,9 +44,8 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
                 iterator->second.chunk.w = chunk.w;
                 if (iterator->second.staticWaterHeightfieldOpaquePass &&
                     iterator->second.staticWaterHeightfieldOpaquePass->valid) {
-                    if (!iterator->second.staticWaterHeightfieldOpaquePass->heightfieldRoofWords.empty()) {
-                        iterator->second.staticWaterHeightfieldOpaquePass->heightfieldRoofWords[0U].w = chunk.w;
-                    }
+                    static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(
+                        iterator->second.staticWaterHeightfieldOpaquePass->opaqueGeometry, chunk));
                     if (planetary != nullptr && planetary->hasAuthoritativeSeaIce) {
                         std::array<bool, 4U> refreshedBorders{};
                         static_cast<void>(scanHeightfieldTemplatesForFloatingSeaIce(
@@ -71,12 +72,25 @@ void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicC
                                                      radiusMeters)) {
                 buildDynamicContinuousHeightfieldBase(entry, entry.chunk, *planetary, localFlow, explorer,
                                                       radiusMeters);
+            } else if (entry.hasAnyBlendedCell && !entry.checkedStaticWaterOpaquePass &&
+                       localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+                std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+                if (entry.isContinuousHeightfield && planetary != nullptr) {
+                    buildStaticWaterHeightfieldOpaquePassIfEligible(entry, entry.chunk, *planetary, localFlow, explorer,
+                                                                    radiusMeters, hintTriangleIndex);
+                } else if (!entry.isContinuousHeightfield) {
+                    buildStaticWaterVoxelOpaquePassIfEligible(entry, relief, planetary, localFlow, explorer,
+                                                              radiusMeters, hintTriangleIndex);
+                }
             }
             entry.projectedFlowAnchorGeneration = flowAnchorGeneration;
         });
     }
     if (missingChunks.empty()) {
         return;
+    }
+    if (missingChunks.size() > maximumNewBasesPerFrame) {
+        selectBudgetedMissingStaticChunks(missingChunks, missingKeys, explorer.chartMeters, maximumNewBasesPerFrame);
     }
 
     const bool hasLiveBolideCraters =

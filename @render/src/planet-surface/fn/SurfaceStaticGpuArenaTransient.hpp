@@ -29,8 +29,11 @@ namespace derivean::render::world::detail {
     cursor += counts.transitionChunkCount * static_cast<std::uint32_t>(surfaceChunkDrawWords);
     counts.gapOffsetWords = cursor;
     cursor += totals.gapWordCount;
-    counts.waterSurfaceOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
-    cursor += indirectionTableWordCount(counts.waterSurfaceChunkCount);
+    counts.interiorWaterSurfaceOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
+    counts.waterSurfaceOffsetWords = counts.interiorWaterSurfaceOffsetWords;
+    cursor += indirectionTableWordCount(counts.interiorWaterSurfaceChunkCount);
+    counts.shorelineWaterSurfaceOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
+    cursor += indirectionTableWordCount(counts.shorelineWaterSurfaceChunkCount);
     counts.waterVoxelRoofOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
     cursor += indirectionTableWordCount(counts.waterVoxelRoofChunkCount);
     counts.waterWallOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
@@ -81,9 +84,18 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         const auto iterator = arenaState.residentSlots.find(geometryRevision);
         return iterator != arenaState.residentSlots.end() ? &iterator->second : nullptr;
     };
-    writePackedArenaIndirectionTable(writeCursor, counts.waterSurfaceChunkCount, [&](auto&& emit) noexcept {
+    writePackedArenaIndirectionTable(writeCursor, counts.interiorWaterSurfaceChunkCount, [&](auto&& emit) noexcept {
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->waterSurfaceWords.empty()) {
+            if (!entry->waterSurfaceWords.empty() && !entry->waterSurfaceHasDryShorelineVertex) {
+                if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
+                    emit(slot->waterSurfaceBaseWord);
+                }
+            }
+        }
+    });
+    writePackedArenaIndirectionTable(writeCursor, counts.shorelineWaterSurfaceChunkCount, [&](auto&& emit) noexcept {
+        for (const CachedSurfaceChunkGeometry* entry : chunks) {
+            if (!entry->waterSurfaceWords.empty() && entry->waterSurfaceHasDryShorelineVertex) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->waterSurfaceBaseWord);
                 }
@@ -114,7 +126,7 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
     });
     writePackedArenaIndirectionTable(writeCursor, counts.mixedChunkCount, [&](auto&& emit) noexcept {
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Mixed) {
+            if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Mixed) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->roofBaseWord);
                 }
@@ -132,7 +144,8 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
     });
     writePackedArenaIndirectionTable(writeCursor, counts.transitionHeightfieldChunkCount, [&](auto&& emit) noexcept {
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Heightfield && !isRegularIndexedHeightfieldChunk(*entry)) {
+            if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
+                !isRegularIndexedHeightfieldChunk(*entry)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->roofBaseWord);
                 }

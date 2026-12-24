@@ -63,9 +63,10 @@ void appendPackedWaterScalarWords(std::vector<glm::vec4>& destinationOut, const 
                                   std::size_t wordCount);
 
 // Emits a 165-word Pass 2 pure continuous liquid water chunk record when the chunk contains water, or clears
-// destinationOut to 0 bytes when completely dry.
+// destinationOut to 0 bytes when completely dry. Sets hasDryShorelineVertexOut when any interior vertex has
+// waterPresenceWeight < 0.995 so pure-water chunks route to the discard-free Early-Z interior pipeline.
 void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
-                                const TranslucentWaterChunkGrid& waterGrid);
+                                const TranslucentWaterChunkGrid& waterGrid, bool* hasDryShorelineVertexOut = nullptr);
 
 // Lowers floating sea-ice perimeter continuous corners touching any open-water corner in the symmetric 3x3
 // neighborhood of the 19x19 padded grid down to the adjacent open-water elevation (-5 cm below waterline) so

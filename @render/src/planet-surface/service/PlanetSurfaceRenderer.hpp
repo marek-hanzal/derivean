@@ -47,6 +47,8 @@ struct SpaceSkyLayout;
 struct PlanetSurfaceDrawOptions {
     bool showVoxelGrid = false;
     bool daylightEnabled = true;
+    bool waterRenderingVisible = true;
+    bool allowProgressiveChunkStreaming = false;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
@@ -154,6 +156,7 @@ class PlanetSurfaceRenderer {
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 const engine::surfaceExplorer::SurfaceRelief* relief, double displayTimeSeconds,
+                                bool allowProgressiveChunkStreaming, bool waterRenderingVisible,
                                 bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut);
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
@@ -180,15 +183,18 @@ class PlanetSurfaceRenderer {
     std::vector<glm::vec4> staticChunks_;
     std::vector<glm::vec4> dynamicCandidates_;
     std::vector<glm::vec4> staticFallbackChunks_;
-    std::vector<glm::vec4> lastUploadedStaticChunks_;
+    std::vector<std::uint64_t> lastUploadedStaticEntryRevisions_;
+    std::vector<std::uint64_t> lastUploadedDynamicEntryRevisions_;
     std::uint64_t lastUploadedStaticEpoch_ = 0U;
     bool hasUploadedStaticBuffer_ = false;
     bool hasUploadedDynamicBuffer_ = false;
-    std::vector<glm::vec4> pendingUploadedStaticChunks_;
+    std::vector<std::uint64_t> pendingUploadedStaticEntryRevisions_;
+    std::vector<std::uint64_t> pendingUploadedDynamicEntryRevisions_;
     std::uint64_t pendingUploadedStaticEpoch_ = 0U;
     bool hasPendingStaticUpload_ = false;
     bool hasPendingDynamicUpload_ = false;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedStaticEntries_;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicStaticOpaqueEntries_;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicEntries_;
     std::size_t lastRemeshedStaticChunkCount_ = 0U;
     std::size_t lastRemeshedDynamicChunkCount_ = 0U;

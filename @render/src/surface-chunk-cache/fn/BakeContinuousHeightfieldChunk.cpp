@@ -201,7 +201,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     if (initializedWaterGrid) {
         detectNeighborChunkSeaIceBorders(chunk, &planetary, &explorer, radiusMeters, hintTriangleIndex,
                                          sideBordersCombinedSeaIce);
-        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid,
+                                   &output.waterSurfaceHasDryShorelineVertex);
         appendWaterHeightfieldClosureSkirts(output.wallWords, chunk, primaryElevations, primaryTemperatures,
                                             primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }

@@ -41,6 +41,8 @@ struct CachedSurfaceChunkGeometry {
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
     bool bakedAsHighSpeedHeightfield = false;
+    bool waterSurfaceHasDryShorelineVertex = false;
+    bool omitOpaqueRoofPass = false;
     bool transitionActive = false;
 };
 

@@ -6,6 +6,7 @@
 #include "planet-surface/fn/BuildSurfaceIndexGrid.hpp"
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
+#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
@@ -43,8 +44,10 @@ void PlanetSurfaceRenderer::release() noexcept {
     surfacePipeline_ = sdrSurfacePipeline_ = nullptr;
     cullingCache_ = {};
     chunkCache_.clear();
-    lastUploadedStaticChunks_.clear();
-    pendingUploadedStaticChunks_.clear();
+    lastUploadedStaticEntryRevisions_.clear();
+    lastUploadedDynamicEntryRevisions_.clear();
+    pendingUploadedStaticEntryRevisions_.clear();
+    pendingUploadedDynamicEntryRevisions_.clear();
     lastUploadedStaticEpoch_ = pendingUploadedStaticEpoch_ = 0U;
     hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasPendingStaticUpload_ = hasPendingDynamicUpload_ =
         hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
@@ -54,11 +57,13 @@ void PlanetSurfaceRenderer::release() noexcept {
 
 void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explorer, double radiusMeters,
                                                    const SurfaceRelief* relief, double displayTimeSeconds,
+                                                   bool allowProgressiveChunkStreaming, bool waterRenderingVisible,
                                                    bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut) {
     const auto remeshStarted = std::chrono::steady_clock::now();
-    chunkCache_.beginFrame(displayTimeSeconds);
+    chunkCache_.beginFrame(displayTimeSeconds, allowProgressiveChunkStreaming);
     staticChunks_.clear();
     dynamicCandidates_.clear();
+    resolvedDynamicStaticOpaqueEntries_.clear();
     resolvedDynamicEntries_.clear();
     lastRemeshedStaticChunkCount_ = 0U;
     lastRemeshedDynamicChunkCount_ = 0U;
@@ -68,37 +73,36 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
          !relief->localFlow->ambientOnly)
             ? relief->localFlow.get()
             : nullptr;
+    bool dynamicChanged = false;
     if (activeFlow == nullptr) {
         staticChunks_.assign(visibleChunks_.begin(), visibleChunks_.end());
-        dynamicBuffer_.drawCounts = {};
-        hasUploadedDynamicBuffer_ = false;
-        hasPendingDynamicUpload_ = false;
-        dynamicUploadRequiredOut = false;
     } else {
         partitionVisibleSurfaceChunksByLocalFlow(visibleChunks_, *activeFlow, explorer, radiusMeters, staticChunks_,
                                                  dynamicCandidates_);
-        bool dynamicChanged = false;
+        const bool skipDynamicWaterPass =
+            !waterRenderingVisible && activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
         chunkCache_.resolveDynamicChunks(dynamicCandidates_, explorer, radiusMeters, *relief, *activeFlow,
                                          workQueue_.get(), staticFallbackChunks_, resolvedDynamicEntries_,
-                                         lastRemeshedDynamicChunkCount_, dynamicChanged);
+                                         lastRemeshedDynamicChunkCount_, dynamicChanged,
+                                         &resolvedDynamicStaticOpaqueEntries_, skipDynamicWaterPass);
         staticChunks_.insert(staticChunks_.end(), staticFallbackChunks_.begin(), staticFallbackChunks_.end());
-        if (resolvedDynamicEntries_.empty()) {
-            dynamicBuffer_.drawCounts = {};
-            hasUploadedDynamicBuffer_ = false;
-            hasPendingDynamicUpload_ = false;
-            dynamicUploadRequiredOut = false;
-        } else {
-            dynamicUploadRequiredOut = dynamicChanged || !hasUploadedDynamicBuffer_;
-        }
     }
 
     bool staticTransitionsUpdated = false;
     chunkCache_.resolveStaticChunks(staticChunks_, explorer, radiusMeters, relief, workQueue_.get(),
                                     resolvedStaticEntries_, lastRemeshedStaticChunkCount_, &staticTransitionsUpdated);
-    const bool staticUnchanged = hasUploadedStaticBuffer_ && lastRemeshedStaticChunkCount_ == 0U &&
-                                 !staticTransitionsUpdated && lastUploadedStaticEpoch_ == chunkCache_.cacheEpoch() &&
-                                 lastUploadedStaticChunks_ == staticChunks_;
-    staticUploadRequiredOut = !staticUnchanged;
+    if (const auto& fallbackAncestors = chunkCache_.lastStaticFallbackAncestors(); !fallbackAncestors.empty()) {
+        filterEntriesCoveredByStaticFallback(resolvedDynamicEntries_, fallbackAncestors);
+        filterEntriesCoveredByStaticFallback(resolvedDynamicStaticOpaqueEntries_, fallbackAncestors);
+    }
+    resolvedStaticEntries_.insert(resolvedStaticEntries_.end(), resolvedDynamicStaticOpaqueEntries_.begin(),
+                                  resolvedDynamicStaticOpaqueEntries_.end());
+
+    evaluateSurfaceGeometryUploadRequirements(
+        resolvedStaticEntries_, resolvedDynamicEntries_, staticTransitionsUpdated, dynamicChanged,
+        chunkCache_.cacheEpoch(), lastUploadedStaticEpoch_, hasUploadedStaticBuffer_, hasUploadedDynamicBuffer_,
+        hasPendingDynamicUpload_, dynamicBuffer_.drawCounts, lastUploadedStaticEntryRevisions_,
+        lastUploadedDynamicEntryRevisions_, staticUploadRequiredOut, dynamicUploadRequiredOut);
     lastRemeshMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remeshStarted).count();
 }
@@ -155,7 +159,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     bool staticUploadRequired = false;
     bool dynamicUploadRequired = false;
-    prepareSurfaceGeometry(explorer, radiusMeters, relief, preparedFrame.displayTimeSeconds, staticUploadRequired,
+    prepareSurfaceGeometry(explorer, radiusMeters, relief, preparedFrame.displayTimeSeconds,
+                           options.allowProgressiveChunkStreaming, options.waterRenderingVisible, staticUploadRequired,
                            dynamicUploadRequired);
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
@@ -205,11 +210,12 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     if (staticUploadRequired) {
-        pendingUploadedStaticChunks_ = staticChunks_;
+        captureCachedSurfaceEntryRevisions(resolvedStaticEntries_, pendingUploadedStaticEntryRevisions_);
         pendingUploadedStaticEpoch_ = chunkCache_.cacheEpoch();
         hasPendingStaticUpload_ = true;
     }
     if (dynamicUploadRequired) {
+        captureCachedSurfaceEntryRevisions(resolvedDynamicEntries_, pendingUploadedDynamicEntryRevisions_);
         hasPendingDynamicUpload_ = true;
     }
     lastGpuEncodeMilliseconds_ =
@@ -218,19 +224,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 }
 
 void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
-    if (wasSubmitted) {
-        if (hasPendingStaticUpload_) {
-            lastUploadedStaticChunks_ = std::move(pendingUploadedStaticChunks_);
-            lastUploadedStaticEpoch_ = pendingUploadedStaticEpoch_;
-            hasUploadedStaticBuffer_ = true;
-        }
-        if (hasPendingDynamicUpload_) {
-            hasUploadedDynamicBuffer_ = true;
-        }
-    }
-    pendingUploadedStaticChunks_.clear();
-    pendingUploadedStaticEpoch_ = 0U;
-    hasPendingStaticUpload_ = hasPendingDynamicUpload_ = false;
+    finalizePendingSurfaceUploadState(wasSubmitted, hasPendingStaticUpload_, hasPendingDynamicUpload_,
+                                      hasUploadedStaticBuffer_, hasUploadedDynamicBuffer_, lastUploadedStaticEpoch_,
+                                      pendingUploadedStaticEpoch_, lastUploadedStaticEntryRevisions_,
+                                      pendingUploadedStaticEntryRevisions_, lastUploadedDynamicEntryRevisions_,
+                                      pendingUploadedDynamicEntryRevisions_);
     finishSurfaceGeometryGpuBufferSubmission(staticBuffer_, wasSubmitted);
     finishSurfaceGeometryGpuBufferSubmission(dynamicBuffer_, wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);

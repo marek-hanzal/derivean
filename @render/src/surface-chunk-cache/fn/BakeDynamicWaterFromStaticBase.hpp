@@ -2,9 +2,11 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
+#include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/PatchDynamicWaterShoreWetting.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
 #include "surface-chunk-cache/schema/CachedDynamicChunkBase.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -65,29 +67,57 @@ inline void recordTranslucentWaterSampleIfPresent(TranslucentWaterChunkGrid& wat
 inline void bakeDynamicWaterVoxelFromStaticBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                                 const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
                                                 const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                                double radiusMeters) {
+                                                double radiusMeters, bool omitCachedStaticOpaquePass = false) {
     constexpr int cellsPerSide = static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
     constexpr std::size_t sideCells = engine::surfaceExplorer::cellsPerSurfaceChunkSide;
     const auto& staticPass = *base.staticWaterVoxelOpaquePass;
-    output.roofKind = staticPass.roofKind;
-    output.uniformRoofWords = staticPass.uniformRoofWords;
-    output.mixedRoofWords = staticPass.mixedRoofWords;
     output.heightfieldRoofWords.clear();
-    output.gapWords = staticPass.gapWords;
-    output.wallWords = staticPass.wallWords;
     output.waterSurfaceWords.clear();
     output.waterVoxelRoofWords.clear();
     output.waterWallWords.clear();
+    output.waterSurfaceHasDryShorelineVertex = false;
 
     thread_local TranslucentWaterChunkGrid waterGrid{};
     thread_local VoxelWaterChunkSamples voxelWaterSamples{};
+    thread_local SampledChunkCells patchedOpaqueCells{};
     voxelWaterSamples.anyWaterSample = false;
     bool initializedWaterGrid = false;
+    bool anyShoreCellWetted = false;
     for (std::size_t cellIndex = 0U; cellIndex < staticPass.opaqueSolidCells.size(); ++cellIndex) {
         const TranslucentWaterSample cellWaterSample =
             evaluateDynamicIceFreeWaterSampleOnly(localFlow, base.interiorTemplates[cellIndex], false, false);
         recordVoxelWaterInteriorCellSample(voxelWaterSamples, waterGrid, initializedWaterGrid, cellIndex,
                                            cellIndex / sideCells, cellIndex % sideCells, cellWaterSample);
+        if (staticPass.hasPotentialDynamicShoreWetting) {
+            SampledSurfaceCell wettedCell{};
+            if (evaluateDynamicShoreWettedOpaqueCell(base.interiorTemplates[cellIndex],
+                                                     staticPass.opaqueSolidCells[cellIndex], cellWaterSample,
+                                                     wettedCell)) {
+                if (!anyShoreCellWetted) {
+                    patchedOpaqueCells = staticPass.opaqueSolidCells;
+                    anyShoreCellWetted = true;
+                }
+                patchedOpaqueCells[cellIndex] = wettedCell;
+            }
+        }
+    }
+
+    if (anyShoreCellWetted) {
+        output.omitOpaqueRoofPass = false;
+        writePatchedDynamicShoreVoxelOpaquePass(output, base.chunk, staticPass, patchedOpaqueCells);
+    } else if (omitCachedStaticOpaquePass) {
+        output.roofKind = SurfaceChunkRoofKind::Uniform;
+        output.omitOpaqueRoofPass = true;
+        output.mixedRoofWords.clear();
+        output.gapWords.clear();
+        output.wallWords.clear();
+    } else {
+        output.omitOpaqueRoofPass = false;
+        output.roofKind = staticPass.opaqueGeometry.roofKind;
+        output.uniformRoofWords = staticPass.opaqueGeometry.uniformRoofWords;
+        output.mixedRoofWords = staticPass.opaqueGeometry.mixedRoofWords;
+        output.gapWords = staticPass.opaqueGeometry.gapWords;
+        output.wallWords = staticPass.opaqueGeometry.wallWords;
     }
 
     const auto edgeFlags = static_cast<unsigned>(base.chunk.w);
@@ -139,16 +169,14 @@ inline void bakeDynamicWaterVoxelFromStaticBase(CachedSurfaceChunkGeometry& outp
 
 inline void bakeDynamicWaterHeightfieldFromStaticBase(
     CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) {
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, bool omitCachedStaticOpaquePass = false) {
     constexpr int cellsPerSide = static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
     const auto& staticPass = *base.staticWaterHeightfieldOpaquePass;
-    output.heightfieldRoofWords = staticPass.heightfieldRoofWords;
-    if (!output.heightfieldRoofWords.empty()) {
-        output.heightfieldRoofWords[0U].w = base.chunk.w;
-    }
-
     thread_local TranslucentWaterChunkGrid waterGrid{};
+    thread_local std::array<float, continuousHeightfieldVertexCount + 3U> patchedTemperatures{};
+    thread_local std::array<float, continuousHeightfieldVertexCount + 3U> patchedAlbedos{};
     bool initializedWaterGrid = false;
+    bool anyShoreVertexWetted = false;
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
         const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
@@ -156,16 +184,60 @@ inline void bakeDynamicWaterHeightfieldFromStaticBase(
             const int gridColumn = static_cast<int>(paddedColumn) - 1;
             const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
-            const TranslucentWaterSample sample = evaluateDynamicIceFreeWaterSampleOnly(
-                localFlow, base.continuousHeightfieldTemplates[paddedIndex], true, interiorRow && interiorColumn);
+            const DynamicFlowCellTemplate& vertexTemplate = base.continuousHeightfieldTemplates[paddedIndex];
+            const TranslucentWaterSample sample =
+                evaluateDynamicIceFreeWaterSampleOnly(localFlow, vertexTemplate, true, interiorRow && interiorColumn);
             recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn, sample);
+            if (staticPass.hasPotentialDynamicShoreWetting && interiorRow && interiorColumn &&
+                !vertexTemplate.oceanSurfaceDecomposition.hasWater) {
+                const SampledSurfaceCell baseCell{
+                    .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
+                    .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
+                    .packedMatteAlbedo =
+                        staticPass.seabedAlbedos[static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
+                                                 static_cast<std::size_t>(gridColumn)],
+                    .opticalProperties = vertexTemplate.baseOpticalProperties,
+                };
+                SampledSurfaceCell wettedCell{};
+                if (evaluateDynamicShoreWettedOpaqueCell(vertexTemplate, baseCell, sample, wettedCell)) {
+                    if (!anyShoreVertexWetted) {
+                        patchedTemperatures = staticPass.seabedTemperatures;
+                        patchedAlbedos = staticPass.seabedAlbedos;
+                        anyShoreVertexWetted = true;
+                    }
+                    const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
+                                                    static_cast<std::size_t>(gridColumn);
+                    patchedTemperatures[vertexIndex] = packSampledCellTemperatureWord(wettedCell);
+                    patchedAlbedos[vertexIndex] = wettedCell.packedMatteAlbedo;
+                }
+            }
+        }
+    }
+
+    if (anyShoreVertexWetted) {
+        output.omitOpaqueRoofPass = false;
+        output.roofKind = SurfaceChunkRoofKind::Heightfield;
+        commitContinuousHeightfieldRoofWords(output, base.chunk, staticPass.seabedElevations, patchedTemperatures,
+                                             patchedAlbedos);
+    } else if (omitCachedStaticOpaquePass) {
+        output.roofKind = SurfaceChunkRoofKind::Uniform;
+        output.omitOpaqueRoofPass = true;
+        output.heightfieldRoofWords.clear();
+    } else {
+        output.omitOpaqueRoofPass = false;
+        output.roofKind = SurfaceChunkRoofKind::Heightfield;
+        output.heightfieldRoofWords = staticPass.opaqueGeometry.heightfieldRoofWords;
+        if (!output.heightfieldRoofWords.empty()) {
+            output.heightfieldRoofWords[0U].w = base.chunk.w;
         }
     }
 
     if (initializedWaterGrid) {
-        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid,
+                                   &output.waterSurfaceHasDryShorelineVertex);
         appendWaterHeightfieldClosureSkirts(output.wallWords, base.chunk, staticPass.seabedElevations,
-                                            staticPass.seabedTemperatures, staticPass.seabedAlbedos, waterGrid,
+                                            anyShoreVertexWetted ? patchedTemperatures : staticPass.seabedTemperatures,
+                                            anyShoreVertexWetted ? patchedAlbedos : staticPass.seabedAlbedos, waterGrid,
                                             staticPass.sideBordersCombinedSeaIce);
     }
     updateEstimatedSurfaceChunkBytes(output);

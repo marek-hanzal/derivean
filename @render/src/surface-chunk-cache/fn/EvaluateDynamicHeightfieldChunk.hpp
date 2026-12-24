@@ -34,6 +34,7 @@ void bakeDynamicContinuousHeightfieldFromBase(
     CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, bool hasActiveWater = true,
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary = nullptr,
-    const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr, double radiusMeters = 0.0);
+    const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr, double radiusMeters = 0.0,
+    bool omitCachedStaticOpaquePass = false);
 
 } // namespace derivean::render::world

@@ -32,6 +32,7 @@ struct SurfaceClipmapTrackingState {
     double lastFlowHalfExtentMeters = 0.0;
     double lastFlowCellSpacingMeters = 0.0;
     bool hasLastFlowFootprint = false;
+    bool staggeredRingResetActive = false;
 };
 
 struct SurfaceClipmapUpdateResult {
@@ -45,6 +46,7 @@ struct SurfaceClipmapUpdateResult {
 [[nodiscard]] SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue);
+    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
+    bool allowStaggeredReanchorReset = false);
 
 } // namespace derivean::render::world

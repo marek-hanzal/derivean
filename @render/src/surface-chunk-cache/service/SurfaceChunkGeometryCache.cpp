@@ -1,19 +1,19 @@
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
-#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
-#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/AdvanceSurfaceChunkMorphTransitions.hpp"
 #include "surface-chunk-cache/fn/BakeMissingStaticSurfaceChunks.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
-#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
 #include "surface-chunk-cache/fn/PopulateMissingDynamicChunkBases.hpp"
+#include "surface-chunk-cache/fn/ResolveDynamicStaticOpaquePass.hpp"
+#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
+#include <limits>
 #include <utility>
 
 namespace derivean::render::world {
@@ -24,11 +24,14 @@ void SurfaceChunkGeometryCache::clear() noexcept {
     dynamicBases_.clear();
     dynamicBakedEntries_.clear();
     lastDynamicKeys_.clear();
+    lastStaticFallbackAncestors_.clear();
+    lastDeferredDynamicKeys_.clear();
     totalStaticEstimatedBytes_ = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
     hasBaseIdentity_ = false;
     hasFlowAnchorIdentity_ = false;
     hasDynamicBaked_ = false;
+    progressiveStreamingArmed_ = false;
     lastDynamicPatchRevision_ = 0U;
     lastLiveBolideLedgerRevision_ = 0U;
     lastLiveBolideThermalRevision_ = 0U;
@@ -47,9 +50,12 @@ void SurfaceChunkGeometryCache::synchronizeBaseIdentity(const engine::surfaceExp
                                                         const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     const SurfaceChunkCacheIdentity current = makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief);
     if (!hasBaseIdentity_ || !(current == baseIdentity_)) {
+        const bool preserveProgressiveArming =
+            hasBaseIdentity_ && progressiveStreamingArmed_ && isChartReanchorIdentityTransition(baseIdentity_, current);
         clear();
         baseIdentity_ = current;
         hasBaseIdentity_ = true;
+        progressiveStreamingArmed_ = preserveProgressiveArming;
     }
 }
 
@@ -83,79 +89,71 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     synchronizeLiveSeismicEdits(explorer, radiusMeters, relief);
     resolvedEntriesOut.clear();
     resolvedEntriesOut.reserve(staticChunks.size());
+    lastStaticFallbackAncestors_.clear();
 
-    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary =
-        relief != nullptr && relief->planetaryCells &&
-                engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
-            ? &*relief->planetaryCells
-            : nullptr;
-    const bool hasLiveBolideCraters =
-        relief != nullptr && engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get());
-    const bool hasLiveSeismicEdits =
-        relief != nullptr && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get());
-    const ChunkMagmaCrustContext magmaCrustContext =
-        relief != nullptr ? makeChunkMagmaCrustContext(*relief, planetary, radiusMeters) : ChunkMagmaCrustContext{};
-    const bool hasMoltenPlanetarySurface =
-        magmaCrustContext.enabled &&
-        planetaryHasAnyMoltenSurface(planetary, magmaCrustContext.solidusTemperatureKelvin);
-    const bool uniformPlanet =
-        planetary == nullptr ||
-        (!hasLiveBolideCraters && !hasLiveSeismicEdits && !hasMoltenPlanetarySurface && planetary->isUniformElevation &&
-         planetary->isUniformTemperature && planetary->isUniformAlbedo && planetary->isUniformOpticalProperties);
+    const ResolvedStaticSurfaceContext context = resolveStaticSurfaceContext(relief, radiusMeters);
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 
-    evictStaleStaticWaterHeightfieldSkirts(staticChunks, planetary, staticEntries_, activeTransitionKeys_,
+    evictStaleStaticWaterHeightfieldSkirts(staticChunks, context.planetary, staticEntries_, activeTransitionKeys_,
                                            totalStaticEstimatedBytes_);
 
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<CachedSurfaceChunkGeometry*> warmResolvedEntries;
     collectMissingAndStaleStaticSurfaceChunks(
-        staticChunks, staticEntries_, magmaCrustContext, missingChunks, missingKeys, &warmResolvedEntries,
-        !uniformPlanet && canUseHighSpeedFineHeightfield(explorer, relief, planetary));
+        staticChunks, staticEntries_, context.magmaCrustContext, missingChunks, missingKeys, &warmResolvedEntries,
+        !context.uniformPlanet && canUseHighSpeedFineHeightfield(explorer, relief, context.planetary));
 
-    if (!missingChunks.empty()) {
-        remeshedCountOut = missingChunks.size();
-        synchronizeRebuiltStaticChunkHeaders(missingChunks, missingKeys, staticEntries_);
+    const auto bakeAndCommitBatch = [&](std::span<const glm::vec4> batchChunks,
+                                        std::span<const SurfaceChunkCacheKey> batchKeys) {
+        if (batchChunks.empty()) {
+            return;
+        }
+        remeshedCountOut += batchChunks.size();
+        synchronizeRebuiltStaticChunkHeaders(batchChunks, batchKeys, staticEntries_);
         std::vector<CachedSurfaceChunkGeometry> builtChunks;
-        bakeMissingStaticSurfaceChunks(missingChunks, missingKeys, explorer, radiusMeters, relief, planetary,
-                                       uniformPlanet, hasLiveBolideCraters, hasLiveSeismicEdits, workQueue,
-                                       builtChunks);
+        bakeMissingStaticSurfaceChunks(batchChunks, batchKeys, explorer, radiusMeters, relief, context.planetary,
+                                       context.uniformPlanet, context.hasLiveBolideCraters, context.hasLiveSeismicEdits,
+                                       workQueue, builtChunks);
         commitRebuiltStaticChunksWithMorphTransitions(staticEntries_, activeTransitionKeys_, totalStaticEstimatedBytes_,
                                                       lastFrameTransitionUpdatedCount_, frameCounter_,
-                                                      displayTimeEnabled_, currentDisplayTimeSeconds_, missingChunks,
-                                                      missingKeys, builtChunks, explorer, radiusMeters);
+                                                      displayTimeEnabled_, currentDisplayTimeSeconds_, batchChunks,
+                                                      batchKeys, builtChunks, explorer, radiusMeters);
+    };
+
+    const bool useProgressiveBudget =
+        allowProgressiveStreaming_ && progressiveStreamingArmed_ && !context.uniformPlanet &&
+        (missingChunks.size() > staticProgressiveChunkBudgetPerFrame || !lastDeferredDynamicKeys_.empty());
+    if (!missingChunks.empty()) {
+        if (useProgressiveBudget) {
+            bakeMissingStaticChunksProgressively(missingChunks, missingKeys, staticEntries_, lastDeferredDynamicKeys_,
+                                                 explorer.chartMeters, remeshedCountOut, bakeAndCommitBatch);
+        } else {
+            bakeAndCommitBatch(missingChunks, missingKeys);
+        }
         evictStaticSurfaceChunkEntriesIfNeeded(staticEntries_, activeTransitionKeys_, totalStaticEstimatedBytes_,
                                                frameCounter_);
-        for (const glm::vec4 chunk : staticChunks) {
-            const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-            auto iterator = staticEntries_.find(key);
-            if (iterator != staticEntries_.end()) {
-                iterator->second.lastUsedFrame = frameCounter_;
-                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(iterator->second, chunk));
-                advanceStaticChunkTransitionAndAccounting(key, iterator->second, displayTimeEnabled_,
-                                                          currentDisplayTimeSeconds_, totalStaticEstimatedBytes_,
-                                                          activeTransitionKeys_, lastFrameTransitionUpdatedCount_);
-                resolvedEntriesOut.push_back(&iterator->second);
-            }
-        }
+        const auto emitResolvedEntry = [&](const SurfaceChunkCacheKey& key, CachedSurfaceChunkGeometry& entry,
+                                           glm::vec4 chunk) {
+            entry.lastUsedFrame = frameCounter_;
+            static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(entry, chunk));
+            advanceStaticChunkTransitionAndAccounting(key, entry, displayTimeEnabled_, currentDisplayTimeSeconds_,
+                                                      totalStaticEstimatedBytes_, activeTransitionKeys_,
+                                                      lastFrameTransitionUpdatedCount_);
+            resolvedEntriesOut.push_back(&entry);
+        };
+        resolveStaticChunksWithProgressiveFallback(staticChunks, staticEntries_, emitResolvedEntry,
+                                                   &lastStaticFallbackAncestors_);
     } else {
-        for (std::size_t index = 0U; index < staticChunks.size(); ++index) {
-            CachedSurfaceChunkGeometry* entry = warmResolvedEntries[index];
-            if (entry != nullptr) {
-                entry->lastUsedFrame = frameCounter_;
-                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(*entry, staticChunks[index]));
-                if (entry->transitionActive) {
-                    advanceStaticChunkTransitionAndAccounting(makeSurfaceChunkCacheKey(staticChunks[index]), *entry,
-                                                              displayTimeEnabled_, currentDisplayTimeSeconds_,
-                                                              totalStaticEstimatedBytes_, activeTransitionKeys_,
-                                                              lastFrameTransitionUpdatedCount_);
-                }
-                resolvedEntriesOut.push_back(entry);
-            }
-        }
+        emitWarmResolvedStaticSurfaceEntries(
+            staticChunks, warmResolvedEntries, frameCounter_, displayTimeEnabled_, currentDisplayTimeSeconds_,
+            totalStaticEstimatedBytes_, activeTransitionKeys_, lastFrameTransitionUpdatedCount_, resolvedEntriesOut);
     }
+    if (allowProgressiveStreaming_) {
+        progressiveStreamingArmed_ = true;
+    }
+    lastDeferredDynamicKeys_.clear();
     if (anyTransitionUpdatedOut != nullptr) {
         *anyTransitionUpdatedOut = lastFrameTransitionUpdatedCount_ > 0U;
     }
@@ -167,76 +165,75 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue,
     std::vector<glm::vec4>& staticFallbackChunksOut,
     std::vector<const CachedSurfaceChunkGeometry*>& resolvedDynamicEntriesOut, std::size_t& remeshedDynamicCountOut,
-    bool& dynamicGeometryChangedOut) {
+    bool& dynamicGeometryChangedOut, std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut,
+    bool skipDynamicWaterPass) {
     synchronizeBaseIdentity(explorer, radiusMeters, &relief);
     synchronizeLiveBolideCraters(explorer, radiusMeters, &relief);
     synchronizeLiveSeismicEdits(explorer, radiusMeters, &relief);
     staticFallbackChunksOut.clear();
     resolvedDynamicEntriesOut.clear();
+    lastDeferredDynamicKeys_.clear();
+    if (resolvedStaticOpaqueEntriesOut != nullptr) {
+        resolvedStaticOpaqueEntriesOut->clear();
+    }
     remeshedDynamicCountOut = 0U;
     dynamicGeometryChangedOut = false;
 
-    const DynamicFlowAnchorIdentity anchorIdentity = makeDynamicFlowAnchorIdentity(localFlow);
-    const bool fluidOrAmbientWindowChanged = !hasFlowAnchorIdentity_ || lastFlowFluidKind_ != localFlow.fluidKind ||
-                                             lastFlowAmbientSolidusKelvin_ != localFlow.ambientSkinSolidusKelvin ||
-                                             lastFlowAmbientLiquidusKelvin_ != localFlow.ambientSkinLiquidusKelvin ||
-                                             lastFlowAmbientPercolation_ != localFlow.ambientSkinPercolationThreshold;
-    if (fluidOrAmbientWindowChanged || !(anchorIdentity == flowAnchorIdentity_)) {
-        if (fluidOrAmbientWindowChanged) {
-            dynamicBases_.clear();
-        }
-        dynamicBakedEntries_.clear();
-        lastDynamicKeys_.clear();
-        flowAnchorIdentity_ = anchorIdentity;
-        hasFlowAnchorIdentity_ = true;
-        lastFlowFluidKind_ = localFlow.fluidKind;
-        lastFlowAmbientSolidusKelvin_ = localFlow.ambientSkinSolidusKelvin;
-        lastFlowAmbientLiquidusKelvin_ = localFlow.ambientSkinLiquidusKelvin;
-        lastFlowAmbientPercolation_ = localFlow.ambientSkinPercolationThreshold;
-        ++flowAnchorGeneration_;
-        hasDynamicBaked_ = false;
-        lastDynamicPatchRevision_ = 0U;
-    }
+    synchronizeDynamicFlowAnchorState(
+        localFlow, dynamicBases_, dynamicBakedEntries_, lastDynamicKeys_, flowAnchorIdentity_, hasFlowAnchorIdentity_,
+        lastFlowFluidKind_, lastFlowAmbientSolidusKelvin_, lastFlowAmbientLiquidusKelvin_, lastFlowAmbientPercolation_,
+        flowAnchorGeneration_, hasDynamicBaked_, lastDynamicPatchRevision_);
 
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary =
         relief.planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells)
             ? &*relief.planetaryCells
             : nullptr;
+    const std::size_t maximumNewBases = (allowProgressiveStreaming_ && progressiveStreamingArmed_)
+                                            ? dynamicBaseProgressiveBudgetPerFrame
+                                            : std::numeric_limits<std::size_t>::max();
     populateMissingDynamicSurfaceChunkBases(dynamicCandidates, dynamicBases_, dynamicBakedEntries_, frameCounter_,
                                             flowAnchorGeneration_, explorer, radiusMeters, relief, planetary, localFlow,
-                                            workQueue);
+                                            workQueue, maximumNewBases);
 
     std::vector<SurfaceChunkCacheKey> activeKeys;
     std::vector<glm::vec4> activeChunks;
     std::vector<const CachedDynamicChunkBase*> activeBases;
     partitionDynamicChunkCandidates(dynamicCandidates, planetary, frameCounter_, dynamicBases_, dynamicBakedEntries_,
-                                    staticFallbackChunksOut, activeKeys, activeChunks, activeBases);
+                                    staticFallbackChunksOut, activeKeys, activeChunks, activeBases,
+                                    &lastDeferredDynamicKeys_);
+    if (skipDynamicWaterPass && localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        collectStaticOpaqueEntriesWhenWaterPassSkipped(activeChunks, activeBases, staticFallbackChunksOut,
+                                                       resolvedStaticOpaqueEntriesOut);
+        dynamicGeometryChangedOut = !lastDynamicKeys_.empty();
+        lastDynamicKeys_.clear();
+        hasDynamicBaked_ = false;
+        return;
+    }
 
     std::vector<std::size_t> missingIndices;
     std::vector<bool> missingActiveFluidFlags;
     collectStaleDynamicChunkBakeIndices(activeKeys, activeBases, dynamicBakedEntries_, localFlow, frameCounter_,
                                         hasDynamicBaked_, lastDynamicPatchRevision_, missingIndices,
                                         missingActiveFluidFlags);
+    const bool omitCachedStaticOpaquePass = (resolvedStaticOpaqueEntriesOut != nullptr);
     if (!missingIndices.empty()) {
         std::vector<CachedSurfaceChunkGeometry> builtChunks(missingIndices.size());
         runParallelChunkRange(missingIndices.size(), workQueue, [&](std::size_t missingSlot) {
             const std::size_t activeIndex = missingIndices[missingSlot];
             bakeDynamicFlowChunkFromBase(builtChunks[missingSlot], *activeBases[activeIndex], relief, planetary,
-                                         localFlow, explorer, radiusMeters, missingActiveFluidFlags[missingSlot]);
+                                         localFlow, explorer, radiusMeters, missingActiveFluidFlags[missingSlot],
+                                         omitCachedStaticOpaquePass);
         });
-        dynamicBakedEntries_.reserve(dynamicBakedEntries_.size() + missingIndices.size());
-        for (std::size_t missingSlot = 0U; missingSlot < missingIndices.size(); ++missingSlot) {
-            const std::size_t activeIndex = missingIndices[missingSlot];
-            builtChunks[missingSlot].lastUsedFrame = frameCounter_;
-            builtChunks[missingSlot].geometryRevision = allocateNextSurfaceChunkGeometryRevision();
-            builtChunks[missingSlot].bakedPatchRevision = localFlow.patchRevision;
-            builtChunks[missingSlot].bakedWithActiveMobileFluid = missingActiveFluidFlags[missingSlot];
-            dynamicBakedEntries_.insert_or_assign(activeKeys[activeIndex], std::move(builtChunks[missingSlot]));
-        }
+        commitBakedDynamicSurfaceChunks(missingIndices, missingActiveFluidFlags, activeKeys, builtChunks, frameCounter_,
+                                        localFlow.patchRevision, dynamicBakedEntries_);
         evictDynamicBakedSurfaceChunkEntriesIfNeeded(dynamicBakedEntries_, frameCounter_);
     }
     const bool anyDynamicHeaderUpdated =
         resolveSynchronizedDynamicEntries(activeKeys, activeChunks, dynamicBakedEntries_, resolvedDynamicEntriesOut);
+    if (resolvedStaticOpaqueEntriesOut != nullptr) {
+        collectDecoupledDynamicStaticOpaqueEntries(resolvedDynamicEntriesOut, activeBases,
+                                                   *resolvedStaticOpaqueEntriesOut);
+    }
     remeshedDynamicCountOut = missingIndices.size();
     dynamicGeometryChangedOut = !hasDynamicBaked_ || lastDynamicPatchRevision_ != localFlow.patchRevision ||
                                 !missingIndices.empty() || anyDynamicHeaderUpdated || lastDynamicKeys_ != activeKeys;

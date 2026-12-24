@@ -219,7 +219,8 @@ bool PlanetWaterSurfaceRenderer::drawPass(
         if (batch.storageBuffer == nullptr) {
             continue;
         }
-        if (batch.waterChunkCount == 0U && batch.waterVoxelRoofChunkCount == 0U && batch.waterWallCount == 0U) {
+        if (batch.interiorWaterChunkCount == 0U && batch.shorelineWaterChunkCount == 0U &&
+            batch.waterVoxelRoofChunkCount == 0U && batch.waterWallCount == 0U) {
             continue;
         }
         SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &batch.storageBuffer, 1U);
@@ -228,8 +229,10 @@ bool PlanetWaterSurfaceRenderer::drawPass(
         drawWaterGeometryMode(interiorPipeline, batch.waterVoxelRoofOffsetWords, 1U, waterSurfaceTransitionVertexCount,
                               batch.waterVoxelRoofChunkCount);
         drawWaterGeometryMode(interiorPipeline, batch.waterWallOffsetWords, 2U, 6U, batch.waterWallCount);
-        drawWaterGeometryMode(shorelinePipeline, batch.waterOffsetWords, 0U, waterSurfaceTransitionVertexCount,
-                              batch.waterChunkCount);
+        drawWaterGeometryMode(interiorPipeline, batch.interiorWaterOffsetWords, 0U, waterSurfaceTransitionVertexCount,
+                              batch.interiorWaterChunkCount);
+        drawWaterGeometryMode(shorelinePipeline, batch.shorelineWaterOffsetWords, 0U, waterSurfaceTransitionVertexCount,
+                              batch.shorelineWaterChunkCount);
     }
     SDL_EndGPURenderPass(renderPass);
     return true;

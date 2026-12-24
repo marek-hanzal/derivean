@@ -7,20 +7,21 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
+#include <limits>
 #include <span>
 
 namespace derivean::render::world {
 
-void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicCandidates,
-                                             DynamicChunkBaseMap& dynamicBases,
-                                             SurfaceChunkGeometryMap& dynamicBakedEntries, std::uint64_t frameCounter,
-                                             std::uint64_t flowAnchorGeneration,
-                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                             double radiusMeters, const engine::surfaceExplorer::SurfaceRelief& relief,
-                                             const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                             const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                             core::WorkQueue* workQueue);
+void populateMissingDynamicSurfaceChunkBases(
+    std::span<const glm::vec4> dynamicCandidates, DynamicChunkBaseMap& dynamicBases,
+    SurfaceChunkGeometryMap& dynamicBakedEntries, std::uint64_t frameCounter, std::uint64_t flowAnchorGeneration,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const engine::surfaceExplorer::SurfaceRelief& relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue,
+    std::size_t maximumNewBasesPerFrame = std::numeric_limits<std::size_t>::max());
 
 } // namespace derivean::render::world

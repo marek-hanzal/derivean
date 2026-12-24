@@ -2,6 +2,7 @@
 
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
+#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
 #include "surface-clipmap/fn/TrackWaterClipmapElevation.hpp"
@@ -31,7 +32,8 @@ constexpr double ambientSkinRefreshDeltaKelvin = 15.0;
 
 SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
-    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief, core::WorkQueue* workQueue) {
+    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief, core::WorkQueue* workQueue,
+    bool allowStaggeredReanchorReset) {
     SurfaceClipmapUpdateResult result{};
     const PlanetarySurfaceRelief* planetary =
         relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
@@ -92,22 +94,15 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     tracking.lastLiveBolideThermalRevision = currentLiveBolideThermalRevision;
 
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
-    bool flowFluidKindChanged = false;
-    const bool flowElevationRequiresClipmapRefresh = detail::evaluateWaterClipmapElevationRefresh(
-        tracking, activeFlow,
-        fullResetRequired || activeFlowPresenceChanged || flowAnchorChanged || liveBolideLedgerChanged,
-        flowFluidKindChanged);
-    const bool flowOverlayInvalidated = activeFlowPresenceChanged || flowAnchorChanged || flowFluidKindChanged;
-    if (activeFlow != nullptr && activeFlow->fluidKind == SurfaceFlowFluidKind::Water &&
-        !flowElevationRequiresClipmapRefresh) {
-        flowPatchRevisionChanged = false;
-    }
-    if (fullResetRequired) {
-        tracking.baseIdentity = currentBaseIdentity;
-        tracking.hasBaseIdentity = true;
-        tracking.lastBakedAmbientSkinTemperatureKelvin = currentAmbientSkinKelvin;
-    }
-    tracking.hadActiveFlow = (activeFlow != nullptr);
+    const bool isReanchorBaseShift = baseChanged && !ambientSkinShifted && tracking.hasBaseIdentity &&
+                                     isChartReanchorIdentityTransition(tracking.baseIdentity, currentBaseIdentity);
+    const detail::ClipmapFlowRefreshPolicy flowRefreshPolicy = detail::resolveClipmapFlowRefreshPolicy(
+        rings, tracking, currentBaseIdentity, currentAmbientSkinKelvin, activeFlow, baseChanged, ambientSkinShifted,
+        activeFlowPresenceChanged, flowAnchorChanged, flowPatchRevisionChanged, liveBolideLedgerChanged,
+        allowStaggeredReanchorReset, isReanchorBaseShift);
+    const bool flowOverlayInvalidated = flowRefreshPolicy.flowOverlayInvalidated;
+    flowPatchRevisionChanged = flowRefreshPolicy.flowPatchRevisionChanged;
+    const std::uint32_t staggeredTargetRing = detail::resolveStaggeredClipmapTargetRing(rings, tracking);
 
     const double observerElevationMeters =
         hasActiveAbsoluteFlightElevation(explorer)
@@ -124,6 +119,9 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             ring.texelsHalfFloat.assign(texelsPerRing * channelsPerTexel, 0U);
             ring.albedoRgba8.assign(texelsPerRing * channelsPerTexel, 0U);
             ring.initialized = false;
+        }
+        if (tracking.staggeredRingResetActive && !ring.initialized && ringIndex != staggeredTargetRing) {
+            continue;
         }
         const double spacingMeters = surfaceClipmapTexelSpacingsMeters[ringIndex];
         const std::int64_t targetOriginX =
@@ -232,6 +230,9 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         }
     }
 
+    if (tracking.staggeredRingResetActive && staggeredTargetRing == 0U && rings[0U].initialized) {
+        tracking.staggeredRingResetActive = false;
+    }
     if (!tasks.empty()) {
         bakeSurfaceClipmapGridRegions(tasks, rings, relief, planetary, activeFlow, activeLiveBolides, explorer,
                                       radiusMeters, workQueue);
