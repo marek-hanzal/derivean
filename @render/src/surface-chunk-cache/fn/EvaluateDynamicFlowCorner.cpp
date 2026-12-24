@@ -90,13 +90,29 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
         waterSampleOut != nullptr ? &appliedFreeboardMeters : nullptr,
         waterSampleOut != nullptr ? &appliedDraftMeters : nullptr, &blended.waveExposureFraction,
         &blended.shallowWaterBreakingFoamFraction);
+    const double pureLiquidWaterElevationMeters = finalElevation - appliedFreeboardMeters;
+    const double solidBedElevationMeters = cornerTemplate.oceanSurfaceDecomposition.hasWater
+                                               ? cornerTemplate.oceanSurfaceDecomposition.solidBedElevationMeters
+                                               : cornerTemplate.baseElevationMeters;
+    const double resolvedDynamicWaterDepthMeters = detail::resolveClampedDynamicWaterDepthMeters(
+        localFlow, cornerTemplate.oceanSurfaceDecomposition, blendDouble, blended.mobileDepthMeters,
+        solidBedElevationMeters, pureLiquidWaterElevationMeters);
+    const bool isDryAboveWaterlineCorner = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                           !cornerTemplate.oceanSurfaceDecomposition.hasWater &&
+                                           !(resolvedDynamicWaterDepthMeters > 1.0e-4);
+    if (isDryAboveWaterlineCorner) {
+        finalElevation = cornerTemplate.baseElevationMeters;
+        breakingFoamFraction = 0.0f;
+    }
     if (waterSampleOut != nullptr) {
         const float finalTemperature =
-            outerBaseTemperature + static_cast<float>(blendDouble) * (blended.temperatureKelvin - outerBaseTemperature);
+            isDryAboveWaterlineCorner ? cornerTemplate.baseTemperatureKelvin
+                                      : (outerBaseTemperature + static_cast<float>(blendDouble) *
+                                                                    (blended.temperatureKelvin - outerBaseTemperature));
         const float effectiveWaveExposure =
             detail::resolveBlendedDynamicWaveExposureFraction(blendDouble, blended.waveExposureFraction);
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
-            localFlow, cornerTemplate, blendDouble, blended.mobileDepthMeters, finalElevation - appliedFreeboardMeters,
+            localFlow, cornerTemplate, blendDouble, blended.mobileDepthMeters, pureLiquidWaterElevationMeters,
             finalTemperature, appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction,
             effectiveWaveExposure);
     }
