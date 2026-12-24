@@ -26,8 +26,9 @@ float resolveClipmapShelteredWaterWaveExposure(
     if (farFieldWaveFactor * clampedBaseExposure <= 1.0e-4) {
         return clampedBaseExposure;
     }
+    const float significantWaveHeightMeters = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y;
     const float clipmapShelterFactor = evaluateClipmapWaveShelterFactor(
-        uniforms.surfaceClipmap, chartPositionMeters, waterElevationMeters, -dominantWindChartUnitOut,
-        planetRadiusMeters);
+        uniforms.surfaceClipmap, chartPositionMeters, waterElevationMeters, significantWaveHeightMeters,
+        -dominantWindChartUnitOut);
     return clampedBaseExposure * lerp(1.0, clipmapShelterFactor, farFieldWaveFactor);
 }

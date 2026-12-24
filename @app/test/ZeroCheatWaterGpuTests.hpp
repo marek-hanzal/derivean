@@ -28,7 +28,8 @@ namespace derivean::application::test {
 //   2. Zero micro-capillary ripple animation on a calm sheltered cove (exposure == 0, velocity == 0) in 1-bar air
 //      across time (exact 0.0 temporal RGB delta), contrasting with animated windy open-ocean micro-capillary waves.
 //   3. Active surfaceLightingClipmap upwind terrain sheltering attenuates far-field JONSWAP waves behind a coastal
-//      headland strictly outside the 128 m SWE disk (with zero optical sun shadow confounding).
+//      headland strictly outside the 128 m SWE disk (with zero optical sun shadow confounding), while an active SWE
+//      open-ocean patch carrying +1.0 m raised wave crests in Ring 0 never self-shelters downwind far-field waves.
 [[nodiscard]] inline bool verifyZeroCheatWaterAndClipmapShelteringContract(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures) {
@@ -162,7 +163,8 @@ namespace derivean::application::test {
         [&](SurfaceRelief baseRelief, const SurfaceExplorer& patchCenterExplorer, double cellSpacingMeters,
             std::uint32_t gridSideCells, double sessionElapsedSeconds, float waterDepthMeters, float exposureValue,
             float foamValue, std::uint64_t revision,
-            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max()) {
+            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max(),
+            double waterSurfaceElevationMeters = 0.0) {
             auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
             patch->fluidKind = SurfaceFlowFluidKind::Water;
             patch->centerDirectionUnit = patchCenterExplorer.up;
@@ -181,7 +183,7 @@ namespace derivean::application::test {
             patch->initializedWithAmbientOceanWaves = true;
             const std::size_t patchCellCount =
                 static_cast<std::size_t>(gridSideCells) * static_cast<std::size_t>(gridSideCells);
-            patch->surfaceElevationMeters.assign(patchCellCount, 0.0);
+            patch->surfaceElevationMeters.assign(patchCellCount, waterSurfaceElevationMeters);
             patch->mobileDepthMeters.assign(patchCellCount, waterDepthMeters);
             patch->temperatureKelvin.assign(patchCellCount, 288.0f);
             patch->bulkTemperatureKelvin.assign(patchCellCount, 288.0f);
@@ -220,8 +222,10 @@ namespace derivean::application::test {
                     }
                 }
             }
-            patch->minimumElevationMeters = 0.0;
-            patch->maximumElevationMeters = (dryCliffNeighborIndex < cellCount) ? 6.0 : 0.0;
+            patch->minimumElevationMeters = waterSurfaceElevationMeters;
+            patch->maximumElevationMeters = (dryCliffNeighborIndex < cellCount)
+                                                ? std::max(6.0, waterSurfaceElevationMeters)
+                                                : waterSurfaceElevationMeters;
             baseRelief.localFlow = std::move(patch);
             baseRelief.revision = revision;
             return baseRelief;
@@ -363,28 +367,38 @@ namespace derivean::application::test {
             matteAlbedoOut = {0.20f, 0.19f, 0.18f};
         });
     shelteredHeadlandRelief.planetaryCells = farOceanControlRelief.planetaryCells;
+    const auto activeWaveCrestOpenOceanRelief =
+        attachShallowWaterFlowPatch(farOceanControlRelief, headlandCenterExplorer, 2.0, 128U, 0.0, 2001.0f, 1.0f, 0.0f,
+                                    9817U, std::numeric_limits<std::size_t>::max(), 1.0);
+
     const auto leewardOceanCameraExplorer =
         makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.14, {135.0, 0.0});
     const auto unshelteredFarOceanFrame =
         renderClearEarthWaterFrame(leewardOceanCameraExplorer, farOceanControlRelief, lowEastSunSky);
     const auto shelteredFarOceanFrame =
         renderClearEarthWaterFrame(leewardOceanCameraExplorer, shelteredHeadlandRelief, lowEastSunSky);
-    if (!unshelteredFarOceanFrame || !shelteredFarOceanFrame) {
+    const auto activeWaveCrestFarOceanFrame =
+        renderClearEarthWaterFrame(leewardOceanCameraExplorer, activeWaveCrestOpenOceanRelief, lowEastSunSky);
+    if (!unshelteredFarOceanFrame || !shelteredFarOceanFrame || !activeWaveCrestFarOceanFrame) {
         return false;
     }
     const double unshelteredFarWaveContrast = measureHorizontalContrast(*unshelteredFarOceanFrame, 80, 108, 160, 64);
     const double shelteredFarWaveContrast = measureHorizontalContrast(*shelteredFarOceanFrame, 80, 108, 160, 64);
+    const double activeWaveCrestFarContrast =
+        measureHorizontalContrast(*activeWaveCrestFarOceanFrame, 80, 108, 160, 64);
     const bool clipmapUpwindShelteringPassed =
-        unshelteredFarWaveContrast > 3.0 && shelteredFarWaveContrast < unshelteredFarWaveContrast * 0.45;
+        unshelteredFarWaveContrast > 3.0 && shelteredFarWaveContrast < unshelteredFarWaveContrast * 0.45 &&
+        std::abs(activeWaveCrestFarContrast - unshelteredFarWaveContrast) <= unshelteredFarWaveContrast * 0.15 + 0.5 &&
+        activeWaveCrestFarContrast > shelteredFarWaveContrast * 2.0;
 
     std::printf("[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
                 "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
                 "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
-                "clipmapShelter=(unshelteredContrast=%.2f shelteredContrast=%.2f)\n",
+                "clipmapShelter=(unshelteredContrast=%.2f activeCrestContrast=%.2f shelteredContrast=%.2f)\n",
                 calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
                 calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
                 shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
-                unshelteredFarWaveContrast, shelteredFarWaveContrast);
+                unshelteredFarWaveContrast, activeWaveCrestFarContrast, shelteredFarWaveContrast);
     return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed;
 }
 

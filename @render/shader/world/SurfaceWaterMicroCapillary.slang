@@ -97,7 +97,8 @@ void applySubVoxelAtmosphericMicroCapillaryWavelets(
     const float2 localVoxelFloor = floor(localVoxelCells);
     const float2 localVoxelFraction = localVoxelCells - localVoxelFloor;
     const uint2 globalVoxelCell = originCells + asuint(int2(localVoxelFloor));
-    const float wrappedElapsedSeconds = elapsedSeconds - floor(elapsedSeconds * (1.0 / 16384.0)) * 16384.0;
+    // Exact integer multiple of capillaryFlowPeriodSeconds (2.0 s) so flow phase never jumps at wrap boundaries.
+    const float wrappedElapsedSeconds = elapsedSeconds - floor(elapsedSeconds * (1.0 / 16380.0)) * 16380.0;
 
     // Octave 1 (~0.235 m = 16/17 voxel) and Octave 2 (~0.107 m, Pythagorean +37 deg rotation): exact dyadic splits.
     const uint2 primaryQuotient = globalVoxelCell >> 4u;
@@ -122,8 +123,22 @@ void applySubVoxelAtmosphericMicroCapillaryWavelets(
 
     const float primaryCellsPerMeter = 17.0 / (16.0 * safeMetersPerCell);
     const float secondaryCellsPerMeter = 75.0 / (32.0 * safeMetersPerCell);
-    float2 rawMicroSlope;
-    if (currentSpeedMetersPerSecond > 0.05) {
+    const float currentAdvectionBlend = smoothstep(0.05, 0.15, currentSpeedMetersPerSecond);
+    float2 windMicroSlope = float2(0.0, 0.0);
+    if (currentAdvectionBlend < 1.0 - 1.0e-4) {
+        const float windLength = length(dominantWindChartUnit);
+        const float2 windUnit = windLength > 1.0e-5 ? (dominantWindChartUnit / windLength) : float2(1.0, 0.0);
+        // Symmetric +-37 deg spreading around windUnit: Octave 1 moves along +37 deg; Octave 2 moves along -37 deg
+        // (mapping directly to windUnit inside Octave 2's +37 deg rotated lattice with zero world-axis bias).
+        const float2 windPlus37Unit =
+            float2(0.80 * windUnit.x - 0.60 * windUnit.y, 0.60 * windUnit.x + 0.80 * windUnit.y);
+        windMicroSlope = evaluateTwoOctaveMicroCapillarySlope(
+            primaryCellOrigin, primaryCellOffset, secondaryCellOrigin, secondaryCellOffset,
+            windPlus37Unit * (wrappedElapsedSeconds * 0.16 * primaryCellsPerMeter),
+            windUnit * (wrappedElapsedSeconds * 0.11 * secondaryCellsPerMeter));
+    }
+    float2 flowMicroSlope = float2(0.0, 0.0);
+    if (currentAdvectionBlend > 1.0e-4) {
         static const float capillaryFlowPeriodSeconds = 2.0;
         const float flowCycle = wrappedElapsedSeconds / capillaryFlowPeriodSeconds;
         const float phaseZero = frac(flowCycle);
@@ -143,19 +158,9 @@ void applySubVoxelAtmosphericMicroCapillaryWavelets(
         const float2 slopeOne = evaluateTwoOctaveMicroCapillarySlope(
             primaryCellOrigin, primaryCellOffset, secondaryCellOrigin, secondaryCellOffset,
             shiftMetersOne * primaryCellsPerMeter, secondaryShiftOne * secondaryCellsPerMeter);
-        rawMicroSlope = lerp(slopeZero, slopeOne, phaseBlend);
-    } else {
-        const float windLength = length(dominantWindChartUnit);
-        const float2 windUnit = windLength > 1.0e-5 ? (dominantWindChartUnit / windLength) : float2(1.0, 0.0);
-        // Symmetric +-37 deg spreading around windUnit: Octave 1 moves along +37 deg; Octave 2 moves along -37 deg
-        // (mapping directly to windUnit inside Octave 2's +37 deg rotated lattice with zero world-axis bias).
-        const float2 windPlus37Unit =
-            float2(0.80 * windUnit.x - 0.60 * windUnit.y, 0.60 * windUnit.x + 0.80 * windUnit.y);
-        rawMicroSlope = evaluateTwoOctaveMicroCapillarySlope(
-            primaryCellOrigin, primaryCellOffset, secondaryCellOrigin, secondaryCellOffset,
-            windPlus37Unit * (wrappedElapsedSeconds * 0.16 * primaryCellsPerMeter),
-            windUnit * (wrappedElapsedSeconds * 0.11 * secondaryCellsPerMeter));
+        flowMicroSlope = lerp(slopeZero, slopeOne, phaseBlend);
     }
+    const float2 rawMicroSlope = lerp(windMicroSlope, flowMicroSlope, currentAdvectionBlend);
 
     const float2 microSlope = rawMicroSlope * (microCapillaryGate * resolveWeight);
     const float3 tangentEastUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);

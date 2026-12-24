@@ -14,9 +14,11 @@ static const float oceanWavePrimaryCapillaryPatchMeters = 4.7;
 static const float oceanWaveSecondaryCapillaryPatchMeters = 1.65;
 
 // Evaluates the authoritative GPU liquid-water normal and unresolved Toksvig slope variance from the uploaded 64x64
-// CPU JONSWAP swell & chop tiles. Inside the active local-flow SWE core (0..98 m), cpuMeshWaveBlend == 1 so ZERO
-// global-wind GPU swell, chop, or capillary normals execute (sub-grid capillary variance transfers cleanly into
-// Toksvig roughness); across the 98..128 m transition, GPU far-field waves take over smoothly out to the horizon.
+// CPU JONSWAP swell & chop tiles with an exact Nyquist scale split: resolved >= 10 m gravity waves run on the CPU
+// 2.0 m SWE grid inside 0..98 m (cpuMeshWaveBlend == 1) so far-field swell (256 m) and chop (41.3 m) stay strictly
+// gated by farFieldWaveWeight = (1 - cpuMeshWaveBlend) * clampedWaveExposure (zero double-counting), while sub-Nyquist
+// 4.7 m and 1.65 m wind-driven gravity-capillary ripples run continuously across 0..inf gated strictly by authoritative
+// localWaveExposure (preserving exact 0.0 ripples in sheltered coves and polar sea-ice leads).
 float3 evaluateOceanWaveSurfaceNormalAndVariance(
     Sampler2D swellFieldTexture,
     Sampler2D chopFieldTexture,
@@ -102,12 +104,12 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
         ) * (farFieldWaveWeight * stokesSlopeBoost);
     }
 
-    // Far-field wind-driven gravity-capillary ripples (4.7 m & 1.65 m), gated strictly by farFieldWaveWeightFactor so
-    // zero global-wind GPU chop normals run inside the 0..98 m SWE core; unresolved energy transfers to Toksvig roughness.
+    // Sub-Nyquist wind-driven gravity-capillary ripples (4.7 m & 1.65 m, below the 2.0 m SWE grid resolution),
+    // applied continuously across 0..inf and gated strictly by authoritative clampedWaveExposure so sheltered coves
+    // and polar sea-ice leads stay mirror-calm while open ocean has zero spectral gap across the 98..128 m SWE seam.
     const float totalCapillaryVariance = effectiveCapillarySlopeScale * effectiveCapillarySlopeScale;
-    const float resolvedCapillarySlopeScale = effectiveCapillarySlopeScale * farFieldWaveWeightFactor;
     float capillaryVarianceUnresolved = totalCapillaryVariance;
-    if (resolvedCapillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
+    if (effectiveCapillarySlopeScale > 1.0e-4 && chopAmplitudeMeters > 1.0e-4 && chopSlopeVariance > 1.0e-7) {
         const float inverseChopRootMeanSquareSlope = 1.0 / max(sqrt(chopSlopeVariance) / chopAmplitudeMeters, 0.05);
         float2 capillarySlope = float2(0.0, 0.0);
         if (primaryCapillaryResolveWeight > 1.0e-4) {
@@ -131,11 +133,10 @@ float3 evaluateOceanWaveSurfaceNormalAndVariance(
                               (0.62 * secondaryCapillaryResolveWeight);
         }
         // Two uncorrelated octaves weighted 0.78 / 0.62 -> sqrt(0.78^2 + 0.62^2) ~= 1.0 exact Cox-Munk variance match.
-        totalStereographicSlope += capillarySlope * resolvedCapillarySlopeScale;
+        totalStereographicSlope += capillarySlope * effectiveCapillarySlopeScale;
         const float resolvedCapillaryFraction =
-            (0.61 * (primaryCapillaryResolveWeight * primaryCapillaryResolveWeight) +
-             0.39 * (secondaryCapillaryResolveWeight * secondaryCapillaryResolveWeight)) *
-            (farFieldWaveWeightFactor * farFieldWaveWeightFactor);
+            0.61 * (primaryCapillaryResolveWeight * primaryCapillaryResolveWeight) +
+            0.39 * (secondaryCapillaryResolveWeight * secondaryCapillaryResolveWeight);
         capillaryVarianceUnresolved = max(1.0 - resolvedCapillaryFraction, 0.0) * totalCapillaryVariance;
     }
 

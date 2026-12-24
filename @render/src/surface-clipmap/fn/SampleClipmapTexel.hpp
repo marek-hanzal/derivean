@@ -109,7 +109,14 @@ inline void sampleSurfaceClipmapTexel(
                                                                   blendedTemperatureKelvin, flowBlendWeight,
                                                                   matteAlbedo, opticalProperties);
                 } else {
-                    elevationMeters = blendedElevationMeters;
+                    // Store wave-free equilibrium sea level for open liquid ocean cells so transient SWE wave crests
+                    // frozen in the static clipmap never self-shelter downwind far-field ocean waves; preserve full
+                    // elevation for solid terrain, coastal cliffs, floating sea-ice floes, and magma flows.
+                    const bool isOpenLiquidOceanCell =
+                        isWaterFlow && oceanSurfaceDecomposition.hasWater && !(appliedFreeboardMeters > 1.0e-4);
+                    elevationMeters = isOpenLiquidOceanCell
+                                          ? oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters
+                                          : blendedElevationMeters;
                     skinTemperatureKelvin = blendedTemperatureKelvin;
                     matteAlbedo = blendedAlbedo;
                     if (impactCraterOptical.active) {
