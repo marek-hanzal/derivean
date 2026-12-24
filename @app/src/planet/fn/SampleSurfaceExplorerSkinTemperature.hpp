@@ -2,6 +2,7 @@
 
 #include "planet/schema/PlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
@@ -44,7 +45,16 @@ inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double rad
     const auto& ocean = surfaceSample.oceanSurfaceDecomposition;
     const bool hasLocalWater =
         ocean.hasWater && std::isfinite(ocean.effectiveWaterDepthMeters) && ocean.effectiveWaterDepthMeters > 0.0;
-    surface.surfaceWaterDepthMeters = hasLocalWater ? ocean.effectiveWaterDepthMeters : 0.0;
+    // Preserve full multi-kilometer planetary ocean depth when the local 128x128 SWE patch caps its active mobile
+    // layer at defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters (16 m), while keeping exact dynamic shallow depths.
+    const double reportedWaterDepthMeters =
+        hasLocalWater ? ((std::isfinite(ocean.planetaryWaterDepthMeters) &&
+                          ocean.planetaryWaterDepthMeters >
+                              engine::surfaceFlowPatch::defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters)
+                             ? ocean.planetaryWaterDepthMeters
+                             : ocean.effectiveWaterDepthMeters)
+                      : 0.0;
+    surface.surfaceWaterDepthMeters = reportedWaterDepthMeters;
     if (hasLocalWater) {
         const double concentration = std::isfinite(ocean.seaIceConcentrationFraction)
                                          ? std::clamp(static_cast<double>(ocean.seaIceConcentrationFraction), 0.0, 1.0)
@@ -53,7 +63,7 @@ inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double rad
                                  ? std::clamp(static_cast<double>(ocean.seaIceBlendWeight), 0.0, 1.0)
                                  : 0.0;
         const double shorelineIceTaper =
-            engine::surfaceExplorer::magmaCrustSmoothRamp(ocean.effectiveWaterDepthMeters, 0.05, 0.60);
+            engine::surfaceExplorer::magmaCrustSmoothRamp(reportedWaterDepthMeters, 0.05, 0.60);
         surface.surfaceSeaIceFraction = concentration > 0.0 ? (concentration * shorelineIceTaper) : blend;
     } else {
         surface.surfaceSeaIceFraction = 0.0;

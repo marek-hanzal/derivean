@@ -6464,15 +6464,20 @@ void checkAtmosphericAndDegradationGardenedRegolithSuppression(int& failures) {
 
     const double airlessScalarFluence = airlessPlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U];
     const double atmosphericScalarFluence = atmosphericPlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U];
-    const double airlessRegolithStrength =
+    const double airlessBulkRegolithStrength =
         crustalImpacts::computeVertexGardenedRegolithStrength(airlessPlanet->impactCraters, 0U);
-    const double atmosphericRegolithStrength =
+    const double atmosphericBulkRegolithStrength =
         crustalImpacts::computeVertexGardenedRegolithStrength(atmosphericPlanet->impactCraters, 0U);
-    requireSimulationCondition(
-        failures,
-        airlessScalarFluence > 0.005 && atmosphericScalarFluence > 0.002 && airlessRegolithStrength > 0.90 &&
-            atmosphericRegolithStrength < 1.0e-6,
-        "1-bar atmosphere screens sub-40 m gardened regolith cleanly while airless lunar control saturates");
+    const double airlessRegolithStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(airlessPlanet->impactCraters, 0U);
+    const double atmosphericRegolithStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(atmosphericPlanet->impactCraters, 0U);
+    requireSimulationCondition(failures,
+                               airlessScalarFluence > 0.005 && atmosphericScalarFluence > 0.002 &&
+                                   airlessBulkRegolithStrength > 0.90 && atmosphericBulkRegolithStrength > 0.90 &&
+                                   airlessRegolithStrength > 0.90 && atmosphericRegolithStrength < 1.0e-6,
+                               "1-bar atmosphere screens sub-40 m gardened regolith cleanly while preserving bulk "
+                               "Deep-Time regolith strength");
 
     // Verify 3D regolith evaluation reflects the screening directly (active relief/boulders on Moon, zero on Earth).
     const auto& grid = *airlessPlanet->grid;
@@ -6520,22 +6525,25 @@ void checkAtmosphericAndDegradationGardenedRegolithSuppression(int& failures) {
     bandFourTrack = {};
     crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, 0.0, 0.0, 0.0);
     crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 0.0);
-    const double strengthZeroDegradation = crustalImpacts::computeVertexGardenedRegolithStrength(degradedCatalog, 0U);
+    const double strengthZeroDegradation =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
     crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 3.0);
     const double strengthModerateDegradation =
-        crustalImpacts::computeVertexGardenedRegolithStrength(degradedCatalog, 0U);
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
     crustalImpacts::appendCellImpactHistoryKnot(bandFourTrack, highlandsBandFourFluence, 0.0, 10.0);
-    const double strengthHeavyDegradation = crustalImpacts::computeVertexGardenedRegolithStrength(degradedCatalog, 0U);
+    const double strengthHeavyDegradation =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(degradedCatalog, 0U);
 
     // Also verify scalar degradation fallback on manually overridden catalogs with empty tracks.
     auto scalarDegradedCatalog = airlessPlanet->impactCraters;
     scalarDegradedCatalog.cellImpactFluencePerSquareKilometer[0U] = 0.005F;
     scalarDegradedCatalog.cellImpactHistoryTracks[0U] = {};
     scalarDegradedCatalog.cellImpactDegradation[0U] = 0.0F;
-    const double scalarFreshStrength = crustalImpacts::computeVertexGardenedRegolithStrength(scalarDegradedCatalog, 0U);
+    const double scalarFreshStrength =
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(scalarDegradedCatalog, 0U);
     scalarDegradedCatalog.cellImpactDegradation[0U] = 0.99F;
     const double scalarErodedStrength =
-        crustalImpacts::computeVertexGardenedRegolithStrength(scalarDegradedCatalog, 0U);
+        crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(scalarDegradedCatalog, 0U);
     requireSimulationCondition(
         failures,
         strengthZeroDegradation > 0.95 && strengthModerateDegradation < 0.40 &&

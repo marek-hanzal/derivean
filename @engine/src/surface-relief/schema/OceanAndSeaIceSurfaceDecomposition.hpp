@@ -9,6 +9,9 @@ namespace derivean::engine::surfaceExplorer {
 struct OceanAndSeaIceSurfaceDecomposition {
     double solidBedElevationMeters = 0.0;
     double effectiveWaterDepthMeters = 0.0;
+    // Unclamped planetary equilibrium water column depth preserved when the 16 m local SWE patch updates
+    // effectiveWaterDepthMeters over deep ocean.
+    double planetaryWaterDepthMeters = 0.0;
     double waterSurfaceReferenceElevationMeters = 0.0;
     double liquidWaveDisplacementMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;

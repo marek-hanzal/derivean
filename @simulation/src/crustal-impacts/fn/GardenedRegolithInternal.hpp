@@ -18,10 +18,11 @@ namespace derivean::simulation::crustalImpacts::detail {
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     const std::vector<core::Vector3Double>& cellMaterialOriginUnitDirections);
 
-// Computes the fraction of surviving gardened regolith formed strictly AFTER a surface flood of floodBurialDepthMeters.
-[[nodiscard]] double computeVertexPostFloodGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
-                                                                    std::uint32_t cellIndex,
-                                                                    double floodBurialDepthMeters) noexcept;
+// Computes the fraction of surviving sub-40 m gardened regolith formed strictly AFTER a surface flood of
+// floodBurialDepthMeters, including Band-4 atmospheric entry screening and cumulative degradation optical depth.
+[[nodiscard]] double computeSubFortyMeterPostFloodGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
+                                                                           std::uint32_t cellIndex,
+                                                                           double floodBurialDepthMeters) noexcept;
 
 [[nodiscard]] GardenedRegolithEvaluation evaluateGardenedRegolithChurnNoise(
     const core::Vector3Double& materialDirection, double planetRadiusMeters, std::uint64_t generationSeed,

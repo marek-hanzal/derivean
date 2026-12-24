@@ -31,6 +31,7 @@
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
+#include "ui/SurfaceWaterHudContractTestHelper.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -941,6 +942,11 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
 
         const double hudSkinKelvin = scene.planet.surfaceState().surfaceSkinTemperatureKelvin;
+        const double hudWaterDepthMeters = scene.planet.surfaceState().surfaceWaterDepthMeters;
+        const double coolestPlanetaryWaterDepthMeters =
+            coolestCell < cells.hydrosphere.cellWaterDepthMeters.size()
+                ? static_cast<double>(cells.hydrosphere.cellWaterDepthMeters[coolestCell])
+                : 0.0;
         std::string statusText;
         if (auto* element = desktop.document()->GetElementById("localTerrainStatus")) {
             statusText = element->GetInnerRML();
@@ -959,11 +965,18 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         const bool hudMatchesSkin = hudSkinKelvin > 100.0 && hudSkinKelvin < 600.0 &&
                                     (deepSelection.temperatureKelvin - hudSkinKelvin) > 300.0 &&
                                     statusText.find(expectedToken) != std::string::npos;
+        const bool deepOceanDepthPreserved =
+            !(coolestPlanetaryWaterDepthMeters > 500.0) ||
+            (hudWaterDepthMeters > 500.0 && statusText.find("16.0 m water") == std::string::npos &&
+             statusText.find("km water") != std::string::npos);
         const bool subsurfaceRemainsHot = deepSelection.occupied && deepSelection.temperatureKelvin > 700.0;
-        std::printf("[surface-lighting] hud-skin-temperature skin=%.1f K status=\"%s\" deep60km=%.1f K\n",
-                    hudSkinKelvin, statusText.c_str(), deepSelection.temperatureKelvin);
-        passed &= hudMatchesSkin && subsurfaceRemainsHot;
+        std::printf("[surface-lighting] hud-skin-temperature skin=%.1f K waterDepth=%.1f m (planetary=%.1f m) "
+                    "status=\"%s\" deep60km=%.1f K\n",
+                    hudSkinKelvin, hudWaterDepthMeters, coolestPlanetaryWaterDepthMeters, statusText.c_str(),
+                    deepSelection.temperatureKelvin);
+        passed &= hudMatchesSkin && deepOceanDepthPreserved && subsurfaceRemainsHot;
         passed &= scene.planet.leaveLocalSurface().has_value();
+        passed &= verifyDryCoastalLandVsOceanHudContract(desktop, scene);
 
         if (passed && generateProofs) {
             generatePhase4R2VisualProofs(headless, desktop, scene, frame, proofDirectory, passed);

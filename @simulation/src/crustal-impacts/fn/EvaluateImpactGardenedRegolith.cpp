@@ -49,9 +49,10 @@ void evaluateChronologicalImpactGardenedRegolithAtDirection(
     std::uint32_t activeGenerationCount = 0U;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCells[corner];
-        const double totalVertexStrength = cellIndex < spatialIndex.cellGardenedRegolithStrength.size()
-                                               ? spatialIndex.cellGardenedRegolithStrength[cellIndex]
-                                               : detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
+        const double totalVertexStrength =
+            cellIndex < spatialIndex.cellGardenedRegolithStrength.size()
+                ? spatialIndex.cellGardenedRegolithStrength[cellIndex]
+                : detail::computeSubFortyMeterGardenedRegolithStrength(catalog, cellIndex);
         if (!(totalVertexStrength > 0.0)) {
             continue;
         }
@@ -61,9 +62,10 @@ void evaluateChronologicalImpactGardenedRegolithAtDirection(
             continue;
         }
         const double postVertexStrength =
-            splitChronology ? std::min(totalVertexStrength, detail::computeVertexPostFloodGardenedRegolithStrength(
-                                                                catalog, cellIndex, floodBurialDepthMeters))
-                            : totalVertexStrength;
+            splitChronology
+                ? std::min(totalVertexStrength, detail::computeSubFortyMeterPostFloodGardenedRegolithStrength(
+                                                    catalog, cellIndex, floodBurialDepthMeters))
+                : totalVertexStrength;
         const double postMaterialContribution = vertexWeights[corner] * postVertexStrength * vertexCoherence;
         const std::uint32_t generationIdentifier = readCellSurfaceGenerationId(catalog, cellIndex);
         std::uint32_t matchedSlot = activeGenerationCount;

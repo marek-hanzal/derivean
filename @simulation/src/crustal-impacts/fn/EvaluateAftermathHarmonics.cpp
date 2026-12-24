@@ -91,7 +91,7 @@ void evaluateAngularCleavedBlockKernel(double normalizedX, double normalizedY, d
         rockInteriorOut = std::clamp(1.55 * (1.0 - normalizedCoreCoordinate), 0.0, 1.0);
     }
 
-    // Pure-function thread-local memoization for the 32-ray per-seed collarRatio quadrature (adjacent chunk/tile
+    // Pure-function thread-local memoization for the 128-ray per-seed collarRatio quadrature (adjacent chunk/tile
     // vertices hit the same boulder seed >95% of the time; deterministic across threads and replay).
     struct CleavedBlockCollarCacheEntry {
         std::uint64_t seedBits = 0U;

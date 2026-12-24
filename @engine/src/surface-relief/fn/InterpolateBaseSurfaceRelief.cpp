@@ -61,6 +61,7 @@ namespace {
         sample.oceanSurfaceDecomposition = OceanAndSeaIceSurfaceDecomposition{
             .solidBedElevationMeters = solidBedElevationMeters,
             .effectiveWaterDepthMeters = waterDepthMeters,
+            .planetaryWaterDepthMeters = waterDepthMeters,
             .waterSurfaceReferenceElevationMeters = elevationMetersOut,
             .seaIceDraftMeters = seaIceDraftMeters,
             .seaIceBlendWeight = static_cast<float>(clampedIceFraction),

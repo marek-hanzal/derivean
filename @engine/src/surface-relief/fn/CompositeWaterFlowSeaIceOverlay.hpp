@@ -191,6 +191,7 @@ inline void updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind fl
                                                          bool updateWaterElevationAndKeel = false) noexcept {
     if (fluidKind == SurfaceFlowFluidKind::Water) {
         sampleInOut.oceanSurfaceDecomposition.hasWater = dynamicWaterDepthMeters > 0.0;
+        // Update dynamic shallow-water rendering depth while preserving planetaryWaterDepthMeters across the SWE cap.
         sampleInOut.oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
         sampleInOut.oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
         sampleInOut.breakingWaveFoamFraction = breakingFoamFraction;

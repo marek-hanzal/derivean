@@ -94,6 +94,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     elevationMetersInOut += effectiveWaterDepthMeters;
     if (decompositionOut != nullptr) {
         decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
+        decompositionOut->planetaryWaterDepthMeters = effectiveWaterDepthMeters;
         decompositionOut->waterSurfaceReferenceElevationMeters =
             decompositionOut->solidBedElevationMeters + effectiveWaterDepthMeters;
         decompositionOut->seabedWetnessFraction = static_cast<float>(seabedWetnessFraction);
