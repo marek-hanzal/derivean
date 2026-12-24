@@ -7,6 +7,7 @@
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-chunk-cache/fn/ResolveDynamicStaticOpaquePass.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -48,16 +49,12 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
     clearRegionalSurfaceBatch(geometry);
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
 
-    const PlanetarySurfaceRelief* planetary =
-        relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
-            ? &*relief->planetaryCells
-            : nullptr;
+    const ResolvedStaticSurfaceContext staticContext = resolveStaticSurfaceContext(relief, radiusMeters);
+    const PlanetarySurfaceRelief* planetary = staticContext.planetary;
     const bool hasActiveLocalFlow =
         relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow);
 
-    if (planetary == nullptr ||
-        (!hasActiveLocalFlow && planetary->isUniformElevation && planetary->isUniformTemperature &&
-         planetary->isUniformAlbedo && planetary->isUniformOpticalProperties)) {
+    if (planetary == nullptr || (!hasActiveLocalFlow && staticContext.uniformPlanet)) {
         const SampledSurfaceCell uniformCell = buildUniformPlanetarySurfaceCell(relief, planetary);
         CachedSurfaceChunkGeometry baked{};
         for (const auto chunk : chunks) {

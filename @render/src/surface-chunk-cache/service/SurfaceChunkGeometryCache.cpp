@@ -31,6 +31,7 @@ void SurfaceChunkGeometryCache::clear() noexcept {
     hasFlowAnchorIdentity_ = false;
     hasDynamicBaked_ = false;
     progressiveStreamingArmed_ = false;
+    lastFrameHadDeferredStaticChunks_ = false;
     lastDynamicPatchRevision_ = 0U;
     lastLiveBolideLedgerRevision_ = 0U;
     lastLiveBolideThermalRevision_ = 0U;
@@ -47,7 +48,8 @@ void SurfaceChunkGeometryCache::clear() noexcept {
 void SurfaceChunkGeometryCache::synchronizeBaseIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                         double radiusMeters,
                                                         const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
-    const SurfaceChunkCacheIdentity current = makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief);
+    const SurfaceChunkCacheIdentity current =
+        makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief, currentLandingGeneration_);
     if (!hasBaseIdentity_ || !(current == baseIdentity_)) {
         const bool preserveProgressiveArming =
             hasBaseIdentity_ && progressiveStreamingArmed_ && isChartReanchorIdentityTransition(baseIdentity_, current);
@@ -89,6 +91,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     resolvedEntriesOut.clear();
     resolvedEntriesOut.reserve(staticChunks.size());
     lastStaticFallbackAncestors_.clear();
+    lastFrameHadDeferredStaticChunks_ = !lastDeferredDynamicKeys_.empty();
 
     const ResolvedStaticSurfaceContext context = resolveStaticSurfaceContext(relief, radiusMeters);
     remeshedCountOut = 0U;
@@ -140,6 +143,9 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         };
         resolveStaticChunksWithProgressiveFallback(staticChunks, staticEntries_, emitResolvedEntry,
                                                    &lastStaticFallbackAncestors_);
+        if (useProgressiveBudget && hasUnbakedStaticSurfaceChunkKey(missingKeys, staticEntries_)) {
+            lastFrameHadDeferredStaticChunks_ = true;
+        }
     } else {
         emitWarmResolvedStaticSurfaceEntries(
             staticChunks, warmResolvedEntries, frameCounter_, displayTimeEnabled_, currentDisplayTimeSeconds_,

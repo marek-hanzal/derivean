@@ -48,6 +48,7 @@ struct PlanetSurfaceDrawOptions {
     bool daylightEnabled = true;
     bool waterRenderingVisible = true;
     bool allowProgressiveChunkStreaming = false;
+    bool allowStaggeredClipmapReset = true;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
@@ -145,6 +146,18 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] HdrBloomPostProcess& hdrBloomPostProcess() noexcept {
         return hdrBloom_;
+    }
+
+    void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
+        chunkCache_.setLandingGeneration(landingGeneration);
+    }
+
+    [[nodiscard]] bool matchesCommittedLandingGeneration(std::uint64_t landingGeneration) const noexcept {
+        return chunkCache_.matchesCommittedLandingGeneration(landingGeneration);
+    }
+
+    [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
+        return chunkCache_.hasPendingProgressiveChunks();
     }
 
   private:

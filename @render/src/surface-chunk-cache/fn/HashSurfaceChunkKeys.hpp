@@ -123,7 +123,7 @@ inline void synchronizeRebuiltStaticChunkHeaders(std::span<const glm::vec4> miss
 
 [[nodiscard]] inline SurfaceChunkCacheIdentity makeSurfaceChunkCacheIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    const engine::surfaceExplorer::SurfaceRelief* relief, std::uint64_t landingGeneration = 0U) noexcept {
     const auto* planetary = (relief != nullptr && relief->planetaryCells) ? relief->planetaryCells.get() : nullptr;
     return SurfaceChunkCacheIdentity{
         .hasRelief = relief != nullptr,
@@ -136,6 +136,7 @@ inline void synchronizeRebuiltStaticChunkHeaders(std::span<const glm::vec4> miss
                                     ? planetary->sourceMatterRevision
                                     : (relief != nullptr ? relief->sourceMatterRevision : 0U),
         .sourceCrustalSurfaceRevision = planetary != nullptr ? planetary->sourceCrustalSurfaceRevision : 0U,
+        .landingGeneration = landingGeneration,
         .explorerUp = explorer.up,
         .explorerEast = explorer.east,
         .radiusMeters = radiusMeters,

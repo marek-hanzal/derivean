@@ -39,6 +39,8 @@ void PlanetControl::resetSurfaceState() {
     surfaceSession_.lastSurfaceCollisionMilliseconds = 0.0;
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
     surfaceSession_.hasHorizontalMotionTimestamp = false;
+    ++surfaceSession_.surfaceLandingGeneration;
+    surfaceSession_.surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
 }
 
@@ -108,6 +110,8 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface.explorer.flying = startFlying || startAltitudeMeters > 0.0;
     surface.explorer.altitudeMeters = std::min(startAltitudeMeters, maximumSurfaceAltitudeMeters);
     surface.chunkStream = {};
+    ++surfaceSession_.surfaceLandingGeneration;
+    surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);
