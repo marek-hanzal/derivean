@@ -11,20 +11,21 @@
 #include <cstdint>
 #include <numbers>
 
-namespace derivean::simulation::columnHydrosphere::detail {
+namespace derivean::simulation::columnHydrosphere {
 
 inline constexpr double referenceBaroclinicTemperatureGradientKelvinPerMeter = 1.0e-5;
 
-// Evaluates local 10 m planetary surface wind vector [m/s] from Hadley/Ferrel/Polar circulation belts (consistent with
-// EvaluateHydrologicPrecipitationWeights.cpp) plus horizontal thermal-gradient baroclinic geostrophic enhancement.
+// Evaluates local 10 m planetary surface wind vector [m/s] on any column (land or ocean) from Hadley/Ferrel/Polar
+// circulation belts (consistent with EvaluateHydrologicPrecipitationWeights.cpp) plus horizontal thermal-gradient
+// baroclinic geostrophic enhancement.
 [[nodiscard]] inline core::Vector3Double computeSurfaceWindVectorMetersPerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const planetColumns::PlanetColumns& columns,
-    std::size_t columnIndex, double referenceOceanWindSpeedMetersPerSecond) noexcept {
+    std::size_t columnIndex, double referenceWindSpeedMetersPerSecond) noexcept {
     const core::Vector3Double& centerUnit = grid.cellDirections[columnIndex];
     const core::Vector3Double& eastUnit = grid.cellEastTangents[columnIndex];
     const core::Vector3Double northUnit = core::normalizeVector(core::computeCrossProduct(centerUnit, eastUnit));
     if (columns.parameters.uniformInsolationControl) {
-        return core::scaleVector(eastUnit, referenceOceanWindSpeedMetersPerSecond);
+        return core::scaleVector(eastUnit, referenceWindSpeedMetersPerSecond);
     }
 
     const double sineLatitude = std::clamp(centerUnit.coordinateY, -1.0, 1.0);
@@ -84,12 +85,12 @@ inline constexpr double referenceBaroclinicTemperatureGradientKelvinPerMeter = 1
     }
 
     const core::Vector3Double windVector =
-        core::addVectors(core::scaleVector(eastUnit, eastComponent * referenceOceanWindSpeedMetersPerSecond),
-                         core::scaleVector(northUnit, northComponent * referenceOceanWindSpeedMetersPerSecond));
+        core::addVectors(core::scaleVector(eastUnit, eastComponent * referenceWindSpeedMetersPerSecond),
+                         core::scaleVector(northUnit, northComponent * referenceWindSpeedMetersPerSecond));
     const double speed = core::computeVectorLength(windVector);
     return speed > maximumOceanWindSpeedMetersPerSecond
                ? core::scaleVector(windVector, maximumOceanWindSpeedMetersPerSecond / speed)
                : windVector;
 }
 
-} // namespace derivean::simulation::columnHydrosphere::detail
+} // namespace derivean::simulation::columnHydrosphere
