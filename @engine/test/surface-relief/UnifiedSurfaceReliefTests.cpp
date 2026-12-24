@@ -44,6 +44,7 @@
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-relief/FluvialCanyonTests.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -5719,7 +5720,7 @@ bool checkUnifiedSurfaceRelief() {
            checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot) &&
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
            checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
-           checkSurfaceProcessReliefAndGeologicalOptics(**snapshot);
+           checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runFluvialCanyonTests();
 }
 
 } // namespace derivean::engine::test
