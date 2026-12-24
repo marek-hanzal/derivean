@@ -12,6 +12,7 @@
 #include "hdr-bloom/fn/EvaluateHdrBloomPrefilter.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
@@ -23,6 +24,7 @@
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
@@ -2546,6 +2548,318 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+// Regression checks for Krok 1 review fixes:
+// 1. > 96 staleHighSpeedMode chunks converge cleanly under allowProgressiveStreaming = true without livelock.
+// 2. Decoupled shore-wetting parity: (a) calm dry beach at waterReference + 0.15 m with mobileDepth == 0 keeps
+//    omitOpaqueRoofPass == true with zero spurious wetting, (b) dry sub-waterline coastal depression (rawHeight < 0)
+//    stays strictly dry matching evaluateDynamicFlowCell, (c) > 6 m tsunami flooding a dry terrace wets cleanly, and
+//    (d) border-only 4 m waterWallWords chunks are suppressed under progressive fallback ancestors.
+[[nodiscard]] bool verifyProgressiveStaleConvergenceAndDecoupledShoreWetting(HighReliefColumnFixture& fixture) {
+    // 1. > 96 staleHighSpeedMode chunks under progressive streaming.
+    SurfaceExplorer streamingExplorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(streamingExplorer, fixture.radiusMeters);
+    streamingExplorer.flying = true;
+    streamingExplorer.altitudeMeters = 25.0;
+    streamingExplorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
+
+    std::vector<glm::vec4> fineChunks;
+    fineChunks.reserve(128U);
+    for (int rowIndex = 0; rowIndex < 8; ++rowIndex) {
+        for (int columnIndex = 0; columnIndex < 16; ++columnIndex) {
+            fineChunks.emplace_back(static_cast<float>(columnIndex * 4), static_cast<float>(rowIndex * 4), 4.0f, 0.0f);
+        }
+    }
+
+    auto baseRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    SurfaceChunkGeometryCache progressiveCache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t remeshedCount = 0U;
+
+    const auto allEntriesMatchMode = [&](SurfaceChunkRoofKind expectedKind, bool expectedHighSpeed) noexcept {
+        if (resolvedEntries.size() != fineChunks.size()) {
+            return false;
+        }
+        for (const CachedSurfaceChunkGeometry* entry : resolvedEntries) {
+            if (entry == nullptr || entry->roofKind != expectedKind ||
+                entry->bakedAsHighSpeedHeightfield != expectedHighSpeed) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    progressiveCache.beginFrame(0.0, true);
+    progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
+                                         resolvedEntries, remeshedCount);
+    const bool initialMixedReady =
+        remeshedCount == fineChunks.size() && allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false);
+
+    streamingExplorer.lastObservedFlightVelocityMetersPerSecond = {250.0, 0.0};
+    int fastConvergenceFrames = 0;
+    bool fastFirstFrameBudgeted = false;
+    for (int frameIndex = 1; frameIndex <= 6; ++frameIndex) {
+        progressiveCache.beginFrame(static_cast<double>(frameIndex) * 0.016, true);
+        progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(),
+                                             nullptr, resolvedEntries, remeshedCount);
+        if (frameIndex == 1) {
+            fastFirstFrameBudgeted = remeshedCount > 0U && remeshedCount <= staticProgressiveChunkBudgetPerFrame &&
+                                     resolvedEntries.size() == fineChunks.size();
+        }
+        if (allEntriesMatchMode(SurfaceChunkRoofKind::Heightfield, true)) {
+            fastConvergenceFrames = frameIndex;
+            break;
+        }
+    }
+    progressiveCache.beginFrame(0.20, true);
+    progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
+                                         resolvedEntries, remeshedCount);
+    const bool fastSteadyIdle = remeshedCount == 0U && allEntriesMatchMode(SurfaceChunkRoofKind::Heightfield, true);
+
+    streamingExplorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
+    int slowConvergenceFrames = 0;
+    for (int frameIndex = 1; frameIndex <= 6; ++frameIndex) {
+        progressiveCache.beginFrame(0.30 + static_cast<double>(frameIndex) * 0.016, true);
+        progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(),
+                                             nullptr, resolvedEntries, remeshedCount);
+        if (allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false)) {
+            slowConvergenceFrames = frameIndex;
+            break;
+        }
+    }
+    progressiveCache.beginFrame(0.50, true);
+    progressiveCache.resolveStaticChunks(fineChunks, streamingExplorer, fixture.radiusMeters, baseRelief.get(), nullptr,
+                                         resolvedEntries, remeshedCount);
+    const bool slowSteadyIdle = remeshedCount == 0U && allEntriesMatchMode(SurfaceChunkRoofKind::Mixed, false);
+    const bool progressiveStalePassed = initialMixedReady && fastFirstFrameBudgeted && fastConvergenceFrames > 0 &&
+                                        fastConvergenceFrames <= 4 && fastSteadyIdle && slowConvergenceFrames > 0 &&
+                                        slowConvergenceFrames <= 4 && slowSteadyIdle;
+
+    // 2a & 2b. Direct cell-level parity: dry beach at waterReference + 0.15 m with mobileDepth == 0 (no spurious
+    // wetting)
+    //          and dry sub-waterline coastal depression (rawHeight = -1.5 m < 0, wetCornerWeight = 0.25 -> stays dry).
+    const glm::vec3 dryBeachAlbedo{0.48f, 0.46f, 0.44f};
+    const SampledSurfaceCell dryBeachBaseCell{
+        .column = makeSurfaceVoxelColumn(12.15),
+        .surfaceTemperatureKelvin = 288.0f,
+        .matteAlbedoRgb = dryBeachAlbedo,
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryBeachAlbedo, 0.0f, false, 0.0f),
+    };
+    const DynamicFlowCellTemplate calmBeachTemplate{
+        .southWestIndex = 0U,
+        .weightEast = 0.5f,
+        .weightSouth = 0.5f,
+        .blendWeight = 1.0f,
+        .baseElevationMeters = 12.15,
+        .baseTemperatureKelvin = 288.0f,
+        .baseMatteAlbedoRgb = dryBeachAlbedo,
+        .oceanSurfaceDecomposition =
+            OceanAndSeaIceSurfaceDecomposition{
+                .solidBedElevationMeters = 12.15,
+                .waterSurfaceReferenceElevationMeters = 12.0,
+                .dryBedAlbedoRgb = dryBeachAlbedo,
+                .hasWater = false,
+                .hasNearbyWaterSurface = true,
+            },
+    };
+    LocalSurfaceFlowSnapshot dryCoastalPatch{};
+    dryCoastalPatch.fluidKind = SurfaceFlowFluidKind::Water;
+    dryCoastalPatch.gridSideCells = 2U;
+    dryCoastalPatch.cellSpacingMeters = 2.0;
+    dryCoastalPatch.halfExtentMeters = 2.0;
+    dryCoastalPatch.hasActiveMobileFlow = true;
+    dryCoastalPatch.surfaceElevationMeters = {12.15, 12.15, 12.15, 12.15};
+    dryCoastalPatch.mobileDepthMeters = {0.0f, 0.0f, 0.0f, 0.0f};
+    dryCoastalPatch.temperatureKelvin = {288.0f, 288.0f, 288.0f, 288.0f};
+    dryCoastalPatch.matteAlbedoRgb = {dryBeachAlbedo, dryBeachAlbedo, dryBeachAlbedo, dryBeachAlbedo};
+    dryCoastalPatch.initialWaterMask = {0U, 0U, 0U, 0U};
+
+    const EvaluatedDynamicIceFreeWaterSample calmBeachSample =
+        evaluateDynamicIceFreeWaterSampleOnly(dryCoastalPatch, calmBeachTemplate, false, false);
+    SampledSurfaceCell unusedWettedCell{};
+    const bool calmBeachWetted =
+        evaluateDynamicShoreWettedOpaqueCell(calmBeachTemplate, dryBeachBaseCell, calmBeachSample, unusedWettedCell);
+    PackedAlbedoCache referenceAlbedoCache{};
+    const SampledSurfaceCell calmBeachDirectCell =
+        evaluateDynamicFlowCell(dryCoastalPatch, calmBeachTemplate, dryBeachBaseCell, referenceAlbedoCache);
+    const bool calmBeachCellPassed = calmBeachSample.effectiveBlendWeight == 0.0 &&
+                                     !calmBeachSample.waterSample.hasWater && !calmBeachWetted &&
+                                     calmBeachDirectCell.packedMatteAlbedo == dryBeachBaseCell.packedMatteAlbedo &&
+                                     calmBeachDirectCell.opticalProperties.wetness == 0.0f;
+
+    // Chunk-level calm coastline cache hit: omitOpaqueRoofPass == true on both 4 m voxel and 8 m heightfield chunks.
+    auto calmGrid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, fixture.radiusMeters);
+    const std::size_t calmCellCount = calmGrid->totalCellCount;
+    std::vector<double> calmElevations(calmCellCount, 12.15);
+    std::vector<double> calmTemperatures(calmCellCount, 288.0);
+    std::vector<glm::vec3> calmAlbedos(calmCellCount, dryBeachAlbedo);
+    PlanetarySurfaceRelief calmPlanetary = buildPlanetarySurfaceRelief(calmGrid, fixture.radiusMeters, calmElevations,
+                                                                       calmTemperatures, calmAlbedos, true);
+    calmPlanetary.usesCrustalSurfaceGrid = true;
+    calmPlanetary.isUniformElevation = false;
+    calmPlanetary.hydrosphere.cellWaterDepthMeters.assign(calmCellCount, 0.0f);
+    calmPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(calmCellCount, 12.0);
+    calmPlanetary.hydrosphere.cellSurfaceIceFraction.assign(calmCellCount, 0.0f);
+    calmPlanetary.hydrosphere.cellSeaIceThicknessMeters.assign(calmCellCount, 0.0f);
+    std::size_t beachCellIndex = 0U;
+    double closestDryCoordinateX = 2.0;
+    for (std::size_t cellIndex = 0U; cellIndex < calmCellCount; ++cellIndex) {
+        const auto& cellDirection = calmGrid->cellDirections[cellIndex];
+        if (cellDirection.coordinateX < 0.0) {
+            calmPlanetary.cellElevationsMeters[cellIndex] = 10.0;
+            calmPlanetary.cellColumns[cellIndex] = makeSurfaceVoxelColumn(10.0);
+            calmPlanetary.hydrosphere.cellWaterDepthMeters[cellIndex] = 2.0f;
+        } else if (cellDirection.coordinateZ > 0.5 && cellDirection.coordinateX < closestDryCoordinateX) {
+            closestDryCoordinateX = cellDirection.coordinateX;
+            beachCellIndex = cellIndex;
+        }
+    }
+    refreshPlanetarySurfaceReliefBounds(calmPlanetary);
+    const auto& beachDirection = calmGrid->cellDirections[beachCellIndex];
+    const SurfaceExplorer beachExplorer = placeSurfaceExplorer(
+        glm::normalize(glm::dvec3{beachDirection.coordinateX, beachDirection.coordinateY, beachDirection.coordinateZ}));
+    auto calmBeachFlow = std::make_shared<LocalSurfaceFlowSnapshot>();
+    calmBeachFlow->fluidKind = SurfaceFlowFluidKind::Water;
+    calmBeachFlow->planetRadiusMeters = fixture.radiusMeters;
+    calmBeachFlow->gridSideCells = 16U;
+    calmBeachFlow->cellSpacingMeters = 4.0;
+    calmBeachFlow->halfExtentMeters = 32.0;
+    calmBeachFlow->edgeBlendMarginMeters = 8.0;
+    calmBeachFlow->centerDirectionUnit = beachExplorer.up;
+    calmBeachFlow->eastAxisUnit = beachExplorer.east;
+    calmBeachFlow->southAxisUnit = beachExplorer.south;
+    calmBeachFlow->minimumNormalDot = 0.99;
+    calmBeachFlow->hasActiveMobileFlow = true;
+    calmBeachFlow->patchRevision = 1U;
+    const std::size_t patchCells = 16U * 16U;
+    calmBeachFlow->surfaceElevationMeters.assign(patchCells, 12.15);
+    calmBeachFlow->mobileDepthMeters.assign(patchCells, 0.0f);
+    calmBeachFlow->temperatureKelvin.assign(patchCells, 288.0f);
+    calmBeachFlow->matteAlbedoRgb.assign(patchCells, dryBeachAlbedo);
+    calmBeachFlow->initialWaterMask.assign(patchCells, 0U);
+    calmBeachFlow->minimumElevationMeters = 12.0;
+    calmBeachFlow->maximumElevationMeters = 12.15;
+
+    const SurfaceRelief calmBeachRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(calmPlanetary),
+        .localFlow = calmBeachFlow,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    CachedDynamicChunkBase calmVoxelBase{};
+    buildDynamicChunkBase(calmVoxelBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, calmBeachRelief,
+                          calmBeachRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer, fixture.radiusMeters);
+    CachedDynamicChunkBase calmHeightfieldBase{};
+    buildDynamicContinuousHeightfieldBase(calmHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f},
+                                          *calmBeachRelief.planetaryCells, *calmBeachFlow, beachExplorer,
+                                          fixture.radiusMeters);
+    CachedSurfaceChunkGeometry calmVoxelBaked{};
+    bakeDynamicWaterVoxelFromStaticBase(calmVoxelBaked, calmVoxelBase, calmBeachRelief.planetaryCells.get(),
+                                        *calmBeachFlow, fixture.radiusMeters, true);
+    CachedSurfaceChunkGeometry calmHeightfieldBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(calmHeightfieldBaked, calmHeightfieldBase, *calmBeachFlow, true);
+    const bool calmChunkStaticCacheHitPassed =
+        calmVoxelBaked.omitOpaqueRoofPass && calmHeightfieldBaked.omitOpaqueRoofPass;
+
+    // 2b. Dry sub-waterline coastal depression (rawHeight = -1.5 m < 0) bordering a drained initially-water cell
+    //     (wetCornerWeight = 0.25 -> effectiveBlend > 0, mobileDepth == 0 -> isDryCoastalWaterCell == true).
+    LocalSurfaceFlowSnapshot drainedShorePatch = dryCoastalPatch;
+    drainedShorePatch.surfaceElevationMeters = {12.0, 10.5, 10.5, 10.5};
+    drainedShorePatch.mobileDepthMeters = {0.0f, 0.0f, 0.0f, 0.0f};
+    drainedShorePatch.initialWaterMask = {1U, 0U, 0U, 0U};
+    DynamicFlowCellTemplate depressionTemplate = calmBeachTemplate;
+    depressionTemplate.baseElevationMeters = 10.5;
+    depressionTemplate.oceanSurfaceDecomposition.solidBedElevationMeters = 10.5;
+    SampledSurfaceCell depressionBaseCell = dryBeachBaseCell;
+    depressionBaseCell.column = makeSurfaceVoxelColumn(10.5);
+    const EvaluatedDynamicIceFreeWaterSample depressionSample =
+        evaluateDynamicIceFreeWaterSampleOnly(drainedShorePatch, depressionTemplate, false, false);
+    const bool depressionWetted = evaluateDynamicShoreWettedOpaqueCell(depressionTemplate, depressionBaseCell,
+                                                                       depressionSample, unusedWettedCell);
+    const SampledSurfaceCell depressionDirectCell =
+        evaluateDynamicFlowCell(drainedShorePatch, depressionTemplate, depressionBaseCell, referenceAlbedoCache);
+    const bool subWaterlineDepressionDryPassed =
+        depressionSample.effectiveBlendWeight > 0.0 && depressionSample.isDryCoastalWaterCell &&
+        !depressionSample.waterSample.hasWater && !depressionWetted &&
+        depressionDirectCell.packedMatteAlbedo == depressionBaseCell.packedMatteAlbedo &&
+        depressionDirectCell.opticalProperties.wetness == 0.0f;
+
+    // 2c. Advisory #3: > 6 m tsunami flooding a high dry terrace (built with hasPotentialDynamicShoreWetting == false).
+    PlanetarySurfaceRelief terracePlanetary = calmPlanetary;
+    for (std::size_t cellIndex = 0U; cellIndex < calmCellCount; ++cellIndex) {
+        if (calmGrid->cellDirections[cellIndex].coordinateX >= 0.0) {
+            terracePlanetary.cellElevationsMeters[cellIndex] = 20.0;
+            terracePlanetary.cellColumns[cellIndex] = makeSurfaceVoxelColumn(20.0);
+        }
+    }
+    refreshPlanetarySurfaceReliefBounds(terracePlanetary);
+    const SurfaceRelief terraceRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(terracePlanetary),
+        .localFlow = calmBeachFlow,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    CachedDynamicChunkBase terraceVoxelBase{};
+    buildDynamicChunkBase(terraceVoxelBase, glm::vec4{0.0f, 0.0f, 4.0f, 0.0f}, terraceRelief,
+                          terraceRelief.planetaryCells.get(), *calmBeachFlow, beachExplorer, fixture.radiusMeters);
+    CachedDynamicChunkBase terraceHeightfieldBase{};
+    buildDynamicContinuousHeightfieldBase(terraceHeightfieldBase, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f},
+                                          *terraceRelief.planetaryCells, *calmBeachFlow, beachExplorer,
+                                          fixture.radiusMeters);
+    auto tsunamiFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*calmBeachFlow);
+    tsunamiFlow->patchRevision = 2U;
+    tsunamiFlow->surfaceElevationMeters.assign(patchCells, 22.0);
+    tsunamiFlow->mobileDepthMeters.assign(patchCells, 2.0f);
+    tsunamiFlow->maximumElevationMeters = 22.0;
+    tsunamiFlow->peakWaveHeightMeters = 10.0;
+    CachedSurfaceChunkGeometry tsunamiVoxelBaked{};
+    bakeDynamicWaterVoxelFromStaticBase(tsunamiVoxelBaked, terraceVoxelBase, terraceRelief.planetaryCells.get(),
+                                        *tsunamiFlow, fixture.radiusMeters, true);
+    CachedSurfaceChunkGeometry tsunamiHeightfieldBaked{};
+    bakeDynamicWaterHeightfieldFromStaticBase(tsunamiHeightfieldBaked, terraceHeightfieldBase, *tsunamiFlow, true);
+    const bool highTsunamiWettedPassed =
+        terraceVoxelBase.staticWaterVoxelOpaquePass &&
+        !terraceVoxelBase.staticWaterVoxelOpaquePass->hasPotentialDynamicShoreWetting &&
+        terraceHeightfieldBase.staticWaterHeightfieldOpaquePass &&
+        !terraceHeightfieldBase.staticWaterHeightfieldOpaquePass->hasPotentialDynamicShoreWetting &&
+        !tsunamiVoxelBaked.omitOpaqueRoofPass && !tsunamiHeightfieldBaked.omitOpaqueRoofPass &&
+        !tsunamiVoxelBaked.waterVoxelRoofWords.empty() && !tsunamiHeightfieldBaked.waterSurfaceWords.empty();
+
+    // 2d. Advisory #4: border-only 4 m waterWallWords entry is suppressed under progressive fallback ancestors.
+    CachedSurfaceChunkGeometry borderOnlyWaterWallEntry{};
+    borderOnlyWaterWallEntry.omitOpaqueRoofPass = true;
+    borderOnlyWaterWallEntry.waterWallWords = {
+        glm::vec4{12.0f, 4.0f, 12.0f, 8.0f},
+        glm::vec4{0.0f, 0.0f, 1.0f, 1.0f},
+        glm::vec4{0.0f, 0.25f, 0.0f, 0.0f},
+        glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
+    };
+    glm::vec4 recoveredChunk{};
+    std::vector<const CachedSurfaceChunkGeometry*> wallFilterList{&borderOnlyWaterWallEntry};
+    const std::array<SurfaceChunkCacheKey, 1U> fallbackCover{
+        SurfaceChunkCacheKey{.westMeters = 0, .northMeters = 0, .edgeMeters = 128, .encodedEdgeFlags = 0U},
+    };
+    const bool wallHeaderRecovered = readCachedSurfaceEntryChunkHeader(borderOnlyWaterWallEntry, recoveredChunk) &&
+                                     recoveredChunk == glm::vec4{8.0f, 4.0f, 4.0f, 0.0f};
+    filterEntriesCoveredByStaticFallback(wallFilterList, fallbackCover);
+    const bool borderWaterWallSuppressedPassed = wallHeaderRecovered && wallFilterList.empty();
+
+    const bool passed = progressiveStalePassed && calmBeachCellPassed && calmChunkStaticCacheHitPassed &&
+                        subWaterlineDepressionDryPassed && highTsunamiWettedPassed && borderWaterWallSuppressedPassed;
+    std::printf("  [krok1-review-fixes] staleProgressive=%d(fast=%df slow=%df) calmBeach=%d/%d subWaterlineDry=%d "
+                "tsunamiTerrace=%d borderWaterWallFallback=%d\n",
+                progressiveStalePassed ? 1 : 0, fastConvergenceFrames, slowConvergenceFrames,
+                calmBeachCellPassed ? 1 : 0, calmChunkStaticCacheHitPassed ? 1 : 0,
+                subWaterlineDepressionDryPassed ? 1 : 0, highTsunamiWettedPassed ? 1 : 0,
+                borderWaterWallSuppressedPassed ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[krok1-review-fixes] FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2636,7 +2950,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
            verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts() &&
            verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts() &&
-           verifyWaterShorelinePassContinuityAndWetOnlyElevation();
+           verifyWaterShorelinePassContinuityAndWetOnlyElevation() &&
+           verifyProgressiveStaleConvergenceAndDecoupledShoreWetting(highReliefFixture);
 }
 
 } // namespace derivean::application::test

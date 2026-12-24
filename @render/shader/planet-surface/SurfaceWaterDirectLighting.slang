@@ -28,7 +28,7 @@ float evaluateWaterShadowVisibility(
 ) {
     float shadowVisibility = evaluateSurfaceHorizonShadow(
         uniforms.surfaceClipmap, chartPositionMeters, elevationMeters, radialUpUnit, lightDirectionUnit,
-        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 6
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 8
     );
     if (atmospherePressureScale > 0.0) {
         shadowVisibility *= evaluateSurfaceChartCloudShadow(

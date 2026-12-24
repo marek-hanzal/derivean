@@ -130,6 +130,7 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
         for (auto& ring : rings_) {
             ring.initialized = false;
         }
+        tracking_.staggeredRingResetActive = false;
         hasBakedLighting_ = false;
         hasPendingGpuUpdate_ = false;
     };
