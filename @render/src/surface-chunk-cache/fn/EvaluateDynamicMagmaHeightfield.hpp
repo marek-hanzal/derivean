@@ -22,43 +22,6 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] inline bool dynamicMagmaChunkCanPrecomputeVoronoi(
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) noexcept {
-    return localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Magma &&
-           !localFlow.useUniformAmbientShaderCooling && localFlow.planetRadiusMeters > 0.0 &&
-           localFlow.ambientSkinSolidusKelvin > 0.0 &&
-           localFlow.ambientSkinLiquidusKelvin > localFlow.ambientSkinSolidusKelvin;
-}
-
-inline void populateDynamicMagmaVoronoiHits(CachedDynamicChunkBase& baseInOut,
-                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) {
-    baseInOut.interiorMagmaVoronoiHits.clear();
-    baseInOut.cornerMagmaVoronoiHits.clear();
-    baseInOut.borderMagmaVoronoiHits.clear();
-    if (!dynamicMagmaChunkCanPrecomputeVoronoi(localFlow)) {
-        return;
-    }
-    const auto populate = [&](auto& hitsOut, const auto& templates, auto readDirection) {
-        hitsOut.resize(templates.size());
-        for (std::size_t index = 0U; index < templates.size(); ++index) {
-            hitsOut[index] = engine::surfaceExplorer::precomputeMagmaCrustVoronoiHits(
-                readDirection(templates[index]), localFlow.planetRadiusMeters, localFlow.worldCrustSeed, 0.25);
-        }
-    };
-    populate(baseInOut.interiorMagmaVoronoiHits, baseInOut.interiorTemplates,
-             [](const DynamicFlowCellTemplate& item) noexcept {
-                 return item.surfaceDirectionUnit;
-             });
-    populate(baseInOut.cornerMagmaVoronoiHits, baseInOut.cornerTemplates,
-             [](const DynamicFlowCellTemplate& item) noexcept {
-                 return item.surfaceDirectionUnit;
-             });
-    populate(baseInOut.borderMagmaVoronoiHits, baseInOut.borderTemplates,
-             [](const DynamicFlowBorderTemplate& item) noexcept {
-                 return item.flowTemplate.surfaceDirectionUnit;
-             });
-}
-
 inline CachedDynamicMagmaHeightfieldVertex buildDynamicMagmaHeightfieldVertex(
     const engine::surfaceExplorer::SurfaceMaterialSample& baseSample,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, glm::dvec3 surfaceDirectionUnit,
@@ -232,8 +195,7 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                         : sanitizeSurfaceOpticalProperties(vertexTemplate.baseOpticalProperties, temperatureKelvin);
                 primaryTemperatures[vertexIndex] =
                     packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin, vertexOpticalProperties);
-                primaryAlbedos[vertexIndex] =
-                    albedoCache.pack(albedoRgb, 0.0f, false, vertexOpticalProperties.snowIceCover);
+                primaryAlbedos[vertexIndex] = albedoCache.pack(albedoRgb, 0.0f, vertexOpticalProperties.snowIceCover);
             }
         }
     }

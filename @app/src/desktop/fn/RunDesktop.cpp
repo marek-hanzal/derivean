@@ -88,6 +88,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
     };
 
+    const auto hasPendingSurfaceStreaming = [&]() noexcept {
+        return scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen() &&
+               (!desktop || !desktop->setupVisible()) && scene.surfaceRenderer.hasPendingProgressiveChunks();
+    };
+
     const McpTools tools{
         .planet = scene.planet,
         .headless = !window,
@@ -104,8 +109,15 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
                     return nullptr;
                 }
-                if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
-                    return nullptr;
+                constexpr int maximumProgressiveConvergenceFrames = 64;
+                for (int convergenceFrame = 0; convergenceFrame < maximumProgressiveConvergenceFrames;
+                     ++convergenceFrame) {
+                    if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+                        return nullptr;
+                    }
+                    if (!hasPendingSurfaceStreaming()) {
+                        break;
+                    }
                 }
             }
             return connection->capture(frame);
@@ -158,7 +170,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
              scene.prepared->status.phase != current.phase || scene.prepared->status.targetStep != current.targetStep ||
              scene.prepared->status.error != current.error || scene.prepared->view != scene.planet.view() ||
              scene.prepared->surface.surfaceRevision != scene.planet.surfaceState().surfaceRevision ||
-             scene.prepared->inspectorVisible != scene.planet.inspectorVisible())) {
+             scene.prepared->inspectorVisible != scene.planet.inspectorVisible() || hasPendingSurfaceStreaming())) {
             redraw = true;
         }
 
@@ -170,7 +182,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 return 1;
             }
             const bool incomplete = outcome == DesktopFrameResult::Retry;
-            redraw = incomplete || (SDL_GetWindowFlags(window) & concealedWindow);
+            redraw = incomplete || hasPendingSurfaceStreaming() || (SDL_GetWindowFlags(window) & concealedWindow);
             if (incomplete && !retryPending) {
                 std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
             }

@@ -7,9 +7,8 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
-#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -38,7 +37,6 @@ struct BenchmarkMetrics {
     double meanVisibleChunks = 0.0;
     double meanRemeshedStaticChunks = 0.0;
     double meanRemeshedDynamicChunks = 0.0;
-    double meanWallCount = 0.0;
     double meanUploadedMegabytes = 0.0;
 };
 
@@ -69,55 +67,6 @@ struct SunlitMountainJunction {
         total += value;
     }
     return total / static_cast<double>(values.size());
-}
-
-[[nodiscard]] bool verifyGreedyWallCoverageEquivalence() {
-    using namespace engine::surfaceExplorer;
-    using namespace render::world;
-    SampledChunkCells steppedCells{};
-    for (std::size_t row = 0U; row < cellsPerSurfaceChunkSide; ++row) {
-        for (std::size_t column = 0U; column < cellsPerSurfaceChunkSide; ++column) {
-            const std::int32_t layer = static_cast<std::int32_t>(column / 4U) * 2;
-            const bool overhang = (column >= 4U && column < 8U);
-            steppedCells[row * cellsPerSurfaceChunkSide + column] = SampledSurfaceCell{
-                .column = {.topLayer = layer + 10, .floorLayer = overhang ? 2 : 0, .ceilingLayer = overhang ? 6 : 0},
-                .surfaceTemperatureKelvin = 320.0f + 0.02f * static_cast<float>(row),
-                .matteAlbedoRgb = {0.14f, 0.12f, 0.10f},
-            };
-        }
-    }
-    const glm::vec4 chunk{0.0f, 0.0f, 2.0f, 0.0f};
-    std::vector<glm::vec4> unmergedWords;
-    std::vector<glm::vec4> greedyWords;
-    appendInteriorSurfaceWalls(unmergedWords, chunk, steppedCells);
-    appendGreedyInteriorSurfaceWalls(greedyWords, chunk, steppedCells, 6.371e6, true);
-
-    const auto computeTotalWallArea = [](const std::vector<glm::vec4>& words) {
-        double areaSquareMeters = 0.0;
-        const std::size_t wallCount = words.size() / surfaceWallDrawWords;
-        for (std::size_t wallIndex = 0U; wallIndex < wallCount; ++wallIndex) {
-            const glm::vec4 edge = words[wallIndex * surfaceWallDrawWords];
-            const glm::vec4 corners = words[wallIndex * surfaceWallDrawWords + 1U];
-            const double length =
-                std::hypot(static_cast<double>(edge.z - edge.x), static_cast<double>(edge.w - edge.y));
-            const double height = std::abs(static_cast<double>(corners.z - corners.x));
-            areaSquareMeters += length * height;
-        }
-        return areaSquareMeters;
-    };
-
-    const std::size_t unmergedCount = unmergedWords.size() / surfaceWallDrawWords;
-    const std::size_t greedyCount = greedyWords.size() / surfaceWallDrawWords;
-    const double unmergedArea = computeTotalWallArea(unmergedWords);
-    const double greedyArea = computeTotalWallArea(greedyWords);
-    const bool areaMatches = std::abs(unmergedArea - greedyArea) < 1.0e-5;
-    const bool reduced = unmergedCount >= greedyCount * 8U;
-    std::printf("[renderer-performance] greedy-wall-check unmerged=%zu greedy=%zu (%.1fx) areaUnmerged=%.4f "
-                "areaGreedy=%.4f\n",
-                unmergedCount, greedyCount,
-                greedyCount > 0U ? static_cast<double>(unmergedCount) / static_cast<double>(greedyCount) : 0.0,
-                unmergedArea, greedyArea);
-    return areaMatches && reduced;
 }
 
 [[nodiscard]] bool verifyOrbitalReliefHillshadingContrast(const engine::planetRun::Snapshot& snapshot,
@@ -443,7 +392,6 @@ template <typename StepFrame>
     std::vector<double> visibleChunkSamples;
     std::vector<double> remeshedStaticSamples;
     std::vector<double> remeshedDynamicSamples;
-    std::vector<double> wallSamples;
     std::vector<double> uploadMegabyteSamples;
 
     for (int frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
@@ -461,7 +409,6 @@ template <typename StepFrame>
         visibleChunkSamples.push_back(static_cast<double>(scene.surfaceRenderer.visibleChunkCount()));
         remeshedStaticSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastRemeshedStaticChunkCount()));
         remeshedDynamicSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastRemeshedDynamicChunkCount()));
-        wallSamples.push_back(static_cast<double>(scene.surfaceRenderer.wallCount()));
         uploadMegabyteSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastUploadedGeometryBytes()) /
                                         (1024.0 * 1024.0));
     }
@@ -477,16 +424,15 @@ template <typename StepFrame>
         .meanVisibleChunks = computeMean(visibleChunkSamples),
         .meanRemeshedStaticChunks = computeMean(remeshedStaticSamples),
         .meanRemeshedDynamicChunks = computeMean(remeshedDynamicSamples),
-        .meanWallCount = computeMean(wallSamples),
         .meanUploadedMegabytes = computeMean(uploadMegabyteSamples),
     };
     std::printf("[renderer-performance] %-28s mean=%.2f ms ninetyNinth=%.2f ms (%.1f framesPerSecond) | "
                 "remesh=%.2f ms (ninetyNinth=%.2f ms) remeshedStatic=%.1f remeshedDynamic=%.1f | graphics=%.2f ms | "
-                "chunks=%.0f walls=%.0f upload=%.2f megabytes\n",
+                "chunks=%.0f upload=%.2f megabytes\n",
                 label, metrics.meanTotalMilliseconds, metrics.ninetyNinthTotalMilliseconds, metrics.meanFramesPerSecond,
                 metrics.meanRemeshMilliseconds, metrics.ninetyNinthRemeshMilliseconds, metrics.meanRemeshedStaticChunks,
                 metrics.meanRemeshedDynamicChunks, metrics.meanGraphicsMilliseconds, metrics.meanVisibleChunks,
-                metrics.meanWallCount, metrics.meanUploadedMegabytes);
+                metrics.meanUploadedMegabytes);
     return metrics;
 }
 
@@ -507,7 +453,7 @@ void saveProofPngIfRequested(const PresentedFrame::Surface& surface, const std::
 } // namespace
 
 bool verifyRendererPerformance(render::device::GraphicsDevice&) {
-    bool passed = verifyGreedyWallCoverageEquivalence();
+    bool passed = true;
     render::device::GraphicsDevice headless;
     if (!headless.initialize(nullptr)) {
         return false;

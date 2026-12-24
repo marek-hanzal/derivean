@@ -52,58 +52,15 @@ struct SurfaceChunkBoundsKeyHash {
     }
 };
 
-// Continuous heightfield chunks (>= 8 m) store the complete 19x19 vertex grid and stitch purely via chunk.w in the
-// vertex shader, so excluding encodedEdgeFlags from their cache key avoids redundant remeshes across LOD ring shifts.
+// All chunks (4 m..horizon) store the complete 19x19 continuous heightfield grid and stitch purely via chunk.w in the
+// vertex shader, so excluding encodedEdgeFlags from the cache key avoids redundant remeshes across LOD ring shifts.
 [[nodiscard]] inline SurfaceChunkCacheKey makeSurfaceChunkCacheKey(glm::vec4 chunk) noexcept {
-    const bool isContinuousHeightfield = chunk.z >= continuousHeightfieldMinimumChunkMeters;
     return SurfaceChunkCacheKey{
         .westMeters = static_cast<std::int32_t>(std::lround(chunk.x)),
         .northMeters = static_cast<std::int32_t>(std::lround(chunk.y)),
         .edgeMeters = static_cast<std::int32_t>(std::lround(chunk.z)),
-        .encodedEdgeFlags = static_cast<std::uint8_t>(isContinuousHeightfield ? 0U : static_cast<unsigned>(chunk.w)),
+        .encodedEdgeFlags = 0U,
     };
-}
-
-// Water heightfields at 32 m (bordering 64 m combined-pass water) or bordering authoritative sea-ice chunks emit
-// edge-flag-dependent Pass 1 closure skirts and must rebake when coarse edge flags change.
-[[nodiscard]] inline bool heightfieldEdgeFlagsRequireClosureSkirtRebake(
-    const CachedSurfaceChunkGeometry& entry, glm::vec4 chunk,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary) noexcept {
-    if (entry.waterSurfaceWords.empty()) {
-        return false;
-    }
-    const float currentEdgeFlags = (!entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
-                                    !entry.heightfieldRoofWords.empty())
-                                       ? entry.heightfieldRoofWords[0U].w
-                                       : entry.waterSurfaceWords[0U].w;
-    if (currentEdgeFlags == chunk.w) {
-        return false;
-    }
-    const bool hasAuthoritativeSeaIce = planetary != nullptr && planetary->hasAuthoritativeSeaIce;
-    return chunk.z >= maximumTranslucentWaterChunkMeters || hasAuthoritativeSeaIce;
-}
-
-template <typename GeometryMap, typename TransitionKeySet>
-inline void evictStaleStaticWaterHeightfieldSkirts(std::span<const glm::vec4> staticChunks,
-                                                   const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                                   GeometryMap& staticEntries, TransitionKeySet& activeTransitionKeys,
-                                                   std::size_t& totalStaticEstimatedBytes) noexcept {
-    if (planetary == nullptr || !planetary->hasAuthoritativeSurfaceWater) {
-        return;
-    }
-    for (const glm::vec4 chunk : staticChunks) {
-        if (chunk.z < continuousHeightfieldMinimumChunkMeters || chunk.z > maximumTranslucentWaterChunkMeters) {
-            continue;
-        }
-        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        if (auto iterator = staticEntries.find(key);
-            iterator != staticEntries.end() &&
-            heightfieldEdgeFlagsRequireClosureSkirtRebake(iterator->second, chunk, planetary)) {
-            totalStaticEstimatedBytes -= std::min(totalStaticEstimatedBytes, iterator->second.estimatedBytes);
-            activeTransitionKeys.erase(key);
-            staticEntries.erase(iterator);
-        }
-    }
 }
 
 [[nodiscard]] inline bool synchronizeCachedHeightfieldHeaderEdgeFlags(CachedSurfaceChunkGeometry& entry,
@@ -166,7 +123,7 @@ inline void synchronizeRebuiltStaticChunkHeaders(std::span<const glm::vec4> miss
 
 [[nodiscard]] inline SurfaceChunkCacheIdentity makeSurfaceChunkCacheIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    const engine::surfaceExplorer::SurfaceRelief* relief, std::uint64_t landingGeneration = 0U) noexcept {
     const auto* planetary = (relief != nullptr && relief->planetaryCells) ? relief->planetaryCells.get() : nullptr;
     return SurfaceChunkCacheIdentity{
         .hasRelief = relief != nullptr,
@@ -179,6 +136,7 @@ inline void synchronizeRebuiltStaticChunkHeaders(std::span<const glm::vec4> miss
                                     ? planetary->sourceMatterRevision
                                     : (relief != nullptr ? relief->sourceMatterRevision : 0U),
         .sourceCrustalSurfaceRevision = planetary != nullptr ? planetary->sourceCrustalSurfaceRevision : 0U,
+        .landingGeneration = landingGeneration,
         .explorerUp = explorer.up,
         .explorerEast = explorer.east,
         .radiusMeters = radiusMeters,

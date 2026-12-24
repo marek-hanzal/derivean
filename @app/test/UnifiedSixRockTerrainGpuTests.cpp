@@ -8,7 +8,6 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
@@ -77,49 +76,6 @@ void saveProofPng(const PresentedFrame::Surface& surface, const std::filesystem:
         return;
     }
     std::printf("[unified-terrain] saved proof: %s\n", outputPath.string().c_str());
-}
-
-[[nodiscard]] bool verifyStratifiedWallBands() {
-    using namespace engine::surfaceExplorer;
-    using namespace render::world;
-    const auto lookup = buildSpeciesOpticalLookup(simulation::thermodynamics::defaultComponentLaws());
-    StratigraphicColumnSample columnSample{};
-    columnSample.valid = true;
-    columnSample.horizonElevationMeters = 15.0f;
-    columnSample.contactElevationsMeters = {13.0f, 11.5f, 8.5f};
-    columnSample.bandMatteAlbedosRgb = {
-        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent)),
-        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::sulfurComponent)),
-        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::felsicComponent)),
-        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::forsteriteComponent)),
-    };
-
-    SampledChunkCells cells{};
-    for (std::size_t row = 0U; row < cellsPerSurfaceChunkSide; ++row) {
-        for (std::size_t column = 0U; column < cellsPerSurfaceChunkSide; ++column) {
-            const bool cliffSide = column < 8U;
-            const std::int32_t topLayer = cliffSide ? 120 : 10;
-            const StratigraphicWallProfile wallProfile =
-                cliffSide ? makeStratigraphicWallProfile(columnSample) : StratigraphicWallProfile{};
-            cells[row * cellsPerSurfaceChunkSide + column] = SampledSurfaceCell{
-                .column = {.topLayer = topLayer, .floorLayer = 0, .ceilingLayer = 0},
-                .surfaceTemperatureKelvin = 270.0f,
-                .matteAlbedoRgb = columnSample.bandMatteAlbedosRgb[0U],
-                .stratigraphy = wallProfile,
-            };
-        }
-    }
-
-    std::vector<glm::vec4> walls;
-    appendGreedyInteriorSurfaceWalls(walls, glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}, cells, 6.371e6, false);
-    const std::size_t wallCount = walls.size() / surfaceWallDrawWords;
-    std::set<std::uint32_t> distinctPackedAlbedos;
-    for (std::size_t wallIndex = 0U; wallIndex < wallCount; ++wallIndex) {
-        distinctPackedAlbedos.insert(std::bit_cast<std::uint32_t>(walls[wallIndex * surfaceWallDrawWords + 2U].y));
-    }
-    std::printf("[unified-terrain] stratified-wall-bands walls=%zu distinctBands=%zu\n", wallCount,
-                distinctPackedAlbedos.size());
-    return wallCount >= 4U && distinctPackedAlbedos.size() == 4U;
 }
 
 void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
@@ -866,7 +822,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
 } // namespace
 
 bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
-    bool passed = verifyStratifiedWallBands();
+    bool passed = true;
 
     render::device::GraphicsDevice headless;
     if (!headless.initialize(nullptr)) {

@@ -79,6 +79,27 @@ float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
     return projectChart(chart, radius) + normalize(float3(chart.x / radius, 1.0, chart.y / radius)) * elevation;
 }
 
+// Angular-kink-gated van Leer (1974) harmonic slope limiter over a 3-point cardinal stencil (docs/credits.md).
+// Bitwise identical to central differences below ~15.2 deg/cell and on planar steep slopes, while sharpening cliff
+// lips and ridge crests without reading uninitialized diagonal ghost corners.
+float evaluateEdgePreservingAxisSlope(float backwardElevation, float centerElevation, float forwardElevation,
+                                      float inverseSpacing) {
+    const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
+    const float slopeForward = (forwardElevation - centerElevation) * inverseSpacing;
+    const float slopeCentral = 0.5 * (slopeBackward + slopeForward);
+    const float inverseBackwardLength = rsqrt(1.0 + slopeBackward * slopeBackward);
+    const float inverseForwardLength = rsqrt(1.0 + slopeForward * slopeForward);
+    const float cosineKink =
+        (inverseBackwardLength * inverseForwardLength) +
+        (slopeBackward * inverseBackwardLength) * (slopeForward * inverseForwardLength);
+    const float angularKink = saturate(1.0 - cosineKink);
+    const float kinkWeight = smoothstep(0.035, 0.20, angularKink);
+    const float slopeProduct = slopeBackward * slopeForward;
+    const float slopeSum = slopeBackward + slopeForward;
+    const float slopeHarmonic = (slopeProduct > 0.0 && abs(slopeSum) > 1.0e-6) ? ((2.0 * slopeProduct) / slopeSum) : 0.0;
+    return lerp(slopeCentral, slopeHarmonic, 0.55 * kinkWeight);
+}
+
 float3 computeSlopeNormalOnChart(float2 chart, float slopeEast, float slopeSouth, float radius) {
     const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
     const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - outward * outward.x);

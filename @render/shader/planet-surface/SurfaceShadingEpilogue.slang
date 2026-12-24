@@ -168,22 +168,13 @@ float3 applyPremultipliedAtmosphericAerialPerspective(
     return premultipliedRadiance * airTransmittance + alpha * airInscatter;
 }
 
-float4 resolveSurfaceDisplayOutput(
-    float3 sceneRadiance, float alpha, float requestedExposure, bool linearHdrOutput,
-    float voxelGridDarkeningWeight = 0.0
-) {
+float4 resolveSurfaceDisplayOutput(float3 sceneRadiance, float alpha, float requestedExposure, bool linearHdrOutput) {
     const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
     if (linearHdrOutput) {
-        float3 exposedRadiance = max(sceneRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
-        if (voxelGridDarkeningWeight > 0.0) {
-            exposedRadiance *= 1.0 - 0.42 * voxelGridDarkeningWeight;
-        }
+        const float3 exposedRadiance = max(sceneRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
         return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), alpha);
     }
     const float3 displayLinear = applyAgxToneMapping(sceneRadiance, cameraExposure);
-    float3 color = encodeLinearToSrgb(displayLinear);
-    if (voxelGridDarkeningWeight > 0.0) {
-        color *= 1.0 - 0.22 * voxelGridDarkeningWeight;
-    }
+    const float3 color = encodeLinearToSrgb(displayLinear);
     return float4(color, alpha);
 }

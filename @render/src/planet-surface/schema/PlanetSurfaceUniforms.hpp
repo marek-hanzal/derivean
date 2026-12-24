@@ -18,23 +18,22 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 solarIrradianceAndLightingOptions;
     glm::vec4 localObserverAndSolarRadiusRadians;
     glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per meter, w: terrain pass.
-    glm::uvec4 regionalGeometry{}; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs.
+    glm::uvec4 regionalGeometry{}; // x: gap offset, y: solar shadow possible, z: heightfield offset, w:
+                                   // uniform/transition roofs.
     EclipseGeometry localEclipseGeometry{};
     glm::vec4 flashlightOriginOffsetAndRangeMeters{};
     glm::vec4 flashlightDirectionAndPower{};
     glm::vec4 flashlightConeAndReferenceDistance{};
-    std::uint32_t voxelGridVisible = 0U;
-    std::uint32_t gapOffset = 0U;
-    std::uint32_t heightfieldOffset = 0U;
     float cameraExposureScale = 0.94f;
+    float linearHdrOutput = 0.0f; // > 0.5 selects linear HDR radiance output.
+    float reservedOutputPaddingZero = 0.0f;
+    float reservedOutputPaddingOne = 0.0f;
     // x: reference initial skin/bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin),
     // z: skin cooling gate start (kelvin), w: skin cooling gate end (kelvin).
     glm::vec4 ambientMoltenSkinParameters{};
     // xyz: local Moon unit direction (east, up, south), w: dark-adapted lunar irradiance scale.
     glm::vec4 localMoonDirectionAndIrradianceScale{};
     SurfaceClipmapUniforms surfaceClipmap{};
-    // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
-    glm::vec4 geomorphAndOutputParameters{};
     // xyz: observer surface footprint projectSurfaceChart(explorer.chartMeters, radiusMeters) for camera-anchored
     //      cascade blending invariant to local chart reanchoring, w: lunar eclipse umbra depth in [0.0, 1.0].
     glm::vec4 cascadeAnchorSurfacePointAndReserved{};
@@ -46,6 +45,6 @@ struct alignas(16) PlanetSurfaceUniforms {
     OceanWaveFieldUniforms oceanWaveField{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 816U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 800U);
 
 } // namespace derivean::render::world

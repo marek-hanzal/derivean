@@ -20,8 +20,8 @@ struct SurfaceRelief;
     const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters = nullptr,
     const SingleDelaunayTriangleRegion* sharedSingleTriangle = nullptr);
 
-// Rebuilds every tile flagged true in rebuildMask using a single deduplicated padded cell grid across the dirty
-// patch sub-box and indexed Jolt mesh shapes so multi-tile refreshes avoid duplicate border samples.
+// Rebuilds every tile flagged true in rebuildMask using a single deduplicated continuous corner-vertex grid across
+// the dirty patch sub-box and indexed Jolt mesh shapes so multi-tile refreshes share exact boundary corner heights.
 void rebuildSurfaceCollisionPatchTiles(
     const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 firstTileCoordinates,
     const std::array<std::array<bool, SurfaceCollisionPatch::width>, SurfaceCollisionPatch::width>& rebuildMask,

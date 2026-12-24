@@ -645,7 +645,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             totalSummary.meanMilliseconds > 0.0 ? (1000.0 / totalSummary.meanMilliseconds) : 0.0;
 
         std::printf("[surface-flow-stress] 60 live frames (128x128 flow, 0.125m voxels, staticChunks=%zu "
-                    "dynamicChunks=%zu walls=%u)\n"
+                    "dynamicChunks=%zu heightfields=%u)\n"
                     "  flow:   mean=%.2f ms  p95=%.2f ms\n"
                     "  remesh: mean=%.2f ms  p95=%.2f ms\n"
                     "  gpu:    mean=%.2f ms  p95=%.2f ms\n"
@@ -653,7 +653,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                     "  total:  mean=%.2f ms  p95=%.2f ms  (effective %.1f FPS)\n"
                     "  thermal: maxFrameDrop=%.3f K minWetOceanTemp=%.1f K\n",
                     scene.surfaceRenderer.cachedStaticChunkCount(), scene.surfaceRenderer.dynamicFlowChunkCount(),
-                    scene.surfaceRenderer.wallCount(), flowSummary.meanMilliseconds,
+                    scene.surfaceRenderer.heightfieldChunkCount(), flowSummary.meanMilliseconds,
                     flowSummary.ninetyFifthPercentileMilliseconds, remeshSummary.meanMilliseconds,
                     remeshSummary.ninetyFifthPercentileMilliseconds, graphicsSummary.meanMilliseconds,
                     graphicsSummary.ninetyFifthPercentileMilliseconds, collisionSummary.meanMilliseconds,

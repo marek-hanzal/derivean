@@ -1,24 +1,48 @@
 #pragma once
 
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
-#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
+#include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterChunkGrid.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 
+#include <array>
 #include <cstddef>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::render::world {
 
-// Clamps abyssal Pass 1 seabed depth below waterline so deep oceans never emit multi-kilometer vertical walls under
-// floating sea-ice floes or coastal cliffs while smoothly blending seabed albedo to abyssal scatter across [40, 64] m.
+// Clamps abyssal Pass 1 seabed depth below waterline so deep oceans stay well within reversed-Z precision while
+// smoothly blending seabed albedo to abyssal scatter across [40, 64] m.
 inline constexpr double maximumOpaqueSeabedDepthBelowWaterMeters = 64.0;
 inline constexpr double abyssalSeabedAlbedoBlendStartDepthMeters = 40.0;
 inline constexpr float floatingSeaIceOpaquePassThreshold = 0.5f;
 inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f};
+
+// Continuous 4..32 m heightfield chunks carrying floating sea ice stay on the combined Pass 1 water+ice path so
+// sea-ice floes and adjacent leads share one seamless heightfield with zero seabed plunge curtains.
+[[nodiscard]] inline bool isFloatingSeaIceHeightfieldSample(
+    const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& ocean) noexcept {
+    return ocean.hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f);
+}
+
+[[nodiscard]] inline bool scanHeightfieldTemplatesForFloatingSeaIce(
+    std::span<const DynamicFlowCellTemplate> paddedTemplates) noexcept {
+    for (std::size_t paddedRow = 1U; paddedRow <= heightfieldVerticesPerSide; ++paddedRow) {
+        for (std::size_t paddedColumn = 1U; paddedColumn <= heightfieldVerticesPerSide; ++paddedColumn) {
+            const auto& ocean =
+                paddedTemplates[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn].oceanSurfaceDecomposition;
+            if (isFloatingSeaIceHeightfieldSample(ocean)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 [[nodiscard]] TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
     const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& decomposition, double fallbackElevationMeters,
@@ -33,25 +57,19 @@ inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f}
 
 // Converts a sampled surface cell into its Pass 1 opaque solid cell:
 // - Dry cells return untouched.
-// - Floating sea-ice floes (effectiveSeaIceBlend >= 0.5) emit a crisp solid ice top and, when emitFloatingIceKeelGap
-//   is true on 4 m voxel chunks, a real 3D submerged Archimedes ice keel gap down to -seaIceDraftMeters.
+// - Floating sea-ice floes (effectiveSeaIceBlend >= 0.5) emit a crisp solid ice top.
 // - Open liquid water cells lower to the Lekner-Dorf wetted seabed (clamped to -64 m below waterline) with
-//   liquidWaterFraction = 0.0 and continuousWaterMesh = false.
+//   liquidWaterFraction = 0.0.
 [[nodiscard]] SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(
     const SampledSurfaceCell& originalCell, double originalElevationMeters, const TranslucentWaterSample& waterSample,
-    bool emitFloatingIceKeelGap, double* opaqueElevationMetersOut = nullptr) noexcept;
+    double* opaqueElevationMetersOut = nullptr) noexcept;
 
 [[nodiscard]] SampledSurfaceCell resolveOpaquePassCellFromMaterialSample(
     const engine::surfaceExplorer::SurfaceMaterialSample& materialSample, double originalElevationMeters,
-    bool includeStratigraphy, bool emitFloatingIceKeelGap, TranslucentWaterSample* waterSampleOut = nullptr,
-    double* opaqueElevationMetersOut = nullptr) noexcept;
+    TranslucentWaterSample* waterSampleOut = nullptr, double* opaqueElevationMetersOut = nullptr) noexcept;
 
 void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std::size_t paddedRow,
                                       std::size_t paddedColumn, const TranslucentWaterSample& waterSample) noexcept;
-
-void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridInOut, std::size_t cellRow,
-                                                std::size_t cellColumn,
-                                                const TranslucentWaterSample& waterSample) noexcept;
 
 // Resolves the finalized 19x19 padded pure continuous liquid water elevations and returns the fallback elevation (m).
 [[nodiscard]] float resolveFinalizedTranslucentWaterElevations(
@@ -67,11 +85,5 @@ void appendPackedWaterScalarWords(std::vector<glm::vec4>& destinationOut, const 
 // waterPresenceWeight < 0.995 so pure-water chunks route to the discard-free Early-Z interior pipeline.
 void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
                                 const TranslucentWaterChunkGrid& waterGrid, bool* hasDryShorelineVertexOut = nullptr);
-
-// Lowers floating sea-ice perimeter continuous corners touching any open-water corner in the symmetric 3x3
-// neighborhood of the 19x19 padded grid down to the adjacent open-water elevation (-5 cm below waterline) so
-// submerged open-water seabed cells never pull dark abyssal triangles above Pass 2 water at morph -> 1 (55-60 m).
-void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
-                                          const TranslucentWaterChunkGrid& waterGrid) noexcept;
 
 } // namespace derivean::render::world

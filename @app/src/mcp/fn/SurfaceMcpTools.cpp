@@ -76,11 +76,6 @@ PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohman
     if (!entered) {
         return entered;
     }
-    if (arguments.contains("voxelGrid")) {
-        if (auto grid = planet.setSurfaceVoxelGrid(arguments.at("voxelGrid").get<bool>()); !grid) {
-            return grid;
-        }
-    }
     return applyOptionalFlashlightMode(planet, arguments);
 }
 
@@ -124,11 +119,6 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
         const double deltaYaw = arguments.value("deltaYawRadians", 0.0);
         const double deltaPitch = arguments.value("deltaPitchRadians", 0.0);
         if (auto result = planet.turnSurface(deltaYaw, deltaPitch); !result) {
-            return result;
-        }
-    }
-    if (arguments.contains("voxelGrid")) {
-        if (auto result = planet.setSurfaceVoxelGrid(arguments.at("voxelGrid").get<bool>()); !result) {
             return result;
         }
     }

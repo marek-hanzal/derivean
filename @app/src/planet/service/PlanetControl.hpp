@@ -100,8 +100,6 @@ class PlanetControl final {
     [[nodiscard]] Result toggleSurfaceFlight();
     [[nodiscard]] Result adjustSurfaceCruiseSpeed(double wheelNotches);
     [[nodiscard]] Result setSurfaceCruiseSpeed(double speedMetersPerSecond);
-    [[nodiscard]] Result setSurfaceVoxelGrid(bool visible);
-    [[nodiscard]] Result toggleSurfaceVoxelGrid();
     [[nodiscard]] Result setSurfaceWaterRenderingVisible(bool visible);
     [[nodiscard]] Result toggleSurfaceWaterRenderingVisible();
     [[nodiscard]] Result setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode);
@@ -133,23 +131,17 @@ class PlanetControl final {
         return surfaceSession_.surface;
     }
 
-    void recordSurfaceRenderStats(std::size_t visibleChunkCount, std::uint32_t mixedChunkCount,
-                                  std::uint32_t wallCount) noexcept {
+    void recordSurfaceRenderStats(std::size_t visibleChunkCount, std::uint32_t heightfieldChunkCount) noexcept {
         surfaceSession_.lastVisibleChunkCount = visibleChunkCount;
-        surfaceSession_.lastMixedChunkCount = mixedChunkCount;
-        surfaceSession_.lastWallCount = wallCount;
+        surfaceSession_.lastHeightfieldChunkCount = heightfieldChunkCount;
     }
 
     [[nodiscard]] std::size_t surfaceVisibleChunkCount() const noexcept {
         return surfaceSession_.lastVisibleChunkCount;
     }
 
-    [[nodiscard]] std::uint32_t surfaceMixedChunkCount() const noexcept {
-        return surfaceSession_.lastMixedChunkCount;
-    }
-
-    [[nodiscard]] std::uint32_t surfaceWallCount() const noexcept {
-        return surfaceSession_.lastWallCount;
+    [[nodiscard]] std::uint32_t surfaceHeightfieldChunkCount() const noexcept {
+        return surfaceSession_.lastHeightfieldChunkCount;
     }
 
     [[nodiscard]] double lastSurfaceFlowMilliseconds() const noexcept {

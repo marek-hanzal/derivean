@@ -19,15 +19,13 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"active", surface.active},
         {"flatMap", surface.flatMap},
         {"flying", surface.explorer.flying},
-        {"voxelGrid", surface.showVoxelGrid},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
         {"altitudeMeters", surface.explorer.altitudeMeters},
         {"groundElevationMeters", surface.groundElevationMeters},
         {"cruiseMetersPerSecond", surface.cruiseMetersPerSecond},
         {"streamedChunkCount", surface.chunkStream.chunks.size()},
         {"visibleChunkCount", planet.surfaceVisibleChunkCount()},
-        {"mixedChunkCount", planet.surfaceMixedChunkCount()},
-        {"wallCount", planet.surfaceWallCount()},
+        {"heightfieldChunkCount", planet.surfaceHeightfieldChunkCount()},
     };
     if (surface.active && snapshot) {
         const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;

@@ -58,7 +58,7 @@ struct SurfacePlayerCollision::Resources {
 
     Resources() : joltLibrary(jolt::acquireSharedJoltLibrary()) {
         world.Init(64, 0, 64, 64, layers, layers, layers);
-        // A flat foot leaves stair climbing to WalkStairs instead of rolling up a voxel on a round cap.
+        // A flat foot prevents unintended rolling on sharp micro-ledges while smoothly sliding along continuous slopes.
         const auto cylinder = new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters, surfacePlayerRadiusMeters,
                                                      surfacePlayerSkinMeters);
         JPH::CharacterVirtualSettings settings;
@@ -235,8 +235,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
                                                           double gravityMetersPerSecondSquared, double seconds) {
     auto& resources = *resources_;
     resources.refreshTerrain(explorer, relief, radiusMeters, feetMeters);
-    constexpr double maximumGroundedAltitudeMeters =
-        maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerSkinMeters;
+    constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
     const bool wasGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters;
     return stepJoltSurfaceCharacter(*resources.character, resources.allocator, explorer.flying, wasGrounded, feetMeters,
                                     horizontalMetersPerSecond, flightPitchMetersPerSecond, verticalMetersPerSecond,

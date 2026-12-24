@@ -52,6 +52,7 @@ bool uploadPlanetSurfaceFrameResources(
         if (dynamicUploadRequired) {
             finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
         }
+        dynamicVoxelRenderer.finishSubmission(false);
     };
     if (staticUploadRequired) {
         std::size_t uploadedBytes = 0U;
@@ -97,7 +98,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     PlanetSurfaceUniforms surfaceUniforms = preparedFrame.surfaceUniforms;
     PlanetSurfaceSkyUniforms skyUniforms = preparedFrame.skyUniforms;
     if (useLinearHdrPipeline) {
-        surfaceUniforms.geomorphAndOutputParameters.z = 1.0f;
+        surfaceUniforms.linearHdrOutput = 1.0f;
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
 
@@ -126,13 +127,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
-    const auto hasAnyWaterGeometry = [](const SurfaceGeometryDrawCounts& counts) noexcept {
-        return counts.waterSurfaceChunkCount != 0U || counts.waterVoxelRoofChunkCount != 0U ||
-               counts.waterWallCount != 0U;
-    };
     const bool hasTranslucentWater = options.waterRenderingVisible && inputs.waterSurfaceRenderer != nullptr &&
-                                     (hasAnyWaterGeometry(inputs.staticGeometryBuffer->drawCounts) ||
-                                      hasAnyWaterGeometry(inputs.dynamicGeometryBuffer->drawCounts));
+                                     (inputs.staticGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U ||
+                                      inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U);
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
@@ -199,14 +196,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         const std::array<WaterSurfaceDrawBatch, 2U> waterBatches{{
             {inputs.staticGeometryBuffer->storageBuffer, staticCounts.interiorWaterSurfaceChunkCount,
              staticCounts.interiorWaterSurfaceOffsetWords, staticCounts.shorelineWaterSurfaceChunkCount,
-             staticCounts.shorelineWaterSurfaceOffsetWords, staticCounts.waterVoxelRoofChunkCount,
-             staticCounts.waterVoxelRoofOffsetWords, staticCounts.waterWallCount, staticCounts.waterWallOffsetWords,
+             staticCounts.shorelineWaterSurfaceOffsetWords,
              withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief)},
             {inputs.dynamicGeometryBuffer->storageBuffer, dynamicCounts.interiorWaterSurfaceChunkCount,
              dynamicCounts.interiorWaterSurfaceOffsetWords, dynamicCounts.shorelineWaterSurfaceChunkCount,
-             dynamicCounts.shorelineWaterSurfaceOffsetWords, dynamicCounts.waterVoxelRoofChunkCount,
-             dynamicCounts.waterVoxelRoofOffsetWords, dynamicCounts.waterWallCount, dynamicCounts.waterWallOffsetWords,
-             surfaceUniforms},
+             dynamicCounts.shorelineWaterSurfaceOffsetWords, surfaceUniforms},
         }};
         if (!inputs.waterSurfaceRenderer->drawPass(
                 inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,

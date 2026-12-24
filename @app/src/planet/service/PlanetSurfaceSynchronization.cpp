@@ -59,6 +59,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     const double playerRadius = radiusMeters + surface.groundElevationMeters + surface.explorer.altitudeMeters;
     surface.localGravityMetersPerSecondSquared = resolveLocalGravity(
         snapshot, {direction.x * playerRadius, direction.y * playerRadius, direction.z * playerRadius});
+    surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     surface.surfaceRevision = surfaceSession_.surfaceRevision;
 }
 
@@ -109,6 +110,8 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     if (surfaceSession_.surfaceCollision) {
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
+    ++surfaceSession_.surfaceLandingGeneration;
+    surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(*status.snapshot);
     refreshSurfaceSelection(*status.snapshot);

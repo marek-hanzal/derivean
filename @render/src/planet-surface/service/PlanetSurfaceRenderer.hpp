@@ -45,10 +45,10 @@ namespace world {
 struct SpaceSkyLayout;
 
 struct PlanetSurfaceDrawOptions {
-    bool showVoxelGrid = false;
     bool daylightEnabled = true;
     bool waterRenderingVisible = true;
     bool allowProgressiveChunkStreaming = false;
+    bool allowStaggeredClipmapReset = true;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
@@ -104,13 +104,8 @@ class PlanetSurfaceRenderer {
         return resolvedDynamicEntries_.size();
     }
 
-    [[nodiscard]] std::uint32_t mixedChunkCount() const noexcept {
-        return staticBuffer_.drawCounts.mixedChunkCount + staticBuffer_.drawCounts.heightfieldChunkCount +
-               dynamicBuffer_.drawCounts.mixedChunkCount;
-    }
-
-    [[nodiscard]] std::uint32_t wallCount() const noexcept {
-        return staticBuffer_.drawCounts.wallCount + dynamicBuffer_.drawCounts.wallCount;
+    [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
+        return staticBuffer_.drawCounts.heightfieldChunkCount + dynamicBuffer_.drawCounts.heightfieldChunkCount;
     }
 
     [[nodiscard]] std::size_t lastRemeshedStaticChunkCount() const noexcept {
@@ -151,6 +146,18 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] HdrBloomPostProcess& hdrBloomPostProcess() noexcept {
         return hdrBloom_;
+    }
+
+    void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
+        chunkCache_.setLandingGeneration(landingGeneration);
+    }
+
+    [[nodiscard]] bool matchesCommittedLandingGeneration(std::uint64_t landingGeneration) const noexcept {
+        return chunkCache_.matchesCommittedLandingGeneration(landingGeneration);
+    }
+
+    [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
+        return chunkCache_.hasPendingProgressiveChunks();
     }
 
   private:

@@ -34,19 +34,11 @@ namespace derivean::render::world::detail {
     cursor += indirectionTableWordCount(counts.interiorWaterSurfaceChunkCount);
     counts.shorelineWaterSurfaceOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
     cursor += indirectionTableWordCount(counts.shorelineWaterSurfaceChunkCount);
-    counts.waterVoxelRoofOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
-    cursor += indirectionTableWordCount(counts.waterVoxelRoofChunkCount);
-    counts.waterWallOffsetWords = surfaceArenaWaterIndirectionBit | cursor;
-    cursor += indirectionTableWordCount(counts.waterWallCount);
-    counts.mixedRoofOffsetWords = cursor;
-    cursor += indirectionTableWordCount(counts.mixedChunkCount);
     counts.regularHeightfieldOffsetWords = cursor;
     counts.heightfieldRoofOffsetWords = cursor;
     cursor += indirectionTableWordCount(counts.regularHeightfieldChunkCount);
     counts.transitionHeightfieldOffsetWords = cursor;
     cursor += indirectionTableWordCount(counts.transitionHeightfieldChunkCount);
-    counts.wallOffsetWords = cursor;
-    cursor += indirectionTableWordCount(counts.wallCount);
     transientWordCountOut = cursor - transientBaseWord;
     counts.totalWordCount = cursor;
     counts.usesArenaIndirection = true;
@@ -102,37 +94,6 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
             }
         }
     });
-    writePackedArenaIndirectionTable(writeCursor, counts.waterVoxelRoofChunkCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->waterVoxelRoofWords.empty()) {
-                if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->waterVoxelRoofBaseWord);
-                }
-            }
-        }
-    });
-    writePackedArenaIndirectionTable(writeCursor, counts.waterWallCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->waterWallWords.empty()) {
-                if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    const std::uint32_t chunkWallCount =
-                        static_cast<std::uint32_t>(entry->waterWallWords.size() / waterWallDrawWords);
-                    for (std::uint32_t wallIndex = 0U; wallIndex < chunkWallCount; ++wallIndex) {
-                        emit(slot->waterWallBaseWord + wallIndex * static_cast<std::uint32_t>(waterWallDrawWords));
-                    }
-                }
-            }
-        }
-    });
-    writePackedArenaIndirectionTable(writeCursor, counts.mixedChunkCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Mixed) {
-                if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->roofBaseWord);
-                }
-            }
-        }
-    });
     writePackedArenaIndirectionTable(writeCursor, counts.regularHeightfieldChunkCount, [&](auto&& emit) noexcept {
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
             if (isRegularIndexedHeightfieldChunk(*entry)) {
@@ -148,19 +109,6 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
                 !isRegularIndexedHeightfieldChunk(*entry)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->roofBaseWord);
-                }
-            }
-        }
-    });
-    writePackedArenaIndirectionTable(writeCursor, counts.wallCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->wallWords.empty()) {
-                if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    const std::uint32_t chunkWallCount =
-                        static_cast<std::uint32_t>(entry->wallWords.size() / surfaceWallDrawWords);
-                    for (std::uint32_t wallIndex = 0U; wallIndex < chunkWallCount; ++wallIndex) {
-                        emit(slot->wallBaseWord + wallIndex * static_cast<std::uint32_t>(surfaceWallDrawWords));
-                    }
                 }
             }
         }

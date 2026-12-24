@@ -1,8 +1,7 @@
 #pragma once
 
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
-#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
-#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -15,7 +14,6 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
-#include <vector>
 
 namespace derivean::render::world {
 
@@ -56,18 +54,13 @@ struct PreparedHeightfieldRegionContext {
 }
 
 inline void resetContinuousHeightfieldChunkOutput(CachedSurfaceChunkGeometry& output) noexcept {
-    output.mixedRoofWords.clear();
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
-    output.wallWords.clear();
     output.waterSurfaceWords.clear();
-    output.waterVoxelRoofWords.clear();
-    output.waterWallWords.clear();
     output.roofKind = SurfaceChunkRoofKind::Heightfield;
     output.bakedMagmaCrustEpoch = 0U;
     output.bakedWithNonBlockingFallback = false;
     output.bakedWithMagmaCrust = false;
-    output.bakedAsHighSpeedHeightfield = false;
     output.waterSurfaceHasDryShorelineVertex = false;
     output.omitOpaqueRoofPass = false;
 }
@@ -84,15 +77,5 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                     bool usesLocalFlow, const ChunkMagmaCrustContext* magmaCrustOverride = nullptr,
                                     bool separateTranslucentWater = false);
-
-void appendHeightfieldSeamSkirt(
-    std::vector<glm::vec4>& wallWords, glm::vec4 chunk, const SurfaceBorderSideDescriptor& descriptor,
-    const SampledChunkCells* cells, const SampledSurfaceCell* uniformCell,
-    const engine::surfaceExplorer::SurfaceRelief& relief,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, bool usesLocalFlow,
-    std::uint32_t& hintTriangleIndex, const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
-    const ChunkMagmaCrustContext* magmaCrustOverride = nullptr,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr);
 
 } // namespace derivean::render::world

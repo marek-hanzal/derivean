@@ -12,6 +12,7 @@ struct SurfaceChunkCacheIdentity {
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t sourceCrustalSurfaceRevision = 0U;
+    std::uint64_t landingGeneration = 0U;
     glm::dvec3 explorerUp{};
     glm::dvec3 explorerEast{};
     double radiusMeters = 0.0;

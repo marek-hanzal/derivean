@@ -223,14 +223,11 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     const bool hasLiquidWater = resolvedDynamicWaterDepthMeters > 1.0e-4;
     const float liquidWaterFraction = computeLiquidWaterSurfaceFraction(hasLiquidWater, resolvedDynamicWaterDepthMeters,
                                                                         effectiveSeaIceBlend, breakingFoamFraction);
-    const bool continuousWaterMesh =
-        isContinuousLiquidWaterMesh(hasLiquidWater, resolvedDynamicWaterDepthMeters, effectiveSeaIceBlend);
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedo, liquidWaterFraction, continuousWaterMesh,
-                                              finalOpticalProperties.snowIceCover),
+        .packedMatteAlbedo = albedoCache.pack(finalAlbedo, liquidWaterFraction, finalOpticalProperties.snowIceCover),
         .opticalProperties = finalOpticalProperties,
     };
 }

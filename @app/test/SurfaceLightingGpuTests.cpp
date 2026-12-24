@@ -23,7 +23,6 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -1023,339 +1022,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return distinctWaterPipelines && warmSunsetAfterglow && cacheDetectsChanges;
 }
 
-[[nodiscard]] int measureMaximumColorChannelDelta(const SDL_Surface& firstSurface,
-                                                  const SDL_Surface& secondSurface) noexcept {
-    if (firstSurface.w != secondSurface.w || firstSurface.h != secondSurface.h) {
-        return 255;
-    }
-    int maximumChannelDelta = 0;
-    for (int rowIndex = 0; rowIndex < firstSurface.h; ++rowIndex) {
-        const auto* firstRow = static_cast<const std::uint8_t*>(firstSurface.pixels) + rowIndex * firstSurface.pitch;
-        const auto* secondRow = static_cast<const std::uint8_t*>(secondSurface.pixels) + rowIndex * secondSurface.pitch;
-        for (int byteIndex = 0; byteIndex < firstSurface.w * 3; ++byteIndex) {
-            maximumChannelDelta = std::max(maximumChannelDelta, std::abs(static_cast<int>(firstRow[byteIndex]) -
-                                                                         static_cast<int>(secondRow[byteIndex])));
-        }
-    }
-    return maximumChannelDelta;
-}
-
-[[nodiscard]] bool verifyMorphOnlyShorelineWaterVoxelRoofContract(render::device::GraphicsDevice& graphicsDevice) {
-    using namespace engine::surfaceExplorer;
-    using namespace render::world;
-
-    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
-    constexpr std::uint32_t widthPixels = 320U;
-    constexpr std::uint32_t heightPixels = 200U;
-    constexpr float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
-    constexpr float verticalFieldOfViewRadians = 62.0f * std::numbers::pi_v<float> / 180.0f;
-    constexpr float nearPlaneMeters = 0.06f;
-    const float farPlaneMeters = 4.0f * static_cast<float>(outerSurfaceChartExtentMeters);
-    constexpr SDL_FColor dryShorelineColor{0.82f, 0.34f, 0.16f, 1.0f};
-    constexpr std::array<glm::vec4, 4U> roofChunks{{
-        {-4.0f, -4.0f, 4.0f, 0.0f},
-        {0.0f, -4.0f, 4.0f, 0.0f},
-        {-4.0f, 0.0f, 4.0f, 0.0f},
-        {0.0f, 0.0f, 4.0f, 0.0f},
-    }};
-
-    PlanetWaterSurfaceRenderer waterRenderer;
-    SurfaceLightingClipmap surfaceClipmap;
-    VolumetricCloudNoiseTextures volumetricCloudNoise;
-    OceanWaveFieldTextures oceanWaveFieldTextures;
-    AtmosphereLookupTextures atmosphereLookupTextures;
-    HdrBloomPostProcess highDynamicRangeBloom;
-    SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
-    if (gpuDevice == nullptr || graphicsDevice.linearClampSampler() == nullptr || depthTarget == nullptr ||
-        !waterRenderer.initialize(graphicsDevice) || !surfaceClipmap.initialize(graphicsDevice) ||
-        !volumetricCloudNoise.initialize(gpuDevice, nullptr) || !oceanWaveFieldTextures.initialize(gpuDevice) ||
-        !atmosphereLookupTextures.initialize(graphicsDevice) || !highDynamicRangeBloom.initialize(graphicsDevice)) {
-        return false;
-    }
-    SDL_GPUTexture* highDynamicRangeSceneTarget = highDynamicRangeBloom.prepareSceneTarget(widthPixels, heightPixels);
-    if (highDynamicRangeSceneTarget == nullptr) {
-        return false;
-    }
-
-    const auto releaseGpuBuffer = [gpuDevice](SDL_GPUBuffer* bufferHandle) noexcept {
-        if (bufferHandle != nullptr) {
-            SDL_ReleaseGPUBuffer(gpuDevice, bufferHandle);
-        }
-    };
-    const auto releaseGpuTexture = [gpuDevice](SDL_GPUTexture* textureHandle) noexcept {
-        if (textureHandle != nullptr) {
-            SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
-        }
-    };
-    const auto releaseGpuSampler = [gpuDevice](SDL_GPUSampler* samplerHandle) noexcept {
-        if (samplerHandle != nullptr) {
-            SDL_ReleaseGPUSampler(gpuDevice, samplerHandle);
-        }
-    };
-
-    const auto buildUniformWaterRoofBuffer = [&](double solidBedElevationMeters, double waterDepthMeters,
-                                                 float expectedPresenceWeight) {
-        std::vector<glm::vec4> combinedRoofWords;
-        combinedRoofWords.reserve(roofChunks.size() * waterVoxelRoofChunkDrawWords);
-        std::vector<glm::vec4> singleChunkRoofWords;
-        std::vector<glm::vec4> singleChunkWallWords;
-        SampledSurfaceCell solidCell{};
-        solidCell.column = makeSurfaceVoxelColumn(solidBedElevationMeters);
-        TranslucentWaterSample waterSample{};
-        waterSample.hasWater = true;
-        waterSample.liquidWaterElevationMeters = 0.0;
-        waterSample.waterDepthMeters = waterDepthMeters;
-        waterSample.waveExposureFraction = 0.0f;
-        for (const glm::vec4 chunk : roofChunks) {
-            bakeUniformVoxelWaterChunkWords(singleChunkRoofWords, singleChunkWallWords, chunk, solidCell, waterSample);
-            if (singleChunkRoofWords.size() != waterVoxelRoofChunkDrawWords || !singleChunkWallWords.empty()) {
-                return std::unique_ptr<SDL_GPUBuffer, decltype(releaseGpuBuffer)>(nullptr, releaseGpuBuffer);
-            }
-            const float encodedPresence =
-                unpackWaterSurfacePresenceWeight(singleChunkRoofWords[1U + waterVoxelRoofCellWords].x);
-            if (std::abs(encodedPresence - expectedPresenceWeight) > 1.0e-5f) {
-                return std::unique_ptr<SDL_GPUBuffer, decltype(releaseGpuBuffer)>(nullptr, releaseGpuBuffer);
-            }
-            combinedRoofWords.insert(combinedRoofWords.end(), singleChunkRoofWords.begin(), singleChunkRoofWords.end());
-        }
-        return std::unique_ptr<SDL_GPUBuffer, decltype(releaseGpuBuffer)>(
-            render::device::uploadGpuBuffer(gpuDevice, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-                                            std::as_bytes(std::span<const glm::vec4>{combinedRoofWords})),
-            releaseGpuBuffer);
-    };
-
-    const auto morphOnlyShorelineBuffer = buildUniformWaterRoofBuffer(0.0, 0.05, morphOnlyShorelineWaterPresence);
-    const auto openWaterControlBuffer = buildUniformWaterRoofBuffer(-1.0, 1.0, 1.0f);
-    const SDL_GPUTextureUsageFlags fallbackTextureUsage =
-        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    const std::unique_ptr<SDL_GPUTexture, decltype(releaseGpuTexture)> fallbackColorTexture(
-        createWaterPassTexture2d(gpuDevice, 1U, 1U, hdrSceneTextureFormat, fallbackTextureUsage), releaseGpuTexture);
-    const std::unique_ptr<SDL_GPUTexture, decltype(releaseGpuTexture)> fallbackDepthTexture(
-        createWaterPassTexture2d(gpuDevice, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, fallbackTextureUsage),
-        releaseGpuTexture);
-    const std::unique_ptr<SDL_GPUSampler, decltype(releaseGpuSampler)> nearestClampSampler(
-        createNearestClampWaterSampler(gpuDevice), releaseGpuSampler);
-    if (!morphOnlyShorelineBuffer || !openWaterControlBuffer || !fallbackColorTexture || !fallbackDepthTexture ||
-        !nearestClampSampler) {
-        return false;
-    }
-
-    const auto renderWaterRoofFrame = [&](double eyeDistanceMeters, SDL_GPUBuffer* geometryBuffer,
-                                          std::uint32_t waterVoxelRoofChunkCount, bool useLinearHighDynamicRange,
-                                          bool useShorelinePipelineDirect) -> PresentedFrame::Surface {
-        const auto explorer = makeTestSurfaceExplorer(true, eyeDistanceMeters - eyeHeightMeters, 0.0, -1.55);
-        const auto explorerView = readSurfaceExplorerView(explorer, testPlanetRadiusMeters, nullptr);
-        const glm::dvec3 viewUp = glm::cross(explorerView.right, explorerView.look);
-        const auto skyLayout = makeDirectionalSunSkyLayout(glm::normalize(explorer.east + explorer.up));
-        PlanetSurfaceDrawOptions drawOptions{};
-        drawOptions.daylightEnabled = true;
-        drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
-
-        PlanetSurfaceUniforms surfaceUniforms =
-            buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, testPlanetRadiusMeters, aspectRatio,
-                                       verticalFieldOfViewRadians, skyLayout, drawOptions, 1.0f);
-        if (useLinearHighDynamicRange) {
-            surfaceUniforms.geomorphAndOutputParameters.z = 1.0f;
-        }
-        PlanetSurfacePreparedFrame preparedFrame{};
-        preparedFrame.explorerView = explorerView;
-        preparedFrame.surfaceUniforms = surfaceUniforms;
-        preparedFrame.skyUniforms = buildPlanetSurfaceSkyUniforms(
-            explorer, explorerView, viewUp, testPlanetRadiusMeters, std::tan(0.5f * verticalFieldOfViewRadians),
-            aspectRatio, skyLayout, drawOptions, 1.0f, nullptr);
-
-        auto image = readGpuImage(
-            graphicsDevice, widthPixels, heightPixels, dryShorelineColor,
-            [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* swapchainTarget) {
-                const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide), 1.0f};
-                if (!surfaceClipmap.update(commands, explorer, testPlanetRadiusMeters, nullptr, clipmapSun,
-                                           {0.0f, 0.0f, 0.0f, 0.0f}, nullptr)) {
-                    return false;
-                }
-                surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
-                preparedFrame.surfaceUniforms = surfaceUniforms;
-                if (!oceanWaveFieldTextures.update(commands,
-                                                   simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot{}) ||
-                    !atmosphereLookupTextures.prepareFrame(commands, preparedFrame, volumetricCloudNoise, widthPixels,
-                                                           heightPixels, std::nullopt, true)) {
-                    return false;
-                }
-
-                SDL_GPUTexture* activeColorTarget =
-                    useLinearHighDynamicRange ? highDynamicRangeSceneTarget : swapchainTarget;
-                const SDL_GPUTextureFormat activeColorFormat =
-                    useLinearHighDynamicRange ? hdrSceneTextureFormat : graphicsDevice.swapchainFormat();
-                const SDL_GPUColorTargetInfo clearColorInformation{
-                    .texture = activeColorTarget,
-                    .clear_color = dryShorelineColor,
-                    .load_op = SDL_GPU_LOADOP_CLEAR,
-                    .store_op = SDL_GPU_STOREOP_STORE,
-                };
-                const SDL_GPUDepthStencilTargetInfo clearDepthInformation{
-                    .texture = depthTarget,
-                    .load_op = SDL_GPU_LOADOP_CLEAR,
-                    .store_op = SDL_GPU_STOREOP_STORE,
-                };
-                SDL_GPURenderPass* clearPass =
-                    SDL_BeginGPURenderPass(commands, &clearColorInformation, 1U, &clearDepthInformation);
-                if (clearPass == nullptr) {
-                    return false;
-                }
-                SDL_EndGPURenderPass(clearPass);
-
-                if (geometryBuffer != nullptr && waterVoxelRoofChunkCount > 0U) {
-                    if (!useShorelinePipelineDirect) {
-                        const WaterSurfaceDrawBatch batch{
-                            .storageBuffer = geometryBuffer,
-                            .waterVoxelRoofChunkCount = waterVoxelRoofChunkCount,
-                            .uniforms = surfaceUniforms,
-                        };
-                        if (!waterRenderer.drawPass(commands, activeColorTarget, activeColorFormat, depthTarget,
-                                                    widthPixels, heightPixels, surfaceClipmap, volumetricCloudNoise,
-                                                    oceanWaveFieldTextures, atmosphereLookupTextures, explorerView,
-                                                    nearPlaneMeters, farPlaneMeters, useLinearHighDynamicRange,
-                                                    std::nullopt, std::span<const WaterSurfaceDrawBatch>{&batch, 1U})) {
-                            return false;
-                        }
-                    } else {
-                        if (!clearSinglePixelFallbackTexture(commands, fallbackColorTexture.get()) ||
-                            !clearSinglePixelFallbackTexture(commands, fallbackDepthTexture.get())) {
-                            return false;
-                        }
-                        const SDL_GPUColorTargetInfo colorTargetInformation{
-                            .texture = activeColorTarget,
-                            .load_op = SDL_GPU_LOADOP_LOAD,
-                            .store_op = SDL_GPU_STOREOP_STORE,
-                        };
-                        const SDL_GPUDepthStencilTargetInfo depthTargetInformation{
-                            .texture = depthTarget,
-                            .load_op = SDL_GPU_LOADOP_LOAD,
-                            .store_op = SDL_GPU_STOREOP_STORE,
-                        };
-                        SDL_GPURenderPass* waterRenderPass =
-                            SDL_BeginGPURenderPass(commands, &colorTargetInformation, 1U, &depthTargetInformation);
-                        if (waterRenderPass == nullptr) {
-                            return false;
-                        }
-                        SDL_GPUGraphicsPipeline* shorelinePipeline = acquirePlanetWaterSurfacePipeline(
-                            graphicsDevice, activeColorFormat, PlanetWaterSurfacePipelineKind::Shoreline);
-                        if (shorelinePipeline == nullptr) {
-                            SDL_EndGPURenderPass(waterRenderPass);
-                            return false;
-                        }
-                        SDL_BindGPUGraphicsPipeline(waterRenderPass, shorelinePipeline);
-                        surfaceClipmap.bind(waterRenderPass);
-                        volumetricCloudNoise.bind(waterRenderPass, 3U);
-                        oceanWaveFieldTextures.bind(waterRenderPass, 5U);
-                        const std::array<SDL_GPUTextureSamplerBinding, 2U> fallbackBindings{{
-                            {fallbackColorTexture.get(), graphicsDevice.linearClampSampler()},
-                            {fallbackDepthTexture.get(), nearestClampSampler.get()},
-                        }};
-                        SDL_BindGPUFragmentSamplers(waterRenderPass, 7U, fallbackBindings.data(),
-                                                    static_cast<std::uint32_t>(fallbackBindings.size()));
-                        atmosphereLookupTextures.bind(waterRenderPass, 9U);
-                        const AtmosphereLookupSamplingUniforms lookupUniforms =
-                            atmosphereLookupTextures.samplingUniforms();
-                        SDL_PushGPUFragmentUniformData(commands, 2U, &lookupUniforms, sizeof(lookupUniforms));
-                        SDL_BindGPUVertexStorageBuffers(waterRenderPass, 0U, &geometryBuffer, 1U);
-                        SDL_PushGPUVertexUniformData(commands, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-                        SDL_PushGPUFragmentUniformData(commands, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-                        PlanetWaterPassUniforms waterPassUniforms =
-                            buildPlanetWaterPassUniforms(0U, 0U, explorerView, nearPlaneMeters, farPlaneMeters,
-                                                         useLinearHighDynamicRange, false, std::nullopt, 0U);
-                        waterPassUniforms.waterGeometryOffsets.w = 1U;
-                        SDL_PushGPUVertexUniformData(commands, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
-                        SDL_PushGPUFragmentUniformData(commands, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
-                        constexpr std::uint32_t roofVertexCount =
-                            cellsPerSurfaceChunkSide * cellsPerSurfaceChunkSide * 6U +
-                            4U * cellsPerSurfaceChunkSide * 3U;
-                        SDL_DrawGPUPrimitives(waterRenderPass, roofVertexCount, waterVoxelRoofChunkCount, 0U, 0U);
-                        SDL_EndGPURenderPass(waterRenderPass);
-                    }
-                }
-
-                if (useLinearHighDynamicRange &&
-                    !highDynamicRangeBloom.applyBloomAndResolve(
-                        commands, swapchainTarget, graphicsDevice.swapchainFormat(), std::nullopt, 0.0f, 1.0f)) {
-                    return false;
-                }
-                return true;
-            });
-        const bool submitted = static_cast<bool>(image);
-        surfaceClipmap.finishSubmission(submitted);
-        oceanWaveFieldTextures.finishSubmission(submitted);
-        atmosphereLookupTextures.finishSubmission(submitted);
-        waterRenderer.finishSubmission(submitted);
-        return image;
-    };
-
-    const auto roofChunkCount = static_cast<std::uint32_t>(roofChunks.size());
-    const auto dryBaselineStandard = renderWaterRoofFrame(32.5, nullptr, 0U, false, false);
-    const auto dryBaselineHighDynamic = renderWaterRoofFrame(32.5, nullptr, 0U, true, false);
-    const auto morphNearInteriorStandard =
-        renderWaterRoofFrame(32.5, morphOnlyShorelineBuffer.get(), roofChunkCount, false, false);
-    const auto morphNearInteriorHighDynamic =
-        renderWaterRoofFrame(32.5, morphOnlyShorelineBuffer.get(), roofChunkCount, true, false);
-    const auto morphNearShorelineStandard =
-        renderWaterRoofFrame(32.5, morphOnlyShorelineBuffer.get(), roofChunkCount, false, true);
-    const auto morphNearShorelineHighDynamic =
-        renderWaterRoofFrame(32.5, morphOnlyShorelineBuffer.get(), roofChunkCount, true, true);
-    const auto morphUpperInteriorStandard =
-        renderWaterRoofFrame(34.4, morphOnlyShorelineBuffer.get(), roofChunkCount, false, false);
-    const auto morphUpperInteriorHighDynamic =
-        renderWaterRoofFrame(34.4, morphOnlyShorelineBuffer.get(), roofChunkCount, true, false);
-    const auto openWaterControlStandard =
-        renderWaterRoofFrame(32.5, openWaterControlBuffer.get(), roofChunkCount, false, false);
-    const auto openWaterControlHighDynamic =
-        renderWaterRoofFrame(32.5, openWaterControlBuffer.get(), roofChunkCount, true, false);
-    const auto morphFarSurvivingStandard =
-        renderWaterRoofFrame(44.0, morphOnlyShorelineBuffer.get(), roofChunkCount, false, false);
-    const auto morphFarSurvivingHighDynamic =
-        renderWaterRoofFrame(44.0, morphOnlyShorelineBuffer.get(), roofChunkCount, true, false);
-    if (!dryBaselineStandard || !dryBaselineHighDynamic || !morphNearInteriorStandard ||
-        !morphNearInteriorHighDynamic || !morphNearShorelineStandard || !morphNearShorelineHighDynamic ||
-        !morphUpperInteriorStandard || !morphUpperInteriorHighDynamic || !openWaterControlStandard ||
-        !openWaterControlHighDynamic || !morphFarSurvivingStandard || !morphFarSurvivingHighDynamic) {
-        return false;
-    }
-
-    const int standardNearDelta = measureMaximumColorChannelDelta(*dryBaselineStandard, *morphNearInteriorStandard);
-    const int highDynamicNearDelta =
-        measureMaximumColorChannelDelta(*dryBaselineHighDynamic, *morphNearInteriorHighDynamic);
-    const int standardUpperDelta = measureMaximumColorChannelDelta(*dryBaselineStandard, *morphUpperInteriorStandard);
-    const int highDynamicUpperDelta =
-        measureMaximumColorChannelDelta(*dryBaselineHighDynamic, *morphUpperInteriorHighDynamic);
-    const int standardShorelineMatchDelta =
-        measureMaximumColorChannelDelta(*morphNearShorelineStandard, *morphNearInteriorStandard);
-    const int highDynamicShorelineMatchDelta =
-        measureMaximumColorChannelDelta(*morphNearShorelineHighDynamic, *morphNearInteriorHighDynamic);
-
-    const auto dryCenterStandard = measureSurfacePatchColor(*dryBaselineStandard, 150, 94, 20, 16);
-    const auto dryCenterHighDynamic = measureSurfacePatchColor(*dryBaselineHighDynamic, 150, 94, 20, 16);
-    const auto openWaterCenterStandard = measureSurfacePatchColor(*openWaterControlStandard, 150, 94, 20, 16);
-    const auto openWaterCenterHighDynamic = measureSurfacePatchColor(*openWaterControlHighDynamic, 150, 94, 20, 16);
-    const auto farMorphCenterStandard = measureSurfacePatchColor(*morphFarSurvivingStandard, 150, 94, 20, 16);
-    const auto farMorphCenterHighDynamic = measureSurfacePatchColor(*morphFarSurvivingHighDynamic, 150, 94, 20, 16);
-
-    const double openWaterStandardRedDrop = dryCenterStandard.meanRed - openWaterCenterStandard.meanRed;
-    const double openWaterHighDynamicRedDrop = dryCenterHighDynamic.meanRed - openWaterCenterHighDynamic.meanRed;
-    const double farMorphStandardRedDrop = dryCenterStandard.meanRed - farMorphCenterStandard.meanRed;
-    const double farMorphHighDynamicRedDrop = dryCenterHighDynamic.meanRed - farMorphCenterHighDynamic.meanRed;
-
-    const bool zeroShorelineLeak = standardNearDelta == 0 && highDynamicNearDelta == 0 && standardUpperDelta == 0 &&
-                                   highDynamicUpperDelta == 0 && standardShorelineMatchDelta == 0 &&
-                                   highDynamicShorelineMatchDelta == 0;
-    const bool controlsRenderWater = openWaterStandardRedDrop > 40.0 && openWaterHighDynamicRedDrop > 40.0 &&
-                                     farMorphStandardRedDrop > 30.0 && farMorphHighDynamicRedDrop > 30.0;
-    std::printf("[surface-lighting] morph-only-shoreline-water-roof sdrDelta32.5m=%d hdrDelta32.5m=%d "
-                "sdrDelta34.4m=%d hdrDelta34.4m=%d shorelineMatch=(%d,%d) "
-                "openWaterRedDrop=(%.1f,%.1f) farMorph44mRedDrop=(%.1f,%.1f)\n",
-                standardNearDelta, highDynamicNearDelta, standardUpperDelta, highDynamicUpperDelta,
-                standardShorelineMatchDelta, highDynamicShorelineMatchDelta, openWaterStandardRedDrop,
-                openWaterHighDynamicRedDrop, farMorphStandardRedDrop, farMorphHighDynamicRedDrop);
-    return zeroShorelineLeak && controlsRenderWater;
-}
-
 [[nodiscard]] bool verifyShallowWaterScanlineAndSeaIceShorelineContract(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures) {
@@ -1708,7 +1374,335 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                 wetFlashlightPatch.meanLuminance, cliffRowStandardDeviation,
                 std::abs(flatWithStrataPatch.meanLuminance - flatNoStrataPatch.meanLuminance),
                 snowAwayPatch.meanLuminance, snowSunwardPatch.meanLuminance);
-    return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen;
+
+    // 4. Faceted rock cleavage contrast on exposed rocky steep cliffs (basalt columnar & bedded sandstone) vs
+    //    strictly 0.000 cleavage leakage on smooth sand, snow, and deep ocean water.
+    const auto measureWithinRowHorizontalStandardDeviation = [](const SDL_Surface& surface, int startColumn,
+                                                                int startRow, int width, int height) {
+        double standardDeviationSum = 0.0;
+        std::size_t rowCount = 0U;
+        const int endRow = std::min(startRow + height, surface.h);
+        const int endColumn = std::min(startColumn + width, surface.w);
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            double sum = 0.0;
+            double squaredSum = 0.0;
+            std::size_t columnCount = 0U;
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                const double luminance = 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                                         0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                                         0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+                sum += luminance;
+                squaredSum += luminance * luminance;
+                ++columnCount;
+            }
+            if (columnCount > 0U) {
+                const double mean = sum / static_cast<double>(columnCount);
+                const double variance = std::max(0.0, squaredSum / static_cast<double>(columnCount) - mean * mean);
+                standardDeviationSum += std::sqrt(variance);
+                ++rowCount;
+            }
+        }
+        return rowCount > 0U ? (standardDeviationSum / static_cast<double>(rowCount)) : 0.0;
+    };
+
+    const auto measureMaximumRgbDelta = [](const SDL_Surface& first, const SDL_Surface& second, int startColumn,
+                                           int startRow, int width, int height) {
+        double maximumDelta = 0.0;
+        const int endRow = std::min({startRow + height, first.h, second.h});
+        const int endColumn = std::min({startColumn + width, first.w, second.w});
+        for (int row = std::max(0, startRow); row < endRow; ++row) {
+            const auto* firstRow = static_cast<const std::uint8_t*>(first.pixels) + row * first.pitch;
+            const auto* secondRow = static_cast<const std::uint8_t*>(second.pixels) + row * second.pitch;
+            for (int column = std::max(0, startColumn); column < endColumn; ++column) {
+                for (int channel = 0; channel < 3; ++channel) {
+                    const double delta = std::abs(static_cast<double>(firstRow[column * 3 + channel]) -
+                                                  static_cast<double>(secondRow[column * 3 + channel]));
+                    maximumDelta = std::max(maximumDelta, delta);
+                }
+            }
+        }
+        return maximumDelta;
+    };
+
+    const SurfaceOpticalProperties basaltCleavageOptical{
+        .roughness = 0.78f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.67f,
+    };
+    const SurfaceOpticalProperties beddedSandstoneOptical{
+        .roughness = 0.86f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.33f,
+    };
+    const SurfaceOpticalProperties smoothSandOptical{
+        .roughness = 0.88f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const auto buildPlanetarySlopeOpticalRelief =
+        [&](double slopeGradient, glm::vec3 albedoRgb, float temperatureKelvin,
+            SurfaceOpticalProperties opticalProperties, std::uint64_t revision) {
+            auto relief = buildUniformOpticalRelief(albedoRgb, temperatureKelvin, opticalProperties, revision);
+            auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double elevationMeters = -slopeGradient * testPlanetRadiusMeters *
+                                               static_cast<double>(grid->cellDirections[cellIndex].coordinateX);
+                mutablePlanetary->cellElevationsMeters[cellIndex] = elevationMeters;
+                mutablePlanetary->cellColumns[cellIndex] = makeSurfaceVoxelColumn(elevationMeters);
+            }
+            refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+            relief.planetaryCells = std::move(mutablePlanetary);
+            return relief;
+        };
+    const auto steepBasaltCliffRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, basaltCleavageOptical, 9607U);
+    const auto steepBeddedSandstoneRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, beddedSandstoneOptical, 9608U);
+    const auto steepSandSlopeRelief =
+        buildPlanetarySlopeOpticalRelief(1.65, {0.26f, 0.24f, 0.22f}, 288.0f, smoothSandOptical, 9609U);
+    const auto flatSandRelief = buildUniformOpticalRelief({0.54f, 0.44f, 0.30f}, 288.0f, smoothSandOptical, 9610U);
+
+    // Deep calm ocean with underlying exposed bedrock vs plain seabed must have exact 0.000 cleavage leakage.
+    const SurfaceOpticalProperties submergedBedrockOptical{
+        .roughness = 0.58f,
+        .wetness = 1.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const SurfaceOpticalProperties submergedPlainOptical{
+        .roughness = 0.58f,
+        .wetness = 1.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 0.0f,
+        .mineralGrainScale = 0.0f,
+    };
+    const auto buildCalmDeepOceanOpticalRelief = [&](SurfaceOpticalProperties seabedOptics, std::uint64_t revision) {
+        auto relief = buildUniformOpticalRelief({0.14f, 0.13f, 0.12f}, 288.0f, seabedOptics, revision);
+        auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+        mutablePlanetary->cellElevationsMeters.assign(cellCount, -2000.0);
+        mutablePlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-2000.0));
+        mutablePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2000.0f);
+        mutablePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+        mutablePlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+        mutablePlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+        refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+        relief.planetaryCells = std::move(mutablePlanetary);
+        return relief;
+    };
+    const auto waterOverRockRelief = buildCalmDeepOceanOpticalRelief(submergedBedrockOptical, 9611U);
+    const auto waterOverSandRelief = buildCalmDeepOceanOpticalRelief(submergedPlainOptical, 9612U);
+
+    const SurfaceOpticalProperties snowOverBedrockOptical{
+        .roughness = 0.34f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 1.0f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.34f,
+    };
+    const SurfaceOpticalProperties snowOverPlainOptical{
+        .roughness = 0.34f,
+        .wetness = 0.0f,
+        .exposedBedrockStrata = 0.0f,
+        .snowIceCover = 1.0f,
+        .mineralGrainScale = 0.34f,
+    };
+    const auto flatSnowOverBedrockRelief =
+        buildUniformOpticalRelief({0.62f, 0.66f, 0.72f}, 250.0f, snowOverBedrockOptical, 9613U);
+    const auto flatSnowOverPlainRelief =
+        buildUniformOpticalRelief({0.62f, 0.66f, 0.72f}, 250.0f, snowOverPlainOptical, 9614U);
+
+    const auto slopeFacingExplorer = makeTestSurfaceExplorer(true, 18.0, -0.5 * std::numbers::pi, -0.35, {10.0, 0.0});
+    const auto obliqueSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.48, 0.62, 0.62}));
+    const auto steepBasaltCliffFrame = renderOpticalFrame(slopeFacingExplorer, steepBasaltCliffRelief, obliqueSunSky);
+    const auto steepBeddedSandstoneFrame =
+        renderOpticalFrame(slopeFacingExplorer, steepBeddedSandstoneRelief, obliqueSunSky);
+    const auto steepSandSlopeFrame = renderOpticalFrame(slopeFacingExplorer, steepSandSlopeRelief, obliqueSunSky);
+    const auto flatSandFrame = renderOpticalFrame(flatNadirExplorer, flatSandRelief, daySunSky);
+    const auto flatSnowOverBedrockFrame = renderOpticalFrame(flatNadirExplorer, flatSnowOverBedrockRelief, daySunSky);
+    const auto flatSnowOverPlainFrame = renderOpticalFrame(flatNadirExplorer, flatSnowOverPlainRelief, daySunSky);
+    const auto waterOverRockFrame = renderOpticalFrame(flatNadirExplorer, waterOverRockRelief, daySunSky);
+    const auto waterOverSandFrame = renderOpticalFrame(flatNadirExplorer, waterOverSandRelief, daySunSky);
+    if (!steepBasaltCliffFrame || !steepBeddedSandstoneFrame || !steepSandSlopeFrame || !flatSandFrame ||
+        !flatSnowOverBedrockFrame || !flatSnowOverPlainFrame || !waterOverRockFrame || !waterOverSandFrame) {
+        return false;
+    }
+
+    const double basaltCliffHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepBasaltCliffFrame, 90, 60, 140, 80);
+    const double beddedSandstoneHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepBeddedSandstoneFrame, 90, 60, 140, 80);
+    const double sandSlopeHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*steepSandSlopeFrame, 90, 60, 140, 80);
+    const double flatSandHorizontalStandardDeviation =
+        measureWithinRowHorizontalStandardDeviation(*flatSandFrame, 100, 70, 120, 60);
+    const double flatSnowCleavageMaximumDelta =
+        measureMaximumRgbDelta(*flatSnowOverBedrockFrame, *flatSnowOverPlainFrame, 100, 70, 120, 60);
+    const double waterCleavageMaximumDelta =
+        measureMaximumRgbDelta(*waterOverRockFrame, *waterOverSandFrame, 100, 70, 120, 60);
+
+    const bool rockyCliffsFaceted =
+        basaltCliffHorizontalStandardDeviation > 5.0 && beddedSandstoneHorizontalStandardDeviation > 4.5 &&
+        basaltCliffHorizontalStandardDeviation > sandSlopeHorizontalStandardDeviation * 1.45 &&
+        beddedSandstoneHorizontalStandardDeviation > sandSlopeHorizontalStandardDeviation * 1.35;
+    const bool smoothNonRockNoLeakage = flatSandHorizontalStandardDeviation < 3.5 &&
+                                        flatSnowCleavageMaximumDelta == 0.0 && waterCleavageMaximumDelta == 0.0;
+    std::printf("[surface-lighting] rock-cleavage basaltHorizStdDev=%.2f beddedHorizStdDev=%.2f "
+                "sandSlopeHorizStdDev=%.2f flatSandHorizStdDev=%.2f snowCleavageMaxDelta=%.4f "
+                "waterCleavageMaxDelta=%.4f\n",
+                basaltCliffHorizontalStandardDeviation, beddedSandstoneHorizontalStandardDeviation,
+                sandSlopeHorizontalStandardDeviation, flatSandHorizontalStandardDeviation, flatSnowCleavageMaximumDelta,
+                waterCleavageMaximumDelta);
+
+    // 5. Grazing-angle 32 m <-> 64 m open-ocean border sky-bleed regression (deep ocean & bright 8 m sand shelf).
+    const auto buildUniformOceanRelief = [&](double seabedDepthMeters, glm::vec3 seabedAlbedoRgb,
+                                             std::uint64_t revision) {
+        auto relief = buildUniformOpticalRelief(seabedAlbedoRgb, 288.0f, smoothSandOptical, revision);
+        auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*relief.planetaryCells);
+        mutablePlanetary->cellElevationsMeters.assign(cellCount, -seabedDepthMeters);
+        mutablePlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-seabedDepthMeters));
+        mutablePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, static_cast<float>(seabedDepthMeters));
+        mutablePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+        mutablePlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+        mutablePlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+        refreshPlanetarySurfaceReliefBounds(*mutablePlanetary);
+        relief.planetaryCells = std::move(mutablePlanetary);
+        return relief;
+    };
+    const auto measureOceanBorderMaximumSpikes = [](const SDL_Surface& surface, double& meanLuminanceOut,
+                                                    double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut) {
+        constexpr int startRow = 92;
+        constexpr int endRow = 182;
+        constexpr int startColumn = 40;
+        constexpr int patchWidth = 240;
+        std::vector<double> rowLuminances(static_cast<std::size_t>(endRow - startRow), 0.0);
+        std::vector<double> rowBlues(static_cast<std::size_t>(endRow - startRow), 0.0);
+        double luminanceSum = 0.0;
+        for (int row = startRow; row < endRow; ++row) {
+            const auto patch = measureSurfacePatchColor(surface, startColumn, row, patchWidth, 1);
+            const std::size_t index = static_cast<std::size_t>(row - startRow);
+            rowLuminances[index] = patch.meanLuminance;
+            rowBlues[index] = patch.meanBlue;
+            luminanceSum += patch.meanLuminance;
+        }
+        meanLuminanceOut = luminanceSum / static_cast<double>(endRow - startRow);
+        maximumLuminanceSpikeOut = 0.0;
+        maximumBlueSpikeOut = 0.0;
+        for (std::size_t index = 2U; index + 2U < rowLuminances.size(); ++index) {
+            const double neighborLuminance = 0.5 * (rowLuminances[index - 2U] + rowLuminances[index + 2U]);
+            const double neighborBlue = 0.5 * (rowBlues[index - 2U] + rowBlues[index + 2U]);
+            maximumLuminanceSpikeOut = std::max(maximumLuminanceSpikeOut, rowLuminances[index] - neighborLuminance);
+            maximumBlueSpikeOut = std::max(maximumBlueSpikeOut, rowBlues[index] - neighborBlue);
+        }
+    };
+    const auto deepOceanBorderRelief = buildUniformOceanRelief(2000.0, {0.14f, 0.13f, 0.12f}, 9615U);
+    const auto sandShelfBorderRelief = buildUniformOceanRelief(8.0, {0.58f, 0.48f, 0.32f}, 9616U);
+    const auto grazingOceanExplorer = makeTestSurfaceExplorer(true, 12.0, 0.5 * std::numbers::pi, -0.08);
+    const auto deepOceanBorderFrame = renderOpticalFrame(grazingOceanExplorer, deepOceanBorderRelief, daySunSky);
+    const auto sandShelfBorderFrame = renderOpticalFrame(grazingOceanExplorer, sandShelfBorderRelief, daySunSky);
+    if (!deepOceanBorderFrame || !sandShelfBorderFrame) {
+        return false;
+    }
+    double deepMeanLuminance = 0.0, deepLuminanceSpike = 0.0, deepBlueSpike = 0.0;
+    double shelfMeanLuminance = 0.0, shelfLuminanceSpike = 0.0, shelfBlueSpike = 0.0;
+    measureOceanBorderMaximumSpikes(*deepOceanBorderFrame, deepMeanLuminance, deepLuminanceSpike, deepBlueSpike);
+    measureOceanBorderMaximumSpikes(*sandShelfBorderFrame, shelfMeanLuminance, shelfLuminanceSpike, shelfBlueSpike);
+    const bool oceanBordersZeroSkyBleed = deepMeanLuminance > 10.0 && deepMeanLuminance < 180.0 &&
+                                          shelfMeanLuminance > 10.0 && shelfMeanLuminance < 180.0 &&
+                                          deepLuminanceSpike < 3.5 && deepBlueSpike < 4.5 &&
+                                          shelfLuminanceSpike < 3.5 && shelfBlueSpike < 4.5;
+    std::printf("[surface-lighting] ocean-border-sky-bleed deep=(meanL=%.1f spikeL=%.2f spikeB=%.2f) "
+                "shelf8m=(meanL=%.1f spikeL=%.2f spikeB=%.2f)\n",
+                deepMeanLuminance, deepLuminanceSpike, deepBlueSpike, shelfMeanLuminance, shelfLuminanceSpike,
+                shelfBlueSpike);
+
+    // 6. Stage B rock-crease shadow-gating check (vacuum sky so any direct-sun leak produces an unmistakable bright
+    //    stripe): crisp +18 m exposed rock cliff lip inside a +90 m East mountain horizon shadow under a 22 deg East
+    //    sun has dot(smoothNormal, sunDir) < 0 and dot(faceNormal, sunDir) > 0, and must stay darkly shadowed.
+    const auto basaltPlanetaryTemplate =
+        buildUniformOpticalRelief({0.26f, 0.24f, 0.22f}, 288.0f, basaltCleavageOptical, 9617U);
+    const auto cliffLipExplorer = makeTestSurfaceExplorer(true, 26.0, 0.5 * std::numbers::pi, -0.85, {-6.0, 0.0});
+    const double lowEastSunAngleRadians = 22.0 * std::numbers::pi / 180.0;
+    const auto lowShadowSunSky =
+        makeDirectionalSunSkyLayout(glm::normalize(cliffLipExplorer.east * std::cos(lowEastSunAngleRadians) +
+                                                   cliffLipExplorer.up * std::sin(lowEastSunAngleRadians)));
+    const auto buildCliffLipRelief = [&](bool withEastMountainShadow, std::uint64_t revision) {
+        auto relief = buildSyntheticSurfaceRelief(
+            cliffLipExplorer, testPlanetRadiusMeters, 2.0, 128U, revision,
+            [withEastMountainShadow](double eastMeters, double, double& elevationMetersOut, float& temperatureKelvinOut,
+                                     glm::vec3& matteAlbedoOut) {
+                temperatureKelvinOut = 288.0f;
+                matteAlbedoOut = {0.26f, 0.24f, 0.22f};
+                if (withEastMountainShadow && eastMeters >= 48.0 && eastMeters <= 108.0) {
+                    elevationMetersOut = 90.0;
+                } else if (eastMeters >= 0.0 && eastMeters <= 12.0) {
+                    elevationMetersOut = 18.0;
+                } else if (eastMeters > -4.0 && eastMeters < 0.0) {
+                    elevationMetersOut = 18.0 * ((eastMeters + 4.0) / 4.0);
+                } else if (eastMeters > 12.0 && eastMeters < 16.0) {
+                    elevationMetersOut = 18.0 * ((16.0 - eastMeters) / 4.0);
+                } else {
+                    elevationMetersOut = 0.0;
+                }
+            });
+        relief.planetaryCells = basaltPlanetaryTemplate.planetaryCells;
+        return relief;
+    };
+    const auto unshadowedCliffLipRelief = buildCliffLipRelief(false, 9618U);
+    const auto shadowedCliffLipRelief = buildCliffLipRelief(true, 9619U);
+    const auto unshadowedCliffLipFrame =
+        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, unshadowedCliffLipRelief,
+                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+    const auto shadowedCliffLipFrame =
+        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, shadowedCliffLipRelief,
+                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+    if (!unshadowedCliffLipFrame || !shadowedCliffLipFrame) {
+        return false;
+    }
+    const auto measureMaximumRowAndPixelLuminance = [](const SDL_Surface& surface, int startColumn, int startRow,
+                                                       int width, int height, double& maximumRowLuminanceOut,
+                                                       double& maximumPixelLuminanceOut) {
+        maximumRowLuminanceOut = 0.0;
+        maximumPixelLuminanceOut = 0.0;
+        for (int row = startRow; row < startRow + height; ++row) {
+            const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+            double rowLuminanceSum = 0.0;
+            for (int column = startColumn; column < startColumn + width; ++column) {
+                const double luminance = 0.2126 * static_cast<double>(rowPixels[column * 3 + 0]) +
+                                         0.7152 * static_cast<double>(rowPixels[column * 3 + 1]) +
+                                         0.0722 * static_cast<double>(rowPixels[column * 3 + 2]);
+                rowLuminanceSum += luminance;
+                maximumPixelLuminanceOut = std::max(maximumPixelLuminanceOut, luminance);
+            }
+            maximumRowLuminanceOut = std::max(maximumRowLuminanceOut, rowLuminanceSum / static_cast<double>(width));
+        }
+    };
+    const auto unshadowedLipPatch = measureSurfacePatchColor(*unshadowedCliffLipFrame, 90, 50, 140, 100);
+    const auto shadowedLipPatch = measureSurfacePatchColor(*shadowedCliffLipFrame, 90, 50, 140, 100);
+    double unshadowedLipPeakRow = 0.0, unshadowedLipPeakPixel = 0.0;
+    double shadowedLipPeakRow = 0.0, shadowedLipPeakPixel = 0.0;
+    measureMaximumRowAndPixelLuminance(*unshadowedCliffLipFrame, 90, 50, 140, 100, unshadowedLipPeakRow,
+                                       unshadowedLipPeakPixel);
+    measureMaximumRowAndPixelLuminance(*shadowedCliffLipFrame, 90, 50, 140, 100, shadowedLipPeakRow,
+                                       shadowedLipPeakPixel);
+    const bool cliffLipNoShadowSunLeak = unshadowedLipPeakRow > 60.0 &&
+                                         shadowedLipPeakRow < unshadowedLipPeakRow * 0.30 &&
+                                         shadowedLipPeakPixel < unshadowedLipPeakRow * 0.45 &&
+                                         shadowedLipPatch.meanLuminance < unshadowedLipPatch.meanLuminance * 0.35;
+    std::printf("[surface-lighting] cliff-lip-shadow-gating unshadowed=(meanL=%.1f peakRowL=%.1f peakPxL=%.1f) "
+                "shadowed=(meanL=%.1f peakRowL=%.1f peakPxL=%.1f)\n",
+                unshadowedLipPatch.meanLuminance, unshadowedLipPeakRow, unshadowedLipPeakPixel,
+                shadowedLipPatch.meanLuminance, shadowedLipPeakRow, shadowedLipPeakPixel);
+
+    return wetGlintStronger && strataVerticalOnly && snowReflectiveWithSheen && rockyCliffsFaceted &&
+           smoothNonRockNoLeakage && oceanBordersZeroSkyBleed && cliffLipNoShadowSunLeak;
 }
 
 } // namespace
@@ -1735,7 +1729,6 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyBolideAndMagmaCrustAmbientUniformIsolation();
             passed &= verifyOceanFresnelAndOvercastExposureContract(headless, renderer, skyTextures);
             passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
-            passed &= verifyMorphOnlyShorelineWaterVoxelRoofContract(headless);
             passed &= verifyShallowWaterScanlineAndSeaIceShorelineContract(headless, renderer, skyTextures);
             passed &= verifyDielectricMicrofacetAndStratigraphicBeddingContract(headless, renderer, skyTextures);
         }

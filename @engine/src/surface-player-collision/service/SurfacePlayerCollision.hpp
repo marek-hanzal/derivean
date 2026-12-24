@@ -10,7 +10,7 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-// Owns the Jolt CharacterVirtual capsule/cylinder and the streamed patch of static voxel geometry.
+// Owns the Jolt CharacterVirtual cylinder and the streamed patch of continuous heightfield collision geometry.
 class SurfacePlayerCollision {
   public:
     SurfacePlayerCollision();

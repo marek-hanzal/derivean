@@ -3,9 +3,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
-#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
-#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
@@ -20,8 +18,7 @@ void collectMissingAndStaleStaticSurfaceChunks(
     std::span<const glm::vec4> staticChunks,
     std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
     const ChunkMagmaCrustContext& magmaCrustContext, std::vector<glm::vec4>& missingChunksOut,
-    std::vector<SurfaceChunkCacheKey>& missingKeysOut, std::vector<CachedSurfaceChunkGeometry*>* resolvedEntriesOut,
-    bool highSpeedFlight) {
+    std::vector<SurfaceChunkCacheKey>& missingKeysOut, std::vector<CachedSurfaceChunkGeometry*>* resolvedEntriesOut) {
     constexpr std::size_t maximumStaggeredMagmaCrustRefreshesPerFrame = 24U;
     if (resolvedEntriesOut != nullptr) {
         resolvedEntriesOut->assign(staticChunks.size(), nullptr);
@@ -31,11 +28,7 @@ void collectMissingAndStaleStaticSurfaceChunks(
         const glm::vec4 chunk = staticChunks[chunkIndex];
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
         auto iterator = staticEntries.find(key);
-        const bool staleHighSpeedMode =
-            iterator != staticEntries.end() && ((!highSpeedFlight && iterator->second.bakedAsHighSpeedHeightfield) ||
-                                                (highSpeedFlight && chunk.z < continuousHeightfieldMinimumChunkMeters &&
-                                                 iterator->second.roofKind != SurfaceChunkRoofKind::Heightfield));
-        if (iterator == staticEntries.end() || staleHighSpeedMode) {
+        if (iterator == staticEntries.end()) {
             missingChunksOut.push_back(chunk);
             missingKeysOut.push_back(key);
         } else {
@@ -91,17 +84,10 @@ void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
             return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
         });
     }
-    const bool skipPlanForSupersonicFineChunks = canUseHighSpeedFineHeightfield(explorer, relief, planetary);
     const auto bakeScheduledSlot = [&](std::size_t slot, std::uint32_t& workerHintTriangleIndex) {
         const std::size_t chunkIndex = scheduledIndices[slot];
         const glm::vec4 chunk = missingChunks[chunkIndex];
-        const SurfaceChunkSampling sampling =
-            (chunk.z >= continuousHeightfieldMinimumChunkMeters || skipPlanForSupersonicFineChunks)
-                ? SurfaceChunkSampling{chunk, workerHintTriangleIndex, std::nullopt}
-                : planSurfaceChunkSampling(chunk, *relief, *planetary, explorer, radiusMeters, true);
-        if (sampling.hintTriangleIndex != engine::surfaceExplorer::invalidDelaunayTriangleHint) {
-            workerHintTriangleIndex = sampling.hintTriangleIndex;
-        }
+        const SurfaceChunkSampling sampling{chunk, workerHintTriangleIndex, std::nullopt};
         bakePlanetarySurfaceChunk(builtChunksOut[chunkIndex], sampling, *relief, *planetary, explorer, radiusMeters,
                                   true);
         tagBakedIncandescentLiveOverlays(builtChunksOut[chunkIndex].bakedWithIncandescentLiveBolide,

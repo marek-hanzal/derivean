@@ -1,11 +1,14 @@
 #pragma once
 
+#include "planet-surface/schema/DynamicBoulderArchetypeRange.hpp"
+#include "planet-surface/schema/DynamicBoulderInstanceBucket.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -16,8 +19,8 @@ class GraphicsDevice;
 
 namespace world {
 
-// Instanced 3D dynamic voxel pass drawing incoming 3D bolide voxel clusters and ballistic ejecta voxels
-// directly into the planetary surface reversed-Z depth buffer and HDR radiance target (strictly matte + Planck).
+// Instanced 3D dual-contoured faceted rock boulder pass drawing incoming bolide clusters and ballistic ejecta
+// directly into the planetary surface reversed-Z depth buffer and HDR radiance target.
 class DynamicSurfaceVoxelRenderer {
   public:
     DynamicSurfaceVoxelRenderer() = default;
@@ -35,6 +38,7 @@ class DynamicSurfaceVoxelRenderer {
 
     void draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands, const PlanetSurfaceUniforms& uniforms,
               bool useLinearHdrPipeline) const noexcept;
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
         return uploadedInstanceCount_;
@@ -42,14 +46,20 @@ class DynamicSurfaceVoxelRenderer {
 
   private:
     [[nodiscard]] bool ensureBufferCapacity(std::uint32_t requiredBytes);
+    [[nodiscard]] bool ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
     SDL_GPUBuffer* storageBuffer_ = nullptr;
     SDL_GPUTransferBuffer* transferBuffer_ = nullptr;
+    SDL_GPUBuffer* boulderVertexBuffer_ = nullptr;
+    SDL_GPUBuffer* boulderIndexBuffer_ = nullptr;
+    std::array<DynamicBoulderArchetypeRange, dynamicBoulderArchetypeCount> archetypeRanges_{};
+    std::array<DynamicBoulderInstanceBucket, dynamicBoulderArchetypeCount> archetypeBuckets_{};
     std::uint32_t capacityBytes_ = 0U;
     std::uint32_t uploadedInstanceCount_ = 0U;
+    bool hasPendingBoulderAtlasUpload_ = false;
 };
 
 } // namespace world

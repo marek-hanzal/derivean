@@ -14,9 +14,9 @@ struct PlanetSurfaceSessionState {
     PlanetSurfaceFrame surface{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision;
     std::uint64_t surfaceRevision = 0U;
+    std::uint64_t surfaceLandingGeneration = 0U;
     std::size_t lastVisibleChunkCount = 0U;
-    std::uint32_t lastMixedChunkCount = 0U;
-    std::uint32_t lastWallCount = 0U;
+    std::uint32_t lastHeightfieldChunkCount = 0U;
     double lastSurfaceCollisionMilliseconds = 0.0;
     bool motionSteppedSinceLiveStep = false;
     double lastHorizontalSpeedMetersPerSecond = 0.0;

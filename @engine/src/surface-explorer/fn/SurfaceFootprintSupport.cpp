@@ -1,98 +1,186 @@
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
-#include "surface-chart/fn/EquiangularChartAnchor.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <glm/common.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
-#include <utility>
+#include <numbers>
 
 namespace derivean::engine::surfaceExplorer {
-namespace detail {
+namespace {
 
-glm::ivec2 computeSurfaceFootCell(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
-    const auto cells = explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter);
-    if (!explorer.terrainChartYawOffsetRadians) {
-        return glm::ivec2(glm::floor(cells));
-    }
-    const auto index = [&](double coordinate) {
-        const double cut = std::round(coordinate);
-        const double uncertainty = chartProjectionRoundoff * radiusMeters * surfaceCellsPerMeter;
-        return static_cast<int>(std::abs(coordinate - cut) <= uncertainty ? cut : std::floor(coordinate));
-    };
-    return {index(cells.x), index(cells.y)};
+constexpr int maximumFootprintCornersPerSide = 2 * detail::surfaceFootprintExtentCells + 3;
+constexpr int footprintPerimeterSampleCount = 64;
+
+[[nodiscard]] const std::array<glm::dvec2, footprintPerimeterSampleCount>& readUnitCirclePerimeterOffsets() noexcept {
+    static const std::array<glm::dvec2, footprintPerimeterSampleCount> offsets = []() noexcept {
+        std::array<glm::dvec2, footprintPerimeterSampleCount> table{};
+        for (int sampleIndex = 0; sampleIndex < footprintPerimeterSampleCount; ++sampleIndex) {
+            const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
+                                        static_cast<double>(footprintPerimeterSampleCount);
+            table[static_cast<std::size_t>(sampleIndex)] = {std::cos(angleRadians), std::sin(angleRadians)};
+        }
+        return table;
+    }();
+    return offsets;
 }
 
-glm::dvec3 computeSurfaceColumnDirection(const SurfaceExplorer& explorer, double radiusMeters,
-                                         glm::ivec2 cell) noexcept {
-    const auto center = readSurfaceVoxelCellCenterMeters(cell) / radiusMeters;
-    return glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
+struct FootprintCornerGrid {
+    int minimumCornerEast = 0;
+    int maximumCornerEast = 0;
+    int minimumCornerSouth = 0;
+    int maximumCornerSouth = 0;
+    std::array<std::array<double, maximumFootprintCornersPerSide>, maximumFootprintCornersPerSide> cornerElevations{};
+
+    void populate(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept {
+        const double scale = static_cast<double>(surfaceCellsPerMeter);
+        const glm::dvec2 minimumChartMeters = explorer.chartMeters - glm::dvec2{detail::surfaceFootprintReachMeters};
+        const glm::dvec2 maximumChartMeters = explorer.chartMeters + glm::dvec2{detail::surfaceFootprintReachMeters};
+        minimumCornerEast = static_cast<int>(std::floor(minimumChartMeters.x * scale));
+        maximumCornerEast = std::min(static_cast<int>(std::ceil(maximumChartMeters.x * scale)),
+                                     minimumCornerEast + maximumFootprintCornersPerSide - 1);
+        minimumCornerSouth = static_cast<int>(std::floor(minimumChartMeters.y * scale));
+        maximumCornerSouth = std::min(static_cast<int>(std::ceil(maximumChartMeters.y * scale)),
+                                      minimumCornerSouth + maximumFootprintCornersPerSide - 1);
+        if (maximumCornerEast <= minimumCornerEast) {
+            maximumCornerEast = minimumCornerEast + 1;
+        }
+        if (maximumCornerSouth <= minimumCornerSouth) {
+            maximumCornerSouth = minimumCornerSouth + 1;
+        }
+
+        if (detail::isUniformFlatReferenceRelief(relief)) {
+            const double flatElevationMeters =
+                static_cast<double>(static_cast<float>(surfaceVoxelColumnElevationMeters(relief.reference)));
+            for (int southOffset = 0; southOffset <= maximumCornerSouth - minimumCornerSouth; ++southOffset) {
+                for (int eastOffset = 0; eastOffset <= maximumCornerEast - minimumCornerEast; ++eastOffset) {
+                    cornerElevations[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)] =
+                        flatElevationMeters;
+                }
+            }
+            return;
+        }
+
+        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        for (int southOffset = 0; southOffset <= maximumCornerSouth - minimumCornerSouth; ++southOffset) {
+            for (int eastOffset = 0; eastOffset <= maximumCornerEast - minimumCornerEast; ++eastOffset) {
+                const glm::ivec2 cornerGrid{minimumCornerEast + eastOffset, minimumCornerSouth + southOffset};
+                cornerElevations[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)] =
+                    detail::sampleContinuousSurfaceCornerMeters(explorer, radiusMeters, relief, cornerGrid,
+                                                                triangleHint);
+            }
+        }
+    }
+
+    [[nodiscard]] double evaluateAt(glm::dvec2 chartPositionMeters) const noexcept {
+        const double scale = static_cast<double>(surfaceCellsPerMeter);
+        const double scaledEast = chartPositionMeters.x * scale;
+        const double scaledSouth = chartPositionMeters.y * scale;
+        const int cellEast =
+            std::clamp(static_cast<int>(std::floor(scaledEast)), minimumCornerEast, maximumCornerEast - 1);
+        const int cellSouth =
+            std::clamp(static_cast<int>(std::floor(scaledSouth)), minimumCornerSouth, maximumCornerSouth - 1);
+        const double fractionEast = std::clamp(scaledEast - static_cast<double>(cellEast), 0.0, 1.0);
+        const double fractionSouth = std::clamp(scaledSouth - static_cast<double>(cellSouth), 0.0, 1.0);
+        const std::size_t localEast = static_cast<std::size_t>(cellEast - minimumCornerEast);
+        const std::size_t localSouth = static_cast<std::size_t>(cellSouth - minimumCornerSouth);
+        return detail::interpolateHeightfieldTriangleMeters(
+            cornerElevations[localSouth][localEast], cornerElevations[localSouth][localEast + 1U],
+            cornerElevations[localSouth + 1U][localEast], cornerElevations[localSouth + 1U][localEast + 1U],
+            fractionEast, fractionSouth);
+    }
+};
+
+template <typename Visitor>
+void visitFootprintSamplePoints(const FootprintCornerGrid& grid, glm::dvec2 centerMeters, Visitor visit) noexcept {
+    constexpr double spacingMeters = 1.0 / static_cast<double>(surfaceCellsPerMeter);
+    constexpr double reachMeters = detail::surfaceFootprintReachMeters;
+    constexpr double reachSquaredMeters = reachMeters * reachMeters;
+    visit(centerMeters);
+    for (int cornerSouth = grid.minimumCornerSouth; cornerSouth <= grid.maximumCornerSouth; ++cornerSouth) {
+        for (int cornerEast = grid.minimumCornerEast; cornerEast <= grid.maximumCornerEast; ++cornerEast) {
+            const glm::dvec2 cornerMeters = glm::dvec2{cornerEast, cornerSouth} * spacingMeters;
+            const glm::dvec2 offsetMeters = cornerMeters - centerMeters;
+            if (glm::dot(offsetMeters, offsetMeters) <= reachSquaredMeters) {
+                visit(cornerMeters);
+            }
+        }
+    }
+    for (const glm::dvec2& unitOffset : readUnitCirclePerimeterOffsets()) {
+        visit(centerMeters + reachMeters * unitOffset);
+    }
+}
+
+} // namespace
+
+namespace detail {
+
+double computeContinuousFootprintMaximumElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
+                                                        const SurfaceRelief& relief,
+                                                        double maximumAcceptedElevationMeters) noexcept {
+    if (!hasValidSurfaceChartInputs(radiusMeters, explorer.chartMeters)) {
+        const double elevationMeters =
+            evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters);
+        return elevationMeters <= maximumAcceptedElevationMeters ? elevationMeters
+                                                                 : -std::numeric_limits<double>::infinity();
+    }
+    FootprintCornerGrid grid{};
+    grid.populate(explorer, radiusMeters, relief);
+    double maximumElevationMeters = -std::numeric_limits<double>::infinity();
+    visitFootprintSamplePoints(grid, explorer.chartMeters, [&](glm::dvec2 samplePointMeters) noexcept {
+        const double elevationMeters = grid.evaluateAt(samplePointMeters);
+        if (elevationMeters <= maximumAcceptedElevationMeters) {
+            maximumElevationMeters = std::max(maximumElevationMeters, elevationMeters);
+        }
+    });
+    return maximumElevationMeters;
 }
 
 double fitSurfaceFeetElevationMeters(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
                                      double requestedMeters, const SurfaceRelief* previous) noexcept {
-    std::array<std::pair<double, double>, surfaceFootprintWidthCells * surfaceFootprintWidthCells> excluded;
-    auto end = excluded.begin();
-    double floor = -std::numeric_limits<double>::infinity();
-    bool blocked = false;
-    visitSurfaceFootprint(explorer, radiusMeters, relief, [&](glm::dvec3 direction, const SurfaceVoxelColumn& column) {
-        const double lower = readSurfaceSupportElevationMeters(column, true);
-        floor = std::max(floor, lower);
-        bool intersects = requestedMeters < lower;
-        if (hasSurfaceGap(column)) {
-            const double ceiling = computeHighestFeetInSurfaceGapMeters(column);
-            const double top = surfaceVoxelColumnElevationMeters(column);
-            *end++ = {ceiling, top};
-            intersects = intersects || (requestedMeters > ceiling && requestedMeters < top);
-        }
-        if (intersects && (!previous || column != sampleSurfaceVoxelColumn(*previous, direction))) {
-            blocked = true;
-        }
+    if (!hasValidSurfaceChartInputs(radiusMeters, explorer.chartMeters)) {
+        const double groundMeters =
+            evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters);
+        return std::max(groundMeters, requestedMeters);
+    }
+    FootprintCornerGrid nextGrid{};
+    nextGrid.populate(explorer, radiusMeters, relief);
+    double maximumFloorMeters = -std::numeric_limits<double>::infinity();
+    visitFootprintSamplePoints(nextGrid, explorer.chartMeters, [&](glm::dvec2 samplePointMeters) noexcept {
+        maximumFloorMeters = std::max(maximumFloorMeters, nextGrid.evaluateAt(samplePointMeters));
     });
-    if (!blocked) {
+    if (requestedMeters >= maximumFloorMeters) {
         return requestedMeters;
     }
-
-    std::sort(excluded.begin(), end);
-    double best = std::numeric_limits<double>::infinity();
-    for (auto interval = excluded.begin(); interval != end; ++interval) {
-        const auto [ceiling, top] = *interval;
-        if (floor <= ceiling) {
-            const double candidate = std::clamp(requestedMeters, floor, ceiling);
-            if (std::abs(candidate - requestedMeters) < std::abs(best - requestedMeters)) {
-                best = candidate;
+    if (previous != nullptr) {
+        FootprintCornerGrid previousGrid{};
+        previousGrid.populate(explorer, radiusMeters, *previous);
+        bool blockedByMovedTerrain = false;
+        visitFootprintSamplePoints(nextGrid, explorer.chartMeters, [&](glm::dvec2 samplePointMeters) noexcept {
+            const double nextElevationMeters = nextGrid.evaluateAt(samplePointMeters);
+            if (nextElevationMeters > requestedMeters &&
+                std::abs(nextElevationMeters - previousGrid.evaluateAt(samplePointMeters)) >
+                    surfacePlayerContactToleranceMeters) {
+                blockedByMovedTerrain = true;
             }
+        });
+        if (!blockedByMovedTerrain) {
+            return requestedMeters;
         }
-        floor = std::max(floor, top);
     }
-    const double outside = std::max(floor, requestedMeters);
-    return std::abs(best - requestedMeters) <= std::abs(outside - requestedMeters) ? best : outside;
+    return maximumFloorMeters;
 }
 
 } // namespace detail
-
-glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
-    const auto cell = detail::computeSurfaceFootCell(explorer, radiusMeters);
-    return detail::computeSurfaceColumnDirection(explorer, radiusMeters, cell);
-}
-
-double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
-                                                const SurfaceRelief* relief) noexcept {
-    if (!relief) {
-        return 0.0;
-    }
-    const auto column = sampleSurfaceVoxelColumn(*relief, surfaceGroundDirection(explorer, radiusMeters));
-    return detail::readSurfaceSupportElevationMeters(column, explorer.insideSurfaceGap);
-}
 
 SurfaceEyeVerticalBounds computeSurfaceEyeVerticalBounds(const SurfaceExplorer& explorer, double radiusMeters,
                                                          const SurfaceRelief* relief) noexcept {
@@ -102,24 +190,14 @@ SurfaceEyeVerticalBounds computeSurfaceEyeVerticalBounds(const SurfaceExplorer& 
             : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
     const double normalEyeElevationMeters = feetElevationMeters + eyeHeightMeters;
     double minimumEyeElevationMeters = feetElevationMeters + minimumEyeClearanceAboveFloorMeters;
-    double maximumEyeElevationMeters = std::numeric_limits<double>::infinity();
+    const double maximumEyeElevationMeters = std::numeric_limits<double>::infinity();
     if (relief != nullptr) {
-        detail::visitSurfaceFootprint(
-            explorer, radiusMeters, *relief, [&](glm::dvec3, const SurfaceVoxelColumn& column) {
-                double floorMeters = surfaceVoxelColumnElevationMeters(column);
-                if (hasSurfaceGap(column)) {
-                    const double ceilingMeters = column.ceilingLayer * surfaceVoxelHeightMeters;
-                    if (feetElevationMeters < ceilingMeters) {
-                        maximumEyeElevationMeters =
-                            std::min(maximumEyeElevationMeters, ceilingMeters - eyeCeilingClearanceMeters);
-                        floorMeters = column.floorLayer * surfaceVoxelHeightMeters;
-                    }
-                }
-                if (floorMeters <= feetElevationMeters + surfacePlayerSkinMeters) {
-                    minimumEyeElevationMeters =
-                        std::max(minimumEyeElevationMeters, floorMeters + minimumEyeClearanceAboveFloorMeters);
-                }
-            });
+        const double clampedFloorMeters = detail::computeContinuousFootprintMaximumElevationMeters(
+            explorer, radiusMeters, *relief, feetElevationMeters + surfacePlayerSkinMeters);
+        if (std::isfinite(clampedFloorMeters)) {
+            minimumEyeElevationMeters =
+                std::max(minimumEyeElevationMeters, clampedFloorMeters + minimumEyeClearanceAboveFloorMeters);
+        }
     }
     const double maximumOffsetMeters =
         std::min(maximumStepSmoothingOffsetMeters, maximumEyeElevationMeters - normalEyeElevationMeters);

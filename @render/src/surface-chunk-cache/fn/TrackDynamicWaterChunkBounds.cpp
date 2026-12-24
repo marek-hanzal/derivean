@@ -64,20 +64,8 @@ void refreshDynamicChunkBaseWaterBounds(CachedDynamicChunkBase& baseInOut, std::
     baseInOut.maximumPatchRow = 0U;
     baseInOut.minimumPatchColumn = 0U;
     baseInOut.maximumPatchColumn = 0U;
-    if (baseInOut.isContinuousHeightfield) {
-        for (const auto& cellTemplate : baseInOut.continuousHeightfieldTemplates) {
-            accumulateTemplateWaterBounds(cellTemplate, gridSideCells, baseInOut);
-        }
-        return;
-    }
-    for (const auto& cellTemplate : baseInOut.interiorTemplates) {
+    for (const auto& cellTemplate : baseInOut.continuousHeightfieldTemplates) {
         accumulateTemplateWaterBounds(cellTemplate, gridSideCells, baseInOut);
-    }
-    for (const auto& cellTemplate : baseInOut.cornerTemplates) {
-        accumulateTemplateWaterBounds(cellTemplate, gridSideCells, baseInOut);
-    }
-    for (const auto& borderEntry : baseInOut.borderTemplates) {
-        accumulateTemplateWaterBounds(borderEntry.flowTemplate, gridSideCells, baseInOut);
     }
 }
 
