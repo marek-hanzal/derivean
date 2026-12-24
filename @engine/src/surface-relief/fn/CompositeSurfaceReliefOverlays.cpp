@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
@@ -123,50 +124,80 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         const float rawPlanetaryTemperatureKelvin = sampleInOut.surfaceTemperatureKelvin;
         sampleInOut.surfaceTemperatureKelvin =
             evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, rawPlanetaryTemperatureKelvin);
-        double blendedElevation = elevationMetersInOut;
-        float blendedTemperature = sampleInOut.surfaceTemperatureKelvin;
-        glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb;
-        double flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0, appliedFreeboardMeters = 0.0;
-        double appliedDraftMeters = 0.0;
-        float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
-        glm::vec3 flowPatchAlbedo{0.0f};
-        float crustActivityWeight = 0.0f;
+        double blendedElevation = elevationMetersInOut, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
+        double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
+        float blendedTemperature = sampleInOut.surfaceTemperatureKelvin, breakingFoamFraction = 0.0f;
+        float effectiveSeaIceBlend = 0.0f, crustActivityWeight = 0.0f;
+        glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb, flowPatchAlbedo{0.0f};
         if (sampleLocalSurfaceFlowOverlayWithSeaIce(
                 *relief.localFlow, sampleInOut.oceanSurfaceDecomposition, surfaceDirection, elevationMetersInOut,
                 sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
                 blendedAlbedo, 0.25, usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo,
                 &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
                 &appliedDraftMeters)) {
-            if (!sampleInOut.oceanSurfaceDecomposition.hasWater &&
-                !sampleInOut.oceanSurfaceDecomposition.hasNearbyWaterSurface && dynamicWaterDepthMeters > 0.0) {
-                sampleInOut.oceanSurfaceDecomposition.solidBedElevationMeters = elevationMetersInOut;
-                sampleInOut.oceanSurfaceDecomposition.dryBedAlbedoRgb = sampleInOut.matteAlbedoRgb;
+            auto& ocean = sampleInOut.oceanSurfaceDecomposition;
+            auto& opticalProperties = sampleInOut.opticalProperties;
+            const bool isWaterFlow = relief.localFlow->fluidKind == SurfaceFlowFluidKind::Water;
+            const double pureLiquidWaterElevationMeters = blendedElevation - appliedFreeboardMeters;
+            const double rawDynamicWaterDepthMeters = dynamicWaterDepthMeters;
+            if (isWaterFlow && !ocean.hasWater && dynamicWaterDepthMeters > 0.0) {
+                dynamicWaterDepthMeters = std::min(
+                    dynamicWaterDepthMeters, std::max(0.0, pureLiquidWaterElevationMeters - elevationMetersInOut));
             }
-            elevationMetersInOut = blendedElevation;
-            sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
-            sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
-            sampleInOut.matteAlbedoRgb = blendedAlbedo;
-            sampleInOut.stratigraphy.valid = false;
-            if (relief.localFlow->fluidKind != SurfaceFlowFluidKind::Water) {
-                sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
-                    sampleInOut.opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
-                sampleInOut.opticalProperties.snowIceCover = 0.0f;
-                sampleInOut.opticalProperties.wetness = 0.0f;
-                sampleInOut.opticalProperties =
-                    sanitizeSurfaceOpticalProperties(sampleInOut.opticalProperties, blendedTemperature);
+            const bool hasDryBedAlbedo = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f;
+            if (isWaterFlow && !ocean.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
+                const double referenceWaterElevationMeters =
+                    rawDynamicWaterDepthMeters > 0.0
+                        ? pureLiquidWaterElevationMeters
+                        : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
+                                                       : elevationMetersInOut + 1.0);
+                const float dynamicSwashWetness = computeDryCoastalCapillarySwashWetness(
+                    elevationMetersInOut - referenceWaterElevationMeters, blendedTemperature, flowBlendWeight);
+                if (dynamicSwashWetness > opticalProperties.wetness + 1.0e-4f) {
+                    sampleInOut.matteAlbedoRgb = evaluateLeknerDorfWetRockAlbedoRgb(
+                        hasDryBedAlbedo ? ocean.dryBedAlbedoRgb : sampleInOut.matteAlbedoRgb,
+                        static_cast<double>(dynamicSwashWetness));
+                    applyCoastalSwashSurfaceOpticalProperties(opticalProperties,
+                                                              static_cast<double>(dynamicSwashWetness));
+                }
+                opticalProperties =
+                    sanitizeSurfaceOpticalProperties(opticalProperties, sampleInOut.surfaceTemperatureKelvin);
+                updateSurfaceSampleOceanStateFromFlowOverlay(relief.localFlow->fluidKind, 0.0, 0.0f, 0.0f, sampleInOut,
+                                                             referenceWaterElevationMeters, 0.0, 0.0, true);
             } else {
-                sampleInOut.opticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
-                    sampleInOut.opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters,
-                    effectiveSeaIceBlend, blendedTemperature);
-            }
-            updateSurfaceSampleOceanStateFromFlowOverlay(relief.localFlow->fluidKind, dynamicWaterDepthMeters,
-                                                         effectiveSeaIceBlend, breakingFoamFraction, sampleInOut,
-                                                         blendedElevation - appliedFreeboardMeters,
-                                                         appliedFreeboardMeters, appliedDraftMeters, true);
-            if (sampleInOut.impactCraterOptical.active) {
-                sampleInOut.impactCraterOptical.overlayBlendWeight =
-                    std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
-                sampleInOut.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                if (isWaterFlow && !ocean.hasWater && dynamicWaterDepthMeters > 1.0e-4) {
+                    ocean.solidBedElevationMeters = elevationMetersInOut;
+                    if (!hasDryBedAlbedo) {
+                        ocean.dryBedAlbedoRgb = sampleInOut.matteAlbedoRgb;
+                    }
+                    ocean.seabedWetnessFraction =
+                        std::max(opticalProperties.wetness,
+                                 static_cast<float>(std::clamp(dynamicWaterDepthMeters / 0.08, 0.0, 1.0)));
+                }
+                elevationMetersInOut = blendedElevation;
+                sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
+                sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
+                sampleInOut.matteAlbedoRgb = blendedAlbedo;
+                sampleInOut.stratigraphy.valid = false;
+                if (!isWaterFlow) {
+                    opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
+                        opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
+                    opticalProperties.snowIceCover = 0.0f;
+                    opticalProperties.wetness = 0.0f;
+                    opticalProperties = sanitizeSurfaceOpticalProperties(opticalProperties, blendedTemperature);
+                } else {
+                    opticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
+                        opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters,
+                        effectiveSeaIceBlend, blendedTemperature);
+                }
+                updateSurfaceSampleOceanStateFromFlowOverlay(
+                    relief.localFlow->fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction,
+                    sampleInOut, pureLiquidWaterElevationMeters, appliedFreeboardMeters, appliedDraftMeters, true);
+                if (sampleInOut.impactCraterOptical.active) {
+                    sampleInOut.impactCraterOptical.overlayBlendWeight =
+                        std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                    sampleInOut.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                }
             }
         } else if (applyMagmaOceanCrustToFlowOverlay(
                        *relief.localFlow, surfaceDirection, 0.25,
@@ -194,27 +225,24 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         applyFallbackPlanetaryMagmaOceanCrust(*relief.planetaryCells, surfaceDirection, usePhotometricAreaAverage,
                                               sampleInOut, elevationMetersInOut);
     }
-    if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-        if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                *relief.liveBolideCraters, surfaceDirection, elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
-                sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels, &sampleInOut.impactCraterOptical)) {
-            sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
-            sampleInOut.stratigraphy.valid = false;
-            sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
-                sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
-            clearSurfaceSampleOceanWaterState(sampleInOut);
-        }
+    const auto finalizeVolcanicLedgerEdit = [&]() noexcept {
+        sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
+        sampleInOut.stratigraphy.valid = false;
+        sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
+            sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
+        clearSurfaceSampleOceanWaterState(sampleInOut);
+    };
+    if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&
+        surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+            *relief.liveBolideCraters, surfaceDirection, elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
+            sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels, &sampleInOut.impactCraterOptical)) {
+        finalizeVolcanicLedgerEdit();
     }
-    if (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
-        if (seismicMechanics::applyLiveSeismicLedgerOverlay(*relief.liveSeismicEdits, surfaceDirection,
-                                                            elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
-                                                            sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels)) {
-            sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
-            sampleInOut.stratigraphy.valid = false;
-            sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
-                sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
-            clearSurfaceSampleOceanWaterState(sampleInOut);
-        }
+    if (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()) &&
+        seismicMechanics::applyLiveSeismicLedgerOverlay(*relief.liveSeismicEdits, surfaceDirection,
+                                                        elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
+                                                        sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+        finalizeVolcanicLedgerEdit();
     }
 }
 

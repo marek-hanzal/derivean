@@ -179,6 +179,21 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             &appliedFreeboardMeters, &appliedDraftMeters, &blended.waveExposureFraction,
             &blended.shallowWaterBreakingFoamFraction);
     }
+    const double pureLiquidWaterElevationMeters = finalElevation - appliedFreeboardMeters;
+    const double solidBedElevationMeters = cellTemplate.oceanSurfaceDecomposition.hasWater
+                                               ? cellTemplate.oceanSurfaceDecomposition.solidBedElevationMeters
+                                               : cellTemplate.baseElevationMeters;
+    const double resolvedDynamicWaterDepthMeters = detail::resolveClampedDynamicWaterDepthMeters(
+        localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
+        solidBedElevationMeters, pureLiquidWaterElevationMeters);
+    const bool isDryAboveWaterlineBeachCell = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                              !cellTemplate.oceanSurfaceDecomposition.hasWater &&
+                                              !(resolvedDynamicWaterDepthMeters > 1.0e-4);
+    if (isDryAboveWaterlineBeachCell) {
+        finalElevation = cellTemplate.baseElevationMeters;
+        finalAlbedo = cellTemplate.baseMatteAlbedoRgb;
+        breakingFoamFraction = 0.0f;
+    }
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
     }
@@ -186,26 +201,34 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         const float effectiveWaveExposure =
             detail::resolveBlendedDynamicWaveExposureFraction(effectiveBlendDouble, blended.waveExposureFraction);
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
-            localFlow, cellTemplate, effectiveBlendDouble, blended.mobileDepthMeters,
-            finalElevation - appliedFreeboardMeters, finalTemperature, appliedFreeboardMeters, appliedDraftMeters,
-            effectiveSeaIceBlend, breakingFoamFraction, effectiveWaveExposure);
+            localFlow, cellTemplate, effectiveBlendDouble, blended.mobileDepthMeters, pureLiquidWaterElevationMeters,
+            isDryAboveWaterlineBeachCell ? cellTemplate.baseTemperatureKelvin : finalTemperature,
+            appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction,
+            effectiveWaveExposure);
     }
     if (isMagmaPatch) {
         return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,
                                                 outerCrustActivityWeight, albedoCache);
     }
-    const double dynamicWaterDepthMeters = resolveDynamicWaterDepthMeters(
-        localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters);
-    const SurfaceOpticalProperties finalOpticalProperties =
-        applyWaterFlowOverlaySurfaceOpticalProperties(cellTemplate.baseOpticalProperties, blendFloat,
-                                                      dynamicWaterDepthMeters, effectiveSeaIceBlend, finalTemperature);
+    if (isDryAboveWaterlineBeachCell) {
+        return detail::makeDryAboveWaterlineBeachCell(cellTemplate, solidBedElevationMeters,
+                                                      pureLiquidWaterElevationMeters, isDryCoastalWaterCell,
+                                                      finalTemperature, effectiveBlendDouble, albedoCache);
+    }
+    const SurfaceOpticalProperties finalOpticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
+        cellTemplate.baseOpticalProperties, blendFloat, resolvedDynamicWaterDepthMeters, effectiveSeaIceBlend,
+        finalTemperature);
+    const bool hasLiquidWater = resolvedDynamicWaterDepthMeters > 1.0e-4;
+    const float liquidWaterFraction = computeLiquidWaterSurfaceFraction(hasLiquidWater, resolvedDynamicWaterDepthMeters,
+                                                                        effectiveSeaIceBlend, breakingFoamFraction);
+    const bool continuousWaterMesh =
+        isContinuousLiquidWaterMesh(hasLiquidWater, resolvedDynamicWaterDepthMeters, effectiveSeaIceBlend);
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = packDynamicWaterCellAlbedo(
-            localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
-            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache, finalOpticalProperties.snowIceCover),
+        .packedMatteAlbedo = albedoCache.pack(finalAlbedo, liquidWaterFraction, continuousWaterMesh,
+                                              finalOpticalProperties.snowIceCover),
         .opticalProperties = finalOpticalProperties,
     };
 }

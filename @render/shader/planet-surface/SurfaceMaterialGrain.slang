@@ -54,6 +54,10 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
     float unresolvedVariance = 0.0;
     float macroWarpNoise = 0.0;
+    float mediumNoiseValue = 0.0;
+    float3 mediumNoiseGradient = float3(0.0, 0.0, 0.0);
+    float coarseNoiseValue = 0.0;
+    float3 coarseNoiseGradient = float3(0.0, 0.0, 0.0);
 
     // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
     const float weightFine =
@@ -75,6 +79,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float4 sampleMedium = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 19u, 6u, uint3(211u, 131u, 37u));
         signedAlbedoNoise += 0.30 * mediumScalePreference * sampleMedium.x * weightMedium;
         combinedGradientChart += sampleMedium.yzw * (mediumSlopeAmplitude * weightMedium);
+        mediumNoiseValue = sampleMedium.x;
+        mediumNoiseGradient = sampleMedium.yzw;
     }
 
     // Octave 2 (~4.27 m): rock outcrop blocks, talus facets, and wind-scoured snow sastrugi.
@@ -86,6 +92,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         signedAlbedoNoise += 0.26 * coarseScalePreference * sampleCoarse.x * weightCoarse;
         combinedGradientChart += sampleCoarse.yzw * (coarseSlopeAmplitude * weightCoarse);
         macroWarpNoise += 0.45 * sampleCoarse.x * weightCoarse;
+        coarseNoiseValue = sampleCoarse.x;
+        coarseNoiseGradient = sampleCoarse.yzw;
     }
 
     // Octave 3 (~22.26 m): broad geological weathering, snowdrift undulations, & lateral strata dip warp.
@@ -99,17 +107,11 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         macroWarpNoise += 1.90 * sampleMacro.x * weightMacro;
     }
 
-    // Per-pixel snowline sharpening inside vertex transition zones (0.01 < snow < 0.99); exact 0 and 1 stay untouched.
+    // Smooth division-free sub-vertex snow drift/scour breakup inside vertex transition zones (exact 0 and 1 untouched).
     const float surfaceUpwardCosine = saturate(dot(surfaceNormalUnit, radialUpUnit));
-    float snowIceCover = rawSnowIceCover;
-    if (rawSnowIceCover > 0.01 && rawSnowIceCover < 0.99) {
-        const float slopeRetention = smoothstep(0.56, 0.82, surfaceUpwardCosine);
-        const float creviceNoiseBias = clamp(signedAlbedoNoise * 0.24, -0.16, 0.16);
-        const float sharpenedSnowCover = smoothstep(0.28, 0.62, rawSnowIceCover * (0.35 + 0.65 * slopeRetention) + creviceNoiseBias);
-        const float boundaryEnvelope =
-            smoothstep(0.01, 0.10, rawSnowIceCover) * (1.0 - smoothstep(0.90, 0.99, rawSnowIceCover));
-        snowIceCover = lerp(rawSnowIceCover, sharpenedSnowCover, boundaryEnvelope);
-    }
+    const float transitionBand = 4.0 * rawSnowIceCover * (1.0 - rawSnowIceCover);
+    const float deltaSnow = clamp(signedAlbedoNoise * 0.44, -0.32, 0.32) * transitionBand;
+    const float snowIceCover = saturate(rawSnowIceCover + deltaSnow);
     result.refinedSnowIceCover = snowIceCover;
 
     // Geological stratigraphic rock bedding strictly on steep slopes (strictly 0.0 on flat ground upwardFacing >= 0.85).
@@ -137,19 +139,35 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
             const float2 mediumBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 3.50, 179u);
             strataSignal += 0.46 * mediumBed.x * mediumBedWeight;
             strataMineralChroma += 0.60 * mediumBed.x * mediumBedWeight;
-            strataLedgeSlope += 0.32 * mediumBed.y * mediumBedWeight;
+            strataLedgeSlope += 0.44 * mediumBed.y * mediumBedWeight;
         }
         if (broadBedWeight > 1.0e-3) {
             const float2 broadBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 14.0, 509u);
             strataSignal += 0.36 * broadBed.x * broadBedWeight;
             strataMineralChroma -= 0.45 * broadBed.x * broadBedWeight;
-            strataLedgeSlope += 0.38 * broadBed.y * broadBedWeight;
+            strataLedgeSlope += 0.52 * broadBed.y * broadBedWeight;
         }
-        const float luminanceBand = clamp(1.0 + 0.14 * strataSignal * strataWeight, 0.86, 1.14);
+        const float luminanceBand = clamp(1.0 + 0.24 * strataSignal * strataWeight, 0.76, 1.24);
         const float chromaShift = clamp(strataMineralChroma * strataWeight, -1.0, 1.0);
         const float3 mineralTint = float3(1.0 + 0.032 * chromaShift, 1.0 + 0.006 * chromaShift, 1.0 - 0.038 * chromaShift);
         strataAlbedoMultiplier = luminanceBand * mineralTint;
         strataLedgeSlope *= strataWeight * (1.0 - 0.45 * wetness);
+
+        // Subtle vertical rock jointing/fracture crevices on very steep bare rock faces reusing coarse/medium octaves.
+        if (steepness > 0.40 && strataWeight > 0.05) {
+            const float jointMask = smoothstep(0.40, 0.78, steepness) * strataWeight * (1.0 - 0.45 * wetness);
+            const float coarseCreviceEnvelope = saturate(1.0 - coarseNoiseValue * coarseNoiseValue * 12.75);
+            const float mediumCreviceEnvelope = saturate(1.0 - mediumNoiseValue * mediumNoiseValue * 11.10);
+            const float jointCreviceDepth =
+                (0.65 * coarseCreviceEnvelope * coarseCreviceEnvelope * weightCoarse +
+                 0.35 * mediumCreviceEnvelope * mediumCreviceEnvelope * weightMedium) * jointMask;
+            const float3 coarseJointDerivative = float3(coarseNoiseGradient.x, 0.15 * coarseNoiseGradient.y, coarseNoiseGradient.z) *
+                (0.085 * coarseCreviceEnvelope * coarseNoiseValue * weightCoarse);
+            const float3 mediumJointDerivative = float3(mediumNoiseGradient.x, 0.15 * mediumNoiseGradient.y, mediumNoiseGradient.z) *
+                (0.055 * mediumCreviceEnvelope * mediumNoiseValue * weightMedium);
+            combinedGradientChart += (coarseJointDerivative + mediumJointDerivative) * (4.0 * jointMask);
+            strataAlbedoMultiplier *= (1.0 - 0.18 * jointCreviceDepth);
+        }
     }
 
     const float grainAlbedoScale = clamp(1.0 + 0.16 * signedAlbedoNoise * (1.0 - 0.55 * snowIceCover), 0.84, 1.16);
@@ -181,24 +199,23 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 float3 resolveSolidSurfaceAlbedoWithMicroSnow(float3 baseSurfaceAlbedoRgb, SurfaceMicroReliefSample microRelief,
                                               inout float4 surfaceOpticalChannelsInOut, float waterWeight) {
     const float rawSnowIceCover = saturate(surfaceOpticalChannelsInOut.w);
-    const float refinedSnowIceCover = microRelief.refinedSnowIceCover;
+    const float refinedSnowIceCover = saturate(microRelief.refinedSnowIceCover);
+    const float deltaSnow = refinedSnowIceCover - rawSnowIceCover;
     float3 resolvedBaseAlbedoRgb = baseSurfaceAlbedoRgb;
-    if (rawSnowIceCover > 0.01 && rawSnowIceCover < 0.99) {
+    if (deltaSnow > 1.0e-4) {
         const float3 alpineSnowAlbedoRgb = float3(0.82, 0.85, 0.90);
-        if (refinedSnowIceCover >= rawSnowIceCover) {
-            const float retainFraction = saturate((refinedSnowIceCover - rawSnowIceCover) / max(1.0 - rawSnowIceCover, 0.05));
-            resolvedBaseAlbedoRgb = lerp(baseSurfaceAlbedoRgb, alpineSnowAlbedoRgb, retainFraction);
-            surfaceOpticalChannelsInOut.x = lerp(surfaceOpticalChannelsInOut.x, min(surfaceOpticalChannelsInOut.x, 0.42), retainFraction);
-        } else {
-            const float shedFraction = saturate((rawSnowIceCover - refinedSnowIceCover) / max(rawSnowIceCover, 0.05));
-            const float3 recoveredRockAlbedoRgb = clamp(
-                (baseSurfaceAlbedoRgb - rawSnowIceCover * alpineSnowAlbedoRgb) / max(1.0 - rawSnowIceCover, 0.12),
-                float3(0.05, 0.05, 0.055), baseSurfaceAlbedoRgb);
-            resolvedBaseAlbedoRgb = lerp(baseSurfaceAlbedoRgb, recoveredRockAlbedoRgb, shedFraction);
-            surfaceOpticalChannelsInOut.x = lerp(surfaceOpticalChannelsInOut.x, max(surfaceOpticalChannelsInOut.x, 0.84), shedFraction);
-        }
-        surfaceOpticalChannelsInOut.w = refinedSnowIceCover;
+        const float driftBlend = saturate(deltaSnow * 1.45);
+        resolvedBaseAlbedoRgb = lerp(baseSurfaceAlbedoRgb, max(baseSurfaceAlbedoRgb, alpineSnowAlbedoRgb), driftBlend);
+        surfaceOpticalChannelsInOut.x =
+            lerp(surfaceOpticalChannelsInOut.x, min(surfaceOpticalChannelsInOut.x, 0.42), driftBlend);
+    } else if (deltaSnow < -1.0e-4) {
+        // Multiplicative, hue-preserving darkening for wind-scoured rock protruding through thin snow.
+        const float scourBlend = saturate(-deltaSnow * 1.55);
+        resolvedBaseAlbedoRgb = baseSurfaceAlbedoRgb * (1.0 - 0.36 * scourBlend);
+        surfaceOpticalChannelsInOut.x =
+            lerp(surfaceOpticalChannelsInOut.x, max(surfaceOpticalChannelsInOut.x, 0.84), scourBlend);
     }
+    surfaceOpticalChannelsInOut.w = refinedSnowIceCover;
     return min(resolvedBaseAlbedoRgb * lerp(microRelief.albedoTintMultiplier, float3(1.0), waterWeight),
                float3(0.98, 0.98, 0.98));
 }

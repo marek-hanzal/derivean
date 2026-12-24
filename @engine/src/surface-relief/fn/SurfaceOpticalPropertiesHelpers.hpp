@@ -133,8 +133,26 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
     return sanitizeSurfaceOpticalProperties(baseProperties, surfaceTemperatureKelvin);
 }
 
-// Updates solid-surface optical channels for a dynamic Water flow overlay: clears dry-land snow/ice and wetness under
-// water, applies sea-ice optics whenever effectiveSeaIceBlend > 0, and applies wet roughness on submerged liquid cells.
+// Computes the 0.35 m calm capillary coastal swash wetness above a nearby liquid waterline, gated smoothly by
+// freezing temperature (268..272.5 K) and flow blend weight for C^0 continuity across dry-beach shoreline edges.
+[[nodiscard]] inline float computeDryCoastalCapillarySwashWetness(double heightAboveWaterlineMeters,
+                                                                  float waterTemperatureKelvin,
+                                                                  double blendWeight) noexcept {
+    if (!std::isfinite(heightAboveWaterlineMeters) || heightAboveWaterlineMeters < 0.0 ||
+        heightAboveWaterlineMeters >= 0.35 || !std::isfinite(blendWeight) || !(blendWeight > 0.0)) {
+        return 0.0f;
+    }
+    const double temperatureFraction =
+        std::clamp((static_cast<double>(waterTemperatureKelvin) - 268.0) / (272.5 - 268.0), 0.0, 1.0);
+    const double temperatureWeight = temperatureFraction * temperatureFraction * (3.0 - 2.0 * temperatureFraction);
+    const double heightFraction = std::clamp(heightAboveWaterlineMeters / 0.35, 0.0, 1.0);
+    const double verticalFade = 1.0 - heightFraction * heightFraction * (3.0 - 2.0 * heightFraction);
+    return static_cast<float>(std::clamp(verticalFade * temperatureWeight * blendWeight, 0.0, 1.0));
+}
+
+// Updates solid-surface optical channels for a dynamic Water flow overlay: clears dry-land snow/ice under water,
+// attenuates wetness proportionally on sea ice, and preserves continuous coastal swash wetness on submerged liquid
+// cells across depth = 0.
 [[nodiscard]] inline SurfaceOpticalProperties applyWaterFlowOverlaySurfaceOpticalProperties(
     SurfaceOpticalProperties baseProperties, float flowCoverageWeight, double dynamicWaterDepthMeters,
     float effectiveSeaIceBlend, float surfaceTemperatureKelvin) noexcept {
@@ -142,7 +160,6 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
     const bool hasWaterDepth = std::isfinite(dynamicWaterDepthMeters) && dynamicWaterDepthMeters > 0.0;
     if (hasWaterDepth) {
         baseProperties.snowIceCover = 0.0f;
-        baseProperties.wetness = 0.0f;
         baseProperties.exposedBedrockStrata *= (1.0f - coverage);
         if (effectiveSeaIceBlend > 0.0f) {
             applySeaIceSurfaceOpticalProperties(baseProperties, effectiveSeaIceBlend,
