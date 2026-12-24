@@ -49,8 +49,13 @@ struct RegimeWeights {
     const double macroSquared = query.topographicGradientEast * query.topographicGradientEast +
                                 query.topographicGradientNorth * query.topographicGradientNorth;
     weights.macroGradientSquared = std::isfinite(macroSquared) ? macroSquared : 0.0;
-    const double macroSlope =
-        std::max(static_cast<double>(process.macroSlopeMagnitude), std::sqrt(weights.macroGradientSquared));
+    const double safeMacroSlope = std::isfinite(process.macroSlopeMagnitude)
+                                      ? std::max(0.0, static_cast<double>(process.macroSlopeMagnitude))
+                                      : 0.0;
+    const double reliefSlope = std::isfinite(process.topographicReliefSlope)
+                                   ? std::max(0.0, static_cast<double>(process.topographicReliefSlope))
+                                   : 0.0;
+    const double macroSlope = std::max({safeMacroSlope, reliefSlope, std::sqrt(weights.macroGradientSquared)});
     const double thickening = ramp(tectonicOrogenCrustalThicknessMeters, thickness);
     const double convergence =
         ramp(tectonicOrogenConvergencePerSecond, std::max<double>(0.0, process.signedConvergencePerSecond));
@@ -61,11 +66,14 @@ struct RegimeWeights {
                                (1.0 - 0.85 * extension);
     const double macroSlopeFactor = ramp(tectonicOrogenMacroSlopeGradient, macroSlope);
     const double highlandFactor = ramp(tectonicOrogenHighlandElevationMeters, topographicHeight);
-    const double activeTectonicOrReliefContext = std::max({convergence, macroSlopeFactor, damageShear});
+    const double alpineCordillera = ramp(tectonicAlpineCordilleraElevationMeters, topographicHeight) * thickening;
+    const double activeTectonicOrReliefContext =
+        std::max({convergence, macroSlopeFactor, damageShear, alpineCordillera});
     const double highlandBoost = highlandFactor * activeTectonicOrReliefContext;
     const double damageUpliftContext = std::max(activeTectonicOrReliefContext, highlandFactor);
     weights.orogen = unit(thickening * activeTectonicOrReliefContext * 0.85 + convergence * 0.55 +
-                          damageShear * damageUpliftContext * 0.55 + macroSlopeFactor * 0.48 + highlandBoost * 0.35) *
+                          damageShear * damageUpliftContext * 0.55 + macroSlopeFactor * 0.48 + alpineCordillera * 0.52 +
+                          highlandBoost * 0.35) *
                      envelope;
     weights.rift = extension * ramp(tectonicExtensionDamageBounds, std::max(brittle, 0.60 * edge)) * envelope;
     weights.fault = unit(ramp(tectonicFaultDamageBounds, weights.effectiveDamage) * 0.70 +

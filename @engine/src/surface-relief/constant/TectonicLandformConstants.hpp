@@ -98,6 +98,7 @@ inline constexpr TectonicRampBounds tectonicCoastalPlainElevationMeters = makeTe
 inline constexpr TectonicRampBounds tectonicStrikeCoherenceBounds = makeTectonicRampBounds(0.05, 0.75);
 inline constexpr TectonicRampBounds tectonicOrogenCrustalThicknessMeters = makeTectonicRampBounds(26'000.0, 44'000.0);
 inline constexpr TectonicRampBounds tectonicOrogenHighlandElevationMeters = makeTectonicRampBounds(1'400.0, 3'400.0);
+inline constexpr TectonicRampBounds tectonicAlpineCordilleraElevationMeters = makeTectonicRampBounds(2'760.0, 3'160.0);
 inline constexpr TectonicRampBounds tectonicOrogenConvergencePerSecond = makeTectonicRampBounds(5.0e-17, 1.5e-15);
 inline constexpr TectonicRampBounds tectonicOrogenMacroSlopeGradient = makeTectonicRampBounds(0.0015, 0.0080);
 inline constexpr TectonicRampBounds tectonicOrogenDamageBounds = makeTectonicRampBounds(0.22, 0.72);

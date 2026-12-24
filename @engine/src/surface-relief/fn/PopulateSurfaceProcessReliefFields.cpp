@@ -54,6 +54,55 @@ namespace {
                       maximumEnvironmentalLapseRateKelvinPerMeter);
 }
 
+[[nodiscard]] float computeCellTopographicReliefSlope(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                      std::span<const double> cellElevationsMeters,
+                                                      double planetRadiusMeters, std::uint32_t cellCount,
+                                                      std::uint32_t columnIndex, float gradientEast,
+                                                      float gradientNorth) noexcept {
+    double reliefSlope = std::hypot(static_cast<double>(gradientEast), static_cast<double>(gradientNorth));
+    if (grid.cellNeighborIndices.size() != cellCount || grid.cellPolygonVertexCounts.size() != cellCount ||
+        grid.cellDirections.size() != cellCount || cellElevationsMeters.size() != cellCount ||
+        !(planetRadiusMeters > 0.0)) {
+        return std::isfinite(reliefSlope) ? static_cast<float>(reliefSlope) : 0.0f;
+    }
+    const double selfElevationMeters = cellElevationsMeters[columnIndex];
+    if (!std::isfinite(selfElevationMeters)) {
+        return std::isfinite(reliefSlope) ? static_cast<float>(reliefSlope) : 0.0f;
+    }
+    const auto& selfDirection = grid.cellDirections[columnIndex];
+    const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[columnIndex], 6U);
+    double squaredChordSlopeSum = 0.0;
+    std::uint32_t validNeighborCount = 0U;
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
+        if (neighborIndex >= cellCount) {
+            continue;
+        }
+        const double neighborElevationMeters = cellElevationsMeters[neighborIndex];
+        if (!std::isfinite(neighborElevationMeters)) {
+            continue;
+        }
+        const auto& neighborDirection = grid.cellDirections[neighborIndex];
+        const double differenceX = neighborDirection.coordinateX - selfDirection.coordinateX;
+        const double differenceY = neighborDirection.coordinateY - selfDirection.coordinateY;
+        const double differenceZ = neighborDirection.coordinateZ - selfDirection.coordinateZ;
+        const double halfChordLength =
+            0.5 * std::sqrt(differenceX * differenceX + differenceY * differenceY + differenceZ * differenceZ);
+        const double arcDistanceMeters = 2.0 * planetRadiusMeters * std::asin(std::clamp(halfChordLength, 0.0, 1.0));
+        if (arcDistanceMeters > 1.0) {
+            const double chordSlope = (neighborElevationMeters - selfElevationMeters) / arcDistanceMeters;
+            squaredChordSlopeSum += chordSlope * chordSlope;
+            ++validNeighborCount;
+        }
+    }
+    if (validNeighborCount > 0U) {
+        const double rootMeanSquareChordSlope =
+            std::sqrt(squaredChordSlopeSum / static_cast<double>(validNeighborCount));
+        reliefSlope = std::max(reliefSlope, rootMeanSquareChordSlope);
+    }
+    return std::isfinite(reliefSlope) ? static_cast<float>(reliefSlope) : 0.0f;
+}
+
 } // namespace
 
 void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, bool anySurfaceWater,
@@ -130,6 +179,7 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                                                      ? (wetElevationAreaSum / wetAreaSum)
                                                      : (allAreaSum > 0.0 ? (allElevationAreaSum / allAreaSum) : 0.0);
     processFields.cellSurfaceIronMassFraction.resize(cellCount, 0.0f);
+    processFields.cellTopographicReliefSlope.resize(cellCount, 0.0f);
     processFields.valid = true;
 
     dataInOut.cellOpticalProperties.resize(cellCount);
@@ -144,6 +194,10 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                 const double totalCrustMass = basaltMass + felsicMass + ironMass;
                 processFields.cellSurfaceIronMassFraction[columnIndex] =
                     totalCrustMass > 0.0 ? static_cast<float>(std::clamp(ironMass / totalCrustMass, 0.0, 1.0)) : 0.0f;
+                processFields.cellTopographicReliefSlope[columnIndex] = computeCellTopographicReliefSlope(
+                    grid, dataInOut.cellElevationsMeters, dataInOut.meanSurfaceRadiusMeters, cellCount, columnIndex,
+                    readSafeProcessVectorValue(processFields.deformation.topographicGradientEast, columnIndex, 0.0f),
+                    readSafeProcessVectorValue(processFields.deformation.topographicGradientNorth, columnIndex, 0.0f));
 
                 const SurfaceProcessPointSample cellProcess =
                     gatherSurfaceProcessCornerSample(processFields, dataInOut.cellPlasticDamages, columnIndex);

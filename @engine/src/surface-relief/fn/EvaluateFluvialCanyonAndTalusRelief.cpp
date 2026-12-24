@@ -93,11 +93,12 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         const auto headGate = smoothRampWithSlope(minimumHeadAboveBaseLevelMeters, headActivationUpperMeters, rawHead);
         const auto activity = multiplyPairs(headGate, {powerGate.value, powerGate.slope * powerSlope});
         const double saturation = rawPower + depthHalfSaturationStreamPower;
+        const double slopeReliefFactor =
+            smoothStep(reliefDepthLowerSlopeGradient, reliefDepthUpperSlopeGradient, regionalSlope);
+        const double canyonDepthFactor = std::max(slopeReliefFactor, aridPlateauIncisionDepthWeight * aridClimate);
         const double reliefDepthCeilingMeters =
             maximumTrunkIncisionDepthMeters *
-            (flatPlainIncisionDepthFraction +
-             (1.0 - flatPlainIncisionDepthFraction) *
-                 smoothStep(reliefDepthLowerSlopeGradient, reliefDepthUpperSlopeGradient, regionalSlope));
+            (flatPlainIncisionDepthFraction + (1.0 - flatPlainIncisionDepthFraction) * canyonDepthFactor);
         const auto headCap = smoothCapPowerFourScalar({maximumHeadIncisionRatio * rawHead, maximumHeadIncisionRatio},
                                                       reliefDepthCeilingMeters);
         const auto depthHead =
