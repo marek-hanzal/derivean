@@ -1,0 +1,146 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace derivean::engine::surfaceExplorer {
+
+struct SmoothRampBounds {
+    double lowerEdge = 0.0;
+    double upperEdge = 1.0;
+};
+
+struct SmoothBandBounds {
+    double lowerStart = 0.0;
+    double lowerEnd = 1.0;
+    double upperStart = 1.0;
+    double upperEnd = 2.0;
+};
+
+struct AeolianDuneScaleParameters {
+    double wavelengthMultiplier = 1.0;
+    double latticeCellMeters = 2'400.0;
+    double skewness = 0.48;
+    double amplitudeSlopeFactor = 0.044;
+    double maximumHalfAmplitudeMeters = 6.0;
+    double strengthExponent = 1.0;
+    double warpWavelengthMeters = 180.0;
+    double warpPhaseRadians = 0.85;
+    std::uint64_t phasorSeedSalt = 0U;
+    std::uint64_t warpSeedSalt = 0U;
+};
+
+// Coastal littoral geomorphology bounds & continuous physical parameters (Dean 1991, J. Coastal Res. 7(1):53-84;
+// Sunamura 1992, Geomorphology of Rocky Coasts, Wiley; docs/credits.md).
+inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0};
+inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 65.0, 88.0};
+inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
+inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 10.0, 14.0, 88.0};
+inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.5, 4.0, 12.0, 26.0};
+inline constexpr SmoothBandBounds deanShelfDepthBand{0.0, 0.4, 7.5, 14.0};
+inline constexpr SmoothBandBounds beachBermElevationBand{0.0, 1.4, 2.8, 7.5};
+inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9.0};
+
+inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.01, 0.12};
+inline constexpr SmoothRampBounds cliffWaveEnergyRamp{0.6, 3.2};
+inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.015, 0.14};
+inline constexpr SmoothRampBounds cliffWaveHeightBonusRamp{0.6, 3.5};
+inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};
+inline constexpr SmoothRampBounds moltenTemperatureRamp{950.0, 1'100.0};
+inline constexpr SmoothRampBounds moltenLiquidFractionRamp{0.01, 0.05};
+inline constexpr SmoothRampBounds aeolianSnowSuppressionRamp{0.35, 0.70};
+inline constexpr SmoothRampBounds aeolianSubaerialRamp{0.5, 4.0};
+inline constexpr SmoothRampBounds aeolianActivationRamp{1.0e-4, 0.20};
+
+inline constexpr double planformCoarseWavelengthMeters = 2'800.0;
+inline constexpr double planformMediumWavelengthMeters = 720.0;
+inline constexpr double planformFineWavelengthMeters = 180.0;
+inline constexpr double planformWarpMeters = 420.0;
+inline constexpr double planformBaseAmplitudeMeters = 14.0;
+inline constexpr double planformSteepBonusMeters = 6.0;
+
+inline constexpr double cliffWaveWeight = 0.55;
+inline constexpr double cliffSlopeWeight = 0.55;
+inline constexpr double cliffHeadlandWeight = 0.25;
+inline constexpr double shorePlatformDatumMeters = 0.35;
+inline constexpr double shorePlatformFlattenStrength = 0.72;
+inline constexpr double seaCliffBaseHeightMeters = 20.0;
+inline constexpr double seaCliffWaveBonusMeters = 14.0;
+inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
+
+// Dean (1991) equilibrium sandy shoreface h(x) = -A * x^(2/3) with A = 0.10 m^(1/3) for 0.25 mm medium sand and
+// regularized swash-zone foreshore offset x_0 = 2.0 m (x_0^(2/3) = cbrt(4) = 1.5874010519681994).
+inline constexpr double deanSandProfileScaleMetersOneThird = 0.10;
+inline constexpr double deanForeshoreOffsetMeters = 2.0;
+inline constexpr double deanForeshoreOffsetTwoThirdsPower = 1.5874010519681994;
+inline constexpr double deanShelfMinimumSlope = 0.008;
+inline constexpr double deanShelfMaximumSlope = 0.18;
+inline constexpr double beachBermBaseHeightMeters = 1.45;
+inline constexpr double beachBermWaveBonusMeters = 0.55;
+inline constexpr double beachBermForeduneMeters = 0.50;
+
+// Wind-sculpted aeolian dunes and yardangs (Bagnold 1941; Andreotti, Claudin & Douady 2002; Claudin & Andreotti 2006).
+inline constexpr double duneMinimumWavelengthMeters = 22.0;
+inline constexpr double duneMaximumWavelengthMeters = 240.0;
+inline constexpr double dunePhasorRegularizationSquared = 0.09;
+inline constexpr double yardangCrossWindWavelengthMeters = 45.0;
+inline constexpr double yardangMinimumAmplitudeMeters = 1.5;
+inline constexpr double yardangAdditionalAmplitudeMeters = 6.0;
+inline constexpr std::array<double, 4U> yardangAlongWindOffsetsMeters{-54.0, -18.0, 18.0, 54.0};
+inline constexpr std::array<double, 4U> yardangAlongWindWeights{0.20, 0.30, 0.30, 0.20};
+
+inline constexpr std::array<AeolianDuneScaleParameters, 2U> aeolianDuneScaleCascade{{
+    {1.0, 2'400.0, 0.48, 0.054, 6.0, 1.0, 180.0, 0.85, 0x4A9C2E71B8350F63ULL, 0x2F85C194E37B6A0DULL},
+    {6.5, 10'000.0, 0.36, 0.018, 11.0, 1.25, 900.0, 0.70, 0x8D31F6B40E7A529DULL, 0xB742E8059C1D3F6BULL},
+}};
+
+// Precomputed 16-angle unit circle phasors (cos(k*pi/8), sin(k*pi/8)) for branch-free corner phase lookup.
+inline constexpr std::array<std::array<double, 2U>, 16U> duneCornerUnitPhasors{{
+    {1.0, 0.0},
+    {0.9238795325112867, 0.3826834323650898},
+    {0.7071067811865476, 0.7071067811865476},
+    {0.3826834323650898, 0.9238795325112867},
+    {0.0, 1.0},
+    {-0.3826834323650898, 0.9238795325112867},
+    {-0.7071067811865476, 0.7071067811865476},
+    {-0.9238795325112867, 0.3826834323650898},
+    {-1.0, 0.0},
+    {-0.9238795325112867, -0.3826834323650898},
+    {-0.7071067811865476, -0.7071067811865476},
+    {-0.3826834323650898, -0.9238795325112867},
+    {0.0, -1.0},
+    {0.3826834323650898, -0.9238795325112867},
+    {0.7071067811865476, -0.7071067811865476},
+    {0.9238795325112867, -0.3826834323650898},
+}};
+
+// Zero-mean 16-entry Perlin (2002) cube-edge gradient directions (uniform norm sqrt(2), scaled by 1/sqrt(2) at exit).
+inline constexpr std::array<std::array<double, 3U>, 16U> perlinEdgeGradientTable{{
+    {1.0, 1.0, 0.0},
+    {-1.0, 1.0, 0.0},
+    {1.0, -1.0, 0.0},
+    {-1.0, -1.0, 0.0},
+    {1.0, 0.0, 1.0},
+    {-1.0, 0.0, 1.0},
+    {1.0, 0.0, -1.0},
+    {-1.0, 0.0, -1.0},
+    {0.0, 1.0, 1.0},
+    {0.0, -1.0, 1.0},
+    {0.0, 1.0, -1.0},
+    {0.0, -1.0, -1.0},
+    {1.0, 1.0, 0.0},
+    {-1.0, -1.0, 0.0},
+    {1.0, 0.0, 1.0},
+    {-1.0, 0.0, -1.0},
+}};
+
+// Deterministic 64-bit domain-separation salts for world-fixed coastal and aeolian noise fields.
+inline constexpr std::uint64_t planformWarpFirstSalt = 0x51C3A7E91204B8D1ULL;
+inline constexpr std::uint64_t planformWarpSecondSalt = 0x9F2E4D7B6183A0C5ULL;
+inline constexpr std::uint64_t planformCoarseSalt = 0x3B7D19E4C250F6A9ULL;
+inline constexpr std::uint64_t planformMediumSalt = 0x7E4A82C1D9035B17ULL;
+inline constexpr std::uint64_t planformFineSalt = 0xC618F3A52E97D40BULL;
+inline constexpr std::uint64_t yardangNoiseSalt = 0xE19A53C7406D8B25ULL;
+inline constexpr std::uint64_t coastalAeolianDefaultSeed = 0x434F41535441454FULL;
+
+} // namespace derivean::engine::surfaceExplorer
