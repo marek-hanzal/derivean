@@ -49,6 +49,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 
     const float closeMicroSmoothnessAttenuation = (1.0 - 0.55 * rawSnowIceCover) * (1.0 - 0.70 * wetness);
     const float driftReliefAttenuation = (1.0 - 0.18 * rawSnowIceCover) * (1.0 - 0.70 * wetness);
+    const float dryMicroDetailRetention = 1.0 - smoothstep(0.78, 0.96, wetness);
 
     float signedAlbedoNoise = 0.0;
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
@@ -61,7 +62,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 
     // Octave 0 (~0.154 m = 8/13 voxel cell): fine crystalline micro-sparkle & sand/snow ripples.
     const float weightFine =
-        (1.0 - smoothstep(0.028, 0.075, effectiveFootprintMeters)) * (1.0 - smoothstep(18.0, 42.0, eyeDistanceMeters));
+        (1.0 - smoothstep(0.028, 0.075, effectiveFootprintMeters)) * (1.0 - smoothstep(18.0, 42.0, eyeDistanceMeters)) *
+        dryMicroDetailRetention;
     const float fineSlopeAmplitude = 0.085 * fineScalePreference * closeMicroSmoothnessAttenuation;
     unresolvedVariance += fineSlopeAmplitude * fineSlopeAmplitude * max(1.0 - weightFine * weightFine, 0.0);
     if (weightFine > 1.0e-3) {
@@ -72,7 +74,7 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     }
 
     // Octave 1 (~0.842 m): granite/sandstone/basalt fracture grain.
-    const float weightMedium = 1.0 - smoothstep(0.15, 0.42, effectiveFootprintMeters);
+    const float weightMedium = (1.0 - smoothstep(0.15, 0.42, effectiveFootprintMeters)) * dryMicroDetailRetention;
     const float mediumSlopeAmplitude = 0.115 * mediumScalePreference * closeMicroSmoothnessAttenuation;
     unresolvedVariance += mediumSlopeAmplitude * mediumSlopeAmplitude * max(1.0 - weightMedium * weightMedium, 0.0);
     if (weightMedium > 1.0e-3) {

@@ -82,6 +82,27 @@ float4 evaluateQuinticGradientNoiseThreeDimensional(uint3 baseCell, float3 cellO
     return float4(value, derivative);
 }
 
+// Fast C1-continuous signed [-1, 1] scalar 3D value noise (zero gradient vectors or spatial derivatives).
+float evaluateScalarValueNoiseThreeDimensional(uint3 baseCell, float3 cellOffset) {
+    const float3 offsetFloor = floor(cellOffset);
+    const uint3 origin = baseCell + asuint(int3(offsetFloor));
+    const float3 localFraction = cellOffset - offsetFloor;
+    const float3 fade = localFraction * localFraction * (3.0 - 2.0 * localFraction);
+
+    const float value000 = surfaceGrainHash(origin);
+    const float value100 = surfaceGrainHash(origin + uint3(1u, 0u, 0u));
+    const float value010 = surfaceGrainHash(origin + uint3(0u, 1u, 0u));
+    const float value110 = surfaceGrainHash(origin + uint3(1u, 1u, 0u));
+    const float value001 = surfaceGrainHash(origin + uint3(0u, 0u, 1u));
+    const float value101 = surfaceGrainHash(origin + uint3(1u, 0u, 1u));
+    const float value011 = surfaceGrainHash(origin + uint3(0u, 1u, 1u));
+    const float value111 = surfaceGrainHash(origin + uint3(1u, 1u, 1u));
+
+    const float sliceFront = lerp(lerp(value000, value100, fade.x), lerp(value010, value110, fade.x), fade.y);
+    const float sliceBack = lerp(lerp(value001, value101, fade.x), lerp(value011, value111, fade.x), fade.y);
+    return lerp(sliceFront, sliceBack, fade.z) * 2.0 - 1.0;
+}
+
 // Exact dyadic rational coordinate split preserves bit-identical noise phase across uint32 chart origin rebases.
 float4 evaluateRebaseInvariantOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
                                                      uint shiftBits, uint3 seedSalt) {

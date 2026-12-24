@@ -62,9 +62,9 @@ float evaluateWindStreakedFoamNoise(uint2 globalVoxelCell, float2 localVoxelFrac
     const float alongFraction = (float(alongBiased & 4095) + dot(float2(alongBasis), localVoxelFraction)) * (1.0 / 4096.0) -
                                 (advectionCycles - advectionFloor);
     const float acrossFraction = (float(acrossBiased & 4095) + dot(float2(acrossBasis), localVoxelFraction)) * (1.0 / 4096.0);
-    return evaluateQuinticGradientNoiseThreeDimensional(
+    return evaluateScalarValueNoiseThreeDimensional(
         uint3(alongCell, asuint(int(verticalFloor)) + seedSalt.y, acrossCell),
-        float3(alongFraction, verticalPhase - verticalFloor, acrossFraction)).x;
+        float3(alongFraction, verticalPhase - verticalFloor, acrossFraction));
 }
 
 float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, float waterPresenceWeight) {

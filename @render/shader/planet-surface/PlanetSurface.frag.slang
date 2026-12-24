@@ -61,7 +61,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
-    const float waterWeight = saturate(input.liquidWaterAndGrainScale.x);
+    const float flatWaterMask = smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
+    const float waterWeight = saturate(input.liquidWaterAndGrainScale.x) * flatWaterMask;
     const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
