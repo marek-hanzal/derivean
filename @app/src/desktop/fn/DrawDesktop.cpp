@@ -74,10 +74,14 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         if (depthTarget == nullptr) {
             return false;
         }
+        const bool landingGenerationChanged =
+            !scene.surfaceRenderer.matchesCommittedLandingGeneration(frame.surface.surfaceLandingGeneration);
+        scene.surfaceRenderer.setSurfaceLandingGeneration(frame.surface.surfaceLandingGeneration);
         const render::world::PlanetSurfaceDrawOptions options{
             .daylightEnabled = frame.view.daylight,
             .waterRenderingVisible = frame.surface.waterRenderingVisible,
             .allowProgressiveChunkStreaming = true,
+            .allowStaggeredClipmapReset = !landingGenerationChanged,
             .flashlightMode = frame.surface.flashlightMode,
             .surfaceAtmosphericPressureScale = static_cast<float>(frame.surfaceMap->surfaceAtmosphericPressureScale),
             .atmosphericScaleHeightMeters = static_cast<float>(frame.surfaceMap->atmosphericScaleHeightMeters),

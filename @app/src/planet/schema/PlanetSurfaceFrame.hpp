@@ -36,6 +36,7 @@ struct PlanetSurfaceFrame {
     double surfaceSeaIceFraction = 0.0;
     double localGravityMetersPerSecondSquared = 9.81;
     std::uint64_t surfaceRevision = 0U;
+    std::uint64_t surfaceLandingGeneration = 0U;
     engine::surfaceExplorer::SurfaceExplorer explorer{};
     engine::surfaceExplorer::SurfaceChunkStream chunkStream{};
     std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> relief;

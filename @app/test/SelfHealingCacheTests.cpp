@@ -15,6 +15,7 @@
 #include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
+#include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
@@ -37,6 +38,7 @@
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -2847,6 +2849,279 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyProgressiveLandingAndForegroundConvergence(HighReliefColumnFixture& fixture) {
+    const double radiusMeters = fixture.radiusMeters;
+    const auto baseRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
+    constexpr float aspectRatio = 16.0f / 9.0f;
+
+    const auto buildExplorerAndVisibleChunks = [&](glm::dvec3 siteDirection, SurfaceExplorer& explorerOut,
+                                                   std::vector<glm::vec4>& visibleChunksOut) {
+        explorerOut = placeSurfaceExplorer(siteDirection);
+        alignTerrainChart(explorerOut, radiusMeters);
+        explorerOut.flying = true;
+        explorerOut.altitudeMeters = 20.0;
+        explorerOut.yawRadians = 0.0;
+        explorerOut.pitchRadians = -0.32;
+        SurfaceChunkStream stream{};
+        updateSurfaceChunkStream(stream, explorerOut.chartMeters, explorerOut.altitudeMeters);
+        const auto view = readSurfaceExplorerView(explorerOut, radiusMeters, baseRelief.get());
+        SurfaceChunkCullingCache cullingCache{};
+        selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunksOut,
+                                   baseRelief.get(), &explorerOut, &cullingCache, nullptr);
+    };
+
+    SurfaceExplorer siteOneExplorer{};
+    std::vector<glm::vec4> siteOneChunks;
+    buildExplorerAndVisibleChunks(fixture.siteDirection, siteOneExplorer, siteOneChunks);
+
+    const glm::dvec3 siteTwoDirection =
+        glm::normalize(fixture.siteDirection + siteOneExplorer.east * (50.0 / radiusMeters));
+    SurfaceExplorer siteTwoExplorer{};
+    std::vector<glm::vec4> siteTwoChunks;
+    buildExplorerAndVisibleChunks(siteTwoDirection, siteTwoExplorer, siteTwoChunks);
+
+    const glm::dvec3 siteThreeDirection =
+        glm::normalize(siteTwoDirection + siteTwoExplorer.east * (4'096.0 / radiusMeters));
+    SurfaceExplorer siteThreeExplorer{};
+    std::vector<glm::vec4> siteThreeChunks;
+    buildExplorerAndVisibleChunks(siteThreeDirection, siteThreeExplorer, siteThreeChunks);
+
+    const SurfaceChunkCacheIdentity identityOne =
+        makeSurfaceChunkCacheIdentity(siteOneExplorer, radiusMeters, baseRelief.get(), 1U);
+    const SurfaceChunkCacheIdentity identityTwo =
+        makeSurfaceChunkCacheIdentity(siteTwoExplorer, radiusMeters, baseRelief.get(), 2U);
+    const SurfaceChunkCacheIdentity identityThree =
+        makeSurfaceChunkCacheIdentity(siteThreeExplorer, radiusMeters, baseRelief.get(), 2U);
+    const bool identityPolicyPassed = !isChartReanchorIdentityTransition(identityOne, identityTwo) &&
+                                      isChartReanchorIdentityTransition(identityTwo, identityThree);
+
+    core::WorkQueue workQueue(4U);
+    SurfaceChunkGeometryCache cache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t remeshedCount = 0U;
+
+    // 1. Initial landing at site 1 (generation 1) arms progressive streaming and bakes 100% synchronously on frame 0.
+    cache.setLandingGeneration(1U);
+    cache.beginFrame(0.0, true);
+    cache.resolveStaticChunks(siteOneChunks, siteOneExplorer, radiusMeters, baseRelief.get(), &workQueue,
+                              resolvedEntries, remeshedCount);
+    const bool initialLandingComplete = siteOneChunks.size() > 200U && remeshedCount == siteOneChunks.size() &&
+                                        resolvedEntries.size() == siteOneChunks.size() &&
+                                        cache.lastStaticFallbackAncestors().empty() &&
+                                        !cache.hasPendingProgressiveChunks();
+
+    // 2. Re-entering 50 m away with incremented landingGeneration (generation 2) disarms progressive streaming and
+    //    bakes 100% of visible chunks synchronously on frame 0 with zero fallback ancestors.
+    cache.setLandingGeneration(2U);
+    cache.beginFrame(0.016, true);
+    cache.resolveStaticChunks(siteTwoChunks, siteTwoExplorer, radiusMeters, baseRelief.get(), &workQueue,
+                              resolvedEntries, remeshedCount);
+    const bool nearbyReentrySynchronous = siteTwoChunks.size() > 200U && remeshedCount == siteTwoChunks.size() &&
+                                          resolvedEntries.size() == siteTwoChunks.size() &&
+                                          cache.lastStaticFallbackAncestors().empty() &&
+                                          !cache.hasPendingProgressiveChunks();
+
+    // 3. Real continuous flight re-anchor (generation unchanged = 2, shift = 4096 m): verify graded disjoint cover
+    //    (<= 128 m within 512 m, never 4096 m), foreground-first priority, bounded frame-0 work, and full convergence.
+    SurfaceChunkGeometryMap emptyEntries;
+    std::vector<glm::vec4> previewCoverChunks;
+    std::vector<SurfaceChunkCacheKey> previewCoverKeys;
+    collectMissingCoarseCoverChunks(siteThreeChunks, emptyEntries, siteThreeExplorer.chartMeters, previewCoverChunks,
+                                    previewCoverKeys);
+    const std::size_t previewCoverCount = previewCoverKeys.size();
+    bool coverBoxesStrictlyDisjoint = previewCoverCount > 0U && previewCoverCount < 120U;
+    for (std::size_t firstIndex = 0U; coverBoxesStrictlyDisjoint && firstIndex < previewCoverKeys.size();
+         ++firstIndex) {
+        const SurfaceChunkCacheKey& firstBox = previewCoverKeys[firstIndex];
+        for (std::size_t secondIndex = 0U; secondIndex < previewCoverKeys.size(); ++secondIndex) {
+            if (firstIndex == secondIndex) {
+                continue;
+            }
+            const SurfaceChunkCacheKey& secondBox = previewCoverKeys[secondIndex];
+            if (firstBox.edgeMeters > secondBox.edgeMeters && secondBox.westMeters >= firstBox.westMeters &&
+                secondBox.westMeters + secondBox.edgeMeters <= firstBox.westMeters + firstBox.edgeMeters &&
+                secondBox.northMeters >= firstBox.northMeters &&
+                secondBox.northMeters + secondBox.edgeMeters <= firstBox.northMeters + firstBox.edgeMeters) {
+                coverBoxesStrictlyDisjoint = false;
+                break;
+            }
+        }
+    }
+
+    std::size_t immediateForegroundChunkCount = 0U;
+    double minimumForegroundDistanceSquared = std::numeric_limits<double>::infinity();
+    std::vector<glm::vec4> budgetTestChunks = siteThreeChunks;
+    std::vector<SurfaceChunkCacheKey> budgetTestKeys;
+    budgetTestKeys.reserve(siteThreeChunks.size());
+    for (const glm::vec4 chunk : siteThreeChunks) {
+        budgetTestKeys.push_back(makeSurfaceChunkCacheKey(chunk));
+        const double distanceSquared = squaredChunkDistanceToObserver(chunk, siteThreeExplorer.chartMeters);
+        if (chunk.z <= immediateForegroundMaximumEdgeMeters &&
+            distanceSquared <= immediateForegroundRadiusMeters * immediateForegroundRadiusMeters) {
+            ++immediateForegroundChunkCount;
+            minimumForegroundDistanceSquared = std::min(minimumForegroundDistanceSquared, distanceSquared);
+        }
+    }
+    bool foregroundSelectionOrderedFirst = immediateForegroundChunkCount > 0U;
+    if (foregroundSelectionOrderedFirst) {
+        std::vector<glm::vec4> singleSelectionChunks = siteThreeChunks;
+        std::vector<SurfaceChunkCacheKey> singleSelectionKeys = budgetTestKeys;
+        selectBudgetedMissingStaticChunks(singleSelectionChunks, singleSelectionKeys, siteThreeExplorer.chartMeters,
+                                          1U);
+        const double chosenDistanceSquared =
+            squaredChunkDistanceToObserver(singleSelectionChunks.front(), siteThreeExplorer.chartMeters);
+        foregroundSelectionOrderedFirst = singleSelectionChunks.size() == 1U &&
+                                          singleSelectionChunks.front().z <= immediateForegroundMaximumEdgeMeters &&
+                                          chosenDistanceSquared <= minimumForegroundDistanceSquared + 1.0e-6;
+        selectBudgetedMissingStaticChunks(budgetTestChunks, budgetTestKeys, siteThreeExplorer.chartMeters,
+                                          immediateForegroundChunkCount);
+        for (const glm::vec4 selectedChunk : budgetTestChunks) {
+            if (!(selectedChunk.z <= immediateForegroundMaximumEdgeMeters &&
+                  squaredChunkDistanceToObserver(selectedChunk, siteThreeExplorer.chartMeters) <=
+                      immediateForegroundRadiusMeters * immediateForegroundRadiusMeters)) {
+                foregroundSelectionOrderedFirst = false;
+                break;
+            }
+        }
+    }
+
+    cache.beginFrame(0.032, true);
+    cache.resolveStaticChunks(siteThreeChunks, siteThreeExplorer, radiusMeters, baseRelief.get(), &workQueue,
+                              resolvedEntries, remeshedCount);
+    const std::size_t frameZeroRemeshedCount = remeshedCount;
+    const bool frameZeroProgressiveBounded =
+        siteThreeChunks.size() > staticProgressiveChunkBudgetPerFrame && frameZeroRemeshedCount > 0U &&
+        frameZeroRemeshedCount < siteThreeChunks.size() &&
+        frameZeroRemeshedCount <= staticProgressiveChunkBudgetPerFrame + previewCoverCount &&
+        cache.hasPendingProgressiveChunks();
+
+    int maximumNearFallbackEdgeMeters = 0;
+    for (const glm::vec4 chunk : siteThreeChunks) {
+        if (squaredChunkDistanceToObserver(chunk, siteThreeExplorer.chartMeters) >=
+            nearCoarseCoverRadiusMeters * nearCoarseCoverRadiusMeters) {
+            continue;
+        }
+        const int westMeters = static_cast<int>(std::lround(chunk.x));
+        const int northMeters = static_cast<int>(std::lround(chunk.y));
+        const int edgeMeters = static_cast<int>(std::lround(chunk.z));
+        for (const SurfaceChunkCacheKey& ancestor : cache.lastStaticFallbackAncestors()) {
+            if (ancestor.edgeMeters >= edgeMeters && westMeters >= ancestor.westMeters &&
+                westMeters + edgeMeters <= ancestor.westMeters + ancestor.edgeMeters &&
+                northMeters >= ancestor.northMeters &&
+                northMeters + edgeMeters <= ancestor.northMeters + ancestor.edgeMeters) {
+                maximumNearFallbackEdgeMeters = std::max(maximumNearFallbackEdgeMeters, ancestor.edgeMeters);
+            }
+        }
+    }
+    const bool nearCoverClampedTo128Meters = maximumNearFallbackEdgeMeters <= nearCoarseCoverMinimumEdgeMeters;
+
+    int convergenceFrames = 0;
+    for (int frameIndex = 1; frameIndex <= 32; ++frameIndex) {
+        cache.beginFrame(0.032 + static_cast<double>(frameIndex) * 0.016, true);
+        cache.resolveStaticChunks(siteThreeChunks, siteThreeExplorer, radiusMeters, baseRelief.get(), &workQueue,
+                                  resolvedEntries, remeshedCount);
+        if (!cache.hasPendingProgressiveChunks()) {
+            convergenceFrames = frameIndex;
+            break;
+        }
+    }
+    const bool convergedCleanly = convergenceFrames > 0 && convergenceFrames <= 32 &&
+                                  cache.lastStaticFallbackAncestors().empty() &&
+                                  resolvedEntries.size() == siteThreeChunks.size();
+
+    cache.beginFrame(1.0, true);
+    cache.resolveStaticChunks(siteThreeChunks, siteThreeExplorer, radiusMeters, baseRelief.get(), &workQueue,
+                              resolvedEntries, remeshedCount);
+    const bool postConvergenceIdle = remeshedCount == 0U && !cache.hasPendingProgressiveChunks();
+
+    // 4. Reviewer B P3 #5: populateRegionalSurfaceGeometry uniform shortcut must respect live bolide & seismic edits.
+    auto uniformGrid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
+    const std::size_t uniformCellCount = uniformGrid->totalCellCount;
+    std::vector<double> uniformElevations(uniformCellCount, 0.0);
+    std::vector<double> uniformTemperatures(uniformCellCount, 290.0);
+    std::vector<glm::vec3> uniformAlbedos(uniformCellCount, {0.32f, 0.30f, 0.28f});
+    PlanetarySurfaceRelief uniformPlanetary = buildPlanetarySurfaceRelief(uniformGrid, radiusMeters, uniformElevations,
+                                                                          uniformTemperatures, uniformAlbedos, true);
+    const auto uniformBaseRelief = std::make_shared<const SurfaceRelief>(SurfaceRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(uniformPlanetary)),
+        .baseRevision = 1U,
+        .revision = 1U,
+    });
+    const std::array<glm::vec4, 1U> uniformProbeChunk{glm::vec4{-8.0f, -8.0f, 16.0f, 0.0f}};
+    RegionalSurfaceGeometry plainUniformGeometry{};
+    populateRegionalSurfaceGeometry(plainUniformGeometry, uniformProbeChunk, siteOneExplorer, radiusMeters,
+                                    uniformBaseRelief.get());
+    const bool plainUniformUsedShortcut =
+        plainUniformGeometry.chunkCount == 1U && plainUniformGeometry.heightfieldChunkCount == 0U;
+
+    const auto bolideCatalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    const auto bolideForecast = makeTestBolideCraterForecast(fixture.siteDirection, 9901U, 12.0f, 3.8f, 0.9f,
+                                                             0.25 * std::numbers::pi, 1.8, 25'000.0);
+    auto uniformBolideLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    uniformBolideLedger->ledgerRevision = 1U;
+    uniformBolideLedger->thermalBucketRevision = 1U;
+    uniformBolideLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(bolideForecast.impactTimestamp, 2.0);
+    const bool bolideAppended = uniformBolideLedger->craters
+                                    .append(engine::surfaceBolides::buildPersistentBolideCraterEdit(
+                                        bolideForecast, radiusMeters, 290.0, bolideCatalog))
+                                    .has_value();
+    const auto uniformWithBolideRelief = attachLiveBolideCraterLedger(uniformBaseRelief, uniformBolideLedger);
+    RegionalSurfaceGeometry bolideUniformGeometry{};
+    populateRegionalSurfaceGeometry(bolideUniformGeometry, uniformProbeChunk, siteOneExplorer, radiusMeters,
+                                    uniformWithBolideRelief.get());
+    const bool bolideBypassedUniformShortcut =
+        bolideAppended && bolideUniformGeometry.heightfieldChunkCount == 1U && bolideUniformGeometry.chunkCount == 0U;
+
+    engine::seismicMechanics::PersistentSeismicFissureEdit uniformFissure{};
+    uniformFissure.eventIdentifier = 9902U;
+    uniformFissure.ruptureTimestamp = engine::surfaceBolides::ExactBolideTimestamp{20'000, 0.0};
+    uniformFissure.centerDirectionUnit = siteOneExplorer.up;
+    uniformFissure.strikeAxisUnit = siteOneExplorer.east;
+    uniformFissure.crossAxisUnit = siteOneExplorer.south;
+    uniformFissure.boundingCenterDirection = {siteOneExplorer.up.x, siteOneExplorer.up.y, siteOneExplorer.up.z};
+    uniformFissure.planetRadiusMeters = radiusMeters;
+    uniformFissure.boundingRadiusMeters = 20.0;
+    uniformFissure.minimumNormalDot = std::cos(24.0 / radiusMeters);
+    uniformFissure.halfLengthMeters = 9.0;
+    uniformFissure.maximumHalfWidthMeters = 2.5;
+    uniformFissure.maximumDepthMeters = 3.0;
+    auto uniformSeismicLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>();
+    uniformSeismicLedger->ledgerRevision = 1U;
+    uniformSeismicLedger->thermalBucketRevision = 1U;
+    uniformSeismicLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(uniformFissure.ruptureTimestamp, 2.0);
+    const bool fissureAppended = uniformSeismicLedger->fissures.append(uniformFissure).has_value();
+    const auto uniformWithSeismicRelief = attachLiveSeismicLedger(uniformBaseRelief, uniformSeismicLedger);
+    RegionalSurfaceGeometry seismicUniformGeometry{};
+    populateRegionalSurfaceGeometry(seismicUniformGeometry, uniformProbeChunk, siteOneExplorer, radiusMeters,
+                                    uniformWithSeismicRelief.get());
+    const bool seismicBypassedUniformShortcut = fissureAppended && seismicUniformGeometry.heightfieldChunkCount == 1U &&
+                                                seismicUniformGeometry.chunkCount == 0U;
+
+    const bool passed = identityPolicyPassed && initialLandingComplete && nearbyReentrySynchronous &&
+                        coverBoxesStrictlyDisjoint && foregroundSelectionOrderedFirst && frameZeroProgressiveBounded &&
+                        nearCoverClampedTo128Meters && convergedCleanly && postConvergenceIdle &&
+                        plainUniformUsedShortcut && bolideBypassedUniformShortcut && seismicBypassedUniformShortcut;
+    std::printf("  [progressive-landing] identity=%d init=%d reentry50m=%d cover=%zu(disjoint=%d maxNearFallback=%dm) "
+                "foreground=%zu(ordered=%d) frame0Baked=%zu/%zu convergeFrames=%d idle=%d uniformGuard=%d/%d/%d\n",
+                identityPolicyPassed ? 1 : 0, initialLandingComplete ? 1 : 0, nearbyReentrySynchronous ? 1 : 0,
+                previewCoverCount, coverBoxesStrictlyDisjoint ? 1 : 0, maximumNearFallbackEdgeMeters,
+                immediateForegroundChunkCount, foregroundSelectionOrderedFirst ? 1 : 0, frameZeroRemeshedCount,
+                siteThreeChunks.size(), convergenceFrames, postConvergenceIdle ? 1 : 0,
+                plainUniformUsedShortcut ? 1 : 0, bolideBypassedUniformShortcut ? 1 : 0,
+                seismicBypassedUniformShortcut ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[progressive-landing] FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2938,7 +3213,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyHeightfieldCompactionAndCachingContracts() && verifyZeroWordSurfaceAttributePackingContract() &&
            verifyVolcanicAndDynamicMagmaOpticalContracts() && verifyWaterShorelinePassContinuityAndWetOnlyElevation() &&
            verifyProgressiveStreamingAndDecoupledShoreWetting(highReliefFixture) &&
-           verifyEdgePreservingHeightfieldSlopeLimiter();
+           verifyEdgePreservingHeightfieldSlopeLimiter() &&
+           verifyProgressiveLandingAndForegroundConvergence(highReliefFixture);
 }
 
 } // namespace derivean::application::test

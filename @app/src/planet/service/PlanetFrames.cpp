@@ -101,6 +101,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->pointOfInterestCatalog == mapCache_.pointOfInterestCatalog &&
                sameBolideForecast &&
                presentation_.prepared->surface.surfaceRevision == surfaceSession_.surfaceRevision &&
+               presentation_.prepared->surface.surfaceLandingGeneration == surfaceSession_.surfaceLandingGeneration &&
                presentation_.prepared->viewport.x == viewport.x && presentation_.prepared->viewport.y == viewport.y &&
                presentation_.prepared->viewport.w == viewport.w && presentation_.prepared->viewport.h == viewport.h &&
                presentation_.prepared->pixelDensity == viewport_.pixelDensity &&
@@ -128,6 +129,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->upcomingBolide = liveHazards_.cachedUpcomingBolide;
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
+        frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
         const std::uint64_t astronomySeed =
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
         const auto earthshineState = render::world::extractPlanetEarthshineState(
@@ -153,6 +155,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     } else {
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
+        frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
         frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, viewport_.view, surfaceSession_.surface, 6.371e6, 0U, {});
     }
 

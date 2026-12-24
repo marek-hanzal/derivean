@@ -65,6 +65,19 @@ class SurfaceChunkGeometryCache {
                               std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut = nullptr,
                               bool skipDynamicWaterPass = false);
 
+    void setLandingGeneration(std::uint64_t landingGeneration) noexcept {
+        currentLandingGeneration_ = landingGeneration;
+    }
+
+    [[nodiscard]] bool matchesCommittedLandingGeneration(std::uint64_t landingGeneration) const noexcept {
+        return hasBaseIdentity_ && baseIdentity_.landingGeneration == landingGeneration;
+    }
+
+    [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
+        return !lastStaticFallbackAncestors_.empty() || lastFrameHadDeferredStaticChunks_ ||
+               !lastDeferredDynamicKeys_.empty();
+    }
+
     [[nodiscard]] const std::vector<SurfaceChunkCacheKey>& lastStaticFallbackAncestors() const noexcept {
         return lastStaticFallbackAncestors_;
     }
@@ -96,6 +109,8 @@ class SurfaceChunkGeometryCache {
     bool displayTimeEnabled_ = false;
     bool allowProgressiveStreaming_ = false;
     bool progressiveStreamingArmed_ = false;
+    bool lastFrameHadDeferredStaticChunks_ = false;
+    std::uint64_t currentLandingGeneration_ = 0U;
     std::size_t totalStaticEstimatedBytes_ = 0U;
     std::size_t lastFrameTransitionUpdatedCount_ = 0U;
     std::uint64_t lastDynamicPatchRevision_ = 0U;

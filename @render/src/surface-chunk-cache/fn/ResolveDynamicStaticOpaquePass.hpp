@@ -63,7 +63,8 @@ inline void bakeMissingStaticChunksProgressively(std::span<const glm::vec4> miss
     const auto bakeStart = std::chrono::steady_clock::now();
     std::vector<glm::vec4> coarseCoverChunks;
     std::vector<SurfaceChunkCacheKey> coarseCoverKeys;
-    collectMissingCoarseCoverChunks(missingChunks, staticEntries, coarseCoverChunks, coarseCoverKeys);
+    collectMissingCoarseCoverChunks(missingChunks, staticEntries, observerChartMeters, coarseCoverChunks,
+                                    coarseCoverKeys);
     bakeAndCommitBatch(coarseCoverChunks, coarseCoverKeys);
     const double elapsedMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStart).count();
