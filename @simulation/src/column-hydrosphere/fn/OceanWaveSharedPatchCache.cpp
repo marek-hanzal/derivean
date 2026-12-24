@@ -3,7 +3,6 @@
 #include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectrumTileBuilder.hpp"
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -109,8 +108,12 @@ struct SharedOceanWavePatchCacheState {
 
 [[nodiscard]] std::shared_ptr<const OceanWavePreparedModalSpectrum> acquireSharedOceanWaveModalSpectrum(
     SharedOceanWavePatchCacheState& state, const OceanWaveModalSpectrumKey& key) {
+    const std::size_t faceIndex = static_cast<std::size_t>(key.faceIndex);
+    if (faceIndex >= oceanWaveCubeFaceCount) {
+        return std::make_shared<const OceanWavePreparedModalSpectrum>();
+    }
     return acquireFromSharedImmutableCache(
-        state.modalSpectrumMutex, state.modalSpectrumAccessClock, state.modalSpectrumEntries, key, [&]() {
+        state.modalSpectrumMutex, state.modalSpectrumAccessClock, state.modalSpectrumEntries, key, [&, faceIndex]() {
             const auto seedBasis = acquireFromSharedImmutableCache(
                 state.seedBasisMutex, state.seedBasisAccessClock, state.seedBasisEntries, key.planetSeed, [&]() {
                     auto builtBasis = std::make_shared<PreparedOceanWaveSeedBasis>();
@@ -126,7 +129,6 @@ struct SharedOceanWavePatchCacheState {
                 (static_cast<double>(key.windAngleBin) / static_cast<double>(windAngleQuantizationBinCount));
             const double windCosine = std::cos(quantizedWindAngleRadians);
             const double windSine = std::sin(quantizedWindAngleRadians);
-            const std::size_t faceIndex = static_cast<std::size_t>(key.faceIndex);
             auto builtSpectrum = std::make_shared<OceanWavePreparedModalSpectrum>();
             for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
                 const std::size_t modeCount = geometry.activeModeCounts[scaleIndex];

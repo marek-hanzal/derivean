@@ -191,14 +191,14 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
                                                             cache.frontierQueue);
         computeDirectionalWaveExposureField(hasWaveDirection, projectedEast, projectedSouth, cache.connectedMask,
                                             snapshotInOut);
-        cache.valid = true;
+        cache.valid = std::isfinite(snapshotInOut.sessionElapsedSeconds);
         cache.gridSideCells = side;
         cache.cellSpacingMeters = snapshotInOut.cellSpacingMeters;
         cache.worldCrustSeed = snapshotInOut.worldCrustSeed;
         cache.centerDirectionUnit = snapshotInOut.centerDirectionUnit;
         cache.eastAxisUnit = snapshotInOut.eastAxisUnit;
         cache.southAxisUnit = snapshotInOut.southAxisUnit;
-        cache.lastComputedSessionElapsedSeconds = snapshotInOut.sessionElapsedSeconds;
+        cache.lastComputedSessionElapsedSeconds = cache.valid ? snapshotInOut.sessionElapsedSeconds : 0.0;
         cache.hasWaveDirection = hasWaveDirection;
         cache.projectedEast = projectedEast;
         cache.projectedSouth = projectedSouth;

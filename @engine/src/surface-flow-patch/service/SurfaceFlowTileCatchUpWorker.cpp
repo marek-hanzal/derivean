@@ -62,6 +62,7 @@ void SurfaceFlowTileCatchUpWorker::updateLatestSessionElapsedSeconds(double sess
                                                 ? proactivePrefetchKeepWarmLagSeconds
                                                 : (maximumPollSynchronousTopUpSeconds + 1.0e-6);
         if (lagSeconds >= wakeThresholdSeconds) {
+            const std::lock_guard lock{mutex_};
             wakeCondition_.notify_one();
         }
     }
@@ -83,6 +84,11 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
     {
         const std::lock_guard lock{mutex_};
         if (shuttingDown_) {
+            return;
+        }
+        if (speculativePrefetch && ((pendingRequest_ && !pendingRequest_->speculativePrefetch) ||
+                                    (activeDomainIdentityKey_ && !activeSpeculativePrefetch_) ||
+                                    (completedResult_ && !completedResult_->speculativePrefetch))) {
             return;
         }
         // Preserve work already queued, running, or completed for the same canonical domain, promoting speculative to
@@ -114,14 +120,12 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
             refreshAtomicsLocked();
             return;
         }
-        if (speculativePrefetch && ((pendingRequest_ && !pendingRequest_->speculativePrefetch) ||
-                                    (activeDomainIdentityKey_ && !activeSpeculativePrefetch_) ||
-                                    (completedResult_ && !completedResult_->speculativePrefetch))) {
-            return;
-        }
 
         const std::uint64_t nextGeneration = activeGeneration_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
         activeJobStopSource_.request_stop();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
+        activeSpeculativePrefetch_ = false;
         completedResult_.reset();
         pendingRequest_ = PendingCatchUpRequest{
             .requestGeneration = nextGeneration,
@@ -203,6 +207,9 @@ void SurfaceFlowTileCatchUpWorker::cancelIfDomainMatches(const WorldSurfaceFlowT
     }
     if (activeDomainIdentityKey_ && *activeDomainIdentityKey_ == domainIdentityKey) {
         activeJobStopSource_.request_stop();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
+        activeSpeculativePrefetch_ = false;
         cancelledAny = true;
     }
     if (completedResult_ && completedResult_->domainIdentityKey == domainIdentityKey) {

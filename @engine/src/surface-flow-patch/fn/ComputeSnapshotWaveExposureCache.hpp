@@ -71,12 +71,12 @@ inline void resolveProjectedWaveDirection(const PatchOceanWaveForcingState& ocea
         (hasWaveDirection && (cache.projectedEast != projectedEast || cache.projectedSouth != projectedSouth))) {
         return false;
     }
-    if (!std::isfinite(snapshot.sessionElapsedSeconds)) {
+    if (!std::isfinite(snapshot.sessionElapsedSeconds) || !std::isfinite(cache.lastComputedSessionElapsedSeconds)) {
         return false;
     }
     const double elapsedSinceRecomputeSeconds =
         snapshot.sessionElapsedSeconds - cache.lastComputedSessionElapsedSeconds;
-    if (elapsedSinceRecomputeSeconds < 0.0 ||
+    if (!std::isfinite(elapsedSinceRecomputeSeconds) || elapsedSinceRecomputeSeconds < 0.0 ||
         elapsedSinceRecomputeSeconds >= waveExposureCacheMaximumAgeSeconds - 1.0e-9) {
         return false;
     }
