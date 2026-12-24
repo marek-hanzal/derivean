@@ -18,6 +18,7 @@ static const float3 fallbackSeabedAlbedoRgb = float3(0.055, 0.058, 0.052);
 struct WaterRefractionResult {
     float3 underwaterWaterLeavingRadianceRgb;
     float3 unrefractedSeabedLinearRadianceRgb;
+    float submergedDepthMeters;
 };
 
 // Snell's law air-to-water refracted light zenith cosine (n_air = 1.0, n_water = 1.333 -> critical floor 0.66).
@@ -215,5 +216,6 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         twoWayTransmittance * seabedLinearRadianceRgb +
         (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
     result.unrefractedSeabedLinearRadianceRgb = unrefractedSeabedLinearRadianceRgb;
+    result.submergedDepthMeters = submergedDepthMeters;
     return result;
 }

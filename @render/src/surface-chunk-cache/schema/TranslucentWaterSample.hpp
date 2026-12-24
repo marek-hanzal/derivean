@@ -22,6 +22,7 @@ struct TranslucentWaterSample {
     bool hasWater = false;
     bool hasNearbyWaterSurface = false;
     bool inSeaIceZone = false;
+    bool hasSolidBedElevation = false;
 };
 
 } // namespace derivean::render::world

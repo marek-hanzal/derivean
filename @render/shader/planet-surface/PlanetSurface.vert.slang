@@ -75,10 +75,7 @@ float4 projectStitchedSurface(float2 chart, float2 offset, float elevation, floa
 float evaluateSurfaceGeomorphFactor(float eyeDistanceMeters) {
     const float startMeters = uniforms.geomorphAndOutputParameters.x;
     const float endMeters = uniforms.geomorphAndOutputParameters.y;
-    if (endMeters <= startMeters) {
-        return 0.0;
-    }
-    return smoothstep(startMeters, endMeters, eyeDistanceMeters);
+    return endMeters > startMeters ? smoothstep(startMeters, endMeters, eyeDistanceMeters) : 0.0;
 }
 
 PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius,
@@ -130,17 +127,22 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.surfaceOffsetFromEyeMeters = point - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     const float3 geometricWallNormal = normalize(cross(tangent, outward));
-    const float wallHeightMeters = float((packedAttributes >> 4u) & 131071u) * voxelSizeMeters * (1.0 - morph);
+    const uint wallLayers = (packedAttributes >> 4u) & 131071u;
+    const float wallHeightMeters = float(wallLayers) * voxelSizeMeters * (1.0 - morph);
     const float eyeDistanceMeters = max(length(output.surfaceOffsetFromEyeMeters), 1.0);
     const float wallSharpness = smoothstep(0.00045, 0.0022, wallHeightMeters / eyeDistanceMeters);
     const float cavityOcclusion = (packedAttributes & (1u << 21u)) != 0u ? 1.0 : 0.0;
-    const float3 voxelWallNormal = normalize(lerp(outward, geometricWallNormal, wallSharpness));
     const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - outward * outward.x);
     const float3 southTangent = normalize(cross(eastTangent, outward));
     const float3 continuousNormal =
         normalize(outward - morphAttributes.z * eastTangent - morphAttributes.w * southTangent);
-    output.radialNormal =
-        permanentWaterClosureSkirt ? outward : normalize(lerp(voxelWallNormal, continuousNormal, morph));
+    const float slopeMagnitude = length(morphAttributes.zw);
+    const float singleLayerTilt =
+        lerp(0.22 * smoothstep(0.15, 0.85, slopeMagnitude), 1.0, smoothstep(0.85, 1.35, slopeMagnitude));
+    const float3 resolvedWallNormal = (wallLayers <= 1u && cavityOcclusion < 0.5)
+        ? normalize(lerp(continuousNormal, geometricWallNormal, singleLayerTilt * wallSharpness * (1.0 - morph)))
+        : normalize(lerp(normalize(lerp(outward, geometricWallNormal, wallSharpness)), continuousNormal, morph));
+    output.radialNormal = permanentWaterClosureSkirt ? outward : resolvedWallNormal;
     const float wallTemperatureKelvin = unpackSurfaceTemperatureKelvin(wallAttributes.x);
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.matteAlbedoAndOcclusion = float4(unpackSurfaceMatteAlbedo(wallAttributes.y), cavityOcclusion);

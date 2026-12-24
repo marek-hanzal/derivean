@@ -136,16 +136,17 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     }
     const bool hasFloatingSeaIce = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                    hasFloatingSeaIceDecomposition(cellTemplate.oceanSurfaceDecomposition);
+    const bool isDryCoastalWaterCell = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                       !(blended.mobileDepthMeters > 0.0f) &&
+                                       !cellTemplate.oceanSurfaceDecomposition.hasWater;
     const float blendFloat = static_cast<float>(effectiveBlendDouble);
-    double finalElevation = patchElevation;
+    double finalElevation = isDryCoastalWaterCell ? cellTemplate.baseElevationMeters : patchElevation;
     float finalTemperature = patchTemperature;
     glm::vec3 finalAlbedo = patchAlbedo;
     float outerCrustActivityWeight = 0.0f;
     if (blendFloat < 1.0f) {
-        double outerBaseElevation =
-            hasFloatingSeaIce
-                ? (cellTemplate.baseElevationMeters - cellTemplate.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters)
-                : cellTemplate.baseElevationMeters;
+        double outerBaseElevation = detail::resolveDynamicFlowOuterBaseElevationMeters(
+            localFlow, cellTemplate, hasFloatingSeaIce, blended.mobileDepthMeters > 0.0f);
         float outerBaseTemperature = cellTemplate.baseTemperatureKelvin;
         glm::vec3 outerBaseAlbedo =
             hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(
@@ -163,7 +164,9 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             outerBaseTemperature =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cellTemplate.baseTemperatureKelvin);
         }
-        finalElevation = outerBaseElevation + effectiveBlendDouble * (patchElevation - outerBaseElevation);
+        if (!isDryCoastalWaterCell) {
+            finalElevation = outerBaseElevation + effectiveBlendDouble * (patchElevation - outerBaseElevation);
+        }
         finalTemperature = outerBaseTemperature + blendFloat * (patchTemperature - outerBaseTemperature);
         finalAlbedo = outerBaseAlbedo + blendFloat * (patchAlbedo - outerBaseAlbedo);
     }

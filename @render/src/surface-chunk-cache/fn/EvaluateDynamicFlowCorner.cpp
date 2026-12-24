@@ -59,10 +59,11 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
     }
     const bool hasFloatingSeaIce = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
                                    hasFloatingSeaIceDecomposition(cornerTemplate.oceanSurfaceDecomposition);
-    double outerBaseElevation =
-        hasFloatingSeaIce
-            ? (cornerTemplate.baseElevationMeters - cornerTemplate.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters)
-            : cornerTemplate.baseElevationMeters;
+    const bool isDryCoastalWaterCorner = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                         !(blended.mobileDepthMeters > 0.0f) &&
+                                         !cornerTemplate.oceanSurfaceDecomposition.hasWater;
+    double outerBaseElevation = detail::resolveDynamicFlowOuterBaseElevationMeters(
+        localFlow, cornerTemplate, hasFloatingSeaIce, blended.mobileDepthMeters > 0.0f);
     float outerBaseTemperature = cornerTemplate.baseTemperatureKelvin;
     if (blendDouble < 1.0) {
         glm::vec3 outerAlbedo = cornerTemplate.baseMatteAlbedoRgb;
@@ -76,7 +77,9 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cornerTemplate.baseTemperatureKelvin);
         }
     }
-    double finalElevation = outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation);
+    double finalElevation = isDryCoastalWaterCorner
+                                ? cornerTemplate.baseElevationMeters
+                                : (outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation));
     float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
     double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
     applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(

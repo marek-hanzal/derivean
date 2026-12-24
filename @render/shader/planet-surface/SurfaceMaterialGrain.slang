@@ -10,6 +10,7 @@ struct SurfaceMicroReliefSample {
     float3 perturbedNormalUnit;
     float unresolvedNormalVariance;
     float snowCrystalSparkle;
+    float refinedSnowIceCover;
 };
 
 SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
@@ -25,7 +26,8 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
 
     const float wetness = saturate(surfaceOpticalChannels.y);
     const float exposedBedrockStrata = saturate(surfaceOpticalChannels.z);
-    const float snowIceCover = saturate(surfaceOpticalChannels.w);
+    const float rawSnowIceCover = saturate(surfaceOpticalChannels.w);
+    result.refinedSnowIceCover = rawSnowIceCover;
     const float clampedGrainScale = saturate(mineralGrainScale);
 
     // Band-limit every octave strictly from screen-space world footprint + eye-distance floor (zero shimmer/aliasing).
@@ -42,11 +44,11 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     const float mediumScalePreference = lerp(0.55, 1.15, smoothstep(0.0, 0.55, clampedGrainScale));
     const float coarseScalePreference = lerp(0.35, 1.25, smoothstep(0.25, 1.0, clampedGrainScale));
     const float macroScalePreference = lerp(0.30, 1.05, clampedGrainScale);
-    const float sastrugiCoarsePreference = lerp(coarseScalePreference, 0.82, snowIceCover);
-    const float sastrugiMacroPreference = lerp(macroScalePreference, 0.90, snowIceCover);
+    const float sastrugiCoarsePreference = lerp(coarseScalePreference, 0.82, rawSnowIceCover);
+    const float sastrugiMacroPreference = lerp(macroScalePreference, 0.90, rawSnowIceCover);
 
-    const float closeMicroSmoothnessAttenuation = (1.0 - 0.55 * snowIceCover) * (1.0 - 0.70 * wetness);
-    const float driftReliefAttenuation = (1.0 - 0.18 * snowIceCover) * (1.0 - 0.70 * wetness);
+    const float closeMicroSmoothnessAttenuation = (1.0 - 0.55 * rawSnowIceCover) * (1.0 - 0.70 * wetness);
+    const float driftReliefAttenuation = (1.0 - 0.18 * rawSnowIceCover) * (1.0 - 0.70 * wetness);
 
     float signedAlbedoNoise = 0.0;
     float3 combinedGradientChart = float3(0.0, 0.0, 0.0);
@@ -90,13 +92,27 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     const float weightMacro = 1.0 - smoothstep(4.0, 11.5, effectiveFootprintMeters);
     if (weightMacro > 1.0e-3) {
         const float4 sampleMacro = evaluateRebaseInvariantOctaveThreeDimensional(biasedVoxelCell, voxelFraction, 23u, 11u, uint3(733u, 919u, 521u));
+        const float macroRegolithNormalScale = lerp(0.55, 1.0, max(exposedBedrockStrata, rawSnowIceCover));
         signedAlbedoNoise += 0.20 * macroScalePreference * sampleMacro.x * weightMacro;
-        combinedGradientChart += sampleMacro.yzw * (0.055 * sastrugiMacroPreference * driftReliefAttenuation * weightMacro);
+        combinedGradientChart +=
+            sampleMacro.yzw * (0.055 * macroRegolithNormalScale * sastrugiMacroPreference * driftReliefAttenuation * weightMacro);
         macroWarpNoise += 1.90 * sampleMacro.x * weightMacro;
     }
 
-    // Geological stratigraphic rock bedding strictly on steep slopes (strictly 0.0 on flat ground upwardFacing >= 0.85).
+    // Per-pixel snowline sharpening inside vertex transition zones (0.01 < snow < 0.99); exact 0 and 1 stay untouched.
     const float surfaceUpwardCosine = saturate(dot(surfaceNormalUnit, radialUpUnit));
+    float snowIceCover = rawSnowIceCover;
+    if (rawSnowIceCover > 0.01 && rawSnowIceCover < 0.99) {
+        const float slopeRetention = smoothstep(0.56, 0.82, surfaceUpwardCosine);
+        const float creviceNoiseBias = clamp(signedAlbedoNoise * 0.24, -0.16, 0.16);
+        const float sharpenedSnowCover = smoothstep(0.28, 0.62, rawSnowIceCover * (0.35 + 0.65 * slopeRetention) + creviceNoiseBias);
+        const float boundaryEnvelope =
+            smoothstep(0.01, 0.10, rawSnowIceCover) * (1.0 - smoothstep(0.90, 0.99, rawSnowIceCover));
+        snowIceCover = lerp(rawSnowIceCover, sharpenedSnowCover, boundaryEnvelope);
+    }
+    result.refinedSnowIceCover = snowIceCover;
+
+    // Geological stratigraphic rock bedding strictly on steep slopes (strictly 0.0 on flat ground upwardFacing >= 0.85).
     const float steepness = smoothstep(0.18, 0.65, 1.0 - surfaceUpwardCosine);
     const float strataWeight =
         steepness * max(exposedBedrockStrata, smoothstep(0.45, 0.85, 1.0 - surfaceUpwardCosine)) *
@@ -160,4 +176,29 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     }
     result.perturbedNormalUnit = perturbedNormal;
     return result;
+}
+
+float3 resolveSolidSurfaceAlbedoWithMicroSnow(float3 baseSurfaceAlbedoRgb, SurfaceMicroReliefSample microRelief,
+                                              inout float4 surfaceOpticalChannelsInOut, float waterWeight) {
+    const float rawSnowIceCover = saturate(surfaceOpticalChannelsInOut.w);
+    const float refinedSnowIceCover = microRelief.refinedSnowIceCover;
+    float3 resolvedBaseAlbedoRgb = baseSurfaceAlbedoRgb;
+    if (rawSnowIceCover > 0.01 && rawSnowIceCover < 0.99) {
+        const float3 alpineSnowAlbedoRgb = float3(0.82, 0.85, 0.90);
+        if (refinedSnowIceCover >= rawSnowIceCover) {
+            const float retainFraction = saturate((refinedSnowIceCover - rawSnowIceCover) / max(1.0 - rawSnowIceCover, 0.05));
+            resolvedBaseAlbedoRgb = lerp(baseSurfaceAlbedoRgb, alpineSnowAlbedoRgb, retainFraction);
+            surfaceOpticalChannelsInOut.x = lerp(surfaceOpticalChannelsInOut.x, min(surfaceOpticalChannelsInOut.x, 0.42), retainFraction);
+        } else {
+            const float shedFraction = saturate((rawSnowIceCover - refinedSnowIceCover) / max(rawSnowIceCover, 0.05));
+            const float3 recoveredRockAlbedoRgb = clamp(
+                (baseSurfaceAlbedoRgb - rawSnowIceCover * alpineSnowAlbedoRgb) / max(1.0 - rawSnowIceCover, 0.12),
+                float3(0.05, 0.05, 0.055), baseSurfaceAlbedoRgb);
+            resolvedBaseAlbedoRgb = lerp(baseSurfaceAlbedoRgb, recoveredRockAlbedoRgb, shedFraction);
+            surfaceOpticalChannelsInOut.x = lerp(surfaceOpticalChannelsInOut.x, max(surfaceOpticalChannelsInOut.x, 0.84), shedFraction);
+        }
+        surfaceOpticalChannelsInOut.w = refinedSnowIceCover;
+    }
+    return min(resolvedBaseAlbedoRgb * lerp(microRelief.albedoTintMultiplier, float3(1.0), waterWeight),
+               float3(0.98, 0.98, 0.98));
 }

@@ -39,11 +39,9 @@ namespace derivean::render::world {
 // 64 m down, tilts floe normals horizontal, or tears adjacent floe/open-lead 4 m chunk edges apart.
 [[nodiscard]] inline double resolveMixedChunkOpaqueCornerElevationMeters(
     double rawElevationMeters, const TranslucentWaterSample& waterSample) noexcept {
-    if (!waterSample.hasWater) {
-        return rawElevationMeters;
-    }
     double opaqueElevationMeters = resolveOpaquePassElevationForTranslucentWater(rawElevationMeters, waterSample);
-    if (waterSample.inSeaIceZone && waterSample.effectiveSeaIceBlend < floatingSeaIceOpaquePassThreshold) {
+    if (waterSample.hasWater && waterSample.inSeaIceZone &&
+        waterSample.effectiveSeaIceBlend < floatingSeaIceOpaquePassThreshold) {
         opaqueElevationMeters = std::max(opaqueElevationMeters, waterSample.liquidWaterElevationMeters - 0.05);
     }
     return opaqueElevationMeters;

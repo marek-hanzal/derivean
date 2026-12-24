@@ -2360,6 +2360,109 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+// Verifies Task 2 smooth SWE Water shoreline continuity: Pass 1 solid terrain on separated Water patches uses
+// continuous high-resolution solidBedElevationMeters across wetWeightSum crossing 0.42 (zero 0.3-0.6 m blocky square
+// notch!) while preserving Lekner-Dorf swash wetness darkening, Pass 2 water elevation uses wet-corner-only values
+// (never pulled upward onto dry beach corners), and Magma elevation blending stays untouched.
+[[nodiscard]] bool verifyWaterShorelinePassContinuityAndWetOnlyElevation() {
+    const glm::vec3 wetWaterAlbedo{0.02f, 0.06f, 0.12f};
+    const glm::vec3 drySandAlbedo{0.46f, 0.40f, 0.31f};
+    LocalSurfaceFlowSnapshot waterShore{};
+    waterShore.fluidKind = SurfaceFlowFluidKind::Water;
+    waterShore.gridSideCells = 2U;
+    waterShore.cellSpacingMeters = 2.0;
+    waterShore.halfExtentMeters = 2.0;
+    waterShore.hasActiveMobileFlow = true;
+    waterShore.surfaceElevationMeters = {0.0, 0.80, 0.0, 0.80};
+    waterShore.mobileDepthMeters = {0.40f, 0.0f, 0.40f, 0.0f};
+    waterShore.temperatureKelvin = {288.0f, 290.0f, 288.0f, 290.0f};
+    waterShore.matteAlbedoRgb = {wetWaterAlbedo, drySandAlbedo, wetWaterAlbedo, drySandAlbedo};
+    waterShore.initialWaterMask = {1U, 0U, 1U, 0U};
+
+    bool passOneContinuous = true;
+    bool passTwoWetOnly = true;
+    bool drySwashWettingPreserved = false;
+    double maximumPassOneErrorMeters = 0.0;
+    double maximumPassTwoErrorMeters = 0.0;
+
+    constexpr std::array<float, 8U> probeWeightsEast{0.15f, 0.40f, 0.55f, 0.575f, 0.585f, 0.65f, 0.80f, 1.0f};
+    for (const float weightEast : probeWeightsEast) {
+        const double continuousBedElevationMeters = -0.40 + 0.90 * static_cast<double>(weightEast);
+        const bool staticallySubmerged = continuousBedElevationMeters < 0.0;
+        DynamicFlowCellTemplate cellTemplate{
+            .southWestIndex = 0U,
+            .weightEast = weightEast,
+            .weightSouth = 0.5f,
+            .blendWeight = 1.0f,
+            .baseElevationMeters = staticallySubmerged ? 0.0 : continuousBedElevationMeters,
+            .baseTemperatureKelvin = 290.0f,
+            .baseMatteAlbedoRgb = drySandAlbedo,
+            .oceanSurfaceDecomposition =
+                OceanAndSeaIceSurfaceDecomposition{
+                    .solidBedElevationMeters = continuousBedElevationMeters,
+                    .effectiveWaterDepthMeters = staticallySubmerged ? -continuousBedElevationMeters : 0.0,
+                    .planetaryWaterDepthMeters = staticallySubmerged ? -continuousBedElevationMeters : 0.0,
+                    .waterSurfaceReferenceElevationMeters = 0.0,
+                    .dryBedAlbedoRgb = drySandAlbedo,
+                    .hasWater = staticallySubmerged,
+                    .hasNearbyWaterSurface = true,
+                },
+        };
+        const SampledSurfaceCell baseCell{
+            .column = makeSurfaceVoxelColumn(cellTemplate.baseElevationMeters),
+            .surfaceTemperatureKelvin = 290.0f,
+            .matteAlbedoRgb = drySandAlbedo,
+        };
+        PackedAlbedoCache albedoCache{};
+        double evaluatedElevationMeters = cellTemplate.baseElevationMeters;
+        TranslucentWaterSample cellWaterSample{};
+        const SampledSurfaceCell evaluatedCell = evaluateDynamicFlowCell(
+            waterShore, cellTemplate, baseCell, albedoCache, &evaluatedElevationMeters, &cellWaterSample, true);
+        double resolvedOpaqueElevationMeters = 0.0;
+        const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
+            evaluatedCell, evaluatedElevationMeters, cellWaterSample, true, &resolvedOpaqueElevationMeters);
+        const double cellElevationError = std::abs(resolvedOpaqueElevationMeters - continuousBedElevationMeters);
+        maximumPassOneErrorMeters = std::max(maximumPassOneErrorMeters, cellElevationError);
+        passOneContinuous = passOneContinuous && cellElevationError < 1.0e-6 &&
+                            opaqueCell.column.topLayer == makeSurfaceVoxelColumn(continuousBedElevationMeters).topLayer;
+
+        TranslucentWaterSample cornerWaterSample{};
+        const float rawCornerElevationMeters =
+            evaluateDynamicFlowCornerElevationMeters(waterShore, cellTemplate, &cornerWaterSample, false);
+        const double resolvedCornerElevationMeters = resolveMixedChunkOpaqueCornerElevationMeters(
+            static_cast<double>(rawCornerElevationMeters), cornerWaterSample);
+        const double cornerElevationError = std::abs(resolvedCornerElevationMeters - continuousBedElevationMeters);
+        maximumPassOneErrorMeters = std::max(maximumPassOneErrorMeters, cornerElevationError);
+        passOneContinuous = passOneContinuous && cornerElevationError < 1.0e-6;
+
+        const double wetWaterError = std::abs(cellWaterSample.liquidWaterElevationMeters - 0.0);
+        const double cornerWetWaterError = std::abs(cornerWaterSample.liquidWaterElevationMeters - 0.0);
+        maximumPassTwoErrorMeters = std::max({maximumPassTwoErrorMeters, wetWaterError, cornerWetWaterError});
+        passTwoWetOnly = passTwoWetOnly && wetWaterError < 1.0e-6 && cornerWetWaterError < 1.0e-6;
+        if (!cellWaterSample.hasWater && weightEast > 0.58f && weightEast < 0.70f) {
+            drySwashWettingPreserved =
+                drySwashWettingPreserved || (opaqueCell.matteAlbedoRgb.r < drySandAlbedo.r - 0.05f);
+        }
+    }
+
+    // Verify all-dry fallback returns stillWaterReferenceElevationMeters (0.0 m) when hasNearbyWaterSurface is true,
+    // and verify Magma mixed elevation blending remains exact 4-corner bilinear.
+    LocalSurfaceFlowSnapshot magmaShore = waterShore;
+    magmaShore.fluidKind = SurfaceFlowFluidKind::Magma;
+    double magmaElevationMeters = 0.0;
+    static_cast<void>(sampleLocalFlowGridAttributes(magmaShore, 0U, 1U, 2U, 3U, 0.5, 0.5, magmaElevationMeters));
+    const bool magmaBilinearUntouched = std::abs(magmaElevationMeters - 0.40) < 1.0e-9;
+
+    const bool passed = passOneContinuous && passTwoWetOnly && drySwashWettingPreserved && magmaBilinearUntouched;
+    std::printf("  [water-shoreline-continuity] pass1MaxErr=%.6f m pass2MaxErr=%.6f m swashWet=%d magmaBilinear=%d\n",
+                maximumPassOneErrorMeters, maximumPassTwoErrorMeters, drySwashWettingPreserved ? 1 : 0,
+                magmaBilinearUntouched ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[water-shoreline-continuity] FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
@@ -2449,7 +2552,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&
            verifyHighSpeedFineChunkCoherence(highReliefFixture) && verifyHeightfieldCompactionAndCachingContracts() &&
-           verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts();
+           verifyZeroWordSurfaceAttributePackingContract() && verifyVolcanicAndDynamicMagmaOpticalContracts() &&
+           verifyWaterShorelinePassContinuityAndWetOnlyElevation();
 }
 
 } // namespace derivean::application::test

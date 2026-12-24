@@ -65,6 +65,7 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
         .hasNearbyWaterSurface = decomposition.hasNearbyWaterSurface || decomposition.hasWater,
         .inSeaIceZone = decomposition.hasWater && (decomposition.seaIceConcentrationFraction > 1.0e-4f ||
                                                    decomposition.seaIceBlendWeight > 1.0e-4f),
+        .hasSolidBedElevation = true,
     };
 }
 
@@ -73,17 +74,17 @@ double computeClampedOpaqueSeabedElevationMeters(double solidBedElevationMeters,
                                                  double liquidWaterElevationMeters) noexcept {
     // Quantize the deep-ocean abyssal proxy floor to an 8 m step anchored to wave-free still-water elevation so
     // live JONSWAP waves and sub-meter geoid drift never generate phantom stair-step voxel walls at -64 m depth,
-    // while shallow/shelf terrain above the floor preserves exact 3D solid seabed geometry.
+    // while shallow/shelf and sloping coastal beach terrain preserves exact continuous solid seabed geometry.
     const double rawAbyssalFloorMeters = stillWaterReferenceElevationMeters - maximumOpaqueSeabedDepthBelowWaterMeters;
     const double quantizedAbyssalFloorMeters = std::round(rawAbyssalFloorMeters / 8.0) * 8.0;
     const double clampedFloor = std::min(quantizedAbyssalFloorMeters, liquidWaterElevationMeters);
-    return std::min(liquidWaterElevationMeters, std::max(solidBedElevationMeters, clampedFloor));
+    return std::max(solidBedElevationMeters, clampedFloor);
 }
 
 double resolveOpaquePassElevationForTranslucentWater(double originalElevationMeters,
                                                      const TranslucentWaterSample& waterSample) noexcept {
     if (!waterSample.hasWater) {
-        return originalElevationMeters;
+        return waterSample.hasSolidBedElevation ? waterSample.solidBedElevationMeters : originalElevationMeters;
     }
     if (waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold) {
         return waterSample.liquidWaterElevationMeters + std::max(0.0, waterSample.seaIceFreeboardDeltaMeters);
@@ -99,10 +100,20 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
                                                                  bool emitFloatingIceKeelGap,
                                                                  double* opaqueElevationMetersOut) noexcept {
     if (!waterSample.hasWater) {
+        const double dryElevationMeters =
+            waterSample.hasSolidBedElevation ? waterSample.solidBedElevationMeters : originalElevationMeters;
         if (opaqueElevationMetersOut != nullptr) {
-            *opaqueElevationMetersOut = originalElevationMeters;
+            *opaqueElevationMetersOut = dryElevationMeters;
         }
         SampledSurfaceCell dryCell = originalCell;
+        if (waterSample.hasSolidBedElevation) {
+            SurfaceVoxelColumn dryColumn = makeSurfaceVoxelColumn(dryElevationMeters);
+            if (hasSurfaceGap(originalCell.column) && originalCell.column.ceilingLayer < dryColumn.topLayer) {
+                dryColumn.floorLayer = originalCell.column.floorLayer;
+                dryColumn.ceilingLayer = originalCell.column.ceilingLayer;
+            }
+            dryCell.column = dryColumn;
+        }
         if (dryCell.packedMatteAlbedo == 0.0f) {
             dryCell.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(dryCell.matteAlbedoRgb, 0.0f, false,
                                                                           dryCell.opticalProperties.snowIceCover);
