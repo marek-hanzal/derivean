@@ -6,13 +6,15 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <memory>
-#include <string_view>
 
 namespace derivean::render::world {
 
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildHdrBloomFullscreenPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* gpuDevice, std::string_view fragmentShaderPath,
-    std::uint32_t samplerCount, SDL_GPUTextureFormat targetFormat, bool additiveBlend) {
+[[nodiscard]] inline std::uint32_t computeHdrBloomDispatchGroupCount(std::uint32_t extentPixels) noexcept {
+    return (extentPixels + hdrBloomComputeThreadGroupSize - 1U) / hdrBloomComputeThreadGroupSize;
+}
+
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildHdrBloomCompositePipeline(
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat targetFormat) {
     const auto releaseShader = [gpuDevice](SDL_GPUShader* shader) {
         SDL_ReleaseGPUShader(gpuDevice, shader);
     };
@@ -25,9 +27,9 @@ namespace derivean::render::world {
         releaseShader);
     const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> fragmentShader(
         graphicsDevice.createEmbeddedShader({
-            .resourcePath = fragmentShaderPath,
+            .resourcePath = "shader/hdr-bloom/HdrBloomComposite.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-            .samplerCount = samplerCount,
+            .samplerCount = 2U,
             .uniformBufferCount = 1U,
         }),
         releaseShader);
@@ -37,34 +39,26 @@ namespace derivean::render::world {
 
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = targetFormat;
-    if (additiveBlend) {
-        colorTarget.blend_state.enable_blend = true;
-        colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        colorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        colorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-        colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    }
 
-    SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
-    pipelineInfo.vertex_shader = vertexShader.get();
-    pipelineInfo.fragment_shader = fragmentShader.get();
-    pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    pipelineInfo.target_info.num_color_targets = 1U;
-    pipelineInfo.target_info.color_target_descriptions = &colorTarget;
-    pipelineInfo.target_info.has_depth_stencil_target = false;
-    return SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInfo);
+    SDL_GPUGraphicsPipelineCreateInfo pipelineInformation{};
+    pipelineInformation.vertex_shader = vertexShader.get();
+    pipelineInformation.fragment_shader = fragmentShader.get();
+    pipelineInformation.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipelineInformation.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pipelineInformation.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pipelineInformation.target_info.num_color_targets = 1U;
+    pipelineInformation.target_info.color_target_descriptions = &colorTarget;
+    pipelineInformation.target_info.has_depth_stencil_target = false;
+    return SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInformation);
 }
 
-[[nodiscard]] inline SDL_GPUTexture* createHdrBloomColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
-                                                                std::uint32_t heightPixels) {
-    const SDL_GPUTextureCreateInfo textureInfo{
+[[nodiscard]] inline SDL_GPUTexture* createHdrBloomTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
+                                                           std::uint32_t heightPixels,
+                                                           SDL_GPUTextureUsageFlags usageFlags) {
+    const SDL_GPUTextureCreateInfo textureInformation{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = hdrSceneTextureFormat,
-        .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .usage = usageFlags,
         .width = widthPixels,
         .height = heightPixels,
         .layer_count_or_depth = 1U,
@@ -72,7 +66,20 @@ namespace derivean::render::world {
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
         .props = 0U,
     };
-    return SDL_CreateGPUTexture(gpuDevice, &textureInfo);
+    return SDL_CreateGPUTexture(gpuDevice, &textureInformation);
+}
+
+[[nodiscard]] inline SDL_GPUTexture* createHdrSceneColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
+                                                                std::uint32_t heightPixels) {
+    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels,
+                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+}
+
+[[nodiscard]] inline SDL_GPUTexture* createHdrBloomMipTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
+                                                              std::uint32_t heightPixels) {
+    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels,
+                                 SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE |
+                                     SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
 }
 
 } // namespace derivean::render::world

@@ -10,6 +10,7 @@ namespace derivean::render::world {
 // (Jimenez 2014, SIGGRAPH Advances in Real-Time Rendering, see docs/credits.md).
 inline constexpr SDL_GPUTextureFormat hdrSceneTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 inline constexpr std::size_t hdrBloomMipCount = 5U;
+inline constexpr std::uint32_t hdrBloomComputeThreadGroupSize = 8U;
 
 // Soft-knee threshold in exposed linear radiance units:
 // Hard zero floor = threshold - softKnee = 0.95 -> strictly 0.0 glare on all sunlit/moonlit matte rock
@@ -26,5 +27,6 @@ static_assert(hdrBloomMipCount == 5U);
 static_assert(hdrBloomThresholdRadiance > hdrBloomSoftKneeRadiance);
 static_assert(hdrBloomSoftKneeRadiance > 0.0f);
 static_assert(hdrBloomIntensity >= 0.035f && hdrBloomIntensity <= 0.045f);
+static_assert(hdrBloomFilterRadiusTexels == 1.0f);
 
 } // namespace derivean::render::world

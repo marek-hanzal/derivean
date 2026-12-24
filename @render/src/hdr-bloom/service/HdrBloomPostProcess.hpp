@@ -15,8 +15,8 @@ class GraphicsDevice;
 
 namespace world {
 
-// RAII owner for the linear RGBA16F HDR scene target and 5-mip Jimenez (2014) optical bloom pyramid
-// (13-tap downsample with Karis firefly suppression + 9-tap tent upsample + pre-AgX composite).
+// RAII owner for the linear RGBA16F HDR scene target and 5-mip Jimenez (2014) GPU-compute optical bloom pyramid
+// (shared-memory 13-tap Karis downsample + 9-tap tent in-place compute upsample + pre-AgX composite).
 class HdrBloomPostProcess final {
   public:
     HdrBloomPostProcess() = default;
@@ -53,8 +53,8 @@ class HdrBloomPostProcess final {
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
-    SDL_GPUGraphicsPipeline* downsamplePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* upsamplePipeline_ = nullptr;
+    SDL_GPUComputePipeline* downsamplePipeline_ = nullptr;
+    SDL_GPUComputePipeline* upsamplePipeline_ = nullptr;
     SDL_GPUTexture* hdrSceneTexture_ = nullptr;
     std::uint32_t sceneWidthPixels_ = 0U;
     std::uint32_t sceneHeightPixels_ = 0U;
