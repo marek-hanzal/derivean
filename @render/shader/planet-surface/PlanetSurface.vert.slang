@@ -139,8 +139,11 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const float slopeMagnitude = length(morphAttributes.zw);
     const float singleLayerTilt =
         lerp(0.22 * smoothstep(0.15, 0.85, slopeMagnitude), 1.0, smoothstep(0.85, 1.35, slopeMagnitude));
-    const float3 resolvedWallNormal = (wallLayers <= 1u && cavityOcclusion < 0.5)
-        ? normalize(lerp(continuousNormal, geometricWallNormal, singleLayerTilt * wallSharpness * (1.0 - morph)))
+    const float multiLayerFaceWeight = wallSharpness * (1.0 - smoothstep(10.0, 28.0, eyeDistanceMeters));
+    const float nonCavityFaceWeight =
+        (wallLayers <= 1u ? (singleLayerTilt * wallSharpness) : multiLayerFaceWeight) * (1.0 - morph);
+    const float3 resolvedWallNormal = cavityOcclusion < 0.5
+        ? normalize(lerp(continuousNormal, geometricWallNormal, nonCavityFaceWeight))
         : normalize(lerp(normalize(lerp(outward, geometricWallNormal, wallSharpness)), continuousNormal, morph));
     output.radialNormal = permanentWaterClosureSkirt ? outward : resolvedWallNormal;
     const float wallTemperatureKelvin = unpackSurfaceTemperatureKelvin(wallAttributes.x);
@@ -215,18 +218,9 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint i
     const bool useIndirectionTable = (uniforms.surfaceGrid.w & 0x10u) != 0u;
     if (terrainPass == 1u) return drawRegionalGap(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
     if (terrainPass == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius, useIndirectionTable);
-    if (terrainPass == 6u) {
-        return drawIndexedRegularHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
-                                             useIndirectionTable);
-    }
-    if (terrainPass == 5u) {
-        return drawContinuousHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
-                                         useIndirectionTable);
-    }
-    if (terrainPass == 3u) {
-        return drawGeomorphMixedRoof(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius,
-                                     useIndirectionTable);
-    }
+    if (terrainPass == 6u) return drawIndexedRegularHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius, useIndirectionTable);
+    if (terrainPass == 5u) return drawContinuousHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius, useIndirectionTable);
+    if (terrainPass == 3u) return drawGeomorphMixedRoof(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius, useIndirectionTable);
     const uint record = uniforms.regionalGeometry.w + 2u * instanceIdentifier;
     const float4 chunk = loadSurfaceGeometryWord(record);
     const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);

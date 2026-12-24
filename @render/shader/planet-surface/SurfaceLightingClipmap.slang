@@ -16,8 +16,9 @@
 // spherical planet drop (-distance^2 / (2 * radius)), early occlusion exit, and angular-disc soft penumbra.
 float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                    float3 radialUp, float3 lightDirection, float planetRadiusMeters,
-                                   float lightAngularRadiusRadians, float outerFadeWeight, int baseRingIndex) {
-    if (outerFadeWeight <= 0.0 || baseRingIndex >= 4) {
+                                   float lightAngularRadiusRadians, float outerFadeWeight, int baseRingIndex,
+                                   int maximumHorizonSteps = 12) {
+    if (outerFadeWeight <= 0.0 || baseRingIndex >= 4 || maximumHorizonSteps <= 0) {
         return 1.0;
     }
     const float lightSineElevation = clamp(dot(radialUp, lightDirection), -1.0, 1.0);
@@ -36,8 +37,23 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
     const float minimumShadowElevationRadians = lightElevationRadians - effectiveAngularRadiusRadians;
     const float minimumShadowTangent =
         minimumShadowElevationRadians > 0.0 ? tan(min(minimumShadowElevationRadians, 1.55)) : 0.0;
-    float stepDistanceMeters =
-        baseRingIndex == 0 ? 6.0 : (baseRingIndex == 1 ? 96.0 : (baseRingIndex == 2 ? 1536.0 : 24576.0));
+
+    // Promote pixels outside the inscribed circle (crossFadeWeight >= 1.0) into the coarser ring so square ring
+    // boundaries never appear on terrain, and glide starting step distance continuously across the circular fade band
+    // (6 m -> 24 m -> 384 m -> 6144 m) instead of jumping 16x or dropping near hill steps at ring borders.
+    int effectiveBaseRingIndex = baseRingIndex;
+    float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, effectiveBaseRingIndex);
+    if (effectiveBaseRingIndex < 3 && ringCrossFadeWeight >= 0.999) {
+        effectiveBaseRingIndex += 1;
+        ringCrossFadeWeight = 0.0;
+    }
+    const float fineStartDistanceMeters =
+        effectiveBaseRingIndex == 0 ? 6.0
+            : (effectiveBaseRingIndex == 1 ? 24.0 : (effectiveBaseRingIndex == 2 ? 384.0 : 6144.0));
+    const float startStepOctaves = effectiveBaseRingIndex == 0 ? 2.0 : 4.0;
+    float stepDistanceMeters = (effectiveBaseRingIndex < 3 && ringCrossFadeWeight > 1.0e-4)
+        ? (fineStartDistanceMeters * exp2(startStepOctaves * ringCrossFadeWeight))
+        : fineStartDistanceMeters;
     if (minimumShadowTangent > 0.0 &&
         stepDistanceMeters * minimumShadowTangent +
             0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius >= maximumPlanetaryReliefMeters) {
@@ -49,15 +65,11 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
     const float2 lightChartStepPerMeter =
         (lightAzimuthTangent.xz - (chartMeters * inversePlanetRadius) * lightAzimuthTangent.y) / safeRadialUpY;
     const float fullOcclusionCutoffTangent = tan(min(lightElevationRadians + effectiveAngularRadiusRadians, 1.55));
+    const float ringZeroMaximumDistanceMeters =
+        effectiveBaseRingIndex == 0 ? lerp(90.0, 23.0, ringCrossFadeWeight) : 23.0;
 
-    // Shared cube-root-of-16 ladder (6, 15.1, 38.1, 96, 242, 610, 1536, 3871, 9753, 24576, 61928, 156048 m)
-    // lets the outer 18 percent margin of ring k blend into ring k + 1 at step 3 with zero extra texture fetches.
-    const float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, baseRingIndex);
-    const bool blendWithCoarserRing = ringCrossFadeWeight > 1.0e-4;
     float maximumHorizonTangent = -1.0e5;
-    float coarseMaximumHorizonTangent = -1.0e5;
-
-    for (int stepIndex = 0; stepIndex < 12; ++stepIndex) {
+    for (int stepIndex = 0; stepIndex < maximumHorizonSteps; ++stepIndex) {
         if (stepDistanceMeters > 280000.0) {
             break;
         }
@@ -67,47 +79,35 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
             break;
         }
         const int stepMinimumRing =
-            stepDistanceMeters < 90.0 ? 0 : (stepDistanceMeters < 1500.0 ? 1 : (stepDistanceMeters < 24000.0 ? 2 : 3));
+            stepDistanceMeters < ringZeroMaximumDistanceMeters ? 0
+                : (stepDistanceMeters < 380.0 ? 1 : (stepDistanceMeters < 6100.0 ? 2 : 3));
         const float2 sampleChartMeters = chartMeters + lightChartStepPerMeter * stepDistanceMeters;
 
         bool sampleValid = false;
         float sampledSpacingMeters = 0.0;
         const float4 sampleValue = sampleHeightAndEmissionClipmap(
-            surfaceLightingClipmap, clipmap, sampleChartMeters, max(baseRingIndex, stepMinimumRing),
+            surfaceLightingClipmap, clipmap, sampleChartMeters, max(effectiveBaseRingIndex, stepMinimumRing),
             sampleValid, sampledSpacingMeters);
         if (!sampleValid) {
             break;
         }
-        const float selfShadowBiasMeters = 0.35 + 0.002 * stepDistanceMeters + 0.12 * sampledSpacingMeters;
+        const float spacingBiasMeters = min(0.12 * sampledSpacingMeters, 0.08 * stepDistanceMeters);
+        const float selfShadowBiasMeters = 0.35 + 0.002 * stepDistanceMeters + spacingBiasMeters;
         const float horizonTangent =
             (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) /
             stepDistanceMeters;
         maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
-        if (blendWithCoarserRing && stepIndex >= 3) {
-            coarseMaximumHorizonTangent = max(coarseMaximumHorizonTangent, horizonTangent);
-        }
-        if (maximumHorizonTangent >= fullOcclusionCutoffTangent &&
-            (!blendWithCoarserRing || coarseMaximumHorizonTangent >= fullOcclusionCutoffTangent)) {
+        if (maximumHorizonTangent >= fullOcclusionCutoffTangent) {
             return 1.0 - outerFadeWeight;
         }
         stepDistanceMeters *= 2.5198421;
     }
 
-    const float fineLightVisibility = (maximumHorizonTangent <= -1.0e4 ||
-                                       (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
+    const float lightVisibility = (maximumHorizonTangent <= -1.0e4 ||
+                                   (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
         ? 1.0
         : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians,
                      atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
-    float lightVisibility = fineLightVisibility;
-    if (blendWithCoarserRing) {
-        const float coarseLightVisibility =
-            (coarseMaximumHorizonTangent <= -1.0e4 ||
-             (minimumShadowTangent > 0.0 && coarseMaximumHorizonTangent <= minimumShadowTangent))
-                ? 1.0
-                : smoothstep(atan(coarseMaximumHorizonTangent) - effectiveAngularRadiusRadians,
-                             atan(coarseMaximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
-        lightVisibility = lerp(fineLightVisibility, coarseLightVisibility, ringCrossFadeWeight);
-    }
     return lerp(1.0, lightVisibility, outerFadeWeight);
 }
 
@@ -144,7 +144,7 @@ void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLay
 
 // Reads pre-integrated world-space horizon terrain ambient occlusion and first-order directional unified
 // 1-bounce diffuse global illumination (sunlit rock + moonlit rock + incandescent lava) from the toroidal clipmap,
-// smoothly cross-fading over the outer 18 percent of rings 0..2 into the next coarser ring.
+// smoothly cross-fading over the outer circular 28 percent span of rings 0..2 into the next coarser ring.
 void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap, float2 chartMeters,
                                                   float3 radialUp, float3 surfaceNormal, float outerFadeWeight,
                                                   int baseRingIndex, out float terrainSkyVisibilityOut,
@@ -155,9 +155,15 @@ void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap
         return;
     }
 
+    int effectiveBaseRingIndex = baseRingIndex;
+    if (effectiveBaseRingIndex < 3 &&
+        computeClipmapRingCrossFadeWeight(clipmap, chartMeters, effectiveBaseRingIndex) >= 0.999) {
+        effectiveBaseRingIndex += 1;
+    }
+
     float selectedLayer = -1.0;
     float4 selectedMetrics = float4(0.0);
-    if (!selectSurfaceClipmapRing(clipmap, chartMeters, baseRingIndex, selectedLayer, selectedMetrics)) {
+    if (!selectSurfaceClipmapRing(clipmap, chartMeters, effectiveBaseRingIndex, selectedLayer, selectedMetrics)) {
         return;
     }
 
