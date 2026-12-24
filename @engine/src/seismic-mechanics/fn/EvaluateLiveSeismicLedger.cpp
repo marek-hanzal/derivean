@@ -70,6 +70,18 @@ namespace {
     return amplitudeMeters * (0.62 * coarseOffset + 0.26 * mediumOffset + 0.12 * fineOffset);
 }
 
+[[nodiscard]] double evaluateFissureCenterlineCrossMeters(std::uint64_t seed, double alongMeters,
+                                                          double halfLengthMeters) noexcept {
+    const double normalizedAlong = std::abs(alongMeters) / std::max(halfLengthMeters, 1.0);
+    if (normalizedAlong >= 1.0) {
+        return 0.0;
+    }
+    const double tipTaper = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
+    const double meanderAmplitudeMeters = std::clamp(0.11 * halfLengthMeters, 1.2, 3.2);
+    return evaluateMultiOctaveFissureMeanderMeters(seed, alongMeters, halfLengthMeters, meanderAmplitudeMeters) *
+           tipTaper;
+}
+
 struct FissureSegmentEvaluation {
     double carveDepthMeters = 0.0;
     double normalizedCrossDistance = 2.0;
@@ -87,9 +99,7 @@ struct FissureSegmentEvaluation {
         return result;
     }
     const double tipTaper = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
-    const double meanderAmplitudeMeters = std::clamp(0.11 * halfLengthMeters, 1.2, 3.2);
-    const double jaggedCenter =
-        evaluateMultiOctaveFissureMeanderMeters(seed, alongMeters, halfLengthMeters, meanderAmplitudeMeters) * tipTaper;
+    const double jaggedCenter = evaluateFissureCenterlineCrossMeters(seed, alongMeters, halfLengthMeters);
     const double widthModulation = 0.74 * sampleFractureLatticeOctave(seed ^ 0x51A7ULL, alongMeters, 3.2, 1, 0, false) +
                                    0.26 * sampleFractureLatticeOctave(seed ^ 0x51A7ULL, alongMeters, 1.2, 13, 7, false);
     const double widthJitter = std::clamp(0.76 + 0.42 * std::abs(widthModulation), 0.55, 1.25);
@@ -135,11 +145,14 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
             fissure.maximumDepthMeters, fissure.roughnessSeed);
         if (fissure.branchHalfLengthMeters > 1.0) {
             const double branchOriginAlong = fissure.branchStartNormalizedAlong * fissure.halfLengthMeters;
+            const double branchOriginCross = evaluateFissureCenterlineCrossMeters(
+                fissure.roughnessSeed, branchOriginAlong, fissure.halfLengthMeters);
             const double relativeAlong = localTangentMeters.x - branchOriginAlong;
+            const double relativeCross = localTangentMeters.y - branchOriginCross;
             const double cosineAngle = std::cos(fissure.branchAngleRadians);
             const double sineAngle = std::sin(fissure.branchAngleRadians);
-            const double branchAlong = relativeAlong * cosineAngle + localTangentMeters.y * sineAngle;
-            const double branchCross = -relativeAlong * sineAngle + localTangentMeters.y * cosineAngle;
+            const double branchAlong = relativeAlong * cosineAngle + relativeCross * sineAngle;
+            const double branchCross = -relativeAlong * sineAngle + relativeCross * cosineAngle;
             if (branchAlong >= 0.0 && branchAlong <= 2.0 * fissure.branchHalfLengthMeters) {
                 const FissureSegmentEvaluation branchEvaluation = evaluateSingleFissureSegment(
                     branchAlong - fissure.branchHalfLengthMeters, branchCross, fissure.branchHalfLengthMeters,

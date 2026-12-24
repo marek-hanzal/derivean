@@ -138,9 +138,9 @@ struct SurfacePlayerCollision::Resources {
                 const glm::dvec2 tileMaximumMeters =
                     glm::dvec2(coordinates + glm::ivec2{1, 1}) * tileWidthMeters + 0.25;
                 const bool tileTouchedByFlowChange =
-                    localFlowChanged &&
-                    (activeFlow == nullptr || chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters,
-                                                                                 tileMinimumMeters, tileMaximumMeters));
+                    localFlowChanged && (activeFlow == nullptr || !localFlowAffectsSolidCollision ||
+                                         chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters,
+                                                                            tileMinimumMeters, tileMaximumMeters));
                 const bool tileTouchedByBolideChange =
                     bolideLedgerChanged &&
                     (activeBolideLedger == nullptr ||
@@ -168,7 +168,15 @@ struct SurfacePlayerCollision::Resources {
                                                 patchMaximumMeters, patchRegionalCraters, nullptr,
                                                 &patchSingleTriangle);
             }
-            rebuildSurfaceCollisionPatchTiles(explorer, relief, radiusMeters, minimum, rebuildMask, next,
+            SurfaceRelief strippedWaterFlowRelief{};
+            const SurfaceRelief* collisionRelief = relief;
+            if (relief != nullptr && activeFlow != nullptr && activeFlow->fluidKind == SurfaceFlowFluidKind::Water &&
+                !localFlowAffectsSolidCollision) {
+                strippedWaterFlowRelief = *relief;
+                strippedWaterFlowRelief.localFlow.reset();
+                collisionRelief = &strippedWaterFlowRelief;
+            }
+            rebuildSurfaceCollisionPatchTiles(explorer, collisionRelief, radiusMeters, minimum, rebuildMask, next,
                                               patchRegionalCraters.valid ? &patchRegionalCraters : nullptr,
                                               patchSingleTriangle.valid ? &patchSingleTriangle : nullptr);
         }

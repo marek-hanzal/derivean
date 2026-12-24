@@ -23,6 +23,7 @@ void SurfaceFlowTileCatchUpWorker::requestPreparedDomainTopUp(const WorldSurface
                                          ? targetSessionElapsedSeconds
                                          : 0.0;
     latestRequestedSessionSeconds_.store(safeTargetSeconds, std::memory_order_release);
+    bool requiresBackgroundTopUp = false;
     {
         const std::lock_guard lock{mutex_};
         if (shuttingDown_) {
@@ -31,18 +32,24 @@ void SurfaceFlowTileCatchUpWorker::requestPreparedDomainTopUp(const WorldSurface
         const std::uint64_t nextGeneration = activeGeneration_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
         activeJobStopSource_.request_stop();
         pendingRequest_.reset();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
+        activeSpeculativePrefetch_ = false;
         preparedDomain.activeTileKey = tileKey;
+        requiresBackgroundTopUp = preparedDomainHasActiveMobileTile(preparedDomain);
         completedResult_ = CompletedSurfaceFlowDomainCatchUp{
             .requestGeneration = nextGeneration,
             .tileKey = tileKey,
             .domainIdentityKey = domainIdentityKey,
             .domain = std::move(preparedDomain),
             .speculativePrefetch = false,
-            .requiresBackgroundTopUp = true,
+            .requiresBackgroundTopUp = requiresBackgroundTopUp,
         };
         refreshAtomicsLocked();
     }
-    wakeCondition_.notify_one();
+    if (requiresBackgroundTopUp) {
+        wakeCondition_.notify_one();
+    }
 }
 
 void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken) {

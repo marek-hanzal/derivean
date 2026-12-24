@@ -34,11 +34,13 @@ struct SpectralQuadratureGeometry {
 [[nodiscard]] inline const SpectralQuadratureGeometry& getSpectralQuadratureGeometry() noexcept {
     static const SpectralQuadratureGeometry geometry = []() {
         SpectralQuadratureGeometry built{};
-        const double logRatio = std::log(shortestSpectralWavelengthMeters / longestSpectralWavelengthMeters);
+        const double naturalLogarithmRatio =
+            std::log(shortestSpectralWavelengthMeters / longestSpectralWavelengthMeters);
         for (std::size_t bandIndex = 0U; bandIndex < spectralQuadratureBandCount; ++bandIndex) {
             const double fraction =
                 static_cast<double>(bandIndex) / static_cast<double>(spectralQuadratureBandCount - 1U);
-            const double wavelengthMeters = longestSpectralWavelengthMeters * std::exp(fraction * logRatio);
+            const double wavelengthMeters =
+                longestSpectralWavelengthMeters * std::exp(fraction * naturalLogarithmRatio);
             const double deepWavenumber = (2.0 * std::numbers::pi) / wavelengthMeters;
             const double chopWeight = evaluateOceanWaveScalePartitionWeight(1U, deepWavenumber);
             built.deepWavelengthMeters[bandIndex] = wavelengthMeters;
@@ -65,8 +67,8 @@ struct OceanWaveBandDepthTransferRow {
 struct UniversalOceanWaveBandDepthTable {
     std::array<double, shallowDepthLookupKnotCount> knotDepthMeters{};
     std::array<OceanWaveBandDepthTransferRow, shallowDepthLookupKnotCount> rows{};
-    double logMinimumDepth = 0.0;
-    double inverseLogDepthStep = 0.0;
+    double naturalLogarithmMinimumDepth = 0.0;
+    double inverseNaturalLogarithmDepthStep = 0.0;
 };
 
 [[nodiscard]] inline const UniversalOceanWaveBandDepthTable& getUniversalOceanWaveBandDepthTable() noexcept {
@@ -74,13 +76,14 @@ struct UniversalOceanWaveBandDepthTable {
         UniversalOceanWaveBandDepthTable built{};
         const SpectralQuadratureGeometry& geometry = getSpectralQuadratureGeometry();
         constexpr double referenceGravityMetersPerSecondSquared = 9.80665;
-        built.logMinimumDepth = std::log(minimumShallowLookupDepthMeters);
-        const double logSpan = std::log(maximumShallowLookupDepthMeters / minimumShallowLookupDepthMeters);
-        built.inverseLogDepthStep = static_cast<double>(shallowDepthLookupIntervalCount) / logSpan;
+        built.naturalLogarithmMinimumDepth = std::log(minimumShallowLookupDepthMeters);
+        const double naturalLogarithmSpan = std::log(maximumShallowLookupDepthMeters / minimumShallowLookupDepthMeters);
+        built.inverseNaturalLogarithmDepthStep =
+            static_cast<double>(shallowDepthLookupIntervalCount) / naturalLogarithmSpan;
         for (std::size_t knotIndex = 0U; knotIndex < shallowDepthLookupKnotCount; ++knotIndex) {
             const double fraction =
                 static_cast<double>(knotIndex) / static_cast<double>(shallowDepthLookupIntervalCount);
-            const double depthMeters = minimumShallowLookupDepthMeters * std::exp(fraction * logSpan);
+            const double depthMeters = minimumShallowLookupDepthMeters * std::exp(fraction * naturalLogarithmSpan);
             built.knotDepthMeters[knotIndex] = depthMeters;
             OceanWaveBandDepthTransferRow& row = built.rows[knotIndex];
             for (std::size_t bandIndex = 0U; bandIndex < spectralQuadratureBandCount; ++bandIndex) {
@@ -167,7 +170,8 @@ inline void ensureShallowTransferKnotPopulated(PreparedShallowDepthTransferTable
     PreparedShallowDepthTransferTable& table, const std::array<double, spectralQuadratureBandCount>& filteredBandShare,
     double depthMeters) noexcept {
     const UniversalOceanWaveBandDepthTable& universal = getUniversalOceanWaveBandDepthTable();
-    const double continuousIndex = (std::log(depthMeters) - universal.logMinimumDepth) * universal.inverseLogDepthStep;
+    const double continuousIndex =
+        (std::log(depthMeters) - universal.naturalLogarithmMinimumDepth) * universal.inverseNaturalLogarithmDepthStep;
     const double clampedIndex = std::clamp(continuousIndex, 0.0, static_cast<double>(shallowDepthLookupIntervalCount));
     const std::size_t lowerKnot =
         std::min(static_cast<std::size_t>(clampedIndex), shallowDepthLookupIntervalCount - 1U);
