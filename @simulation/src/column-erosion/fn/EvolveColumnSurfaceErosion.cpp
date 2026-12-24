@@ -1,0 +1,84 @@
+#include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
+
+#include "column-erosion/fn/EvaluateCoastalWaveAbrasion.hpp"
+#include "column-erosion/fn/EvaluateFluvialStreamPowerTransport.hpp"
+#include "column-erosion/schema/ColumnErosionWorkspace.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::simulation::columnErosion {
+
+std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
+    const columnHydrosphere::HydrosphereErosionClimateContext& climateContext, std::stop_token cancellation,
+    core::WorkQueue* workQueue) {
+    ColumnErosionStepSummary summary{};
+    if (!columns.grid || columns.columnCount() == 0U) {
+        return std::unexpected("Column surface erosion requires initialized PlanetColumns");
+    }
+    const double durationSeconds = interval.durationSeconds.toDouble();
+    if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0)) {
+        return std::unexpected("Column surface erosion requires a positive step duration");
+    }
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column surface erosion cancelled");
+    }
+
+    const bool atmosphereActive =
+        columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+    if (!atmosphereActive && !climateContext.valid) {
+        return summary;
+    }
+
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
+
+    thread_local ColumnErosionWorkspace threadLocalWorkspace{};
+    ColumnErosionWorkspace& workspace = threadLocalWorkspace;
+    workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
+
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    if (climateContext.valid) {
+        const FluvialTransportStepResult fluvial = evaluateFluvialStreamPowerTransport(
+            columns, *compactGeometry, climateContext, durationSeconds, cellChunkSize, workspace, workQueue);
+        summary.fluvialTransportedCrustMassKilograms = fluvial.transportedCrustMassKilograms;
+        summary.maximumFluvialIncisionDepthMeters = fluvial.maximumIncisionDepthMeters;
+        summary.activeFluvialColumnCount = fluvial.activeColumnCount;
+        if (fluvial.transportedCrustMassKilograms > 0.0) {
+            planetColumns::computeColumnIsostasy(columns, workQueue);
+        }
+    }
+
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column surface erosion cancelled");
+    }
+
+    if (atmosphereActive && edgeCount > 0U) {
+        const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
+        const CoastalAbrasionStepResult coastal =
+            evaluateCoastalWaveAbrasion(columns, *compactGeometry, midpointElapsedSeconds, durationSeconds,
+                                        cellChunkSize, edgeChunkSize, workspace, workQueue);
+        summary.coastalTransportedCrustMassKilograms = coastal.transportedCrustMassKilograms;
+        summary.maximumCoastalRetreatMeters = coastal.maximumCoastalRetreatMeters;
+        summary.activeCoastalEdgeCount = coastal.activeCoastalEdgeCount;
+        if (coastal.transportedCrustMassKilograms > 0.0) {
+            planetColumns::computeColumnIsostasy(columns, workQueue);
+        }
+    }
+
+    summary.transportedCrustMassKilograms =
+        summary.fluvialTransportedCrustMassKilograms + summary.coastalTransportedCrustMassKilograms;
+    return summary;
+}
+
+} // namespace derivean::simulation::columnErosion

@@ -2,6 +2,7 @@
 
 #include "column-aeolian/schema/ColumnAeolianStepSummary.hpp"
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
+#include "column-erosion/schema/ColumnErosionStepSummary.hpp"
 #include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
 #include "column-hydrosphere/schema/ColumnHydrosphereStepSummary.hpp"
@@ -26,6 +27,9 @@ void accumulateAtmosphereSummary(columnAtmosphere::ColumnAtmosphereStepSummary& 
 
 void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummary& destination,
                                   const columnHydrosphere::ColumnHydrosphereStepSummary& increment) noexcept;
+
+void accumulateErosionSummary(columnErosion::ColumnErosionStepSummary& destination,
+                              const columnErosion::ColumnErosionStepSummary& increment) noexcept;
 
 void accumulateAeolianSummary(columnAeolian::ColumnAeolianStepSummary& destination,
                               const columnAeolian::ColumnAeolianStepSummary& increment) noexcept;

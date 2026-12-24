@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <cstdint>
@@ -43,6 +44,7 @@ void distributeAtmosphericPrecipitationMass(
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
-    core::WorkQueue* workQueue);
+    core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond = 0.0,
+    HydrosphereErosionClimateContext* erosionClimateOut = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere::detail
