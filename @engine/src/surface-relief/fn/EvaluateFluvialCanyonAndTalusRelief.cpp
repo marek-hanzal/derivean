@@ -26,13 +26,18 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         return {};
     }
     const double baseLevel = std::isfinite(query.waterSurfaceElevationMeters) ? query.waterSurfaceElevationMeters : 0.0;
-    const double rawHead = query.preFluvialElevationMeters - baseLevel, macroSlope = glm::length(gradient);
+    const double rawHead = query.preFluvialElevationMeters - baseLevel;
+    const double localWallSlope = glm::length(gradient);
     const SurfaceProcessPointSample& process = query.processSample;
+    const double regionalSlope = std::isfinite(process.macroSlopeMagnitude)
+                                     ? std::max(0.0, static_cast<double>(process.macroSlopeMagnitude))
+                                     : 0.0;
     const double discharge = std::max<double>(0.0, process.runoffDischargeCubicMetersPerSecond);
     const double precipitation = std::max<double>(0.0, process.grossPrecipitationMetersPerSecond);
     const bool fluvialActive = query.hasSurfaceHydrosphere && (discharge > 0.0 || precipitation > 0.0) &&
                                rawHead > minimumHeadAboveBaseLevelMeters;
-    if ((query.hasNearbyWaterBaseLevel && rawHead <= 0.0) || (!fluvialActive && !(macroSlope > cliffTalusLowerSlope))) {
+    if ((query.hasNearbyWaterBaseLevel && rawHead <= 0.0) ||
+        (!fluvialActive && !(localWallSlope > cliffTalusLowerSlope))) {
         return {};
     }
     const double solidMask =
@@ -48,10 +53,10 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const double glacier = std::clamp<double>(process.equilibriumGlacierFraction, 0.0, 1.0);
     const auto shore = query.hasNearbyWaterBaseLevel ? smoothRampWithSlope(0.0, subaerialShoreRampUpperMeters, rawHead)
                                                      : ScalarSlopePair{1.0, 0.0};
-    const double cliffScale = smoothStep(cliffCaprockLowerSlope, cliffCaprockUpperSlope, macroSlope) * intact;
+    const double cliffScale = smoothStep(cliffCaprockLowerSlope, cliffCaprockUpperSlope, localWallSlope) * intact;
     const DualScalar cliffBench{cliffScale * shore.value, (cliffScale * shore.slope) * gradient};
-    const double macroTalus = shore.value * smoothStep(cliffTalusLowerSlope, cliffTalusPeakSlope, macroSlope) *
-                              (1.0 - 0.55 * smoothStep(cliffTalusCriticalSlope, cliffTalusSheerSlope, macroSlope)) *
+    const double macroTalus = shore.value * smoothStep(cliffTalusLowerSlope, cliffTalusPeakSlope, localWallSlope) *
+                              (1.0 - 0.55 * smoothStep(cliffTalusCriticalSlope, cliffTalusSheerSlope, localWallSlope)) *
                               (0.45 + 0.55 * damage);
     if (!fluvialActive && !(cliffBench.value > 0.0)) {
         return {.talusApronWeight = clampUnitFloat(macroTalus * solidMask)};
@@ -77,7 +82,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         const double totalFlow = discharge + precipitation * (headwaterCatchmentAreaSquareMeters +
                                                               glacial * glacialCatchmentAreaSquareMeters);
         const double slopeSquared =
-            std::max(macroSlope * macroSlope + rawHead * rawHead * inverseRegionalReachSquared, 1e-24);
+            std::max(regionalSlope * regionalSlope + rawHead * rawHead * inverseRegionalReachSquared, 1e-24);
         const double rawPower =
             (0.85 + 0.35 * felsic) * (1.0 + 0.65 * damage) *
             std::exp(streamPowerDischargeExponent * std::log(totalFlow / referenceDischargeCubicMetersPerSecond) +
@@ -147,10 +152,11 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
 
         // Tier 3 (hillslope gullies ~260 m) gated by Perron (2008) advective-vs-diffusive Peclet scaling.
         DualScalar rawIncision = profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{};
-        if (rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * macroSlope) > gullyPecletLowerThreshold &&
+        if (rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * regionalSlope) >
+                gullyPecletLowerThreshold &&
             profile.value > 0.0) {
             const auto peclet =
-                DualScalar{rawPower, powerSlope * gradient} * (5.50 * profile * (1.0 - profile) + 3.50 * macroSlope);
+                DualScalar{rawPower, powerSlope * gradient} * (5.50 * profile * (1.0 - profile) + 3.50 * regionalSlope);
             const auto gullyActivity =
                 (1.0 - 0.75 * glacial) * smoothStep(gullyPecletLowerThreshold, gullyPecletUpperThreshold, peclet);
             const auto gullyCap = smoothCapPowerFourScalar(

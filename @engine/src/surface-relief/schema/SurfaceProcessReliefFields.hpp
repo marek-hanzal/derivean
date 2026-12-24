@@ -18,6 +18,7 @@ struct SurfaceProcessReliefFields {
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
     double environmentalLapseRateKelvinPerMeter = 0.0;
+    double referenceBaseElevationMeters = 0.0;
     simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};
     simulation::columnHydrosphere::PlanetarySurfaceWindField surfaceWind{};
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};

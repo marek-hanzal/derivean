@@ -88,6 +88,7 @@ namespace derivean::engine::test {
         query.wetDomainWeight = 1.0;
         query.hasNearbyWater = true;
         query.hasAtmosphere = true;
+        query.process.macroSlopeMagnitude = 0.045f;
         query.process.brittleDamage = 0.55f;
         query.process.sandAccumulationPotential = 0.40f;
         const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
@@ -138,6 +139,7 @@ namespace derivean::engine::test {
         query.wetDomainWeight = 1.0;
         query.hasNearbyWater = true;
         query.hasAtmosphere = true;
+        query.process.macroSlopeMagnitude = static_cast<float>(preCliffSlope);
         query.process.brittleDamage = 0.10f;
         const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
         const double totalSlope = std::hypot(preCliffSlope + result.gradientEast, result.gradientNorth);
@@ -178,6 +180,7 @@ namespace derivean::engine::test {
         query.wetDomainWeight = 1.0;
         query.hasNearbyWater = true;
         query.hasAtmosphere = true;
+        query.process.macroSlopeMagnitude = 0.05f;
         const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
         minimumPlanformMeters = std::min(minimumPlanformMeters, result.coastalElevationDeltaMeters);
         maximumPlanformMeters = std::max(maximumPlanformMeters, result.coastalElevationDeltaMeters);
@@ -188,6 +191,223 @@ namespace derivean::engine::test {
                      "[FAIL] CoastalAndAeolianTests: coastal planform modulation too weak (min=%.2f m max=%.2f m)\n",
                      minimumPlanformMeters, maximumPlanformMeters);
         return false;
+    }
+
+    // 4. Craggy rocky sea cliff buttress/ledge variation on the rising wall vs clean flat headland plateau top (+35 m)
+    //    and stationary-point (nabla z = 0) spike immunity on a curved coastal basalt plateau.
+    {
+        double minimumCliffContourMeters = 1.0e9;
+        double maximumCliffContourMeters = -1.0e9;
+        float maximumRisingWallExposure = 0.0f;
+        for (int step = 0; step < 120; ++step) {
+            const double northMeters = static_cast<double>(step) * 3.0;
+            surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+            query.surfaceDirectionUnit = glm::normalize(origin + frame.northUnit * (northMeters / radiusMeters));
+            query.planetRadiusMeters = radiusMeters;
+            query.planetSeed = 104729U;
+            query.preCoastalElevationMeters = 6.0;
+            query.waterSurfaceElevationMeters = 0.0;
+            query.preCoastalGradientEast = preCliffSlope;
+            query.significantWaveHeightMeters = 3.2;
+            query.wetDomainWeight = 1.0;
+            query.hasNearbyWater = true;
+            query.hasAtmosphere = true;
+            query.process.macroSlopeMagnitude = static_cast<float>(preCliffSlope);
+            query.process.brittleDamage = 0.10f;
+            const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+            minimumCliffContourMeters = std::min(minimumCliffContourMeters, result.coastalElevationDeltaMeters);
+            maximumCliffContourMeters = std::max(maximumCliffContourMeters, result.coastalElevationDeltaMeters);
+            maximumRisingWallExposure = std::max(maximumRisingWallExposure, result.seaCliffExposureWeight);
+        }
+
+        float maximumPlateauExposure = 0.0f;
+        double maximumPlateauSlope = 0.0;
+        constexpr int plateauSide = 21;
+        std::array<double, static_cast<std::size_t>(plateauSide * plateauSide)> plateauElevations{};
+        for (int row = 0; row < plateauSide; ++row) {
+            for (int column = 0; column < plateauSide; ++column) {
+                const double eastMeters = static_cast<double>(column - 10) * 10.0;
+                const double northMeters = static_cast<double>(row - 10) * 10.0;
+                surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+                query.surfaceDirectionUnit = glm::normalize(origin + frame.eastUnit * (eastMeters / radiusMeters) +
+                                                            frame.northUnit * (northMeters / radiusMeters));
+                query.planetRadiusMeters = radiusMeters;
+                query.planetSeed = 104729U;
+                query.preCoastalElevationMeters = 35.0;
+                query.waterSurfaceElevationMeters = 0.0;
+                query.preCoastalGradientEast = 0.01;
+                query.significantWaveHeightMeters = 3.2;
+                query.wetDomainWeight = 1.0;
+                query.hasNearbyWater = true;
+                query.hasAtmosphere = true;
+                query.process.macroSlopeMagnitude = 0.01f;
+                query.process.brittleDamage = 0.10f;
+                const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+                maximumPlateauExposure = std::max(maximumPlateauExposure, result.seaCliffExposureWeight);
+                maximumPlateauSlope =
+                    std::max(maximumPlateauSlope, std::hypot(0.01 + result.gradientEast, result.gradientNorth));
+                plateauElevations[static_cast<std::size_t>(row * plateauSide + column)] =
+                    35.0 + result.coastalElevationDeltaMeters;
+            }
+        }
+        double maximumPlateauBowlBumpMeters = 0.0;
+        for (int row = 1; row < plateauSide - 1; ++row) {
+            for (int column = 1; column < plateauSide - 1; ++column) {
+                const double center = plateauElevations[static_cast<std::size_t>(row * plateauSide + column)];
+                const double neighborMean =
+                    0.25 * (plateauElevations[static_cast<std::size_t>(row * plateauSide + column + 1)] +
+                            plateauElevations[static_cast<std::size_t>(row * plateauSide + column - 1)] +
+                            plateauElevations[static_cast<std::size_t>((row + 1) * plateauSide + column)] +
+                            plateauElevations[static_cast<std::size_t>((row - 1) * plateauSide + column)]);
+                maximumPlateauBowlBumpMeters = std::max(maximumPlateauBowlBumpMeters, std::abs(center - neighborMean));
+            }
+        }
+        if (!((maximumCliffContourMeters - minimumCliffContourMeters) > 5.0) || !(maximumRisingWallExposure > 0.50f) ||
+            !(maximumPlateauExposure < 0.05f) || !(maximumPlateauBowlBumpMeters < 0.35) ||
+            !(maximumPlateauSlope < 0.15)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: rocky cliff cragginess / clean plateau top check failed "
+                         "(cliffSpan=%.2f m wallExp=%.3f plateauExp=%.3f plateauBump=%.3f m plateauSlope=%.3f)\n",
+                         maximumCliffContourMeters - minimumCliffContourMeters,
+                         static_cast<double>(maximumRisingWallExposure), static_cast<double>(maximumPlateauExposure),
+                         maximumPlateauBowlBumpMeters, maximumPlateauSlope);
+            return false;
+        }
+
+        // 2D rocky sea-cliff patch check: verify substantial horizontal buttress contour excursion (>= 12 m) and
+        // realistic sheer-but-bounded cliff slopes across the actual cliff-rise contour.
+        double minimumCliffContourEastMeters = 1.0e9;
+        double maximumCliffContourEastMeters = -1.0e9;
+        double maximumPatchCliffSlopeDegrees = 0.0;
+        for (int northStep = 0; northStep < 72; ++northStep) {
+            const double northMeters = static_cast<double>(northStep) * 5.0;
+            double crossingEastMeters = -1.0e9;
+            double previousFinalElevation = -1.0e9;
+            for (int eastStep = -30; eastStep <= 160; ++eastStep) {
+                const double eastMeters = static_cast<double>(eastStep) * 2.0;
+                const double preElevation = eastMeters * preCliffSlope;
+                surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+                query.surfaceDirectionUnit = glm::normalize(origin + frame.eastUnit * (eastMeters / radiusMeters) +
+                                                            frame.northUnit * (northMeters / radiusMeters));
+                query.planetRadiusMeters = radiusMeters;
+                query.planetSeed = 104729U;
+                query.preCoastalElevationMeters = preElevation;
+                query.waterSurfaceElevationMeters = 0.0;
+                query.preCoastalGradientEast = preCliffSlope;
+                query.significantWaveHeightMeters = 3.2;
+                query.wetDomainWeight = 1.0;
+                query.hasNearbyWater = true;
+                query.hasAtmosphere = true;
+                query.process.macroSlopeMagnitude = static_cast<float>(preCliffSlope);
+                query.process.brittleDamage = 0.10f;
+                const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+                const double finalElevation = preElevation + result.coastalElevationDeltaMeters;
+                if (result.seaCliffExposureWeight > 0.50f) {
+                    const double totalSlope = std::hypot(preCliffSlope + result.gradientEast, result.gradientNorth);
+                    maximumPatchCliffSlopeDegrees =
+                        std::max(maximumPatchCliffSlopeDegrees, std::atan(totalSlope) * (180.0 / std::numbers::pi));
+                }
+                if (crossingEastMeters < -1.0e8 && eastStep > -30 && previousFinalElevation < 18.0 &&
+                    finalElevation >= 18.0) {
+                    const double fraction =
+                        (18.0 - previousFinalElevation) / std::max(finalElevation - previousFinalElevation, 1.0e-6);
+                    crossingEastMeters = (eastMeters - 2.0) + 2.0 * fraction;
+                }
+                previousFinalElevation = finalElevation;
+            }
+            if (crossingEastMeters > -1.0e8) {
+                minimumCliffContourEastMeters = std::min(minimumCliffContourEastMeters, crossingEastMeters);
+                maximumCliffContourEastMeters = std::max(maximumCliffContourEastMeters, crossingEastMeters);
+            }
+        }
+        const double horizontalCliffExcursionMeters = maximumCliffContourEastMeters - minimumCliffContourEastMeters;
+
+        // Curved coastal basalt grid with multiple upstream stationary points (nabla z = 0) must stay smooth & exact.
+        const auto evaluateCurvedCoastalBasalt = [&](double eastMeters, double northMeters,
+                                                     glm::dvec2* analyticalGradientOut = nullptr) -> double {
+            constexpr double waveNumber = 1.0 / 12.0;
+            constexpr double amplitudeMeters = 3.5;
+            const double cosineEast = std::cos(eastMeters * waveNumber);
+            const double sineEast = std::sin(eastMeters * waveNumber);
+            const double cosineNorth = std::cos(northMeters * waveNumber);
+            const double sineNorth = std::sin(northMeters * waveNumber);
+            const double upstreamElevation = 18.0 + amplitudeMeters * cosineEast * cosineNorth;
+            const double upstreamEast = -amplitudeMeters * waveNumber * sineEast * cosineNorth;
+            const double upstreamNorth = -amplitudeMeters * waveNumber * cosineEast * sineNorth;
+            surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+            query.surfaceDirectionUnit = glm::normalize(origin + frame.eastUnit * (eastMeters / radiusMeters) +
+                                                        frame.northUnit * (northMeters / radiusMeters));
+            query.planetRadiusMeters = radiusMeters;
+            query.planetSeed = 104729U;
+            query.preCoastalElevationMeters = upstreamElevation;
+            query.waterSurfaceElevationMeters = 0.0;
+            query.preCoastalGradientEast = upstreamEast;
+            query.preCoastalGradientNorth = upstreamNorth;
+            query.significantWaveHeightMeters = 2.8;
+            query.wetDomainWeight = 1.0;
+            query.hasNearbyWater = true;
+            query.hasAtmosphere = true;
+            query.process.macroSlopeMagnitude = 0.08f;
+            query.process.brittleDamage = 0.12f;
+            const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+            if (analyticalGradientOut != nullptr) {
+                *analyticalGradientOut = {upstreamEast + result.gradientEast, upstreamNorth + result.gradientNorth};
+            }
+            return upstreamElevation + result.elevationDeltaMeters;
+        };
+        constexpr int stationarySide = 33;
+        std::array<double, static_cast<std::size_t>(stationarySide * stationarySide)> coastalGrid{};
+        for (int row = 0; row < stationarySide; ++row) {
+            for (int column = 0; column < stationarySide; ++column) {
+                coastalGrid[static_cast<std::size_t>(row * stationarySide + column)] =
+                    evaluateCurvedCoastalBasalt(static_cast<double>(column - 16), static_cast<double>(row - 16));
+            }
+        }
+        double maximumNeedleProminenceMeters = 0.0;
+        double maximumCoastalFiniteSlope = 0.0;
+        for (int row = 1; row < stationarySide - 1; ++row) {
+            for (int column = 1; column < stationarySide - 1; ++column) {
+                const double center = coastalGrid[static_cast<std::size_t>(row * stationarySide + column)];
+                const double eastPlus = coastalGrid[static_cast<std::size_t>(row * stationarySide + column + 1)];
+                const double eastMinus = coastalGrid[static_cast<std::size_t>(row * stationarySide + column - 1)];
+                const double northPlus = coastalGrid[static_cast<std::size_t>((row + 1) * stationarySide + column)];
+                const double northMinus = coastalGrid[static_cast<std::size_t>((row - 1) * stationarySide + column)];
+                maximumNeedleProminenceMeters =
+                    std::max(maximumNeedleProminenceMeters,
+                             std::abs(center - 0.25 * (eastPlus + eastMinus + northPlus + northMinus)));
+                maximumCoastalFiniteSlope =
+                    std::max(maximumCoastalFiniteSlope,
+                             std::hypot(0.5 * (eastPlus - eastMinus), 0.5 * (northPlus - northMinus)));
+            }
+        }
+        glm::dvec2 analyticalAtStationary{0.0, 0.0};
+        static_cast<void>(evaluateCurvedCoastalBasalt(0.0, 0.0, &analyticalAtStationary));
+        constexpr double stepMeters = 0.05;
+        const glm::dvec2 finiteAtStationary{
+            (evaluateCurvedCoastalBasalt(stepMeters, 0.0) - evaluateCurvedCoastalBasalt(-stepMeters, 0.0)) /
+                (2.0 * stepMeters),
+            (evaluateCurvedCoastalBasalt(0.0, stepMeters) - evaluateCurvedCoastalBasalt(0.0, -stepMeters)) /
+                (2.0 * stepMeters),
+        };
+        const double stationaryGradientError = glm::length(analyticalAtStationary - finiteAtStationary) /
+                                               std::max(glm::length(finiteAtStationary), 1.0e-3);
+        const double maximumCoastalSlopeDegrees = std::atan(maximumCoastalFiniteSlope) * (180.0 / std::numbers::pi);
+        std::printf("[coastal-aeolian-cliff] cliffSpan=%.2f m horizontalExcursion=%.1f m patchCliffSlope=%.1f deg "
+                    "wallExp=%.3f plateauExp=%.3f plateauBump=%.3f m plateauSlope=%.3f | stationary prominence=%.3f m "
+                    "maxSlope=%.1f deg gradErr=%.5f%%\n",
+                    maximumCliffContourMeters - minimumCliffContourMeters, horizontalCliffExcursionMeters,
+                    maximumPatchCliffSlopeDegrees, static_cast<double>(maximumRisingWallExposure),
+                    static_cast<double>(maximumPlateauExposure), maximumPlateauBowlBumpMeters, maximumPlateauSlope,
+                    maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError * 100.0);
+        if (!(horizontalCliffExcursionMeters > 12.0) || !(maximumPatchCliffSlopeDegrees > 35.0) ||
+            !(maximumPatchCliffSlopeDegrees < 84.0) || !(maximumNeedleProminenceMeters < 1.5) ||
+            !(maximumCoastalSlopeDegrees < 70.0) || !(stationaryGradientError < 0.03)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: coastal stationary-point stability failed "
+                         "(prominence=%.3f m maxSlope=%.1f deg gradErr=%.5f)\n",
+                         maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError);
+            return false;
+        }
     }
     return true;
 }
@@ -526,6 +746,7 @@ namespace derivean::engine::test {
     coastalBenchmarkQuery.hasNearbyWater = true;
     coastalBenchmarkQuery.hasAtmosphere = true;
     coastalBenchmarkQuery.preCoastalElevationMeters = 4.5;
+    coastalBenchmarkQuery.process.macroSlopeMagnitude = 0.08f;
     coastalBenchmarkQuery.process.sandAccumulationPotential = 0.0f;
     coastalBenchmarkQuery.process.deflationLagPotential = 0.0f;
 
@@ -568,13 +789,21 @@ namespace derivean::engine::test {
     cliffQuery.significantWaveHeightMeters = 3.1;
     cliffQuery.hasNearbyWater = true;
     cliffQuery.hasAtmosphere = true;
+    cliffQuery.process.macroSlopeMagnitude = static_cast<float>(std::hypot(0.11, -0.03));
     cliffQuery.process.brittleDamage = 0.12f;
+
+    surfaceExplorer::CoastalAndAeolianReliefQuery cliffWallQuery = cliffQuery;
+    cliffWallQuery.preCoastalElevationMeters = 5.5;
+
+    surfaceExplorer::CoastalAndAeolianReliefQuery cliffPlateauQuery = cliffQuery;
+    cliffPlateauQuery.preCoastalElevationMeters = 35.0;
 
     surfaceExplorer::CoastalAndAeolianReliefQuery shelfQuery = cliffQuery;
     shelfQuery.preCoastalElevationMeters = -4.2;
     shelfQuery.preCoastalGradientEast = 0.045;
     shelfQuery.preCoastalGradientNorth = 0.015;
     shelfQuery.significantWaveHeightMeters = 0.30;
+    shelfQuery.process.macroSlopeMagnitude = static_cast<float>(std::hypot(0.045, 0.015));
     shelfQuery.process.sandAccumulationPotential = 0.35f;
 
     surfaceExplorer::CoastalAndAeolianReliefQuery bermQuery = shelfQuery;
@@ -604,6 +833,8 @@ namespace derivean::engine::test {
     mixedShoreDuneQuery.process.sandAccumulationPotential = 0.70f;
 
     return verifyCoastalAndAeolianFiniteDifferenceGradient("rocky sea cliff headland", cliffQuery) &&
+           verifyCoastalAndAeolianFiniteDifferenceGradient("rocky sea cliff rising wall", cliffWallQuery) &&
+           verifyCoastalAndAeolianFiniteDifferenceGradient("rocky sea cliff plateau top", cliffPlateauQuery) &&
            verifyCoastalAndAeolianFiniteDifferenceGradient("Dean sandy shallow shelf", shelfQuery) &&
            verifyCoastalAndAeolianFiniteDifferenceGradient("Dean sandy beach berm", bermQuery) &&
            verifyCoastalAndAeolianFiniteDifferenceGradient("asymmetric wind dune", duneQuery) &&

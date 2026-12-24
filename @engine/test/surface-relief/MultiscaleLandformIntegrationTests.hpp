@@ -598,6 +598,233 @@ namespace derivean::engine::test {
         }
     }
 
+    // 6. Full T3A -> T3B -> T3C regression checks:
+    //    (a) Datum-shifted (+3,022 m sea level) referenceBaseElevationMeters & zero false orogen on +5,514 m flat
+    //    craton. (b) Zero needle spikes across upstream stationary points (nabla z = 0) in incised fluvial valley &
+    //    coastal basalt.
+    {
+        auto shiftedColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*earthColumns);
+        shiftedColumns->revision += 29U;
+        constexpr double shiftedSeaLevelMeters = 3'022.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            shiftedColumns->elevationMeters[cellIndex] += shiftedSeaLevelMeters;
+        }
+        auto shiftedSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        shiftedSample->columns = shiftedColumns;
+        planetRun::Snapshot shiftedSnapshot = baseSnapshot;
+        shiftedSnapshot.sample = shiftedSample;
+        const auto shiftedRelief = surfaceExplorer::prepareSurfaceRelief(shiftedSnapshot);
+        if (!shiftedRelief || !shiftedRelief->planetaryCells ||
+            std::abs(shiftedRelief->planetaryCells->processFields.referenceBaseElevationMeters -
+                     shiftedSeaLevelMeters) > 1.0) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: referenceBaseElevationMeters mismatch "
+                         "(got=%.2f expected=%.2f)\n",
+                         shiftedRelief && shiftedRelief->planetaryCells
+                             ? shiftedRelief->planetaryCells->processFields.referenceBaseElevationMeters
+                             : -1.0,
+                         shiftedSeaLevelMeters);
+            return false;
+        }
+
+        // Synthetic +5,514 m flat craton (+2,492 m ASL) through full applyMultiscaleLandformRelief.
+        surfaceExplorer::SurfaceProcessReliefFields cratonFields{};
+        cratonFields.valid = true;
+        cratonFields.hasAtmosphere = true;
+        cratonFields.hasSurfaceHydrosphere = false;
+        cratonFields.referenceBaseElevationMeters = shiftedSeaLevelMeters;
+        cratonFields.deformation.felsicSilicateFraction = {0.80f, 0.80f, 0.80f};
+        cratonFields.deformation.crustalThicknessMeters = {40'000.0f, 40'000.0f, 40'000.0f};
+        cratonFields.deformation.signedConvergencePerSecond = {0.0f, 0.0f, 0.0f};
+        cratonFields.deformation.maximumIncidentEdgeDamage = {0.0f, 0.0f, 0.0f};
+        cratonFields.deformation.deviatoricShearRatePerSecond = {0.0f, 0.0f, 0.0f};
+        cratonFields.deformation.topographicGradientEast = {0.002f, 0.002f, 0.002f};
+        cratonFields.deformation.topographicGradientNorth = {0.0f, 0.0f, 0.0f};
+        cratonFields.deformation.principalStrikeEast = {1.0f, 1.0f, 1.0f};
+        cratonFields.deformation.principalStrikeNorth = {0.0f, 0.0f, 0.0f};
+        cratonFields.deformation.scarpPolarityCrossStrike = {0.0f, 0.0f, 0.0f};
+        const std::array<float, 3U> zeroDamage{0.0f, 0.0f, 0.0f};
+        const std::array<float, 3U> zeroLiquid{0.0f, 0.0f, 0.0f};
+        const glm::dvec3 cratonOrigin = glm::normalize(glm::dvec3{0.64, -0.04, 0.767});
+        const auto cratonExplorer = surfaceExplorer::placeSurfaceExplorer(cratonOrigin);
+        double maximumCratonDeltaMeters = 0.0;
+        float maximumCratonBedrock = 0.0f;
+        for (int row = -4; row <= 4; ++row) {
+            for (int column = -4; column <= 4; ++column) {
+                const glm::dvec3 probeDirection = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                    cratonExplorer, {static_cast<double>(column) * 900.0 / radiusMeters, 1.0,
+                                     static_cast<double>(row) * 900.0 / radiusMeters}));
+                double elevationMeters = 5'514.0;
+                const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                    surfaceExplorer::MultiscaleLandformReliefInputs{
+                        .processFields = &cratonFields,
+                        .cellPlasticDamages = zeroDamage,
+                        .cellLiquidMassFractions = zeroLiquid,
+                        .hydrosphere = nullptr,
+                        .hasAuthoritativeSurfaceWater = false,
+                        .vertexCellIndices = {0U, 1U, 2U},
+                        .barycentricWeights = {0.34, 0.33, 0.33},
+                        .surfaceDirectionUnit = probeDirection,
+                        .planetRadiusMeters = radiusMeters,
+                        .planetSeed = 42U,
+                        .surfaceTemperatureKelvin = 288.0,
+                    },
+                    elevationMeters);
+                maximumCratonDeltaMeters =
+                    std::max(maximumCratonDeltaMeters, std::abs(evaluation.elevationDeltaMeters));
+                maximumCratonBedrock = std::max(maximumCratonBedrock, evaluation.exposedBedrockBoost);
+            }
+        }
+        if (!(maximumCratonDeltaMeters < 50.0) || !(maximumCratonBedrock < 0.05f)) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: +5514 m flat craton triggered false orogen "
+                         "(maxDelta=%.2f m maxBedrock=%.3f)\n",
+                         maximumCratonDeltaMeters, static_cast<double>(maximumCratonBedrock));
+            return false;
+        }
+
+        // Full T3A -> T3B -> T3C dense grid sweeps for zero needle spikes across upstream extrema (fluvial + coastal).
+        const auto verifyNoNeedleSpikes = [&](const char* label,
+                                              const surfaceExplorer::SurfaceProcessReliefFields& fields,
+                                              const std::array<float, 3U>& damageSpan,
+                                              const surfaceExplorer::SurfaceHydrosphereReliefFields* hydrospherePointer,
+                                              bool hasWater, double baseElevationMeters, double eastTiltSlope,
+                                              double gridSpacingMeters, double maximumProminenceLimitMeters) -> bool {
+            const glm::dvec3 origin = glm::normalize(glm::dvec3{0.51, -0.37, 0.776});
+            const auto explorer = surfaceExplorer::placeSurfaceExplorer(origin);
+            const auto evaluateAtOffset = [&](double eastOffset, double southOffset) -> double {
+                const glm::dvec3 direction = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                    explorer, {eastOffset / radiusMeters, 1.0, southOffset / radiusMeters}));
+                double elevation = baseElevationMeters + eastTiltSlope * eastOffset;
+                static_cast<void>(surfaceExplorer::applyMultiscaleLandformRelief(
+                    surfaceExplorer::MultiscaleLandformReliefInputs{
+                        .processFields = &fields,
+                        .cellPlasticDamages = damageSpan,
+                        .cellLiquidMassFractions = zeroLiquid,
+                        .hydrosphere = hydrospherePointer,
+                        .hasAuthoritativeSurfaceWater = hasWater,
+                        .vertexCellIndices = {0U, 1U, 2U},
+                        .barycentricWeights = {0.34, 0.33, 0.33},
+                        .surfaceDirectionUnit = direction,
+                        .planetRadiusMeters = radiusMeters,
+                        .planetSeed = 42U,
+                        .surfaceTemperatureKelvin = 288.0,
+                    },
+                    elevation));
+                return elevation;
+            };
+            constexpr int gridSide = 41;
+            std::array<double, static_cast<std::size_t>(gridSide * gridSide)> sampled{};
+            for (int row = 0; row < gridSide; ++row) {
+                for (int column = 0; column < gridSide; ++column) {
+                    const double eastOffset = static_cast<double>(column - 20) * gridSpacingMeters;
+                    const double southOffset = static_cast<double>(row - 20) * gridSpacingMeters;
+                    sampled[static_cast<std::size_t>(row * gridSide + column)] =
+                        evaluateAtOffset(eastOffset, southOffset);
+                }
+            }
+            double coarseMaximumSlopeDegrees = 0.0;
+            int localExtremumCount = 0;
+            double extremumEastMeters = 0.0;
+            double extremumSouthMeters = 0.0;
+            for (int row = 1; row < gridSide - 1; ++row) {
+                for (int column = 1; column < gridSide - 1; ++column) {
+                    const double center = sampled[static_cast<std::size_t>(row * gridSide + column)];
+                    const double eastPlus = sampled[static_cast<std::size_t>(row * gridSide + column + 1)];
+                    const double eastMinus = sampled[static_cast<std::size_t>(row * gridSide + column - 1)];
+                    const double southPlus = sampled[static_cast<std::size_t>((row + 1) * gridSide + column)];
+                    const double southMinus = sampled[static_cast<std::size_t>((row - 1) * gridSide + column)];
+                    if ((center >= eastPlus && center >= eastMinus && center >= southPlus && center >= southMinus) ||
+                        (center <= eastPlus && center <= eastMinus && center <= southPlus && center <= southMinus)) {
+                        if (localExtremumCount == 0) {
+                            extremumEastMeters = static_cast<double>(column - 20) * gridSpacingMeters;
+                            extremumSouthMeters = static_cast<double>(row - 20) * gridSpacingMeters;
+                        }
+                        ++localExtremumCount;
+                    }
+                    const double finiteSlope = std::hypot((eastPlus - eastMinus) / (2.0 * gridSpacingMeters),
+                                                          (southPlus - southMinus) / (2.0 * gridSpacingMeters));
+                    coarseMaximumSlopeDegrees =
+                        std::max(coarseMaximumSlopeDegrees, std::atan(finiteSlope) * (180.0 / std::numbers::pi));
+                }
+            }
+            // Zoom into a fine 1.5 m grid centered directly on the detected extremum to catch any narrow 1-6 m needle.
+            constexpr int fineSide = 21;
+            constexpr double fineSpacingMeters = 1.5;
+            std::array<double, static_cast<std::size_t>(fineSide * fineSide)> fineSampled{};
+            for (int row = 0; row < fineSide; ++row) {
+                for (int column = 0; column < fineSide; ++column) {
+                    fineSampled[static_cast<std::size_t>(row * fineSide + column)] =
+                        evaluateAtOffset(extremumEastMeters + static_cast<double>(column - 10) * fineSpacingMeters,
+                                         extremumSouthMeters + static_cast<double>(row - 10) * fineSpacingMeters);
+                }
+            }
+            double maximumProminence = 0.0;
+            double maximumSlopeDegrees = coarseMaximumSlopeDegrees;
+            for (int row = 1; row < fineSide - 1; ++row) {
+                for (int column = 1; column < fineSide - 1; ++column) {
+                    const double center = fineSampled[static_cast<std::size_t>(row * fineSide + column)];
+                    const double eastPlus = fineSampled[static_cast<std::size_t>(row * fineSide + column + 1)];
+                    const double eastMinus = fineSampled[static_cast<std::size_t>(row * fineSide + column - 1)];
+                    const double southPlus = fineSampled[static_cast<std::size_t>((row + 1) * fineSide + column)];
+                    const double southMinus = fineSampled[static_cast<std::size_t>((row - 1) * fineSide + column)];
+                    maximumProminence = std::max(
+                        maximumProminence, std::abs(center - 0.25 * (eastPlus + eastMinus + southPlus + southMinus)));
+                    const double finiteSlope = std::hypot((eastPlus - eastMinus) / (2.0 * fineSpacingMeters),
+                                                          (southPlus - southMinus) / (2.0 * fineSpacingMeters));
+                    maximumSlopeDegrees =
+                        std::max(maximumSlopeDegrees, std::atan(finiteSlope) * (180.0 / std::numbers::pi));
+                }
+            }
+            std::printf("[multiscale-landform-t3d] %s extrema=%d prominence=%.3f m maxSlope=%.1f deg\n", label,
+                        localExtremumCount, maximumProminence, maximumSlopeDegrees);
+            if (localExtremumCount < 1 || !std::isfinite(maximumProminence) ||
+                !(maximumProminence < maximumProminenceLimitMeters) || !(maximumSlopeDegrees < 70.0)) {
+                std::fprintf(stderr,
+                             "[FAIL] MultiscaleLandformIntegrationTests: %s needle spike or coverage check failed "
+                             "(extrema=%d prominence=%.3f m maxSlope=%.1f deg)\n",
+                             label, localExtremumCount, maximumProminence, maximumSlopeDegrees);
+                return false;
+            }
+            return true;
+        };
+
+        surfaceExplorer::SurfaceProcessReliefFields fluvialValleyFields = cratonFields;
+        fluvialValleyFields.hasSurfaceHydrosphere = true;
+        fluvialValleyFields.referenceBaseElevationMeters = 0.0;
+        fluvialValleyFields.deformation.signedConvergencePerSecond = {4.0e-16f, 4.0e-16f, 4.0e-16f};
+        fluvialValleyFields.deformation.maximumIncidentEdgeDamage = {0.40f, 0.40f, 0.40f};
+        fluvialValleyFields.deformation.topographicGradientEast = {0.03f, 0.03f, 0.03f};
+        fluvialValleyFields.drainage.runoffDischargeCubicMetersPerSecond = {480.0f, 480.0f, 480.0f};
+        fluvialValleyFields.drainage.grossPrecipitationMetersPerSecond = {2.5e-8f, 2.5e-8f, 2.5e-8f};
+        fluvialValleyFields.drainage.budykoAridityIndex = {1.8f, 1.8f, 1.8f};
+        fluvialValleyFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+        fluvialValleyFields.drainage.downhillFlowNorth = {0.1f, 0.1f, 0.1f};
+        const std::array<float, 3U> moderateDamage{0.40f, 0.40f, 0.40f};
+
+        surfaceExplorer::SurfaceProcessReliefFields coastalBasaltFields = cratonFields;
+        coastalBasaltFields.hasSurfaceHydrosphere = true;
+        coastalBasaltFields.referenceBaseElevationMeters = 0.0;
+        coastalBasaltFields.deformation.felsicSilicateFraction = {0.05f, 0.05f, 0.05f};
+        coastalBasaltFields.deformation.crustalThicknessMeters = {10'000.0f, 10'000.0f, 10'000.0f};
+        coastalBasaltFields.deformation.topographicGradientEast = {0.012f, 0.012f, 0.012f};
+        coastalBasaltFields.drainage.grossPrecipitationMetersPerSecond = {1.5e-8f, 1.5e-8f, 1.5e-8f};
+        coastalBasaltFields.drainage.budykoAridityIndex = {1.2f, 1.2f, 1.2f};
+        surfaceExplorer::SurfaceHydrosphereReliefFields coastalHydrosphere{};
+        coastalHydrosphere.cellWaterDepthMeters = {20.0f, 0.0f, 0.0f};
+        coastalHydrosphere.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+        coastalHydrosphere.cellOceanSignificantWaveHeightMeters = {2.8f, 0.0f, 0.0f};
+        const std::array<float, 3U> lowDamage{0.12f, 0.12f, 0.12f};
+
+        if (!verifyNoNeedleSpikes("full-chain-fluvial-valley", fluvialValleyFields, moderateDamage, nullptr, false,
+                                  480.0, 0.04, 4.0, 1.5) ||
+            !verifyNoNeedleSpikes("full-chain-coastal-basalt", coastalBasaltFields, lowDamage, &coastalHydrosphere,
+                                  true, 16.0, 0.004, 25.0, 1.5)) {
+            return false;
+        }
+    }
+
     return true;
 }
 

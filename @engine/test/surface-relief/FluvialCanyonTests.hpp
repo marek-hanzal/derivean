@@ -180,6 +180,7 @@ namespace derivean::engine::test {
         aridQuery.surfaceTemperatureKelvin = 296.0;
         aridQuery.liquidMassFraction = 0.0;
         aridQuery.hasSurfaceHydrosphere = true;
+        aridQuery.processSample.macroSlopeMagnitude = 0.01f;
         aridQuery.processSample.budykoAridityIndex = 2.5f;
         aridQuery.processSample.runoffDischargeCubicMetersPerSecond = 500.0f;
         aridQuery.processSample.grossPrecipitationMetersPerSecond = 4.0e-9f;
@@ -293,6 +294,7 @@ namespace derivean::engine::test {
         humidQuery.downhillFlowEastNorth = glm::dvec2{1.0, 0.15};
         humidQuery.surfaceTemperatureKelvin = 290.0;
         humidQuery.hasSurfaceHydrosphere = true;
+        humidQuery.processSample.macroSlopeMagnitude = static_cast<float>(std::hypot(0.02, -0.01));
         humidQuery.processSample.budykoAridityIndex = 0.50f;
         humidQuery.processSample.runoffDischargeCubicMetersPerSecond = 320.0f;
         humidQuery.processSample.grossPrecipitationMetersPerSecond = 4.5e-8f;
@@ -335,6 +337,7 @@ namespace derivean::engine::test {
         glacialQuery.downhillFlowEastNorth = glm::dvec2{1.0, 0.15};
         glacialQuery.surfaceTemperatureKelvin = 263.0;
         glacialQuery.hasSurfaceHydrosphere = true;
+        glacialQuery.processSample.macroSlopeMagnitude = 0.01f;
         glacialQuery.processSample.budykoAridityIndex = 0.80f;
         glacialQuery.processSample.runoffDischargeCubicMetersPerSecond = 500.0f;
         glacialQuery.processSample.grossPrecipitationMetersPerSecond = 2.0e-8f;
@@ -538,6 +541,7 @@ namespace derivean::engine::test {
     coastalMouthProbe.preFluvialGradientEastNorth = glm::dvec2{0.04, 0.02};
     coastalMouthProbe.waterSurfaceElevationMeters = 0.0;
     coastalMouthProbe.hasNearbyWaterBaseLevel = true;
+    coastalMouthProbe.processSample.macroSlopeMagnitude = static_cast<float>(std::hypot(0.04, 0.02));
     coastalMouthProbe.processSample.runoffDischargeCubicMetersPerSecond = 800.0f;
 
     surfaceExplorer::FluvialCanyonQuery coastalFloorProbe = aridThalwegProbe;
@@ -545,6 +549,7 @@ namespace derivean::engine::test {
     coastalFloorProbe.preFluvialGradientEastNorth = glm::dvec2{0.06, -0.04};
     coastalFloorProbe.waterSurfaceElevationMeters = 0.0;
     coastalFloorProbe.hasNearbyWaterBaseLevel = true;
+    coastalFloorProbe.processSample.macroSlopeMagnitude = static_cast<float>(std::hypot(0.06, -0.04));
     coastalFloorProbe.processSample.runoffDischargeCubicMetersPerSecond = 5000.0f;
 
     if (!verifyFluvialAnalyticalGradientParity("arid-canyon-wall", aridWallProbe) ||
@@ -555,6 +560,84 @@ namespace derivean::engine::test {
         !verifyFluvialAnalyticalGradientParity("coastal-base-level-clamp", coastalMouthProbe) ||
         !verifyFluvialAnalyticalGradientParity("coastal-valley-floor-cap", coastalFloorProbe, 5.0e-4)) {
         return false;
+    }
+
+    // 7b. Curved upstream surface stationary-point continuity: upstream gradient vanishing at local
+    // peaks/troughs/saddles
+    //     must NOT collapse stream power or produce needle spikes inside an active incised valley.
+    {
+        surfaceExplorer::FluvialCanyonQuery curvedBase = aridThalwegProbe;
+        curvedBase.preFluvialElevationMeters = 420.0;
+        curvedBase.processSample.macroSlopeMagnitude = 0.035f;
+        curvedBase.processSample.runoffDischargeCubicMetersPerSecond = 500.0f;
+        const auto curvedFrame = surfaceExplorer::detail::fluvial::buildSphericalTangentFrame(
+            curvedBase.unitDirection, curvedBase.planetRadiusMeters);
+        const auto evaluateCurvedPoint = [&](double eastMeters, double northMeters,
+                                             glm::dvec2* analyticalGradientOut = nullptr) -> double {
+            constexpr double waveNumber = 1.0 / 12.0;
+            constexpr double amplitudeMeters = 4.5;
+            const double cosineEast = std::cos(eastMeters * waveNumber);
+            const double sineEast = std::sin(eastMeters * waveNumber);
+            const double cosineNorth = std::cos(northMeters * waveNumber);
+            const double sineNorth = std::sin(northMeters * waveNumber);
+            const double upstreamElevation = 420.0 + amplitudeMeters * cosineEast * cosineNorth;
+            const glm::dvec2 upstreamGradient{
+                -amplitudeMeters * waveNumber * sineEast * cosineNorth,
+                -amplitudeMeters * waveNumber * cosineEast * sineNorth,
+            };
+            surfaceExplorer::FluvialCanyonQuery probe = curvedBase;
+            probe.unitDirection = glm::normalize(curvedFrame.normalUnit +
+                                                 (eastMeters / curvedBase.planetRadiusMeters) * curvedFrame.eastUnit +
+                                                 (northMeters / curvedBase.planetRadiusMeters) * curvedFrame.northUnit);
+            probe.preFluvialElevationMeters = upstreamElevation;
+            probe.preFluvialGradientEastNorth = upstreamGradient;
+            const auto result = surfaceExplorer::evaluateFluvialCanyonAndTalusRelief(probe);
+            if (analyticalGradientOut != nullptr) {
+                *analyticalGradientOut = upstreamGradient + result.analyticalGradientEastNorth;
+            }
+            return upstreamElevation + result.elevationDeltaMeters;
+        };
+        constexpr int gridHalfExtent = 16;
+        constexpr int gridSize = 2 * gridHalfExtent + 1;
+        std::array<double, static_cast<std::size_t>(gridSize * gridSize)> elevations{};
+        for (int row = -gridHalfExtent; row <= gridHalfExtent; ++row) {
+            for (int column = -gridHalfExtent; column <= gridHalfExtent; ++column) {
+                elevations[static_cast<std::size_t>((row + gridHalfExtent) * gridSize + (column + gridHalfExtent))] =
+                    evaluateCurvedPoint(static_cast<double>(column), static_cast<double>(row));
+            }
+        }
+        double maximumProminenceMeters = 0.0;
+        double maximumFiniteSlope = 0.0;
+        for (int row = 1; row < gridSize - 1; ++row) {
+            for (int column = 1; column < gridSize - 1; ++column) {
+                const double center = elevations[static_cast<std::size_t>(row * gridSize + column)];
+                const double eastPlus = elevations[static_cast<std::size_t>(row * gridSize + column + 1)];
+                const double eastMinus = elevations[static_cast<std::size_t>(row * gridSize + column - 1)];
+                const double northPlus = elevations[static_cast<std::size_t>((row + 1) * gridSize + column)];
+                const double northMinus = elevations[static_cast<std::size_t>((row - 1) * gridSize + column)];
+                const double neighborMean = 0.25 * (eastPlus + eastMinus + northPlus + northMinus);
+                maximumProminenceMeters = std::max(maximumProminenceMeters, std::abs(center - neighborMean));
+                maximumFiniteSlope = std::max(maximumFiniteSlope,
+                                              std::hypot(0.5 * (eastPlus - eastMinus), 0.5 * (northPlus - northMinus)));
+            }
+        }
+        glm::dvec2 analyticalAtStationary{0.0, 0.0};
+        static_cast<void>(evaluateCurvedPoint(0.0, 0.0, &analyticalAtStationary));
+        constexpr double step = 0.05;
+        const glm::dvec2 finiteAtStationary{
+            (evaluateCurvedPoint(step, 0.0) - evaluateCurvedPoint(-step, 0.0)) / (2.0 * step),
+            (evaluateCurvedPoint(0.0, step) - evaluateCurvedPoint(0.0, -step)) / (2.0 * step),
+        };
+        const double stationaryGradientError = glm::length(analyticalAtStationary - finiteAtStationary) /
+                                               std::max(glm::length(finiteAtStationary), 1.0e-3);
+        const double maximumSlopeDegrees = std::atan(maximumFiniteSlope) * (180.0 / std::numbers::pi);
+        if (!(maximumProminenceMeters < 1.5) || !(maximumSlopeDegrees < 70.0) || !(stationaryGradientError < 0.03)) {
+            std::fprintf(stderr,
+                         "[FAIL] FluvialCanyonTests: stationary-point stability failed "
+                         "(prominence=%.3f m maxSlope=%.1f deg gradErr=%.5f)\n",
+                         maximumProminenceMeters, maximumSlopeDegrees, stationaryGradientError);
+            return false;
+        }
     }
 
     // 8. Performance benchmark (sanitizer-safe regression ceilings).

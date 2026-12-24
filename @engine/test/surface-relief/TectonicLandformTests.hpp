@@ -288,6 +288,44 @@ namespace derivean::engine::test {
     quietHighPlateau.processSample.brittleDamage = 0.05f;
     const PlateauStatistics quietPlateauStatistics = measurePlateau(quietHighPlateau, 4'500.0);
 
+    // Flat elevated craton (+2,492 m ASL, thick 40 km crust, zero convergence/damage/shear, gentle 0.002 slope) must
+    // suppress orogen completely (gentle shield relief < 50 m, never a 500 m dome or bare grey crest blanket).
+    TectonicLandformQuery flatElevatedCraton = makeShieldQuery();
+    flatElevatedCraton.macroElevationMeters = 2'492.0;
+    flatElevatedCraton.elevationAboveWaterMeters = 1.0e6;
+    flatElevatedCraton.crustalThicknessMeters = 40'000.0;
+    flatElevatedCraton.deviatoricShearRatePerSecond = 0.0;
+    flatElevatedCraton.topographicGradientEast = 0.002;
+    flatElevatedCraton.topographicGradientNorth = 0.0;
+    flatElevatedCraton.processSample.signedConvergencePerSecond = 0.0f;
+    flatElevatedCraton.processSample.brittleDamage = 0.0f;
+    flatElevatedCraton.processSample.maximumIncidentEdgeDamage = 0.0f;
+    flatElevatedCraton.processSample.macroSlopeMagnitude = 0.002f;
+    const PlateauStatistics flatCratonStatistics = measurePlateau(flatElevatedCraton, 4'500.0);
+    double flatCratonMaximumAbsoluteMeters = 0.0;
+    {
+        core::Vector3Double eastCore{};
+        core::Vector3Double northCore{};
+        core::computeLocalEastNorthTangents(core::Vector3Double{flatElevatedCraton.unitDirection.x,
+                                                                flatElevatedCraton.unitDirection.y,
+                                                                flatElevatedCraton.unitDirection.z},
+                                            eastCore, northCore);
+        const glm::dvec3 eastAxis{eastCore.coordinateX, eastCore.coordinateY, eastCore.coordinateZ};
+        const glm::dvec3 northAxis{northCore.coordinateX, northCore.coordinateY, northCore.coordinateZ};
+        for (int row = -8; row <= 8; ++row) {
+            for (int column = -8; column <= 8; ++column) {
+                TectonicLandformQuery probe = flatElevatedCraton;
+                probe.unitDirection =
+                    glm::normalize(flatElevatedCraton.unitDirection + (static_cast<double>(column) * 900.0 * eastAxis +
+                                                                       static_cast<double>(row) * 900.0 * northAxis) /
+                                                                          flatElevatedCraton.planetRadiusMeters);
+                flatCratonMaximumAbsoluteMeters =
+                    std::max(flatCratonMaximumAbsoluteMeters,
+                             std::abs(evaluateTectonicMountainRelief(probe).elevationDeltaMeters));
+            }
+        }
+    }
+
     TectonicLandformQuery dryMartianRift = makeRiftQuery();
     dryMartianRift.macroElevationMeters = -1'500.0;
     dryMartianRift.elevationAboveWaterMeters = 1.0e6;
@@ -309,13 +347,19 @@ namespace derivean::engine::test {
         !(faultStatistics.maximumBrecciaWeight > 0.5f) ||
         !(riftStatistics.crossStrikeRootMeanSquareGradient > riftStatistics.alongStrikeRootMeanSquareGradient) ||
         !(quietPlateauStatistics.standardDeviationMeters < 0.35 * alpineStatistics.standardDeviationMeters) ||
-        !(dryRiftStatistics.standardDeviationMeters > 30.0) || !(dryPlainStatistics.standardDeviationMeters < 35.0)) {
+        !(flatCratonMaximumAbsoluteMeters < 50.0) || !(flatCratonStatistics.standardDeviationMeters < 30.0) ||
+        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) || !(dryRiftStatistics.standardDeviationMeters > 30.0) ||
+        !(dryPlainStatistics.standardDeviationMeters < 35.0)) {
         std::fprintf(stderr,
                      "[FAIL] TectonicLandformTests: plateau causality/zero-mean check failed "
-                     "(alpine mean=%.2f std=%.2f slope=%.1f quietPlateauStd=%.2f dryRiftStd=%.2f dryPlainStd=%.2f "
+                     "(alpine mean=%.2f std=%.2f slope=%.1f unglaciatedMean=%.2f quietPlateauStd=%.2f "
+                     "flatCratonMax=%.2f flatCratonStd=%.2f flatCratonBedrock=%.3f dryRiftStd=%.2f dryPlainStd=%.2f "
                      "riftAnisotropy=%.2f faultMean=%.2f breccia=%.2f)\n",
                      alpineStatistics.meanElevationMeters, alpineStatistics.standardDeviationMeters,
-                     alpineStatistics.maximumSlopeDegrees, quietPlateauStatistics.standardDeviationMeters,
+                     alpineStatistics.maximumSlopeDegrees, unglaciatedStatistics.meanElevationMeters,
+                     quietPlateauStatistics.standardDeviationMeters, flatCratonMaximumAbsoluteMeters,
+                     flatCratonStatistics.standardDeviationMeters,
+                     static_cast<double>(flatCratonStatistics.maximumBedrockBoost),
                      dryRiftStatistics.standardDeviationMeters, dryPlainStatistics.standardDeviationMeters,
                      riftStatistics.crossStrikeRootMeanSquareGradient /
                          std::max(riftStatistics.alongStrikeRootMeanSquareGradient, 1.0e-9),
@@ -584,12 +628,15 @@ namespace derivean::engine::test {
     const double shieldNanosecondsPerSample = measureNanoseconds(makeShieldQuery(), false);
     const double earlyOutNanosecondsPerSample = measureNanoseconds(moltenQuery, true);
 
-    std::printf("[tectonic-landform-tests] alpine mean=%.2f m standardDeviation=%.2f m slope=%.2f deg bedrock=%.3f "
-                "quietPlateauStd=%.2f m riftAnisotropy=%.2fx faultedAlpine=%.1f ns pureAlpine=%.1f ns shield=%.1f ns "
+    std::printf("[tectonic-landform-tests] alpine mean=%.2f m unglaciatedMean=%.2f m faultMean=%.2f m "
+                "standardDeviation=%.2f m slope=%.2f deg bedrock=%.3f quietPlateauStd=%.2f m flatCratonMax=%.2f m "
+                "flatCratonBedrock=%.3f riftAnisotropy=%.2fx faultedAlpine=%.1f ns pureAlpine=%.1f ns shield=%.1f ns "
                 "earlyOut=%.1f ns\n",
-                alpineStatistics.meanElevationMeters, alpineStatistics.standardDeviationMeters,
+                alpineStatistics.meanElevationMeters, unglaciatedStatistics.meanElevationMeters,
+                faultStatistics.meanElevationMeters, alpineStatistics.standardDeviationMeters,
                 alpineStatistics.maximumSlopeDegrees, static_cast<double>(alpineStatistics.maximumBedrockBoost),
-                quietPlateauStatistics.standardDeviationMeters,
+                quietPlateauStatistics.standardDeviationMeters, flatCratonMaximumAbsoluteMeters,
+                static_cast<double>(flatCratonStatistics.maximumBedrockBoost),
                 riftStatistics.crossStrikeRootMeanSquareGradient /
                     std::max(riftStatistics.alongStrikeRootMeanSquareGradient, 1.0e-9),
                 activeNanosecondsPerSample, pureOrogenNanosecondsPerSample, shieldNanosecondsPerSample,

@@ -172,11 +172,21 @@ struct ScalarTangentGradient {
                                  (gainDelta * sumValue) * effectiveCoherenceGradient};
 }
 
-// Exact C-infinity rational Lorentzian ridge r(x) = 1 / (1 + sharpness * x^2) with zero square-roots.
+// Exact C-infinity hybrid Lorentzian + squared angular ridge crease in (0, 1] for crisp faceted alpine crests.
 [[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal,
                                                                double sharpness) noexcept {
-    const double ridgeHeight = 1.0 / (1.0 + sharpness * signal.value * signal.value);
-    return {ridgeHeight, signal.gradientEastNorth * (-2.0 * sharpness * signal.value * ridgeHeight * ridgeHeight)};
+    const double scaledSquared = sharpness * signal.value * signal.value;
+    const double lorentzian = 1.0 / (1.0 + scaledSquared);
+    const double lorentzianSlope = -2.0 * sharpness * signal.value * lorentzian * lorentzian;
+    const double creaseRoot = std::sqrt(scaledSquared + tectonicRidgeCreaseFloorSquared);
+    const double inverseOnePlusRoot = 1.0 / (1.0 + creaseRoot);
+    const double angularBase = (1.0 + tectonicRidgeCreaseFloor) * inverseOnePlusRoot;
+    const double angular = angularBase * angularBase;
+    const double angularSlope = -2.0 * angular * (sharpness * signal.value) * inverseOnePlusRoot / creaseRoot;
+    constexpr double angularWeight = tectonicRidgeAngularWeight;
+    constexpr double lorentzianWeight = 1.0 - angularWeight;
+    return {lorentzianWeight * lorentzian + angularWeight * angular,
+            (lorentzianWeight * lorentzianSlope + angularWeight * angularSlope) * signal.gradientEastNorth};
 }
 
 } // namespace detail

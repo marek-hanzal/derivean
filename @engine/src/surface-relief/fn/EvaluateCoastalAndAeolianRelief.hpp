@@ -221,6 +221,10 @@ struct QuinticLatticeCell {
     return {(0.34 - root) + bevelWeight * signal.value, ((-signal.value / root) + bevelWeight) * signal.gradient};
 }
 
+[[nodiscard]] inline TangentJet evaluateSineJet(TangentJet phaseRadians) noexcept {
+    return {std::sin(phaseRadians.value), std::cos(phaseRadians.value) * phaseRadians.gradient};
+}
+
 [[nodiscard]] inline SphericalTangentFrame buildSphericalTangentFrame(const glm::dvec3& surfaceDirectionUnit,
                                                                       double planetRadiusMeters) noexcept {
     return buildSharedSphericalTangentFrame(surfaceDirectionUnit, planetRadiusMeters);
