@@ -43,7 +43,8 @@ namespace {
     double initialSkinTemperatureKelvin, double initialBulkTemperatureKelvin, double bulkTemperatureKelvin,
     double liquidMassFraction, double gravityMetersPerSecondSquared, double cellSpacingMeters,
     std::uint32_t gridSideCells, std::size_t cellIndex, std::span<const double> internalDischarges,
-    float breakingFoamFraction, glm::vec3 baseMatteAlbedoRgb) noexcept {
+    float breakingFoamFraction, glm::vec3 baseMatteAlbedoRgb,
+    const TileFourBorderDischarges* borderDischarges) noexcept {
     const WaterCellSurfaceOverlay waterOverlay = evaluateWaterFlowCellSurfaceOverlay(
         bedElevationMeters, mobileDepthMeters, submergedAbyssalDepthMeters, initialSkinTemperatureKelvin,
         initialBulkTemperatureKelvin, bulkTemperatureKelvin, baseMatteAlbedoRgb);
@@ -53,7 +54,7 @@ namespace {
     const ReconstructedCellVelocityAndConvergence velocitySample =
         isWetWaterCell ? reconstructCellCenterVelocityAndConvergence(mobileDepthMeters, gravityMetersPerSecondSquared,
                                                                      internalDischarges, gridSideCells,
-                                                                     cellSpacingMeters, row, column)
+                                                                     cellSpacingMeters, row, column, borderDischarges)
                        : ReconstructedCellVelocityAndConvergence{};
     return SampledCellOverlay{
         .surfaceElevationMeters = waterOverlay.surfaceElevationMeters,
@@ -116,8 +117,8 @@ OwnerTangentVelocityProjectionMatrix resolveOwnerVelocityRotationIntoTarget(
 }
 
 SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size_t cellIndex,
-                                        double fallbackGravityMetersPerSecondSquared,
-                                        double fallbackCellSpacingMeters) noexcept {
+                                        double fallbackGravityMetersPerSecondSquared, double fallbackCellSpacingMeters,
+                                        const TileFourBorderDischarges* borderDischarges) noexcept {
     if (view.hotPatch != nullptr) {
         const auto& patch = *view.hotPatch;
         const auto& cell = patch.state.cells[cellIndex];
@@ -139,11 +140,11 @@ SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size
                                            : 0.0;
             const float foamFraction =
                 cellIndex < patch.cellBreakingFoamFraction.size() ? patch.cellBreakingFoamFraction[cellIndex] : 0.0f;
-            return buildWaterCellOverlay(cell.bedElevationMeters, cell.mobileDepthMeters, submergedAbyssal, initialSkin,
-                                         initialBulk, cell.temperatureKelvin, cell.liquidMassFraction,
-                                         cell.gravityMetersPerSecondSquared, patch.cellSpacingMeters,
-                                         patch.gridSideCells, cellIndex,
-                                         patch.state.edgeUnitDischargesSquareMetersPerSecond, foamFraction, baseAlbedo);
+            return buildWaterCellOverlay(
+                cell.bedElevationMeters, cell.mobileDepthMeters, submergedAbyssal, initialSkin, initialBulk,
+                cell.temperatureKelvin, cell.liquidMassFraction, cell.gravityMetersPerSecondSquared,
+                patch.cellSpacingMeters, patch.gridSideCells, cellIndex,
+                patch.state.edgeUnitDischargesSquareMetersPerSecond, foamFraction, baseAlbedo, borderDischarges);
         }
         const double initialBulk = cellIndex < patch.cellInitialBulkTemperaturesKelvin.size()
                                        ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[cellIndex])
@@ -173,12 +174,12 @@ SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size
                                        : 0.0;
         const float foamFraction =
             cellIndex < archived.cellBreakingFoamFraction.size() ? archived.cellBreakingFoamFraction[cellIndex] : 0.0f;
-        return buildWaterCellOverlay(archived.cellBedElevationsMeters[cellIndex],
-                                     archived.cellMobileDepthsMeters[cellIndex], submergedAbyssal, initialSkin,
-                                     initialBulk, archived.cellTemperaturesKelvin[cellIndex],
-                                     archived.cellLiquidMassFractions[cellIndex], fallbackGravityMetersPerSecondSquared,
-                                     fallbackCellSpacingMeters, archived.gridSideCells, cellIndex,
-                                     archived.edgeUnitDischargesSquareMetersPerSecond, foamFraction, baseAlbedo);
+        return buildWaterCellOverlay(
+            archived.cellBedElevationsMeters[cellIndex], archived.cellMobileDepthsMeters[cellIndex], submergedAbyssal,
+            initialSkin, initialBulk, archived.cellTemperaturesKelvin[cellIndex],
+            archived.cellLiquidMassFractions[cellIndex], fallbackGravityMetersPerSecondSquared,
+            fallbackCellSpacingMeters, archived.gridSideCells, cellIndex,
+            archived.edgeUnitDischargesSquareMetersPerSecond, foamFraction, baseAlbedo, borderDischarges);
     }
     const double effectiveBulk =
         resolveEffectiveMagmaBulkTemperatureKelvin(archived.cellTemperaturesKelvin[cellIndex], 0.0, initialSkin);

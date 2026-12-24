@@ -1,32 +1,57 @@
 #include "surface-flow-patch/fn/InitializeAmbientOceanWaves.hpp"
 
-#include "matter/fn/MaterialTotals.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureCache.hpp"
 #include "surface-flow-patch/fn/EvaluateSurfaceFlowOpenBoundaryWaves.hpp"
+#include "surface-flow-patch/fn/RebalanceAmbientWaveVolume.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
 constexpr float minimumExposedAmbientWaveMask = 1.0e-4f;
-constexpr double minimumRetainedMobileDepthFraction = 0.10;
-constexpr std::uint32_t maximumVolumeRebalanceIterations = 12U;
+
+void recordInitialBorderAmbientWaveState(LocalSurfaceFlowPatch& patch, std::span<const float> exposureMask) {
+    const std::uint32_t side = patch.gridSideCells;
+    const std::size_t borderEntryCount = 4U * static_cast<std::size_t>(side);
+    auto& borderState = patch.initialBorderAmbientWaveState;
+    borderState.gridSideCells = side;
+    borderState.initialBorderWaveExposureFraction.assign(borderEntryCount, 0.0f);
+    borderState.initialBorderUnperturbedDepthMeters.assign(borderEntryCount, 0.0);
+    constexpr std::array<TileBorderSide, 4U> allBorderSides{TileBorderSide::West, TileBorderSide::East,
+                                                            TileBorderSide::North, TileBorderSide::South};
+    for (const TileBorderSide borderSide : allBorderSides) {
+        for (std::uint32_t slot = 0U; slot < side; ++slot) {
+            std::uint32_t row = 0U, column = 0U;
+            borderCellRowColumn(borderSide, slot, side, row, column);
+            const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+            const std::size_t borderIndex = borderAmbientWaveSlotIndex(borderSide, slot, side);
+            borderState.initialBorderWaveExposureFraction[borderIndex] = exposureMask[cellIndex];
+            borderState.initialBorderUnperturbedDepthMeters[borderIndex] =
+                patch.state.cells[cellIndex].mobileDepthMeters;
+        }
+    }
+}
 
 } // namespace
 
 void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
     patch.initializedWithAmbientOceanWaves = false;
+    patch.initialBorderAmbientWaveState = {};
     if (patch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || !patch.enableOpenBoundaryOceanWaves ||
         !patch.oceanWaveForcing.valid || !patch.sharedGraph || patch.gridSideCells < 2U) {
         return;
@@ -49,24 +74,23 @@ void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
     detail::computeOpenOceanConnectivityMaskFromWetMask(side, wetMask, connectedMask, frontierQueue);
 
     bool hasWaveDirection = false;
-    double projectedEast = 0.0;
-    double projectedSouth = 0.0;
+    double projectedEast = 0.0, projectedSouth = 0.0;
     detail::resolveProjectedWaveDirectionForAxes(patch.oceanWaveForcing, patch.eastAxisUnit, patch.southAxisUnit,
                                                  hasWaveDirection, projectedEast, projectedSouth);
     std::vector<float> exposureMask;
     computeCardinalWaveExposureField(side, connectedMask, hasWaveDirection, projectedEast, projectedSouth,
                                      exposureMask);
 
-    // 2. Evaluate bounded dispersive wave elevation delta and directional propagation flux on exposed wet cells.
-    std::vector<std::size_t> exposedCellIndices;
-    exposedCellIndices.reserve(cellCount);
+    // 2. Evaluate doubly-bounded dispersive wave elevation delta and propagation flux on exposed wet cells.
+    const auto& cellAreas = patch.sharedGraph->cellAreasSquareMeters;
+    std::vector<detail::AmbientWaveRebalanceEntry> rebalanceEntries;
+    rebalanceEntries.reserve(cellCount);
     std::vector<double> cellElevationDeltasMeters(cellCount, 0.0);
-    std::vector<double> cellMinimumDeltasMeters(cellCount, 0.0);
     std::vector<glm::dvec3> cellWaveFluxWorldMeters(cellCount, glm::dvec3{0.0, 0.0, 0.0});
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const float cellExposure = exposureMask[cellIndex];
+        const float rawExposure = exposureMask[cellIndex];
         const auto& cell = patch.state.cells[cellIndex];
-        if (!(cellExposure > minimumExposedAmbientWaveMask) ||
+        if (!(rawExposure > minimumExposedAmbientWaveMask) ||
             !(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
             continue;
         }
@@ -76,68 +100,34 @@ void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
                                                      boundedWaveFluxWorldMeters)) {
             continue;
         }
-        exposedCellIndices.push_back(cellIndex);
-        cellElevationDeltasMeters[cellIndex] = static_cast<double>(cellExposure) * boundedElevationMeters;
-        cellMinimumDeltasMeters[cellIndex] = -(1.0 - minimumRetainedMobileDepthFraction) * cell.mobileDepthMeters;
+        const double exposure = std::clamp(static_cast<double>(rawExposure), 0.0, 1.0);
+        const double lowerBoundMeters = -detail::ambientWaveLowerDepthFraction * exposure * cell.mobileDepthMeters;
+        const double upperBoundMeters = detail::ambientWaveUpperDepthFraction * exposure * cell.mobileDepthMeters;
+        const std::uint32_t row = static_cast<std::uint32_t>(cellIndex / side);
+        const std::uint32_t column = static_cast<std::uint32_t>(cellIndex % side);
+        const std::uint32_t borderDistanceCells = std::min({row, side - 1U - row, column, side - 1U - column});
+        const double interiorBorderTaper = simulation::math::evaluateSmoothStep(
+            detail::ambientWaveBorderTaperStartCells, detail::ambientWaveBorderTaperEndCells,
+            static_cast<double>(borderDistanceCells));
+        cellElevationDeltasMeters[cellIndex] =
+            std::clamp(exposure * boundedElevationMeters, lowerBoundMeters, upperBoundMeters);
         cellWaveFluxWorldMeters[cellIndex] = boundedWaveFluxWorldMeters;
+        rebalanceEntries.push_back(detail::AmbientWaveRebalanceEntry{
+            .cellIndex = cellIndex,
+            .areaSquareMeters = cellAreas[cellIndex],
+            .lowerBoundMeters = lowerBoundMeters,
+            .upperBoundMeters = upperBoundMeters,
+            .baseShiftFactorMeters =
+                exposure * std::min(cell.mobileDepthMeters, detail::ambientWaveRebalanceDepthCapMeters),
+            .interiorBorderTaper = interiorBorderTaper,
+        });
     }
-    if (exposedCellIndices.empty()) {
+    if (rebalanceEntries.empty() ||
+        !detail::rebalanceAmbientWaveElevationDeltas(rebalanceEntries, cellElevationDeltasMeters)) {
         return;
     }
 
-    // 3. Enforce exact area-weighted zero-mean elevation perturbation while clamping h_i + delta_i >= 0.10 * h_i
-    //    and rebalancing any floor residual onto deeper wet cells so total tile water volume is conserved < 1e-12 m^3.
-    const auto& cellAreas = patch.sharedGraph->cellAreasSquareMeters;
-    std::vector<std::uint8_t> cellActiveForRebalance(exposedCellIndices.size(), 1U);
-    world::CompensatedSum totalExposedAreaSum{};
-    for (const std::size_t cellIndex : exposedCellIndices) {
-        world::accumulate(totalExposedAreaSum, cellAreas[cellIndex]);
-    }
-    const double totalExposedAreaSquareMeters = world::combined(totalExposedAreaSum);
-    for (std::uint32_t iteration = 0U; iteration < maximumVolumeRebalanceIterations; ++iteration) {
-        world::CompensatedSum residualVolumeSum{};
-        world::CompensatedSum activeAreaSum{};
-        for (std::size_t listIndex = 0U; listIndex < exposedCellIndices.size(); ++listIndex) {
-            const std::size_t cellIndex = exposedCellIndices[listIndex];
-            const double areaSquareMeters = cellAreas[cellIndex];
-            world::accumulate(residualVolumeSum, areaSquareMeters * cellElevationDeltasMeters[cellIndex]);
-            if (cellActiveForRebalance[listIndex] != 0U) {
-                world::accumulate(activeAreaSum, areaSquareMeters);
-            }
-        }
-        const double residualVolumeCubicMeters = world::combined(residualVolumeSum);
-        const double activeAreaSquareMeters = world::combined(activeAreaSum);
-        if (std::abs(residualVolumeCubicMeters) <= 1.0e-14 * std::max(totalExposedAreaSquareMeters, 1.0) ||
-            !(activeAreaSquareMeters > 0.0)) {
-            break;
-        }
-        const double meanShiftMeters = residualVolumeCubicMeters / activeAreaSquareMeters;
-        bool anyNewlyClamped = false;
-        for (std::size_t listIndex = 0U; listIndex < exposedCellIndices.size(); ++listIndex) {
-            if (cellActiveForRebalance[listIndex] == 0U) {
-                continue;
-            }
-            const std::size_t cellIndex = exposedCellIndices[listIndex];
-            const double shiftedDeltaMeters = cellElevationDeltasMeters[cellIndex] - meanShiftMeters;
-            if (shiftedDeltaMeters <= cellMinimumDeltasMeters[cellIndex]) {
-                cellElevationDeltasMeters[cellIndex] = cellMinimumDeltasMeters[cellIndex];
-                cellActiveForRebalance[listIndex] = 0U;
-                anyNewlyClamped = true;
-            } else {
-                cellElevationDeltasMeters[cellIndex] = shiftedDeltaMeters;
-            }
-        }
-        if (!anyNewlyClamped &&
-            std::abs(residualVolumeCubicMeters) <= 1.0e-13 * std::max(totalExposedAreaSquareMeters, 1.0)) {
-            break;
-        }
-    }
-
-    for (const std::size_t cellIndex : exposedCellIndices) {
-        patch.state.cells[cellIndex].mobileDepthMeters += cellElevationDeltasMeters[cellIndex];
-    }
-
-    // 4. Initialize conservative wet-wet internal edge discharges matching EvaluateSurfaceFlowOpenBoundaryWaves.
+    // 3. Initialize internal edge discharges and border snapshots using unperturbed t = 0 depths before mutating cells.
     const auto& edges = patch.sharedGraph->edges;
     auto& discharges = patch.state.edgeUnitDischargesSquareMetersPerSecond;
     if (discharges.size() != edges.size()) {
@@ -149,12 +139,10 @@ void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
         const std::size_t secondIndex = edge.secondCellIndex;
         const double wetDepthMeters =
             computePairCellsWetDepthMeters(patch.state.cells[firstIndex], patch.state.cells[secondIndex]);
-        if (!(wetDepthMeters > 0.0)) {
-            continue;
-        }
         const double firstExposure = static_cast<double>(exposureMask[firstIndex]);
         const double secondExposure = static_cast<double>(exposureMask[secondIndex]);
-        if (!(0.5 * (firstExposure + secondExposure) > static_cast<double>(minimumExposedAmbientWaveMask))) {
+        if (!(wetDepthMeters > 0.0) ||
+            !(0.5 * (firstExposure + secondExposure) > static_cast<double>(minimumExposedAmbientWaveMask))) {
             continue;
         }
         const glm::dvec3 chordVector = patch.cellDirectionsUnit[secondIndex] - patch.cellDirectionsUnit[firstIndex];
@@ -162,7 +150,6 @@ void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
         if (!(chordLength > 1.0e-15)) {
             continue;
         }
-        const glm::dvec3 edgeNormalUnit = chordVector / chordLength;
         const glm::dvec3 weightedFluxWorldMeters = 0.5 * (firstExposure * cellWaveFluxWorldMeters[firstIndex] +
                                                           secondExposure * cellWaveFluxWorldMeters[secondIndex]);
         const double edgeGravityMetersPerSecondSquared =
@@ -171,44 +158,63 @@ void initializePatchAmbientOceanWaves(LocalSurfaceFlowPatch& patch) {
         const double waveCelerityMetersPerSecond =
             std::sqrt(std::max(edgeGravityMetersPerSecondSquared * wetDepthMeters, 0.0));
         const double waveDischargeSquareMetersPerSecond =
-            waveCelerityMetersPerSecond * glm::dot(edgeNormalUnit, weightedFluxWorldMeters);
+            waveCelerityMetersPerSecond * glm::dot(chordVector / chordLength, weightedFluxWorldMeters);
         const double maximumSubcriticalDischarge =
             defaultLocalFlowFlatherMaximumFroudeNumber * waveCelerityMetersPerSecond * wetDepthMeters;
-        discharges[edgeIndex] = std::clamp(discharges[edgeIndex] + waveDischargeSquareMetersPerSecond,
-                                           -maximumSubcriticalDischarge, maximumSubcriticalDischarge);
+        if (std::isfinite(waveDischargeSquareMetersPerSecond)) {
+            discharges[edgeIndex] = std::clamp(discharges[edgeIndex] + waveDischargeSquareMetersPerSecond,
+                                               -maximumSubcriticalDischarge, maximumSubcriticalDischarge);
+        }
     }
 
+    recordInitialBorderAmbientWaveState(patch, exposureMask);
+    for (const detail::AmbientWaveRebalanceEntry& entry : rebalanceEntries) {
+        patch.state.cells[entry.cellIndex].mobileDepthMeters += cellElevationDeltasMeters[entry.cellIndex];
+    }
     patch.initializedWithAmbientOceanWaves = true;
 }
 
 double combineCoupledSeamAmbientWaveDischarge(const LocalSurfaceFlowPatch& firstTile,
                                               const LocalSurfaceFlowPatch& secondTile, std::size_t firstIndex,
-                                              std::size_t secondIndex, glm::dvec3 edgeTangentUnit,
+                                              std::size_t secondIndex, float firstBorderExposureFraction,
+                                              float secondBorderExposureFraction, double firstUnperturbedDepthMeters,
+                                              double secondUnperturbedDepthMeters, glm::dvec3 edgeTangentUnit,
                                               double baseSeamDischargeSquareMetersPerSecond) noexcept {
-    const auto& firstCell = firstTile.state.cells[firstIndex];
-    const auto& secondCell = secondTile.state.cells[secondIndex];
-    const double wetDepthMeters = computePairCellsWetDepthMeters(firstCell, secondCell);
+    const double firstExposure = std::clamp(static_cast<double>(firstBorderExposureFraction), 0.0, 1.0);
+    const double secondExposure = std::clamp(static_cast<double>(secondBorderExposureFraction), 0.0, 1.0);
+    if (!(0.5 * (firstExposure + secondExposure) > static_cast<double>(minimumExposedAmbientWaveMask))) {
+        return baseSeamDischargeSquareMetersPerSecond;
+    }
+    simulation::surfaceFlow::SurfaceFlowCellState unperturbedFirstCell = firstTile.state.cells[firstIndex];
+    simulation::surfaceFlow::SurfaceFlowCellState unperturbedSecondCell = secondTile.state.cells[secondIndex];
+    unperturbedFirstCell.mobileDepthMeters = firstUnperturbedDepthMeters;
+    unperturbedSecondCell.mobileDepthMeters = secondUnperturbedDepthMeters;
+    const double wetDepthMeters = computePairCellsWetDepthMeters(unperturbedFirstCell, unperturbedSecondCell);
     if (!(wetDepthMeters > 0.0)) {
         return baseSeamDischargeSquareMetersPerSecond;
     }
-    double firstElevationMeters = 0.0;
-    double secondElevationMeters = 0.0;
+    double unusedElevationMeters = 0.0;
     glm::dvec3 firstFluxWorldMeters{0.0, 0.0, 0.0};
     glm::dvec3 secondFluxWorldMeters{0.0, 0.0, 0.0};
-    if (!evaluateBoundedPatchOceanWaveCellSample(firstTile, firstCell, firstIndex, 0.0, firstElevationMeters,
-                                                 firstFluxWorldMeters) ||
-        !evaluateBoundedPatchOceanWaveCellSample(secondTile, secondCell, secondIndex, 0.0, secondElevationMeters,
-                                                 secondFluxWorldMeters)) {
+    if ((firstExposure > static_cast<double>(minimumExposedAmbientWaveMask) &&
+         !evaluateBoundedPatchOceanWaveCellSample(firstTile, unperturbedFirstCell, firstIndex, 0.0,
+                                                  unusedElevationMeters, firstFluxWorldMeters)) ||
+        (secondExposure > static_cast<double>(minimumExposedAmbientWaveMask) &&
+         !evaluateBoundedPatchOceanWaveCellSample(secondTile, unperturbedSecondCell, secondIndex, 0.0,
+                                                  unusedElevationMeters, secondFluxWorldMeters))) {
         return baseSeamDischargeSquareMetersPerSecond;
     }
-    const double edgeGravity =
-        0.5 * (firstCell.gravityMetersPerSecondSquared + secondCell.gravityMetersPerSecondSquared);
+    const double edgeGravity = 0.5 * (unperturbedFirstCell.gravityMetersPerSecondSquared +
+                                      unperturbedSecondCell.gravityMetersPerSecondSquared);
     const double waveCelerity = std::sqrt(std::max(edgeGravity * wetDepthMeters, 0.0));
     const double maximumDischarge = defaultLocalFlowFlatherMaximumFroudeNumber * waveCelerity * wetDepthMeters;
-    const glm::dvec3 averageFluxWorldMeters = 0.5 * (firstFluxWorldMeters + secondFluxWorldMeters);
-    return std::clamp(baseSeamDischargeSquareMetersPerSecond +
-                          waveCelerity * glm::dot(edgeTangentUnit, averageFluxWorldMeters),
-                      -maximumDischarge, maximumDischarge);
+    const glm::dvec3 averageFluxWorldMeters =
+        0.5 * (firstExposure * firstFluxWorldMeters + secondExposure * secondFluxWorldMeters);
+    const double waveDischarge = waveCelerity * glm::dot(edgeTangentUnit, averageFluxWorldMeters);
+    if (!std::isfinite(waveDischarge)) {
+        return baseSeamDischargeSquareMetersPerSecond;
+    }
+    return std::clamp(baseSeamDischargeSquareMetersPerSecond + waveDischarge, -maximumDischarge, maximumDischarge);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

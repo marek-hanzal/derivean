@@ -36,9 +36,9 @@ struct SampledCellOverlay {
     const OwnerTileReadView& view, const WorldSurfaceFlowTileKey& ownerKey, double planetRadiusMeters,
     const LocalSurfaceFlowPatch& targetPatch) noexcept;
 
-[[nodiscard]] SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size_t cellIndex,
-                                                      double fallbackGravityMetersPerSecondSquared = 9.80665,
-                                                      double fallbackCellSpacingMeters = 2.0) noexcept;
+[[nodiscard]] SampledCellOverlay readOwnerCellOverlay(
+    const OwnerTileReadView& view, std::size_t cellIndex, double fallbackGravityMetersPerSecondSquared = 9.80665,
+    double fallbackCellSpacingMeters = 2.0, const TileFourBorderDischarges* borderDischarges = nullptr) noexcept;
 
 template <typename CellType, typename MemberPointer>
 [[nodiscard]] inline double blendFourCornerOverlayMember(const CellType& northWest, const CellType& northEast,

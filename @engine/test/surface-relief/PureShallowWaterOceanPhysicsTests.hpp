@@ -11,6 +11,7 @@
 #include "surface-flow-patch/fn/ReconstructSurfaceFlowVelocity.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-relief/PureShallowWaterOceanFixRegressionTests.hpp"
 #include "surface-relief/fn/EvaluateObstacleAwareWaterWaveOverlay.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "time/schema/SimulationClock.hpp"
@@ -451,7 +452,7 @@ namespace derivean::engine::test {
         }
     }
 
-    return true;
+    return verifyPureShallowWaterOceanFixRegressions(windySnapshot, oceanDirection, baseClock);
 }
 
 } // namespace derivean::engine::test

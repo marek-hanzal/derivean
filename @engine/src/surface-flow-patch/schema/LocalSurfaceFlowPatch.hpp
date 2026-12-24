@@ -6,6 +6,7 @@
 #include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
 #include "surface-flow-patch/schema/PatchOceanWaveForcingState.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
+#include "surface-flow-patch/schema/TileBorderAmbientWaveState.hpp"
 #include "surface-flow-patch/schema/TileCoriolisRotationCache.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
@@ -65,6 +66,7 @@ struct LocalSurfaceFlowPatch {
 
     QuiescentAmbientOceanReference quiescentAmbientReference{};
     PatchOceanWaveForcingState oceanWaveForcing{};
+    TileBorderAmbientWaveState initialBorderAmbientWaveState{};
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;

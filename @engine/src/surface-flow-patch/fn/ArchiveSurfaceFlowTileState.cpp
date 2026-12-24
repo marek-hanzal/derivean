@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InitializeAmbientOceanWaves.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
@@ -27,6 +28,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.impermeableBorderMask = patch.impermeableBorderMask;
     archived.lastAccessSequence = lastAccessSequence;
     archived.oceanWaveForcing = patch.oceanWaveForcing;
+    archived.initialBorderAmbientWaveState = patch.initialBorderAmbientWaveState;
     archived.cumulativeLedger = patch.cumulativeLedger;
 
     archived.cellBedElevationsMeters.resize(cellCount);
@@ -105,6 +107,11 @@ bool restoreArchivedSurfaceFlowTile(
     patch.initializedWithAmbientOceanWaves = archivedState.initializedWithAmbientOceanWaves;
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
     patch.oceanWaveForcing = archivedState.oceanWaveForcing;
+    if (tileBorderAmbientWaveStateValid(archivedState.initialBorderAmbientWaveState, patch.gridSideCells)) {
+        patch.initialBorderAmbientWaveState = archivedState.initialBorderAmbientWaveState;
+    } else {
+        patch.initialBorderAmbientWaveState = {};
+    }
     if (archivedState.cellBaseMatteAlbedosRgb.size() == expectedCells) {
         patch.cellBaseMatteAlbedosRgb = archivedState.cellBaseMatteAlbedosRgb;
     }

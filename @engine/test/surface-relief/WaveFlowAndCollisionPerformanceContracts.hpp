@@ -44,7 +44,7 @@
 namespace derivean::engine::test {
 namespace detail {
 
-[[nodiscard]] inline bool verifyWaveExposureCacheHysteresisAndAgeContract() {
+[[nodiscard]] inline bool verifyExactWetMaskWaveExposureCacheContract() {
     using namespace surfaceExplorer;
     using namespace surfaceFlowPatch;
 
@@ -75,51 +75,35 @@ namespace detail {
     computeSnapshotWaveExposureAndFoam(forcing, snapshot);
     const std::vector<float> baselineExposure = snapshot.waveExposureFraction;
 
-    // 1. Within < 0.25 s, swash cells oscillating inside [0.02, 0.08] m + <= 0.5% hard flips must hit the cache,
-    //    while breaking foam still updates fresh on the new steep surface crest.
-    snapshot.sessionElapsedSeconds = 0.05;
+    // 1. Varying mobile depths that keep the exact wet-mask (> 0.05 m) unchanged must hit the cache regardless of
+    //    sessionElapsedSeconds, while breaking foam still updates fresh on the new steep surface crest.
+    snapshot.sessionElapsedSeconds = 1.25;
     for (std::uint32_t row = 20U; row < 108U; ++row) {
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 60U] = 0.03f;
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 61U] = 0.07f;
-    }
-    for (std::uint32_t row = 30U; row < 50U; ++row) {
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 40U] = 0.0f;
+        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 60U] = 0.08f;
+        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 61U] = 0.02f;
     }
     snapshot.surfaceElevationMeters[static_cast<std::size_t>(64U) * side + 32U] = 1.6;
     computeSnapshotWaveExposureAndFoam(forcing, snapshot);
     if (snapshot.waveExposureFraction != baselineExposure ||
         !(snapshot.breakingFoamFraction[static_cast<std::size_t>(64U) * side + 32U] > 0.5f)) {
-        std::fprintf(stderr, "[FAIL] WaveExposureCache: hysteresis/flicker tolerance missed cache or stale foam\n");
+        std::fprintf(stderr, "[FAIL] WaveExposureCache: identical wet mask missed cache or produced stale foam\n");
         return false;
     }
 
-    // 2. When > 0.5% (> 81 cells on 128x128) cross hysteresis, exposure must recompute immediately even at < 0.25 s.
-    snapshot.sessionElapsedSeconds = 0.10;
-    for (std::uint32_t row = 10U; row < 118U; ++row) {
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 40U] = 0.0f;
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 41U] = 0.0f;
+    // 2. Flipping even a narrow 1-cell barrier across 0.05 m must invalidate and recompute immediately at any dt.
+    snapshot.sessionElapsedSeconds = 1.30;
+    for (std::uint32_t row = 30U; row < 50U; ++row) {
+        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 40U] = 0.04f;
     }
     computeSnapshotWaveExposureAndFoam(forcing, snapshot);
-    const std::vector<float> barrierExposure = snapshot.waveExposureFraction;
-    if (barrierExposure == baselineExposure || !(barrierExposure[static_cast<std::size_t>(64U) * side + 44U] < 0.10f)) {
-        std::fprintf(stderr, "[FAIL] WaveExposureCache: >0.5%% barrier change failed to recompute exposure\n");
+    const std::vector<float> narrowBarrierExposure = snapshot.waveExposureFraction;
+    if (narrowBarrierExposure == baselineExposure ||
+        !(narrowBarrierExposure[static_cast<std::size_t>(40U) * side + 44U] < 0.25f)) {
+        std::fprintf(stderr, "[FAIL] WaveExposureCache: narrow 1-cell barrier failed immediate recomputation\n");
         return false;
     }
 
-    // 3. After >= 0.25 s of simulation time, even a small (< 0.5%) topology change triggers a clean canonical refresh.
-    snapshot.sessionElapsedSeconds = 0.35;
-    for (std::uint32_t row = 60U; row < 68U; ++row) {
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 40U] = 4.0f;
-        snapshot.mobileDepthMeters[static_cast<std::size_t>(row) * side + 41U] = 4.0f;
-    }
-    computeSnapshotWaveExposureAndFoam(forcing, snapshot);
-    if (snapshot.waveExposureFraction == barrierExposure ||
-        !(snapshot.waveExposureFraction[static_cast<std::size_t>(64U) * side + 44U] > 0.50f)) {
-        std::fprintf(stderr, "[FAIL] WaveExposureCache: >=0.25 s age refresh failed to update exposure\n");
-        return false;
-    }
-
-    // 4. Rewinding simulation time to t = 0.0 s (deterministic replay) invalidates cache and reproduces baseline.
+    // 3. Reopening the barrier reproduces baseline bitwise identically, independent of timestamp or history.
     snapshot.sessionElapsedSeconds = 0.0;
     snapshot.surfaceElevationMeters.assign(cellCount, 0.0);
     snapshot.mobileDepthMeters.assign(cellCount, 4.0f);
@@ -133,7 +117,7 @@ namespace detail {
         return false;
     }
 
-    // 5. A non-finite (NaN) timestamp must never latch a poisoned cache entry onto subsequent finite timestamps.
+    // 4. A non-finite (NaN) timestamp must never interfere with exact wet-mask invalidation on subsequent calls.
     snapshot.sessionElapsedSeconds = std::numeric_limits<double>::quiet_NaN();
     computeSnapshotWaveExposureAndFoam(forcing, snapshot);
     snapshot.sessionElapsedSeconds = 0.05;
@@ -143,7 +127,7 @@ namespace detail {
     }
     computeSnapshotWaveExposureAndFoam(forcing, snapshot);
     if (!(snapshot.waveExposureFraction[static_cast<std::size_t>(64U) * side + 44U] < 0.10f)) {
-        std::fprintf(stderr, "[FAIL] WaveExposureCache: NaN timestamp latched stale cached exposure\n");
+        std::fprintf(stderr, "[FAIL] WaveExposureCache: NaN timestamp interfered with barrier recomputation\n");
         return false;
     }
     return true;
@@ -1034,7 +1018,7 @@ namespace detail {
 } // namespace detail
 
 [[nodiscard]] inline bool checkWaveFlowAndCollisionPerformanceContracts() {
-    return detail::verifyWaveExposureCacheHysteresisAndAgeContract() &&
+    return detail::verifyExactWetMaskWaveExposureCacheContract() &&
            detail::verifyParallelBaseOverlayAndTopUpCapContract() &&
            detail::verifySurfacePlayerCollisionWaterInvalidationContract() &&
            detail::verifySeismicBranchFissureAnchoringContract() &&
