@@ -8,6 +8,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -47,7 +48,9 @@ struct SurfacePlayerCollision::Resources {
     std::uint64_t currentBaseRevision = 0U;
     std::uint64_t currentRevision = 0U;
     std::uint64_t currentLocalFlowRevision = 0U;
+    bool currentLocalFlowAffectsSolidCollision = false;
     std::uint64_t currentLiveBolideLedgerRevision = 0U;
+    std::uint64_t completedTerrainRebuildCount = 0U;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
@@ -86,7 +89,8 @@ struct SurfacePlayerCollision::Resources {
     }
 
     void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
-                        glm::dvec2 center) {
+                        glm::dvec3 feetMeters) {
+        const glm::dvec2 center{feetMeters.x, feetMeters.z};
         const LocalSurfaceFlowSnapshot* activeFlow =
             (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
                 ? relief->localFlow.get()
@@ -100,16 +104,24 @@ struct SurfacePlayerCollision::Resources {
         const auto revision = relief ? relief->revision : 0U;
         const auto localFlowRevision = activeFlow ? activeFlow->patchRevision : 0U;
         const auto bolideLedgerRevision = activeBolideLedger ? activeBolideLedger->ledgerRevision : 0U;
+        const bool localFlowAffectsSolidCollision =
+            doesLocalSurfaceFlowAffectSolidCollision(explorer, relief, activeFlow, radiusMeters, feetMeters);
         const bool sameFrameAndBase = !invalidated && baseRevision == currentBaseRevision && explorer.up == chartUp &&
                                       explorer.east == chartEast && radiusMeters == chartRadiusMeters &&
                                       ((relief == nullptr) == (currentRelief == nullptr));
         const auto minimum = glm::ivec2(glm::floor(center / tileWidthMeters)) - SurfaceCollisionPatch::reach;
-        if (sameFrameAndBase && revision == currentRevision && localFlowRevision == currentLocalFlowRevision &&
-            bolideLedgerRevision == currentLiveBolideLedgerRevision && minimum == firstTile) {
+        const bool localFlowChanged = (localFlowAffectsSolidCollision || currentLocalFlowAffectsSolidCollision) &&
+                                      (localFlowRevision != currentLocalFlowRevision ||
+                                       localFlowAffectsSolidCollision != currentLocalFlowAffectsSolidCollision);
+        const bool bolideLedgerChanged = bolideLedgerRevision != currentLiveBolideLedgerRevision;
+        if (sameFrameAndBase && minimum == firstTile && !localFlowChanged && !bolideLedgerChanged) {
+            currentRelief = relief;
+            currentRevision = revision;
+            currentLocalFlowRevision = localFlowRevision;
+            currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
+            currentLiveBolideLedgerRevision = bolideLedgerRevision;
             return;
         }
-        const bool localFlowChanged = localFlowRevision != currentLocalFlowRevision;
-        const bool bolideLedgerChanged = bolideLedgerRevision != currentLiveBolideLedgerRevision;
         SurfaceCollisionPatch next;
         constexpr int width = SurfaceCollisionPatch::width;
         bool anyTileRebuilt = !sameFrameAndBase || minimum != firstTile;
@@ -164,6 +176,7 @@ struct SurfacePlayerCollision::Resources {
             currentRelief = relief;
             currentRevision = revision;
             currentLocalFlowRevision = localFlowRevision;
+            currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
             currentLiveBolideLedgerRevision = bolideLedgerRevision;
             return;
         }
@@ -182,11 +195,13 @@ struct SurfacePlayerCollision::Resources {
         currentBaseRevision = baseRevision;
         currentRevision = revision;
         currentLocalFlowRevision = localFlowRevision;
+        currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
         currentLiveBolideLedgerRevision = bolideLedgerRevision;
         chartUp = explorer.up;
         chartEast = explorer.east;
         chartRadiusMeters = radiusMeters;
         invalidated = false;
+        ++completedTerrainRebuildCount;
         world.OptimizeBroadPhase();
     }
 };
@@ -200,6 +215,10 @@ void SurfacePlayerCollision::invalidateTerrain() noexcept {
     resources_->invalidated = true;
 }
 
+std::uint64_t SurfacePlayerCollision::terrainRebuildCount() const noexcept {
+    return resources_->completedTerrainRebuildCount;
+}
+
 SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                           double radiusMeters, glm::dvec3 feetMeters,
                                                           glm::dvec3 horizontalMetersPerSecond,
@@ -207,7 +226,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
                                                           double verticalMetersPerSecond, bool jumping,
                                                           double gravityMetersPerSecondSquared, double seconds) {
     auto& resources = *resources_;
-    resources.refreshTerrain(explorer, relief, radiusMeters, {feetMeters.x, feetMeters.z});
+    resources.refreshTerrain(explorer, relief, radiusMeters, feetMeters);
     constexpr double maximumGroundedAltitudeMeters =
         maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerSkinMeters;
     const bool wasGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters;

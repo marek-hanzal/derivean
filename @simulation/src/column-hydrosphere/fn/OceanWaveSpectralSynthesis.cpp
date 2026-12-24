@@ -1,7 +1,7 @@
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 
 #include "column-hydrosphere/fn/OceanWavePatchCacheInternal.hpp"
-#include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
+#include "column-hydrosphere/fn/OceanWaveSharedPatchCache.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectrumTileBuilder.hpp"
 
 #include <algorithm>
@@ -9,39 +9,38 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
-#include <span>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
 struct OceanWaveThreadLocalWorkspace {
-    PreparedOceanWaveSeedBasis seedBasis{};
     double cachedPeakWavenumber = -1.0;
     QuantizedBinBlend cachedPeakBlend{};
     std::uint64_t accessCounter = 0U;
     std::size_t lastUsedSlot = 0U;
-    std::array<OceanWavePatchCacheEntry, oceanWavePatchCacheCapacity> patchEntries{};
+    std::array<OceanWaveThreadLocalPatchEntry, oceanWaveThreadLocalPointerCacheCapacity> patchEntries{};
 };
 
 namespace {
 
 [[nodiscard]] const OceanWaveSynthesizedPatch& acquireCachedOceanWavePatch(OceanWaveThreadLocalWorkspace& workspace,
                                                                            const OceanWavePatchCacheKey& key) noexcept {
-    OceanWavePatchCacheEntry& hotEntry = workspace.patchEntries[workspace.lastUsedSlot];
+    OceanWaveThreadLocalPatchEntry& hotEntry = workspace.patchEntries[workspace.lastUsedSlot];
     if (hotEntry.valid && hotEntry.key == key) {
         hotEntry.accessStamp = ++workspace.accessCounter;
-        return hotEntry.patch;
+        return *hotEntry.patch;
     }
 
     std::size_t victimSlot = 0U;
-    std::uint64_t oldestStamp = UINT64_MAX;
-    for (std::size_t slotIndex = 0U; slotIndex < oceanWavePatchCacheCapacity; ++slotIndex) {
-        OceanWavePatchCacheEntry& entry = workspace.patchEntries[slotIndex];
+    std::uint64_t oldestStamp = std::numeric_limits<std::uint64_t>::max();
+    for (std::size_t slotIndex = 0U; slotIndex < oceanWaveThreadLocalPointerCacheCapacity; ++slotIndex) {
+        OceanWaveThreadLocalPatchEntry& entry = workspace.patchEntries[slotIndex];
         if (entry.valid && entry.key == key) {
             entry.accessStamp = ++workspace.accessCounter;
             workspace.lastUsedSlot = slotIndex;
-            return entry.patch;
+            return *entry.patch;
         }
         if (!entry.valid) {
             victimSlot = slotIndex;
@@ -52,32 +51,13 @@ namespace {
         }
     }
 
-    OceanWavePatchCacheEntry& target = workspace.patchEntries[victimSlot];
-    const OceanWaveScaleGeometryTables& geometry = getOceanWaveScaleGeometryTables();
-    const double quantizedPeakWavenumber =
-        std::exp(static_cast<double>(key.peakWavenumberBin) * logarithmicPeakWavenumberBinWidth);
-    const double inverseRootPeakWavenumber = 1.0 / std::sqrt(quantizedPeakWavenumber);
-    const double quantizedWindAngleRadians =
-        (2.0 * std::numbers::pi) *
-        (static_cast<double>(key.windAngleBin) / static_cast<double>(windAngleQuantizationBinCount));
-    const double windCosine = std::cos(quantizedWindAngleRadians);
-    const double windSine = std::sin(quantizedWindAngleRadians);
-    const std::size_t faceIndex = static_cast<std::size_t>(key.faceIndex);
-
-    for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
-        const std::size_t modeCount = geometry.activeModeCounts[scaleIndex];
-        synthesizeSingleOceanWaveScaleGrid(
-            std::span<const OceanWaveSpectralModeGeometry>(geometry.activeModes[scaleIndex].data(), modeCount),
-            std::span<const OceanWaveComplexSample>(
-                workspace.seedBasis.complexGaussianDraws[faceIndex][scaleIndex].data(), modeCount),
-            inverseRootPeakWavenumber, windCosine, windSine, key.scaledElapsedTimeRootMeters,
-            target.patch.spatialAnalyticGrids[scaleIndex], target.patch.scalePopulated[scaleIndex]);
-    }
+    OceanWaveThreadLocalPatchEntry& target = workspace.patchEntries[victimSlot];
+    target.patch = acquireSharedOceanWaveSynthesizedPatch(key);
     target.valid = true;
     target.key = key;
     target.accessStamp = ++workspace.accessCounter;
     workspace.lastUsedSlot = victimSlot;
-    return target.patch;
+    return *target.patch;
 }
 
 template <typename PatchVisitor>
@@ -85,7 +65,6 @@ void visitBlendedOceanWaveFacePatches(OceanWaveThreadLocalWorkspace& workspace, 
                                       std::uint8_t faceIndex, double faceBlendWeight, double windAngleRadians,
                                       double peakWavenumberRadiansPerMeter, double scaledElapsedTimeRootMeters,
                                       PatchVisitor&& patchVisitor) noexcept {
-    ensurePreparedOceanWaveSeedBasis(workspace.seedBasis, planetSeed);
     if (workspace.cachedPeakWavenumber != peakWavenumberRadiansPerMeter) {
         workspace.cachedPeakWavenumber = peakWavenumberRadiansPerMeter;
         workspace.cachedPeakBlend = computeSmoothQuantizedBinBlend(

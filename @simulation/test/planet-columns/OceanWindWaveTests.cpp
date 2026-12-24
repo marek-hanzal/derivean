@@ -8,6 +8,7 @@
 #include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
 #include "column-hydrosphere/fn/ExportOceanWaveGpuField.hpp"
 #include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
+#include "column-hydrosphere/fn/OceanWaveSharedPatchCache.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 #include "column-hydrosphere/fn/PrepareDispersiveOceanWaveEvaluation.hpp"
 #include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
@@ -729,6 +730,141 @@ bool checkOceanWindWaveCoreLaws() {
         });
         for (std::size_t sampleIndex = 0U; sampleIndex < threadedSampleCount; ++sampleIndex) {
             passed &= (serialElevations[sampleIndex] == parallelElevations[sampleIndex]);
+        }
+
+        // 12. Precomputed log-depth shoaling/Stokes transfer lookup table matches exact 16-band quadrature within
+        //     < 5e-4 m across coastal depths [0.05 m, 488 m], explicitly including 19 m and 42 m continental shelf.
+        {
+            double maximumTransferHeightErrorMeters = 0.0;
+            double maximumElevationErrorMeters = 0.0;
+            detail::PreparedJonswapQuadratureCache lookupCache{};
+            detail::PreparedJonswapQuadratureCache exactCache{};
+            const std::array<double, 4U> testPeriodsSeconds{4.5, 8.5, 11.5, 15.0};
+            const std::array<double, 3U> testSignificantHeightsMeters{0.8, 2.8, 4.5};
+            const std::array<double, 2U> testGravitiesMetersPerSecondSquared{3.72, 9.80665};
+            const std::array<double, 12U> keyDepthsMeters{0.06, 0.25, 0.75, 1.5,  4.5,   10.0,
+                                                          19.0, 27.5, 42.0, 85.0, 200.0, 450.0};
+            const detail::OceanWaveTwoScaleAnalyticSample referenceAnalytic{
+                .swellElevationNormalized = 1.15,
+                .swellHilbertNormalized = -0.35,
+                .chopElevationNormalized = 0.72,
+                .chopHilbertNormalized = 0.48,
+            };
+            for (const double gravity : testGravitiesMetersPerSecondSquared) {
+                for (const double periodSeconds : testPeriodsSeconds) {
+                    for (const double significantHeightMeters : testSignificantHeightsMeters) {
+                        for (const double depthMeters : keyDepthsMeters) {
+                            DispersiveOceanWaveQuery coastalQuery = deepQuery;
+                            coastalQuery.surfaceGravityMetersPerSecondSquared = gravity;
+                            coastalQuery.peakWavePeriodSeconds = periodSeconds;
+                            coastalQuery.significantWaveHeightMeters = significantHeightMeters;
+                            coastalQuery.localWaterDepthMeters = depthMeters;
+                            coastalQuery.filterWidthMeters = 0.25;
+
+                            const auto lookupTransfer = detail::evaluateOceanWaveSpectralTransfer(
+                                lookupCache, coastalQuery, 0.25, false, false);
+                            detail::ensurePreparedJonswapQuadratureCache(exactCache, periodSeconds, gravity, 0.25);
+                            detail::OceanWaveSpectralTransferResult exactTransfer{};
+                            exactTransfer.peakWavenumberRadiansPerMeter = exactCache.peakWavenumberRadiansPerMeter;
+                            exactTransfer.rootSurfaceGravity = exactCache.rootSurfaceGravity;
+                            const bool exactValid = detail::evaluateExactBandQuadratureSpectralTransfer(
+                                exactCache, coastalQuery, false, false, exactTransfer);
+                            exactTransfer.breakingAmplitudeScale =
+                                (exactTransfer.breakingLimitMeters > 0.0 &&
+                                 exactTransfer.rawShoaledSignificantHeightMeters > exactTransfer.breakingLimitMeters)
+                                    ? (exactTransfer.breakingLimitMeters /
+                                       exactTransfer.rawShoaledSignificantHeightMeters)
+                                    : 1.0;
+
+                            if (!lookupTransfer.valid || !exactValid) {
+                                passed = false;
+                                continue;
+                            }
+                            const auto evaluateEffectiveElevation =
+                                [&](const detail::OceanWaveSpectralTransferResult& transfer) noexcept {
+                                    const double shorelineTaper =
+                                        depthMeters >= 0.35 ? 1.0
+                                                            : math::evaluateSmoothStep(minimumOceanWaveWaterDepthMeters,
+                                                                                       0.35, depthMeters);
+                                    const double multiplier = transfer.breakingAmplitudeScale * shorelineTaper;
+                                    const double effectiveHeight =
+                                        transfer.rawShoaledSignificantHeightMeters * multiplier;
+                                    const double swellRoot = multiplier * transfer.swellRootVarianceMeters;
+                                    const double chopRoot = multiplier * transfer.chopRootVarianceMeters;
+                                    const double linearMeters = swellRoot * referenceAnalytic.swellElevationNormalized +
+                                                                chopRoot * referenceAnalytic.chopElevationNormalized;
+                                    const double hilbertMeters = swellRoot * referenceAnalytic.swellHilbertNormalized +
+                                                                 chopRoot * referenceAnalytic.chopHilbertNormalized;
+                                    const double stokesCoefficient =
+                                        std::min(0.5 * transfer.meanLocalWavenumber * transfer.meanStokesFactor,
+                                                 maximumStokesSecondHarmonicAmplitudeRatio /
+                                                     std::max(0.5 * effectiveHeight, 0.15));
+                                    const double rawElevation =
+                                        linearMeters + stokesCoefficient * (linearMeters * linearMeters -
+                                                                            hilbertMeters * hilbertMeters);
+                                    return std::clamp(rawElevation, -0.45 * depthMeters,
+                                                      std::max(0.75 * transfer.breakingLimitMeters, 0.25));
+                                };
+
+                            const double lookupHeight = lookupTransfer.rawShoaledSignificantHeightMeters *
+                                                        lookupTransfer.breakingAmplitudeScale;
+                            const double exactHeight =
+                                exactTransfer.rawShoaledSignificantHeightMeters * exactTransfer.breakingAmplitudeScale;
+                            maximumTransferHeightErrorMeters =
+                                std::max(maximumTransferHeightErrorMeters, std::abs(lookupHeight - exactHeight));
+                            maximumElevationErrorMeters = std::max(maximumElevationErrorMeters,
+                                                                   std::abs(evaluateEffectiveElevation(lookupTransfer) -
+                                                                            evaluateEffectiveElevation(exactTransfer)));
+                        }
+                    }
+                }
+            }
+            if (!(maximumTransferHeightErrorMeters < 5.0e-4) || !(maximumElevationErrorMeters < 5.0e-4)) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: shallow transfer lookup accuracy exceeded 5e-4 m "
+                             "(maxHeightError=%.6f m maxElevationError=%.6f m)\n",
+                             maximumTransferHeightErrorMeters, maximumElevationErrorMeters);
+                passed = false;
+            }
+        }
+
+        // 13. Shared per-tick read-only wave-field synthesis cache deduplicates concurrent 12-thread misses on a fresh
+        //     elapsedSeconds tick and reuses the exact synthesized tiles inside exportOceanWaveGpuFieldSnapshot.
+        {
+            DispersiveOceanWaveQuery freshTickQuery = deepQuery;
+            freshTickQuery.elapsedSeconds = 912.345;
+            freshTickQuery.localWaterDepthMeters = 19.0;
+            freshTickQuery.significantWaveHeightMeters = 2.8;
+            freshTickQuery.peakWavePeriodSeconds = 9.2;
+            freshTickQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+            freshTickQuery.surfaceDirectionUnit = {1.0, 0.0, 0.0};
+
+            const std::uint64_t synthesisCountBefore = detail::readSharedOceanWavePatchSynthesisCount();
+            constexpr std::size_t concurrentWorkerCount = 12U;
+            std::vector<double> workerElevations(concurrentWorkerCount, 0.0);
+            core::WorkQueue twelveThreadQueue(concurrentWorkerCount);
+            twelveThreadQueue.runBatch(concurrentWorkerCount, [&](std::size_t workerIndex) {
+                workerElevations[workerIndex] = evaluateDispersiveOceanWaveSurface(freshTickQuery).elevationDeltaMeters;
+            });
+            const std::uint64_t synthesisCountAfterWorkers = detail::readSharedOceanWavePatchSynthesisCount();
+            const OceanWaveGpuFieldSnapshot gpuFieldAtSameTick = exportOceanWaveGpuFieldSnapshot(freshTickQuery);
+            const std::uint64_t synthesisCountAfterGpuExport = detail::readSharedOceanWavePatchSynthesisCount();
+
+            bool allWorkersBitExact = true;
+            for (std::size_t workerIndex = 1U; workerIndex < concurrentWorkerCount; ++workerIndex) {
+                allWorkersBitExact &= (workerElevations[workerIndex] == workerElevations[0U]);
+            }
+            const std::uint64_t synthesizedPatchesForTick = synthesisCountAfterWorkers - synthesisCountBefore;
+            const std::uint64_t extraSynthesesForGpuExport = synthesisCountAfterGpuExport - synthesisCountAfterWorkers;
+            if (!allWorkersBitExact || !gpuFieldAtSameTick.active || synthesizedPatchesForTick == 0U ||
+                synthesizedPatchesForTick > 4U || extraSynthesesForGpuExport != 0U) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: shared cache deduplication failed "
+                             "(bitExact=%d workerSyntheses=%llu gpuExtraSyntheses=%llu)\n",
+                             allWorkersBitExact ? 1 : 0, static_cast<unsigned long long>(synthesizedPatchesForTick),
+                             static_cast<unsigned long long>(extraSynthesesForGpuExport));
+                passed = false;
+            }
         }
     }
 

@@ -46,12 +46,10 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     }
     if (preparedSurfaceFlowDomainExceedsSyncTopUpBudget(completed->domain, completed->tileKey,
                                                         surfaceFlow_.store->sessionElapsedSeconds)) {
-        if (const auto status = read(); matchesFlowStoreSnapshot(status.snapshot, *surfaceFlow_.store)) {
-            if (auto bundle = archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlow_.store, completed->domain);
-                bundle) {
-                surfaceFlow_.catchUpWorker->requestCatchUp(status.snapshot, completed->tileKey, std::move(*bundle),
-                                                           surfaceFlow_.store->sessionElapsedSeconds, false);
-            }
+        if (surfaceFlow_.catchUpWorker) {
+            surfaceFlow_.catchUpWorker->requestPreparedDomainTopUp(completed->tileKey, completed->domainIdentityKey,
+                                                                   std::move(completed->domain),
+                                                                   surfaceFlow_.store->sessionElapsedSeconds);
         }
         return false;
     }

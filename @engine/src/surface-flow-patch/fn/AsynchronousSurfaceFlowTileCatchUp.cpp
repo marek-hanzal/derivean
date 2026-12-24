@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
@@ -122,7 +123,8 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
             primaryPatch.lastSimulationClock = (*referenceWetTile)->lastSimulationClock;
             if (primaryPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
                 std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-                static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache));
+                static_cast<void>(
+                    populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, nullptr, workQueue));
             }
         } else {
             primaryPatch.hasActiveNeighborhoodFlow = false;
@@ -151,6 +153,33 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
             memberPatch->completedCanonicalSubsteps = targetSubsteps;
             memberPatch->localElapsedSeconds = safeTargetSeconds;
             memberPatch->lastSimulationClock = simulation::time::advanceSimulationClock(baseClock, safeTargetSeconds);
+        }
+    }
+
+    if (!activeDomainTiles.empty()) {
+        std::vector<LocalSurfaceFlowPatch*> reachableOverlayTargets;
+        reachableOverlayTargets.reserve(activeDomainTiles.size());
+        for (LocalSurfaceFlowPatch* memberPatch : activeDomainTiles) {
+            const bool alignedWithPrimaryCorridor =
+                memberPatch->tileKey.cubeFaceIndex == tileKey.cubeFaceIndex &&
+                (memberPatch->tileKey.tileHorizontalIndex == tileKey.tileHorizontalIndex ||
+                 memberPatch->tileKey.tileVerticalIndex == tileKey.tileVerticalIndex);
+            if (alignedWithPrimaryCorridor && memberPatch->usesCubeFaceLattice &&
+                memberPatch->neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
+                reachableOverlayTargets.push_back(memberPatch);
+            }
+        }
+        if (!reachableOverlayTargets.empty()) {
+            const auto sharedElevationSampler =
+                surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
+            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            for (LocalSurfaceFlowPatch* targetPatch : reachableOverlayTargets) {
+                if (cancellation.stop_requested()) {
+                    return std::unexpected("Surface-flow domain catch-up cancelled");
+                }
+                static_cast<void>(populateNeighborhoodBaseOverlay(*targetPatch, planetSnapshot, columnCache,
+                                                                  &sharedElevationSampler, workQueue));
+            }
         }
     }
 

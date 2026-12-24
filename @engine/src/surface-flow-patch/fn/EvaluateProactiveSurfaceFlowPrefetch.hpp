@@ -23,7 +23,7 @@ inline constexpr double proactivePrefetchLookaheadSeconds = 12.0;
 inline constexpr double proactivePrefetchMinimumLookaheadMeters = 64.0;
 inline constexpr double proactivePrefetchMaximumLookaheadMeters = 160.0;
 inline constexpr double proactivePrefetchBorderProximityMeters = 56.0;
-inline constexpr double proactivePrefetchKeepWarmLagSeconds = 0.50;
+inline constexpr double proactivePrefetchKeepWarmLagSeconds = 0.09;
 
 struct ProactiveSurfaceFlowPrefetchDecision {
     bool shouldRequestPrefetch = false;

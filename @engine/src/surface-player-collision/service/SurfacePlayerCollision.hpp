@@ -2,6 +2,7 @@
 
 #include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
 
+#include <cstdint>
 #include <memory>
 
 namespace derivean::engine::surfaceExplorer {
@@ -18,6 +19,7 @@ class SurfacePlayerCollision {
     SurfacePlayerCollision& operator=(const SurfacePlayerCollision&) = delete;
 
     void invalidateTerrain() noexcept;
+    [[nodiscard]] std::uint64_t terrainRebuildCount() const noexcept;
     [[nodiscard]] SurfacePlayerCollisionResult move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                     double radiusMeters, glm::dvec3 feetMeters,
                                                     glm::dvec3 horizontalMetersPerSecond,

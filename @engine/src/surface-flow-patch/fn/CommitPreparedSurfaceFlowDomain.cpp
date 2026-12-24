@@ -109,7 +109,8 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
         if (planetSnapshot != nullptr && activePatch.usesCubeFaceLattice &&
             activePatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-            static_cast<void>(populateNeighborhoodBaseOverlay(activePatch, *planetSnapshot, columnCache));
+            static_cast<void>(
+                populateNeighborhoodBaseOverlay(activePatch, *planetSnapshot, columnCache, nullptr, workQueue));
         }
         static_cast<void>(
             publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision, workQueue));

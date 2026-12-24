@@ -30,7 +30,7 @@ void initializeLocalSurfaceFlowPatch(
     const simulation::time::SimulationClock& initialClock,
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph, std::uint64_t explicitPatchRevision,
     bool publishInitialSnapshot, bool populateBaseOverlay,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue) {
     resetPatchToInactive(patch);
     const auto* columns = planetSnapshot.columns();
     if (columns == nullptr || !columns->grid) {
@@ -153,7 +153,8 @@ void initializeLocalSurfaceFlowPatch(
     patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
     markCommittedTileStateDigest(patch);
     if (isCanonicalWorldTile && populateBaseOverlay) {
-        static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation));
+        static_cast<void>(
+            populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation, workQueue));
     }
     if (publishInitialSnapshot) {
         patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);
