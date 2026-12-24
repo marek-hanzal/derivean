@@ -198,12 +198,13 @@ struct StreamPowerActivitySample {
 
 struct AlluvialAggradationResult {
     DualScalar valleyFloorFlattening{};
-    DualScalar effectiveAggradationWeight{};
+    double appliedAggradationWeight = 0.0;
     DualScalar aggradationDelta{};
 };
 
 // Exact product-rule alluvial aggradation on humid flat valley floors applied BEFORE base-level head clamping and
-// incision; coastal aggradation is gated by basin-floor height above water so relief damping never crosses sea level.
+// incision; restricts damping to positive local tectonic relief via C1 f(T) = T^2 / (T + R) (exact 0 for T <= 0,
+// f'(T) in (0, 1)) so rift grabens, fault footwalls, and shield swales never lift into raised river viaducts.
 [[nodiscard]] inline AlluvialAggradationResult evaluateAlluvialValleyFloorAggradation(
     DualScalar trunkDistance, ScalarSlopePair preAggradationActivity, glm::dvec2 unaggradedGradient,
     DualScalar localTectonic, DualScalar macroPlusBasin, double baseLevel, bool hasNearbyWaterBaseLevel,
@@ -231,11 +232,18 @@ struct AlluvialAggradationResult {
     }
     const DualScalar effectiveWeight =
         (fluvialCanyon::valleyFloorAggradationAttenuation * shoreSafety) * valleyFloorFlattening;
+    if (!(effectiveWeight.value > 0.0) || !(localTectonic.value > 0.0)) {
+        return {valleyFloorFlattening, 0.0, {}};
+    }
+    constexpr double reliefScaleMeters = fluvialCanyon::valleyFloorAggradationPositiveReliefScaleMeters;
+    const double denominatorMeters = localTectonic.value + reliefScaleMeters;
+    const double scaleRatio = reliefScaleMeters / denominatorMeters;
+    const double positiveSlopeFactor = 1.0 - scaleRatio * scaleRatio;
+    const DualScalar positiveLocalTectonic{(localTectonic.value * localTectonic.value) / denominatorMeters,
+                                           positiveSlopeFactor * localTectonic.gradientEastNorth};
     const DualScalar aggradationDelta =
-        effectiveWeight.value > 0.0
-            ? DualScalar{-effectiveWeight.value, -effectiveWeight.gradientEastNorth} * localTectonic
-            : DualScalar{};
-    return {valleyFloorFlattening, effectiveWeight, aggradationDelta};
+        DualScalar{-effectiveWeight.value, -effectiveWeight.gradientEastNorth} * positiveLocalTectonic;
+    return {valleyFloorFlattening, effectiveWeight.value * positiveSlopeFactor, aggradationDelta};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail::fluvial

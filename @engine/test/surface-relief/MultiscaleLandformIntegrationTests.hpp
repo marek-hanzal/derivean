@@ -1568,6 +1568,176 @@ namespace derivean::engine::test {
                                  minimumRiverOffsetBelowBasinFloorMeters);
                     return false;
                 }
+
+                // 8b-ii. Negative local-tectonic anti-viaduct regression across rift+fault graben, flat faulted
+                //        footwall plain, and calm humid shield swale, plus C1 gradient parity across T ≈ 0 scarp.
+                const auto verifyNegativeLocalTectonicAntiViaduct =
+                    [&](const char* regimeLabel, const surfaceExplorer::SurfaceProcessReliefFields& regimeFields,
+                        const std::array<float, 3U>& regimeDamage, double macroElevationMeters,
+                        double regionalSlopeEast, double crustalThicknessMeters, double gridSpacingMeters,
+                        double negativeThresholdMeters, bool verifyZeroCrossingGradient) -> bool {
+                    int negativeFloorSamples = 0;
+                    int negativeRiverSamples = 0;
+                    double maximumLiftAbovePreFluvialMeters = -1.0e9;
+                    double minimumRiverDropBelowFloorMeters = 1.0e9;
+                    bool foundZeroCrossingProbe = false;
+                    glm::dvec3 zeroCrossingDirection = cratonOrigin;
+                    double zeroCrossingAnalyticalSlope = 0.0;
+                    for (int row = -18; row <= 18; ++row) {
+                        for (int column = -18; column <= 18; ++column) {
+                            const glm::dvec3 direction = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                                cratonExplorer, {static_cast<double>(column) * gridSpacingMeters / radiusMeters, 1.0,
+                                                 static_cast<double>(row) * gridSpacingMeters / radiusMeters}));
+                            surfaceExplorer::SurfaceProcessPointSample resolvedProcess{};
+                            double elevation = macroElevationMeters;
+                            const auto evaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                                surfaceExplorer::MultiscaleLandformReliefInputs{
+                                    .processFields = &regimeFields,
+                                    .cellPlasticDamages = regimeDamage,
+                                    .cellLiquidMassFractions = zeroLiquid,
+                                    .hydrosphere = nullptr,
+                                    .hasAuthoritativeSurfaceWater = false,
+                                    .vertexCellIndices = {0U, 1U, 2U},
+                                    .barycentricWeights = {0.34, 0.33, 0.33},
+                                    .surfaceDirectionUnit = direction,
+                                    .planetRadiusMeters = radiusMeters,
+                                    .planetSeed = 42U,
+                                    .surfaceTemperatureKelvin = 288.0,
+                                },
+                                elevation, &resolvedProcess);
+                            const auto tectonic =
+                                surfaceExplorer::evaluateTectonicMountainRelief(surfaceExplorer::TectonicLandformQuery{
+                                    .unitDirection = direction,
+                                    .planetRadiusMeters = radiusMeters,
+                                    .planetSeed = 42U,
+                                    .macroElevationMeters = macroElevationMeters,
+                                    .elevationAboveWaterMeters = 1.0e6,
+                                    .surfaceTemperatureKelvin = 288.0,
+                                    .processSample = resolvedProcess,
+                                    .crustalThicknessMeters = crustalThicknessMeters,
+                                    .principalStrikeEast = 1.0,
+                                    .principalStrikeNorth = 0.0,
+                                    .topographicGradientEast = regionalSlopeEast,
+                                    .topographicGradientNorth = 0.0,
+                                });
+                            const double localTectonic =
+                                tectonic.elevationDeltaMeters - tectonic.basinFloorOffsetMeters;
+                            const double preFluvialElevation = macroElevationMeters + tectonic.elevationDeltaMeters;
+                            const bool isFlatNegativeFloor =
+                                localTectonic < negativeThresholdMeters &&
+                                (glm::length(tectonic.analyticalGradientEastNorth) < 0.25 ||
+                                 evaluation.alluvialFloorWeight > 0.0f);
+                            if (isFlatNegativeFloor) {
+                                ++negativeFloorSamples;
+                                const double deltaFromPreFluvial = elevation - preFluvialElevation;
+                                maximumLiftAbovePreFluvialMeters =
+                                    std::max(maximumLiftAbovePreFluvialMeters, deltaFromPreFluvial);
+                                if (evaluation.alluvialFloorWeight > 0.40f) {
+                                    ++negativeRiverSamples;
+                                    minimumRiverDropBelowFloorMeters =
+                                        std::min(minimumRiverDropBelowFloorMeters, deltaFromPreFluvial);
+                                }
+                            }
+                            if (verifyZeroCrossingGradient && !foundZeroCrossingProbe && localTectonic > 1.0 &&
+                                localTectonic < 18.0 && evaluation.alluvialFloorWeight > 0.20f &&
+                                evaluation.combinedSlopeMagnitude > 0.015) {
+                                foundZeroCrossingProbe = true;
+                                zeroCrossingDirection = direction;
+                                zeroCrossingAnalyticalSlope = evaluation.combinedSlopeMagnitude;
+                            }
+                        }
+                    }
+                    double zeroCrossingError = 0.0;
+                    if (verifyZeroCrossingGradient) {
+                        if (!foundZeroCrossingProbe) {
+                            std::fprintf(stderr,
+                                         "[FAIL] MultiscaleLandformIntegrationTests: %s zero-crossing probe not "
+                                         "found\n",
+                                         regimeLabel);
+                            return false;
+                        }
+                        const auto probeFrame = surfaceExplorer::detail::buildSharedSphericalTangentFrame(
+                            zeroCrossingDirection, radiusMeters);
+                        const auto sampleProbe = [&](double eastMeters, double northMeters) -> double {
+                            double elevation = macroElevationMeters + regionalSlopeEast * eastMeters;
+                            static_cast<void>(surfaceExplorer::applyMultiscaleLandformRelief(
+                                surfaceExplorer::MultiscaleLandformReliefInputs{
+                                    .processFields = &regimeFields,
+                                    .cellPlasticDamages = regimeDamage,
+                                    .cellLiquidMassFractions = zeroLiquid,
+                                    .hydrosphere = nullptr,
+                                    .hasAuthoritativeSurfaceWater = false,
+                                    .vertexCellIndices = {0U, 1U, 2U},
+                                    .barycentricWeights = {0.34, 0.33, 0.33},
+                                    .surfaceDirectionUnit = glm::normalize(
+                                        probeFrame.normalUnit + (eastMeters / radiusMeters) * probeFrame.eastUnit +
+                                        (northMeters / radiusMeters) * probeFrame.northUnit),
+                                    .planetRadiusMeters = radiusMeters,
+                                    .planetSeed = 42U,
+                                    .surfaceTemperatureKelvin = 288.0,
+                                },
+                                elevation));
+                            return elevation;
+                        };
+                        const double finiteSlope =
+                            std::hypot((sampleProbe(0.05, 0.0) - sampleProbe(-0.05, 0.0)) / 0.10,
+                                       (sampleProbe(0.0, 0.05) - sampleProbe(0.0, -0.05)) / 0.10);
+                        zeroCrossingError =
+                            std::abs(zeroCrossingAnalyticalSlope - finiteSlope) / std::max(finiteSlope, 1.0e-3);
+                    }
+                    std::printf("[multiscale-landform-k3-fix] negativeTectonic(%s) neg=%d river=%d maxLift=%.6f m "
+                                "minRiverDrop=%.2f m zeroCrossGradErr=%.5f%%\n",
+                                regimeLabel, negativeFloorSamples, negativeRiverSamples,
+                                maximumLiftAbovePreFluvialMeters, minimumRiverDropBelowFloorMeters,
+                                zeroCrossingError * 100.0);
+                    if (negativeFloorSamples < 20 || negativeRiverSamples < 5 ||
+                        !(maximumLiftAbovePreFluvialMeters <= 1.0e-9) || !(minimumRiverDropBelowFloorMeters < -1.0) ||
+                        (verifyZeroCrossingGradient &&
+                         (!std::isfinite(zeroCrossingError) || !(zeroCrossingError < 2.0e-4)))) {
+                        std::fprintf(stderr,
+                                     "[FAIL] MultiscaleLandformIntegrationTests: negative local-tectonic anti-viaduct "
+                                     "failed for %s (neg=%d river=%d maxLift=%.6f m minDrop=%.3f m err=%.5f%%)\n",
+                                     regimeLabel, negativeFloorSamples, negativeRiverSamples,
+                                     maximumLiftAbovePreFluvialMeters, minimumRiverDropBelowFloorMeters,
+                                     zeroCrossingError * 100.0);
+                        return false;
+                    }
+                    return true;
+                };
+
+                const std::array<float, 3U> riftDamage{0.85f, 0.85f, 0.85f};
+                surfaceExplorer::SurfaceProcessReliefFields riftGrabenFields = flatPlainFields;
+                riftGrabenFields.deformation.crustalThicknessMeters = {26'000.0f, 26'000.0f, 26'000.0f};
+                riftGrabenFields.deformation.signedConvergencePerSecond = {-2.0e-15f, -2.0e-15f, -2.0e-15f};
+                riftGrabenFields.deformation.maximumIncidentEdgeDamage = {0.85f, 0.85f, 0.85f};
+                riftGrabenFields.deformation.topographicGradientEast = {0.002f, 0.002f, 0.002f};
+                riftGrabenFields.drainage.budykoAridityIndex = {0.45f, 0.45f, 0.45f};
+                riftGrabenFields.drainage.runoffDischargeCubicMetersPerSecond = {350.0f, 350.0f, 350.0f};
+                riftGrabenFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+                riftGrabenFields.cellDrainageAreaRatio = {5.0f, 5.0f, 5.0f};
+
+                const std::array<float, 3U> footwallDamage{0.90f, 0.90f, 0.90f};
+                surfaceExplorer::SurfaceProcessReliefFields faultFootwallFields = riftGrabenFields;
+                faultFootwallFields.deformation.signedConvergencePerSecond = {0.0f, 0.0f, 0.0f};
+                faultFootwallFields.deformation.maximumIncidentEdgeDamage = {0.90f, 0.90f, 0.90f};
+                faultFootwallFields.deformation.deviatoricShearRatePerSecond = {1.8e-15f, 1.8e-15f, 1.8e-15f};
+                faultFootwallFields.deformation.topographicGradientEast = {0.001f, 0.001f, 0.001f};
+
+                surfaceExplorer::SurfaceProcessReliefFields shieldSwaleFields = flatPlainFields;
+                shieldSwaleFields.deformation.topographicGradientEast = {0.0005f, 0.0005f, 0.0005f};
+                shieldSwaleFields.drainage.budykoAridityIndex = {0.45f, 0.45f, 0.45f};
+                shieldSwaleFields.drainage.runoffDischargeCubicMetersPerSecond = {300.0f, 300.0f, 300.0f};
+                shieldSwaleFields.drainage.downhillFlowEast = {1.0f, 1.0f, 1.0f};
+                shieldSwaleFields.cellDrainageAreaRatio = {5.0f, 5.0f, 5.0f};
+
+                if (!verifyNegativeLocalTectonicAntiViaduct("rift-graben", riftGrabenFields, riftDamage, 800.0, 0.002,
+                                                            26'000.0, 800.0, -40.0, true) ||
+                    !verifyNegativeLocalTectonicAntiViaduct("fault-footwall", faultFootwallFields, footwallDamage,
+                                                            500.0, 0.001, 26'000.0, 600.0, -30.0, false) ||
+                    !verifyNegativeLocalTectonicAntiViaduct("shield-swale", shieldSwaleFields, zeroDamage, 150.0,
+                                                            0.0005, 32'000.0, 1'000.0, -2.0, false)) {
+                    return false;
+                }
             }
 
             // 8c. Optical attenuation under (a) sand burial (burialScale=0.15) and (b) humid valley-floor aggradation

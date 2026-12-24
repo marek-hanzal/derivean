@@ -111,7 +111,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
             aggradedPreFluvial - localTectonic, baseLevel, query.hasNearbyWaterBaseLevel, solidMask, channelActivation,
             humid, aridClimate, glacial, regionalSlope);
         valleyFloorFlattening = aggradation.valleyFloorFlattening;
-        appliedAggradationWeight = aggradation.effectiveAggradationWeight.value;
+        appliedAggradationWeight = aggradation.appliedAggradationWeight;
         aggradationDelta = aggradation.aggradationDelta;
         aggradedPreFluvial = aggradedPreFluvial + aggradationDelta;
 
@@ -120,7 +120,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
         evaluateCliffBenchAndTalus(rawHead, gradient, query.hasNearbyWaterBaseLevel, intact, damage, cliffBench,
                                    macroTalus);
         const StreamPowerActivitySample power =
-            (appliedAggradationWeight > 0.0 && localTectonic.value != 0.0)
+            (aggradationDelta.value != 0.0)
                 ? evaluateStreamPowerAndActivity(rawHead, regionalSlope, streamPowerPrefactor)
                 : preAggradationPower;
 

@@ -101,6 +101,7 @@ inline constexpr double valleyFloorFlatteningOuterDistance = 0.58;
 inline constexpr double valleyFloorAlluvialSlopeLowerGradient = 0.0040;
 inline constexpr double valleyFloorAlluvialSlopeUpperGradient = 0.0140;
 inline constexpr double valleyFloorAggradationAttenuation = 0.80;
+inline constexpr double valleyFloorAggradationPositiveReliefScaleMeters = 12.0;
 inline constexpr double valleyFloorAggradationShoreLowerMeters = 18.0;
 inline constexpr double valleyFloorAggradationShoreUpperMeters = 65.0;
 inline constexpr double tributaryCreaseFloor = 0.012;
