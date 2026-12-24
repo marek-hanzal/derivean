@@ -164,7 +164,7 @@ glm::vec3 evaluateOrbitalWaterAndIceAlbedoRgb(const glm::vec3& seabedAlbedoRgb, 
     return glm::mix(orbitalWaterAlbedo, seaIceAlbedo, static_cast<float>(clampedIceFraction));
 }
 
-void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double iceMarginTaper, double albedoWeightSum,
+void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double combinedIceTaper, double albedoWeightSum,
                                        double totalCascadeAlbedoWeight, double resolvedAlbedoFloePresence,
                                        double combinedEdgeMask, double meanRoughness, const glm::vec3& waterAlbedoRgb,
                                        glm::vec3& matteAlbedoRgbInOut,
@@ -173,9 +173,9 @@ void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double i
     // Smoothly band-limit Voronoi floe albedo toward area-conserving localIceFraction across far LODs (zero pop).
     const double albedoVisibility =
         totalCascadeAlbedoWeight > 0.0 ? std::clamp(albedoWeightSum / totalCascadeAlbedoWeight, 0.0, 1.0) : 0.0;
-    const double resolvedFloeBlend = std::clamp(resolvedAlbedoFloePresence, 0.0, 1.0) * iceMarginTaper;
+    const double resolvedFloeBlend = std::clamp(resolvedAlbedoFloePresence, 0.0, 1.0) * combinedIceTaper;
     const float edgeHighlightWeight =
-        static_cast<float>(std::clamp(combinedEdgeMask * 0.75 * iceMarginTaper, 0.0, 0.65));
+        static_cast<float>(std::clamp(combinedEdgeMask * 0.75 * combinedIceTaper, 0.0, 0.65));
     const float roughnessTone =
         static_cast<float>(std::clamp(1.0 + 0.08 * albedoVisibility * meanRoughness, 0.90, 1.08));
     const glm::vec3 floeSurfaceAlbedo =

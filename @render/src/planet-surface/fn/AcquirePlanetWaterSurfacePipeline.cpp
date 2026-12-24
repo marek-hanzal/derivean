@@ -72,7 +72,7 @@ SDL_GPUGraphicsPipeline* acquireOpaqueDepthCopyPipeline(const device::GraphicsDe
             }
             const std::array<SDL_GPUColorTargetDescription, 2U> colorTargetDescriptions{{
                 {.format = resolvedColorFormat},
-                {.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT},
+                {.format = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT},
             }};
             SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
             pipelineDescription.vertex_shader = vertexShader.get();
