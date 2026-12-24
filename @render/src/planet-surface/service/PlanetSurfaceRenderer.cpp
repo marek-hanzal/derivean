@@ -24,6 +24,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 
 void PlanetSurfaceRenderer::release() noexcept {
     waterSurfaceRenderer_.release();
+    atmosphereLookupTextures_.release();
     skyRenderer_.release();
     oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
@@ -127,7 +128,7 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
-        !waterSurfaceRenderer_.initialize(graphicsDevice)) {
+        !atmosphereLookupTextures_.initialize(graphicsDevice) || !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -190,6 +191,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .skyTextures = &skyTextures,
         .volumetricCloudNoise = &volumetricCloudNoise_,
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
+        .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .waterSurfaceRenderer = &waterSurfaceRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
@@ -201,6 +203,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         surfaceClipmap_.finishSubmission(false);
         oceanWaveFieldTextures_.finishSubmission(false);
+        atmosphereLookupTextures_.finishSubmission(false);
         waterSurfaceRenderer_.finishSubmission(false);
         return false;
     }
@@ -234,6 +237,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     hasPendingStaticUpload_ = hasPendingDynamicUpload_ = false;
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
+    atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     waterSurfaceRenderer_.finishSubmission(wasSubmitted);
 }
 

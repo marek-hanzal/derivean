@@ -1,5 +1,6 @@
 #include "planet-surface/fn/AcquirePlanetWaterSurfacePipeline.hpp"
 
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 
 #include <array>
@@ -8,7 +9,9 @@
 namespace derivean::render::world {
 
 SDL_GPUGraphicsPipeline* acquirePlanetWaterSurfacePipeline(const device::GraphicsDevice& graphicsDevice,
-                                                           SDL_GPUTextureFormat requestedColorFormat) {
+                                                           SDL_GPUTextureFormat requestedColorFormat,
+                                                           PlanetWaterSurfacePipelineKind pipelineKind) {
+    const bool isInteriorPipeline = pipelineKind == PlanetWaterSurfacePipelineKind::Interior;
     const device::ShaderLoadSpecification vertexShaderSpecification{
         .resourcePath = "shader/planet-surface/PlanetWaterSurface.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
@@ -16,14 +19,29 @@ SDL_GPUGraphicsPipeline* acquirePlanetWaterSurfacePipeline(const device::Graphic
         .uniformBufferCount = 2U,
     };
     const device::ShaderLoadSpecification fragmentShaderSpecification{
-        .resourcePath = "shader/planet-surface/PlanetWaterSurface.frag",
+        .resourcePath = isInteriorPipeline ? "shader/planet-surface/PlanetWaterSurfaceInterior.frag"
+                                           : "shader/planet-surface/PlanetWaterSurface.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 9U,
-        .uniformBufferCount = 2U,
+        .samplerCount = 12U,
+        .uniformBufferCount = 3U,
     };
-    return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-water", requestedColorFormat,
-                                               vertexShaderSpecification, fragmentShaderSpecification, true,
-                                               SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
+    return acquireSurfaceDepthGraphicsPipeline(
+        graphicsDevice, isInteriorPipeline ? "planet-surface-water-interior" : "planet-surface-water",
+        requestedColorFormat, vertexShaderSpecification, fragmentShaderSpecification, true, SDL_GPU_COMPAREOP_GREATER,
+        SDL_GPU_CULLMODE_BACK);
+}
+
+SDL_GPUGraphicsPipeline* resolvePlanetWaterSurfacePipeline(
+    const device::GraphicsDevice& graphicsDevice, bool useLinearHdrPipeline, SDL_GPUTextureFormat resolvedColorFormat,
+    SDL_GPUTextureFormat swapchainFormat, SDL_GPUGraphicsPipeline* hdrPipeline, SDL_GPUGraphicsPipeline* sdrPipeline,
+    PlanetWaterSurfacePipelineKind pipelineKind) noexcept {
+    if (useLinearHdrPipeline && resolvedColorFormat == hdrSceneTextureFormat) {
+        return hdrPipeline;
+    }
+    if (!useLinearHdrPipeline && resolvedColorFormat == swapchainFormat) {
+        return sdrPipeline;
+    }
+    return acquirePlanetWaterSurfacePipeline(graphicsDevice, resolvedColorFormat, pipelineKind);
 }
 
 SDL_GPUGraphicsPipeline* acquireOpaqueDepthCopyPipeline(const device::GraphicsDevice& graphicsDevice,
@@ -65,6 +83,30 @@ SDL_GPUGraphicsPipeline* acquireOpaqueDepthCopyPipeline(const device::GraphicsDe
                 static_cast<std::uint32_t>(colorTargetDescriptions.size());
             return SDL_CreateGPUGraphicsPipeline(deviceHandle, &pipelineDescription);
         });
+}
+
+std::uint32_t countActiveWaterSurfaceDrawItems(std::span<const WaterSurfaceDrawBatch> batches) noexcept {
+    std::uint32_t totalWaterDrawItems = 0U;
+    for (const WaterSurfaceDrawBatch& batch : batches) {
+        if (batch.storageBuffer != nullptr) {
+            totalWaterDrawItems += batch.waterChunkCount + batch.waterVoxelRoofChunkCount + batch.waterWallCount;
+        }
+    }
+    return totalWaterDrawItems;
+}
+
+void applyOptionalWaterPassViewport(SDL_GPURenderPass* renderPass, const std::optional<SDL_Rect>& viewport) noexcept {
+    if (renderPass == nullptr || !viewport || viewport->w <= 0 || viewport->h <= 0) {
+        return;
+    }
+    const SDL_GPUViewport gpuViewport{static_cast<float>(viewport->x),
+                                      static_cast<float>(viewport->y),
+                                      static_cast<float>(viewport->w),
+                                      static_cast<float>(viewport->h),
+                                      0.0f,
+                                      1.0f};
+    SDL_SetGPUViewport(renderPass, &gpuViewport);
+    SDL_SetGPUScissor(renderPass, &*viewport);
 }
 
 } // namespace derivean::render::world

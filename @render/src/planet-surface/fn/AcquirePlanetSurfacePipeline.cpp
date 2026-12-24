@@ -22,21 +22,24 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
     };
     const char* fragmentResourcePath = "shader/planet-surface/PlanetSurface.frag";
     const char* pipelineLabel = "planet-surface";
-    std::uint32_t fragmentSamplerCount = 7U;
+    std::uint32_t fragmentSamplerCount = 10U;
+    std::uint32_t fragmentUniformBufferCount = 2U;
     if (isVacuumSkyPipeline) {
         fragmentResourcePath = "shader/planet-surface/PlanetSurfaceVacuumSky.frag";
         pipelineLabel = "planet-surface-vacuum-sky";
         fragmentSamplerCount = 3U;
+        fragmentUniformBufferCount = 1U;
     } else if (isSkyPipeline) {
         fragmentResourcePath = "shader/planet-surface/PlanetSurfaceSky.frag";
         pipelineLabel = "planet-surface-sky";
         fragmentSamplerCount = 5U;
+        fragmentUniformBufferCount = 1U;
     }
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = fragmentSamplerCount,
-        .uniformBufferCount = 1U,
+        .uniformBufferCount = fragmentUniformBufferCount,
     };
     return acquireSurfaceDepthGraphicsPipeline(
         graphicsDevice, pipelineLabel, requestedColorFormat, vertexShaderSpecification, fragmentShaderSpecification,

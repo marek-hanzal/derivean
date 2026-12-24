@@ -1,0 +1,154 @@
+#include "planet-surface/AerialPerspectiveFroxelAtmosphere.slang"
+#include "planet-surface/AerialPerspectiveFroxelClouds.slang"
+
+// Single-pass forward 6-band CIE 1931 spectral aerial perspective + foreground 3D volumetric cumulus froxel baker
+// (64x36x32 quadratic-depth volume, 2,304 screen rays total). Each thread marches monotonically across all 32 depth
+// slices using 2nd-order Strang splitting for interleaved atmosphere + clouds.
+// References: Hillaire (2020); Bruneton & Neyret (2008); Wrenninge (2012, 2013); ISO/CIE 11664-2:2022 (docs/credits.md).
+#ifdef DERIVEAN_DXIL
+Sampler3D volumetricCloudShapeTexture : register(t0, space0) : register(s0, space0);
+Sampler3D volumetricCloudDetailTexture : register(t1, space0) : register(s1, space0);
+RWTexture3D<float4> aerialInscatterOutput : register(u0, space1);
+RWTexture3D<float4> aerialOpticalDepthOutput : register(u1, space1);
+ConstantBuffer<AerialPerspectiveFroxelBakeUniforms> bakeUniforms : register(b0, space2);
+#else
+// SDL's Metal compute ABI binds uniforms before buffers and sampled textures before writable storage textures.
+ConstantBuffer<AerialPerspectiveFroxelBakeUniforms> bakeUniforms;
+Sampler3D volumetricCloudShapeTexture;
+Sampler3D volumetricCloudDetailTexture;
+RWTexture3D<float4> aerialInscatterOutput;
+RWTexture3D<float4> aerialOpticalDepthOutput;
+#endif
+
+static const uint froxelWidthCount = 64u;
+static const uint froxelHeightCount = 36u;
+static const uint froxelDepthCount = 32u;
+static const float maximumFroxelRadiance = 65000.0;
+static const float maximumFroxelOpticalDepth = 32.0;
+
+[numthreads(8, 8, 1)]
+[shader("compute")]
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
+    if (threadIdentifier.x >= froxelWidthCount || threadIdentifier.y >= froxelHeightCount) {
+        return;
+    }
+
+    const bool bakeActive = bakeUniforms.localCameraUpAndActiveFlag.w > 0.5 &&
+        bakeUniforms.planetRadiusAndPressureParameters.y > 0.0;
+    if (!bakeActive) {
+        for (uint sliceIndex = 0u; sliceIndex < froxelDepthCount; ++sliceIndex) {
+            aerialInscatterOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(0.0, 0.0, 0.0, 1.0);
+            aerialOpticalDepthOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(0.0, 0.0, 0.0, 1.0);
+        }
+        return;
+    }
+
+    const float normalizedDeviceX = (float(threadIdentifier.x) / aerialFroxelMaximumXIndex) * 2.0 - 1.0;
+    const float normalizedDeviceY = 1.0 - (float(threadIdentifier.y) / aerialFroxelMaximumYIndex) * 2.0;
+    const float3 viewDirectionUnit = normalize(
+        bakeUniforms.localCameraLookAndMaximumDistance.xyz +
+        bakeUniforms.localCameraRightAndSolarLuminosity.xyz * normalizedDeviceX +
+        bakeUniforms.localCameraUpAndActiveFlag.xyz * normalizedDeviceY
+    );
+    const float3 rawSunDirection = bakeUniforms.localSunDirectionAndScaleHeightMeters.xyz;
+    const float sunDirectionLength = length(rawSunDirection);
+    const float3 sunDirectionUnit =
+        sunDirectionLength > 1.0e-5 ? (rawSunDirection / sunDirectionLength) : float3(0.0, 1.0, 0.0);
+
+    const FroxelRayAtmosphereConstants constants =
+        buildFroxelRayAtmosphereConstants(bakeUniforms, viewDirectionUnit, sunDirectionUnit, sunDirectionLength);
+    const float maximumDistanceMeters = max(bakeUniforms.localCameraLookAndMaximumDistance.w, 1.0);
+    const FroxelCloudRayState cloudRayState = prepareFroxelCloudRayState(
+        bakeUniforms, constants.unpacked, viewDirectionUnit, sunDirectionUnit, constants.planetRadiusMeters,
+        constants.safeScaleHeightMeters, constants.inverseScaleHeight, constants.inverseMieScaleHeight,
+        constants.atmosphereRadiusMeters, maximumDistanceMeters
+    );
+
+    const PlanetaryRayFrame rayFrame =
+        buildPlanetaryRayFrame(bakeUniforms.localObserverAndSolarRadiusRadians.xyz, viewDirectionUnit);
+    const float atmosphereDiscriminant =
+        constants.atmosphereRadiusMeters * constants.atmosphereRadiusMeters - rayFrame.impactDistanceSquared;
+    const bool intersectsAtmosphere = atmosphereDiscriminant > 0.0 &&
+        (constants.unpacked.rayleighOpticalDepth550 > 1.0e-7 || constants.includeMieColumn ||
+         constants.hasLocalGroundFog);
+    const float atmosphereHalfChordMeters = intersectsAtmosphere ? sqrt(atmosphereDiscriminant) : 0.0;
+    const float atmosphereStartMeters = max(rayFrame.observerProjectionMeters, -atmosphereHalfChordMeters);
+    const float atmosphereEndMeters = atmosphereHalfChordMeters;
+
+    aerialInscatterOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
+    aerialOpticalDepthOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
+
+    float3 accumulatedShort = float3(0.0, 0.0, 0.0);
+    float3 accumulatedLong = float3(0.0, 0.0, 0.0);
+    float3 accumulatedCloudRgb = float3(0.0, 0.0, 0.0);
+    float3 transmittanceShort = float3(1.0, 1.0, 1.0);
+    float3 transmittanceLong = float3(1.0, 1.0, 1.0);
+
+    for (uint sliceIndex = 1u; sliceIndex < froxelDepthCount; ++sliceIndex) {
+        const float sliceStartMeters =
+            maximumDistanceMeters * float(sliceIndex - 1u) * float(sliceIndex - 1u) * aerialFroxelInverseMaximumSliceSquared;
+        const float sliceEndMeters =
+            maximumDistanceMeters * float(sliceIndex) * float(sliceIndex) * aerialFroxelInverseMaximumSliceSquared;
+        const float rayLeftMeters = max(atmosphereStartMeters, rayFrame.observerProjectionMeters + sliceStartMeters);
+        const float rayRightMeters = min(atmosphereEndMeters, rayFrame.observerProjectionMeters + sliceEndMeters);
+        const float3 peakTransmittance = max(transmittanceShort, transmittanceLong);
+        const float maximumTransmittance = max(peakTransmittance.x, max(peakTransmittance.y, peakTransmittance.z));
+        if (maximumTransmittance >= 1.0e-7) {
+            float sliceCloudTransmittance = 1.0;
+            float3 sliceCloudRadiance = float3(0.0, 0.0, 0.0);
+            if (cloudRayState.active) {
+                evaluateFroxelSliceClouds(
+                    volumetricCloudShapeTexture, volumetricCloudDetailTexture, cloudRayState, constants.unpacked,
+                    sliceStartMeters, sliceEndMeters, maximumTransmittance, sliceCloudTransmittance, sliceCloudRadiance
+                );
+            }
+            const bool sliceHasCloud = sliceCloudTransmittance < 0.999999 ||
+                max(sliceCloudRadiance.x, max(sliceCloudRadiance.y, sliceCloudRadiance.z)) > 0.0;
+            const bool sliceHasAir = intersectsAtmosphere && rayRightMeters > rayLeftMeters;
+            if (sliceHasAir && (sliceHasCloud || (rayRightMeters - rayLeftMeters) > 2500.0)) {
+                const float midpointRayMeters = 0.5 * (rayLeftMeters + rayRightMeters);
+                integrateFroxelSliceSubstep(
+                    constants, viewDirectionUnit, sunDirectionUnit, rayFrame, rayLeftMeters, midpointRayMeters,
+                    accumulatedShort, accumulatedLong, transmittanceShort, transmittanceLong
+                );
+                if (sliceHasCloud) {
+                    accumulatedCloudRgb +=
+                        projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong) *
+                        sliceCloudRadiance;
+                    transmittanceShort *= sliceCloudTransmittance;
+                    transmittanceLong *= sliceCloudTransmittance;
+                }
+                integrateFroxelSliceSubstep(
+                    constants, viewDirectionUnit, sunDirectionUnit, rayFrame, midpointRayMeters, rayRightMeters,
+                    accumulatedShort, accumulatedLong, transmittanceShort, transmittanceLong
+                );
+            } else {
+                if (sliceHasAir) {
+                    integrateFroxelSliceSubstep(
+                        constants, viewDirectionUnit, sunDirectionUnit, rayFrame, rayLeftMeters, rayRightMeters,
+                        accumulatedShort, accumulatedLong, transmittanceShort, transmittanceLong
+                    );
+                }
+                if (sliceHasCloud) {
+                    accumulatedCloudRgb +=
+                        projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong) *
+                        sliceCloudRadiance;
+                    transmittanceShort *= sliceCloudTransmittance;
+                    transmittanceLong *= sliceCloudTransmittance;
+                }
+            }
+        }
+        const float3 sliceInscatterRgb = min(
+            projectSpectralBandSixRadianceToRgb(accumulatedShort, accumulatedLong) + accumulatedCloudRgb,
+            float3(maximumFroxelRadiance, maximumFroxelRadiance, maximumFroxelRadiance)
+        );
+        const float3 sliceTransmittanceRgb =
+            projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong);
+        const float3 sliceOpticalDepthRgb = min(
+            -log(clamp(sliceTransmittanceRgb, float3(1.0e-7, 1.0e-7, 1.0e-7), float3(1.0, 1.0, 1.0))),
+            float3(maximumFroxelOpticalDepth, maximumFroxelOpticalDepth, maximumFroxelOpticalDepth)
+        );
+        aerialInscatterOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(sliceInscatterRgb, 1.0);
+        aerialOpticalDepthOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(sliceOpticalDepthRgb, 1.0);
+    }
+}

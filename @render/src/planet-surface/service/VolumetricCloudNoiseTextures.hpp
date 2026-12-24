@@ -21,6 +21,7 @@ class VolumetricCloudNoiseTextures {
     [[nodiscard]] bool initialize(SDL_GPUDevice* gpuDevice, core::WorkQueue* workQueue = nullptr);
     void release() noexcept;
     void bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot = 3U) const noexcept;
+    void bindCompute(SDL_GPUComputePass* computePass, std::uint32_t firstSlot = 0U) const noexcept;
 
   private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
