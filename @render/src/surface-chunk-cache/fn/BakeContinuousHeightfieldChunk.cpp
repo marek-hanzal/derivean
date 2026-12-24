@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -70,7 +71,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, sample);
         }
     };
-
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
@@ -82,7 +82,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     SingleDelaunayTriangleRegion singleTriangleRegion{};
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
     const SingleDelaunayTriangleRegion* activeSingleTriangle = nullptr;
-
     const auto sampleAndStoreVertex = [&](std::size_t paddedRow, std::size_t paddedColumn, bool interiorRow,
                                           bool interiorColumn) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
@@ -123,7 +122,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
             primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-            primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+            primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(opaqueCell);
             primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
             return;
         }
@@ -131,11 +130,13 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         if (interiorRow && interiorColumn) {
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
-            primaryTemperatures[vertexIndex] = primarySample.surfaceTemperatureKelvin;
+            primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
+                primarySample.surfaceTemperatureKelvin, primarySample.opticalProperties);
             primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
                 primarySample.matteAlbedoRgb,
                 separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(primarySample),
-                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(primarySample));
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(primarySample),
+                primarySample.opticalProperties.snowIceCover);
         }
     };
 
@@ -170,15 +171,16 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     constexpr std::array<std::size_t, 4U> twoWaySplits{0U, 10U, heightfieldPaddedVerticesPerSide, 0U};
     constexpr std::array<std::size_t, 4U> threeWaySplits{0U, 7U, 13U, heightfieldPaddedVerticesPerSide};
     const auto& splitOffsets = segmentCount == 3U ? threeWaySplits : twoWaySplits;
-    if (segmentCount == 1U) {
-        sampleQuadrant(0U, heightfieldPaddedVerticesPerSide, 0U, heightfieldPaddedVerticesPerSide);
-    } else {
-        for (std::size_t rowSegment = 0U; rowSegment < segmentCount && !interiorFloatingSeaIceDetected; ++rowSegment) {
-            for (std::size_t columnSegment = 0U; columnSegment < segmentCount && !interiorFloatingSeaIceDetected;
-                 ++columnSegment) {
-                sampleQuadrant(splitOffsets[rowSegment], splitOffsets[rowSegment + 1U], splitOffsets[columnSegment],
-                               splitOffsets[columnSegment + 1U]);
-            }
+    for (std::size_t rowSegment = 0U; rowSegment < segmentCount && !interiorFloatingSeaIceDetected; ++rowSegment) {
+        const std::size_t rowBegin = segmentCount == 1U ? 0U : splitOffsets[rowSegment];
+        const std::size_t rowEnd =
+            segmentCount == 1U ? heightfieldPaddedVerticesPerSide : splitOffsets[rowSegment + 1U];
+        for (std::size_t columnSegment = 0U; columnSegment < segmentCount && !interiorFloatingSeaIceDetected;
+             ++columnSegment) {
+            const std::size_t columnBegin = segmentCount == 1U ? 0U : splitOffsets[columnSegment];
+            const std::size_t columnEnd =
+                segmentCount == 1U ? heightfieldPaddedVerticesPerSide : splitOffsets[columnSegment + 1U];
+            sampleQuadrant(rowBegin, rowEnd, columnBegin, columnEnd);
         }
     }
     if (interiorFloatingSeaIceDetected) {
@@ -223,11 +225,14 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
                     output.gapWords.push_back(chunk);
+                    const float packedGapTemperature = packSurfaceTemperatureAndAttributesToSafeFloat(
+                        gapSample.surfaceTemperatureKelvin, gapSample.opticalProperties);
                     output.gapWords.emplace_back(
                         static_cast<float>(gapSample.column.floorLayer * surfaceVoxelHeightMeters),
                         static_cast<float>(gapSample.column.ceilingLayer * surfaceVoxelHeightMeters),
-                        gapSample.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
-                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(gapSample.matteAlbedoRgb);
+                        packedGapTemperature, static_cast<float>(cellIndex));
+                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(
+                        gapSample.matteAlbedoRgb, 0.0f, false, gapSample.opticalProperties.snowIceCover);
                     output.gapWords.emplace_back(packedGapAlbedo, packedGapAlbedo, 0.0f, 1.0f);
                 }
             }

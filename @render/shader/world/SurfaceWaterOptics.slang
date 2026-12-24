@@ -6,6 +6,7 @@
 // Perlin (2002); Toksvig (2005); Walter et al. (2007); Jarzynski & Olano (2020) (docs/credits.md).
 #pragma once
 
+#include "world/DielectricMicrofacetOptics.slang"
 #include "world/SurfaceWaterSkyReflection.slang"
 
 // Pure liquid water visible refractive index n = 1.333 -> normal incidence Fresnel F0 = ((n - 1) / (n + 1))^2.
@@ -60,47 +61,17 @@ float evaluateToksvigWaterRoughness(float baseMicroRoughness, float unresolvedSl
 }
 
 float evaluateWaterDielectricFresnel(float cosineIncidence) {
-    const float oneMinusCosine = 1.0 - saturate(cosineIncidence);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
-    return liquidWaterNormalFresnelReflectance +
-        (1.0 - liquidWaterNormalFresnelReflectance) * (oneMinusSquared * oneMinusSquared * oneMinusCosine);
+    return evaluateDielectricSchlickFresnel(cosineIncidence, liquidWaterNormalFresnelReflectance);
 }
 
 float evaluateWaterRoughFresnelReflectance(float normalDotView, float surfaceRoughness) {
-    const float grazingReflectance = max(1.0 - surfaceRoughness, liquidWaterNormalFresnelReflectance);
-    const float oneMinusCosine = 1.0 - saturate(normalDotView);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
-    return liquidWaterNormalFresnelReflectance +
-        (grazingReflectance - liquidWaterNormalFresnelReflectance) *
-            (oneMinusSquared * oneMinusSquared * oneMinusCosine);
+    return evaluateDielectricRoughFresnel(normalDotView, surfaceRoughness, liquidWaterNormalFresnelReflectance);
 }
 
 float evaluateWaterMicrofacetGlintFactor(float3 surfaceNormalUnit, float3 viewDirectionUnit,
                                          float3 lightDirectionUnit, float surfaceRoughness) {
-    const float normalDotLight = dot(surfaceNormalUnit, lightDirectionUnit);
-    const float3 halfVector = viewDirectionUnit + lightDirectionUnit;
-    const float halfLengthSquared = dot(halfVector, halfVector);
-    if (normalDotLight <= 0.0 || halfLengthSquared <= 1.0e-8) {
-        return 0.0;
-    }
-    const float3 halfVectorUnit = halfVector * rsqrt(halfLengthSquared);
-    const float normalDotView = max(dot(surfaceNormalUnit, viewDirectionUnit), 0.02);
-    const float normalDotHalf = saturate(dot(surfaceNormalUnit, halfVectorUnit));
-    const float viewDotHalf = saturate(dot(viewDirectionUnit, halfVectorUnit));
-
-    // Energy-conserving isotropic GGX microfacet normal distribution function and height-correlated Smith visibility
-    // (Walter et al. 2007).
-    const float roughnessSquared = surfaceRoughness * surfaceRoughness;
-    const float distributionDenominator = normalDotHalf * normalDotHalf * (roughnessSquared - 1.0) + 1.0;
-    const float normalDistribution =
-        roughnessSquared / (atmosphericPi * max(distributionDenominator * distributionDenominator, 1.0e-7));
-    const float viewSlopeTerm =
-        normalDotLight * sqrt(normalDotView * normalDotView * (1.0 - roughnessSquared) + roughnessSquared);
-    const float lightSlopeTerm =
-        normalDotView * sqrt(normalDotLight * normalDotLight * (1.0 - roughnessSquared) + roughnessSquared);
-    const float visibilityTerm = 0.5 / max(viewSlopeTerm + lightSlopeTerm, 1.0e-6);
-    const float fresnelTerm = evaluateWaterDielectricFresnel(viewDotHalf);
-    return normalDistribution * visibilityTerm * fresnelTerm * normalDotLight;
+    return evaluateDielectricMicrofacetSpecularFactor(surfaceNormalUnit, viewDirectionUnit, lightDirectionUnit,
+                                                      surfaceRoughness, liquidWaterNormalFresnelReflectance);
 }
 
 void accumulateWaterDirectionalLight(inout WaterSurfaceLightAccumulator accumulator, WaterDirectionalLight light,

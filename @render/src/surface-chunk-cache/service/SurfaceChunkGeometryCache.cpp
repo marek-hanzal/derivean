@@ -98,9 +98,10 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     const bool hasMoltenPlanetarySurface =
         magmaCrustContext.enabled &&
         planetaryHasAnyMoltenSurface(planetary, magmaCrustContext.solidusTemperatureKelvin);
-    const bool uniformPlanet = planetary == nullptr || (!hasLiveBolideCraters && !hasLiveSeismicEdits &&
-                                                        !hasMoltenPlanetarySurface && planetary->isUniformElevation &&
-                                                        planetary->isUniformTemperature && planetary->isUniformAlbedo);
+    const bool uniformPlanet =
+        planetary == nullptr ||
+        (!hasLiveBolideCraters && !hasLiveSeismicEdits && !hasMoltenPlanetarySurface && planetary->isUniformElevation &&
+         planetary->isUniformTemperature && planetary->isUniformAlbedo && planetary->isUniformOpticalProperties);
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 

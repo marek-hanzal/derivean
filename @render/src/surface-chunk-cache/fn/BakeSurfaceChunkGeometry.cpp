@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "regional-surface-walls/fn/SplitRegionalSurfaceWalls.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -23,14 +24,12 @@ constexpr float maximumSplitChunkMeters = static_cast<float>(smallestSurfaceChun
 
 void appendGapRecord(std::vector<glm::vec4>& gapWords, glm::vec4 chunk, std::size_t cellIndex,
                      const SampledSurfaceCell& cell) {
-    const float packedCeilingAlbedo = cell.packedMatteAlbedo != 0.0f
-                                          ? cell.packedMatteAlbedo
-                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+    const float packedCeilingAlbedo = resolveSampledCellPackedAlbedo(cell);
     const float packedFloorAlbedo = cell.packedGapFloorAlbedo != 0.0f ? cell.packedGapFloorAlbedo : packedCeilingAlbedo;
     gapWords.push_back(chunk);
     gapWords.emplace_back(static_cast<float>(cell.column.floorLayer * surfaceVoxelHeightMeters),
                           static_cast<float>(cell.column.ceilingLayer * surfaceVoxelHeightMeters),
-                          cell.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
+                          packSampledCellTemperatureWord(cell), static_cast<float>(cellIndex));
     gapWords.emplace_back(packedFloorAlbedo, packedCeilingAlbedo, 0.0f, 1.0f);
 }
 
@@ -82,11 +81,10 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.bakedWithNonBlockingFallback = false;
     const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
     output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
-    const float packedAlbedo = cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
-                                                              : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+    const float packedAlbedo = resolveSampledCellPackedAlbedo(cell);
     output.uniformRoofWords[0] = chunk;
     output.uniformRoofWords[1] = {static_cast<float>(surfaceVoxelColumnElevationMeters(cell.column)),
-                                  cell.surfaceTemperatureKelvin, packedAlbedo, 0.0f};
+                                  packSampledCellTemperatureWord(cell), packedAlbedo, 0.0f};
     if (hasSurfaceGap(cell.column)) {
         constexpr std::size_t cellCount =
             static_cast<std::size_t>(cellsPerSide) * static_cast<std::size_t>(cellsPerSide);
@@ -111,21 +109,18 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.waterWallWords.clear();
 
     const auto& firstCell = cells.front();
-    const float firstPackedAlbedo = firstCell.packedMatteAlbedo != 0.0f
-                                        ? firstCell.packedMatteAlbedo
-                                        : packSurfaceMatteAlbedoToSafeFloat(firstCell.matteAlbedoRgb);
+    const float firstPackedAlbedo = resolveSampledCellPackedAlbedo(firstCell);
+    const std::uint32_t firstOpticalBits =
+        packSurfaceOpticalAttributeBits(firstCell.opticalProperties, firstCell.surfaceTemperatureKelvin);
     const bool firstContinuousWater = isPackedSurfaceContinuousLiquidWaterMesh(firstPackedAlbedo);
     const float firstRoofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(firstCell.column));
-    bool uniformTopLayer = true;
-    bool uniformRoof = true;
-    bool hasMixedContinuousWaterBoundary = false;
+    bool uniformTopLayer = true, uniformRoof = true, hasMixedContinuousWaterBoundary = false;
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
         const auto& cell = cells[cellIndex];
         if (hasSurfaceGap(cell.column)) {
             appendGapRecord(output.gapWords, chunk, cellIndex, cell);
         }
-        const float packed = cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
-                                                            : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+        const float packed = resolveSampledCellPackedAlbedo(cell);
         if (isPackedSurfaceContinuousLiquidWaterMesh(packed) != firstContinuousWater) {
             hasMixedContinuousWaterBoundary = true;
         }
@@ -134,7 +129,9 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
             uniformRoof = false;
         } else if (uniformRoof &&
                    (std::abs(cell.surfaceTemperatureKelvin - firstCell.surfaceTemperatureKelvin) > 0.5f ||
-                    packed != firstPackedAlbedo)) {
+                    packed != firstPackedAlbedo ||
+                    packSurfaceOpticalAttributeBits(cell.opticalProperties, cell.surfaceTemperatureKelvin) !=
+                        firstOpticalBits)) {
             uniformRoof = false;
         }
     }
@@ -164,7 +161,8 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
         const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
         output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
         output.uniformRoofWords[0] = chunk;
-        output.uniformRoofWords[1] = {firstRoofElevation, firstCell.surfaceTemperatureKelvin, firstPackedAlbedo, 0.0f};
+        output.uniformRoofWords[1] = {firstRoofElevation, packSampledCellTemperatureWord(firstCell), firstPackedAlbedo,
+                                      0.0f};
     } else {
         output.roofKind = SurfaceChunkRoofKind::Mixed;
         output.mixedRoofWords.reserve(mixedSurfaceChunkDrawWords);
@@ -178,13 +176,8 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
         appendValues([](const SampledSurfaceCell& cell) {
             return static_cast<float>(surfaceVoxelColumnElevationMeters(cell.column));
         });
-        appendValues([](const SampledSurfaceCell& cell) {
-            return cell.surfaceTemperatureKelvin;
-        });
-        appendValues([](const SampledSurfaceCell& cell) {
-            return cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
-                                                  : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
-        });
+        appendValues(packSampledCellTemperatureWord);
+        appendValues(resolveSampledCellPackedAlbedo);
         const SurfaceChunkContinuousGrid synthesizedGrid =
             continuousGrid == nullptr
                 ? synthesizeContinuousCornerGridFromCells(cells, chunk.z / static_cast<float>(cellsPerSide))

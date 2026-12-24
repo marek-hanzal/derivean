@@ -38,39 +38,45 @@ namespace derivean::application::test {
     using namespace render::world;
     using namespace engine::surfaceExplorer;
 
-    // 1. Exhaustive bit-safety check across all (blue 0..511, red/green boundary channels, waterTag 0..3,
-    // continuousFlag false/true): strictly finite positive normal float with exponent in [64, 127] (quantized) or
-    // [128, 191] (continuous), and waterTag=0, continuous=false bit-identical to 0x20000000U.
-    constexpr std::array<std::uint32_t, 4U> channelBoundaryValues{0U, 1U, 255U, 511U};
+    // 1. Exhaustive bit-safety check across all (blue 0..255, red/green boundary channels, snowIceTag 0..7,
+    // waterTag 0..3, continuousFlag false/true): strictly finite positive normal float with exponent in [64, 127]
+    // (quantized) or [128, 191] (continuous), and snowIceTag=0, waterTag=0, continuous=false bit-identical to
+    // 0x20000000U.
+    constexpr std::array<std::uint32_t, 4U> channelBoundaryValues{0U, 1U, 127U, 255U};
     bool exhaustivePackingValid = true;
     for (int continuousIndex = 0; continuousIndex <= 1 && exhaustivePackingValid; ++continuousIndex) {
         const bool continuousFlag = continuousIndex != 0;
         for (std::uint32_t waterTag = 0U; waterTag < 4U && exhaustivePackingValid; ++waterTag) {
             const float waterFraction = static_cast<float>(waterTag) / 3.0f;
-            for (std::uint32_t blueChannel = 0U; blueChannel <= 511U && exhaustivePackingValid; ++blueChannel) {
-                const float blueLinear =
-                    (static_cast<float>(blueChannel) / 511.0f) * (static_cast<float>(blueChannel) / 511.0f);
-                for (std::uint32_t redChannel : channelBoundaryValues) {
-                    const float redLinear =
-                        (static_cast<float>(redChannel) / 511.0f) * (static_cast<float>(redChannel) / 511.0f);
-                    for (std::uint32_t greenChannel : channelBoundaryValues) {
-                        const float greenLinear =
-                            (static_cast<float>(greenChannel) / 511.0f) * (static_cast<float>(greenChannel) / 511.0f);
-                        const float packed = packSurfaceMatteAlbedoToSafeFloat({redLinear, greenLinear, blueLinear},
-                                                                               waterFraction, continuousFlag);
-                        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
-                        const std::uint32_t exponentBits = (bits >> 23U) & 255U;
-                        const bool exponentInBounds = continuousFlag ? (exponentBits >= 128U && exponentBits <= 191U)
-                                                                     : (exponentBits >= 64U && exponentBits <= 127U);
-                        const bool bitIdenticalBaseline =
-                            (waterTag != 0U || continuousFlag) ||
-                            bits == (0x20000000U | redChannel | (greenChannel << 9U) | (blueChannel << 18U));
-                        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) || !exponentInBounds ||
-                            readPackedSurfaceLiquidWaterTag(packed) != waterTag ||
-                            isPackedSurfaceContinuousLiquidWaterMesh(packed) != continuousFlag ||
-                            !bitIdenticalBaseline) {
-                            exhaustivePackingValid = false;
-                            break;
+            for (std::uint32_t snowIceTag = 0U; snowIceTag < 8U && exhaustivePackingValid; ++snowIceTag) {
+                const float snowIceCover = static_cast<float>(snowIceTag) / 7.0f;
+                for (std::uint32_t blueChannel = 0U; blueChannel <= 255U && exhaustivePackingValid; ++blueChannel) {
+                    const float blueLinear =
+                        (static_cast<float>(blueChannel) / 255.0f) * (static_cast<float>(blueChannel) / 255.0f);
+                    for (std::uint32_t redChannel : channelBoundaryValues) {
+                        const float redLinear =
+                            (static_cast<float>(redChannel) / 255.0f) * (static_cast<float>(redChannel) / 255.0f);
+                        for (std::uint32_t greenChannel : channelBoundaryValues) {
+                            const float greenLinear = (static_cast<float>(greenChannel) / 255.0f) *
+                                                      (static_cast<float>(greenChannel) / 255.0f);
+                            const float packed = packSurfaceMatteAlbedoToSafeFloat(
+                                {redLinear, greenLinear, blueLinear}, waterFraction, continuousFlag, snowIceCover);
+                            const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
+                            const std::uint32_t exponentBits = (bits >> 23U) & 255U;
+                            const bool exponentInBounds = continuousFlag
+                                                              ? (exponentBits >= 128U && exponentBits <= 191U)
+                                                              : (exponentBits >= 64U && exponentBits <= 127U);
+                            const bool bitIdenticalBaseline =
+                                (waterTag != 0U || snowIceTag != 0U || continuousFlag) ||
+                                bits == (0x20000000U | redChannel | (greenChannel << 8U) | (blueChannel << 16U));
+                            if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
+                                !exponentInBounds || readPackedSurfaceLiquidWaterTag(packed) != waterTag ||
+                                readPackedSurfaceSnowIceCoverTag(packed) != snowIceTag ||
+                                isPackedSurfaceContinuousLiquidWaterMesh(packed) != continuousFlag ||
+                                !bitIdenticalBaseline) {
+                                exhaustivePackingValid = false;
+                                break;
+                            }
                         }
                     }
                 }

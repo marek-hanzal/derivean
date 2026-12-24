@@ -1,10 +1,14 @@
 #pragma once
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
@@ -98,9 +102,53 @@ struct SampledSurfaceCell {
     float packedMatteAlbedo = 0.0f;
     StratigraphicWallProfile stratigraphy{};
     float packedGapFloorAlbedo = 0.0f;
+    engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
 };
 
 using SampledChunkCells = std::array<SampledSurfaceCell, engine::surfaceExplorer::cellsPerSurfaceChunkSide *
                                                              engine::surfaceExplorer::cellsPerSurfaceChunkSide>;
+
+[[nodiscard]] inline float resolveSampledCellPackedAlbedo(const SampledSurfaceCell& cell) noexcept {
+    return cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
+                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb, 0.0f, false,
+                                                                              cell.opticalProperties.snowIceCover);
+}
+
+[[nodiscard]] inline float packSampledCellTemperatureWord(const SampledSurfaceCell& cell) noexcept {
+    return packSurfaceTemperatureAndAttributesToSafeFloat(cell.surfaceTemperatureKelvin, cell.opticalProperties);
+}
+
+[[nodiscard]] inline bool sampledCellsOpticalAttributesMatch(const SampledSurfaceCell& firstCell,
+                                                             const SampledSurfaceCell& secondCell) noexcept {
+    return packedSurfaceOpticalAttributesMatch(firstCell.opticalProperties, secondCell.opticalProperties,
+                                               firstCell.surfaceTemperatureKelvin, secondCell.surfaceTemperatureKelvin);
+}
+
+[[nodiscard]] inline SampledSurfaceCell buildUniformPlanetarySurfaceCell(
+    const engine::surfaceExplorer::SurfaceRelief* relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary) noexcept {
+    const glm::vec3 uniformAlbedo = planetary != nullptr
+                                        ? engine::surfaceExplorer::readPlanetaryCellMatteAlbedoRgb(*planetary, 0U)
+                                        : engine::surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
+    const float uniformTemperatureKelvin =
+        planetary != nullptr ? engine::surfaceExplorer::readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f;
+    const engine::surfaceExplorer::SurfaceOpticalProperties uniformOpticalProperties =
+        (planetary != nullptr && !planetary->cellOpticalProperties.empty())
+            ? engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(planetary->cellOpticalProperties.front(),
+                                                                        uniformTemperatureKelvin)
+            : engine::surfaceExplorer::sanitizeSurfaceOpticalProperties(
+                  engine::surfaceExplorer::SurfaceOpticalProperties{}, uniformTemperatureKelvin);
+    return SampledSurfaceCell{
+        .column = planetary != nullptr ? planetary->cellColumns.front()
+                  : relief != nullptr  ? relief->reference
+                                       : engine::surfaceExplorer::SurfaceVoxelColumn{},
+        .surfaceTemperatureKelvin = uniformTemperatureKelvin,
+        .matteAlbedoRgb = uniformAlbedo,
+        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
+            uniformAlbedo, computeUniformPlanetaryLiquidWaterFraction(planetary),
+            computeUniformPlanetaryContinuousWaterMeshFlag(planetary), uniformOpticalProperties.snowIceCover),
+        .opticalProperties = uniformOpticalProperties,
+    };
+}
 
 } // namespace derivean::render::world

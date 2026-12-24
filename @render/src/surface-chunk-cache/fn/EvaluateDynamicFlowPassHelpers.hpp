@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -187,9 +188,11 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
                                                                           vertexTemplate.oceanSurfaceDecomposition);
     if (!separateTranslucentWater && vertexTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         primaryElevations[paddedIndex] = static_cast<float>(vertexTemplate.baseElevationMeters);
-        primaryTemperatures[vertexIndex] = vertexTemplate.baseTemperatureKelvin;
+        primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
+            vertexTemplate.baseTemperatureKelvin, vertexTemplate.baseOpticalProperties);
         primaryAlbedos[vertexIndex] =
-            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh);
+            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh,
+                             vertexTemplate.baseOpticalProperties.snowIceCover);
         return;
     }
     double continuousElevationMeters = vertexTemplate.baseElevationMeters;
@@ -197,7 +200,9 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
         .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
         .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
         .packedMatteAlbedo =
-            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh),
+            albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction, baseContinuousWaterMesh,
+                             vertexTemplate.baseOpticalProperties.snowIceCover),
+        .opticalProperties = vertexTemplate.baseOpticalProperties,
     };
     TranslucentWaterSample vertexWaterSample{};
     const SampledSurfaceCell evaluated =
@@ -212,13 +217,12 @@ inline void evaluateDynamicHeightfieldInteriorVertex(
         const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
             evaluated, continuousElevationMeters, vertexWaterSample, false, &opaqueElevationMeters);
         primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-        primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+        primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(opaqueCell);
         primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
     } else {
         primaryElevations[paddedIndex] = static_cast<float>(continuousElevationMeters);
-        primaryTemperatures[vertexIndex] = evaluated.surfaceTemperatureKelvin;
-        primaryAlbedos[vertexIndex] = evaluated.packedMatteAlbedo != 0.0f ? evaluated.packedMatteAlbedo
-                                                                          : albedoCache.pack(evaluated.matteAlbedoRgb);
+        primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(evaluated);
+        primaryAlbedos[vertexIndex] = resolveSampledCellPackedAlbedo(evaluated);
     }
 }
 

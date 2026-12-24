@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/AppendRegionalSurfaceBatches.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -61,21 +62,10 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
     const bool hasActiveLocalFlow =
         relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow);
 
-    if (planetary == nullptr || (!hasActiveLocalFlow && planetary->isUniformElevation &&
-                                 planetary->isUniformTemperature && planetary->isUniformAlbedo)) {
-        const glm::vec3 uniformAlbedo =
-            planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U) : defaultMatteSurfaceAlbedoRgb;
-        const SampledSurfaceCell uniformCell{
-            .column = planetary != nullptr ? planetary->cellColumns.front()
-                      : relief != nullptr  ? relief->reference
-                                           : SurfaceVoxelColumn{},
-            .surfaceTemperatureKelvin =
-                planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
-            .matteAlbedoRgb = uniformAlbedo,
-            .packedMatteAlbedo =
-                packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo, computeUniformPlanetaryLiquidWaterFraction(planetary),
-                                                  computeUniformPlanetaryContinuousWaterMeshFlag(planetary)),
-        };
+    if (planetary == nullptr ||
+        (!hasActiveLocalFlow && planetary->isUniformElevation && planetary->isUniformTemperature &&
+         planetary->isUniformAlbedo && planetary->isUniformOpticalProperties)) {
+        const SampledSurfaceCell uniformCell = buildUniformPlanetarySurfaceCell(relief, planetary);
         CachedSurfaceChunkGeometry baked{};
         for (const auto chunk : chunks) {
             bakeUniformSurfaceChunk(baked, chunk, uniformCell);

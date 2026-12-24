@@ -4,6 +4,7 @@
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
@@ -156,13 +157,22 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
         applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, evaluationInOut, regionalImpactCraters,
                                            vertexCellIndices, &barycentricWeights, elevationOnly);
     }
+    if (!elevationOnly && vertexCellIndices != nullptr && !relief.cellOpticalProperties.empty()) {
+        evaluationInOut.opticalProperties = interpolateTriangleSurfaceOpticalProperties(
+            relief.cellOpticalProperties, *vertexCellIndices, barycentricWeights);
+    }
     if (relief.hasAuthoritativeSurfaceWater && vertexCellIndices != nullptr) {
         applyOceanAndSeaIceSurfaceOverlay(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights,
             glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
             relief.referenceRadiusMeters, relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin),
             evaluationInOut.elevationMeters, elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb,
-            filterWidthMeters, &evaluationInOut.oceanSurfaceDecomposition);
+            filterWidthMeters, &evaluationInOut.oceanSurfaceDecomposition,
+            elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
+    }
+    if (!elevationOnly) {
+        evaluationInOut.opticalProperties = sanitizeSurfaceOpticalProperties(
+            evaluationInOut.opticalProperties, evaluationInOut.effectiveTemperatureKelvin);
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
@@ -138,8 +139,19 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
     }
     for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
         const glm::vec4 source = sourceWords[temperatureBaseWord + wordOffset];
-        destinationWords[temperatureBaseWord + wordOffset] =
-            source + blendWeight * (targetWords[temperatureBaseWord + wordOffset] - source);
+        const glm::vec4 target = targetWords[temperatureBaseWord + wordOffset];
+        if (source == target) {
+            destinationWords[temperatureBaseWord + wordOffset] = source;
+            continue;
+        }
+        glm::vec4 blended{0.0f};
+        for (glm::length_t lane = 0; lane < 4; ++lane) {
+            if (wordOffset * 4U + static_cast<std::size_t>(lane) >= vertexCount) {
+                break;
+            }
+            blended[lane] = blendPackedSurfaceTemperatureAndAttributes(source[lane], target[lane], blendWeight);
+        }
+        destinationWords[temperatureBaseWord + wordOffset] = blended;
     }
     for (std::size_t wordOffset = 0U; wordOffset < heightfieldVertexAttributeWords; ++wordOffset) {
         const glm::vec4 source = sourceWords[albedoBaseWord + wordOffset];
@@ -160,13 +172,15 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
                 const glm::vec3 targetLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(target[lane]);
                 const float sourceWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(source[lane]);
                 const float targetWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(target[lane]);
+                const float sourceSnowIceCover = unpackSurfaceSnowIceCoverFromSafeFloat(source[lane]);
+                const float targetSnowIceCover = unpackSurfaceSnowIceCoverFromSafeFloat(target[lane]);
                 const bool continuousWaterMesh = blendWeight < 0.5f
                                                      ? isPackedSurfaceContinuousLiquidWaterMesh(source[lane])
                                                      : isPackedSurfaceContinuousLiquidWaterMesh(target[lane]);
                 blended[lane] = packSurfaceMatteAlbedoToSafeFloat(
                     sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo),
                     sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction),
-                    continuousWaterMesh);
+                    continuousWaterMesh, sourceSnowIceCover + blendWeight * (targetSnowIceCover - sourceSnowIceCover));
             }
         }
         destinationWords[albedoBaseWord + wordOffset] = blended;
