@@ -53,7 +53,8 @@ bool PlanetWaterSurfaceRenderer::initialize(const device::GraphicsDevice& graphi
     nearestClampSampler_ = createNearestClampWaterSampler(device_);
     const SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     fallbackSceneColorTexture_ = createWaterPassTexture2d(device_, 1U, 1U, hdrSceneTextureFormat, fallbackUsage);
-    fallbackDepthTexture_ = createWaterPassTexture2d(device_, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, fallbackUsage);
+    fallbackDepthTexture_ =
+        createWaterPassTexture2d(device_, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, fallbackUsage);
     fallbackTexturesInitialized_ = hasPendingFallbackTextureInitialization_ = false;
     if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || hdrInteriorPipeline_ == nullptr ||
         sdrInteriorPipeline_ == nullptr || depthCopyPipeline_ == nullptr || nearestClampSampler_ == nullptr ||
@@ -106,7 +107,7 @@ bool PlanetWaterSurfaceRenderer::ensureOpaqueSceneCopyTextures(std::uint32_t wid
     const SDL_GPUTextureUsageFlags copyUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     opaqueSceneCopyTexture_ = createWaterPassTexture2d(device_, widthPixels, heightPixels, colorFormat, copyUsage);
     opaqueDepthCopyTexture_ =
-        createWaterPassTexture2d(device_, widthPixels, heightPixels, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, copyUsage);
+        createWaterPassTexture2d(device_, widthPixels, heightPixels, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, copyUsage);
     if (opaqueSceneCopyTexture_ == nullptr || opaqueDepthCopyTexture_ == nullptr) {
         releaseOpaqueSceneCopyTextures();
         return false;

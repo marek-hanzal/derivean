@@ -4,6 +4,8 @@
 // References: Pope & Fry (1997); Morel & Prieur (1977); Gordon et al. (1988); Mobley (1994) (docs/credits.md).
 #pragma once
 
+#include "world/SurfaceWaterDepthBounds.slang"
+
 static const float airToWaterRefractiveIndexRatio = 1.0 / 1.333;
 static const float inverseWaterRefractiveIndexSquared = airToWaterRefractiveIndexRatio * airToWaterRefractiveIndexRatio;
 static const float maximumRefractionProbeMeters = 12.0;
@@ -18,65 +20,11 @@ struct WaterRefractionResult {
     float3 unrefractedSeabedLinearRadianceRgb;
 };
 
-// Reconstructs exact linear Euclidean ray distance from the reversed-Z opaque depth copy
-// (matching VolumetricPlume.frag.slang reversed-Z inversion identically).
-float reconstructOpaqueSceneRayDistanceMeters(
-    Sampler2D opaqueDepthTexture, float2 sampleCoordinate, float nearPlaneMeters, float farPlaneMeters,
-    float rayLookCosine
-) {
-    const float safeNearPlaneMeters = max(nearPlaneMeters, 0.01);
-    const float safeFarPlaneMeters = max(farPlaneMeters, safeNearPlaneMeters + 1.0);
-    const float sceneDepthReversedZ = opaqueDepthTexture.SampleLevel(sampleCoordinate, 0.0).r;
-    const float linearViewDepthMeters =
-        (safeFarPlaneMeters * safeNearPlaneMeters) /
-        max(safeNearPlaneMeters + sceneDepthReversedZ * (safeFarPlaneMeters - safeNearPlaneMeters), 1.0e-6);
-    return linearViewDepthMeters / max(rayLookCosine, 1.0e-4);
-}
-
 // Snell's law air-to-water refracted light zenith cosine (n_air = 1.0, n_water = 1.333 -> critical floor 0.66).
 float evaluateWaterSnellRefractedLightCosine(float airLightZenithCosine) {
     const float clampedCosine = saturate(airLightZenithCosine);
     const float sineSquaredAir = max(1.0 - clampedCosine * clampedCosine, 0.0);
     return sqrt(max(1.0 - inverseWaterRefractiveIndexSquared * sineSquaredAir, 0.4356));
-}
-
-// Analytically extends homogeneous near-ground aerial perspective from eye-to-water distance to eye-to-seabed
-// distance so Pass 1 atmospheric extinction & inscatter accrued across the submerged segment (especially in
-// dense 92-bar Venusian/Hadean atmospheres) are inverted cleanly without a second atmospheric raymarch.
-void evaluateExtendedSeabedAerialPerspective(
-    float3 waterAirTransmittance, float3 waterAirInscatter, float waterRayDistanceMeters,
-    float opaqueRayDistanceMeters, out float3 seabedAirTransmittanceOut, out float3 seabedAirInscatterOut
-) {
-    if (opaqueRayDistanceMeters <= waterRayDistanceMeters + 0.5 || waterRayDistanceMeters < 0.25) {
-        seabedAirTransmittanceOut = waterAirTransmittance;
-        seabedAirInscatterOut = waterAirInscatter;
-        return;
-    }
-    const float distanceRatio = clamp(opaqueRayDistanceMeters / waterRayDistanceMeters, 1.0, 64.0);
-    const float3 safeWaterTransmittance = clamp(waterAirTransmittance, float3(1.0e-4, 1.0e-4, 1.0e-4), float3(1.0, 1.0, 1.0));
-    const float3 extendedTransmittance = exp(log(safeWaterTransmittance) * distanceRatio);
-    const float3 waterAbsorptance = float3(1.0, 1.0, 1.0) - safeWaterTransmittance;
-    const float3 extendedAbsorptance = float3(1.0, 1.0, 1.0) - extendedTransmittance;
-    const float3 inscatterRatio = float3(
-        waterAbsorptance.r > 1.0e-3 ? (extendedAbsorptance.r / waterAbsorptance.r) : distanceRatio,
-        waterAbsorptance.g > 1.0e-3 ? (extendedAbsorptance.g / waterAbsorptance.g) : distanceRatio,
-        waterAbsorptance.b > 1.0e-3 ? (extendedAbsorptance.b / waterAbsorptance.b) : distanceRatio
-    );
-    seabedAirTransmittanceOut = extendedTransmittance;
-    seabedAirInscatterOut = waterAirInscatter * inscatterRatio;
-}
-
-float3 recoverPreAerialPerspectiveSeabedRadianceRgb(
-    float3 sampledOpaqueRgb, float3 seabedAirTransmittance, float3 seabedAirInscatter, float requestedExposure,
-    bool useLinearHdrPipeline
-) {
-    const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
-    const float3 linearOpaqueCopyRadiance = useLinearHdrPipeline
-        ? (max(sampledOpaqueRgb, float3(0.0, 0.0, 0.0)) / cameraExposure)
-        : (pow(saturate(sampledOpaqueRgb), float3(2.2, 2.2, 2.2)) / cameraExposure);
-    const float3 recoveredRadiance =
-        (linearOpaqueCopyRadiance - seabedAirInscatter) / max(seabedAirTransmittance, float3(0.02, 0.02, 0.02));
-    return clamp(recoveredRadiance, float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));
 }
 
 WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
@@ -120,11 +68,22 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         const float waterRayDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-4);
         const float3 eyeRayUnit = surfaceOffsetFromEyeMeters / waterRayDistanceMeters;
         const float eyeRayLookCosine = max(dot(eyeRayUnit, cameraLookChartUnit), 1.0e-4);
-        const float rawOpaqueRayDistanceMeters = reconstructOpaqueSceneRayDistanceMeters(
-            opaqueDepthTexture, screenCoordinate, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine
-        );
-        const bool rawHitBehindWater = rawOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05;
-        const bool rawSampleHitSolid = rawHitBehindWater && (rawOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
+        const float2 rawDepthBounds = opaqueDepthTexture.SampleLevel(screenCoordinate, 0.0).rg;
+        const float rawNearOpaqueRayDistanceMeters = reconstructRayDistanceFromReversedZDepth(
+            rawDepthBounds.r, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine);
+        const float rawFarOpaqueRayDistanceMeters = reconstructRayDistanceFromReversedZDepth(
+            rawDepthBounds.g, nearPlaneMeters, farPlaneMeters, eyeRayLookCosine);
+        const bool rawNearSampleHitSolid = (rawNearOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05) &&
+                                           (rawNearOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
+        const bool rawFarSampleHitSolid = (rawFarOpaqueRayDistanceMeters >= waterRayDistanceMeters - 0.05) &&
+                                          (rawFarOpaqueRayDistanceMeters < farPlaneMeters * 0.98);
+        const float subBlockFarWeight =
+            computeSubBlockFarDepthWeight(clipPositionPixels, viewProjection, eyeRayUnit, radialUpUnit);
+        const float rawOpaqueRayDistanceMeters =
+            (rawNearSampleHitSolid && rawFarSampleHitSolid)
+                ? lerp(rawNearOpaqueRayDistanceMeters, rawFarOpaqueRayDistanceMeters, subBlockFarWeight)
+                : (rawFarSampleHitSolid ? rawFarOpaqueRayDistanceMeters : rawNearOpaqueRayDistanceMeters);
+        const bool rawSampleHitSolid = rawFarSampleHitSolid || rawNearSampleHitSolid;
         const float rawUnderwaterViewPathMeters = max(rawOpaqueRayDistanceMeters - waterRayDistanceMeters, 0.0);
         const float3 rawHitOffsetFromEyeMeters = eyeRayUnit * rawOpaqueRayDistanceMeters;
         const float rawVerticalDepthMeters = rawSampleHitSolid
@@ -135,13 +94,10 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         // viewport edge margin so refracted taps never pop at screen borders or waste texture fetches off-screen.
         const float2 currentViewportFraction =
             saturate((screenCoordinate - viewportMinimumCoordinate) / max(viewportExtentCoordinate, inverseDepthSize));
-        const float edgeClearance = min(
-            min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
-            min(currentViewportFraction.y, 1.0 - currentViewportFraction.y)
-        );
-        const float probePathMeters =
-            min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
-            smoothstep(0.0, 0.04, edgeClearance);
+        const float edgeClearance = min(min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
+                                        min(currentViewportFraction.y, 1.0 - currentViewportFraction.y));
+        const float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
+                                      smoothstep(0.0, 0.04, edgeClearance);
         const float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMeters;
         const float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMeters, 1.0));
         const float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
@@ -158,33 +114,55 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         if (probePathMeters > 1.0e-4 && refractedInViewport && refractedClip.w > 0.0) {
             refractedScreenCoordinate = clamp(viewportMinimumCoordinate + refractedViewportFraction * viewportExtentCoordinate,
                                               clampedMinimumCoordinate, clampedMaximumCoordinate);
-            const float3 refractedEyeRayUnit = refractedOffsetFromEyeMeters / max(length(refractedOffsetFromEyeMeters), 1.0e-4);
-            const float refractedRayLookCosine = max(dot(refractedEyeRayUnit, cameraLookChartUnit), 1.0e-4);
-            refractedOpaqueRayDistanceMeters = reconstructOpaqueSceneRayDistanceMeters(
-                opaqueDepthTexture, refractedScreenCoordinate, nearPlaneMeters, farPlaneMeters, refractedRayLookCosine);
-            refractedDeltaFromWaterMeters = refractedEyeRayUnit * refractedOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters;
-            refractedHitHeightAboveWaterMeters = dot(refractedDeltaFromWaterMeters, radialUpUnit);
-            refractedDepthSafe = (refractedOpaqueRayDistanceMeters > nearPlaneMeters) &&
-                (refractedOpaqueRayDistanceMeters < farPlaneMeters * 0.98) &&
-                (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&
-                (dot(refractedDeltaFromWaterMeters, refractedRayUnit) > 0.0);
+            const float2 refractedPixelPosition = refractedScreenCoordinate / max(inverseDepthSize, float2(1.0e-6, 1.0e-6));
+            const uint2 rawDepthBlock = uint2(max(clipPositionPixels, float2(0.0, 0.0))) >> 1u;
+            const uint2 refractedDepthBlock = uint2(max(refractedPixelPosition, float2(0.0, 0.0))) >> 1u;
+            if (any(refractedDepthBlock != rawDepthBlock)) {
+                const float3 refractedEyeRayUnit =
+                    refractedOffsetFromEyeMeters / max(length(refractedOffsetFromEyeMeters), 1.0e-4);
+                const float refractedRayLookCosine = max(dot(refractedEyeRayUnit, cameraLookChartUnit), 1.0e-4);
+                // Validate .r (closest reversed-Z depth) so foreground rock/shoreline/ice never bleeds into refracted taps.
+                const float2 refractedDepthBounds = opaqueDepthTexture.SampleLevel(refractedScreenCoordinate, 0.0).rg;
+                const float refractedNearOpaqueRayDistanceMeters = reconstructRayDistanceFromReversedZDepth(
+                    refractedDepthBounds.r, nearPlaneMeters, farPlaneMeters, refractedRayLookCosine);
+                const float refractedNearHeightAboveWaterMeters =
+                    dot(refractedEyeRayUnit * refractedNearOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters,
+                        radialUpUnit);
+                const bool refractedNearForegroundSafe =
+                    (refractedNearOpaqueRayDistanceMeters > nearPlaneMeters) &&
+                    (refractedNearOpaqueRayDistanceMeters < farPlaneMeters * 0.98) &&
+                    (refractedNearHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters);
+                if (refractedNearForegroundSafe) {
+                    const float refractedFarOpaqueRayDistanceMeters = reconstructRayDistanceFromReversedZDepth(
+                        refractedDepthBounds.g, nearPlaneMeters, farPlaneMeters, refractedRayLookCosine);
+                    const float refractedSubBlockFarWeight = computeSubBlockFarDepthWeight(
+                        refractedPixelPosition, viewProjection, refractedEyeRayUnit, radialUpUnit);
+                    refractedOpaqueRayDistanceMeters =
+                        (refractedFarOpaqueRayDistanceMeters < farPlaneMeters * 0.98)
+                            ? lerp(refractedNearOpaqueRayDistanceMeters, refractedFarOpaqueRayDistanceMeters,
+                                   refractedSubBlockFarWeight)
+                            : refractedNearOpaqueRayDistanceMeters;
+                    refractedDeltaFromWaterMeters =
+                        refractedEyeRayUnit * refractedOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters;
+                    refractedHitHeightAboveWaterMeters = dot(refractedDeltaFromWaterMeters, radialUpUnit);
+                    refractedDepthSafe = (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&
+                                         (dot(refractedDeltaFromWaterMeters, refractedRayUnit) > 0.0);
+                }
+            }
         }
 
         const float2 selectedSampleCoordinate = refractedDepthSafe ? refractedScreenCoordinate : screenCoordinate;
         const float selectedOpaqueRayDistanceMeters =
             refractedDepthSafe ? refractedOpaqueRayDistanceMeters : rawOpaqueRayDistanceMeters;
-        if (refractedDepthSafe) {
-            underwaterViewPathMeters = length(refractedDeltaFromWaterMeters);
-            submergedDepthMeters = max(-refractedHitHeightAboveWaterMeters, 0.0);
-        } else {
-            submergedDepthMeters = rawVerticalDepthMeters;
-            const float snellEstimatedViewPathMeters = submergedDepthMeters / refractedDownwardCosine;
-            underwaterViewPathMeters = rawSampleHitSolid
-                ? ((submergedDepthMeters > 1.0e-4)
-                       ? min(rawUnderwaterViewPathMeters, snellEstimatedViewPathMeters)
-                       : rawUnderwaterViewPathMeters)
-                : snellEstimatedViewPathMeters;
-        }
+        submergedDepthMeters = refractedDepthSafe ? max(-refractedHitHeightAboveWaterMeters, 0.0) : rawVerticalDepthMeters;
+        const float snellEstimatedViewPathMeters = submergedDepthMeters / refractedDownwardCosine;
+        const float measuredUnderwaterPathMeters =
+            refractedDepthSafe ? length(refractedDeltaFromWaterMeters) : rawUnderwaterViewPathMeters;
+        underwaterViewPathMeters = (refractedDepthSafe || rawSampleHitSolid)
+            ? ((submergedDepthMeters > 1.0e-4)
+                   ? min(measuredUnderwaterPathMeters, snellEstimatedViewPathMeters)
+                   : measuredUnderwaterPathMeters)
+            : snellEstimatedViewPathMeters;
 
         if (!rawSampleHitSolid && !refractedDepthSafe) {
             seabedLinearRadianceRgb = fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
@@ -192,28 +170,23 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         } else {
             float3 seabedAirTransmittance = airTransmittance;
             float3 seabedAirInscatter = airInscatter;
-            evaluateExtendedSeabedAerialPerspective(
-                airTransmittance, airInscatter, waterRayDistanceMeters, selectedOpaqueRayDistanceMeters,
-                seabedAirTransmittance, seabedAirInscatter
-            );
+            evaluateExtendedSeabedAerialPerspective(airTransmittance, airInscatter, waterRayDistanceMeters,
+                                                    selectedOpaqueRayDistanceMeters, seabedAirTransmittance,
+                                                    seabedAirInscatter);
             const float3 sampledOpaqueRgb = opaqueSceneColorTexture.SampleLevel(selectedSampleCoordinate, 0.0).rgb;
             const float3 recoveredSeabedRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
-                sampledOpaqueRgb, seabedAirTransmittance, seabedAirInscatter, requestedExposure, useLinearHdrPipeline
-            );
+                sampledOpaqueRgb, seabedAirTransmittance, seabedAirInscatter, requestedExposure, useLinearHdrPipeline);
             seabedLinearRadianceRgb = recoveredSeabedRadianceRgb * surfaceEntryTransmission;
 
             if (waterPresenceWeight < 1.0 && refractedDepthSafe && rawSampleHitSolid) {
                 float3 rawAirTransmittance = airTransmittance;
                 float3 rawAirInscatter = airInscatter;
-                evaluateExtendedSeabedAerialPerspective(
-                    airTransmittance, airInscatter, waterRayDistanceMeters,
-                    rawSampleHitSolid ? rawOpaqueRayDistanceMeters : waterRayDistanceMeters,
-                    rawAirTransmittance, rawAirInscatter
-                );
+                evaluateExtendedSeabedAerialPerspective(airTransmittance, airInscatter, waterRayDistanceMeters,
+                                                        rawOpaqueRayDistanceMeters, rawAirTransmittance,
+                                                        rawAirInscatter);
                 const float3 unrefractedOpaqueRgb = opaqueSceneColorTexture.SampleLevel(screenCoordinate, 0.0).rgb;
                 unrefractedSeabedLinearRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
-                    unrefractedOpaqueRgb, rawAirTransmittance, rawAirInscatter, requestedExposure, useLinearHdrPipeline
-                );
+                    unrefractedOpaqueRgb, rawAirTransmittance, rawAirInscatter, requestedExposure, useLinearHdrPipeline);
             } else {
                 unrefractedSeabedLinearRadianceRgb = recoveredSeabedRadianceRgb;
             }
