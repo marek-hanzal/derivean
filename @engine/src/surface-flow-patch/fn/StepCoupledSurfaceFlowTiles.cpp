@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowBreakingFoam.hpp"
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/CommitCoupledSurfaceFlowStep.hpp"
 #include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
@@ -122,6 +123,11 @@ namespace {
             initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace, substepSeconds,
             runningElapsedSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
             hydrodynamicLedger->linearSolverIterations, workQueue, currentTileLedgers, recordTarget);
+        if (coupledTiles.front()->fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            advanceCoupledDomainBreakingFoam(coupledTiles, layout, coupledState, substepSeconds,
+                                             store.coupledBreakingFoamBuffer, store.coupledBreakingFoamScratchBuffer,
+                                             workQueue);
+        }
         if (isCanonicalSubstep) {
             collectOutgoingDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout,
                                                              store.coupledThermalSkinSnapshot, store.sharedWorkspace,

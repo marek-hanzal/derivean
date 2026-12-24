@@ -13,12 +13,15 @@ void sampleLocalSurfaceFlowWaveExposureAndFoam(const LocalSurfaceFlowSnapshot& l
                                                glm::dvec3 surfaceDirectionUnit, float& waveExposureFractionOut,
                                                float& shallowWaterBreakingFoamFractionOut) noexcept;
 
-// Evaluates and composites obstacle-aware dynamic liquid-ocean waves and breaking foam:
-// - When localFlow.carriesObstacleAwareWaves is true, the authoritative 2D shallow-water solver owns all resolved
-//   swell wavelengths (lambda >= ~8 m) including reflection, diffraction, and run-up; analytic evaluation suppresses
-//   the swell band and adds only high-pass sub-grid chop strictly gated by waveExposureFraction and a 1.5 s ramp from
-//   sessionElapsedSeconds = 0.0 (exact 0.0 in enclosed pools, behind rock barriers, and at t = 0).
-// - Combines physical shallow-water breaking surf / bore foam with exposure-gated analytic crest breaking foam.
+// Evaluates and composites dynamic liquid-ocean waves and breaking foam:
+// - When localFlow.carriesObstacleAwareWaves is true, the authoritative 2D shallow-water solver owns ALL waves,
+//   currents, sheltering, diffraction, run-up, and advected breaking foam inside the active SWE disc; analytic CPU
+//   JONSWAP chop is NEVER superposed.
+//   Representation limit: deep-ocean free-surface active depth is capped at H_max = 16 m (Casulli 1990), so oblique
+//   short waves with wavelength lambda << 2 * pi * H_max propagate at shallow-water celerity rather than full
+//   deep-water Airy dispersion and sub-Nyquist oblique short-wave evanescence is intentionally unresolved on CPU.
+// - Legacy analytic dispersive-wave fallback runs strictly for synthetic snapshots with carriesObstacleAwareWaves ==
+//   false.
 void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot& localFlow,
                                                   const OceanAndSeaIceSurfaceDecomposition& oceanState,
                                                   glm::dvec3 surfaceDirectionUnit, double flowBlendWeight,

@@ -14,6 +14,9 @@ struct PrecomputedOwnerOverlayCell {
     float liquidMassFraction = 0.0f;
     float mobileDepthMeters = 0.0f;
     float accretedBedThicknessMeters = 0.0f;
+    float breakingFoamFraction = 0.0f;
+    float surfaceVelocityEastMetersPerSecond = 0.0f;
+    float surfaceVelocitySouthMetersPerSecond = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f};
     std::uint8_t initialWaterMask = 0U;
 };

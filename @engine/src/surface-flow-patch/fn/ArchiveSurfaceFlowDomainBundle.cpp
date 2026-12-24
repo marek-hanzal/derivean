@@ -25,6 +25,8 @@ std::expected<ArchivedSurfaceFlowDomainBundle, std::string> archivePreparedSurfa
 
     // Phase 2: Commit validated archives, discharges, seam histories (sharing immutable sealed pages), and metadata.
     ArchivedSurfaceFlowDomainBundle bundle{};
+    bundle.enableAstronomicalForcing = store.enableAstronomicalForcing;
+    bundle.initializeWithAmbientOceanWaves = store.initializeWithAmbientOceanWaves;
     for (const auto& tile : preparedDomain.tiles) {
         store.tileLastKnownCompletedSubsteps[tile.tileKey] =
             std::max(store.tileLastKnownCompletedSubsteps[tile.tileKey], tile.completedCanonicalSubsteps);
@@ -65,6 +67,8 @@ ArchivedSurfaceFlowDomainBundle extractArchivedSurfaceFlowDomainBundle(const Per
                                                                        const WorldSurfaceFlowTileKey& targetKey,
                                                                        double planetRadiusMeters) {
     ArchivedSurfaceFlowDomainBundle bundle{};
+    bundle.enableAstronomicalForcing = store.enableAstronomicalForcing;
+    bundle.initializeWithAmbientOceanWaves = store.initializeWithAmbientOceanWaves;
     const auto domainKeys = resolveCanonicalDomainTileKeys(targetKey, planetRadiusMeters);
     const std::set<WorldSurfaceFlowTileKey> domainKeySet(domainKeys.begin(), domainKeys.end());
     for (const auto& memberKey : domainKeys) {

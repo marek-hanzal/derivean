@@ -10,13 +10,6 @@
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-[[nodiscard]] double borderAxisAlignmentSign(TileBorderSide borderSide, bool isFirstTileSide) noexcept {
-    const bool alignsPositive = isFirstTileSide
-                                    ? (borderSide == TileBorderSide::East || borderSide == TileBorderSide::South)
-                                    : (borderSide == TileBorderSide::West || borderSide == TileBorderSide::North);
-    return alignsPositive ? 1.0 : -1.0;
-}
-
 [[nodiscard]] std::size_t adjacentNormalInternalEdgeIndex(TileBorderSide borderSide, std::uint32_t row,
                                                           std::uint32_t column, std::uint32_t side) noexcept {
     if (borderSide == TileBorderSide::West || borderSide == TileBorderSide::East) {
@@ -74,7 +67,7 @@ std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const Couple
                    TileBorderDischargeView{
                        .discharges = seamPointer,
                        .edgeCount = edgeCount,
-                       .axisSign = borderAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true),
+                       .axisSign = tileBorderSeamAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true),
                        .reverseSlotOrder = false,
                        .neighborInternalDischarges = secondInternalPointer,
                        .neighborBorderSide = binding.descriptor.secondTileBorderSide,
@@ -85,7 +78,7 @@ std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const Couple
                    TileBorderDischargeView{
                        .discharges = seamPointer,
                        .edgeCount = edgeCount,
-                       .axisSign = borderAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false),
+                       .axisSign = tileBorderSeamAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false),
                        .reverseSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
                        .neighborInternalDischarges = firstInternalPointer,
                        .neighborBorderSide = binding.descriptor.firstTileBorderSide,
@@ -114,8 +107,8 @@ void advanceSeamEdgeMomentum(std::span<LocalSurfaceFlowPatch* const> coupledTile
                                                     layout.internalEdgesPerTile);
         const std::span<const double> secondInternal(readDischarges.data() + secondEdgeOffset,
                                                      layout.internalEdgesPerTile);
-        const double firstNormalSign = borderAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true);
-        const double secondNormalSign = borderAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false);
+        const double firstNormalSign = tileBorderSeamAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true);
+        const double secondNormalSign = tileBorderSeamAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false);
 
         for (std::uint32_t slot = 0U; slot < side; ++slot) {
             const std::size_t edgeIndex = binding.edgeOffset + slot;

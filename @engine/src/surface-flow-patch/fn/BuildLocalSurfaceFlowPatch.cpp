@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/BuildWorldSurfaceFlowTileGraph.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InitializeAmbientOceanWaves.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/PopulateLocalSurfaceFlowPatchCells.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
@@ -30,7 +31,8 @@ void initializeLocalSurfaceFlowPatch(
     const simulation::time::SimulationClock& initialClock,
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph, std::uint64_t explicitPatchRevision,
     bool publishInitialSnapshot, bool populateBaseOverlay,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue) {
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue,
+    bool initializeWithAmbientOceanWaves) {
     resetPatchToInactive(patch);
     const auto* columns = planetSnapshot.columns();
     if (columns == nullptr || !columns->grid) {
@@ -141,12 +143,16 @@ void initializeLocalSurfaceFlowPatch(
         .minimumSurfaceThermalSkinMeters = simulation::surfaceFlow::defaultSurfaceThermalSkinMeters,
         .conjugateGradientRelativeTolerance = 1.0e-9,
         .maximumConjugateGradientIterations = 128U,
-        .freeSurfaceImplicitnessTheta = isWaterFluid ? 0.55 : 1.0,
+        .freeSurfaceImplicitnessTheta = isWaterFluid ? 0.51 : 1.0,
         .enableThermalEvolution = !isWaterFluid,
         .enablePhaseExchange = !isWaterFluid,
         .coolDryBedSurface = !isWaterFluid,
     };
     initializePatchPlanetaryEdgeDischarges(patch, initialClock);
+    if (isWaterFluid && patch.enableOpenBoundaryOceanWaves && patch.oceanWaveForcing.valid &&
+        initializeWithAmbientOceanWaves) {
+        initializePatchAmbientOceanWaves(patch);
+    }
     applyPatchAstronomicalForcing(patch, initialClock);
 
     patch.hasActiveMobileFlow = true;

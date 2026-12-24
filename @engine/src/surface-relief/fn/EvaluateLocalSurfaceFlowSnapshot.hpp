@@ -6,8 +6,25 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace derivean::engine::surfaceExplorer {
+
+inline constexpr float maximumSampledSurfaceFlowVelocityMetersPerSecond = 8.0f;
+
+// Smoothly decays authoritative SWE horizontal surface velocity to 0.0 across the outer 98..128 m blend margin
+// while clamping finite components strictly to [-8.0, +8.0] m/s.
+[[nodiscard]] inline float resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+    double effectiveBlendWeight, float patchVelocityMetersPerSecond) noexcept {
+    if (!std::isfinite(effectiveBlendWeight) || !std::isfinite(patchVelocityMetersPerSecond) ||
+        !(effectiveBlendWeight > 0.0)) {
+        return 0.0f;
+    }
+    const double scaledVelocity = effectiveBlendWeight * static_cast<double>(patchVelocityMetersPerSecond);
+    return static_cast<float>(std::clamp(scaledVelocity,
+                                         -static_cast<double>(maximumSampledSurfaceFlowVelocityMetersPerSecond),
+                                         static_cast<double>(maximumSampledSurfaceFlowVelocityMetersPerSecond)));
+}
 
 // Single-owner Water patch wet-stencil blend weight: preserves exact 0.25 m static terrain on dry mountain rock
 // (all 4 corners dry -> 0.0) while maintaining exact C^0 continuity across wet/dry shoreline boundaries and exact 1.0

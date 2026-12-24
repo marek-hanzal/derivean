@@ -36,6 +36,10 @@ struct CachedDynamicMagmaHeightfieldVertex {
 
 struct CachedDynamicChunkBase {
     glm::vec4 chunk{};
+    // 2x2 tangent-basis rotation mapping SWE patch (east, south) velocity to chart (east, south) velocity:
+    // (dot(patchEast, explorer.east), dot(patchSouth, explorer.east),
+    //  dot(patchEast, explorer.south), dot(patchSouth, explorer.south)).
+    glm::vec4 patchToChartVelocityBasis{1.0f, 0.0f, 0.0f, 1.0f};
     std::vector<DynamicFlowCellTemplate> continuousHeightfieldTemplates;
     std::vector<CachedDynamicMagmaHeightfieldVertex> continuousHeightfieldMagmaVertices;
     std::shared_ptr<CachedDynamicWaterHeightfieldOpaquePass> staticWaterHeightfieldOpaquePass;

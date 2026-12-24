@@ -1,21 +1,21 @@
 // Shared Pass 2 translucent physical 3D refracting water surface shading body, shared cleanly between the shoreline
 // discard entry point (PlanetWaterSurface.frag.slang) and the Early-Z / HSR-preserving interior entry point
 // (PlanetWaterSurfaceInterior.frag.slang).
-// References: Pope & Fry (1997); Morel & Prieur (1977); Gordon et al. (1988); Koepke (1984); McCowan (1894);
-// Hillaire (2020) (docs/credits.md).
+// References: Pope & Fry (1997); Morel & Prieur (1977); Gordon et al. (1988); Koepke (1984); Vlachos (2010);
+// Booij, Ris & Holthuijsen (1999); Holthuijsen (2007); Hillaire (2020) (docs/credits.md).
 #pragma once
 
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/PlanetWaterPassUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
+#include "planet-surface/SurfaceFarFieldWaterWave.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
-#include "planet-surface/SurfaceNoisePrimitives.slang"
 #include "planet-surface/SurfaceWaterColumnLighting.slang"
 #include "planet-surface/SurfaceWaterDirectLighting.slang"
+#include "planet-surface/SurfaceWaterFlowFoam.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
-#include "world/SurfaceWaterWaveDetail.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -38,42 +38,17 @@ ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(10, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t11, space2) : register(s11, space2);
 
-static const float3 koepkeBreakingWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.58);
-
-// Exact dyadic 1/4096 wind-aligned anisotropic foam lattice evaluation preserving bit-identical phase across uint32
-// chart origin rebases without float32 coordinate loss or wraparound seams.
-float evaluateWindStreakedFoamNoise(uint2 globalVoxelCell, float2 localVoxelFraction, float2 windAlongChart,
-                                    float2 windAcrossChart, float alongFrequencyPer4096, float acrossFrequencyPer4096,
-                                    float advectionCycles, float verticalPhase, uint3 seedSalt) {
-    const int2 alongBasis = int2(round(windAlongChart * alongFrequencyPer4096));
-    const int2 acrossBasis = int2(round(windAcrossChart * acrossFrequencyPer4096));
-    const uint2 cellQuotient = globalVoxelCell >> 12u;
-    const int2 cellRemainder = int2(globalVoxelCell & 4095u);
-    const int alongBiased = alongBasis.x * cellRemainder.x + alongBasis.y * cellRemainder.y + 16777216;
-    const int acrossBiased = acrossBasis.x * cellRemainder.x + acrossBasis.y * cellRemainder.y + 16777216;
-    const float advectionFloor = floor(advectionCycles);
-    const float verticalFloor = floor(verticalPhase);
-    const uint alongCell = asuint(alongBasis.x) * cellQuotient.x + asuint(alongBasis.y) * cellQuotient.y +
-                           asuint((alongBiased >> 12) - 4096) - asuint(int(advectionFloor)) + seedSalt.x;
-    const uint acrossCell = asuint(acrossBasis.x) * cellQuotient.x + asuint(acrossBasis.y) * cellQuotient.y +
-                            asuint((acrossBiased >> 12) - 4096) + seedSalt.z;
-    const float alongFraction = (float(alongBiased & 4095) + dot(float2(alongBasis), localVoxelFraction)) * (1.0 / 4096.0) -
-                                (advectionCycles - advectionFloor);
-    const float acrossFraction = (float(acrossBiased & 4095) + dot(float2(acrossBasis), localVoxelFraction)) * (1.0 / 4096.0);
-    return evaluateScalarValueNoiseThreeDimensional(
-        uint3(alongCell, asuint(int(verticalFloor)) + seedSalt.y, acrossCell),
-        float3(alongFraction, verticalPhase - verticalFloor, acrossFraction));
-}
-
 float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, float waterPresenceWeight) {
     const float breakingWhitecapFoamFraction = saturate(input.waterAttributes.x);
     const float shorelineContactOcclusion = saturate(input.waterAttributes.z);
     const float opticalDepthHintMeters = max(input.waterAttributes.w, 0.0);
-    const float localWaveExposure = saturate(input.localWaveExposure);
+    const float rawLocalWaveExposure = saturate(input.localWaveExposureAndVelocityChart.x);
+    const float2 waterVelocityChartMetersPerSecond = input.localWaveExposureAndVelocityChart.yz;
     const float3 radialUpUnit = normalize(input.planetCenteredPosition);
     const float3 baseSurfaceNormalUnit = normalize(input.surfaceNormalChart);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
+    const float3 surfacePointChartMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
     const float eyeDistanceMeters = max(length(input.surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / eyeDistanceMeters;
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
@@ -88,22 +63,28 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
+    float2 dominantWindChartUnit = float2(1.0, 0.0);
+    const float localWaveExposure = resolveClipmapShelteredWaterWaveExposure(
+        uniforms, surfacePointChartMeters, input.surfaceCoordinatesMeters.xz, input.surfaceCoordinatesMeters.y,
+        planetRadiusMeters, rawLocalWaveExposure, dominantWindChartUnit);
+    const float significantWaveHeightMeters = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y;
+
     float unresolvedWaveSlopeVariance = 0.0015;
     float3 waterNormalUnit = baseSurfaceNormalUnit;
     if (localWaveExposure > 1.0e-4 && uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5) {
         waterNormalUnit = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, baseSurfaceNormalUnit,
-            radialUpUnit, viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz,
-            eyeDistanceMeters, planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz,
-            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz,
-            unresolvedWaveSlopeVariance, localWaveExposure);
+            radialUpUnit, viewDirectionUnit, surfacePointChartMeters, eyeDistanceMeters, planetRadiusMeters,
+            uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, localWaveExposure);
     }
     const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
     applySubVoxelAtmosphericMicroCapillaryWavelets(
         uniforms.surfaceGrid.xy, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
         uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x, eyeDistanceMeters,
-        atmospherePressureScale, shorelineContactOcclusion, radialUpUnit, viewDirectionUnit,
-        waterNormalUnit, unresolvedWaveSlopeVariance);
+        atmospherePressureScale, shorelineContactOcclusion, localWaveExposure, significantWaveHeightMeters,
+        dominantWindChartUnit, waterVelocityChartMetersPerSecond, radialUpUnit, viewDirectionUnit, waterNormalUnit,
+        unresolvedWaveSlopeVariance);
     const float waterEffectiveRoughness =
         evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
 
@@ -161,71 +142,18 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         columnLighting.directSpecularRadianceRgb;
 
     float3 waterSurfacePreFogRadianceRgb = cleanWaterRadianceRgb;
-    const float significantWaveHeightMeters = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y;
-    const float waveFieldActiveWeight = (uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5)
-        ? smoothstep(0.05, 0.35, significantWaveHeightMeters) : 0.0;
-    const float mccowanBreakingDepthMeters = clamp(significantWaveHeightMeters * 1.28, 0.45, 3.20);
-    const float breakingZoneDepthMeters = (opticalDepthHintMeters > 0.01)
-        ? max(refractionResult.submergedDepthMeters, opticalDepthHintMeters * 0.85)
-        : refractionResult.submergedDepthMeters;
-    const float shallowBeachProximity =
-        (1.0 - smoothstep(0.03, mccowanBreakingDepthMeters, breakingZoneDepthMeters)) *
-        smoothstep(0.0, 0.04, waterPresenceWeight);
-    const float cliffWashProximity = smoothstep(0.03, 0.24, shorelineContactOcclusion);
-    const float rawShorelineSurfBand =
-        max(shallowBeachProximity, cliffWashProximity) * smoothstep(0.05, 0.35, localWaveExposure) * waveFieldActiveWeight;
-    if (breakingWhitecapFoamFraction > 1.0e-4 || rawShorelineSurfBand > 1.0e-4) {
-        const float broadFoamWeight = 1.0 - smoothstep(140.0, 360.0, eyeDistanceMeters);
-        const float fineFoamWeight = 1.0 - smoothstep(28.0, 95.0, eyeDistanceMeters);
-        const float elapsedSeconds = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x;
-        const float wrappedElapsedSeconds = elapsedSeconds - floor(elapsedSeconds * (1.0 / 16384.0)) * 16384.0;
-        float foamLaceNoise = 0.42;
-        float fineBubbleLaceAlpha = 1.0;
-        if (broadFoamWeight > 1.0e-3) {
-            const float3 dominantWindWorld = uniforms.oceanWaveField.dominantWindWorldAndFadeEndMeters.xyz;
-            const float2 rawWindChart = float2(dot(dominantWindWorld, uniforms.chartEastWorldAndReserved.xyz),
-                                               dot(dominantWindWorld, uniforms.chartSouthWorldAndReserved.xyz));
-            const float windLengthSquared = dot(rawWindChart, rawWindChart);
-            const float2 windAlongChart = windLengthSquared > 1.0e-6 ? (rawWindChart * rsqrt(windLengthSquared)) : float2(1.0, 0.0);
-            const float2 windAcrossChart = float2(-windAlongChart.y, windAlongChart.x);
-            const float2 localVoxelCoordinates = input.surfaceCoordinatesMeters.xz * max(float(uniforms.surfaceGrid.z), 1.0);
-            const float2 localVoxelFloor = floor(localVoxelCoordinates);
-            const uint2 globalVoxelCell = uniforms.surfaceGrid.xy + asuint(int2(localVoxelFloor)) + uint2(0x40000000u, 0x40000000u);
-            const float broadSample = evaluateWindStreakedFoamNoise(
-                globalVoxelCell, localVoxelCoordinates - localVoxelFloor, windAlongChart, windAcrossChart, 228.0, 600.0,
-                wrappedElapsedSeconds * 0.14, wrappedElapsedSeconds * 0.09, uint3(431u, 197u, 619u));
-            const float foamMist = saturate(0.50 + 0.65 * broadSample);
-            const float broadWebbing = pow(saturate(1.0 - abs(broadSample) * 2.6), 1.4);
-            const float broadFoamPattern = lerp(foamMist * 0.55 + broadWebbing * 0.45, broadWebbing, 0.35);
-            foamLaceNoise = lerp(0.42, broadFoamPattern, broadFoamWeight);
-            if (fineFoamWeight > 1.0e-3) {
-                const float fineSample = evaluateWindStreakedFoamNoise(
-                    globalVoxelCell, localVoxelCoordinates - localVoxelFloor, windAlongChart, windAcrossChart, 960.0, 1740.0,
-                    wrappedElapsedSeconds * 0.28, wrappedElapsedSeconds * 0.16, uint3(83u, 313u, 547u));
-                const float fineMist = saturate(0.50 + 0.60 * fineSample);
-                const float fineLace = pow(saturate(1.0 - abs(fineSample) * 2.6), 1.3);
-                const float fineFoamPattern = lerp(fineMist * 0.50 + fineLace * 0.50, fineLace, 0.35);
-                foamLaceNoise = lerp(foamLaceNoise, saturate(broadFoamPattern * (0.50 + 0.72 * fineFoamPattern) + 0.22 * fineLace), fineFoamWeight);
-                fineBubbleLaceAlpha = lerp(1.0, 0.48 + 0.52 * fineFoamPattern, fineFoamWeight);
-            }
-        }
-        const float breakingThreshold = lerp(0.62, 0.18, breakingWhitecapFoamFraction);
-        const float resolvedBreakingFoam = pow(breakingWhitecapFoamFraction, 0.75) *
-            smoothstep(breakingThreshold - 0.30, breakingThreshold + 0.30, foamLaceNoise) * fineBubbleLaceAlpha;
-        const float surfFoamLace = lerp(0.76, foamLaceNoise, broadFoamWeight);
-        const float effectiveShorelineSurf =
-            saturate(rawShorelineSurfBand * (0.75 + 0.25 * sin(wrappedElapsedSeconds * 1.35 + surfFoamLace * 4.5)));
-        const float surfThreshold = lerp(0.56, 0.10, effectiveShorelineSurf);
-        const float shorelineSurfFoam = 0.85 * smoothstep(0.04, 0.28, effectiveShorelineSurf) *
-            smoothstep(surfThreshold - 0.24, surfThreshold + 0.24, surfFoamLace);
-        const float totalFoamCoverage = saturate(max(resolvedBreakingFoam, shorelineSurfFoam));
-        if (totalFoamCoverage > 1.0e-4) {
-            const float waveNormalDirectionalModulation =
-                daylightEnabled ? (0.72 + 0.28 * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit))) : 0.85;
-            waterSurfacePreFogRadianceRgb = lerp(cleanWaterRadianceRgb,
-                koepkeBreakingWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb * waveNormalDirectionalModulation,
-                totalFoamCoverage);
-        }
+    const float totalFoamCoverage = evaluateFlowMappedBreakingFoamCoverage(
+        breakingWhitecapFoamFraction, uniforms.surfaceGrid.xyz, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
+        eyeDistanceMeters, uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x,
+        waterVelocityChartMetersPerSecond);
+    if (totalFoamCoverage > 1.0e-4) {
+        const float waveNormalDirectionalModulation =
+            daylightEnabled ? (0.72 + 0.28 * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit))) : 0.85;
+        waterSurfacePreFogRadianceRgb = lerp(
+            cleanWaterRadianceRgb,
+            koepkeBreakingWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb *
+                waveNormalDirectionalModulation,
+            totalFoamCoverage);
     }
     if (waterPresenceWeight < 1.0 && waterPassUniforms.projectionNearFarAndOutputFlags.w > 0.5) {
         waterSurfacePreFogRadianceRgb =

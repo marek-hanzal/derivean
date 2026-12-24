@@ -2095,8 +2095,9 @@ struct SharedEdgeAuditMetrics {
 }
 
 [[nodiscard]] bool verifyZeroWordSurfaceAttributePackingContract() {
-    // 1. Exact GPU record word budgets must remain strictly unchanged (zero extra GPU words).
-    const bool wordBudgetsUnchanged = heightfieldSurfaceChunkDrawWords == 239U && waterSurfaceChunkDrawWords == 165U &&
+    // 1. Exact GPU record word budgets must match the documented schemas (202 words for Pass 2 water with 37 words
+    //    of signed-sqrt dual-vertex chart velocity packing).
+    const bool wordBudgetsUnchanged = heightfieldSurfaceChunkDrawWords == 239U && waterSurfaceChunkDrawWords == 202U &&
                                       surfaceChunkDrawWords == 2U && surfaceGapDrawWords == 3U;
 
     // 2. Piecewise-linear temperature round-trip: exact 0 K, <= 0.125 K across [0 .. 4,095.75 K], and <= 0.5 K across

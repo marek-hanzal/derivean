@@ -3,6 +3,7 @@
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
+#include "surface-relief/PureShallowWaterOceanPhysicsTests.hpp"
 #include "surface-relief/TectonicLandformTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -2679,7 +2680,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         //     submerged abyssal depth, no ambient magma cooling reference, and exact zero-seam rest parity.
         surfaceFlowPatch::LocalSurfaceFlowPatch warmPatch{};
         warmPatch.enableAstronomicalForcing = false;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(warmPatch, wetSnapshot, warmDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(warmPatch, wetSnapshot, warmDirection, baseClock, nullptr, 0U,
+                                                          true, true, nullptr, nullptr, false);
         if (!warmPatch.hasActiveMobileFlow || warmPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
             warmPatch.quiescentAmbientReference.valid || !warmPatch.snapshot ||
             warmPatch.snapshot->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water) {
@@ -2801,7 +2803,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         // (d) Hypervelocity bolide ocean splash creates real ring wave and caps liquid water temperature <= 373.15 K.
         surfaceFlowPatch::LocalSurfaceFlowPatch splashPatch{};
         splashPatch.enableAstronomicalForcing = false;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(splashPatch, wetSnapshot, warmDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(splashPatch, wetSnapshot, warmDirection, baseClock, nullptr,
+                                                          0U, true, true, nullptr, nullptr, false);
         surfaceBolides::LiveBolideImpactEventRecord splashEvent{};
         splashEvent.forecast.impactDirectionUnit = {warmDirection.x, warmDirection.y, warmDirection.z};
         splashEvent.forecast.projectileDiameterMeters = 4.0;
@@ -2918,7 +2921,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         // (e) Sloping coastal beach run-up + real wet/dry Delaunay coastline initialization + Laplace tides.
         surfaceFlowPatch::LocalSurfaceFlowPatch beachPatch{};
         beachPatch.enableAstronomicalForcing = false;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(beachPatch, wetSnapshot, warmDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(beachPatch, wetSnapshot, warmDirection, baseClock, nullptr,
+                                                          0U, true, true, nullptr, nullptr, false);
         const std::uint32_t side = beachPatch.gridSideCells;
         const glm::vec3 dryBeachRock{0.34f, 0.28f, 0.22f};
         for (std::uint32_t row = 0U; row < side; ++row) {
@@ -3058,7 +3062,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         polarPatch.enableAstronomicalForcing = false;
         const glm::dvec3 canonicalPolarCenter =
             surfaceFlowPatch::computeWorldSurfaceFlowTileCenterDirection(polarPatch.tileKey, radiusMeters);
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(polarPatch, wetSnapshot, canonicalPolarCenter, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(polarPatch, wetSnapshot, canonicalPolarCenter, baseClock,
+                                                          nullptr, 0U, true, true, nullptr, nullptr, false);
         if (!polarPatch.hasActiveMobileFlow || polarPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
             !polarPatch.snapshot) {
             std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice ocean failed Water activation\n");
@@ -3196,6 +3201,7 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         //     inject strictly into activeOceanTile ONLY, assert 0.000 m wave in all neighbors pre-step, then verify
         //     conservative cross-seam propagation into an adjacent ocean tile post-step.
         surfaceFlowPatch::PersistentSurfaceFlowStore oceanStore{};
+        oceanStore.initializeWithAmbientOceanWaves = false;
         auto selectedOceanTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(oceanStore, wetSnapshot,
                                                                                             warmDirection, 0.0, true);
         if (!selectedOceanTile || *selectedOceanTile == nullptr || !(*selectedOceanTile)->hasActiveMobileFlow ||
@@ -4820,11 +4826,13 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
         surfaceFlowPatch::LocalSurfaceFlowPatch openOceanPatch{};
         openOceanPatch.enableAstronomicalForcing = false;
         openOceanPatch.enableOpenBoundaryOceanWaves = true;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(openOceanPatch, windySnapshot, oceanDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(openOceanPatch, windySnapshot, oceanDirection, baseClock,
+                                                          nullptr, 0U, true, true, nullptr, nullptr, false);
         if (!openOceanPatch.hasActiveMobileFlow ||
             openOceanPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
             !openOceanPatch.oceanWaveForcing.valid || !openOceanPatch.snapshot ||
-            !openOceanPatch.snapshot->carriesObstacleAwareWaves) {
+            !openOceanPatch.snapshot->carriesObstacleAwareWaves || openOceanPatch.initializedWithAmbientOceanWaves ||
+            openOceanPatch.snapshot->initializedWithAmbientOceanWaves) {
             std::fprintf(stderr,
                          "[FAIL] UnifiedSurfaceReliefTests: windy Water patch did not capture ocean wave forcing\n");
             return false;
@@ -4885,10 +4893,16 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
         }
         bool batchWaveStateBitExact =
             singleBatchLedger.has_value() && splitBatchSucceeded && singleBatchPatch.snapshot &&
-            splitBatchPatch.snapshot &&
+            splitBatchPatch.snapshot && singleBatchPatch.initializedWithAmbientOceanWaves &&
+            singleBatchPatch.snapshot->initializedWithAmbientOceanWaves &&
             singleBatchPatch.snapshot->surfaceElevationMeters == splitBatchPatch.snapshot->surfaceElevationMeters &&
             singleBatchPatch.snapshot->waveExposureFraction == splitBatchPatch.snapshot->waveExposureFraction &&
-            singleBatchPatch.snapshot->breakingFoamFraction == splitBatchPatch.snapshot->breakingFoamFraction;
+            singleBatchPatch.snapshot->breakingFoamFraction == splitBatchPatch.snapshot->breakingFoamFraction &&
+            singleBatchPatch.snapshot->surfaceVelocityEastMetersPerSecond ==
+                splitBatchPatch.snapshot->surfaceVelocityEastMetersPerSecond &&
+            singleBatchPatch.snapshot->surfaceVelocitySouthMetersPerSecond ==
+                splitBatchPatch.snapshot->surfaceVelocitySouthMetersPerSecond &&
+            !singleBatchPatch.snapshot->surfaceVelocityEastMetersPerSecond.empty();
         if (!ledgerAtFiveSeconds || ledgerAtFiveSeconds->relativeVolumeConservationError > 1.0e-10 ||
             !ledgerAtFifteenSeconds || ledgerAtFifteenSeconds->relativeVolumeConservationError > 1.0e-10 ||
             !(peakWaveAtFiveSeconds > 0.05) || !(peakWaveAtFifteenSeconds > 0.05) || !batchWaveStateBitExact) {
@@ -4906,6 +4920,7 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
     // 2. Coupled 3x3 persistent domain injects Flather waves on outer ocean rim and preserves <= 1e-10 conservation.
     {
         surfaceFlowPatch::PersistentSurfaceFlowStore coupledOceanStore{};
+        coupledOceanStore.enableAstronomicalForcing = false;
         auto selectedTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(coupledOceanStore, windySnapshot,
                                                                                        oceanDirection, 0.0, true);
         if (!selectedTile || *selectedTile == nullptr || coupledOceanStore.tiles.size() < 2U) {
@@ -4955,7 +4970,8 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
         surfaceFlowPatch::LocalSurfaceFlowPatch barrierPatch{};
         barrierPatch.enableAstronomicalForcing = false;
         barrierPatch.enableOpenBoundaryOceanWaves = true;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(barrierPatch, windySnapshot, oceanDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(barrierPatch, windySnapshot, oceanDirection, baseClock,
+                                                          nullptr, 0U, true, true, nullptr, nullptr, false);
         barrierPatch.oceanWaveForcing.significantWaveHeightMeters = 2.8;
         barrierPatch.oceanWaveForcing.peakWavePeriodSeconds = 6.5;
         barrierPatch.oceanWaveForcing.dominantWaveDirectionUnit = barrierPatch.eastAxisUnit;
@@ -5059,7 +5075,8 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
         surfaceFlowPatch::LocalSurfaceFlowPatch breakwaterPatch{};
         breakwaterPatch.enableAstronomicalForcing = false;
         breakwaterPatch.enableOpenBoundaryOceanWaves = true;
-        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(breakwaterPatch, windySnapshot, oceanDirection, baseClock);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(breakwaterPatch, windySnapshot, oceanDirection, baseClock,
+                                                          nullptr, 0U, true, true, nullptr, nullptr, false);
         breakwaterPatch.oceanWaveForcing.significantWaveHeightMeters = 2.5;
         breakwaterPatch.oceanWaveForcing.peakWavePeriodSeconds = 6.5;
         breakwaterPatch.oceanWaveForcing.dominantWaveDirectionUnit = breakwaterPatch.eastAxisUnit;
@@ -5171,6 +5188,7 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
 
         // Case B: Coupled 3x3 transit snapshot with an active SWE swell arriving across tiles.
         surfaceFlowPatch::PersistentSurfaceFlowStore transitStore{};
+        transitStore.enableAstronomicalForcing = false;
         auto transitSelectedTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
             transitStore, windySnapshot, oceanDirection, 0.0, true);
         if (!transitSelectedTile || *transitSelectedTile == nullptr) {
@@ -5219,6 +5237,10 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
                          lowTideCompositeWaveHeightMeters, transitCompositeWaveHeightMeters);
             return false;
         }
+    }
+
+    if (!verifyPureShallowWaterOceanPhysicsContracts(windySnapshot, oceanDirection, baseClock)) {
+        return false;
     }
 
     return true;

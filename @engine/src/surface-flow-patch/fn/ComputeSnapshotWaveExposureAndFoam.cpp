@@ -4,123 +4,40 @@
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureCache.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-constexpr float upwindCenterWeight = 0.80f;
-constexpr float upwindLateralDiffractionWeight = 0.10f;
-constexpr double shallowSurfDepthLowerMeters = 0.35;
+// Hasselmann (1980) symmetric 5-ray directional wave-energy spreading stencil and wet-only Neumann diffraction rate.
+struct DirectionalSpreadingRay {
+    double offsetAngleRadians = 0.0;
+    float weight = 0.0f;
+};
+
+constexpr double degreesToRadians = std::numbers::pi / 180.0;
+constexpr std::array<DirectionalSpreadingRay, 5U> hasselmannDirectionalRays{{
+    {.offsetAngleRadians = -36.0 * degreesToRadians, .weight = 0.06f},
+    {.offsetAngleRadians = -18.0 * degreesToRadians, .weight = 0.22f},
+    {.offsetAngleRadians = 0.0, .weight = 0.44f},
+    {.offsetAngleRadians = 18.0 * degreesToRadians, .weight = 0.22f},
+    {.offsetAngleRadians = 36.0 * degreesToRadians, .weight = 0.06f},
+}};
+constexpr std::uint32_t neumannDiffractionPassCount = 2U;
+constexpr float neumannDiffractionCoefficient = 0.12f;
+
+constexpr double shallowSurfDepthLowerMeters = 0.40;
 constexpr double shallowSurfDepthUpperMeters = 3.5;
-constexpr double deepWaterBreakingOnsetSlope = 0.18;
-constexpr double shallowWaterBreakingSlopeReduction = 0.08;
-constexpr double deepWaterFullFoamSlope = 0.42;
-constexpr double shallowWaterFullFoamSlopeReduction = 0.14;
-
-void computeDirectionalWaveExposureField(bool hasWaveDirection, double projectedEast, double projectedSouth,
-                                         const std::vector<std::uint8_t>& connectedToOpenOcean,
-                                         surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
-    const std::uint32_t side = snapshotInOut.gridSideCells;
-    const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
-    auto& exposure = snapshotInOut.waveExposureFraction;
-    exposure.assign(cellCount, 0.0f);
-    if (!hasWaveDirection) {
-        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            exposure[cellIndex] = connectedToOpenOcean[cellIndex] != 0U ? 1.0f : 0.0f;
-        }
-        return;
-    }
-
-    const std::int32_t sideSigned = static_cast<std::int32_t>(side);
-    const auto inBounds = [&](std::int32_t cellRow, std::int32_t cellColumn) noexcept -> bool {
-        return cellRow >= 0 && cellRow < sideSigned && cellColumn >= 0 && cellColumn < sideSigned;
-    };
-    const auto cellIsConnected = [&](std::int32_t cellRow, std::int32_t cellColumn) noexcept -> bool {
-        return !inBounds(cellRow, cellColumn) ||
-               connectedToOpenOcean[static_cast<std::size_t>(cellRow) * side + static_cast<std::size_t>(cellColumn)] !=
-                   0U;
-    };
-    const auto sampleCompletedSliceTap =
-        [&](std::int32_t currentRow, std::int32_t currentColumn, std::int32_t upwindRow, std::int32_t upwindColumn,
-            std::int32_t lateralDeltaRow, std::int32_t lateralDeltaColumn) noexcept -> float {
-        if (!inBounds(upwindRow, upwindColumn)) {
-            return 1.0f;
-        }
-        const std::size_t upwindIndex =
-            static_cast<std::size_t>(upwindRow) * side + static_cast<std::size_t>(upwindColumn);
-        const float centerValue = connectedToOpenOcean[upwindIndex] != 0U ? exposure[upwindIndex] : 0.0f;
-        const auto readLateral = [&](std::int32_t deltaSign) noexcept -> float {
-            const std::int32_t lateralUpwindRow = upwindRow + deltaSign * lateralDeltaRow;
-            const std::int32_t lateralUpwindColumn = upwindColumn + deltaSign * lateralDeltaColumn;
-            const std::int32_t lateralCurrentRow = currentRow + deltaSign * lateralDeltaRow;
-            const std::int32_t lateralCurrentColumn = currentColumn + deltaSign * lateralDeltaColumn;
-            if (!inBounds(lateralUpwindRow, lateralUpwindColumn) ||
-                !inBounds(lateralCurrentRow, lateralCurrentColumn)) {
-                return centerValue;
-            }
-            const std::size_t lateralUpwindIndex =
-                static_cast<std::size_t>(lateralUpwindRow) * side + static_cast<std::size_t>(lateralUpwindColumn);
-            const std::size_t lateralCurrentIndex =
-                static_cast<std::size_t>(lateralCurrentRow) * side + static_cast<std::size_t>(lateralCurrentColumn);
-            return (connectedToOpenOcean[lateralUpwindIndex] != 0U && connectedToOpenOcean[lateralCurrentIndex] != 0U)
-                       ? exposure[lateralUpwindIndex]
-                       : centerValue;
-        };
-        return upwindCenterWeight * centerValue + upwindLateralDiffractionWeight * (readLateral(-1) + readLateral(+1));
-    };
-
-    const double absoluteEast = std::abs(projectedEast);
-    const double absoluteSouth = std::abs(projectedSouth);
-    const bool marchAlongColumns = absoluteEast >= absoluteSouth;
-    const std::int32_t primaryStep =
-        marchAlongColumns ? (projectedEast >= 0.0 ? 1 : -1) : (projectedSouth >= 0.0 ? 1 : -1);
-    const std::int32_t secondaryStep =
-        marchAlongColumns ? (projectedSouth >= 0.0 ? 1 : -1) : (projectedEast >= 0.0 ? 1 : -1);
-    const float crossFraction = static_cast<float>((marchAlongColumns ? absoluteSouth : absoluteEast) /
-                                                   std::max(marchAlongColumns ? absoluteEast : absoluteSouth, 1.0e-12));
-    const std::int32_t primaryBegin = primaryStep > 0 ? 0 : (sideSigned - 1);
-    const std::int32_t primaryEnd = primaryStep > 0 ? sideSigned : -1;
-    const std::int32_t lateralDeltaRow = marchAlongColumns ? 1 : 0;
-    const std::int32_t lateralDeltaColumn = marchAlongColumns ? 0 : 1;
-
-    for (std::int32_t primaryCoordinate = primaryBegin; primaryCoordinate != primaryEnd;
-         primaryCoordinate += primaryStep) {
-        const std::int32_t upwindPrimary = primaryCoordinate - primaryStep;
-        for (std::int32_t secondaryCoordinate = 0; secondaryCoordinate < sideSigned; ++secondaryCoordinate) {
-            const std::int32_t row = marchAlongColumns ? secondaryCoordinate : primaryCoordinate;
-            const std::int32_t column = marchAlongColumns ? primaryCoordinate : secondaryCoordinate;
-            const std::size_t cellIndex = static_cast<std::size_t>(row) * side + static_cast<std::size_t>(column);
-            if (connectedToOpenOcean[cellIndex] == 0U) {
-                continue;
-            }
-            const std::int32_t upwindRow = marchAlongColumns ? secondaryCoordinate : upwindPrimary;
-            const std::int32_t upwindColumn = marchAlongColumns ? upwindPrimary : secondaryCoordinate;
-            const float primarySample =
-                sampleCompletedSliceTap(row, column, upwindRow, upwindColumn, lateralDeltaRow, lateralDeltaColumn);
-            if (!(crossFraction > 1.0e-6f)) {
-                exposure[cellIndex] = std::clamp(primarySample, 0.0f, 1.0f);
-                continue;
-            }
-            const std::int32_t shiftedSecondary = secondaryCoordinate - secondaryStep;
-            const std::int32_t shiftedUpwindRow = marchAlongColumns ? shiftedSecondary : upwindPrimary;
-            const std::int32_t shiftedUpwindColumn = marchAlongColumns ? upwindPrimary : shiftedSecondary;
-            const std::int32_t adjacentShiftedRow = marchAlongColumns ? shiftedSecondary : primaryCoordinate;
-            const std::int32_t adjacentShiftedColumn = marchAlongColumns ? primaryCoordinate : shiftedSecondary;
-            const bool diagonalBridgeOpen =
-                cellIsConnected(upwindRow, upwindColumn) || cellIsConnected(adjacentShiftedRow, adjacentShiftedColumn);
-            const float shiftedSample =
-                diagonalBridgeOpen ? sampleCompletedSliceTap(row, column, shiftedUpwindRow, shiftedUpwindColumn,
-                                                             lateralDeltaRow, lateralDeltaColumn)
-                                   : 0.0f;
-            exposure[cellIndex] =
-                std::clamp((1.0f - crossFraction) * primarySample + crossFraction * shiftedSample, 0.0f, 1.0f);
-        }
-    }
-}
+constexpr double deepWaterBreakingOnsetSlope = 0.32;
+constexpr double shallowWaterBreakingSlopeReduction = 0.18;
+constexpr double deepWaterFullFoamSlope = 0.52;
+constexpr double shallowWaterFullFoamSlopeReduction = 0.20;
 
 void computeShallowWaterBreakingFoamField(surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
     const std::uint32_t side = snapshotInOut.gridSideCells;
@@ -162,8 +79,111 @@ void computeShallowWaterBreakingFoamField(surfaceExplorer::LocalSurfaceFlowSnaps
 
 } // namespace
 
+void computeCardinalWaveExposureField(std::uint32_t gridSideCells,
+                                      const std::vector<std::uint8_t>& connectedToOpenOcean, bool hasWaveDirection,
+                                      double projectedEast, double projectedSouth, std::vector<float>& exposureOut) {
+    const std::size_t cellCount = static_cast<std::size_t>(gridSideCells) * static_cast<std::size_t>(gridSideCells);
+    exposureOut.assign(cellCount, 0.0f);
+    if (gridSideCells < 2U || connectedToOpenOcean.size() < cellCount) {
+        return;
+    }
+    if (!hasWaveDirection) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            exposureOut[cellIndex] = connectedToOpenOcean[cellIndex] != 0U ? 1.0f : 0.0f;
+        }
+        return;
+    }
+
+    const std::int32_t sideSigned = static_cast<std::int32_t>(gridSideCells);
+    std::vector<float> rayEnergy(cellCount, 0.0f);
+    for (const DirectionalSpreadingRay& ray : hasselmannDirectionalRays) {
+        const double cosineOffset = std::cos(ray.offsetAngleRadians);
+        const double sineOffset = std::sin(ray.offsetAngleRadians);
+        const double rayEast = projectedEast * cosineOffset - projectedSouth * sineOffset;
+        const double raySouth = projectedEast * sineOffset + projectedSouth * cosineOffset;
+        const double absoluteEast = std::abs(rayEast);
+        const double absoluteSouth = std::abs(raySouth);
+        const double normalization = std::max(absoluteEast + absoluteSouth, 1.0e-12);
+        const float eastUpwindWeight = static_cast<float>(absoluteEast / normalization);
+        const float southUpwindWeight = static_cast<float>(absoluteSouth / normalization);
+
+        const std::int32_t columnStep = rayEast >= 0.0 ? 1 : -1;
+        const std::int32_t rowStep = raySouth >= 0.0 ? 1 : -1;
+        const std::int32_t columnBegin = columnStep > 0 ? 0 : (sideSigned - 1);
+        const std::int32_t columnEnd = columnStep > 0 ? sideSigned : -1;
+        const std::int32_t rowBegin = rowStep > 0 ? 0 : (sideSigned - 1);
+        const std::int32_t rowEnd = rowStep > 0 ? sideSigned : -1;
+
+        for (std::int32_t row = rowBegin; row != rowEnd; row += rowStep) {
+            const std::int32_t upwindRow = row - rowStep;
+            const bool upwindRowInBounds = upwindRow >= 0 && upwindRow < sideSigned;
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * gridSideCells;
+            const std::size_t upwindRowOffset =
+                upwindRowInBounds ? (static_cast<std::size_t>(upwindRow) * gridSideCells) : 0U;
+            for (std::int32_t column = columnBegin; column != columnEnd; column += columnStep) {
+                const std::size_t cellIndex = rowOffset + static_cast<std::size_t>(column);
+                if (connectedToOpenOcean[cellIndex] == 0U) {
+                    rayEnergy[cellIndex] = 0.0f;
+                    continue;
+                }
+                const std::int32_t upwindColumn = column - columnStep;
+                float energyCardinalEast = 1.0f;
+                if (upwindColumn >= 0 && upwindColumn < sideSigned) {
+                    const std::size_t upwindEastIndex = rowOffset + static_cast<std::size_t>(upwindColumn);
+                    energyCardinalEast =
+                        connectedToOpenOcean[upwindEastIndex] != 0U ? rayEnergy[upwindEastIndex] : 0.0f;
+                }
+                float energyCardinalSouth = 1.0f;
+                if (upwindRowInBounds) {
+                    const std::size_t upwindSouthIndex = upwindRowOffset + static_cast<std::size_t>(column);
+                    energyCardinalSouth =
+                        connectedToOpenOcean[upwindSouthIndex] != 0U ? rayEnergy[upwindSouthIndex] : 0.0f;
+                }
+                const float cellRayEnergy =
+                    eastUpwindWeight * energyCardinalEast + southUpwindWeight * energyCardinalSouth;
+                rayEnergy[cellIndex] = cellRayEnergy;
+                exposureOut[cellIndex] += ray.weight * cellRayEnergy;
+            }
+        }
+    }
+
+    // Two wet-only homogeneous Neumann Jacobi diffraction passes produce smooth Sommerfeld penumbras around
+    // headlands while strictly blocking zero-flux dry barriers from ever leaking wave energy across solid rock.
+    std::vector<float> diffractionScratch(cellCount, 0.0f);
+    for (std::uint32_t passIndex = 0U; passIndex < neumannDiffractionPassCount; ++passIndex) {
+        for (std::uint32_t row = 0U; row < gridSideCells; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * gridSideCells;
+            for (std::uint32_t column = 0U; column < gridSideCells; ++column) {
+                const std::size_t cellIndex = rowOffset + column;
+                if (connectedToOpenOcean[cellIndex] == 0U) {
+                    diffractionScratch[cellIndex] = 0.0f;
+                    continue;
+                }
+                const float centerExposure = exposureOut[cellIndex];
+                float neighborDifferenceSum = 0.0f;
+                if (column > 0U && connectedToOpenOcean[cellIndex - 1U] != 0U) {
+                    neighborDifferenceSum += exposureOut[cellIndex - 1U] - centerExposure;
+                }
+                if (column + 1U < gridSideCells && connectedToOpenOcean[cellIndex + 1U] != 0U) {
+                    neighborDifferenceSum += exposureOut[cellIndex + 1U] - centerExposure;
+                }
+                if (row > 0U && connectedToOpenOcean[cellIndex - gridSideCells] != 0U) {
+                    neighborDifferenceSum += exposureOut[cellIndex - gridSideCells] - centerExposure;
+                }
+                if (row + 1U < gridSideCells && connectedToOpenOcean[cellIndex + gridSideCells] != 0U) {
+                    neighborDifferenceSum += exposureOut[cellIndex + gridSideCells] - centerExposure;
+                }
+                diffractionScratch[cellIndex] =
+                    std::clamp(centerExposure + neumannDiffractionCoefficient * neighborDifferenceSum, 0.0f, 1.0f);
+            }
+        }
+        exposureOut.swap(diffractionScratch);
+    }
+}
+
 void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanWaveForcing,
-                                        surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
+                                        surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut,
+                                        bool preservePrecomputedBreakingFoam) {
     if (snapshotInOut.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || snapshotInOut.gridSideCells < 2U ||
         !(snapshotInOut.cellSpacingMeters > 0.0)) {
         return;
@@ -189,23 +209,24 @@ void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanW
         detail::populateWaveExposureWetMask(snapshotInOut.mobileDepthMeters, cellCount, cache.wetMask);
         detail::computeOpenOceanConnectivityMaskFromWetMask(side, cache.wetMask, cache.connectedMask,
                                                             cache.frontierQueue);
-        computeDirectionalWaveExposureField(hasWaveDirection, projectedEast, projectedSouth, cache.connectedMask,
-                                            snapshotInOut);
-        cache.valid = std::isfinite(snapshotInOut.sessionElapsedSeconds);
+        computeCardinalWaveExposureField(side, cache.connectedMask, hasWaveDirection, projectedEast, projectedSouth,
+                                         snapshotInOut.waveExposureFraction);
+        cache.valid = true;
         cache.gridSideCells = side;
         cache.cellSpacingMeters = snapshotInOut.cellSpacingMeters;
         cache.worldCrustSeed = snapshotInOut.worldCrustSeed;
         cache.centerDirectionUnit = snapshotInOut.centerDirectionUnit;
         cache.eastAxisUnit = snapshotInOut.eastAxisUnit;
         cache.southAxisUnit = snapshotInOut.southAxisUnit;
-        cache.lastComputedSessionElapsedSeconds = cache.valid ? snapshotInOut.sessionElapsedSeconds : 0.0;
         cache.hasWaveDirection = hasWaveDirection;
         cache.projectedEast = projectedEast;
         cache.projectedSouth = projectedSouth;
         cache.waveExposureFraction.assign(snapshotInOut.waveExposureFraction.begin(),
                                           snapshotInOut.waveExposureFraction.end());
     }
-    computeShallowWaterBreakingFoamField(snapshotInOut);
+    if (!preservePrecomputedBreakingFoam || snapshotInOut.breakingFoamFraction.size() != cellCount) {
+        computeShallowWaterBreakingFoamField(snapshotInOut);
+    }
     snapshotInOut.carriesObstacleAwareWaves = true;
 }
 

@@ -12,6 +12,8 @@ struct BlendedShorelineOverlayAttributes {
     float wetCornerWeight = 1.0f;
     float waveExposureFraction = 1.0f;
     float shallowWaterBreakingFoamFraction = 0.0f;
+    float surfaceVelocityEastMetersPerSecond = 0.0f;
+    float surfaceVelocitySouthMetersPerSecond = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f, 0.0f, 0.0f};
 };
 

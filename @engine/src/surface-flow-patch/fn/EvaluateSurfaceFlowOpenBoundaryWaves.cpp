@@ -79,25 +79,20 @@ void finalizePatchOceanWaveForcingState(PatchOceanWaveForcingState& stateInOut,
     }
 }
 
-void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& patch,
-                                                 const simulation::surfaceFlow::SurfaceFlowCellState& cell,
-                                                 std::size_t cellIndex, std::uint32_t row, std::uint32_t column,
-                                                 std::uint8_t openSidesMask, double elapsedSeconds,
-                                                 double waveCelerityMetersPerSecond, double& waveElevationMetersOut,
-                                                 double& waveOutwardDischargeSquareMetersPerSecondOut) noexcept {
-    waveElevationMetersOut = 0.0;
-    waveOutwardDischargeSquareMetersPerSecondOut = 0.0;
-    if (patch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || !patch.enableOpenBoundaryOceanWaves ||
-        !patch.oceanWaveForcing.valid || !(elapsedSeconds > 0.0) || !std::isfinite(elapsedSeconds) ||
-        !(waveCelerityMetersPerSecond > 0.0) || openSidesMask == 0U || !patch.sharedGraph || patch.gridSideCells < 2U ||
-        cellIndex >= patch.cellDirectionsUnit.size() ||
+bool evaluateBoundedPatchOceanWaveCellSample(const LocalSurfaceFlowPatch& patch,
+                                             const simulation::surfaceFlow::SurfaceFlowCellState& cell,
+                                             std::size_t cellIndex, double elapsedSeconds,
+                                             double& boundedElevationMetersOut,
+                                             glm::dvec3& boundedWaveFluxWorldMetersOut) noexcept {
+    boundedElevationMetersOut = 0.0;
+    boundedWaveFluxWorldMetersOut = {0.0, 0.0, 0.0};
+    if (patch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || !patch.oceanWaveForcing.valid ||
+        !std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || cellIndex >= patch.cellDirectionsUnit.size() ||
         !(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
         !(patch.planetRadiusMeters > 0.0) || !(cell.gravityMetersPerSecondSquared > 0.0)) {
-        return;
+        return false;
     }
 
-    const double rampProgress = std::clamp(elapsedSeconds / openBoundaryWaveSmoothRampDurationSeconds, 0.0, 1.0);
-    const double smoothRamp = rampProgress * rampProgress * (3.0 - 2.0 * rampProgress);
     const glm::dvec3 surfaceDirectionUnit = patch.cellDirectionsUnit[cellIndex];
     const double submergedAbyssalDepthMeters = cellIndex < patch.cellSubmergedAbyssalDepthsMeters.size()
                                                    ? std::max(0.0, patch.cellSubmergedAbyssalDepthsMeters[cellIndex])
@@ -128,13 +123,12 @@ void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& pa
                 .computeDirectionalWaveFlux = true,
             });
     if (!std::isfinite(waveSample.elevationDeltaMeters)) {
-        return;
+        return false;
     }
 
-    const double boundedWaveElevationMeters =
-        smoothRamp * std::clamp(waveSample.elevationDeltaMeters,
-                                -maximumBoundaryWaveTroughDepthFraction * cell.mobileDepthMeters,
-                                maximumBoundaryWaveCrestDepthFraction * cell.mobileDepthMeters);
+    boundedElevationMetersOut =
+        std::clamp(waveSample.elevationDeltaMeters, -maximumBoundaryWaveTroughDepthFraction * cell.mobileDepthMeters,
+                   maximumBoundaryWaveCrestDepthFraction * cell.mobileDepthMeters);
     glm::dvec3 boundedWaveFluxWorldMeters{
         waveSample.wavePropagationFluxWorldMeters.coordinateX,
         waveSample.wavePropagationFluxWorldMeters.coordinateY,
@@ -147,15 +141,39 @@ void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& pa
         cell.mobileDepthMeters;
     if (!std::isfinite(rawFluxMagnitudeMeters)) {
         boundedWaveFluxWorldMeters = glm::dvec3{0.0, 0.0, 0.0};
-    } else {
-        if (rawFluxMagnitudeMeters > maximumFluxMagnitudeMeters && rawFluxMagnitudeMeters > 1.0e-12) {
-            boundedWaveFluxWorldMeters *= (maximumFluxMagnitudeMeters / rawFluxMagnitudeMeters);
-        }
-        boundedWaveFluxWorldMeters *= smoothRamp;
+    } else if (rawFluxMagnitudeMeters > maximumFluxMagnitudeMeters && rawFluxMagnitudeMeters > 1.0e-12) {
+        boundedWaveFluxWorldMeters *= (maximumFluxMagnitudeMeters / rawFluxMagnitudeMeters);
     }
-    const double outwardFluxProjectionMeters =
-        computeCellOpenBoundaryOutwardProjection(patch, row, column, openSidesMask, boundedWaveFluxWorldMeters);
-    waveElevationMetersOut = boundedWaveElevationMeters;
+    boundedWaveFluxWorldMetersOut = boundedWaveFluxWorldMeters;
+    return true;
+}
+
+void evaluateOpenBoundaryOceanWaveCharacteristic(const LocalSurfaceFlowPatch& patch,
+                                                 const simulation::surfaceFlow::SurfaceFlowCellState& cell,
+                                                 std::size_t cellIndex, std::uint32_t row, std::uint32_t column,
+                                                 std::uint8_t openSidesMask, double elapsedSeconds,
+                                                 double waveCelerityMetersPerSecond, double& waveElevationMetersOut,
+                                                 double& waveOutwardDischargeSquareMetersPerSecondOut) noexcept {
+    waveElevationMetersOut = 0.0;
+    waveOutwardDischargeSquareMetersPerSecondOut = 0.0;
+    if (!patch.enableOpenBoundaryOceanWaves || !(elapsedSeconds > 0.0) || !(waveCelerityMetersPerSecond > 0.0) ||
+        openSidesMask == 0U || !patch.sharedGraph || patch.gridSideCells < 2U) {
+        return;
+    }
+
+    double boundedElevationMeters = 0.0;
+    glm::dvec3 boundedWaveFluxWorldMeters{0.0, 0.0, 0.0};
+    if (!evaluateBoundedPatchOceanWaveCellSample(patch, cell, cellIndex, elapsedSeconds, boundedElevationMeters,
+                                                 boundedWaveFluxWorldMeters)) {
+        return;
+    }
+
+    const double rampProgress = std::clamp(elapsedSeconds / openBoundaryWaveSmoothRampDurationSeconds, 0.0, 1.0);
+    const double smoothRamp =
+        patch.initializedWithAmbientOceanWaves ? 1.0 : (rampProgress * rampProgress * (3.0 - 2.0 * rampProgress));
+    const double outwardFluxProjectionMeters = computeCellOpenBoundaryOutwardProjection(
+        patch, row, column, openSidesMask, boundedWaveFluxWorldMeters * smoothRamp);
+    waveElevationMetersOut = smoothRamp * boundedElevationMeters;
     waveOutwardDischargeSquareMetersPerSecondOut = waveCelerityMetersPerSecond * outwardFluxProjectionMeters;
 }
 

@@ -6,6 +6,7 @@
 #include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
 #include "surface-flow-patch/schema/PatchOceanWaveForcingState.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
+#include "surface-flow-patch/schema/TileBorderAmbientWaveState.hpp"
 #include "surface-flow-patch/schema/TileCoriolisRotationCache.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
@@ -51,6 +52,7 @@ struct LocalSurfaceFlowPatch {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool enableOpenBoundaryOceanWaves = true;
+    bool initializedWithAmbientOceanWaves = false;
     surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     bool hasActiveMobileFlow = false;
     bool hasActiveNeighborhoodFlow = false;
@@ -64,6 +66,7 @@ struct LocalSurfaceFlowPatch {
 
     QuiescentAmbientOceanReference quiescentAmbientReference{};
     PatchOceanWaveForcingState oceanWaveForcing{};
+    TileBorderAmbientWaveState initialBorderAmbientWaveState{};
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;
@@ -79,6 +82,7 @@ struct LocalSurfaceFlowPatch {
     std::vector<float> cellInitialBulkTemperaturesKelvin;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
     std::vector<double> cellSubmergedAbyssalDepthsMeters;
+    std::vector<float> cellBreakingFoamFraction;
 
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowState state{};

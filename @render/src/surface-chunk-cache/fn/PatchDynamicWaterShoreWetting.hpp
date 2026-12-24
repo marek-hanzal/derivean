@@ -31,7 +31,8 @@ struct EvaluatedDynamicIceFreeWaterSample {
 // Fast Pass-2-only translucent water evaluator for ice-free Water dynamic chunks whose Pass 1 solid seabed is cached.
 [[nodiscard]] inline EvaluatedDynamicIceFreeWaterSample evaluateDynamicIceFreeWaterSampleOnly(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& flowTemplate,
-    bool evaluateOpenWaterWaves, bool evaluateBreakingFoam) noexcept {
+    bool evaluateOpenWaterWaves, bool evaluateBreakingFoam,
+    glm::vec4 patchToChartVelocityBasis = {1.0f, 0.0f, 0.0f, 1.0f}) noexcept {
     const auto makeOuterSample = [&]() noexcept {
         return EvaluatedDynamicIceFreeWaterSample{
             .waterSample =
@@ -65,18 +66,28 @@ struct EvaluatedDynamicIceFreeWaterSample {
                            blendFloat * (blended.temperatureKelvin - flowTemplate.baseTemperatureKelvin);
     }
     float breakingFoamFraction = 0.0f;
-    if (evaluateOpenWaterWaves) {
+    if (localFlow.carriesObstacleAwareWaves) {
+        if (evaluateBreakingFoam) {
+            breakingFoamFraction = std::clamp(blendFloat * blended.shallowWaterBreakingFoamFraction, 0.0f, 1.0f);
+        }
+    } else if (evaluateOpenWaterWaves) {
         engine::surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
             localFlow, flowTemplate.oceanSurfaceDecomposition, flowTemplate.surfaceDirectionUnit, effectiveBlend, false,
             finalElevation, nullptr, nullptr, evaluateBreakingFoam ? &breakingFoamFraction : nullptr, nullptr, nullptr,
             nullptr, &blended.waveExposureFraction, &blended.shallowWaterBreakingFoamFraction);
     }
-    const float effectiveWaveExposure =
-        detail::resolveBlendedDynamicWaveExposureFraction(effectiveBlend, blended.waveExposureFraction);
+    const float effectiveWaveExposure = detail::resolveBlendedDynamicWaveExposureFraction(
+        effectiveBlend, blended.waveExposureFraction,
+        flowTemplate.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
+    float velocityEastChart = 0.0f;
+    float velocitySouthChart = 0.0f;
+    detail::rotatePatchVelocityToChartMetersPerSecond(
+        blended.surfaceVelocityEastMetersPerSecond, blended.surfaceVelocitySouthMetersPerSecond,
+        patchToChartVelocityBasis, blendFloat, velocityEastChart, velocitySouthChart);
     return EvaluatedDynamicIceFreeWaterSample{
         .waterSample = detail::makeBlendedDynamicWaterSample(
             localFlow, flowTemplate, effectiveBlend, blended.mobileDepthMeters, finalElevation, finalTemperature, 0.0,
-            0.0, 0.0f, breakingFoamFraction, effectiveWaveExposure),
+            0.0, 0.0f, breakingFoamFraction, effectiveWaveExposure, velocityEastChart, velocitySouthChart),
         .pureLiquidWaterElevationMeters = finalElevation,
         .effectiveBlendWeight = effectiveBlend,
         .flowTemperatureKelvin = finalTemperature,

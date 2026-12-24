@@ -44,8 +44,8 @@ inline void bakeDynamicWaterHeightfieldFromStaticBase(
             const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             const DynamicFlowCellTemplate& vertexTemplate = base.continuousHeightfieldTemplates[paddedIndex];
-            const EvaluatedDynamicIceFreeWaterSample evaluatedWater =
-                evaluateDynamicIceFreeWaterSampleOnly(localFlow, vertexTemplate, true, interiorRow && interiorColumn);
+            const EvaluatedDynamicIceFreeWaterSample evaluatedWater = evaluateDynamicIceFreeWaterSampleOnly(
+                localFlow, vertexTemplate, true, interiorRow && interiorColumn, base.patchToChartVelocityBasis);
             recordTranslucentWaterSampleIfPresent(waterGrid, initializedWaterGrid, paddedRow, paddedColumn,
                                                   evaluatedWater.waterSample);
             if (interiorRow && interiorColumn && !vertexTemplate.oceanSurfaceDecomposition.hasWater &&

@@ -101,6 +101,10 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
         }
         gridInOut.opticalDepthHintsMeters[vertexIndex] =
             waterSample.hasWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
+        gridInOut.velocityEastChartMetersPerSecond[vertexIndex] =
+            waterSample.hasWater ? waterSample.velocityEastChartMetersPerSecond : 0.0f;
+        gridInOut.velocitySouthChartMetersPerSecond[vertexIndex] =
+            waterSample.hasWater ? waterSample.velocitySouthChartMetersPerSecond : 0.0f;
     }
 }
 
@@ -184,6 +188,19 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
                 vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f);
         }
     }
+    std::array<float, waterSurfaceVelocityWords * 4U> packedVelocityPairs{};
+    const float zeroVelocityPair = packWaterSurfaceVelocityPair(0.0f, 0.0f, 0.0f, 0.0f);
+    packedVelocityPairs.fill(zeroVelocityPair);
+    for (std::size_t pairIndex = 0U; pairIndex < waterSurfaceVelocityPairScalars; ++pairIndex) {
+        const std::size_t evenVertexIndex = pairIndex * 2U;
+        const std::size_t oddVertexIndex = evenVertexIndex + 1U;
+        const bool hasOddVertex = oddVertexIndex < TranslucentWaterChunkGrid::interiorVertexCount;
+        packedVelocityPairs[pairIndex] = packWaterSurfaceVelocityPair(
+            waterGrid.velocityEastChartMetersPerSecond[evenVertexIndex],
+            waterGrid.velocitySouthChartMetersPerSecond[evenVertexIndex],
+            hasOddVertex ? waterGrid.velocityEastChartMetersPerSecond[oddVertexIndex] : 0.0f,
+            hasOddVertex ? waterGrid.velocitySouthChartMetersPerSecond[oddVertexIndex] : 0.0f);
+    }
     if (hasDryShorelineVertexOut != nullptr) {
         *hasDryShorelineVertexOut = hasDryShorelineVertex;
     }
@@ -191,6 +208,7 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
     destinationOut.push_back(chunk);
     appendPackedWaterScalarWords(destinationOut, finalElevations.data(), heightfieldPaddedElevationWords);
     appendPackedWaterScalarWords(destinationOut, packedAttributes.data(), heightfieldVertexAttributeWords);
+    appendPackedWaterScalarWords(destinationOut, packedVelocityPairs.data(), waterSurfaceVelocityWords);
 }
 
 } // namespace derivean::render::world

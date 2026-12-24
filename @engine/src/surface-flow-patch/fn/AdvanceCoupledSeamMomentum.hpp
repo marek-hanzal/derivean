@@ -12,6 +12,15 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
+// Returns +1.0 or -1.0 mapping a canonical first->second seam discharge onto a tile's local +East/+South axis.
+[[nodiscard]] constexpr double tileBorderSeamAxisAlignmentSign(TileBorderSide borderSide,
+                                                               bool isFirstTileSide) noexcept {
+    const bool alignsPositive = isFirstTileSide
+                                    ? (borderSide == TileBorderSide::East || borderSide == TileBorderSide::South)
+                                    : (borderSide == TileBorderSide::West || borderSide == TileBorderSide::North);
+    return alignsPositive ? 1.0 : -1.0;
+}
+
 // Builds per-tile four-border coupled seam and tangential halo discharge views from readDischarges.
 [[nodiscard]] std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(
     const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount, std::span<const double> readDischarges);

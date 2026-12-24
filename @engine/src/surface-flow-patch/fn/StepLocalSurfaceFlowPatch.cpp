@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowBreakingFoam.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
@@ -58,6 +59,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         rollbackStateBuffer != nullptr ? *rollbackStateBuffer : localRollbackState;
     previousState = patch.state;
     std::vector<double> previousSkinTemperatures = patch.cellSkinTemperaturesKelvin;
+    std::vector<float> previousBreakingFoamFraction = patch.cellBreakingFoamFraction;
     const double previousElapsedSeconds = patch.localElapsedSeconds;
     const std::uint64_t previousCompletedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     const simulation::time::SimulationClock previousClock = patch.lastSimulationClock;
@@ -69,6 +71,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
     substepLedgers.reserve(static_cast<std::size_t>(substepCount));
     std::vector<double> scratchDischarges;
+    std::vector<float> scratchBreakingFoam;
     PreStepThermalSkinSnapshot preStepSkinSnapshot{};
     simulation::time::SimulationClock stepClock = liveClock;
 
@@ -82,6 +85,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     const auto restoreRollbackState = [&]() {
         patch.state = std::move(previousState);
         patch.cellSkinTemperaturesKelvin = std::move(previousSkinTemperatures);
+        patch.cellBreakingFoamFraction = std::move(previousBreakingFoamFraction);
         patch.localElapsedSeconds = previousElapsedSeconds;
         patch.completedCanonicalSubsteps = previousCompletedCanonicalSubsteps;
         patch.lastSimulationClock = previousClock;
@@ -120,6 +124,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
                         ? resolveWaterPatchCellSkinTemperatureKelvin(patch, cellIndex, cell)
                         : cell.temperatureKelvin;
             }
+        }
+        if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            advanceTileBreakingFoamFraction(patch, substepSeconds, scratchBreakingFoam);
         }
         ledger->availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;
         substepLedgers.push_back(*ledger);

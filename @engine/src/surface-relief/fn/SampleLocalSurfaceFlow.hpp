@@ -58,7 +58,8 @@ namespace derivean::engine::surfaceExplorer {
     glm::vec3& outAlbedoRgb, double filterWidthMeters = 0.25, bool photometricAreaAverageOnly = false,
     double* flowOverlayBlendWeightOut = nullptr, glm::vec3* flowOverlayPatchAlbedoOut = nullptr,
     float* blendedMobileDepthMetersOut = nullptr, float* blendedWaveExposureFractionOut = nullptr,
-    float* blendedBreakingFoamFractionOut = nullptr) noexcept;
+    float* blendedBreakingFoamFractionOut = nullptr, float* blendedSurfaceVelocityEastMetersPerSecondOut = nullptr,
+    float* blendedSurfaceVelocitySouthMetersPerSecondOut = nullptr) noexcept;
 
 [[nodiscard]] double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
                                                              glm::dvec3 surfaceDirection) noexcept;

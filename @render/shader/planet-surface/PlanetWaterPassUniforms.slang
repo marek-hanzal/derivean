@@ -22,5 +22,6 @@ struct PlanetWaterSurfaceVertexOutput {
     float3 planetCenteredPosition : TEXCOORD3;
     // x: breakingWhitecapFoamFraction, y: waterPresenceWeight, z: shorelineContactOcclusion, w: opticalDepthHintMeters.
     float4 waterAttributes : TEXCOORD4;
-    float localWaveExposure : TEXCOORD5;
+    // x: localWaveExposure [0, 1], yz: chart-space horizontal water velocity (east, south) [m/s].
+    float3 localWaveExposureAndVelocityChart : TEXCOORD5;
 };

@@ -82,7 +82,8 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                                            const DynamicFlowCellTemplate& cellTemplate,
                                            const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache,
                                            double* continuousElevationMetersOut, TranslucentWaterSample* waterSampleOut,
-                                           bool skipOpenWaterSurfaceWaves) noexcept {
+                                           bool skipOpenWaterSurfaceWaves,
+                                           glm::vec4 patchToChartVelocityBasis) noexcept {
     if (cellTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         SampledSurfaceCell outerCell = baseCell;
         double outerElevation = cellTemplate.baseElevationMeters;
@@ -200,13 +201,19 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         *continuousElevationMetersOut = finalElevation;
     }
     if (waterSampleOut != nullptr) {
-        const float effectiveWaveExposure =
-            detail::resolveBlendedDynamicWaveExposureFraction(effectiveBlendDouble, blended.waveExposureFraction);
+        const float effectiveWaveExposure = detail::resolveBlendedDynamicWaveExposureFraction(
+            effectiveBlendDouble, blended.waveExposureFraction,
+            cellTemplate.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
+        float velocityEastChart = 0.0f;
+        float velocitySouthChart = 0.0f;
+        detail::rotatePatchVelocityToChartMetersPerSecond(
+            blended.surfaceVelocityEastMetersPerSecond, blended.surfaceVelocitySouthMetersPerSecond,
+            patchToChartVelocityBasis, blendFloat, velocityEastChart, velocitySouthChart);
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
             localFlow, cellTemplate, effectiveBlendDouble, blended.mobileDepthMeters, pureLiquidWaterElevationMeters,
             isDryAboveWaterlineBeachCell ? cellTemplate.baseTemperatureKelvin : finalTemperature,
             appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction,
-            effectiveWaveExposure);
+            effectiveWaveExposure, velocityEastChart, velocitySouthChart);
     }
     if (isMagmaPatch) {
         return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,

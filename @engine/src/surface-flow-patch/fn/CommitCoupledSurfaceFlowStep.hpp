@@ -22,6 +22,12 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
+// Packs per-tile dynamic cell, internal discharge, thermal skin, and breaking-foam state into the store's coupled
+// domain working buffers in parallel.
+void packCoupledSurfaceFlowStateFromTiles(PersistentSurfaceFlowStore& store,
+                                          std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+                                          const CoupledSurfaceFlowDomainLayout& layout, core::WorkQueue* workQueue);
+
 // Atomically commits validated coupled-domain tile states, cumulative ledgers, physical seam application watermarks,
 // seam discharges, staged COW seam-flux histories, deferred outer-seam obligations, and resident buffer tracking.
 void commitCoupledSurfaceFlowStepToStore(

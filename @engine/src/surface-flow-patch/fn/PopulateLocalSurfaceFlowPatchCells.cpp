@@ -25,10 +25,12 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.neighborhoodFluidProbeCompleted = false;
     patch.usesCubeFaceLattice = false;
     patch.hasExternalPhysicalInput = false;
+    patch.initializedWithAmbientOceanWaves = false;
     patch.wetCellCount = 0U;
     patch.lastCommittedStateDigest = 0U;
     patch.quiescentAmbientReference = {};
     patch.oceanWaveForcing = {};
+    patch.initialBorderAmbientWaveState = {};
     patch.maximumLiquidFractionInPatch = 0.0;
     patch.meanAvailableLiquidDepthMeters = 0.0;
     patch.surfaceGravityMetersPerSecondSquared = 0.0;
@@ -48,6 +50,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellInitialBulkTemperaturesKelvin.clear();
     patch.cellOpenBoundaryMask.clear();
     patch.cellSubmergedAbyssalDepthsMeters.clear();
+    patch.cellBreakingFoamFraction.clear();
     patch.state = {};
     patch.cumulativeLedger = {};
     patch.neighborhoodBaseOverlay = {};
@@ -213,11 +216,10 @@ bool populateInitialLocalSurfaceFlowPatchCells(
             }
         }
         finalizePatchOceanWaveForcingState(patch.oceanWaveForcing, oceanWaveSampleCount);
+        patch.cellBreakingFoamFraction.assign(cellCount, 0.0f);
     } else {
         if (anyWetWaterCell) {
-            // Rare mixed volcanic-coast tile containing both wet magma and wet ocean water: keep ocean cells visually
-            // water-colored and immobile inside the single-phase magma solver so seawater never turns into dry rock
-            // or basalt crust under radiative cooling.
+            // Mixed volcanic-coast tile: keep ocean cells visually water-colored and immobile inside the magma solver.
             for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                 if (cellIsWetWater[cellIndex] != 0U) {
                     patch.cellBaseMatteAlbedosRgb[cellIndex] = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(

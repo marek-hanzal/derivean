@@ -28,6 +28,6 @@ void initializeLocalSurfaceFlowPatch(
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph = nullptr,
     std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true, bool populateBaseOverlay = true,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, bool initializeWithAmbientOceanWaves = true);
 
 } // namespace derivean::engine::surfaceFlowPatch
