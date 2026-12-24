@@ -46,6 +46,8 @@ inline constexpr SmoothBandBounds beachSandMaskElevationBand{-14.0, -4.0, 3.5, 9
 inline constexpr SmoothRampBounds planformSlopeBonusRamp{0.0015, 0.012};
 inline constexpr SmoothRampBounds cliffWaveEnergyRamp{0.6, 3.2};
 inline constexpr SmoothRampBounds cliffSlopeGradientRamp{0.0018, 0.012};
+inline constexpr SmoothRampBounds cliffForcingWaveRamp{0.35, 0.85};
+inline constexpr SmoothRampBounds cliffForcingSlopeRamp{0.004, 0.012};
 inline constexpr SmoothRampBounds cliffWaveHeightBonusRamp{0.6, 3.5};
 inline constexpr SmoothRampBounds seaCliffCragGateRamp{0.25, 0.55};
 inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};

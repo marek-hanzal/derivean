@@ -1,6 +1,5 @@
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 
-#include "surface-relief/constant/FluvialCanyonConstants.hpp"
 #include "surface-relief/fn/EvaluateCoastalAndAeolianRelief.hpp"
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
 #include "surface-relief/fn/EvaluateTectonicMountainRelief.hpp"
@@ -102,10 +101,15 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     });
     const double burialScale = detail::evaluateBedrockRoughnessBurialScale(
         processSample, inputs.processFields->hasAtmosphere, inputs.processFields->hasSurfaceHydrosphere);
-    const double buriedTectonicElevation = burialScale * tectonic.elevationDeltaMeters;
-    const glm::dvec2 buriedTectonicGradient = burialScale * tectonic.analyticalGradientEastNorth;
+    const double localTectonicElevation = tectonic.elevationDeltaMeters - tectonic.basinFloorOffsetMeters;
+    const double buriedLocalTectonicElevation = burialScale * localTectonicElevation;
+    const glm::dvec2 buriedLocalTectonicGradient = burialScale * tectonic.analyticalGradientEastNorth;
+    const double preFluvialElevationMeters =
+        macroElevationMeters + tectonic.basinFloorOffsetMeters + buriedLocalTectonicElevation;
+    const glm::dvec2 preFluvialGradientEastNorth = macroGradientEastNorth + buriedLocalTectonicGradient;
 
-    // Stage 2 (T3B): Fluvial valleys, terraced canyons, glacial U-troughs, caprock ledges, and hillslope talus.
+    // Stage 2 (T3B): Fluvial valleys (with pre-incision alluvial valley-floor aggradation), terraced canyons, glacial
+    // U-troughs, caprock ledges, and hillslope talus.
     const double fluvialReferenceBaseLevelMeters =
         hasNearbyWater ? waterSurfaceElevationMeters
                        : (inputs.processFields->hasSurfaceHydrosphere ? referenceBaseElevationMeters : 0.0);
@@ -113,28 +117,21 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
         .unitDirection = inputs.surfaceDirectionUnit,
         .planetRadiusMeters = inputs.planetRadiusMeters,
         .planetSeed = inputs.planetSeed,
-        .preFluvialElevationMeters = macroElevationMeters + buriedTectonicElevation,
+        .preFluvialElevationMeters = preFluvialElevationMeters,
         .waterSurfaceElevationMeters = fluvialReferenceBaseLevelMeters,
         .hasNearbyWaterBaseLevel = hasNearbyWater,
-        .preFluvialGradientEastNorth = macroGradientEastNorth + buriedTectonicGradient,
+        .preFluvialGradientEastNorth = preFluvialGradientEastNorth,
         .downhillFlowEastNorth = {processSample.downhillFlowEast, processSample.downhillFlowNorth},
         .useGradientFlowFallback = false,
         .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
         .liquidMassFraction = liquidMassFraction,
         .processSample = processSample,
         .hasSurfaceHydrosphere = inputs.processFields->hasSurfaceHydrosphere,
+        .aggradableLocalTectonicMeters = buriedLocalTectonicElevation,
+        .aggradableLocalTectonicGradientEastNorth = buriedLocalTectonicGradient,
     });
-    // Exact product-rule alluvial aggradation inside humid flat valley floors damps upstream T3A relief smoothly.
-    double aggradedTectonicElevation = buriedTectonicElevation;
-    glm::dvec2 aggradedTectonicGradient = buriedTectonicGradient;
-    detail::applyAlluvialValleyFloorAggradation(
-        fluvial.valleyFloorFlattening, fluvial.valleyFloorFlatteningGradientEastNorth, hasNearbyWater,
-        elevationAboveWaterMeters, macroGradientEastNorth, fluvialCanyon::valleyFloorAggradationAttenuation,
-        aggradedTectonicElevation, aggradedTectonicGradient);
-    const double postFluvialElevationMeters =
-        macroElevationMeters + aggradedTectonicElevation + fluvial.elevationDeltaMeters;
-    const glm::dvec2 postFluvialGradientEastNorth =
-        macroGradientEastNorth + aggradedTectonicGradient + fluvial.analyticalGradientEastNorth;
+    const double postFluvialElevationMeters = preFluvialElevationMeters + fluvial.elevationDeltaMeters;
+    const glm::dvec2 postFluvialGradientEastNorth = preFluvialGradientEastNorth + fluvial.analyticalGradientEastNorth;
 
     // Stage 3 (T3C): Coastal beaches, wave-cut sea cliffs, wind-sculpted aeolian dunes, and bedrock yardangs.
     const CoastalAndAeolianLandformSample coastalAeolian = evaluateCoastalAndAeolianRelief(CoastalAndAeolianReliefQuery{
@@ -161,17 +158,21 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     const glm::dvec2 finalGradientEastNorth =
         postFluvialGradientEastNorth + glm::dvec2{coastalAeolian.gradientEast, coastalAeolian.gradientNorth};
 
+    const float tectonicOpticalRetention =
+        static_cast<float>(std::clamp(burialScale * (1.0 - fluvial.appliedAggradationWeight), 0.0, 1.0));
+    const float tectonicFractureBrecciaWeight = tectonic.fractureBrecciaWeight * tectonicOpticalRetention;
     const float exposedBedrockBoost =
-        std::max({tectonic.exposedBedrockBoost, fluvial.canyonWallExposure, coastalAeolian.seaCliffExposureWeight,
-                  coastalAeolian.exposedBedrockBoost});
-    const float talusApronWeight = std::max(tectonic.talusScreeHint, fluvial.talusApronWeight);
+        std::max({tectonic.exposedBedrockBoost * tectonicOpticalRetention, fluvial.canyonWallExposure,
+                  coastalAeolian.seaCliffExposureWeight, coastalAeolian.exposedBedrockBoost});
+    const float talusApronWeight =
+        std::max(tectonic.talusScreeHint * tectonicOpticalRetention, fluvial.talusApronWeight);
     const bool anyLandformActive =
         tectonic.elevationDeltaMeters != 0.0 || fluvial.elevationDeltaMeters != 0.0 ||
         coastalAeolian.elevationDeltaMeters != 0.0 ||
         glm::dot(tectonic.analyticalGradientEastNorth, tectonic.analyticalGradientEastNorth) > 0.0 ||
         glm::dot(fluvial.analyticalGradientEastNorth, fluvial.analyticalGradientEastNorth) > 0.0 ||
         coastalAeolian.gradientEast != 0.0 || coastalAeolian.gradientNorth != 0.0 || exposedBedrockBoost > 0.0f ||
-        talusApronWeight > 0.0f || tectonic.fractureBrecciaWeight > 0.0f || fluvial.riparianWetnessBoost > 0.0f ||
+        talusApronWeight > 0.0f || tectonicFractureBrecciaWeight > 0.0f || fluvial.riparianWetnessBoost > 0.0f ||
         fluvial.alluvialFloorWeight > 0.0f || coastalAeolian.beachSandWeight > 0.0f ||
         coastalAeolian.shorePlatformWeight > 0.0f || coastalAeolian.duneSandWeight > 0.0f ||
         coastalAeolian.yardangScourWeight > 0.0f;
@@ -187,7 +188,7 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
         .canyonWallExposure = fluvial.canyonWallExposure,
         .seaCliffExposureWeight = coastalAeolian.seaCliffExposureWeight,
         .talusApronWeight = talusApronWeight,
-        .fractureBrecciaWeight = tectonic.fractureBrecciaWeight,
+        .fractureBrecciaWeight = tectonicFractureBrecciaWeight,
         .riparianWetnessBoost = fluvial.riparianWetnessBoost,
         .alluvialFloorWeight = fluvial.alluvialFloorWeight,
         .beachSandWeight = coastalAeolian.beachSandWeight,
@@ -229,14 +230,8 @@ MultiscaleLandformEvaluation applyMultiscaleLandformRelief(const MultiscaleLandf
 
     double liquidMassFraction = 0.0;
     if (inputs.cellLiquidMassFractions.size() == cellCount) {
-        liquidMassFraction =
-            std::clamp(inputs.barycentricWeights[0U] *
-                               static_cast<double>(inputs.cellLiquidMassFractions[inputs.vertexCellIndices[0U]]) +
-                           inputs.barycentricWeights[1U] *
-                               static_cast<double>(inputs.cellLiquidMassFractions[inputs.vertexCellIndices[1U]]) +
-                           inputs.barycentricWeights[2U] *
-                               static_cast<double>(inputs.cellLiquidMassFractions[inputs.vertexCellIndices[2U]]),
-                       0.0, 1.0);
+        liquidMassFraction = detail::interpolateClampedUnitTriangleField(
+            inputs.cellLiquidMassFractions, inputs.vertexCellIndices, inputs.barycentricWeights);
         if (liquidMassFraction >= moltenLandformLiquidFractionLimit) {
             return {};
         }

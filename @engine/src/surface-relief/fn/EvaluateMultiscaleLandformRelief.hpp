@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <span>
@@ -92,31 +91,13 @@ namespace detail {
     return 1.0 - 0.85 * std::max(sandBurial, evaporiteBurial);
 }
 
-inline void applyAlluvialValleyFloorAggradation(double valleyFloorFlattening,
-                                                const glm::dvec2& valleyFloorFlatteningGradient, bool hasNearbyWater,
-                                                double elevationAboveWaterMeters,
-                                                const glm::dvec2& macroGradientEastNorth, double aggradationAttenuation,
-                                                double& tectonicElevationInOut,
-                                                glm::dvec2& tectonicGradientInOut) noexcept {
-    if (!(valleyFloorFlattening > 0.0)) {
-        return;
-    }
-    double shoreValue = 1.0;
-    double shoreSlope = 0.0;
-    if (hasNearbyWater) {
-        constexpr double lowerElevation = 18.0;
-        constexpr double inverseSpan = 1.0 / (65.0 - lowerElevation);
-        const double fraction = std::clamp((elevationAboveWaterMeters - lowerElevation) * inverseSpan, 0.0, 1.0);
-        shoreValue = fraction * fraction * (3.0 - 2.0 * fraction);
-        shoreSlope = (6.0 * fraction * (1.0 - fraction)) * inverseSpan;
-    }
-    const double weight = aggradationAttenuation * valleyFloorFlattening * shoreValue;
-    const glm::dvec2 weightGradient =
-        aggradationAttenuation *
-        (shoreValue * valleyFloorFlatteningGradient + (valleyFloorFlattening * shoreSlope) * macroGradientEastNorth);
-    const double originalElevation = tectonicElevationInOut;
-    tectonicElevationInOut = (1.0 - weight) * originalElevation;
-    tectonicGradientInOut = (1.0 - weight) * tectonicGradientInOut - originalElevation * weightGradient;
+[[nodiscard]] inline double interpolateClampedUnitTriangleField(
+    std::span<const float> cellValues, const std::array<std::uint32_t, 3U>& vertexCellIndices,
+    const std::array<double, 3U>& barycentricWeights) noexcept {
+    return std::clamp(barycentricWeights[0U] * static_cast<double>(cellValues[vertexCellIndices[0U]]) +
+                          barycentricWeights[1U] * static_cast<double>(cellValues[vertexCellIndices[1U]]) +
+                          barycentricWeights[2U] * static_cast<double>(cellValues[vertexCellIndices[2U]]),
+                      0.0, 1.0);
 }
 
 } // namespace detail
