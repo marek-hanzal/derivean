@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (6,373 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,370 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
@@ -1491,8 +1491,6 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
     std::fill(solidifiedColumns->surfaceTemperatureKelvin.begin(), solidifiedColumns->surfaceTemperatureKelvin.end(),
               424.0);
     std::fill(solidifiedColumns->surfaceLiquidFraction.begin(), solidifiedColumns->surfaceLiquidFraction.end(), 0.0);
-    std::fill(solidifiedColumns->solidificationTimeSeconds.begin(), solidifiedColumns->solidificationTimeSeconds.end(),
-              1.0e13);
     std::fill(solidifiedColumns->felsicMassKilograms.begin(), solidifiedColumns->felsicMassKilograms.end(), 0.0);
     std::fill(solidifiedColumns->brittleDamage.begin(), solidifiedColumns->brittleDamage.end(), 0.0);
     solidifiedColumns->impactCraters.macroCraters.clear();
@@ -1632,7 +1630,6 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
                   1000.0);
         shorelineColumns->surfaceTemperatureKelvin[0U] = 2000.0;
         shorelineColumns->surfaceLiquidFraction[0U] = 0.95;
-        shorelineColumns->solidificationTimeSeconds[0U] = -1.0;
 
         auto shorelineSample =
             std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);

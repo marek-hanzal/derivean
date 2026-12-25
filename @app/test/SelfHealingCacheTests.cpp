@@ -1,4 +1,4 @@
-// Cohesive CPU/Metal contract verification suite (3,208 lines): covers PlanetColumns chunk geometry cache hit stability
+// Cohesive CPU/Metal contract verification suite (3,206 lines): covers PlanetColumns chunk geometry cache hit stability
 // and culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, live bolide/seismic thermal extinction invalidation, and
 // PlanetSurfaceRenderer failed-submission GPU upload recovery.
@@ -107,7 +107,6 @@ struct HighReliefColumnFixture {
     catalog->bombardmentSeed = 42U;
     catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 18.0f);
     catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0f);
-    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0f);
     catalog->cellImpactDegradation.assign(cellCount, 0.0f);
     auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
         simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
@@ -1007,7 +1006,6 @@ struct SharedEdgeAuditMetrics {
     catalog->cellSurfaceGenerationId[43U] = 1U;
     catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0006F);
     catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
-    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
     catalog->cellImpactDegradation.assign(cellCount, 0.0F);
     catalog->cellImpactHistoryTracks.assign(cellCount, {});
     catalog->cellMaterialOriginX.resize(cellCount);

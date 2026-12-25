@@ -77,11 +77,10 @@ void populateSurfaceProcessReliefFields(
 
     SurfaceProcessReliefFields& processFields = relief.processFields;
     processFields.deformation = simulation::columnTectonics::evaluateColumnDeformationField(*columns);
-    // Post-merge swap target: evaluatePlanetarySurfaceWindField(*columns, sharedSurfaceWindField, workQueue).
     processFields.surfaceWind =
-        simulation::columnHydrosphere::evaluatePlanetarySurfaceWindField(*columns, elapsedSeconds, workQueue);
-    // Post-merge swap target: evaluateColumnHydrologicDrainage(*columns, sharedSurfaceWindField, workQueue).
-    processFields.drainage = simulation::columnHydrosphere::evaluateColumnHydrologicDrainage(*columns, workQueue);
+        simulation::columnHydrosphere::evaluatePlanetarySurfaceWindField(*columns, sharedSurfaceWindField, workQueue);
+    processFields.drainage =
+        simulation::columnHydrosphere::evaluateColumnHydrologicDrainage(*columns, sharedSurfaceWindField, workQueue);
     processFields.aeolian = simulation::columnAeolian::evaluateColumnAeolianTransport(
         *columns, processFields.surfaceWind, processFields.drainage, elapsedSeconds, workQueue);
     processFields.oceanCirculation.reset();

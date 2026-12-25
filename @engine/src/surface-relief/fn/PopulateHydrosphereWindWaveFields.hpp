@@ -15,7 +15,6 @@ inline void populateHydrosphereWindWaveFields(
     const planetRun::Snapshot& snapshot, bool anySurfaceWater,
     const simulation::columnClimate::TwoDimensionalSurfaceWindField& sharedSurfaceWindField, core::WorkQueue* workQueue,
     SurfaceHydrosphereReliefFields& hydrosphereOut) {
-    static_cast<void>(sharedSurfaceWindField);
     const auto* columns = snapshot.columns();
     if (columns == nullptr) {
         return;
@@ -26,10 +25,8 @@ inline void populateHydrosphereWindWaveFields(
         !(columns->atmosphere.surfacePressurePascals > 0.0)) {
         return;
     }
-    const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
-    // Post-merge swap target: evaluatePlanetaryOceanWindAndFetch(*columns, sharedSurfaceWindField, workQueue).
     const auto windWaveField =
-        simulation::columnHydrosphere::evaluatePlanetaryOceanWindAndFetch(*columns, elapsedSeconds, workQueue);
+        simulation::columnHydrosphere::evaluatePlanetaryOceanWindAndFetch(*columns, sharedSurfaceWindField, workQueue);
     if (!windWaveField.hasAnyWindWaves || windWaveField.columnSamples.empty()) {
         return;
     }
