@@ -10,6 +10,7 @@ struct SurfaceProcessPointSample {
     float coarseSiliciclasticThicknessMeters = 0.0f;
     float fineSiliciclasticThicknessMeters = 0.0f;
     float carbonateThicknessMeters = 0.0f;
+    float biogenicCarbonateThicknessMeters = 0.0f;
     float evaporiteThicknessMeters = 0.0f;
     float sedimentLithificationFraction = 0.0f;
     float maficVolcanicEdificeThicknessMeters = 0.0f;

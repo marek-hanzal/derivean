@@ -117,6 +117,28 @@ namespace derivean::simulation::columnErosion {
                                     shelfWaterDepthMeters);
 }
 
+// Ferrario et al. (2014, Nature Communications 5, 3794; docs/credits.md) hydrodynamic wave-power attenuation across
+// submerged shallow coral reefs and carbonate barrier platforms (0 < waterDepth <= 40 m). Returns exact 1.0 when
+// shelfWaterDepthMeters <= 0, waterDepth >= 40 m, or shelfBiogenicCarbonateThicknessMeters <= 0, down to 0.20 (80%
+// wave-power attenuation) behind mature shallow reef crests.
+[[nodiscard]] inline double computeCoastalReefWaveTransmissionFactor(
+    double shelfWaterDepthMeters, double shelfBiogenicCarbonateThicknessMeters) noexcept {
+    if (!(shelfWaterDepthMeters > 0.0) || !(shelfBiogenicCarbonateThicknessMeters > 0.0)) {
+        return 1.0;
+    }
+    const double shallowReefDepthGate =
+        1.0 - math::evaluateSmoothStep(coastalReefAttenuationFullDepthMeters, coastalReefAttenuationCutoffDepthMeters,
+                                       shelfWaterDepthMeters);
+    if (!(shallowReefDepthGate > 0.0)) {
+        return 1.0;
+    }
+    const double reefThicknessFactor =
+        math::evaluateSmoothStep(coastalReefMinimumThicknessMeters, coastalReefFullAttenuationThicknessMeters,
+                                 shelfBiogenicCarbonateThicknessMeters);
+    const double activeReefFactor = shallowReefDepthGate * reefThicknessFactor;
+    return 1.0 / (1.0 + coastalReefMaximumWavePowerDampingGain * activeReefFactor);
+}
+
 // Structural & depleted-keel rock weakness multiplier producing selective coastal indentation along damaged sutures
 // while intact thick keels resist abrasion as durable protruding headlands.
 [[nodiscard]] inline double computeCoastalStructuralWeaknessFactor(double cellBrittleDamage, double edgeBrittleDamage,

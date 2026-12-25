@@ -139,6 +139,7 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.glacialErosionDepthMeters.assign(count, 0.0);
     columns.soilRegolithMassKilograms.assign(count, 0.0);
     columns.vegetationCarbonMassKilograms.assign(count, 0.0);
+    columns.biogenicCarbonateCarbonDioxideMassKilograms.assign(count, 0.0);
 
     columns.basaltThicknessMeters.assign(count, 0.0);
     columns.felsicThicknessMeters.assign(count, 0.0);

@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology/
-// biosphere diagnostic layer test suite (639 lines).
+// biosphere diagnostic layer test suite (654 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -56,6 +56,7 @@ namespace {
         attribution.coarseSiliciclasticThicknessMeters,
         attribution.fineSiliciclasticThicknessMeters,
         attribution.carbonateThicknessMeters,
+        attribution.biogenicCarbonateThicknessMeters,
         attribution.evaporiteThicknessMeters,
         attribution.sedimentLithificationFraction,
         attribution.maficVolcanicEdificeThicknessMeters,
@@ -166,6 +167,7 @@ namespace {
     const auto glacialLayer = surfaceExplorer::buildGlacialErosionDiagnosticLayer(&columns, cellCount);
     const auto soilLayer = surfaceExplorer::buildSoilThicknessDiagnosticLayer(&columns, cellCount);
     const auto biomassLayer = surfaceExplorer::buildVegetationBiomassDiagnosticLayer(&columns, cellCount);
+    const auto biogenicCarbonateLayer = surfaceExplorer::buildBiogenicCarbonateDiagnosticLayer(&columns, cellCount);
 
     const auto layerValid = [cellCount](const surfaceExplorer::DiagnosticSurfaceLayerData& layer) noexcept {
         if (layer.colorsAndScalars.size() != cellCount || !std::isfinite(layer.minimumValue) ||
@@ -178,9 +180,9 @@ namespace {
     };
     const bool allValid = layerValid(precipitationLayer) && layerValid(aridityLayer) && layerValid(sedimentLayer) &&
                           layerValid(volcanicLayer) && layerValid(glacialLayer) && layerValid(soilLayer) &&
-                          layerValid(biomassLayer);
+                          layerValid(biomassLayer) && layerValid(biogenicCarbonateLayer);
     const bool orderedSediment =
-        sedimentLayer.colorsAndScalars[landCell].w > 200.0f && sedimentLayer.colorsAndScalars[oceanCell].w == 0.0f;
+        sedimentLayer.colorsAndScalars[landCell].w > 200.0f && sedimentLayer.colorsAndScalars[oceanCell].w < 30.0f;
     const bool orderedVolcanic = std::abs(volcanicLayer.colorsAndScalars[landCell].w - 1'850.0f) < 1.0f &&
                                  volcanicLayer.colorsAndScalars[oceanCell].w == 0.0f;
     const bool orderedGlacial = std::abs(glacialLayer.colorsAndScalars[landCell].w - 420.0f) < 1.0f &&
@@ -189,8 +191,17 @@ namespace {
                              soilLayer.colorsAndScalars[oceanCell].w == 0.0f;
     const bool orderedBiomass = std::abs(biomassLayer.colorsAndScalars[landCell].w - 8.5f) < 1.0e-2f &&
                                 biomassLayer.colorsAndScalars[oceanCell].w == 0.0f;
+    const bool orderedBiogenicCarbonate =
+        std::abs(biogenicCarbonateLayer.colorsAndScalars[landCell].w - 20.0f) < 1.0e-1f &&
+        std::abs(biogenicCarbonateLayer.colorsAndScalars[oceanCell].w - 12.0f) < 1.0e-1f;
+    const auto zeroBiogenicLayer = surfaceExplorer::buildBiogenicCarbonateDiagnosticLayer(nullptr, 3U);
+    const glm::vec3 zeroBiogenicStop = surfaceExplorer::detail::biogenicCarbonatePaletteStops.front();
+    const bool zeroBiogenicNeutralDark =
+        zeroBiogenicLayer.colorsAndScalars.size() == 3U && zeroBiogenicLayer.maximumValue == 0.0 &&
+        glm::length(glm::vec3{zeroBiogenicLayer.colorsAndScalars[0U]} - zeroBiogenicStop) < 1.0e-5f;
     if (!allValid || !orderedSediment || !orderedVolcanic || !orderedGlacial || !orderedSoil || !orderedBiomass ||
-        !(precipitationLayer.maximumValue > 0.0) || !(aridityLayer.maximumValue >= aridityLayer.minimumValue)) {
+        !orderedBiogenicCarbonate || !zeroBiogenicNeutralDark || !(precipitationLayer.maximumValue > 0.0) ||
+        !(aridityLayer.maximumValue >= aridityLayer.minimumValue)) {
         std::fprintf(stderr,
                      "[FAIL] CausalAttributionAndReliefSharingTests: diagnostic layer check failed "
                      "(sediment=%.1f/%.1f volcanic=%.1f/%.1f glacial=%.1f/%.1f precipitationMaximum=%.1f)\n",
@@ -361,9 +372,11 @@ bool checkCausalAttributionAndReliefSharing() {
         columns->fineSiliciclasticMassKilograms[cellIndex] =
             isLand ? (90.0 * area * simulation::planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter) : 0.0;
         columns->crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-            isLand ? ((50.0 * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
-                      simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass)
-                   : 0.0;
+            ((isLand ? 50.0 : 25.0) * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+            simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
+        columns->biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] =
+            ((isLand ? 20.0 : 12.0) * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+            simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
         columns->evaporiteThicknessMeters[cellIndex] = isLand ? 3.5 : 0.0;
         columns->sedimentLithificationFraction[cellIndex] = isLand ? 0.85 : 0.0;
         columns->maficVolcanicEdificeThicknessMeters[cellIndex] = isLand ? 1'200.0 : 0.0;
@@ -519,6 +532,8 @@ bool checkCausalAttributionAndReliefSharing() {
             std::abs(land.coarseSiliciclasticThicknessMeters - 180.0) < 1.0e-2 &&
             std::abs(land.fineSiliciclasticThicknessMeters - 90.0) < 1.0e-2 &&
             std::abs(land.carbonateThicknessMeters - 50.0) < 1.0e-2 &&
+            std::abs(land.biogenicCarbonateThicknessMeters - 20.0) < 1.0e-2 &&
+            std::abs(ocean.biogenicCarbonateThicknessMeters - 12.0) < 1.0e-2 &&
             std::abs(land.evaporiteThicknessMeters - 3.5) < 1.0e-3 &&
             std::abs(land.sedimentLithificationFraction - 0.85) < 1.0e-3 &&
             std::abs(land.maficVolcanicEdificeThicknessMeters - 1'200.0) < 1.0e-2 &&

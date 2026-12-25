@@ -68,6 +68,9 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
         if (columns.surfaceTemperatureKelvin[cellIndex] > columnBiosphere::terrestrialSterilizationTemperatureKelvin ||
             columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
             columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+            if (columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
+                columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
+            }
             if (columns.vegetationCarbonMassKilograms[cellIndex] > 0.0) {
                 columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
                 columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;

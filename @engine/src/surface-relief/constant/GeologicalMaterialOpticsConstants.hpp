@@ -39,6 +39,14 @@ inline constexpr float sedimentaryShaleRoughness = 0.84f;
 inline constexpr float sedimentaryShaleGrainScale = 0.20f;
 inline constexpr glm::vec3 paleLimestoneChalkAlbedoRgb{0.62f, 0.60f, 0.54f};
 inline constexpr glm::vec3 weatheredKarstLimestoneAlbedoRgb{0.44f, 0.45f, 0.46f};
+// Biogenic aragonite coral-sand reef seabed (Kleypas et al. 1999; feeds Pope & Fry 1997 turquoise lagoons) and
+// uplifted fossiliferous reef limestone/chalk outcrops (Kokaly et al. 2017 USGS Spectral Library v7 calcite/aragonite).
+inline constexpr glm::vec3 biogenicReefCoralSandAlbedoRgb{0.68f, 0.65f, 0.56f};
+inline constexpr float biogenicReefCoralSandRoughness = 0.84f;
+inline constexpr float biogenicReefCoralSandGrainScale = 0.22f;
+inline constexpr glm::vec3 fossilReefLimestoneAlbedoRgb{0.66f, 0.63f, 0.56f};
+inline constexpr double submergedReefOpticsFullDepthMeters = 25.0;
+inline constexpr double submergedReefOpticsCutoffDepthMeters = 65.0;
 inline constexpr float limestoneBedrockRoughness = 0.78f;
 inline constexpr float limestoneBedrockGrainScale = 0.28f;
 inline constexpr glm::vec3 evaporiteSaltPolygonAlbedoRgb{0.76f, 0.74f, 0.70f};

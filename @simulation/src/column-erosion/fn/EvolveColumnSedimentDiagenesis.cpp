@@ -56,6 +56,7 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                     attenuateAndSnap(columns.coarseSiliciclasticMassKilograms[index]);
                     attenuateAndSnap(columns.fineSiliciclasticMassKilograms[index]);
                     attenuateAndSnap(columns.soilRegolithMassKilograms[index]);
+                    attenuateAndSnap(columns.biogenicCarbonateCarbonDioxideMassKilograms[index]);
                     attenuateAndSnap(columns.evaporiteThicknessMeters[index]);
                     attenuateAndSnap(columns.maficVolcanicEdificeThicknessMeters[index]);
                     attenuateAndSnap(columns.felsicVolcanicEdificeThicknessMeters[index]);

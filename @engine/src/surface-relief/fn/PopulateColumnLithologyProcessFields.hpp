@@ -47,6 +47,7 @@ inline void resizeColumnLithologyProcessFields(SurfaceProcessReliefFields& proce
     processFields.cellCoarseSiliciclasticThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellFineSiliciclasticThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellCarbonateThicknessMeters.resize(cellCount, 0.0f);
+    processFields.cellBiogenicCarbonateThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellEvaporiteThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellSedimentLithificationFraction.resize(cellCount, 0.0f);
     processFields.cellMaficVolcanicEdificeThicknessMeters.resize(cellCount, 0.0f);
@@ -84,11 +85,16 @@ inline void populateColumnLithologyProcessFieldsForCell(const simulation::planet
         std::max(0.0, readSafeColumnFieldValue(columns.fineSiliciclasticMassKilograms, columnIndex));
     const double carbonateCarbonDioxideMass =
         std::max(0.0, readSafeColumnFieldValue(columns.crustCarbonateCarbonDioxideMassKilograms, columnIndex));
+    const double biogenicCarbonateCarbonDioxideMass =
+        std::max(0.0, readSafeColumnFieldValue(columns.biogenicCarbonateCarbonDioxideMassKilograms, columnIndex));
 
     const double coarseThicknessMeters = (coarseMass * inverseArea) / coarseSiliciclasticDensityKilogramsPerCubicMeter;
     const double fineThicknessMeters = (fineMass * inverseArea) / fineSiliciclasticDensityKilogramsPerCubicMeter;
     const double carbonateThicknessMeters =
         (carbonateCarbonDioxideMass * calciumCarbonateToCarbonDioxideMassRatio * inverseArea) /
+        carbonateRockDensityKilogramsPerCubicMeter;
+    const double biogenicCarbonateThicknessMeters =
+        (biogenicCarbonateCarbonDioxideMass * calciumCarbonateToCarbonDioxideMassRatio * inverseArea) /
         carbonateRockDensityKilogramsPerCubicMeter;
 
     processFields.cellCoarseSiliciclasticThicknessMeters[columnIndex] =
@@ -97,6 +103,10 @@ inline void populateColumnLithologyProcessFieldsForCell(const simulation::planet
         std::isfinite(fineThicknessMeters) ? static_cast<float>(std::max(0.0, fineThicknessMeters)) : 0.0f;
     processFields.cellCarbonateThicknessMeters[columnIndex] =
         std::isfinite(carbonateThicknessMeters) ? static_cast<float>(std::max(0.0, carbonateThicknessMeters)) : 0.0f;
+    processFields.cellBiogenicCarbonateThicknessMeters[columnIndex] =
+        std::isfinite(biogenicCarbonateThicknessMeters)
+            ? static_cast<float>(std::max(0.0, biogenicCarbonateThicknessMeters))
+            : 0.0f;
     processFields.cellEvaporiteThicknessMeters[columnIndex] =
         static_cast<float>(std::clamp(readSafeColumnFieldValue(columns.evaporiteThicknessMeters, columnIndex), 0.0,
                                       maximumColumnEvaporiteThicknessMeters));

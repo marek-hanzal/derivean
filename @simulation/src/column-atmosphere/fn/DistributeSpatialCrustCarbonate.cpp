@@ -4,6 +4,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,15 +14,31 @@
 namespace derivean::simulation::columnAtmosphere {
 namespace {
 
+inline void applyCarbonateDepositToCell(planetColumns::PlanetColumns& columns, std::size_t cellIndex,
+                                        double addedCarbonateKilograms, double biogenicFraction) noexcept {
+    const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
+    columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] += addedCarbonateKilograms;
+    const double addedBiogenic = addedCarbonateKilograms * std::clamp(biogenicFraction, 0.0, 1.0);
+    if (addedBiogenic > 0.0 && cellIndex < columns.biogenicCarbonateCarbonDioxideMassKilograms.size()) {
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] =
+            std::min(columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex],
+                     columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] + addedBiogenic);
+    }
+    planetColumns::blendColumnSedimentLithification(
+        columns, cellIndex, existingSediment,
+        planetColumns::computeStoichiometricCarbonateMassKilograms(addedCarbonateKilograms), 0.0);
+}
+
 void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double massToDepositKilograms,
-                                 std::vector<double>& weights, std::size_t chunkSize,
-                                 core::WorkQueue* workQueue) noexcept {
+                                 std::vector<double>& weights, std::vector<double>& biogenicFractions,
+                                 std::size_t chunkSize, core::WorkQueue* workQueue) noexcept {
     if (!(massToDepositKilograms > 0.0)) {
         return;
     }
     const auto& grid = *columns.grid;
     const std::size_t cellCount = columns.columnCount();
     weights.assign(cellCount, 0.0);
+    biogenicFractions.assign(cellCount, 0.0);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     planetColumns::DeterministicChunkBuffer<double> chunkWeightSums(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<std::size_t> chunkLastPositive(chunkCount, cellCount);
@@ -38,10 +55,11 @@ void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double m
                 std::size_t localLast = cellCount;
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
                     const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                    const double weight = detail::evaluateCarbonateDepositionWeight(columns, index, area, tier);
-                    weights[index] = weight;
-                    if (weight > 0.0) {
-                        world::accumulate(localWeightSum, weight);
+                    const auto sample = detail::evaluateCarbonateDepositionWeights(columns, index, area, tier);
+                    weights[index] = sample.totalWeight;
+                    biogenicFractions[index] = sample.biogenicFraction;
+                    if (sample.totalWeight > 0.0) {
+                        world::accumulate(localWeightSum, sample.totalWeight);
                         localLast = index;
                     }
                 }
@@ -69,22 +87,14 @@ void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double m
                     continue;
                 }
                 const double share = massToDepositKilograms * (weights[index] / totalWeight);
-                const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, index);
-                columns.crustCarbonateCarbonDioxideMassKilograms[index] += share;
-                planetColumns::blendColumnSedimentLithification(
-                    columns, index, existingSediment, planetColumns::computeStoichiometricCarbonateMassKilograms(share),
-                    0.0);
+                applyCarbonateDepositToCell(columns, index, share, biogenicFractions[index]);
                 world::accumulate(localDeposited, share);
             }
             chunkWeightPointer[chunkIndex] = world::combined(localDeposited);
         });
     const double remainder =
         std::max(0.0, massToDepositKilograms - planetColumns::sumDeterministicChunkTotals(chunkWeightSums.span()));
-    const double existingLastSediment = planetColumns::computeColumnSedimentMassKilograms(columns, lastPositive);
-    columns.crustCarbonateCarbonDioxideMassKilograms[lastPositive] += remainder;
-    planetColumns::blendColumnSedimentLithification(
-        columns, lastPositive, existingLastSediment,
-        planetColumns::computeStoichiometricCarbonateMassKilograms(remainder), 0.0);
+    applyCarbonateDepositToCell(columns, lastPositive, remainder, biogenicFractions[lastPositive]);
 }
 
 void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double massToWithdrawKilograms,
@@ -131,6 +141,7 @@ void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double 
                     const double available = columns.crustCarbonateCarbonDioxideMassKilograms[index];
                     const double removed = std::min(available, remainingWithdrawal * (weights[index] / totalWeight));
                     columns.crustCarbonateCarbonDioxideMassKilograms[index] = std::max(0.0, available - removed);
+                    planetColumns::scaleBiogenicCarbonateProportionally(columns, index, available);
                     if (columns.crustCarbonateCarbonDioxideMassKilograms[index] == 0.0) {
                         planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
                     }
@@ -163,6 +174,7 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     for (std::size_t index = beginIndex; index < endIndex; ++index) {
                         columns.crustCarbonateCarbonDioxideMassKilograms[index] = 0.0;
+                        planetColumns::clampBiogenicCarbonateToCrustCarbonate(columns, index);
                         if (!(columns.coarseSiliciclasticMassKilograms[index] > 0.0) &&
                             !(columns.fineSiliciclasticMassKilograms[index] > 0.0)) {
                             columns.sedimentLithificationFraction[index] = 0.0;
@@ -182,10 +194,11 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     }
 
     thread_local std::vector<double> reusableWeights{};
+    thread_local std::vector<double> reusableBiogenicFractions{};
     const double expectedPreStepTotal = std::max(0.0, targetTotal - weathered + subducted + thermallyDecarbonated);
     if (currentSpatialTotal + 1.0e-12 * std::max(expectedPreStepTotal, 1.0) < expectedPreStepTotal) {
-        depositSpatialCarbonateMass(columns, expectedPreStepTotal - currentSpatialTotal, reusableWeights, chunkSize,
-                                    workQueue);
+        depositSpatialCarbonateMass(columns, expectedPreStepTotal - currentSpatialTotal, reusableWeights,
+                                    reusableBiogenicFractions, chunkSize, workQueue);
     }
     if (subducted > 0.0) {
         withdrawSpatialCarbonateMass(columns, subducted, true, false, reusableWeights, chunkSize, workQueue);
@@ -195,40 +208,27 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                                      workQueue);
     }
     if (weathered > 0.0) {
-        depositSpatialCarbonateMass(columns, weathered, reusableWeights, chunkSize, workQueue);
+        depositSpatialCarbonateMass(columns, weathered, reusableWeights, reusableBiogenicFractions, chunkSize,
+                                    workQueue);
     }
 
-    struct LargestCarbonateAnchor {
-        std::size_t cellIndex = 0U;
-        double largestMassKilograms = -1.0;
-    };
-
-    const auto findLargestAnchor = [&]() noexcept -> LargestCarbonateAnchor {
-        LargestCarbonateAnchor anchor{};
-        for (std::size_t index = 0U; index < cellCount; ++index) {
-            if (columns.crustCarbonateCarbonDioxideMassKilograms[index] > anchor.largestMassKilograms) {
-                anchor.largestMassKilograms = columns.crustCarbonateCarbonDioxideMassKilograms[index];
-                anchor.cellIndex = index;
-            }
-        }
-        return anchor;
-    };
-
     double residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
-    LargestCarbonateAnchor anchor = findLargestAnchor();
+    detail::LargestCarbonateAnchor anchor = detail::findLargestCarbonateAnchor(columns);
     if (std::abs(residual) > 1.0e-12 * std::max(targetTotal, 1.0) ||
         (residual < 0.0 && -residual > anchor.largestMassKilograms)) {
         if (residual > 0.0) {
-            depositSpatialCarbonateMass(columns, residual, reusableWeights, chunkSize, workQueue);
+            depositSpatialCarbonateMass(columns, residual, reusableWeights, reusableBiogenicFractions, chunkSize,
+                                        workQueue);
         } else {
             withdrawSpatialCarbonateMass(columns, -residual, false, false, reusableWeights, chunkSize, workQueue);
         }
         residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
-        anchor = findLargestAnchor();
+        anchor = detail::findLargestCarbonateAnchor(columns);
     }
     if (std::abs(residual) > 0.0) {
-        columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] =
-            std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] + residual);
+        const double previousAnchor = columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex];
+        columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] = std::max(0.0, previousAnchor + residual);
+        planetColumns::scaleBiogenicCarbonateProportionally(columns, anchor.cellIndex, previousAnchor);
     }
 }
 

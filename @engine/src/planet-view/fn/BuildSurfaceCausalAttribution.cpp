@@ -168,6 +168,8 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .coarseSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.coarseSiliciclasticThicknessMeters),
         .fineSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.fineSiliciclasticThicknessMeters),
         .carbonateThicknessMeters = sanitizeFiniteDouble(processSample.carbonateThicknessMeters),
+        .biogenicCarbonateThicknessMeters =
+            std::max(0.0, sanitizeFiniteDouble(processSample.biogenicCarbonateThicknessMeters)),
         .evaporiteThicknessMeters = sanitizeFiniteDouble(processSample.evaporiteThicknessMeters),
         .sedimentLithificationFraction =
             std::clamp(sanitizeFiniteDouble(processSample.sedimentLithificationFraction), 0.0, 1.0),

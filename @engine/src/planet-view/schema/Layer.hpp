@@ -34,6 +34,7 @@ enum class Layer : std::uint8_t {
     glacialErosion = 24,
     soilThickness = 25,
     vegetationBiomass = 26,
+    biogenicCarbonate = 27,
 };
 
 [[nodiscard]] constexpr camera::OrbitalDiagnosticOverlayMode toOverlayMode(Layer layer) noexcept {
@@ -92,6 +93,8 @@ enum class Layer : std::uint8_t {
         return camera::OrbitalDiagnosticOverlayMode::SoilThickness;
     case Layer::vegetationBiomass:
         return camera::OrbitalDiagnosticOverlayMode::VegetationBiomass;
+    case Layer::biogenicCarbonate:
+        return camera::OrbitalDiagnosticOverlayMode::BiogenicCarbonate;
     }
     return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 }

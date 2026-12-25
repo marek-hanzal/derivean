@@ -131,6 +131,10 @@ void computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& 
                         columns.vegetationCarbonMassKilograms[cellIndex] * inverseSilicateMass,
                     .carbonatePerSilicateMass =
                         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] * inverseSilicateMass,
+                    .biogenicCarbonatePerSilicateMass =
+                        std::clamp(columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex], 0.0,
+                                   std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex])) *
+                        inverseSilicateMass,
                     .sedimentLithificationFraction =
                         std::clamp(columns.sedimentLithificationFraction[cellIndex], 0.0, 1.0),
                     .evaporiteVolumePerSilicateMassCubicMetersPerKilogram =

@@ -2,6 +2,7 @@
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -167,6 +168,7 @@ inline void clampColumnSiliciclasticSubPartition(PlanetColumns& columns, std::si
 inline void clampColumnRockCycleBounds(PlanetColumns& columns, std::size_t columnIndex) noexcept {
     columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
         std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
+    clampBiogenicCarbonateToCrustCarbonate(columns, columnIndex);
     columns.evaporiteThicknessMeters[columnIndex] =
         std::clamp(columns.evaporiteThicknessMeters[columnIndex], 0.0, maximumEvaporiteThicknessMeters);
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] = std::clamp(
@@ -222,6 +224,9 @@ inline void attenuateColumnLithologyOnResurfacing(PlanetColumns& columns, std::s
     columns.coarseSiliciclasticMassKilograms[columnIndex] *= retention;
     columns.fineSiliciclasticMassKilograms[columnIndex] *= retention;
     columns.soilRegolithMassKilograms[columnIndex] *= retention;
+    if (columnIndex < columns.biogenicCarbonateCarbonDioxideMassKilograms.size()) {
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] *= retention;
+    }
     columns.evaporiteThicknessMeters[columnIndex] *= retention;
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= retention;
     columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= retention;

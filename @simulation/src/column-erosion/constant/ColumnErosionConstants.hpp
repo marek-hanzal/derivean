@@ -93,4 +93,13 @@ inline constexpr double coastalMinimumCliffHeightMeters = 200.0;
 inline constexpr double coastalMaximumCliffHeightMeters = 4'000.0;
 inline constexpr double maximumCoastalDonorCrustFractionPerSubstep = 0.12;
 
+// Ferrario et al. (2014, Nature Communications 5, 3794; docs/credits.md) hydrodynamic coral-reef wave-power
+// attenuation across shallow reef crests and flats (0 < waterDepth <= 40 m): up to 80% wave-power reduction
+// (1 / (1 + 4.0) = 0.20 transmitted wave power behind mature barrier reefs).
+inline constexpr double coastalReefAttenuationFullDepthMeters = 25.0;
+inline constexpr double coastalReefAttenuationCutoffDepthMeters = 40.0;
+inline constexpr double coastalReefMinimumThicknessMeters = 0.5;
+inline constexpr double coastalReefFullAttenuationThicknessMeters = 12.0;
+inline constexpr double coastalReefMaximumWavePowerDampingGain = 4.0;
+
 } // namespace derivean::simulation::columnErosion
