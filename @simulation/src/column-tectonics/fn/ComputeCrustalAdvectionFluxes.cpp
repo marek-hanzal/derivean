@@ -14,29 +14,36 @@
 namespace derivean::simulation::columnTectonics::detail {
 
 void prepareCrustalAdvectionEdges(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                  std::span<const double> edgeNormalVelocityMetersPerSecond, double substepDuration,
+                                  std::span<const double> edgeNormalVelocityMetersPerSecond,
+                                  std::span<const double> edgeRiftOpeningFactor, double substepDuration,
                                   std::size_t edgeChunkSize, CrustalAdvectionWorkspace& workspace,
                                   core::WorkQueue* workQueue) {
     const std::size_t edgeCount = grid.edges.size();
     // Precompute constant-velocity compact edge advection tables ONCE per step (eliminates 19.7 MB grid.edges scans
-    // across all CFL substeps).
+    // and repeated rift-retention clamps across all CFL substeps).
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const auto& edge = grid.edges[edgeIndex];
+                const double riftRetention = edgeIndex < edgeRiftOpeningFactor.size()
+                                                 ? std::clamp(1.0 - edgeRiftOpeningFactor[edgeIndex], 0.0, 1.0)
+                                                 : 1.0;
                 const double normalVelocity = edgeNormalVelocityMetersPerSecond[edgeIndex];
                 if (!(std::abs(normalVelocity) > 0.0)) {
                     workspace.preparedAdvectionEdges[edgeIndex] = PreparedAdvectionEdge{
                         .upwindCellIndex = edge.firstCellIndex,
                         .downwindCellIndex = edge.secondCellIndex,
                         .sweptAreaSquareMeters = 0.0,
+                        .riftRetention = riftRetention,
                         .scaledUpwindTangent = core::Vector3Double{},
                     };
                     workspace.preparedCommitEdges[edgeIndex] = PreparedCommitEdge{
                         .firstCellIndex = edge.firstCellIndex,
                         .secondCellIndex = edge.secondCellIndex,
                         .directionSign = 0.0,
+                        .sweptAreaSquareMeters = 0.0,
                         .downwindLithosphereAreaFactor = 0.0,
+                        .riftRetention = riftRetention,
                     };
                     continue;
                 }
@@ -52,24 +59,26 @@ void prepareCrustalAdvectionEdges(const world::voronoiSphere::VoronoiSphereGrid&
                     .upwindCellIndex = upwind,
                     .downwindCellIndex = downwind,
                     .sweptAreaSquareMeters = sweptArea,
+                    .riftRetention = riftRetention,
                     .scaledUpwindTangent = core::scaleVector(outwardTangent, edge.centerDistanceMeters),
                 };
                 workspace.preparedCommitEdges[edgeIndex] = PreparedCommitEdge{
                     .firstCellIndex = edge.firstCellIndex,
                     .secondCellIndex = edge.secondCellIndex,
                     .directionSign = forward ? 1.0 : -1.0,
+                    .sweptAreaSquareMeters = sweptArea,
                     .downwindLithosphereAreaFactor = lithosphereAdvectionFraction * upwindArea,
+                    .riftRetention = riftRetention,
                 };
             }
         });
 }
 
-bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& columns,
-                                          const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                          std::span<const double> edgeRiftOpeningFactor, double substepDuration,
-                                          double gravity, double felsicBuoyancyDensity, double felsicPotentialFactor,
-                                          std::size_t cellChunkSize, std::size_t edgeChunkSize,
-                                          CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue) {
+CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
+    const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
+    std::span<const double> edgeRiftOpeningFactor, double substepDuration, double gravity, double felsicBuoyancyDensity,
+    double felsicPotentialFactor, std::size_t cellChunkSize, std::size_t edgeChunkSize,
+    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue) {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
@@ -77,7 +86,7 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
     const std::size_t edgeCount = columns.edgeCount();
 
     // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactColumnGridGeometry) + Bird lower-crustal spreading
-    // column metrics (zero mutual dependency).
+    // column metrics (trapped-basin enclosure weight evaluated lazily on-demand only on active spreading edges).
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -92,8 +101,6 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
                 if (columns.surfaceIronMassKilograms[columnIndex] > 0.0) {
                     localHasSurfaceIron = 1U;
                 }
-                workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
-                    computeColumnContinentalEnclosureWeight(columns, compactGeometry, columnIndex);
                 const auto spreadingProperties = computeColumnLowerCrustSpreadingProperties(
                     columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor);
                 workspace.cellDenudationExcessMeters[columnIndex] = spreadingProperties.denudationExcessMeters;
@@ -131,8 +138,6 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
     const auto* preparedAdvectionPointer = workspace.preparedAdvectionEdges.data();
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
     auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
-    auto* edgeFaceFabricPointer = workspace.edgeFaceFabric.data();
-    auto* edgeFaceDamagePointer = workspace.edgeFaceDamage.data();
     const double* basaltThicknessPointer = columns.basaltThicknessMeters.data();
     const double* felsicThicknessPointer = columns.felsicThicknessMeters.data();
     const double* keelThicknessPointer = columns.cratonicKeelThicknessMeters.data();
@@ -171,13 +176,10 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
                         prepared.scaledUpwindTangent, false);
                     // Fresh asthenosphere upwelling across actively opening rifts/mid-ocean ridges accretes intact
                     // (D = 0) seafloor onto separating flanks instead of spraying ridge-axis damage across oceans.
-                    const double riftRetention = edgeIndex < edgeRiftOpeningFactor.size()
-                                                     ? std::clamp(1.0 - edgeRiftOpeningFactor[edgeIndex], 0.0, 1.0)
-                                                     : 1.0;
-                    faceDamage =
-                        riftRetention * CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
-                                            damagePointer[upwind], damagePointer[downwind],
-                                            damageGradientPointer[upwind], prepared.scaledUpwindTangent, false);
+                    faceDamage = prepared.riftRetention * CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                                                              damagePointer[upwind], damagePointer[downwind],
+                                                              damageGradientPointer[upwind],
+                                                              prepared.scaledUpwindTangent, false);
                     rawBasalt = prepared.sweptAreaSquareMeters * faceBasalt * basaltDensity;
                     rawFelsic = prepared.sweptAreaSquareMeters * faceFelsic * felsicDensity;
                     if (hasAnySurfaceIron && columns.surfaceIronMassKilograms[upwind] > 0.0) {
@@ -187,8 +189,6 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
                     }
                     rawKeel = prepared.sweptAreaSquareMeters * faceKeel;
                 }
-                edgeFaceFabricPointer[edgeIndex] = faceFabric;
-                edgeFaceDamagePointer[edgeIndex] = faceDamage;
 
                 const double rawSignedSpread =
                     hasAnyActiveOrogen
@@ -196,8 +196,8 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
                               columns, edgeMetricsPointer[edgeIndex], workspace.cellDenudationExcessMeters,
                               workspace.cellDenudationDiffusivitySquareMetersPerSecond,
                               workspace.cellLowerCrustExcessMeters,
-                              workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration,
-                              workspace.cellTrappedBasinEnclosureWeight)
+                              workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration, {},
+                              &compactGeometry)
                         : 0.0;
 
                 rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{
@@ -206,10 +206,15 @@ bool computeCrustalAdvectionFluxesSubstep(const planetColumns::PlanetColumns& co
                     .rawSurfaceIronMassKilograms = rawSurfaceIron,
                     .rawKeelVolumeCubicMeters = rawKeel,
                     .rawSignedSpreadMassKilograms = rawSignedSpread,
+                    .faceFabric = faceFabric,
+                    .faceDamage = faceDamage,
                 };
             }
         });
-    return hasAnyActiveOrogen;
+    return CrustalAdvectionSubstepFlags{
+        .hasAnyActiveOrogen = hasAnyActiveOrogen,
+        .hasAnySurfaceIron = hasAnySurfaceIron,
+    };
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

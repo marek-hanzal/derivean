@@ -69,6 +69,13 @@ std::shared_ptr<const StaticStrainRateGeometry> acquireStaticStrainRateGeometry(
 
         for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
             const auto& edge = grid.edges[edgeIndex];
+            auto& entry = geometry->edgeShearEntries[edgeIndex];
+            entry.outwardTangentFromFirst = edge.outwardTangentFromFirst;
+            entry.outwardTangentFromSecond = edge.outwardTangentFromSecond;
+            entry.inverseCenterDistanceMeters = 1.0 / std::max(edge.centerDistanceMeters, 1.0);
+            entry.firstCellIndex = edge.firstCellIndex;
+            entry.secondCellIndex = edge.secondCellIndex;
+
             const core::Vector3Double chordVector = core::subtractVectors(grid.cellDirections[edge.secondCellIndex],
                                                                           grid.cellDirections[edge.firstCellIndex]);
             const double chordLength = core::computeVectorLength(chordVector);
@@ -89,11 +96,9 @@ std::shared_ptr<const StaticStrainRateGeometry> acquireStaticStrainRateGeometry(
                 continue;
             }
             const double inverseTangentialScale = 1.0 / (edgeTangentLength * radiusMeters * chordLength);
-            geometry->edgeShearEntries[edgeIndex] = StaticEdgeShearEntry{
-                .scaledEdgeTangentUnit = core::scaleVector(edgeTangentRaw, inverseTangentialScale),
-                .inverseChordMidpointLength = 1.0 / chordMidpointLength,
-                .isValid = 1U,
-            };
+            entry.scaledEdgeTangentUnit = core::scaleVector(edgeTangentRaw, inverseTangentialScale);
+            entry.inverseChordMidpointLength = 1.0 / chordMidpointLength;
+            entry.isValid = 1U;
         }
 
         return geometry;

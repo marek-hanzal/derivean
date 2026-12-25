@@ -3,33 +3,27 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/SmoothTangentBlockLevelInternal.hpp"
 
-#include <hwy/highway.h>
-
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
-namespace highway = hwy::HWY_NAMESPACE;
 
 void relaxBlockGaussSeidelCell(std::size_t cell, const std::uint32_t* rowOffsets, const std::uint32_t* neighbors,
                                const Block2x2Float* offDiagonals, const Block2x2Float* inverseDiagonals,
                                const float* rightHandSideData, float* solutionData) noexcept {
-    const highway::FixedTag<float, 4> float4Tag;
-    const highway::FixedTag<float, 2> float2Tag;
-    auto offDiagonalAccumulator = highway::Zero(float4Tag);
+    float sumEast = rightHandSideData[cell * 2U];
+    float sumNorth = rightHandSideData[cell * 2U + 1U];
     const std::uint32_t begin = rowOffsets[cell];
     const std::uint32_t end = rowOffsets[cell + 1U];
     for (std::uint32_t slot = begin; slot < end; ++slot) {
-        const auto neighborHalf =
-            highway::LoadU(float2Tag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
-        const auto neighborVelocity = highway::Combine(float4Tag, neighborHalf, neighborHalf);
-        offDiagonalAccumulator = highway::MulAdd(highway::LoadU(float4Tag, offDiagonals[slot].data()), neighborVelocity,
-                                                 offDiagonalAccumulator);
+        const std::size_t neighborOffset = static_cast<std::size_t>(neighbors[slot]) * 2U;
+        const float neighborEast = solutionData[neighborOffset];
+        const float neighborNorth = solutionData[neighborOffset + 1U];
+        const Block2x2Float& block = offDiagonals[slot];
+        sumEast -= block[0] * neighborEast + block[1] * neighborNorth;
+        sumNorth -= block[2] * neighborEast + block[3] * neighborNorth;
     }
-    const auto pairSummed = highway::Add(offDiagonalAccumulator, highway::Reverse2(float4Tag, offDiagonalAccumulator));
-    const float sumEast = rightHandSideData[cell * 2U] - highway::ExtractLane(pairSummed, 0);
-    const float sumNorth = rightHandSideData[cell * 2U + 1U] - highway::ExtractLane(pairSummed, 2);
     const Block2x2Float& inverse = inverseDiagonals[cell];
     solutionData[cell * 2U] = inverse[0] * sumEast + inverse[1] * sumNorth;
     solutionData[cell * 2U + 1U] = inverse[2] * sumEast + inverse[3] * sumNorth;

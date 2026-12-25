@@ -19,21 +19,20 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         preparedAdvectionEdges.resize(edgeCount);
         preparedCommitEdges.resize(edgeCount);
         edgeRawTransfers.resize(edgeCount);
-        edgeFaceFabric.resize(edgeCount);
-        edgeFaceDamage.resize(edgeCount);
     }
     if (cellSnapshots.size() != cellCount) {
         cellSnapshots.resize(cellCount);
+        cellLithologySnapshots.resize(cellCount);
         cellDenudationExcessMeters.resize(cellCount);
         cellDenudationDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellLowerCrustExcessMeters.resize(cellCount);
         cellLowerCrustDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellEffectiveExcessOrogenMeters.resize(cellCount);
-        cellTrappedBasinEnclosureWeight.resize(cellCount);
     }
     if (chunkHasActiveOrogen.size() != cellChunkCount) {
         chunkHasActiveOrogen.resize(cellChunkCount);
         chunkHasSurfaceIron.resize(cellChunkCount);
+        chunkActiveLithologyMask.resize(cellChunkCount);
     }
 }
 
@@ -70,18 +69,19 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColu
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicPotentialFactor = 0.5 * gravity * felsicBuoyancyDensity;
 
-    detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, substepDuration, edgeChunkSize,
-                                         workspace, workQueue);
+    detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
+                                         substepDuration, edgeChunkSize, workspace, workQueue);
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        const bool hasAnyActiveOrogen = detail::computeCrustalAdvectionFluxesSubstep(
+        const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
             columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
             felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue);
 
-        detail::computeCrustalAdvectionLimitersSubstep(columns, hasAnyActiveOrogen, cellChunkSize, workspace,
-                                                       workQueue);
+        const std::uint8_t globalActiveLithologyMask =
+            detail::computeCrustalAdvectionLimitersSubstep(columns, substepFlags, cellChunkSize, workspace, workQueue);
 
-        detail::commitCrustalAdvectionSubstep(columns, edgeRiftOpeningFactor, cellChunkSize, workspace, workQueue);
+        detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, cellChunkSize,
+                                              workspace, workQueue);
 
         // Sparse differentiation pass (ridge basalt, adiabatic decompression melt, subduction recycling,
         // Rayleigh-Taylor delamination, Archean proto-craton nucleation).

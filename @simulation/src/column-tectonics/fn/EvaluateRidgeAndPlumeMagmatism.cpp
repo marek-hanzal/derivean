@@ -16,42 +16,61 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics::detail {
-namespace {
 
-[[nodiscard]] double evaluateSmoothStep(double value) noexcept {
-    return math::evaluateSmoothStep01(value);
-}
-
-} // namespace
-
-double computeAmbientReferenceMantleTemperatureKelvin(const planetColumns::PlanetColumns& columns,
-                                                      double meanMantleTemperatureKelvin,
-                                                      CrustalDifferentiationWorkspace& workspace,
-                                                      core::WorkQueue* workQueue) {
+MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColumns::PlanetColumns& columns,
+                                                               bool computeAmbientReference,
+                                                               CrustalDifferentiationWorkspace& workspace,
+                                                               core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localWeightedTemperature{};
-            world::CompensatedSum localWeight{};
+            world::CompensatedSum localMeanWeightedTemperature{};
+            world::CompensatedSum localMeanSolidAngle{};
+            world::CompensatedSum localAmbientWeightedTemperature{};
+            world::CompensatedSum localAmbientWeight{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double felsicRatio =
-                    columns.felsicThicknessMeters[cellIndex] / decompressionAmbientReferenceFelsicScaleMeters;
-                const double smoothWeight =
-                    grid.cellSolidAnglesSteradians[cellIndex] / (1.0 + felsicRatio * felsicRatio);
-                world::accumulate(localWeightedTemperature, smoothWeight * columns.mantleTemperatureKelvin[cellIndex]);
-                world::accumulate(localWeight, smoothWeight);
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
+                world::accumulate(localMeanWeightedTemperature, solidAngle * mantleTemperature);
+                world::accumulate(localMeanSolidAngle, solidAngle);
+                if (computeAmbientReference) {
+                    const double felsicRatio =
+                        columns.felsicThicknessMeters[cellIndex] / decompressionAmbientReferenceFelsicScaleMeters;
+                    const double smoothWeight = solidAngle / (1.0 + felsicRatio * felsicRatio);
+                    world::accumulate(localAmbientWeightedTemperature, smoothWeight * mantleTemperature);
+                    world::accumulate(localAmbientWeight, smoothWeight);
+                }
             }
-            workspace.chunkAmbientReferenceWeightedTemperature[chunkIndex] = world::combined(localWeightedTemperature);
-            workspace.chunkAmbientReferenceWeight[chunkIndex] = world::combined(localWeight);
+            workspace.chunkMeanMantleWeightedTemperature[chunkIndex] = world::combined(localMeanWeightedTemperature);
+            workspace.chunkMeanMantleSolidAngle[chunkIndex] = world::combined(localMeanSolidAngle);
+            if (computeAmbientReference) {
+                workspace.chunkAmbientReferenceWeightedTemperature[chunkIndex] =
+                    world::combined(localAmbientWeightedTemperature);
+                workspace.chunkAmbientReferenceWeight[chunkIndex] = world::combined(localAmbientWeight);
+            }
         });
-    const double totalReferenceWeight =
-        planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeight);
-    return totalReferenceWeight > 0.0
-               ? (planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeightedTemperature) /
-                  totalReferenceWeight)
-               : meanMantleTemperatureKelvin;
+    const double totalSolidAngle = planetColumns::sumDeterministicChunkTotals(workspace.chunkMeanMantleSolidAngle);
+    const double meanMantleTemperatureKelvin =
+        totalSolidAngle > 0.0
+            ? (planetColumns::sumDeterministicChunkTotals(workspace.chunkMeanMantleWeightedTemperature) /
+               totalSolidAngle)
+            : 1600.0;
+    double ambientReferenceMantleTemperatureKelvin = meanMantleTemperatureKelvin;
+    if (computeAmbientReference) {
+        const double totalReferenceWeight =
+            planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeight);
+        if (totalReferenceWeight > 0.0) {
+            ambientReferenceMantleTemperatureKelvin =
+                planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeightedTemperature) /
+                totalReferenceWeight;
+        }
+    }
+    return MantleReferenceTemperatures{
+        .meanMantleTemperatureKelvin = meanMantleTemperatureKelvin,
+        .ambientReferenceMantleTemperatureKelvin = ambientReferenceMantleTemperatureKelvin,
+    };
 }
 
 void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColumns& columns, std::size_t cellIndex,
@@ -178,17 +197,18 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
     }
 
     const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
-    const double archeanTemperatureGate = evaluateSmoothStep(
+    const double archeanTemperatureGate = math::evaluateSmoothStep01(
         (mantleTemperature - archeanTtgMinimumMantleTemperatureKelvin) / archeanTtgTemperatureRampKelvin);
-    const double plumeUpwellingGate = evaluateSmoothStep(
+    const double plumeUpwellingGate = math::evaluateSmoothStep01(
         ((mantleTemperature - parameters.meanMantleTemperatureKelvin) - archeanTtgPlumeExcessThresholdKelvin) /
         archeanTtgPlumeExcessRampKelvin);
     const double fabricValue = columns.lithosphereFabric[cellIndex];
-    const double fabricGate = evaluateSmoothStep((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
+    const double fabricGate =
+        math::evaluateSmoothStep01((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
     // Require a physical mafic basalt precursor for Archean partial melting (Bedard 2006; Moyen & Martin 2012):
     // smoothly scales from exact 0.0 at 0 m basalt to 1.0 across a mature mafic plateau.
-    const double basaltPrecursorGate =
-        evaluateSmoothStep(columns.basaltThicknessMeters[cellIndex] / archeanTtgBasaltPrecursorSaturationMeters);
+    const double basaltPrecursorGate = math::evaluateSmoothStep01(columns.basaltThicknessMeters[cellIndex] /
+                                                                  archeanTtgBasaltPrecursorSaturationMeters);
     const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate * basaltPrecursorGate;
     if (!(combinedGate > 1.0e-4)) {
         return;

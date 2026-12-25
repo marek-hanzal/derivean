@@ -35,6 +35,8 @@ struct CrustalDifferentiationWorkspace {
     std::vector<std::uint8_t> chunkHasActiveArc;
     std::vector<double> chunkRidgeEmplaced;
     std::vector<double> chunkDecompressionMeltEmplaced;
+    std::vector<double> chunkMeanMantleWeightedTemperature;
+    std::vector<double> chunkMeanMantleSolidAngle;
     std::vector<double> chunkAmbientReferenceWeightedTemperature;
     std::vector<double> chunkAmbientReferenceWeight;
     std::vector<double> chunkBasaltRecycled;

@@ -43,6 +43,10 @@ namespace detail {
                                                          const core::Vector3Double& outwardTangentFromFirst,
                                                          const core::Vector3Double& outwardTangentFromSecond) noexcept;
 
+// Recomputes authoritative per-column negative slab buoyancy loads [kg/m^2] in place and returns the global maximum.
+[[nodiscard]] double recomputeColumnSlabPullBuoyancyLoads(planetColumns::PlanetColumns& columns,
+                                                          core::WorkQueue* workQueue = nullptr);
+
 // Internal read-only-capable subduction pull and channel hinge-drag evaluator for zero-mutation mid-Picard refresh.
 void evaluateSlabPullForces(
     const planetColumns::PlanetColumns& columns, std::vector<core::Vector3Double>& slabPullForcesNewtonsOutput,

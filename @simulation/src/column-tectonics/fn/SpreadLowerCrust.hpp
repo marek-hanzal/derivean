@@ -37,7 +37,8 @@ namespace derivean::simulation::columnTectonics {
     std::span<const double> cellDenudationDiffusivitySquareMetersPerSecond,
     std::span<const double> cellLowerCrustExcessMeters,
     std::span<const double> cellLowerCrustDiffusivitySquareMetersPerSecond, double substepDuration,
-    std::span<const double> cellTrappedBasinEnclosureWeight = {}) noexcept;
+    std::span<const double> cellTrappedBasinEnclosureWeight = {},
+    const planetColumns::CompactColumnGridGeometry* compactGeometryForLazyEnclosure = nullptr) noexcept;
 
 // Standalone parallel bitwise-deterministic (1T == NT) Bird (1991) lower-crustal Poiseuille spreading solver.
 void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumns& columns, double substepDuration,

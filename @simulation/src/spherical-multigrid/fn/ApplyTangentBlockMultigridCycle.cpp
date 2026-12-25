@@ -67,10 +67,13 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
 
     workspace.finestRightHandSide.resize(finestScalars);
     workspace.finestSolution.resize(finestScalars);
-    const bool useParallelFinest = finestMatrix.cellCount >= parallelBlockSmoothingCellThreshold;
+    // Damped block-Jacobi on L4+ (2048+ cells) eliminates the finest pre-smooth SpMV and fuses post-smooth, double
+    // unscaling, and inner-product accumulation in one pass, while WorkQueue dispatch remains gated at 4096+ cells.
+    constexpr std::uint32_t dampedJacobiFinestCellThreshold = 2048U;
+    const bool useDampedJacobiFinest = finestMatrix.cellCount >= dampedJacobiFinestCellThreshold;
 
-    // Fused right-hand-side demotion + finest pre-smooth in one WorkQueue barrier when parallel.
-    if (useParallelFinest) {
+    // Fused right-hand-side demotion + finest pre-smooth in one pass (serial on L4, parallel on L5+).
+    if (useDampedJacobiFinest) {
         const auto* inverseDiagonals = hierarchy.finestLevel.inverseDiagonalBlocks.data();
         const double* rightHandSideDoubleData = rightHandSide.data();
         float* rightHandSideFloatData = workspace.finestRightHandSide.data();
@@ -118,7 +121,7 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
         }
     }
 
-    if (!useParallelFinest) {
+    if (!useDampedJacobiFinest) {
         applyBlockPreSmooth(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution, workQueue,
                             dampingFactor);
     }
@@ -140,7 +143,7 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
     }
     detail::prolongAndAddBlockCorrection(workspace.coarseSolutions[topCoarseIndex], topTransfer,
                                          workspace.finestSolution, workQueue);
-    if (useParallelFinest) {
+    if (useDampedJacobiFinest) {
         applyBlockPostSmoothAndUnscaleToDouble(hierarchy.finestLevel, workspace.finestRightHandSide,
                                                workspace.finestSolution, outputScale, solutionOut, workQueue,
                                                dampingFactor, residualForInnerProduct, chunkInnerProductSumsOut);
