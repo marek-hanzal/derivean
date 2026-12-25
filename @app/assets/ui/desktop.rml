@@ -63,17 +63,17 @@
             <div id="mapLayersList">
                 <button id="mapLayer_natural" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Natural</div></button>
                 <button id="mapLayer_elevation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Elevation</div></button>
+                <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_waterDepth" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Water Depth</div></button>
                 <button id="mapLayer_seaIce" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sea Ice</div></button>
                 <button id="mapLayer_precipitation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Precipitation</div></button>
                 <button id="mapLayer_aridity" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Aridity</div></button>
-                <button id="mapLayer_sedimentCover" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sediment Cover</div></button>
-                <button id="mapLayer_volcanicEdifices" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Volcanic Edifices</div></button>
-                <button id="mapLayer_glacialErosion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Glacial Erosion</div></button>
                 <button id="mapLayer_soilThickness" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Soil Thickness</div></button>
                 <button id="mapLayer_vegetationBiomass" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Vegetation Biomass</div></button>
                 <button id="mapLayer_biogenicCarbonate" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Biogenic Carbonate</div></button>
-                <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
+                <button id="mapLayer_sedimentCover" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sediment Cover</div></button>
+                <button id="mapLayer_volcanicEdifices" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Volcanic Edifices</div></button>
+                <button id="mapLayer_glacialErosion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Glacial Erosion</div></button>
                 <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
                 <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
                 <button id="mapLayer_crustalMotion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Motion</div></button>
