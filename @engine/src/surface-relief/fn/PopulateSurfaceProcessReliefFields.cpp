@@ -1,5 +1,6 @@
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
@@ -131,6 +132,7 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                                                      ? (wetElevationAreaSum / wetAreaSum)
                                                      : (allAreaSum > 0.0 ? (allElevationAreaSum / allAreaSum) : 0.0);
     processFields.cellSurfaceIronMassFraction.resize(cellCount, 0.0f);
+    processFields.cellBasaltFreshness.resize(cellCount, 0.0f);
     processFields.cellTopographicReliefSlope.resize(cellCount, 0.0f);
     processFields.cellTopographicLaplacianPerMeter.resize(cellCount, 0.0f);
     processFields.cellDrainageAreaRatio.resize(cellCount, 1.0f);
@@ -148,6 +150,17 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                 const double totalCrustMass = basaltMass + felsicMass + ironMass;
                 processFields.cellSurfaceIronMassFraction[columnIndex] =
                     totalCrustMass > 0.0 ? static_cast<float>(std::clamp(ironMass / totalCrustMass, 0.0, 1.0)) : 0.0f;
+                constexpr double freshBasaltAgeLowerSeconds = 10.0e6 * simulation::chronology::secondsPerJulianYear;
+                constexpr double freshBasaltAgeUpperSeconds = 150.0e6 * simulation::chronology::secondsPerJulianYear;
+                const double basaltFreshness = (columnIndex < columns->crustAgeSeconds.size() &&
+                                                std::isfinite(columns->crustAgeSeconds[columnIndex]) &&
+                                                columns->crustAgeSeconds[columnIndex] >= 0.0)
+                                                   ? (1.0 - simulation::math::evaluateSmoothStep(
+                                                                freshBasaltAgeLowerSeconds, freshBasaltAgeUpperSeconds,
+                                                                columns->crustAgeSeconds[columnIndex]))
+                                                   : 0.0;
+                processFields.cellBasaltFreshness[columnIndex] =
+                    static_cast<float>(std::clamp(basaltFreshness, 0.0, 1.0));
                 processFields.cellTopographicReliefSlope[columnIndex] = detail::computeCellTopographicReliefSlope(
                     grid, dataInOut.cellElevationsMeters, dataInOut.meanSurfaceRadiusMeters, cellCount, columnIndex,
                     readSafeProcessVectorValue(processFields.deformation.topographicGradientEast, columnIndex, 0.0f),
@@ -167,6 +180,12 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                         ? std::max(0.0, static_cast<double>(dataInOut.hydrosphere.cellWaterDepthMeters[columnIndex]))
                         : 0.0;
                 const bool isSubmerged = waterDepthMeters > 0.0;
+                double adjacentWaterElevationMeters = 0.0;
+                const bool hasAdjacentWetCell =
+                    !isSubmerged && hasSurfaceHydrosphere &&
+                    detail::detectAdjacentWetBasinElevation(grid, dataInOut.hydrosphere.cellWaterDepthMeters,
+                                                            dataInOut.hydrosphere.cellWaterSurfaceElevationMeters,
+                                                            cellCount, columnIndex, adjacentWaterElevationMeters);
                 const auto& direction = grid.cellDirections[columnIndex];
                 const double temperatureKelvin = dataInOut.cellSurfaceTemperaturesKelvin[columnIndex];
                 const double liquidFraction = static_cast<double>(dataInOut.cellLiquidMassFractions[columnIndex]);
@@ -177,17 +196,22 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                         .planetRadiusMeters = dataInOut.meanSurfaceRadiusMeters,
                         .planetSeed = dataInOut.planetSeed,
                         .localElevationMeters = dataInOut.cellElevationsMeters[columnIndex],
-                        .macroBaseElevationMeters = dataInOut.cellElevationsMeters[columnIndex],
+                        .macroBaseElevationMeters = processFields.referenceBaseElevationMeters,
                         .surfaceTemperatureKelvin = temperatureKelvin,
                         .liquidMassFraction = liquidFraction,
                         .filterWidthMeters = dataInOut.characteristicCellSpacingMeters,
                         .hasAtmosphere = hasAtmosphere,
                         .hasSurfaceHydrosphere = hasSurfaceHydrosphere,
                         .environmentalLapseRateKelvinPerMeter = processFields.environmentalLapseRateKelvinPerMeter,
-                        .hasNearbyWetBasin = isSubmerged,
+                        .hasNearbyWetBasin = isSubmerged || hasAdjacentWetCell,
                         .isSubmerged = isSubmerged,
-                        .heightAboveWaterlineMeters = isSubmerged ? -waterDepthMeters : 1.0e6,
-                        .wetDomainWeight = isSubmerged ? 1.0 : 0.0,
+                        .heightAboveWaterlineMeters =
+                            isSubmerged
+                                ? -waterDepthMeters
+                                : (hasAdjacentWetCell ? std::max(0.0, dataInOut.cellElevationsMeters[columnIndex] -
+                                                                          adjacentWaterElevationMeters)
+                                                      : 1.0e6),
+                        .wetDomainWeight = isSubmerged ? 1.0 : (hasAdjacentWetCell ? 0.55 : 0.0),
                         .process = cellProcess,
                     });
                 SurfaceOpticalProperties cellOptical =

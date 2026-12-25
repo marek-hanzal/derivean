@@ -24,10 +24,9 @@ bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candid
     candidate = explorer;
     candidate.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
     candidate.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
-    candidate.horizontalVelocityMetersPerSecond =
-        explorer.flying ? glm::dvec2{0.0, 0.0} : horizontalVelocityMetersPerSecond;
+    candidate.horizontalVelocityMetersPerSecond = horizontalVelocityMetersPerSecond;
     const bool changed = reanchorSurfaceExplorer(candidate, radiusMeters, relief);
-    if (changed && !explorer.flying) {
+    if (changed) {
         rotateSurfaceExplorerHorizontalVelocity(explorer, candidate);
     }
     const bool crossing = changed && hasPlanetarySurfaceRelief(relief);
@@ -36,8 +35,8 @@ bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candid
         const double fitted = fitSurfaceFootprintMeters(candidate, radiusMeters, *relief, feet);
         if (std::abs(fitted - feet) > surfacePlayerContactToleranceMeters) {
             constexpr double limit = maximumWalkingStepHeightMeters + surfacePlayerContactToleranceMeters;
-            if (explorer.flying || jumping || explorer.radialVelocityMetersPerSecond != 0.0 || !resolved.onGround ||
-                fitted < feet || fitted - std::min(startFeetMeters, feet) > limit) {
+            if (jumping || explorer.radialVelocityMetersPerSecond != 0.0 || !resolved.onGround || fitted < feet ||
+                fitted - std::min(startFeetMeters, feet) > limit) {
                 return false;
             }
             static_assert(limit < surfacePlayerClearanceMeters);
@@ -79,14 +78,12 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
     if (seconds == 0.0 || (hasPlanetarySurfaceRelief(relief) && !explorer.terrainChartYawOffsetRadians)) {
         const auto previous = explorer;
         if (reanchorSurfaceExplorer(explorer, radiusMeters, relief)) {
-            if (!explorer.flying) {
-                rotateSurfaceExplorerHorizontalVelocity(previous, explorer);
-            }
+            rotateSurfaceExplorerHorizontalVelocity(previous, explorer);
             const double feet = hasActiveAbsoluteFlightElevation(previous)
                                     ? previous.absoluteFlightElevationMeters
                                     : (readSurfaceExplorerGroundElevationMeters(previous, radiusMeters, relief) +
                                        previous.altitudeMeters);
-            applySurfaceContact(explorer, radiusMeters, relief, feet, true);
+            applySurfaceContact(explorer, radiusMeters, relief, feet, !explorer.flying);
         } else if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
             const double feet =
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
@@ -121,22 +118,19 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                 : explorer.radialVelocityMetersPerSecond;
         const auto feet = glm::dvec3{explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y};
 
-        if (tryAdvanceFreeAirFlightSubstep(explorer, relief, radiusMeters, feet.y, freeAirFloorElevationMeters,
-                                           projectedVelocity, verticalSpeed + radialMotion, maximumAltitudeMeters,
-                                           remaining)) {
+        if (explorer.flying) {
+            advanceSurfaceExplorerFlightSubstep(explorer, relief, radiusMeters, feet.y, freeAirFloorElevationMeters,
+                                                projectedVelocity, verticalSpeed + radialMotion, maximumAltitudeMeters,
+                                                remaining);
             motion.jump = false;
             continue;
         }
 
         const double timeLimit = std::min(remaining, maximumSurfaceCollisionStepSeconds);
-        const double radialSpeedBound =
-            explorer.flying ? std::abs(verticalSpeed) + std::abs(radialMotion)
-                            : std::max(std::abs(verticalSpeed), motion.jump ? jumpMetersPerSecond : 0.0) +
-                                  surfaceGravityMetersPerSecondSquared * timeLimit;
+        const double radialSpeedBound = std::max(std::abs(verticalSpeed), motion.jump ? jumpMetersPerSecond : 0.0) +
+                                        surfaceGravityMetersPerSecondSquared * timeLimit;
         const double horizontalSpeedBound =
-            explorer.flying
-                ? glm::length(projectedVelocity)
-                : std::max(glm::length(projectedVelocity), glm::length(explorer.horizontalVelocityMetersPerSecond));
+            std::max(glm::length(projectedVelocity), glm::length(explorer.horizontalVelocityMetersPerSecond));
         const double speedBound = horizontalSpeedBound + radialSpeedBound;
         const double step = speedBound * timeLimit > maximumSurfaceCollisionTravelMeters
                                 ? maximumSurfaceCollisionTravelMeters / speedBound
@@ -145,10 +139,8 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
         const bool treatedAsGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters &&
                                        explorer.radialVelocityMetersPerSecond <= 0.0;
-        const glm::dvec2 horizontalVelocity =
-            explorer.flying ? projectedVelocity
-                            : updateSurfaceExplorerHorizontalVelocity(explorer.horizontalVelocityMetersPerSecond,
-                                                                      projectedVelocity, treatedAsGrounded, step);
+        const glm::dvec2 horizontalVelocity = updateSurfaceExplorerHorizontalVelocity(
+            explorer.horizontalVelocityMetersPerSecond, projectedVelocity, treatedAsGrounded, step);
         SurfaceExplorer candidate;
         SurfacePlayerCollisionResult resolved;
         const auto attempt = [&](glm::dvec2 velocity, double pitchSpeed) {
@@ -178,34 +170,22 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
             candidate.surfaceGridOriginCells != explorer.surfaceGridOriginCells || candidate.up != explorer.up;
         const glm::dvec2 previousChartMeters = explorer.chartMeters;
         explorer = candidate;
-        const bool landing = !explorer.flying || (resolved.onGround && resolved.feetMeters.y < feet.y);
-        const double preClampAltitudeMeters = explorer.altitudeMeters;
-        explorer.altitudeMeters = landing && explorer.radialVelocityMetersPerSecond == 0.0 &&
-                                          explorer.altitudeMeters < surfacePlayerSkinMeters
-                                      ? 0.0
-                                      : std::min(explorer.altitudeMeters, maximumAltitudeMeters);
-        explorer.grounded = !explorer.flying && resolved.onGround;
-        if (explorer.flying) {
-            if (explorer.hasAbsoluteFlightElevation) {
-                explorer.absoluteFlightElevationMeters -= (preClampAltitudeMeters - explorer.altitudeMeters);
-                explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
-            }
-            resetSurfaceExplorerMotionState(explorer);
-            explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
-        } else {
-            explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
-            const double newFeetElevationMeters =
-                readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
-            const double stepDeltaMeters = newFeetElevationMeters - feet.y;
-            const bool steppedVertically = resolved.startedOnGround && resolved.onGround &&
-                                           std::abs(stepDeltaMeters) >= minimumStepSmoothingDeltaMeters;
-            if (!chartChanged && !steppedVertically && step > 1.0e-5) {
-                absorbBlockedHorizontalMomentum(explorer, previousChartMeters, step);
-            }
-            updateSurfaceExplorerVerticalFeel(explorer, radiusMeters, relief, resolved.startedOnGround,
-                                              resolved.onGround, motion.jump, stepDeltaMeters,
-                                              resolved.impactSpeedMetersPerSecond, step);
+        explorer.altitudeMeters =
+            explorer.radialVelocityMetersPerSecond == 0.0 && explorer.altitudeMeters < surfacePlayerSkinMeters
+                ? 0.0
+                : std::min(explorer.altitudeMeters, maximumAltitudeMeters);
+        explorer.grounded = resolved.onGround;
+        explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
+        const double newFeetElevationMeters =
+            readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
+        const double stepDeltaMeters = newFeetElevationMeters - feet.y;
+        const bool steppedVertically = resolved.startedOnGround && resolved.onGround &&
+                                       std::abs(stepDeltaMeters) >= minimumStepSmoothingDeltaMeters;
+        if (!chartChanged && !steppedVertically && step > 1.0e-5) {
+            absorbBlockedHorizontalMomentum(explorer, previousChartMeters, step);
         }
+        updateSurfaceExplorerVerticalFeel(explorer, radiusMeters, relief, resolved.startedOnGround, resolved.onGround,
+                                          motion.jump, stepDeltaMeters, resolved.impactSpeedMetersPerSecond, step);
         motion.jump = false;
     }
 }

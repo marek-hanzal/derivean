@@ -7,13 +7,13 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-explorer/fn/SurfaceSupport.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
-#include <cstdint>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -29,7 +29,7 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
         const auto& planetary = *relief->planetaryCells;
         maximumElevation = planetary.maximumTopLayer * surfaceVoxelHeightMeters;
         // Include conservative regional Stage A/B peak and crater rim envelope so free-air flight never
-        // skips terrain collision checks above elevated regional relief.
+        // skips terrain clearance checks above elevated regional relief.
         const bool hasRegionalMargins =
             planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation);
         const bool hasActiveLandforms =
@@ -44,60 +44,6 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
         maximumElevation = std::max(maximumElevation, relief->localFlow->maximumElevationMeters);
     }
     return maximumElevation;
-}
-
-std::optional<double> computeFreeAirFlightStepSeconds(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-                                                      double radiusMeters, double feetElevationMeters,
-                                                      double freeAirFloorElevationMeters, glm::dvec2 projectedVelocity,
-                                                      double totalVerticalVelocity, double remainingSeconds) noexcept {
-    if (!explorer.flying || (feetElevationMeters <= freeAirFloorElevationMeters && explorer.altitudeMeters <= 6.0)) {
-        return std::nullopt;
-    }
-    const double horizontalSpeed = glm::length(projectedVelocity);
-    const bool aboveAllPeaks = feetElevationMeters > freeAirFloorElevationMeters;
-    double freeAirStep = remainingSeconds;
-    if (horizontalSpeed > 0.0) {
-        const double maximumHorizontalDistance =
-            aboveAllPeaks ? (0.5 * reanchorDistanceMeters) : std::clamp(explorer.altitudeMeters * 2.0, 4.0, 2048.0);
-        freeAirStep = std::min(freeAirStep, maximumHorizontalDistance / horizontalSpeed);
-    }
-    if (totalVerticalVelocity < 0.0) {
-        const double clearance = aboveAllPeaks ? (feetElevationMeters - freeAirFloorElevationMeters)
-                                               : std::max(0.0, explorer.altitudeMeters - 4.0);
-        freeAirStep = std::min(freeAirStep, clearance / (-totalVerticalVelocity));
-    }
-    if (!(freeAirStep > 1.0e-6)) {
-        return std::nullopt;
-    }
-    const bool highSpeedFlight = horizontalSpeed > highSpeedFlightNonBlockingSpeedMetersPerSecond;
-    const regionalCrustCascade::RegionalCascadeSamplingOptions highSpeedOptions{
-        .anchorDistanceMeters = 0.0,
-        .forceAuthoritativeStageB = false,
-        .allowNonBlockingVisualFallback = true,
-    };
-    const double nextFeetElevation = feetElevationMeters + totalVerticalVelocity * freeAirStep;
-    bool clearOfTerrain = aboveAllPeaks && nextFeetElevation >= freeAirFloorElevationMeters;
-    if (!clearOfTerrain && relief != nullptr) {
-        const auto checkClear = [&](double fraction) noexcept {
-            const glm::dvec2 sampleChart = explorer.chartMeters + projectedVelocity * (freeAirStep * fraction);
-            const glm::dvec3 sampleDirection = glm::normalize(
-                surfaceDirectionToWorld(explorer, {sampleChart.x / radiusMeters, 1.0, sampleChart.y / radiusMeters}));
-            double sampleGround = 0.0;
-            if (highSpeedFlight) {
-                std::uint32_t hint = invalidDelaunayTriangleHint;
-                static_cast<void>(sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, &sampleGround,
-                                                              &highSpeedOptions, nullptr, true));
-            } else {
-                sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
-            }
-            const double sampleFeet = feetElevationMeters + totalVerticalVelocity * (freeAirStep * fraction);
-            return sampleFeet >= sampleGround + 4.0;
-        };
-        clearOfTerrain = checkClear(0.5) && checkClear(1.0);
-    } else if (!clearOfTerrain) {
-        clearOfTerrain = nextFeetElevation >= 4.0;
-    }
-    return clearOfTerrain ? std::optional<double>{freeAirStep} : std::nullopt;
 }
 
 void synchronizeFlightElevationState(SurfaceExplorer& explorer, double feetElevationMeters,
@@ -140,28 +86,63 @@ bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters, con
     return true;
 }
 
-bool tryAdvanceFreeAirFlightSubstep(SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
-                                    double feetElevationMeters, double freeAirFloorElevationMeters,
-                                    glm::dvec2 projectedVelocity, double totalVerticalVelocity,
-                                    double maximumAltitudeMeters, double& remainingSecondsInOut) noexcept {
-    const auto freeAirStep = computeFreeAirFlightStepSeconds(explorer, relief, radiusMeters, feetElevationMeters,
-                                                             freeAirFloorElevationMeters, projectedVelocity,
-                                                             totalVerticalVelocity, remainingSecondsInOut);
-    if (!freeAirStep) {
-        return false;
+void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
+                                         double feetElevationMeters, double freeAirFloorElevationMeters,
+                                         glm::dvec2 desiredHorizontalVelocityMetersPerSecond,
+                                         double desiredVerticalVelocityMetersPerSecond, double maximumAltitudeMeters,
+                                         double& remainingSecondsInOut) noexcept {
+    double stepSeconds = std::min(remainingSecondsInOut, maximumFlightSubstepSeconds);
+    const double horizontalSpeedBound = std::max(glm::length(desiredHorizontalVelocityMetersPerSecond),
+                                                 glm::length(explorer.horizontalVelocityMetersPerSecond));
+    if (feetElevationMeters <= freeAirFloorElevationMeters && horizontalSpeedBound > 0.0) {
+        constexpr double maximumNearGroundFlightTravelMeters = 4.0;
+        stepSeconds = std::min(stepSeconds, maximumNearGroundFlightTravelMeters / horizontalSpeedBound);
     }
-    remainingSecondsInOut -= *freeAirStep;
-    const double targetFeetElevationMeters = feetElevationMeters + totalVerticalVelocity * (*freeAirStep);
-    const bool highSpeedFlight = explorer.hasAbsoluteFlightElevation &&
-                                 glm::length(projectedVelocity) > highSpeedFlightNonBlockingSpeedMetersPerSecond;
-    explorer.chartMeters += projectedVelocity * (*freeAirStep);
-    static_cast<void>(reanchorSurfaceExplorer(explorer, radiusMeters, relief));
-    applySurfaceContact(explorer, radiusMeters, relief, targetFeetElevationMeters, false, highSpeedFlight);
-    synchronizeFlightElevationState(explorer, explorer.absoluteFlightElevationMeters, maximumAltitudeMeters);
+    stepSeconds = std::min(stepSeconds, remainingSecondsInOut);
+    remainingSecondsInOut -= stepSeconds;
+
+    const double clampedDesiredVerticalVelocity =
+        std::clamp(desiredVerticalVelocityMetersPerSecond, -maximumVerticalFlightMetersPerSecond,
+                   maximumVerticalFlightMetersPerSecond);
+    const glm::dvec3 currentVelocity{explorer.horizontalVelocityMetersPerSecond.x,
+                                     explorer.horizontalVelocityMetersPerSecond.y,
+                                     explorer.radialVelocityMetersPerSecond};
+    const glm::dvec3 desiredVelocity{desiredHorizontalVelocityMetersPerSecond.x,
+                                     desiredHorizontalVelocityMetersPerSecond.y, clampedDesiredVerticalVelocity};
+    const glm::dvec3 updatedVelocity =
+        updateSurfaceExplorerFlightVelocity(currentVelocity, desiredVelocity, stepSeconds);
+    const glm::dvec2 horizontalVelocity{updatedVelocity.x, updatedVelocity.y};
+    const double verticalVelocity = updatedVelocity.z;
+
+    const SurfaceExplorer previousExplorer = explorer;
+    explorer.chartMeters += horizontalVelocity * stepSeconds;
+    explorer.horizontalVelocityMetersPerSecond = horizontalVelocity;
+    explorer.radialVelocityMetersPerSecond = verticalVelocity;
+    if (reanchorSurfaceExplorer(explorer, radiusMeters, relief)) {
+        rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
+    }
+
+    const double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
+    const double minimumFeetElevationMeters =
+        supportElevationMeters + std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
+    const double maximumFeetElevationMeters = supportElevationMeters + safeMaximumAltitudeMeters;
+    const double candidateFeetElevationMeters = feetElevationMeters + verticalVelocity * stepSeconds;
+    const double resolvedFeetElevationMeters =
+        std::clamp(candidateFeetElevationMeters, minimumFeetElevationMeters, maximumFeetElevationMeters);
+    if (candidateFeetElevationMeters < minimumFeetElevationMeters) {
+        explorer.radialVelocityMetersPerSecond = std::max(0.0, explorer.radialVelocityMetersPerSecond);
+    } else if (candidateFeetElevationMeters > maximumFeetElevationMeters) {
+        explorer.radialVelocityMetersPerSecond = std::min(0.0, explorer.radialVelocityMetersPerSecond);
+    }
+
+    explorer.insideSurfaceGap = false;
     explorer.grounded = false;
-    resetSurfaceExplorerMotionState(explorer);
-    explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
-    return true;
+    explorer.altitudeMeters =
+        std::clamp(resolvedFeetElevationMeters - supportElevationMeters, 0.0, maximumAltitudeMeters);
+    synchronizeFlightElevationState(explorer, resolvedFeetElevationMeters, maximumAltitudeMeters);
+    resetSurfaceExplorerVisualOffsets(explorer);
+    explorer.lastObservedFlightVelocityMetersPerSecond = explorer.horizontalVelocityMetersPerSecond;
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -166,7 +166,9 @@ MagmaCrustScaleEvaluation evaluateSingleCrustScale(const glm::dvec3& worldMeters
                                                    double superheatFraction, double elapsedSeconds,
                                                    double filterWidthMeters, std::uint64_t baseSeed) noexcept {
     const double detailVisibility = computeScaleDetailVisibility(descriptor, filterWidthMeters);
-    if (!(detailVisibility > 1.0e-4)) {
+    const double canonicalElevationVisibility =
+        computeScaleDetailVisibility(descriptor, canonicalMagmaElevationFilterWidthMeters);
+    if (!(detailVisibility > 1.0e-4) && !(canonicalElevationVisibility > 1.0e-4)) {
         return {0.0, 0.0, 0.72 - 0.14 * superheatFraction, 0.0, 0.0};
     }
     const MagmaCrustVoronoiPlateHit hit = resolveMagmaCrustVoronoiPlateHit(worldMeters, descriptor, baseSeed);

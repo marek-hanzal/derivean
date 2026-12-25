@@ -45,6 +45,7 @@ namespace derivean::engine::surfaceExplorer {
     return SurfaceProcessPointSample{
         .felsicSilicateFraction = unit(deformation.felsicSilicateFraction),
         .surfaceIronMassFraction = unit(processFields.cellSurfaceIronMassFraction),
+        .basaltFreshness = unit(processFields.cellBasaltFreshness),
         .brittleDamage = unit(cellPlasticDamages),
         .maximumIncidentEdgeDamage = unit(deformation.maximumIncidentEdgeDamage),
         .signedConvergencePerSecond =
@@ -99,6 +100,7 @@ namespace derivean::engine::surfaceExplorer {
     SurfaceProcessPointSample interpolated{
         .felsicSilicateFraction = blend(&SurfaceProcessPointSample::felsicSilicateFraction),
         .surfaceIronMassFraction = blend(&SurfaceProcessPointSample::surfaceIronMassFraction),
+        .basaltFreshness = blend(&SurfaceProcessPointSample::basaltFreshness),
         .brittleDamage = blend(&SurfaceProcessPointSample::brittleDamage),
         .maximumIncidentEdgeDamage = blend(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
         .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),

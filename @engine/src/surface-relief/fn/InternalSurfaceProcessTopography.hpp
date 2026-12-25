@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace derivean::engine::surfaceExplorer::detail {
@@ -112,6 +113,33 @@ namespace derivean::engine::surfaceExplorer::detail {
         return 1.0f;
     }
     return static_cast<float>(std::max(1.0, catchmentArea / cellAreaSquareMeters));
+}
+
+[[nodiscard]] inline bool detectAdjacentWetBasinElevation(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                          std::span<const float> cellWaterDepthMeters,
+                                                          std::span<const double> cellWaterSurfaceElevationMeters,
+                                                          std::uint32_t cellCount, std::uint32_t columnIndex,
+                                                          double& highestWaterElevationMetersOut) noexcept {
+    if (cellWaterDepthMeters.size() != cellCount || cellWaterSurfaceElevationMeters.size() != cellCount) {
+        return false;
+    }
+    bool foundWetNeighbor = false;
+    double highestWaterElevation = -std::numeric_limits<double>::infinity();
+    const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[columnIndex], 6U);
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
+        if (neighborIndex < cellCount && cellWaterDepthMeters[neighborIndex] > 0.0f) {
+            const double neighborWaterElevation = cellWaterSurfaceElevationMeters[neighborIndex];
+            if (std::isfinite(neighborWaterElevation)) {
+                foundWetNeighbor = true;
+                highestWaterElevation = std::max(highestWaterElevation, neighborWaterElevation);
+            }
+        }
+    }
+    if (foundWetNeighbor) {
+        highestWaterElevationMetersOut = highestWaterElevation;
+    }
+    return foundWetNeighbor;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

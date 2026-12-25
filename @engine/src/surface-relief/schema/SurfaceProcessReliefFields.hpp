@@ -24,6 +24,7 @@ struct SurfaceProcessReliefFields {
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::vector<float> cellSurfaceIronMassFraction;
+    std::vector<float> cellBasaltFreshness;
     std::vector<float> cellTopographicReliefSlope;
     std::vector<float> cellTopographicLaplacianPerMeter;
     std::vector<float> cellDrainageAreaRatio;
