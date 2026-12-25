@@ -2,6 +2,7 @@
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "camera/schema/VectorOverlayMode.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMapBuildOptions.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
@@ -85,6 +86,7 @@ struct PlanetSurfaceMap {
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
     std::uint8_t builtVectorOverlayMask = 0U;
     bool allDiagnosticLayersBuilt = false;
+    bool hasFullProcessRelief = false;
 };
 
 [[nodiscard]] inline std::uint8_t vectorOverlayBuildMaskBit(engine::camera::VectorOverlayMode mode) noexcept {
@@ -185,7 +187,12 @@ struct PlanetSurfaceMap {
 
 [[nodiscard]] inline bool isPlanetSurfaceMapViewReady(const PlanetSurfaceMap& surfaceMap,
                                                       engine::camera::OrbitalDiagnosticOverlayMode overlayMode,
-                                                      engine::camera::VectorOverlayMode vectorOverlayMode) noexcept {
+                                                      engine::camera::VectorOverlayMode vectorOverlayMode,
+                                                      bool requireFullProcessRelief = false) noexcept {
+    if ((requireFullProcessRelief || overlayRequiresFullProcessRelief(overlayMode, vectorOverlayMode)) &&
+        !surfaceMap.hasFullProcessRelief) {
+        return false;
+    }
     if (surfaceMap.allDiagnosticLayersBuilt) {
         return true;
     }

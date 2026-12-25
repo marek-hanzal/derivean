@@ -138,20 +138,32 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             status.snapshot->sample->time, viewport_.view, surfaceSession_.surface,
             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
         if (viewport_.view.selection) {
-            ensureActiveSelectionRelief(mapCache_, *status.snapshot);
+            // Never run a synchronous full-process-relief build on the main UI thread while Deep-Time is stepping
+            // or while an asynchronous full-relief upgrade is already in flight on the background map worker.
+            const bool surfaceMapPinsExactFullRelief =
+                mapCache_.surfaceMap && mapCache_.surfaceMap->hasFullProcessRelief &&
+                mapCache_.mapRunIdentity == status.runIdentity && mapCache_.mapRevision == status.snapshot->revision();
+            const bool includeFullSelectionRelief =
+                surfaceMapPinsExactFullRelief || (status.phase != engine::planetRun::Phase::running &&
+                                                  !(allowAsynchronousPreparation && mapCache_.mapPreparationWorker &&
+                                                    mapCache_.mapPreparationWorker->isWorkInFlight()));
+            if (includeFullSelectionRelief) {
+                ensureActiveSelectionRelief(mapCache_, *status.snapshot);
+            }
             if (viewport_.view.selection->followsSurfaceDepth) {
                 // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
                 // topography never leaves the inspector floating above ground or shifted in depth, while preserving
                 // explicit fixed 3D position probes (including exterior vacuum coordinates).
                 const auto reprojectedSelection = engine::planetView::selectAtDepth(
-                    *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters);
+                    *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters,
+                    includeFullSelectionRelief);
                 if (reprojectedSelection) {
                     viewport_.view.selection = *reprojectedSelection;
                     frame->view.selection = *reprojectedSelection;
                 }
             }
-            frame->selection =
-                engine::planetView::inspectPosition(*status.snapshot, viewport_.view.selection->positionMeters);
+            frame->selection = engine::planetView::inspectPosition(
+                *status.snapshot, viewport_.view.selection->positionMeters, includeFullSelectionRelief);
         }
     } else {
         frame->surface = surfaceSession_.surface;

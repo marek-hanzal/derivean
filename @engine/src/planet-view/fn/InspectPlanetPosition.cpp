@@ -50,8 +50,9 @@ namespace {
 namespace detail {
 
 double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection,
-                                        std::uint32_t fallbackColumnIndex) noexcept {
-    const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection);
+                                        std::uint32_t fallbackColumnIndex, bool includeFullProcessRelief) noexcept {
+    const auto datum =
+        surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection, includeFullProcessRelief);
     if (datum.usesCrustalSurface && datum.surfaceRadiusMeters > 1.0) {
         return datum.surfaceRadiusMeters;
     }
@@ -63,7 +64,8 @@ double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot, con
 
 } // namespace detail
 
-Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters) {
+Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
+                        bool includeFullSurfaceAttribution) {
     Reading reading{};
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
@@ -76,8 +78,10 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
     // Keep authoritative relief alive across datum sampling and causal attribution without pinning it globally.
-    const auto cachedRelief = surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
-    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
+    const auto cachedRelief =
+        includeFullSurfaceAttribution ? surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot) : nullptr;
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullSurfaceAttribution);
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
         {unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ});
 
@@ -200,7 +204,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         reading.components.push_back({forsteriteComponent, solidMantleMass, liquidMantleMass, solidMantleVolume,
                                       liquidMantleVolume, mantleSpecificEnthalpy});
     }
-    if (!reading.isCentralCore) {
+    if (!reading.isCentralCore && includeFullSurfaceAttribution) {
         reading.surfaceAttribution = buildSurfaceCausalAttribution(snapshot, unitDirection);
     }
     return reading;

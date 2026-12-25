@@ -1,5 +1,5 @@
-// Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology/
-// biosphere diagnostic layer test suite (654 lines).
+// Cohesive causal point attribution, zero-copy relief sharing, fast live-playback relief cache isolation, sandstone
+// bridge eviction, and climate/lithology/biosphere diagnostic layer test suite (798 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -307,10 +308,153 @@ namespace {
     return true;
 }
 
+[[nodiscard]] bool checkFastOrbitalLivePlaybackReliefAndCacheSafety() {
+    core::WorkQueue workQueue(4U);
+    for (const std::uint32_t subdivisionLevel : {4U, 5U}) {
+        planetRun::Configuration configuration{};
+        configuration.seed = 42U;
+        configuration.surfaceRefinements = subdivisionLevel;
+        configuration.stepCount = 4568U;
+        configuration.targetStep = 0U;
+        const auto baseResult =
+            planetRun::PlanetModel::initialize(configuration, 500U + subdivisionLevel, std::stop_token{}, workQueue);
+        if (!baseResult || !*baseResult || !(*baseResult)->columns()) {
+            std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: L%u initialize failed\n",
+                         subdivisionLevel);
+            return false;
+        }
+
+        const planetRun::Snapshot& baseSnapshot = **baseResult;
+        auto columns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.columns());
+        columns->revision += 10U;
+        columns->parameters.enableAtmosphere = true;
+        columns->atmosphere.surfacePressurePascals = 101'325.0;
+        columns->atmosphere.scaleHeightMeters = 8'400.0;
+        columns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+        columns->atmosphere.atmosphericOxygenMassKilograms = 1.15e18;
+        columns->atmosphere.atmosphericCarbonDioxideMassKilograms = 2.0e15;
+        columns->atmosphere.atmosphericWaterVaporMassKilograms = 1.2e16;
+        columns->atmosphere.oxygenPartialPressurePascals = 21'223.0;
+
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const bool oceanCell = direction.coordinateX < 0.25;
+            const double latitudeSine = direction.coordinateY;
+            const double surfaceTemperature = 292.0 - 44.0 * latitudeSine * latitudeSine;
+            columns->elevationMeters[cellIndex] = oceanCell ? -1'800.0 : 650.0;
+            columns->surfaceTemperatureKelvin[cellIndex] = surfaceTemperature;
+            columns->crustTemperatureKelvin[cellIndex] = surfaceTemperature;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->waterMassKilograms[cellIndex] =
+                oceanCell ? (1'800.0 * area * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                          : 0.0;
+            const bool seaIceCell = oceanCell && surfaceTemperature < 270.0;
+            columns->surfaceIceFraction[cellIndex] = seaIceCell ? 0.75 : 0.0;
+            columns->surfaceIceMassKilograms[cellIndex] =
+                seaIceCell ? (2.0 * area * simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter) : 0.0;
+            columns->soilRegolithMassKilograms[cellIndex] =
+                oceanCell ? 0.0 : (0.65 * area * simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter);
+            columns->vegetationCarbonMassKilograms[cellIndex] =
+                (!oceanCell && surfaceTemperature > 274.0) ? (6.5 * area) : 0.0;
+            columns->impactCraters.cellImpactFluencePerSquareKilometer[cellIndex] = 0.5f;
+        }
+
+        auto sampleCopy = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        sampleCopy->columns = columns;
+        planetRun::Snapshot snapshot = baseSnapshot;
+        snapshot.sample = sampleCopy;
+
+        // Warm up caches/allocators once on a throwaway build, then time uncached fast vs full relief builds.
+        static_cast<void>(surfaceExplorer::buildAuthoritativeCrustalReliefData(snapshot, &workQueue, false, false));
+
+        const auto fastStart = std::chrono::steady_clock::now();
+        std::shared_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> fastRelief =
+            surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, &workQueue, false, false);
+        const double fastMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fastStart).count();
+
+        if (!fastRelief || fastRelief->relief.processFields.valid || fastRelief->relief.impactSpatialIndex != nullptr ||
+            !fastRelief->relief.hasAuthoritativeSurfaceWater || !fastRelief->relief.hasAuthoritativeSeaIce ||
+            fastRelief->relief.cellElevationsMeters.size() != cellCount ||
+            fastRelief->relief.cellMatteAlbedoRgb.size() != cellCount ||
+            fastRelief->relief.hydrosphere.cellWaterDepthMeters.size() != cellCount ||
+            fastRelief->relief.hydrosphere.cellSeaIceThicknessMeters.size() != cellCount) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: L%u fast live relief contract failed\n",
+                         subdivisionLevel);
+            return false;
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const glm::vec3 albedo = fastRelief->relief.cellMatteAlbedoRgb[cellIndex];
+            if (!std::isfinite(fastRelief->relief.cellElevationsMeters[cellIndex]) ||
+                !std::isfinite(fastRelief->relief.hydrosphere.cellWaterDepthMeters[cellIndex]) ||
+                !std::isfinite(fastRelief->relief.hydrosphere.cellSeaIceThicknessMeters[cellIndex]) ||
+                !std::isfinite(albedo.r) || !std::isfinite(albedo.g) || !std::isfinite(albedo.b) || albedo.r < 0.0f ||
+                albedo.r > 1.0f || albedo.g < 0.0f || albedo.g > 1.0f || albedo.b < 0.0f || albedo.b > 1.0f) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: L%u non-finite fast relief cell %u\n",
+                             subdivisionLevel, cellIndex);
+                return false;
+            }
+        }
+
+        // Verify strict cache safety: the pinned fast live entry MUST NEVER satisfy a full-relief request.
+        const auto fullStart = std::chrono::steady_clock::now();
+        std::shared_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> fullRelief =
+            surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, &workQueue, true, true);
+        const double fullMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fullStart).count();
+
+        if (!fullRelief || fullRelief.get() == fastRelief.get() || !fullRelief->relief.processFields.valid ||
+            fullRelief->relief.impactSpatialIndex == nullptr) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: L%u fast relief poisoned full relief cache\n",
+                         subdivisionLevel);
+            return false;
+        }
+
+        // A subsequent fast request on the same snapshot safely reuses the stronger full entry zero-copy.
+        const auto reusedAfterFull =
+            surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, &workQueue, false, false);
+        if (reusedAfterFull.get() != fullRelief.get()) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: L%u full relief was not reused zero-copy\n",
+                         subdivisionLevel);
+            return false;
+        }
+
+        const double speedupRatio = fullMilliseconds / std::max(fastMilliseconds, 1.0e-3);
+        std::printf("[fast-relief-bench] L%u (%u cells) full=%.2f ms fast=%.2f ms speedup=%.1fx\n", subdivisionLevel,
+                    cellCount, fullMilliseconds, fastMilliseconds, speedupRatio);
+        if (!(speedupRatio > 10.0)) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: L%u fast speedup %.1fx <= 10x "
+                         "(full=%.2f ms fast=%.2f ms)\n",
+                         subdivisionLevel, speedupRatio, fullMilliseconds, fastMilliseconds);
+            return false;
+        }
+
+        std::weak_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> weakFast = fastRelief;
+        std::weak_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> weakFull = fullRelief;
+        fastRelief.reset();
+        fullRelief.reset();
+        if (!weakFast.expired() || weakFull.expired() == (reusedAfterFull != nullptr)) {
+            std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: L%u weak ownership mismatch\n",
+                         subdivisionLevel);
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkCausalAttributionAndReliefSharing() {
-    if (!checkSandstoneBridgeFarthestEviction() || !checkPolarVelocityTransportAndEvaporiteGating()) {
+    if (!checkSandstoneBridgeFarthestEviction() || !checkPolarVelocityTransportAndEvaporiteGating() ||
+        !checkFastOrbitalLivePlaybackReliefAndCacheSafety()) {
         return false;
     }
 

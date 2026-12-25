@@ -21,16 +21,20 @@ namespace derivean::engine::planetView {
                               double aspectRatio = 1.6) noexcept;
 [[nodiscard]] View zoomView(View view, double factor, double aspectRatio = 1.6) noexcept;
 
-[[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters);
+[[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
+                                      bool includeFullSurfaceAttribution = true);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
-                                                                     const core::Vector3Double& positionMeters);
+                                                                     const core::Vector3Double& positionMeters,
+                                                                     bool includeFullProcessRelief = true);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& snapshot,
-                                                                  const Selection& selection, double depthMeters);
+                                                                  const Selection& selection, double depthMeters,
+                                                                  bool includeFullProcessRelief = true);
 
 [[nodiscard]] std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snapshot, const View& view,
                                                                double aspectRatio, double normalizedHorizontal,
-                                                               double normalizedVertical);
+                                                               double normalizedVertical,
+                                                               bool includeFullProcessRelief = true);
 
 } // namespace derivean::engine::planetView

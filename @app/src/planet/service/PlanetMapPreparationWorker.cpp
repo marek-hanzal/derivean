@@ -19,15 +19,23 @@ namespace {
     if (surfaceMap == nullptr) {
         return false;
     }
+    const bool requireFullRelief = render::world::buildOptionsRequireFullProcessRelief(required);
+    if (requireFullRelief && !surfaceMap->hasFullProcessRelief) {
+        return false;
+    }
     if (required.buildAllDiagnosticLayers) {
         return surfaceMap->allDiagnosticLayersBuilt;
     }
     return render::world::isPlanetSurfaceMapViewReady(*surfaceMap, required.activeOverlayMode,
-                                                      required.activeVectorOverlayMode);
+                                                      required.activeVectorOverlayMode, requireFullRelief);
 }
 
 [[nodiscard]] bool requestSatisfiesBuildOptions(const render::world::PlanetSurfaceMapBuildOptions& candidate,
                                                 const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
+    if (render::world::buildOptionsRequireFullProcessRelief(required) &&
+        !render::world::buildOptionsRequireFullProcessRelief(candidate)) {
+        return false;
+    }
     if (candidate.buildAllDiagnosticLayers) {
         return true;
     }
@@ -41,8 +49,8 @@ namespace {
 } // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(
-          computePreparationWorkerThreadCount(), core::threading::ThreadQualityOfService::PerformanceCore)),
+    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
+                                                              core::threading::ThreadQualityOfService::Utility)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {
@@ -65,6 +73,14 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
                                                std::uint64_t planetSeed,
                                                std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
                                                const render::world::PlanetSurfaceMapBuildOptions& buildOptions) {
+    enqueueRequest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions, false);
+}
+
+void PlanetMapPreparationWorker::enqueueRequest(std::uint64_t runIdentity, std::uint64_t revision,
+                                                std::uint64_t planetSeed,
+                                                std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+                                                const render::world::PlanetSurfaceMapBuildOptions& buildOptions,
+                                                bool immediate) {
     if (!snapshot) {
         return;
     }
@@ -88,6 +104,10 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
         if (pendingRequest_.has_value() && pendingRequest_->generation == generation_ &&
             pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision &&
             requestSatisfiesBuildOptions(pendingRequest_->buildOptions, buildOptions)) {
+            if (immediate && !pendingRequest_->immediate) {
+                pendingRequest_->immediate = true;
+                wakeCondition_.notify_one();
+            }
             return;
         }
         pendingRequest_ = PreparationRequest{
@@ -97,6 +117,7 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
             .planetSeed = planetSeed,
             .snapshot = std::move(snapshot),
             .buildOptions = buildOptions,
+            .immediate = immediate,
         };
     }
     wakeCondition_.notify_one();
@@ -144,7 +165,7 @@ void PlanetMapPreparationWorker::waitForExact(
     if (!snapshot) {
         return;
     }
-    requestLatest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions);
+    enqueueRequest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions, true);
     std::unique_lock lock(mutex_);
     const std::uint64_t expectedGeneration = generation_;
     completedCondition_.wait(lock, [&]() noexcept {

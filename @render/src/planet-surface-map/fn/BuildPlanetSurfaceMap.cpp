@@ -36,10 +36,12 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         return nullptr;
     }
 
-    // Always include the lightweight impact spatial index on the background worker so live inspection and post-pause
-    // refinement reuse the exact same AuthoritativeCrustalReliefData without rebuilding wind, drainage, or optics.
-    const auto extractedShared =
-        engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue, true);
+    // During live Deep-Time playback, defer climate/wave/drainage process relief and crater spatial indexing unless
+    // the active overlay requires them. On pause or full builds, always include both so inspection and LOD tiles reuse
+    // the exact same AuthoritativeCrustalReliefData zero-copy.
+    const bool needFullProcessRelief = buildOptionsRequireFullProcessRelief(buildOptions);
+    const auto extractedShared = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(
+        snapshot, workQueue, needFullProcessRelief, needFullProcessRelief);
     if (!extractedShared || !extractedShared->relief.grid || extractedShared->relief.grid->totalCellCount == 0U) {
         return nullptr;
     }
@@ -53,6 +55,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->grid = relief.grid;
     surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(relief.grid);
     surfaceMap->authoritativeRelief = extractedShared;
+    surfaceMap->hasFullProcessRelief = relief.processFields.valid;
     surfaceMap->visualRevision = columns.revision;
     surfaceMap->meanSurfaceRadiusMeters = relief.referenceRadiusMeters;
     populatePlanetElevationDatumAndBounds(extracted, *surfaceMap);
@@ -177,7 +180,8 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                                                    : relief.cellElevationsMeters;
     surfaceMap->surfaceReliefGradientsAndElevations = computeGlobeReliefGradients(
         surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, reliefElevationsForGradients, workQueue);
-    if (relief.hasAuthoritativeSurfaceWater) {
+    if (relief.hasAuthoritativeSurfaceWater &&
+        (buildAll || buildOptions.activeOverlayMode == OrbitalDiagnosticOverlayMode::Elevation)) {
         surfaceMap->bedrockReliefGradientsAndElevations = computeGlobeReliefGradients(
             surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, relief.cellElevationsMeters, workQueue);
     }

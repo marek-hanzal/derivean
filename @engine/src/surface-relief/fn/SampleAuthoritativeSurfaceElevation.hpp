@@ -144,7 +144,8 @@ struct AuthoritativeSurfaceDatumSample {
 };
 
 [[nodiscard]] inline AuthoritativeSurfaceDatumSample sampleAuthoritativeSurfaceDatum(
-    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection) noexcept {
+    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection,
+    bool includeFullProcessRelief = true) noexcept {
     AuthoritativeSurfaceDatumSample result{};
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
@@ -163,21 +164,23 @@ struct AuthoritativeSurfaceDatumSample {
         elevationMeters += weight * columns->elevationMeters[cellIndex];
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
     }
-    if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
-        const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
-                                              unitDirection.coordinateZ};
-        static_cast<void>(detail::applyCachedAuthoritativeLandformRelief(
-            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
-            result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters));
-        detail::applyGuardedAuthoritativeBasaltAndCraters(
-            *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
-            location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters, elevationMeters,
-            nullptr, nullptr, nullptr);
-        if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
-            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
-                                              location.barycentricWeights, surfaceDirectionUnit,
-                                              result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
-                                              skinKelvin, elevationMeters, nullptr, 0.25);
+    if (includeFullProcessRelief) {
+        if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
+            const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
+                                                  unitDirection.coordinateZ};
+            static_cast<void>(detail::applyCachedAuthoritativeLandformRelief(
+                *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
+                result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters));
+            detail::applyGuardedAuthoritativeBasaltAndCraters(
+                *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
+                location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters,
+                elevationMeters, nullptr, nullptr, nullptr);
+            if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
+                applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
+                                                  location.barycentricWeights, surfaceDirectionUnit,
+                                                  result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
+                                                  skinKelvin, elevationMeters, nullptr, 0.25);
+            }
         }
     }
     result.elevationMeters = elevationMeters;

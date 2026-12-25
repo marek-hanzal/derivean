@@ -65,6 +65,7 @@ class PlanetMapPreparationWorker final {
         std::uint64_t planetSeed = 0U;
         std::shared_ptr<const engine::planetRun::Snapshot> snapshot;
         render::world::PlanetSurfaceMapBuildOptions buildOptions{};
+        bool immediate = false;
     };
 
     struct CompletedPreparation {
@@ -76,6 +77,9 @@ class PlanetMapPreparationWorker final {
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     };
 
+    void enqueueRequest(std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
+                        std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+                        const render::world::PlanetSurfaceMapBuildOptions& buildOptions, bool immediate);
     void runWorkerLoop();
 
     // Declared before workerThread_ so workerThread_ joins cleanly before preparationWorkQueue_ is destroyed.

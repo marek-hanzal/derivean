@@ -9,6 +9,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/InternalFastOrbitalLiveAlbedo.hpp"
 #include "surface-relief/fn/InternalReliefBufferLifecycle.hpp"
 #include "surface-relief/fn/InternalSolidifiedBasaltRetention.hpp"
 #include "surface-relief/fn/PopulateHydrosphereWindWaveFields.hpp"
@@ -29,7 +30,8 @@ namespace derivean::engine::surfaceExplorer {
 
 AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
                                                                    core::WorkQueue* workQueue,
-                                                                   bool buildImpactSpatialIndex) {
+                                                                   bool buildImpactSpatialIndex,
+                                                                   bool includeProcessReliefFields) {
     AuthoritativeCrustalReliefData data{};
     if (!hasValidSurfaceSnapshot(snapshot)) {
         return data;
@@ -169,15 +171,21 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     relief.hasAuthoritativeSurfaceWater = anySurfaceWater;
     relief.hasAuthoritativeSeaIce = anySeaIce;
 
-    const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
-    const bool hasAtmosphere = columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    const simulation::columnClimate::TwoDimensionalSurfaceWindField sharedSurfaceWindField =
-        hasAtmosphere
-            ? simulation::columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false)
-            : simulation::columnClimate::TwoDimensionalSurfaceWindField{};
+    if (includeProcessReliefFields) {
+        const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
+        const bool hasAtmosphere =
+            columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+        const simulation::columnClimate::TwoDimensionalSurfaceWindField sharedSurfaceWindField =
+            hasAtmosphere ? simulation::columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds,
+                                                                                         workQueue, false)
+                          : simulation::columnClimate::TwoDimensionalSurfaceWindField{};
 
-    populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, relief.hydrosphere);
-    populateSurfaceProcessReliefFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, data);
+        populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue,
+                                          relief.hydrosphere);
+        populateSurfaceProcessReliefFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, data);
+    } else {
+        detail::populateFastOrbitalLivePlaybackAlbedo(columns, anySurfaceWater, chunkSize, workQueue, relief);
+    }
     relief.hasSolidifiedBasaltCrust =
         detail::populateSolidifiedBasaltCrustWeights(columns, chunkSize, workQueue, relief);
 
