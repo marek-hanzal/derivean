@@ -46,7 +46,9 @@ inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const eng
 inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engine::planetRun::Status& status,
                                       const engine::planetView::View& view, bool allowAsynchronousPreparation) {
     const std::uint64_t revision = status.snapshot->revision();
-    if (mapCache.mapRunIdentity != status.runIdentity) {
+    if ((mapCache.mapRunIdentity != 0U && mapCache.mapRunIdentity != status.runIdentity) ||
+        (mapCache.selectionReliefRunIdentity != 0U && mapCache.selectionReliefRunIdentity != status.runIdentity) ||
+        (mapCache.pointOfInterestRunIdentity != 0U && mapCache.pointOfInterestRunIdentity != status.runIdentity)) {
         resetPlanetMapCache(mapCache);
     }
     if (mapCache.mapPreparationWorker) {
@@ -117,6 +119,11 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         mapCache.mapRunIdentity = status.runIdentity;
         mapCache.mapRevision = revision;
         mapCache.mapPublicationSerial = exactPublicationSerial;
+        if (mapCache.selectionReliefRunIdentity == status.runIdentity && mapCache.selectionReliefRevision <= revision) {
+            mapCache.selectionRelief.reset();
+            mapCache.selectionReliefRunIdentity = 0U;
+            mapCache.selectionReliefRevision = 0U;
+        }
         mapCache.pointOfInterestRunIdentity = status.runIdentity;
         mapCache.pointOfInterestRevision = revision;
     }

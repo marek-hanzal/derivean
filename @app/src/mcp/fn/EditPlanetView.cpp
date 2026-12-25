@@ -3,6 +3,7 @@
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
 #include <cmath>
 
@@ -73,6 +74,10 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
         if (const auto parsedOverlay = findPlanetVectorOverlayByKey(name); parsedOverlay) {
             next.vectorOverlay = *parsedOverlay;
         }
+    }
+    std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> cachedRelief;
+    if (arguments.contains("positionMeters") || arguments.contains("screen") || arguments.contains("depthMeters")) {
+        cachedRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(*snapshot);
     }
     if (arguments.contains("positionMeters") || arguments.contains("screen")) {
         auto selected = detail::selectSite(planet, *snapshot, next, arguments);

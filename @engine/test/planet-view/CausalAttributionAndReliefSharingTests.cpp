@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology
-// diagnostic layer test suite (574 lines).
+// diagnostic layer test suite (604 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -433,6 +433,36 @@ bool checkCausalAttributionAndReliefSharing() {
             std::fprintf(stderr,
                          "[FAIL] CausalAttributionAndReliefSharingTests: crater-free weak entry stayed alive\n");
             return false;
+        }
+
+        // Verify band-only mesoscale fluence does NOT allow an unindexed relief build to satisfy an indexed request.
+        {
+            auto bandOnlyColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*columns);
+            bandOnlyColumns->revision += 2U;
+            bandOnlyColumns->impactCraters.macroCraters.clear();
+            std::fill(bandOnlyColumns->impactCraters.cellImpactFluencePerSquareKilometer.begin(),
+                      bandOnlyColumns->impactCraters.cellImpactFluencePerSquareKilometer.end(), 0.0F);
+            std::fill(bandOnlyColumns->impactCraters.cellMesoscaleBandReferenceFluencePerSquareKilometer.begin(),
+                      bandOnlyColumns->impactCraters.cellMesoscaleBandReferenceFluencePerSquareKilometer.end(), 0.0F);
+            bandOnlyColumns->impactCraters.cellMesoscaleBandFluencePerSquareKilometer.assign(
+                bandOnlyColumns->columnCount(), std::array<float, 5U>{0.0F, 0.0F, 0.0F, 0.0F, 0.0F});
+            bandOnlyColumns->impactCraters.cellMesoscaleBandFluencePerSquareKilometer[landCell][2U] = 0.05F;
+            auto bandOnlySample = std::make_shared<std::remove_cvref_t<decltype(*snapshot.sample)>>(*snapshot.sample);
+            bandOnlySample->columns = bandOnlyColumns;
+            planetRun::Snapshot bandOnlySnapshot = snapshot;
+            bandOnlySnapshot.sample = bandOnlySample;
+            const auto unindexedBand =
+                surfaceExplorer::acquireAuthoritativeCrustalReliefData(bandOnlySnapshot, nullptr, false);
+            const auto indexedBand =
+                surfaceExplorer::acquireAuthoritativeCrustalReliefData(bandOnlySnapshot, nullptr, true);
+            if (!unindexedBand || !indexedBand || indexedBand.get() == unindexedBand.get() ||
+                !indexedBand->relief.impactSpatialIndex ||
+                !indexedBand->relief.impactSpatialIndex->hasAnyActiveCraters) {
+                std::fprintf(
+                    stderr,
+                    "[FAIL] CausalAttributionAndReliefSharingTests: band-only fluence poisoned indexed cache\n");
+                return false;
+            }
         }
 
         // 2. Verify first-class causal point attribution on land, ocean, dry coastal boundary, core, and vacuum.
