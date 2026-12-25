@@ -32,9 +32,10 @@ namespace {
     if (balance.totalConservedWaterMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::waterComponent, balance.totalConservedWaterMassKilograms});
     }
-    if (balance.totalConservedCarbonDioxideMassKilograms > 0.0) {
-        masses.push_back(
-            {simulation::thermodynamics::carbonDioxideComponent, balance.totalConservedCarbonDioxideMassKilograms});
+    const double totalCarbonAndRedoxOxygenMass =
+        balance.totalConservedElementalCarbonMassKilograms + balance.totalConservedRedoxOxygenMassKilograms;
+    if (totalCarbonAndRedoxOxygenMass > 0.0) {
+        masses.push_back({simulation::thermodynamics::carbonDioxideComponent, totalCarbonAndRedoxOxygenMass});
     }
     if (balance.totalConservedNitrogenMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::nitrogenComponent, balance.totalConservedNitrogenMassKilograms});
@@ -76,7 +77,8 @@ PlanetMaterialChange readPlanetMaterialChangeFromBalances(const simulation::plan
         {simulation::thermodynamics::waterComponent,
          end.totalConservedWaterMassKilograms - start.totalConservedWaterMassKilograms},
         {simulation::thermodynamics::carbonDioxideComponent,
-         end.totalConservedCarbonDioxideMassKilograms - start.totalConservedCarbonDioxideMassKilograms},
+         (end.totalConservedElementalCarbonMassKilograms + end.totalConservedRedoxOxygenMassKilograms) -
+             (start.totalConservedElementalCarbonMassKilograms + start.totalConservedRedoxOxygenMassKilograms)},
         {simulation::thermodynamics::nitrogenComponent,
          end.totalConservedNitrogenMassKilograms - start.totalConservedNitrogenMassKilograms},
     };

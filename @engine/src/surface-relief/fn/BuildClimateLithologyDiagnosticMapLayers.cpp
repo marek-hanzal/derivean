@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
+#include "surface-relief/fn/InternalLogarithmicDiagnosticLayer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,59 +19,13 @@ namespace {
 
 constexpr double maximumDisplayedBudykoAridityIndex = 10.0;
 
-[[nodiscard]] DiagnosticSurfaceLayerData buildLogarithmicNonNegativeLayer(std::string label, std::string unit,
-                                                                          std::span<const double> values,
-                                                                          ScalarDiagnosticPalette palette) {
-    DiagnosticSurfaceLayerData layer{};
-    layer.label = std::move(label);
-    layer.unit = std::move(unit);
-    const auto stops = detail::selectPaletteStops(palette);
-    detail::fillLegendSwatchesFromStops(stops, layer.legendSwatchColors);
-    if (values.empty()) {
-        return layer;
-    }
-    layer.colorsAndScalars.assign(values.size(), glm::vec4{stops.front(), 0.0f});
-
-    double maximumValue = 0.0;
-    for (const double rawValue : values) {
-        if (std::isfinite(rawValue) && rawValue > 0.0) {
-            maximumValue = std::max(maximumValue, rawValue);
-        }
-    }
-    layer.minimumValue = 0.0;
-    layer.maximumValue = maximumValue;
-    if (!(maximumValue > 1.0e-9)) {
-        return layer;
-    }
-
-    const auto activeStops = stops.subspan(1U);
-    const double maximumLogValue = std::log10(1.0 + maximumValue);
-    const double inverseLogSpan = maximumLogValue > 1.0e-12 ? (1.0 / maximumLogValue) : 0.0;
-    const std::size_t swatchCount = layer.legendSwatchColors.size();
-    layer.legendSwatchColors[0U] = stops.front();
-    for (std::size_t swatchIndex = 1U; swatchIndex < swatchCount; ++swatchIndex) {
-        const double swatchValue =
-            maximumValue * (static_cast<double>(swatchIndex) / static_cast<double>(swatchCount - 1U));
-        const double normalized = std::clamp(std::log10(1.0 + swatchValue) * inverseLogSpan, 0.0, 1.0);
-        layer.legendSwatchColors[swatchIndex] = detail::sampleColorStops(activeStops, normalized);
-    }
-    for (std::size_t cellIndex = 0U; cellIndex < values.size(); ++cellIndex) {
-        const double value = (std::isfinite(values[cellIndex]) && values[cellIndex] > 0.0) ? values[cellIndex] : 0.0;
-        if (value > 0.0) {
-            const double normalized = std::clamp(std::log10(1.0 + value) * inverseLogSpan, 0.0, 1.0);
-            layer.colorsAndScalars[cellIndex] =
-                glm::vec4{detail::sampleColorStops(activeStops, normalized), static_cast<float>(value)};
-        }
-    }
-    return layer;
-}
-
 } // namespace
 
 DiagnosticSurfaceLayerData buildPrecipitationDiagnosticLayer(const SurfaceProcessReliefFields* processFields,
                                                              std::uint32_t cellCount) {
     if (cellCount == 0U) {
-        return buildLogarithmicNonNegativeLayer("Precipitation", "mm/yr", {}, ScalarDiagnosticPalette::Precipitation);
+        return detail::buildLogarithmicNonNegativeLayer("Precipitation", "mm/yr", {},
+                                                        ScalarDiagnosticPalette::Precipitation);
     }
     constexpr double millimetersPerYearScale = 1'000.0 * simulation::chronology::secondsPerJulianYear;
     std::vector<double> precipitationMillimetersPerYear(cellCount, 0.0);
@@ -83,8 +38,8 @@ DiagnosticSurfaceLayerData buildPrecipitationDiagnosticLayer(const SurfaceProces
             }
         }
     }
-    return buildLogarithmicNonNegativeLayer("Precipitation", "mm/yr", precipitationMillimetersPerYear,
-                                            ScalarDiagnosticPalette::Precipitation);
+    return detail::buildLogarithmicNonNegativeLayer("Precipitation", "mm/yr", precipitationMillimetersPerYear,
+                                                    ScalarDiagnosticPalette::Precipitation);
 }
 
 DiagnosticSurfaceLayerData buildAridityDiagnosticLayer(const SurfaceProcessReliefFields* processFields,
@@ -144,7 +99,8 @@ DiagnosticSurfaceLayerData buildAridityDiagnosticLayer(const SurfaceProcessRelie
 DiagnosticSurfaceLayerData buildSedimentCoverDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
                                                              std::uint32_t cellCount) {
     if (cellCount == 0U) {
-        return buildLogarithmicNonNegativeLayer("Sediment cover", "m", {}, ScalarDiagnosticPalette::SedimentCover);
+        return detail::buildLogarithmicNonNegativeLayer("Sediment cover", "m", {},
+                                                        ScalarDiagnosticPalette::SedimentCover);
     }
     std::vector<double> thicknessesMeters(cellCount, 0.0);
     if (columns != nullptr && columns->grid && columns->grid->cellAreasSquareMeters.size() == cellCount) {
@@ -175,15 +131,15 @@ DiagnosticSurfaceLayerData buildSedimentCoverDiagnosticLayer(const simulation::p
             }
         }
     }
-    return buildLogarithmicNonNegativeLayer("Sediment cover", "m", thicknessesMeters,
-                                            ScalarDiagnosticPalette::SedimentCover);
+    return detail::buildLogarithmicNonNegativeLayer("Sediment cover", "m", thicknessesMeters,
+                                                    ScalarDiagnosticPalette::SedimentCover);
 }
 
 DiagnosticSurfaceLayerData buildVolcanicEdificesDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
                                                                 std::uint32_t cellCount) {
     if (cellCount == 0U) {
-        return buildLogarithmicNonNegativeLayer("Volcanic edifices", "m", {},
-                                                ScalarDiagnosticPalette::VolcanicEdifices);
+        return detail::buildLogarithmicNonNegativeLayer("Volcanic edifices", "m", {},
+                                                        ScalarDiagnosticPalette::VolcanicEdifices);
     }
     std::vector<double> thicknessesMeters(cellCount, 0.0);
     if (columns != nullptr) {
@@ -199,14 +155,15 @@ DiagnosticSurfaceLayerData buildVolcanicEdificesDiagnosticLayer(const simulation
             thicknessesMeters[cellIndex] = mafic + felsic;
         }
     }
-    return buildLogarithmicNonNegativeLayer("Volcanic edifices", "m", thicknessesMeters,
-                                            ScalarDiagnosticPalette::VolcanicEdifices);
+    return detail::buildLogarithmicNonNegativeLayer("Volcanic edifices", "m", thicknessesMeters,
+                                                    ScalarDiagnosticPalette::VolcanicEdifices);
 }
 
 DiagnosticSurfaceLayerData buildGlacialErosionDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
                                                               std::uint32_t cellCount) {
     if (cellCount == 0U) {
-        return buildLogarithmicNonNegativeLayer("Glacial erosion", "m", {}, ScalarDiagnosticPalette::GlacialErosion);
+        return detail::buildLogarithmicNonNegativeLayer("Glacial erosion", "m", {},
+                                                        ScalarDiagnosticPalette::GlacialErosion);
     }
     std::vector<double> depthsMeters(cellCount, 0.0);
     if (columns != nullptr && columns->glacialErosionDepthMeters.size() == cellCount) {
@@ -217,8 +174,8 @@ DiagnosticSurfaceLayerData buildGlacialErosionDiagnosticLayer(const simulation::
             }
         }
     }
-    return buildLogarithmicNonNegativeLayer("Glacial erosion", "m", depthsMeters,
-                                            ScalarDiagnosticPalette::GlacialErosion);
+    return detail::buildLogarithmicNonNegativeLayer("Glacial erosion", "m", depthsMeters,
+                                                    ScalarDiagnosticPalette::GlacialErosion);
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -152,10 +152,23 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
         case Layer::sedimentCover:
         case Layer::volcanicEdifices:
         case Layer::glacialErosion:
+        case Layer::biogenicCarbonate:
             if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
                 const double meters = static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w);
                 selectedValue = meters >= 1000.0 ? std::format("Selected: {:.2f} km", meters * 1.0e-3)
                                                  : std::format("Selected: {:.1f} m", meters);
+            }
+            break;
+        case Layer::soilThickness:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.2f} m",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
+        case Layer::vegetationBiomass:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.2f} kg C/m²",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
             }
             break;
         case Layer::natural:

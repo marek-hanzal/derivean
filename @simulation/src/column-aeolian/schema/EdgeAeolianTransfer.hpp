@@ -12,6 +12,7 @@ struct EdgeAeolianTransfer {
     double crustCarbonateCarbonDioxideMassKilograms = 0.0;
     double donorRemovedCoarseKilograms = 0.0;
     double donorRemovedFineKilograms = 0.0;
+    double donorRemovedSoilKilograms = 0.0;
     double receiverAddedCoarseKilograms = 0.0;
     double receiverAddedFineKilograms = 0.0;
     double donorErodedRockDepthMeters = 0.0;

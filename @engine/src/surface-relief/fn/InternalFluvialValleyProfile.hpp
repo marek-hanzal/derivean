@@ -36,7 +36,8 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
 // terraced arid plateau canyons (effective half-width 0.08 with dead-flat intact mesa rims), and strengthened
 // parabolic glacial U-troughs (Harbor 1992; Whipple & Tucker 1999; docs/credits.md).
 [[nodiscard]] inline DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
-                                                      double glacialRatio) noexcept {
+                                                      double glacialRatio,
+                                                      double vegetatedShoulderRounding = 0.0) noexcept {
     if (distance.value >= (glacialRatio > 0.0 ? fluvialCanyon::glacialWidthExpansionFactor
                                               : fluvialCanyon::humidFloodplainBankUpperDistance)) {
         return {1.0, {0.0, 0.0}};
@@ -51,8 +52,15 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
     const auto humidBank = smoothRampWithSlope(fluvialCanyon::humidFloodplainFloorDistance,
                                                fluvialCanyon::humidFloodplainBankUpperDistance, distance.value);
     const auto neutralBank = smoothRampWithSlope(0.20, 0.90, distance.value);
-    const double mildValue = humidRatio * humidBank.value + (1.0 - humidRatio) * neutralBank.value;
-    const double mildSlope = humidRatio * humidBank.slope + (1.0 - humidRatio) * neutralBank.slope;
+    double mildValue = humidRatio * humidBank.value + (1.0 - humidRatio) * neutralBank.value;
+    double mildSlope = humidRatio * humidBank.slope + (1.0 - humidRatio) * neutralBank.slope;
+    if (vegetatedShoulderRounding > 0.0) {
+        const double blend = 0.45 * vegetatedShoulderRounding;
+        const double roundedValue = 1.0 - (1.0 - mildValue) * (1.0 - mildValue);
+        const double roundedSlope = 2.0 * (1.0 - mildValue) * mildSlope;
+        mildValue = (1.0 - blend) * mildValue + blend * roundedValue;
+        mildSlope = (1.0 - blend) * mildSlope + blend * roundedSlope;
+    }
 
     const double fluvialValue = aridRatio.value * aridValue + (1.0 - aridRatio.value) * mildValue;
     const glm::dvec2 fluvialGradient =
@@ -114,7 +122,8 @@ struct FluvialFlowMeanderFrame {
 [[nodiscard]] inline DualScalar evaluateTributaryValleyCoupling(
     const FluvialFlowMeanderFrame& meander, DualScalar trunkPotential, DualScalar trunkDistance,
     DualScalar trunkProfile, DualScalar aridRatio, double humidRatio, double glacialRatio, double tributaryRegimeGate,
-    double confluenceCosine, double confluenceSine, std::uint64_t seed, DualScalar& sideDistanceOut) noexcept {
+    double confluenceCosine, double confluenceSine, std::uint64_t seed, DualScalar& sideDistanceOut,
+    double vegetatedShoulderRounding = 0.0) noexcept {
     sideDistanceOut = {10.0, {0.0, 0.0}};
     if (!(trunkProfile.value > 0.0) || !(tributaryRegimeGate > 0.0) ||
         !(trunkDistance.value < fluvialCanyon::tributaryProximityFarDistance)) {
@@ -137,7 +146,8 @@ struct FluvialFlowMeanderFrame {
                                                     seed ^ fluvialCanyon::tributarySeedSalt);
     sideDistanceOut =
         evaluateCrease(sideNoise, fluvialCanyon::tributaryCreaseFloor, fluvialCanyon::inverseTributaryHalfWidth);
-    const DualScalar sideProfile = evaluateValleyProfile(sideDistanceOut, aridRatio, humidRatio, glacialRatio);
+    const DualScalar sideProfile =
+        evaluateValleyProfile(sideDistanceOut, aridRatio, humidRatio, glacialRatio, vegetatedShoulderRounding);
     if (!(sideProfile.value < 1.0)) {
         return trunkProfile;
     }

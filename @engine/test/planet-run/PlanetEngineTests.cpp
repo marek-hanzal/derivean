@@ -6,6 +6,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -76,10 +77,14 @@ bool checkPlanetEngine() {
             const double crustMass = columns.basaltMassKilograms[columnIndex] +
                                      columns.felsicMassKilograms[columnIndex] +
                                      columns.surfaceIronMassKilograms[columnIndex];
+            const double vegetationCarbonMass = columnIndex < columns.vegetationCarbonMassKilograms.size()
+                                                    ? std::max(0.0, columns.vegetationCarbonMassKilograms[columnIndex])
+                                                    : 0.0;
             weightedTemperature +=
                 columns.mantleMassKilograms[columnIndex] * columns.mantleTemperatureKelvin[columnIndex] +
                 crustMass * columns.crustTemperatureKelvin[columnIndex] +
-                columns.waterMassKilograms[columnIndex] * columns.surfaceTemperatureKelvin[columnIndex];
+                (columns.waterMassKilograms[columnIndex] + vegetationCarbonMass) *
+                    columns.surfaceTemperatureKelvin[columnIndex];
             weightedSurfaceTemperature += solidAngles[columnIndex] * columns.surfaceTemperatureKelvin[columnIndex];
             weightedMantleTemperature += solidAngles[columnIndex] * columns.mantleTemperatureKelvin[columnIndex];
             totalSolidAngle += solidAngles[columnIndex];
@@ -92,9 +97,10 @@ bool checkPlanetEngine() {
         const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
                                           atmosphere.mantleCarbonDioxideMassKilograms +
                                           atmosphere.mantleNitrogenMassKilograms;
-        const double surfaceVolatileAndGasMass = atmosphere.crustCarbonateCarbonDioxideMassKilograms +
-                                                 atmosphere.condensedSurfaceWaterMassKilograms +
-                                                 atmosphere.totalAtmosphericGasMassKilograms();
+        const double surfaceVolatileAndGasMass =
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms + atmosphere.buriedOrganicCarbonMassKilograms +
+            atmosphere.crustalOxidizedOxygenMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms +
+            atmosphere.totalAtmosphericGasMassKilograms();
         weightedTemperature +=
             mantleVolatileMass * meanMantleTemperature + surfaceVolatileAndGasMass * meanSurfaceTemperature;
         return weightedTemperature / totalMassKilograms;
@@ -134,6 +140,7 @@ bool checkPlanetEngine() {
                               (steppedColumns->atmosphere.cumulativeEscapedWaterMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                               steppedColumns->atmosphere.cumulativeEscapedOxygenMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedSilicateVaporMassKilograms))
                            : 0.0);
     if (!steppedInventory.material ||

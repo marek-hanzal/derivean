@@ -1,5 +1,6 @@
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
@@ -139,6 +140,14 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
                                                                      surfaceDirectionUnit, waterDepthMeters);
 
     using detail::sanitizeFiniteDouble;
+    const double soilThicknessMeters =
+        waterDepthMeters > 0.0 ? 0.0 : std::max(0.0, sanitizeFiniteDouble(processSample.soilThicknessMeters));
+    const double vegetationBiomassKilogramsPerSquareMeter =
+        waterDepthMeters > 0.0
+            ? 0.0
+            : std::max(0.0, sanitizeFiniteDouble(processSample.vegetationBiomassKilogramsPerSquareMeter));
+    const auto vegetationTraits =
+        simulation::columnBiosphere::evaluateColumnVegetationTraits(vegetationBiomassKilogramsPerSquareMeter);
     SurfaceCausalAttribution attribution{
         .macroElevationMeters = macroElevationMeters,
         .flexuralDeflectionMeters = sampleDouble(columns->flexuralDeflectionMeters),
@@ -159,6 +168,8 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .coarseSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.coarseSiliciclasticThicknessMeters),
         .fineSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.fineSiliciclasticThicknessMeters),
         .carbonateThicknessMeters = sanitizeFiniteDouble(processSample.carbonateThicknessMeters),
+        .biogenicCarbonateThicknessMeters =
+            std::max(0.0, sanitizeFiniteDouble(processSample.biogenicCarbonateThicknessMeters)),
         .evaporiteThicknessMeters = sanitizeFiniteDouble(processSample.evaporiteThicknessMeters),
         .sedimentLithificationFraction =
             std::clamp(sanitizeFiniteDouble(processSample.sedimentLithificationFraction), 0.0, 1.0),
@@ -190,6 +201,19 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .sandAccumulationPotential =
             std::clamp(sanitizeFiniteDouble(processSample.sandAccumulationPotential), 0.0, 1.0),
         .deflationLagPotential = std::clamp(sanitizeFiniteDouble(processSample.deflationLagPotential), 0.0, 1.0),
+        .oxygenPartialPressurePascals = columns->parameters.enableAtmosphere
+                                            ? sanitizeFiniteDouble(columns->atmosphere.oxygenPartialPressurePascals)
+                                            : 0.0,
+        .ozoneColumnDobsonUnits = columns->parameters.enableAtmosphere
+                                      ? sanitizeFiniteDouble(columns->atmosphere.ozoneColumnDobsonUnits)
+                                      : 0.0,
+        .buriedOrganicCarbonMassKilograms = sanitizeFiniteDouble(columns->atmosphere.buriedOrganicCarbonMassKilograms),
+        .crustalOxidizedOxygenMassKilograms =
+            sanitizeFiniteDouble(columns->atmosphere.crustalOxidizedOxygenMassKilograms),
+        .soilThicknessMeters = soilThicknessMeters,
+        .vegetationBiomassKilogramsPerSquareMeter = vegetationBiomassKilogramsPerSquareMeter,
+        .leafAreaIndex = sanitizeFiniteDouble(vegetationTraits.leafAreaIndex),
+        .canopyCoverFraction = std::clamp(sanitizeFiniteDouble(vegetationTraits.canopyCoverFraction), 0.0, 1.0),
         .canyonWallExposure = sanitizeFiniteDouble(landformEvaluation.canyonWallExposure),
         .seaCliffExposureWeight = sanitizeFiniteDouble(landformEvaluation.seaCliffExposureWeight),
         .duneSandWeight = sanitizeFiniteDouble(landformEvaluation.duneSandWeight),

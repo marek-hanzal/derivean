@@ -11,11 +11,13 @@ namespace derivean::simulation::atmosphereState {
 [[nodiscard]] inline double computeRelativeRayleighCrossSection(double nitrogenMoleFraction,
                                                                 double carbonDioxideMoleFraction,
                                                                 double waterVaporMoleFraction,
-                                                                double silicateVaporMoleFraction) noexcept {
+                                                                double silicateVaporMoleFraction,
+                                                                double oxygenMoleFraction = 0.0) noexcept {
     return nitrogenMoleFraction * nitrogenRelativeRayleighCrossSection +
            carbonDioxideMoleFraction * carbonDioxideRelativeRayleighCrossSection +
            waterVaporMoleFraction * waterVaporRelativeRayleighCrossSection +
-           silicateVaporMoleFraction * silicateVaporRelativeRayleighCrossSection;
+           silicateVaporMoleFraction * silicateVaporRelativeRayleighCrossSection +
+           oxygenMoleFraction * oxygenRelativeRayleighCrossSection;
 }
 
 // Column molecular number density ratio N_col / N_col,Earth = (P / P_0) * (g_Earth / g) * (mu_Earth / mu) from
@@ -34,11 +36,12 @@ namespace derivean::simulation::atmosphereState {
 [[nodiscard]] inline double computeRayleighColumnMultiplier(
     double totalPressurePascals, double surfaceGravityMetersPerSecondSquared, double meanMolarMassKilogramsPerMole,
     double nitrogenMoleFraction, double carbonDioxideMoleFraction, double waterVaporMoleFraction,
-    double silicateVaporMoleFraction) noexcept {
+    double silicateVaporMoleFraction, double oxygenMoleFraction = 0.0) noexcept {
     return std::max(0.0, computeRayleighColumnNumberRatio(totalPressurePascals, surfaceGravityMetersPerSecondSquared,
                                                           meanMolarMassKilogramsPerMole) *
                              computeRelativeRayleighCrossSection(nitrogenMoleFraction, carbonDioxideMoleFraction,
-                                                                 waterVaporMoleFraction, silicateVaporMoleFraction));
+                                                                 waterVaporMoleFraction, silicateVaporMoleFraction,
+                                                                 oxygenMoleFraction));
 }
 
 } // namespace derivean::simulation::atmosphereState

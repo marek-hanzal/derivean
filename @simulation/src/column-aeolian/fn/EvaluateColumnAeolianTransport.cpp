@@ -4,6 +4,7 @@
 #include "column-aeolian/fn/EvaluateAeolianMoistureAndBedformLaws.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-aeolian/fn/EvaluateColumnAeolianBedformPotentials.hpp"
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -93,9 +94,23 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
                 const double topsoilMoisturePercent =
                     computeTopsoilGravimetricMoisturePercent(localAridity, localPrecipitation);
                 const double moistureMultiplier = computeFecanMoistureThresholdMultiplier(topsoilMoisturePercent);
+                double vegetationStressRatio = 1.0;
+                if (columns.parameters.enableBiosphere) {
+                    const double biomassDensity =
+                        columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns,
+                                                                                                     columnIndex);
+                    if (biomassDensity > 0.0) {
+                        const double leafAreaIndex =
+                            columnBiosphere::evaluateColumnVegetationTraits(biomassDensity).leafAreaIndex;
+                        vegetationStressRatio = evaluateAeolianVegetationStressRatio(leafAreaIndex);
+                    }
+                }
                 const double dryImpactThreshold =
                     computeKokImpactThresholdFrictionVelocityMetersPerSecond(dryFluidThreshold);
-                const double wetFluidThreshold = dryFluidThreshold * moistureMultiplier;
+                const double bareWetFluidThreshold = dryFluidThreshold * moistureMultiplier;
+                const double wetFluidThreshold = vegetationStressRatio < 1.0
+                                                     ? (bareWetFluidThreshold / vegetationStressRatio)
+                                                     : bareWetFluidThreshold;
                 const double wetImpactThreshold =
                     computeKokImpactThresholdFrictionVelocityMetersPerSecond(wetFluidThreshold);
                 snapshot.moistureInhibitedThresholdVelocityMetersPerSecond[columnIndex] =
@@ -139,8 +154,11 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
                 const double effectiveFrictionVelocity =
                     std::hypot(localFrictionVelocity, dryConvectiveGustFrictionVelocity);
 
+                const double soilSurfaceFrictionVelocity = vegetationStressRatio < 1.0
+                                                               ? (effectiveFrictionVelocity * vegetationStressRatio)
+                                                               : effectiveFrictionVelocity;
                 const double rawSaltationFlux = computeMoistureInhibitedKokSaltationMassFluxKilogramsPerMeterSecond(
-                    localAirDensity, gravity, effectiveFrictionVelocity, dryImpactThreshold, moistureMultiplier);
+                    localAirDensity, gravity, soilSurfaceFrictionVelocity, dryImpactThreshold, moistureMultiplier);
                 const double localSaltationFlux = rawSaltationFlux * exposedSurfaceFactor;
                 snapshot.localSaltationMassFluxKilogramsPerMeterSecond[columnIndex] =
                     static_cast<float>(localSaltationFlux);

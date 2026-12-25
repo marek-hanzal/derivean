@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/EvaluateBiogenicCarbonateCalcification.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -18,12 +19,29 @@ inline constexpr double shallowCarbonateShelfWarmthLowerTemperatureKelvin = 278.
 inline constexpr double shallowCarbonateShelfWarmthUpperTemperatureKelvin = 295.0;
 inline constexpr double shallowCarbonateShelfMudPenaltyThicknessMeters = 500.0;
 inline constexpr double shallowCarbonateShelfPreferenceMultiplier = 3.5;
-// Pelagic carbonate rain above the Carbonate Compensation Depth (Ridgwell & Zeebe 2005; docs/credits.md).
-inline constexpr double pelagicCarbonateWeightMultiplier = 0.18;
-inline constexpr double pelagicCarbonateLysoclineDepthMeters = 2'800.0;
-inline constexpr double pelagicCarbonateCompensationDepthMeters = 4'200.0;
-inline constexpr double pelagicCarbonateLowerTemperatureKelvin = 274.0;
-inline constexpr double pelagicCarbonateUpperTemperatureKelvin = 290.0;
+
+struct CarbonateDepositionWeights {
+    double totalWeight = 0.0;
+    double biogenicFraction = 0.0;
+};
+
+struct LargestCarbonateAnchor {
+    std::size_t cellIndex = 0U;
+    double largestMassKilograms = -1.0;
+};
+
+[[nodiscard]] inline LargestCarbonateAnchor findLargestCarbonateAnchor(
+    const planetColumns::PlanetColumns& columns) noexcept {
+    LargestCarbonateAnchor anchor{};
+    const std::size_t cellCount = columns.columnCount();
+    for (std::size_t index = 0U; index < cellCount; ++index) {
+        if (columns.crustCarbonateCarbonDioxideMassKilograms[index] > anchor.largestMassKilograms) {
+            anchor.largestMassKilograms = columns.crustCarbonateCarbonDioxideMassKilograms[index];
+            anchor.cellIndex = index;
+        }
+    }
+    return anchor;
+}
 
 [[nodiscard]] inline double sumSpatialCarbonateDeterministic(const planetColumns::PlanetColumns& columns,
                                                              std::size_t chunkSize,
@@ -44,23 +62,25 @@ inline constexpr double pelagicCarbonateUpperTemperatureKelvin = 290.0;
     return planetColumns::sumDeterministicChunkTotals(chunkSums.span());
 }
 
-[[nodiscard]] inline double evaluateCarbonateDepositionWeight(const planetColumns::PlanetColumns& columns,
-                                                              std::size_t index, double area, int tier) noexcept {
+[[nodiscard]] inline CarbonateDepositionWeights evaluateCarbonateDepositionWeights(
+    const planetColumns::PlanetColumns& columns, std::size_t index, double area, int tier) noexcept {
     if (tier == 2) {
-        return area;
+        return CarbonateDepositionWeights{.totalWeight = area, .biogenicFraction = 0.0};
     }
     const double waterMass = columns.waterMassKilograms[index];
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[index];
     if (!(waterMass > 0.0) || columns.surfaceLiquidFraction[index] > planetColumns::crustMeltPercolationThreshold ||
         surfaceTemperature >= waterCriticalPointTemperatureKelvin) {
-        return 0.0;
+        return CarbonateDepositionWeights{};
     }
     const double waterDepth = waterMass / (area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
     if (tier == 1) {
         const double depthWeight = 1.0 / (1.0 + waterDepth / 1'000.0);
         const double warmthWeight = 0.1 + 0.9 * math::evaluateSmoothStep(271.35, 295.0, surfaceTemperature);
-        return area * depthWeight * warmthWeight;
+        return CarbonateDepositionWeights{.totalWeight = area * depthWeight * warmthWeight, .biogenicFraction = 0.0};
     }
+    const double fineThickness = columns.fineSiliciclasticMassKilograms[index] /
+                                 (area * planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter);
     double shallowWeight = 0.0;
     if (waterDepth > 0.0 && waterDepth <= shallowCarbonateShelfMaximumDepthMeters &&
         surfaceTemperature > shallowCarbonateShelfWarmthLowerTemperatureKelvin) {
@@ -69,8 +89,6 @@ inline constexpr double pelagicCarbonateUpperTemperatureKelvin = 290.0;
         const double warmthFactor =
             math::evaluateSmoothStep(shallowCarbonateShelfWarmthLowerTemperatureKelvin,
                                      shallowCarbonateShelfWarmthUpperTemperatureKelvin, surfaceTemperature);
-        const double fineThickness = columns.fineSiliciclasticMassKilograms[index] /
-                                     (area * planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter);
         const double mudClearance = 1.0 / (1.0 + fineThickness / shallowCarbonateShelfMudPenaltyThicknessMeters);
         shallowWeight = shallowCarbonateShelfPreferenceMultiplier * depthPreference * warmthFactor * mudClearance;
     }
@@ -84,7 +102,31 @@ inline constexpr double pelagicCarbonateUpperTemperatureKelvin = 290.0;
             pelagicCarbonateLowerTemperatureKelvin, pelagicCarbonateUpperTemperatureKelvin, surfaceTemperature);
         pelagicWeight = pelagicCarbonateWeightMultiplier * lysoclineRetention * pelagicWarmth;
     }
-    return area * (shallowWeight + pelagicWeight);
+    if (!columns.parameters.enableBiosphere) {
+        return CarbonateDepositionWeights{.totalWeight = area * (shallowWeight + pelagicWeight),
+                                          .biogenicFraction = 0.0};
+    }
+    const double iceFraction =
+        index < columns.surfaceIceFraction.size() ? std::clamp(columns.surfaceIceFraction[index], 0.0, 1.0) : 0.0;
+    const double oxygenPressure =
+        columns.parameters.enableAtmosphere ? std::max(0.0, columns.atmosphere.oxygenPartialPressurePascals) : 0.0;
+    const double carbonDioxidePressure = columns.parameters.enableAtmosphere
+                                             ? std::max(0.0, columns.atmosphere.carbonDioxidePartialPressurePascals)
+                                             : 0.0;
+    const double biogenicReefWeight = evaluateBiogenicReefDepositionWeight(
+        waterDepth, surfaceTemperature, iceFraction, fineThickness, oxygenPressure, carbonDioxidePressure);
+    const double biogenicPelagicWeight = evaluateBiogenicPelagicCalcifierWeight(
+        waterDepth, surfaceTemperature, iceFraction, oxygenPressure, carbonDioxidePressure);
+    const double biogenicWeight = biogenicReefWeight + biogenicPelagicWeight;
+    if (!(biogenicWeight > 0.0)) {
+        return CarbonateDepositionWeights{.totalWeight = area * (shallowWeight + pelagicWeight),
+                                          .biogenicFraction = 0.0};
+    }
+    const double combinedWeight = shallowWeight + pelagicWeight + biogenicWeight;
+    return CarbonateDepositionWeights{
+        .totalWeight = area * combinedWeight,
+        .biogenicFraction = std::clamp(biogenicWeight / combinedWeight, 0.0, 1.0),
+    };
 }
 
 [[nodiscard]] inline double evaluateCarbonateWithdrawalWeight(const planetColumns::PlanetColumns& columns,

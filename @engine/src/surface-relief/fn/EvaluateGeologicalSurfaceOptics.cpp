@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
+#include "surface-relief/fn/InternalGeologicalBiosphereOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalCryosphereOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalLandformOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalLithologyOptics.hpp"
@@ -132,8 +133,14 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
 
     const double aridOchreWeight =
         aridFactor * felsicSedimentFraction * flatness * 0.78 * (1.0 - 0.65 * lithology.sedimentaryCoverWeight);
-    mantleAlbedo = glm::mix(mantleAlbedo, aridSandstoneOchreAlbedoRgb * lithology.mineralTintRgb,
-                            static_cast<float>(aridOchreWeight));
+    const double aridLateriteOxidation =
+        simulation::math::evaluateSmoothStep(redbedOxygenationLowerPascals, redbedOxygenationUpperPascals,
+                                             std::max(0.0, static_cast<double>(process.oxygenPartialPressurePascals)));
+    const glm::vec3 aridMantleOchreTarget =
+        glm::mix(anoxicAridLateriteDrabAlbedoRgb, aridSandstoneOchreAlbedoRgb,
+                 static_cast<float>(aridLateriteOxidation * (1.0 - 0.85 * basaltFreshness)));
+    mantleAlbedo =
+        glm::mix(mantleAlbedo, aridMantleOchreTarget * lithology.mineralTintRgb, static_cast<float>(aridOchreWeight));
     mantleRoughness = mixDouble(mantleRoughness, aridSandstoneOchreRoughness, aridOchreWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, aridSandstoneOchreGrainScale, aridOchreWeight);
 
@@ -185,14 +192,15 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     double surfaceRoughness = mixDouble(mantleRoughness, lithology.baseBedrockRoughness, exposedBedrockStrata);
     double surfaceGrainScale = mixDouble(mantleGrainScale, lithology.baseBedrockGrainScale, exposedBedrockStrata);
 
+    double coastalBeachWeight = 0.0;
     if (query.hasNearbyWetBasin && query.wetDomainWeight > 1.0e-4 && query.heightAboveWaterlineMeters >= 0.0 &&
         query.heightAboveWaterlineMeters < coastalBeachSandUpperHeightMeters) {
         const double beachElevationFactor =
             1.0 - simulation::math::evaluateSmoothStep(0.5, coastalBeachSandUpperHeightMeters,
                                                        query.heightAboveWaterlineMeters);
         const double beachSlopeFactor = 1.0 - simulation::math::evaluateSmoothStep(0.18, 0.55, effectiveSlope);
-        const double coastalBeachWeight = 0.88 * beachElevationFactor * beachSlopeFactor *
-                                          std::clamp(query.wetDomainWeight, 0.0, 1.0) * (1.0 - landformShorePlatform);
+        coastalBeachWeight = 0.88 * beachElevationFactor * beachSlopeFactor *
+                             std::clamp(query.wetDomainWeight, 0.0, 1.0) * (1.0 - landformShorePlatform);
         surfaceAlbedo = glm::mix(surfaceAlbedo, lithology.waveSortedSandAlbedo, static_cast<float>(coastalBeachWeight));
         surfaceRoughness = mixDouble(surfaceRoughness, lithology.waveSortedSandRoughness, coastalBeachWeight);
         surfaceGrainScale = mixDouble(surfaceGrainScale, lithology.waveSortedSandGrainScale, coastalBeachWeight);
@@ -204,11 +212,16 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
                                                    lithology.waveSortedSandRoughness, humidLoamTarget, surfaceAlbedo,
                                                    surfaceRoughness, surfaceGrainScale, exposedBedrockStrata);
 
+    const double borealCanopySnowMaskFraction = detail::applyPedogenicSoilAndVegetationGroundcoverOptics(
+        query, effectiveSlope, aridity, evaporiteWeight, coastalBeachWeight, mineralNoiseSample.mineralNoise,
+        lithology.mineralTintRgb, surfaceAlbedo, surfaceRoughness, surfaceGrainScale, exposedBedrockStrata);
+
     double surfaceWetness = 0.0, snowIceCover = 0.0;
     detail::applyRiparianAndTerrestrialCryosphereOptics(
         query, effectiveSlope, flatness, humidFactor, runoffNormalized, precipitationSupply, evaporiteWeight,
         hasActiveRainfall, mineralNoiseSample.snowPatchNoise, mineralNoiseSample.snowPatchVisibility, surfaceAlbedo,
-        surfaceRoughness, surfaceGrainScale, exposedBedrockStrata, surfaceWetness, snowIceCover);
+        surfaceRoughness, surfaceGrainScale, exposedBedrockStrata, surfaceWetness, snowIceCover,
+        borealCanopySnowMaskFraction);
 
     output.matteAlbedoRgb = glm::clamp(surfaceAlbedo, glm::vec3{0.015f}, glm::vec3{0.95f});
     output.opticalProperties = sanitizeSurfaceOpticalProperties(

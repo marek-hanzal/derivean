@@ -55,4 +55,34 @@ inline constexpr std::array<glm::vec3, 5U> glacialErosionPaletteStops{{
     {0.94f, 0.98f, 1.00f},
 }};
 
+// Pedogenic soil thickness palette [m]: zero bare bedrock slate -> thin silt tan -> warm brown loam ->
+// rich humus umber -> deep fertile chernozem amber-gold.
+inline constexpr std::array<glm::vec3, 5U> soilThicknessPaletteStops{{
+    {0.08f, 0.08f, 0.10f},
+    {0.40f, 0.31f, 0.22f},
+    {0.62f, 0.43f, 0.24f},
+    {0.80f, 0.61f, 0.32f},
+    {0.95f, 0.84f, 0.54f},
+}};
+
+// Terrestrial vegetation carbon density palette [kg C/m^2]: zero barren slate -> olive lichen ->
+// sunlit meadow chartreuse -> rich temperate green -> deep rainforest emerald.
+inline constexpr std::array<glm::vec3, 5U> vegetationBiomassPaletteStops{{
+    {0.07f, 0.08f, 0.10f},
+    {0.34f, 0.42f, 0.22f},
+    {0.46f, 0.66f, 0.24f},
+    {0.18f, 0.56f, 0.26f},
+    {0.07f, 0.36f, 0.22f},
+}};
+
+// Biogenic reef, pelagic ooze, and uplifted fossil carbonate thickness palette [m]: zero neutral slate ->
+// deep lagoon teal -> luminous coral turquoise -> warm reef sand -> bright aragonite/chalk ivory.
+inline constexpr std::array<glm::vec3, 5U> biogenicCarbonatePaletteStops{{
+    {0.07f, 0.08f, 0.10f},
+    {0.12f, 0.42f, 0.48f},
+    {0.20f, 0.72f, 0.72f},
+    {0.78f, 0.84f, 0.68f},
+    {0.97f, 0.95f, 0.86f},
+}};
+
 } // namespace derivean::engine::surfaceExplorer::detail

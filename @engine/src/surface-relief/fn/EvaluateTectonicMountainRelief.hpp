@@ -216,8 +216,9 @@ struct ScalarTangentGradient {
 
 // Exact C-infinity hybrid Lorentzian + rational-exponential faceted ridge crease in (0, 1] for crisp sustained alpine
 // flanks without transcendental exp() overhead.
-[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal, double sharpness,
-                                                               double decayRate) noexcept {
+[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(
+    const ScalarTangentGradient& signal, double sharpness, double decayRate,
+    double angularWeight = tectonicRidgeAngularWeight) noexcept {
     const double signalSquared = signal.value * signal.value;
     const double scaledSquared = sharpness * signalSquared;
     const double lorentzian = 1.0 / (1.0 + scaledSquared);
@@ -227,8 +228,7 @@ struct ScalarTangentGradient {
     const double inverseSquared = inverseBase * inverseBase;
     const double angular = inverseSquared * inverseSquared;
     const double angularSlope = -decayRate * angular * inverseBase * (signal.value / creaseRoot);
-    constexpr double angularWeight = tectonicRidgeAngularWeight;
-    constexpr double lorentzianWeight = 1.0 - angularWeight;
+    const double lorentzianWeight = 1.0 - angularWeight;
     return {lorentzianWeight * lorentzian + angularWeight * angular,
             (lorentzianWeight * lorentzianSlope + angularWeight * angularSlope) * signal.gradientEastNorth};
 }

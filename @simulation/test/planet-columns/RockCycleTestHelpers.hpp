@@ -119,7 +119,11 @@ inline void configureTemperateNitrogenCarbonDioxideAtmosphere(planetColumns::Pla
                                      right.maficVolcanicEdificeThicknessMeters) &&
            bitwiseDoubleVectorsEqual(left.felsicVolcanicEdificeThicknessMeters,
                                      right.felsicVolcanicEdificeThicknessMeters) &&
-           bitwiseDoubleVectorsEqual(left.glacialErosionDepthMeters, right.glacialErosionDepthMeters);
+           bitwiseDoubleVectorsEqual(left.glacialErosionDepthMeters, right.glacialErosionDepthMeters) &&
+           bitwiseDoubleVectorsEqual(left.soilRegolithMassKilograms, right.soilRegolithMassKilograms) &&
+           bitwiseDoubleVectorsEqual(left.vegetationCarbonMassKilograms, right.vegetationCarbonMassKilograms) &&
+           bitwiseDoubleVectorsEqual(left.biogenicCarbonateCarbonDioxideMassKilograms,
+                                     right.biogenicCarbonateCarbonDioxideMassKilograms);
 }
 
 } // namespace derivean::simulation::test::rockCycle

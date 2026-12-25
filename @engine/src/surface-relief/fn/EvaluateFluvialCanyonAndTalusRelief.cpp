@@ -1,5 +1,6 @@
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
-
+#include "surface-relief/fn/EvaluateVegetatedHillslopeRelief.hpp"
+#include "surface-relief/fn/InternalFluvialHillslopeGully.hpp"
 #include "surface-relief/fn/InternalFluvialValleyProfile.hpp"
 
 #include <algorithm>
@@ -140,7 +141,9 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                                             channelActivation * rawDepthHead.slope};
             const DualScalar activeDepth{depthHead.value, depthHead.slope * gradient};
 
-            const DualScalar trunkProfile = evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial);
+            const auto hillslope = evaluateVegetatedHillslopeSmoothingContext(process);
+            const DualScalar trunkProfile =
+                evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial, hillslope.valleyShoulderRoundingWeight);
             const double tributaryRegimeGate = std::clamp(
                 smoothStep(tributaryRegionalSlopeLowerGradient, tributaryRegionalSlopeUpperGradient, regionalSlope) +
                     tributaryAridActivationWeight * aridClimate,
@@ -148,36 +151,13 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
             DualScalar sideDistance{10.0, {0.0, 0.0}};
             const DualScalar profile = evaluateTributaryValleyCoupling(
                 meander, trunkPotential, trunkDistance, trunkProfile, aridRatio, humid, glacial, tributaryRegimeGate,
-                stratigraphy.confluenceCosine, stratigraphy.confluenceSine, seed, sideDistance);
+                stratigraphy.confluenceCosine, stratigraphy.confluenceSine, seed, sideDistance,
+                hillslope.valleyShoulderRoundingWeight);
 
-            const auto evaluateGully = [&]() noexcept -> DualScalar {
-                const double regionalGate =
-                    smoothStep(gullyRegionalSlopeLowerGradient, gullyRegionalSlopeUpperGradient, regionalSlope);
-                const DualScalar regimeGate =
-                    (1.0 - regionalGate) * (aridClimate * smoothStep(gullyAridCanyonDepthLowerMeters,
-                                                                     gullyAridCanyonDepthUpperMeters, activeDepth)) +
-                    regionalGate;
-                if (!(activeDepth.value > gullyDepthLowerMeters && regimeGate.value > 0.0 && profile.value > 0.0) ||
-                    !(power.rawPower * (5.50 * profile.value * (1.0 - profile.value) + 3.50 * regionalSlope) >
-                      gullyPecletLowerThreshold)) {
-                    return {};
-                }
-                const DualScalar peclet = DualScalar{power.rawPower, power.powerSlope * gradient} *
-                                          (5.50 * profile * (1.0 - profile) + 3.50 * regionalSlope);
-                const DualScalar activity = (1.0 - 0.75 * glacial) * regimeGate *
-                                            smoothStep(gullyDepthLowerMeters, gullyDepthUpperMeters, activeDepth) *
-                                            smoothStep(gullyPecletLowerThreshold, gullyPecletUpperThreshold, peclet);
-                const ScalarSlopePair cap = smoothCapPowerFourScalar(
-                    {gullyMaximumRelativeDepth * depthHead.value, gullyMaximumRelativeDepth * depthHead.slope},
-                    gullyMaximumAbsoluteDepthMeters);
-                const DualScalar distance = evaluateCrease(
-                    sampleQuinticNoise(meander.warpedPoint, inverseGullyWavelength, seed ^ gullySeedSalt),
-                    gullyCreaseFloor, inverseGullyHalfWidth);
-                return profile * DualScalar{cap.value, cap.slope * gradient} * activity *
-                       (1.0 - smoothStep(0.05, 0.90, distance));
-            };
-            DualScalar rawIncision =
-                (profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{}) + evaluateGully();
+            const DualScalar gully =
+                evaluateFluvialHillslopeGully(meander, power, depthHead, activeDepth, profile, gradient, regionalSlope,
+                                              aridClimate, glacial, hillslope.badlandGullyRetention, seed);
+            DualScalar rawIncision = (profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{}) + gully;
 
             if (rawIncision.value > 0.0) {
                 clampedIncision =

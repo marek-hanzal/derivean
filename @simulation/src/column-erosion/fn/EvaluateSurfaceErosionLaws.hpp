@@ -67,6 +67,29 @@ namespace derivean::simulation::columnErosion {
     return depositionParameter / (1.0 + depositionParameter);
 }
 
+// Istanbulluoglu & Bras (2005) JGR 110 F02012 & Collins, Bras & Tucker (2004) JGR 109 F03004 fluvial vegetation
+// erodibility attenuation factor eta_fluvial = 1 / (1 + 1.0 * canopyCover + 2.5 * rootCohesion) in [0.22, 1.0].
+[[nodiscard]] inline double evaluateFluvialVegetationErodibilityAttenuation(double canopyCoverFraction,
+                                                                            double rootCohesionFraction) noexcept {
+    if (!std::isfinite(canopyCoverFraction) || !std::isfinite(rootCohesionFraction) ||
+        !(canopyCoverFraction > 0.0 || rootCohesionFraction > 0.0)) {
+        return 1.0;
+    }
+    const double clampedCanopy = std::clamp(canopyCoverFraction, 0.0, 1.0);
+    const double clampedRootCohesion = std::clamp(rootCohesionFraction, 0.0, 1.0);
+    return 1.0 / (1.0 + fluvialCanopyInterceptionErodibilityResistance * clampedCanopy +
+                  fluvialRootCohesionErodibilityResistance * clampedRootCohesion);
+}
+
+// Istanbulluoglu & Bras (2005) / Collins et al. (2004) root-cohesion critical stream-power threshold multiplier
+// (1 + 3.0 * rootCohesion) in [1.0, 4.0], returning exact 1.0 when vegetation root cohesion is zero.
+[[nodiscard]] inline double evaluateFluvialRootCohesionThresholdMultiplier(double rootCohesionFraction) noexcept {
+    if (!std::isfinite(rootCohesionFraction) || !(rootCohesionFraction > 0.0)) {
+        return 1.0;
+    }
+    return 1.0 + fluvialRootCohesionCriticalThresholdGain * std::clamp(rootCohesionFraction, 0.0, 1.0);
+}
+
 // Deep-water linear gravity-wave energy power flux P_w = (rho_w * g^2 / (64 * pi)) * H_s^2 * T_p [W/m].
 [[nodiscard]] inline double computeDeepWaterWavePowerFluxWattsPerMeter(
     double significantWaveHeightMeters, double peakWavePeriodSeconds,
@@ -92,6 +115,28 @@ namespace derivean::simulation::columnErosion {
 [[nodiscard]] inline double computeCoastalShelfWaveTransmissionFactor(double shelfWaterDepthMeters) noexcept {
     return math::evaluateSmoothStep(coastalShelfShoalingLowerDepthMeters, coastalShelfShoalingUpperDepthMeters,
                                     shelfWaterDepthMeters);
+}
+
+// Ferrario et al. (2014, Nature Communications 5, 3794; docs/credits.md) hydrodynamic wave-power attenuation across
+// submerged shallow coral reefs and carbonate barrier platforms (0 < waterDepth <= 40 m). Returns exact 1.0 when
+// shelfWaterDepthMeters <= 0, waterDepth >= 40 m, or shelfBiogenicCarbonateThicknessMeters <= 0, down to 0.20 (80%
+// wave-power attenuation) behind mature shallow reef crests.
+[[nodiscard]] inline double computeCoastalReefWaveTransmissionFactor(
+    double shelfWaterDepthMeters, double shelfBiogenicCarbonateThicknessMeters) noexcept {
+    if (!(shelfWaterDepthMeters > 0.0) || !(shelfBiogenicCarbonateThicknessMeters > 0.0)) {
+        return 1.0;
+    }
+    const double shallowReefDepthGate =
+        1.0 - math::evaluateSmoothStep(coastalReefAttenuationFullDepthMeters, coastalReefAttenuationCutoffDepthMeters,
+                                       shelfWaterDepthMeters);
+    if (!(shallowReefDepthGate > 0.0)) {
+        return 1.0;
+    }
+    const double reefThicknessFactor =
+        math::evaluateSmoothStep(coastalReefMinimumThicknessMeters, coastalReefFullAttenuationThicknessMeters,
+                                 shelfBiogenicCarbonateThicknessMeters);
+    const double activeReefFactor = shallowReefDepthGate * reefThicknessFactor;
+    return 1.0 / (1.0 + coastalReefMaximumWavePowerDampingGain * activeReefFactor);
 }
 
 // Structural & depleted-keel rock weakness multiplier producing selective coastal indentation along damaged sutures

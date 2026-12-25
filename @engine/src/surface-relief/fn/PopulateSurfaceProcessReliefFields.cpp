@@ -33,15 +33,17 @@ namespace {
     }
     const auto& atmosphere = columns.atmosphere;
     const double nitrogenMass = std::max(0.0, atmosphere.atmosphericNitrogenMassKilograms);
+    const double oxygenMass = std::max(0.0, atmosphere.atmosphericOxygenMassKilograms);
     const double carbonDioxideMass = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
     const double waterVaporMass = std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms);
     const double silicateVaporMass = std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms);
-    const double totalGasMass = nitrogenMass + carbonDioxideMass + waterVaporMass + silicateVaporMass;
+    const double totalGasMass = nitrogenMass + oxygenMass + carbonDioxideMass + waterVaporMass + silicateVaporMass;
 
     double massWeightedSpecificHeat = simulation::columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin;
     if (totalGasMass > 0.0) {
         const double weightedSum =
             nitrogenMass * simulation::columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin +
+            oxygenMass * simulation::columnAtmosphere::oxygenGasSpecificHeatJoulesPerKilogramKelvin +
             carbonDioxideMass * simulation::columnAtmosphere::carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin +
             waterVaporMass * simulation::columnAtmosphere::waterVaporSpecificHeatJoulesPerKilogramKelvin +
             silicateVaporMass * simulation::columnAtmosphere::silicateVaporSpecificHeatJoulesPerKilogramKelvin;
@@ -139,6 +141,8 @@ void populateSurfaceProcessReliefFields(
 
     processFields.hasAtmosphere = hasAtmosphere;
     processFields.hasSurfaceHydrosphere = hasSurfaceHydrosphere;
+    processFields.oxygenPartialPressurePascals =
+        hasAtmosphere ? static_cast<float>(std::max(0.0, columns->atmosphere.oxygenPartialPressurePascals)) : 0.0f;
     processFields.hasActiveMultiscaleLandforms = anySolidNonAbyssalColumn;
     processFields.environmentalLapseRateKelvinPerMeter =
         computeAtmosphericEnvironmentalLapseRateKelvinPerMeter(*columns, hasAtmosphere, hasSurfaceHydrosphere);

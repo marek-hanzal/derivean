@@ -70,20 +70,27 @@ nlohmann::json describePlanetDiagnosticAtmosphere(const engine::planetRun::Snaps
     const auto& atmosphere = columns->atmosphere;
     return {{"availability", "available"},
             {"enabled", columns->parameters.enableAtmosphere},
+            {"biosphereEnabled", columns->parameters.enableBiosphere},
             {"surfacePressurePascals", atmosphere.surfacePressurePascals},
             {"scaleHeightMeters", atmosphere.scaleHeightMeters},
             {"meanMolarMassKilogramsPerMole", atmosphere.meanMolarMassKilogramsPerMole},
             {"infraredOpticalDepth", atmosphere.infraredOpticalDepth},
             {"greenhouseBlanketingFactor", atmosphere.greenhouseBlanketingFactor},
             {"effectiveBondAlbedo", atmosphere.effectiveBondAlbedo},
+            {"ozoneColumnDobsonUnits", atmosphere.ozoneColumnDobsonUnits},
             {"seaIceAreaFraction", snapshot.balance.seaIceAreaFraction},
             {"partialPressuresPascals",
              {{"carbonDioxide", atmosphere.carbonDioxidePartialPressurePascals},
               {"waterVapor", atmosphere.waterVaporPartialPressurePascals},
               {"nitrogen", atmosphere.nitrogenPartialPressurePascals},
+              {"oxygen", atmosphere.oxygenPartialPressurePascals},
               {"silicateVapor", atmosphere.silicateVaporPartialPressurePascals}}},
             {"reservoirsKilograms",
              {{"atmosphericGasTotal", atmosphere.totalAtmosphericGasMassKilograms()},
+              {"atmosphericOxygen", atmosphere.atmosphericOxygenMassKilograms},
+              {"buriedOrganicCarbon", atmosphere.buriedOrganicCarbonMassKilograms},
+              {"spatialVegetationCarbon", snapshot.balance.spatialVegetationCarbonMassKilograms},
+              {"crustalOxidizedOxygen", atmosphere.crustalOxidizedOxygenMassKilograms},
               {"spatialSurfaceWater", snapshot.balance.waterMassKilograms},
               {"surfaceSeaIce", snapshot.balance.surfaceIceMassKilograms},
               {"condensedSurfaceWater",
@@ -93,10 +100,11 @@ nlohmann::json describePlanetDiagnosticAtmosphere(const engine::planetRun::Snaps
               {"mantleWater", atmosphere.mantleWaterMassKilograms},
               {"mantleCarbonDioxide", atmosphere.mantleCarbonDioxideMassKilograms},
               {"mantleNitrogen", atmosphere.mantleNitrogenMassKilograms},
-              {"cumulativeEscapedTotal", atmosphere.cumulativeEscapedWaterMassKilograms +
-                                             atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
-                                             atmosphere.cumulativeEscapedNitrogenMassKilograms +
-                                             atmosphere.cumulativeEscapedSilicateVaporMassKilograms}}}};
+              {"cumulativeEscapedOxygen", atmosphere.cumulativeEscapedOxygenMassKilograms},
+              {"cumulativeEscapedTotal",
+               atmosphere.cumulativeEscapedWaterMassKilograms + atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
+                   atmosphere.cumulativeEscapedNitrogenMassKilograms + atmosphere.cumulativeEscapedOxygenMassKilograms +
+                   atmosphere.cumulativeEscapedSilicateVaporMassKilograms}}}};
 }
 
 nlohmann::json describePlanetDiagnosticInventory(const engine::planetRun::Snapshot& snapshot) {

@@ -46,9 +46,9 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                                 const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                 CrustalDifferentiationWorkspace& workspace, core::WorkQueue* workQueue);
 
-void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
-                                          const CellDifferentiationCommitInputs& commitInputs,
-                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept;
+[[nodiscard]] double commitCellDifferentiationColumnState(
+    planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, const CellDifferentiationCommitInputs& commitInputs,
+    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept;
 
 void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& columns,
                                                const planetColumns::CompactColumnGridGeometry& compactGeometry,

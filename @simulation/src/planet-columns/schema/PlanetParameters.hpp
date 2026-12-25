@@ -26,6 +26,9 @@ struct PlanetParameters {
     // Coupled volatile & atmosphere evolution (true = terrestrial H2O/CO2/N2/silicate-vapor reservoirs, magma-ocean
     // partitioning, greenhouse transfer, weathering, and space escape; false = isolated vacuum analytical control).
     bool enableAtmosphere = true;
+    // Coupled global biogeochemistry (true = oxygenic marine burial, volcanic/crustal reductant titration, emergent
+    // Great Oxidation Event, oxidative kerogen weathering, and stratospheric ozone; false = abiotic control).
+    bool enableBiosphere = true;
     // Multiplier on Earth-reference accessible volatile mass fractions (1.0 = Earth-like inventory, valid in [0, 10]).
     double volatileInventoryScale = 1.0;
 

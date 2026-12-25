@@ -20,6 +20,7 @@ struct SurfaceProcessReliefFields {
     bool hasActiveMultiscaleLandforms = false;
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
+    float oxygenPartialPressurePascals = 0.0f;
     double environmentalLapseRateKelvinPerMeter = 0.0;
     double referenceBaseElevationMeters = std::numeric_limits<double>::quiet_NaN();
     simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};
@@ -32,11 +33,14 @@ struct SurfaceProcessReliefFields {
     std::vector<float> cellCoarseSiliciclasticThicknessMeters;
     std::vector<float> cellFineSiliciclasticThicknessMeters;
     std::vector<float> cellCarbonateThicknessMeters;
+    std::vector<float> cellBiogenicCarbonateThicknessMeters;
     std::vector<float> cellEvaporiteThicknessMeters;
     std::vector<float> cellSedimentLithificationFraction;
     std::vector<float> cellMaficVolcanicEdificeThicknessMeters;
     std::vector<float> cellFelsicVolcanicEdificeThicknessMeters;
     std::vector<float> cellGlacialErosionDepthMeters;
+    std::vector<float> cellSoilThicknessMeters;
+    std::vector<float> cellVegetationBiomassKilogramsPerSquareMeter;
     std::vector<float> cellTopographicReliefSlope;
     std::vector<float> cellTopographicLaplacianPerMeter;
     std::vector<float> cellDrainageAreaRatio;

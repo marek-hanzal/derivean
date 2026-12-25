@@ -1,11 +1,8 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
-#include "column-aeolian/fn/EvolveColumnAeolian.hpp"
-#include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
-#include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
+#include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
-#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
@@ -13,6 +10,7 @@
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-evolution/fn/AdvanceSubstepSurfaceEvolution.hpp"
 #include "planet-evolution/fn/AdvanceSubstepThermalAndBolides.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/ReconcileStepImpactCraters.hpp"
@@ -115,63 +113,17 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         detail::accumulateTectonicsAndFractureSummary(result.tectonics, result.fracture, *tectonics,
                                                       substepImpactFracturedEdges);
 
-        // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
-        if (detail::hasActiveAtmospherePath(result.columns)) {
-            const columnAtmosphere::VolcanicAtmosphereForcing volcanicForcing{
-                .ridgeBasaltEmplacedKilograms = tectonics->ridgeBasaltEmplacedKilograms,
-                .decompressionMeltEmplacedKilograms = tectonics->decompressionMeltEmplacedKilograms,
-                .arcFelsicProducedKilograms = tectonics->arcFelsicProducedKilograms,
-                .subductedBasaltRecycledKilograms = tectonics->subductedBasaltRecycledKilograms,
-            };
-            auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(
-                result.columns, substepInterval, volcanicForcing, inputs.cancellation, inputs.workQueue);
-            if (!atmosphereStep) {
-                return std::unexpected("Column atmosphere: " + atmosphereStep.error());
-            }
-            detail::accumulateAtmosphereSummary(result.atmosphere, *atmosphereStep);
-            planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
-        }
-
-        // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so
-        // condensed oceans/lakes populate authoritative columns.waterMassKilograms BEFORE surface erosion & aeolian.
-        columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
-        std::vector<double> substepOceanBasalHeatFlux;
-        auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
-            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
-            inputs.enableSurfaceErosion ? &erosionClimateContext : nullptr, &substepOceanBasalHeatFlux);
-        if (!preAeolianHydrosphere) {
-            return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
-        }
-        detail::accumulateHydrosphereSummary(result.hydrosphere, *preAeolianHydrosphere);
-
-        // Engine 4c (Slice D3): Conservative deep-time fluvial stream-power incision/deposition & coastal wave
-        // abrasion.
-        double substepErosionTransportedMassKilograms = 0.0;
-        if (inputs.enableSurfaceErosion) {
-            auto erosion = columnErosion::evolveColumnSurfaceErosion(
-                result.columns, substepInterval, erosionClimateContext, inputs.cancellation, inputs.workQueue);
-            if (!erosion) {
-                return std::unexpected("Column surface erosion: " + erosion.error());
-            }
-            detail::accumulateErosionSummary(result.erosion, *erosion);
-            substepErosionTransportedMassKilograms = erosion->transportedCrustMassKilograms;
-        }
-
-        // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion reading the fresh post-
-        // atmosphere surface pressure, air density, albedo, ocean water state, and refreshed isostatic elevation.
-        double substepAeolianCraterDiffusivity = 0.0;
-        double substepAeolianTransportedMassKilograms = 0.0;
-        if (result.columns.parameters.enableAtmosphere && result.columns.atmosphere.surfacePressurePascals > 0.0) {
-            auto aeolian = columnAeolian::evolveColumnAeolian(result.columns, substepInterval, inputs.cancellation,
-                                                              inputs.workQueue);
-            if (!aeolian) {
-                return std::unexpected("Column aeolian: " + aeolian.error());
-            }
-            detail::accumulateAeolianSummary(result.aeolian, *aeolian);
-            substepAeolianCraterDiffusivity = aeolian->craterAbrasionDiffusivitySquareMetersPerSecond;
-            substepAeolianTransportedMassKilograms = aeolian->transportedCrustMassKilograms;
-        } else {
-            detail::accumulateAeolianSummary(result.aeolian, columnAeolian::ColumnAeolianStepSummary{});
+        // Engines 4..4d & 3b: Atmosphere, hydrosphere, biosphere redox, surface erosion, and aeolian transport.
+        const columnAtmosphere::VolcanicAtmosphereForcing volcanicForcing{
+            .ridgeBasaltEmplacedKilograms = tectonics->ridgeBasaltEmplacedKilograms,
+            .decompressionMeltEmplacedKilograms = tectonics->decompressionMeltEmplacedKilograms,
+            .arcFelsicProducedKilograms = tectonics->arcFelsicProducedKilograms,
+            .subductedBasaltRecycledKilograms = tectonics->subductedBasaltRecycledKilograms,
+        };
+        auto surfaceEvolution =
+            detail::advanceSubstepSurfaceEvolution(result.columns, substepInterval, volcanicForcing, inputs, result);
+        if (!surfaceEvolution) {
+            return std::unexpected(std::move(surfaceEvolution.error()));
         }
 
         // Post-tectonics RK2 semi-Lagrangian impact catalog advection, dt-independent resurfacing survival, volcanic
@@ -179,7 +131,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
             .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
             .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
-            .aeolianCraterDiffusivitySquareMetersPerSecond = substepAeolianCraterDiffusivity,
+            .aeolianCraterDiffusivitySquareMetersPerSecond =
+                surfaceEvolution->aeolianCraterDiffusivitySquareMetersPerSecond,
         };
         if (auto catalogEvolved = columnImpacts::advectAndRelaxColumnImpactCatalog(
                 result.columns, substepInterval, impactResurfacing, &newlyCreatedMacroCraters, inputs.cancellation,
@@ -190,8 +143,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         if (auto postCatalogSynchronized = detail::completePostCatalogThermalAndParitySynchronization(
                 result.columns, substepInterval, *deferredSecondThermalHalf,
-                substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms, inputs,
-                result.atmosphere);
+                surfaceEvolution->surfaceTransportedCrustMassKilograms, inputs, result.atmosphere);
             !postCatalogSynchronized) {
             return std::unexpected(std::move(postCatalogSynchronized.error()));
         }
@@ -208,9 +160,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         // Drain any incremental condensate from the second thermal half and re-level basins exactly over the newly
         // flexed trenches/forebulges without re-applying climate P-E duration.
-        auto postFlexureHydrosphere =
-            columnHydrosphere::evolveColumnHydrosphere(result.columns, substepInterval, inputs.cancellation,
-                                                       inputs.workQueue, false, nullptr, &substepOceanBasalHeatFlux);
+        auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
+            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false, nullptr,
+            &surfaceEvolution->substepOceanBasalHeatFlux);
         if (!postFlexureHydrosphere) {
             return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
         }

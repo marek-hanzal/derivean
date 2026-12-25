@@ -33,23 +33,28 @@ struct CoupledRadiativeVaporCeilingResult {
 
 [[nodiscard]] inline GasColumnInventory computeDryGasColumnInventory(double carbonDioxideMassKilograms,
                                                                      double nitrogenMassKilograms,
-                                                                     double silicateVaporMassKilograms) noexcept {
+                                                                     double silicateVaporMassKilograms,
+                                                                     double oxygenMassKilograms = 0.0) noexcept {
     return {
-        .massKilograms = carbonDioxideMassKilograms + nitrogenMassKilograms + silicateVaporMassKilograms,
+        .massKilograms =
+            carbonDioxideMassKilograms + nitrogenMassKilograms + oxygenMassKilograms + silicateVaporMassKilograms,
         .moles = (carbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
                  (nitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
+                 (oxygenMassKilograms / oxygenMolarMassKilogramsPerMole) +
                  (silicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole),
     };
 }
 
-[[nodiscard]] inline GasColumnInventory computeNonSilicateGasColumnInventory(double waterVaporMassKilograms,
-                                                                             double carbonDioxideMassKilograms,
-                                                                             double nitrogenMassKilograms) noexcept {
+[[nodiscard]] inline GasColumnInventory computeNonSilicateGasColumnInventory(
+    double waterVaporMassKilograms, double carbonDioxideMassKilograms, double nitrogenMassKilograms,
+    double oxygenMassKilograms = 0.0) noexcept {
     return {
-        .massKilograms = waterVaporMassKilograms + carbonDioxideMassKilograms + nitrogenMassKilograms,
+        .massKilograms =
+            waterVaporMassKilograms + carbonDioxideMassKilograms + nitrogenMassKilograms + oxygenMassKilograms,
         .moles = (waterVaporMassKilograms / waterMolarMassKilogramsPerMole) +
                  (carbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-                 (nitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole),
+                 (nitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
+                 (oxygenMassKilograms / oxygenMolarMassKilogramsPerMole),
     };
 }
 
@@ -71,10 +76,11 @@ struct CoupledRadiativeVaporCeilingResult {
 
 [[nodiscard]] inline double computeDaltonSaturatedWaterVaporLimitKilograms(
     double carbonDioxideMassKilograms, double nitrogenMassKilograms, double silicateVaporMassKilograms,
-    double waterSaturationPressurePascals, double surfaceAreaSquareMeters,
-    double surfaceGravityMetersPerSecondSquared) noexcept {
+    double waterSaturationPressurePascals, double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared,
+    double oxygenMassKilograms = 0.0) noexcept {
     return computeDaltonSaturatedWaterVaporLimitKilograms(
-        computeDryGasColumnInventory(carbonDioxideMassKilograms, nitrogenMassKilograms, silicateVaporMassKilograms),
+        computeDryGasColumnInventory(carbonDioxideMassKilograms, nitrogenMassKilograms, silicateVaporMassKilograms,
+                                     oxygenMassKilograms),
         waterSaturationPressurePascals, surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
 }
 
@@ -82,9 +88,9 @@ struct CoupledRadiativeVaporCeilingResult {
 [[nodiscard]] inline double computeDaltonSaturatedSilicateVaporMassKilograms(
     double waterVaporMassKilograms, double carbonDioxideMassKilograms, double nitrogenMassKilograms,
     double silicateSaturationPressurePascals, double surfaceAreaSquareMeters,
-    double surfaceGravityMetersPerSecondSquared) noexcept {
+    double surfaceGravityMetersPerSecondSquared, double oxygenMassKilograms = 0.0) noexcept {
     const GasColumnInventory nonSilicate = computeNonSilicateGasColumnInventory(
-        waterVaporMassKilograms, carbonDioxideMassKilograms, nitrogenMassKilograms);
+        waterVaporMassKilograms, carbonDioxideMassKilograms, nitrogenMassKilograms, oxygenMassKilograms);
     return solveDaltonSpeciesMassForPartialPressureKilograms(
         nonSilicate.massKilograms, nonSilicate.moles, silicateVaporMolarMassKilogramsPerMole,
         silicateSaturationPressurePascals, surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
@@ -122,11 +128,12 @@ struct CoupledRadiativeVaporCeilingResult {
 [[nodiscard]] inline SilicateVaporEquilibriumResult computeDaltonSilicateVaporEquilibrium(
     double currentSilicateVaporMassKilograms, double availableCrustBasaltMassKilograms, double waterVaporMassKilograms,
     double carbonDioxideMassKilograms, double nitrogenMassKilograms, double temperatureKelvin,
-    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
+    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared,
+    double oxygenMassKilograms = 0.0) noexcept {
     const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(temperatureKelvin);
     const double desiredSilicateVaporMass = computeDaltonSaturatedSilicateVaporMassKilograms(
         waterVaporMassKilograms, carbonDioxideMassKilograms, nitrogenMassKilograms, silicateSaturationPressure,
-        surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
+        surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared, oxygenMassKilograms);
     const double targetSilicateVaporMass =
         std::min(desiredSilicateVaporMass, maximumSilicateVaporCrustMassFraction *
                                                (availableCrustBasaltMassKilograms + currentSilicateVaporMassKilograms));
@@ -152,7 +159,7 @@ struct CoupledRadiativeVaporCeilingResult {
     double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
         trialAtmosphere.atmosphericCarbonDioxideMassKilograms, trialAtmosphere.atmosphericNitrogenMassKilograms,
-        trialAtmosphere.atmosphericSilicateVaporMassKilograms);
+        trialAtmosphere.atmosphericSilicateVaporMassKilograms, trialAtmosphere.atmosphericOxygenMassKilograms);
     const double totalInitialCondensedWater = std::max(0.0, trialAtmosphere.condensedSurfaceWaterMassKilograms) +
                                               std::max(0.0, spatialSurfaceWaterMassKilograms);
     const WaterVaporEquilibriumResult waterEquilibrium =
@@ -165,7 +172,7 @@ struct CoupledRadiativeVaporCeilingResult {
         trialAtmosphere.atmosphericSilicateVaporMassKilograms, availableCrustBasaltMassKilograms,
         trialAtmosphere.atmosphericWaterVaporMassKilograms, trialAtmosphere.atmosphericCarbonDioxideMassKilograms,
         trialAtmosphere.atmosphericNitrogenMassKilograms, temperatureKelvin, surfaceAreaSquareMeters,
-        surfaceGravityMetersPerSecondSquared);
+        surfaceGravityMetersPerSecondSquared, trialAtmosphere.atmosphericOxygenMassKilograms);
     trialAtmosphere.atmosphericSilicateVaporMassKilograms = silicateEquilibrium.targetSilicateVaporMassKilograms;
     return silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms;
 }
@@ -177,6 +184,7 @@ struct CoupledRadiativeVaporCeilingResult {
     double surfaceGravityMetersPerSecondSquared, double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     const double carbonDioxideMass = std::max(0.0, state.atmosphericCarbonDioxideMassKilograms);
     const double nitrogenMass = std::max(0.0, state.atmosphericNitrogenMassKilograms);
+    const double oxygenMass = std::max(0.0, state.atmosphericOxygenMassKilograms);
     const double rawSilicateVaporMass = std::max(0.0, state.atmosphericSilicateVaporMassKilograms);
     const double initialWaterVaporMass = std::max(0.0, state.atmosphericWaterVaporMassKilograms);
     const double initialCondensedWaterMass =
@@ -192,10 +200,10 @@ struct CoupledRadiativeVaporCeilingResult {
                 ? std::min(rawSilicateVaporMass,
                            computeDaltonSaturatedSilicateVaporMassKilograms(
                                effectiveWaterVaporMass, carbonDioxideMass, nitrogenMass, silicateSaturationPressure,
-                               surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared))
+                               surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared, oxygenMass))
                 : 0.0;
         const GasColumnInventory dryGas =
-            computeDryGasColumnInventory(carbonDioxideMass, nitrogenMass, silicateVaporMass);
+            computeDryGasColumnInventory(carbonDioxideMass, nitrogenMass, silicateVaporMass, oxygenMass);
         effectiveWaterVaporMass = equilibrateDaltonWaterVaporPhase(
                                       initialWaterVaporMass, initialCondensedWaterMass, dryGas, waterSaturationPressure,
                                       surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared)

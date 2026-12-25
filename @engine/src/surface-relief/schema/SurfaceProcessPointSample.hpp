@@ -10,11 +10,14 @@ struct SurfaceProcessPointSample {
     float coarseSiliciclasticThicknessMeters = 0.0f;
     float fineSiliciclasticThicknessMeters = 0.0f;
     float carbonateThicknessMeters = 0.0f;
+    float biogenicCarbonateThicknessMeters = 0.0f;
     float evaporiteThicknessMeters = 0.0f;
     float sedimentLithificationFraction = 0.0f;
     float maficVolcanicEdificeThicknessMeters = 0.0f;
     float felsicVolcanicEdificeThicknessMeters = 0.0f;
     float glacialErosionDepthMeters = 0.0f;
+    float soilThicknessMeters = 0.0f;
+    float vegetationBiomassKilogramsPerSquareMeter = 0.0f;
     float brittleDamage = 0.0f;
     float maximumIncidentEdgeDamage = 0.0f;
     float signedConvergencePerSecond = 0.0f;
@@ -44,6 +47,7 @@ struct SurfaceProcessPointSample {
     float windEastMetersPerSecond = 0.0f;
     float windNorthMetersPerSecond = 0.0f;
     float aerodynamicDragLengthMeters = 0.5f;
+    float oxygenPartialPressurePascals = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

@@ -59,13 +59,11 @@ double evaluatePotentialEvaporationMetersPerSecond(double surfaceTemperatureKelv
            std::min(temperaturePhaseFactor, seaIceCoverFactor) * aerodynamicWindFactor;
 }
 
-double computeGrossPrecipitationWeights(const planetColumns::PlanetColumns& columns,
-                                        const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
-                                        std::span<const double> bedrockElevationMeters,
-                                        std::span<const std::uint8_t> subBoilingMask,
-                                        std::span<const double> evaporativeSourceField,
-                                        bool hasSpatialEvaporativeSource, double globalCondensateFlux,
-                                        std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue) {
+double computeGrossPrecipitationWeights(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
+    std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
+    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue, double* grossToEvaporationRatioOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double inverseResidenceTime = 1.0 / atmosphericMoistureResidenceTimeSeconds;
@@ -93,6 +91,17 @@ double computeGrossPrecipitationWeights(const planetColumns::PlanetColumns& colu
         grossPrecipitationWeightOut[cellIndex] =
             area * moistureTransport.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
     }
+    if (grossToEvaporationRatioOut != nullptr) {
+        if (!moistureTransport.hasActiveStomatalRecycling) {
+            *grossToEvaporationRatioOut = 1.0;
+        } else {
+            const double totalEvaporation = moistureTransport.totalEvaporationMassFluxKilogramsPerSecond;
+            const double totalGross = moistureTransport.totalPrecipitationMassFluxKilogramsPerSecond;
+            *grossToEvaporationRatioOut = (totalEvaporation > 0.0 && totalGross > 0.0)
+                                              ? std::clamp(totalGross / totalEvaporation, 1.0, 1.8)
+                                              : 1.0;
+        }
+    }
     return moistureTransport.totalPrecipitationMassFluxKilogramsPerSecond;
 }
 
@@ -110,16 +119,22 @@ void distributeAtmosphericPrecipitationMass(
     const double globalCondensateFlux = globalCondensateMassKilograms / std::max(totalSubBoilingArea, 1.0);
 
     std::vector<double> grossPrecipitationWeight;
-    const double totalGrossWeight =
-        computeGrossPrecipitationWeights(columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMask,
-                                         evaporativeFluxKilogramsPerSquareMeter, totalEvaporatedMassKilograms > 0.0,
-                                         globalCondensateFlux, grossPrecipitationWeight, workQueue);
+    double grossToEvaporationRatio = 1.0;
+    const double totalGrossWeight = computeGrossPrecipitationWeights(
+        columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMask,
+        evaporativeFluxKilogramsPerSquareMeter, totalEvaporatedMassKilograms > 0.0, globalCondensateFlux,
+        grossPrecipitationWeight, workQueue, &grossToEvaporationRatio);
     if (erosionClimateOut != nullptr && steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0 &&
         totalSubBoilingArea > 0.0) {
+        const double recycledSteadyGrossVolumeRate =
+            (grossToEvaporationRatio == 1.0)
+                ? steadyPrecipitationVolumeRateCubicMetersPerSecond
+                : (steadyPrecipitationVolumeRateCubicMetersPerSecond * grossToEvaporationRatio);
         erosionClimateOut->subBoilingMask.assign(subBoilingMask.begin(), subBoilingMask.end());
         erosionClimateOut->potentialEvaporationMetersPerSecond.assign(potentialEvaporationMetersPerSecond.begin(),
                                                                       potentialEvaporationMetersPerSecond.end());
         erosionClimateOut->grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+        erosionClimateOut->equilibriumSnowIceFraction.assign(cellCount, 0.0F);
         erosionClimateOut->equilibriumGlacierFraction.assign(cellCount, 0.0F);
         erosionClimateOut->snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -129,7 +144,7 @@ void distributeAtmosphericPrecipitationMass(
             const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
             const double share = totalGrossWeight > 0.0 ? (grossPrecipitationWeight[cellIndex] / totalGrossWeight)
                                                         : (area / totalSubBoilingArea);
-            const double grossRate = (steadyPrecipitationVolumeRateCubicMetersPerSecond * share) / area;
+            const double grossRate = (recycledSteadyGrossVolumeRate * share) / area;
             erosionClimateOut->grossPrecipitationMetersPerSecond[cellIndex] = grossRate;
             const bool subaerialSolidLand =
                 !(columns.waterMassKilograms[cellIndex] > 0.0) &&
@@ -139,6 +154,7 @@ void distributeAtmosphericPrecipitationMass(
                 const double potentialRate = potentialEvaporationMetersPerSecond[cellIndex];
                 const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
                     surfaceTemperature, grossRate, potentialRate);
+                erosionClimateOut->equilibriumSnowIceFraction[cellIndex] = cryosphere.equilibriumSnowIceFraction;
                 erosionClimateOut->equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
                 erosionClimateOut->snowfallMassBalanceMetersPerSecond[cellIndex] =
                     cryosphere.netSnowfallMassBalanceMetersPerSecond;

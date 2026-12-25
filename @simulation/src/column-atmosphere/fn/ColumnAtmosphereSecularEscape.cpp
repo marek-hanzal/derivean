@@ -78,9 +78,12 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
         std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms) / carbonDioxideMolarMassKilogramsPerMole;
     const double nitrogenMoles =
         std::max(0.0, atmosphere.atmosphericNitrogenMassKilograms) / nitrogenMolarMassKilogramsPerMole;
+    const double oxygenMoles =
+        std::max(0.0, atmosphere.atmosphericOxygenMassKilograms) / oxygenMolarMassKilogramsPerMole;
     const double silicateMoles =
         std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms) / silicateVaporMolarMassKilogramsPerMole;
-    const double totalMoles = std::max(waterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles, 1.0e-30);
+    const double totalMoles =
+        std::max(waterMoles + carbonDioxideMoles + nitrogenMoles + oxygenMoles + silicateMoles, 1.0e-30);
 
     double usedWaterExtremeUltravioletFraction = 0.0;
     if (extremeUltravioletFlux > 0.0 && atmosphere.atmosphericWaterVaporMassKilograms > 0.0) {
@@ -155,7 +158,7 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
     const double remainingWaterMoles =
         std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms) / waterMolarMassKilogramsPerMole;
     const double remainingTotalMoles =
-        std::max(remainingWaterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles, 1.0e-30);
+        std::max(remainingWaterMoles + carbonDioxideMoles + nitrogenMoles + oxygenMoles + silicateMoles, 1.0e-30);
     const double totalHeavyMass = std::max(atmosphere.totalAtmosphericGasMassKilograms(), 1.0);
     const double effectiveExobaseTemperatureKelvin = std::max(nominalExobaseTemperatureKelvin, meanSurfaceTemperature);
     const double remainingExtremeUltravioletFraction = std::max(0.0, 1.0 - usedWaterExtremeUltravioletFraction);
@@ -198,6 +201,9 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
     applyHeavyGasEscape(atmosphere.atmosphericNitrogenMassKilograms, atmosphere.cumulativeEscapedNitrogenMassKilograms,
                         std::clamp(nitrogenMoles / remainingTotalMoles, 0.0, 1.0), nitrogenMolarMassKilogramsPerMole,
                         nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperature);
+    applyHeavyGasEscape(atmosphere.atmosphericOxygenMassKilograms, atmosphere.cumulativeEscapedOxygenMassKilograms,
+                        std::clamp(oxygenMoles / remainingTotalMoles, 0.0, 1.0), oxygenMolarMassKilogramsPerMole,
+                        oxygenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperature);
     applyHeavyGasEscape(
         atmosphere.atmosphericSilicateVaporMassKilograms, atmosphere.cumulativeEscapedSilicateVaporMassKilograms,
         std::clamp(silicateMoles / remainingTotalMoles, 0.0, 1.0), silicateVaporMolarMassKilogramsPerMole,

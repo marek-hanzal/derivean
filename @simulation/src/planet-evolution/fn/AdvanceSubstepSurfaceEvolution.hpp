@@ -1,0 +1,28 @@
+#pragma once
+
+#include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
+#include "planet-evolution/schema/PlanetStepInputs.hpp"
+#include "planet-evolution/schema/PlanetStepResult.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
+
+#include <expected>
+#include <string>
+#include <vector>
+
+namespace derivean::simulation::planetEvolution::detail {
+
+struct SubstepSurfaceEvolutionOutput {
+    std::vector<double> substepOceanBasalHeatFlux;
+    double aeolianCraterDiffusivitySquareMetersPerSecond = 0.0;
+    double surfaceTransportedCrustMassKilograms = 0.0;
+};
+
+// Executes the coupled atmosphere, hydrosphere, global biosphere redox, fluvial/coastal/glacial erosion, and aeolian
+// surface transport sub-pipeline in exact physical operator order.
+[[nodiscard]] std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
+    const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
+    PlanetStepResult& resultInOut);
+
+} // namespace derivean::simulation::planetEvolution::detail

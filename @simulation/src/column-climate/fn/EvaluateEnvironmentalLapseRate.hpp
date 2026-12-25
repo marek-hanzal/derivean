@@ -26,8 +26,9 @@ struct TerrestrialCryosphereEquilibrium {
     const double waterMass = std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms);
     const double carbonDioxideMass = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
     const double nitrogenMass = std::max(0.0, atmosphere.atmosphericNitrogenMassKilograms);
+    const double oxygenMass = std::max(0.0, atmosphere.atmosphericOxygenMassKilograms);
     const double silicateVaporMass = std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms);
-    const double totalMass = waterMass + carbonDioxideMass + nitrogenMass + silicateVaporMass;
+    const double totalMass = waterMass + carbonDioxideMass + nitrogenMass + oxygenMass + silicateVaporMass;
     if (!(totalMass > 0.0)) {
         return referenceDryAirSpecificHeatJoulesPerKilogramKelvin;
     }
@@ -35,6 +36,7 @@ struct TerrestrialCryosphereEquilibrium {
         waterMass * atmosphereState::waterVaporSpecificHeatJoulesPerKilogramKelvin +
         carbonDioxideMass * atmosphereState::carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin +
         nitrogenMass * atmosphereState::nitrogenGasSpecificHeatJoulesPerKilogramKelvin +
+        oxygenMass * atmosphereState::oxygenGasSpecificHeatJoulesPerKilogramKelvin +
         silicateVaporMass * atmosphereState::silicateVaporSpecificHeatJoulesPerKilogramKelvin;
     return std::max(weightedHeatCapacity / totalMass, 200.0);
 }

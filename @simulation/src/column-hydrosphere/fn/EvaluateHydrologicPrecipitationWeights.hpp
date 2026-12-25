@@ -37,7 +37,8 @@ namespace derivean::simulation::columnHydrosphere::detail {
     const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
     std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
     std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
-    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue);
+    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue,
+    double* grossToEvaporationRatioOut = nullptr);
 
 // Distributes totalPrecipitableWaterMassKilograms across cool sub-boiling columns using conservative 2D advective
 // atmospheric moisture transport and dimensionless Budyko P_gross - E_pot aridity closure so arid subtropical and

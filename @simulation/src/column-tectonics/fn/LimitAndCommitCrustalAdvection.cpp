@@ -65,9 +65,17 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns, std::s
                                       totals.coarseSiliciclasticDeltaKilograms);
                 columns.fineSiliciclasticMassKilograms[columnIndex] = std::max(
                     0.0, columns.fineSiliciclasticMassKilograms[columnIndex] + totals.fineSiliciclasticDeltaKilograms);
+                columns.soilRegolithMassKilograms[columnIndex] =
+                    std::max(0.0, columns.soilRegolithMassKilograms[columnIndex] + totals.soilRegolithDeltaKilograms);
+                columns.vegetationCarbonMassKilograms[columnIndex] = std::max(
+                    0.0, columns.vegetationCarbonMassKilograms[columnIndex] + totals.vegetationCarbonDeltaKilograms);
                 columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
                     std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] +
                                       totals.crustCarbonateDeltaKilograms);
+                columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
+                    std::clamp(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] +
+                                   totals.biogenicCarbonateDeltaKilograms,
+                               0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
                 columns.evaporiteThicknessMeters[columnIndex] =
                     std::clamp(columns.evaporiteThicknessMeters[columnIndex] +
                                    totals.evaporiteVolumeDeltaCubicMeters * inverseArea,

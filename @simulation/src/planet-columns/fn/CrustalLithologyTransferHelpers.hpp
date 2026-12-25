@@ -1,7 +1,7 @@
 #pragma once
 
-#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -9,14 +9,12 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Stoichiometric CaCO3 / CO2 mass ratio (100.0869 / 44.0095 ~= 2.27421) and reference lithology bulk densities
-// (Morse & Mackenzie 1990; Sclater & Christie 1980; Warren 2010; Paola, Heller & Angevine 1992).
-inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
-inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
-    calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
+// Reference lithology bulk densities (Sclater & Christie 1980; Warren 2010; Paola, Heller & Angevine 1992).
+// Carbonate constants (calciumCarbonateMolarMassKilogramsPerMole, stoichiometricCarbonateMassPerCarbonDioxideMass,
+// carbonateRockDensityKilogramsPerCubicMeter) are canonically defined in SyncBiogenicCarbonateSubpartition.hpp.
 inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2'550.0;
 inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2'400.0;
-inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2710.0;
+inline constexpr double soilRegolithDensityKilogramsPerCubicMeter = 1'450.0;
 inline constexpr double evaporiteSaltDensityKilogramsPerCubicMeter = 2160.0;
 
 // Paola, Heller & Angevine (1992) crystalline-basement mechanical clastic sorting bounds:
@@ -131,25 +129,30 @@ struct SiliciclasticDetachmentSplit {
         edgeDetachedSilicateMassKilograms, erodedFromCover, energySortingFactor, coarseComminutionFraction);
 }
 
-// Strictly enforces coarseSiliciclastic + fineSiliciclastic <= basalt + felsic and zeros lithification when bare.
+// Strictly enforces coarseSiliciclastic + fineSiliciclastic + soilRegolith <= basalt + felsic and zeros lithification
+// when bare.
 inline void clampColumnSiliciclasticSubPartition(PlanetColumns& columns, std::size_t columnIndex) noexcept {
     double coarse = std::max(0.0, columns.coarseSiliciclasticMassKilograms[columnIndex]);
     double fine = std::max(0.0, columns.fineSiliciclasticMassKilograms[columnIndex]);
+    double soil = std::max(0.0, columns.soilRegolithMassKilograms[columnIndex]);
     const double silicateMass = std::max(0.0, columns.basaltMassKilograms[columnIndex]) +
                                 std::max(0.0, columns.felsicMassKilograms[columnIndex]);
-    const double totalSiliciclastic = coarse + fine;
+    const double totalSiliciclastic = coarse + fine + soil;
     if (totalSiliciclastic > silicateMass) {
         if (silicateMass > 0.0) {
             const double scale = silicateMass / totalSiliciclastic;
             coarse = std::min(silicateMass, coarse * scale);
             fine = std::max(0.0, std::min(fine * scale, silicateMass - coarse));
+            soil = std::max(0.0, std::min(soil * scale, silicateMass - coarse - fine));
         } else {
             coarse = 0.0;
             fine = 0.0;
+            soil = 0.0;
         }
     }
     columns.coarseSiliciclasticMassKilograms[columnIndex] = coarse;
     columns.fineSiliciclasticMassKilograms[columnIndex] = fine;
+    columns.soilRegolithMassKilograms[columnIndex] = soil;
     const double carbonateMass =
         computeStoichiometricCarbonateMassKilograms(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
     columns.sedimentLithificationFraction[columnIndex] =
@@ -161,6 +164,7 @@ inline void clampColumnSiliciclasticSubPartition(PlanetColumns& columns, std::si
 inline void clampColumnRockCycleBounds(PlanetColumns& columns, std::size_t columnIndex) noexcept {
     columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
         std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
+    clampBiogenicCarbonateToCrustCarbonate(columns, columnIndex);
     columns.evaporiteThicknessMeters[columnIndex] =
         std::clamp(columns.evaporiteThicknessMeters[columnIndex], 0.0, maximumEvaporiteThicknessMeters);
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] = std::clamp(
@@ -215,6 +219,10 @@ inline void attenuateColumnLithologyOnResurfacing(PlanetColumns& columns, std::s
     const double retention = std::clamp(1.0 - resurfacingFraction, 0.0, 1.0);
     columns.coarseSiliciclasticMassKilograms[columnIndex] *= retention;
     columns.fineSiliciclasticMassKilograms[columnIndex] *= retention;
+    columns.soilRegolithMassKilograms[columnIndex] *= retention;
+    if (columnIndex < columns.biogenicCarbonateCarbonDioxideMassKilograms.size()) {
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] *= retention;
+    }
     columns.evaporiteThicknessMeters[columnIndex] *= retention;
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= retention;
     columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= retention;

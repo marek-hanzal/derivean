@@ -7,6 +7,7 @@ struct AtmosphericRadiativeColumnState {
     double pressurePerKilogram = 0.0;
     double carbonDioxideMassKilograms = 0.0;
     double nitrogenMassKilograms = 0.0;
+    double oxygenMassKilograms = 0.0;
     double effectiveWaterVaporMassKilograms = 0.0;
     double silicateVaporMassKilograms = 0.0;
     double dryHydrostaticPressurePascals = 0.0;
@@ -15,6 +16,7 @@ struct AtmosphericRadiativeColumnState {
     double meanMolarMassKilogramsPerMole = 0.0;
     double carbonDioxideMoleFraction = 0.0;
     double nitrogenMoleFraction = 0.0;
+    double oxygenMoleFraction = 0.0;
     double waterVaporMoleFraction = 0.0;
     double silicateVaporMoleFraction = 0.0;
     double waterVaporPartialPressurePascals = 0.0;

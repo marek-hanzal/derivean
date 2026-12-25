@@ -1,9 +1,11 @@
 #include "column-erosion/fn/PrepareFluvialDrainageAndErodibility.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/fn/ColumnErosionRoutingHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-erosion/fn/EvaluateColumnLithologyErodibility.hpp"
+#include "column-erosion/fn/EvaluateSurfaceErosionLaws.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
@@ -51,6 +53,7 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
 
                 double netRunoff = 0.0;
                 double effectiveErodibility = 0.0;
+                double criticalStreamPowerThreshold = fluvialCriticalStreamPowerThreshold;
                 double surfaceLithologyMultiplier = 0.0;
                 if (!isSubmerged && climateContext.subBoilingMask[cellIndex] != 0U) {
                     const double competence = columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex);
@@ -58,6 +61,15 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                                                                            fluvialFrozenRunoffUpperTemperatureKelvin,
                                                                            columns.surfaceTemperatureKelvin[cellIndex]);
                     if (competence > 0.0 && unfrozenFactor > 0.0) {
+                        const double vegetationBiomassDensity =
+                            columns.parameters.enableBiosphere
+                                ? columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(
+                                      columns, cellIndex)
+                                : 0.0;
+                        const columnBiosphere::ColumnVegetationTraits vegetationTraits =
+                            vegetationBiomassDensity > 0.0
+                                ? columnBiosphere::evaluateColumnVegetationTraits(vegetationBiomassDensity)
+                                : columnBiosphere::ColumnVegetationTraits{};
                         const double grossPrecipitation =
                             std::max(0.0, climateContext.grossPrecipitationMetersPerSecond[cellIndex]);
                         const double potentialEvaporation =
@@ -68,8 +80,8 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                                     std::max(grossPrecipitation,
                                              columnHydrosphere::budykoAridityDenominatorFloorMetersPerSecond),
                                 0.0, columnHydrosphere::maximumBudykoAridityIndex);
-                            const double evaporativeIndex =
-                                columnHydrosphere::evaluateBudykoEvaporativeIndex(aridityIndex);
+                            const double evaporativeIndex = columnHydrosphere::evaluateBudykoEvaporativeIndex(
+                                aridityIndex, vegetationTraits.canopyCoverFraction);
                             netRunoff = grossPrecipitation * (1.0 - evaporativeIndex) * unfrozenFactor;
                         }
                         const auto geometry = evaluateColumnSilicateErosionGeometry(columns, cellIndex, cellArea);
@@ -93,11 +105,18 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                                                     competence * unfrozenFactor * geometry.silicateExposureFraction *
                                                     structuralFactor * lithologyFactor) /
                                                    keelResistanceDenominator;
+                            if (vegetationBiomassDensity > 0.0) {
+                                effectiveErodibility *= evaluateFluvialVegetationErodibilityAttenuation(
+                                    vegetationTraits.canopyCoverFraction, vegetationTraits.rootCohesionFraction);
+                                criticalStreamPowerThreshold *= evaluateFluvialRootCohesionThresholdMultiplier(
+                                    vegetationTraits.rootCohesionFraction);
+                            }
                         }
                     }
                 }
                 workspace.runoffDischargeCubicMetersPerSecond[cellIndex] = cellArea * netRunoff;
                 workspace.fluvialEffectiveErodibilityMetersPerSecond[cellIndex] = effectiveErodibility;
+                workspace.fluvialCriticalStreamPowerThresholds[cellIndex] = criticalStreamPowerThreshold;
                 workspace.fluvialSurfaceLithologyMultiplier[cellIndex] = surfaceLithologyMultiplier;
                 if (netRunoff > 0.0) {
                     localHasRunoff = 1U;

@@ -25,7 +25,12 @@ inline constexpr glm::vec3 aridLimestoneBuffStrataAlbedoRgb{0.46f, 0.39f, 0.29f}
 inline constexpr float aridSandstoneOchreRoughness = 0.86f;
 inline constexpr float aridSandstoneOchreGrainScale = 0.25f;
 
-// Additional USGS Spectral Library v7 (Kokaly et al. 2017) rock-cycle sedimentary, volcanic, and alpine anchors.
+// Additional USGS Spectral Library v7 (Kokaly et al. 2017) rock-cycle sedimentary, volcanic, and alpine anchors, plus
+// pre-GOE anoxic drab gray-olive sandstone & regolith anchors (Rye & Holland 1998, Am. J. Sci. 298; docs/credits.md).
+inline constexpr glm::vec3 anoxicDrabSandstoneAlbedoRgb{0.31f, 0.315f, 0.28f};
+inline constexpr glm::vec3 anoxicAridLateriteDrabAlbedoRgb{0.27f, 0.275f, 0.25f};
+inline constexpr double redbedOxygenationLowerPascals = 50.0;
+inline constexpr double redbedOxygenationUpperPascals = 2'000.0;
 inline constexpr glm::vec3 redbedSandstoneAlbedoRgb{0.48f, 0.20f, 0.11f};
 inline constexpr glm::vec3 buffQuartzSandstoneAlbedoRgb{0.54f, 0.45f, 0.31f};
 inline constexpr glm::vec3 aridVariegatedShaleAlbedoRgb{0.31f, 0.22f, 0.19f};
@@ -34,6 +39,14 @@ inline constexpr float sedimentaryShaleRoughness = 0.84f;
 inline constexpr float sedimentaryShaleGrainScale = 0.20f;
 inline constexpr glm::vec3 paleLimestoneChalkAlbedoRgb{0.62f, 0.60f, 0.54f};
 inline constexpr glm::vec3 weatheredKarstLimestoneAlbedoRgb{0.44f, 0.45f, 0.46f};
+// Biogenic aragonite coral-sand reef seabed (Kleypas et al. 1999; feeds Pope & Fry 1997 turquoise lagoons) and
+// uplifted fossiliferous reef limestone/chalk outcrops (Kokaly et al. 2017 USGS Spectral Library v7 calcite/aragonite).
+inline constexpr glm::vec3 biogenicReefCoralSandAlbedoRgb{0.68f, 0.65f, 0.56f};
+inline constexpr float biogenicReefCoralSandRoughness = 0.84f;
+inline constexpr float biogenicReefCoralSandGrainScale = 0.22f;
+inline constexpr glm::vec3 fossilReefLimestoneAlbedoRgb{0.66f, 0.63f, 0.56f};
+inline constexpr double submergedReefOpticsFullDepthMeters = 25.0;
+inline constexpr double submergedReefOpticsCutoffDepthMeters = 65.0;
 inline constexpr float limestoneBedrockRoughness = 0.78f;
 inline constexpr float limestoneBedrockGrainScale = 0.28f;
 inline constexpr glm::vec3 evaporiteSaltPolygonAlbedoRgb{0.76f, 0.74f, 0.70f};
@@ -62,6 +75,22 @@ inline constexpr float maficVolcanicBlackSandGrainScale = 0.10f;
 inline constexpr glm::vec3 humidAlluvialLoamAlbedoRgb{0.175f, 0.148f, 0.115f};
 inline constexpr float humidAlluvialLoamRoughness = 0.74f;
 inline constexpr float humidAlluvialLoamGrainScale = 0.22f;
+
+// Continuous pedogenic organic loam and matte terrestrial foliage groundcover linear sRGB anchors (Kokaly et al. 2017;
+// Bonan 2008; Betts 2000; docs/credits.md). Strictly matte dielectric roughness (~0.90-0.92, zero plastic specular).
+inline constexpr glm::vec3 organicHumusSoilAlbedoRgb{0.088f, 0.068f, 0.048f};
+inline constexpr float organicHumusSoilRoughness = 0.90f;
+inline constexpr float organicHumusSoilGrainScale = 0.30f;
+
+inline constexpr glm::vec3 tundraMossLichenAlbedoRgb{0.135f, 0.145f, 0.092f};
+inline constexpr glm::vec3 humidMeadowGrassAlbedoRgb{0.082f, 0.148f, 0.046f};
+inline constexpr glm::vec3 semiAridSteppeGrassAlbedoRgb{0.210f, 0.175f, 0.082f};
+inline constexpr glm::vec3 borealConiferCanopyAlbedoRgb{0.032f, 0.062f, 0.042f};
+inline constexpr glm::vec3 temperateWoodlandCanopyAlbedoRgb{0.040f, 0.088f, 0.032f};
+inline constexpr float vegetationGroundcoverRoughness = 0.92f;
+inline constexpr float vegetationGroundcoverGrainScale = 0.36f;
+inline constexpr double vegetationCliffSuppressionSlopeLowerGradient = 0.49; // ~26 deg
+inline constexpr double vegetationCliffSuppressionSlopeUpperGradient = 0.70; // ~35 deg
 
 inline constexpr glm::vec3 aridEvaporitePlayaAlbedoRgb{0.68f, 0.655f, 0.615f};
 inline constexpr float aridEvaporitePlayaGrainScale = 0.05f;

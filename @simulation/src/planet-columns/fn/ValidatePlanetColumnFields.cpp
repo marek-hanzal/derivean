@@ -42,6 +42,9 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
     const double siliciclasticSubPartitionLimitKilograms =
         silicateCrustMassKilograms + 1.0e-9 * std::max(silicateCrustMassKilograms, 1.0);
+    const double crustCarbonateMassKilograms = columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex];
+    const double biogenicCarbonateLimitKilograms =
+        crustCarbonateMassKilograms + 1.0e-9 * std::max(crustCarbonateMassKilograms, 1.0);
     const bool fieldsValid =
         std::isfinite(columns.mantleMassKilograms[columnIndex]) && (columns.mantleMassKilograms[columnIndex] > 0.0) &&
         std::isfinite(columns.basaltMassKilograms[columnIndex]) && columns.basaltMassKilograms[columnIndex] >= 0.0 &&
@@ -50,10 +53,16 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         columns.coarseSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.fineSiliciclasticMassKilograms[columnIndex]) &&
         columns.fineSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
-        (columns.coarseSiliciclasticMassKilograms[columnIndex] + columns.fineSiliciclasticMassKilograms[columnIndex]) <=
-            siliciclasticSubPartitionLimitKilograms &&
-        std::isfinite(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) &&
-        columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.soilRegolithMassKilograms[columnIndex]) &&
+        columns.soilRegolithMassKilograms[columnIndex] >= 0.0 &&
+        (columns.coarseSiliciclasticMassKilograms[columnIndex] + columns.fineSiliciclasticMassKilograms[columnIndex] +
+         columns.soilRegolithMassKilograms[columnIndex]) <= siliciclasticSubPartitionLimitKilograms &&
+        std::isfinite(columns.vegetationCarbonMassKilograms[columnIndex]) &&
+        columns.vegetationCarbonMassKilograms[columnIndex] >= 0.0 && std::isfinite(crustCarbonateMassKilograms) &&
+        crustCarbonateMassKilograms >= 0.0 &&
+        std::isfinite(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex]) &&
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] >= 0.0 &&
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] <= biogenicCarbonateLimitKilograms &&
         std::isfinite(columns.evaporiteThicknessMeters[columnIndex]) &&
         columns.evaporiteThicknessMeters[columnIndex] >= 0.0 &&
         columns.evaporiteThicknessMeters[columnIndex] <= maximumEvaporiteThicknessMeters &&

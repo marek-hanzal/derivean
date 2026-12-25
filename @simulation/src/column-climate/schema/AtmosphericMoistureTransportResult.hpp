@@ -11,6 +11,7 @@ struct AtmosphericMoistureTransportResult {
     double totalEvaporationMassFluxKilogramsPerSecond = 0.0;
     double totalPrecipitationMassFluxKilogramsPerSecond = 0.0;
     double relativeMassConservationError = 0.0;
+    bool hasActiveStomatalRecycling = false;
 };
 
 } // namespace derivean::simulation::columnClimate

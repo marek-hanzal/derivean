@@ -93,7 +93,7 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         trialAtmosphere.atmosphericCarbonDioxideMassKilograms = trialCarbonDioxideMassKilograms;
         const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
             trialAtmosphere.atmosphericCarbonDioxideMassKilograms, trialAtmosphere.atmosphericNitrogenMassKilograms,
-            trialAtmosphere.atmosphericSilicateVaporMassKilograms);
+            trialAtmosphere.atmosphericSilicateVaporMassKilograms, trialAtmosphere.atmosphericOxygenMassKilograms);
 
         // Scan a 16-segment coarse grid across [150, 647.096] K to isolate the lowest physical radiative-equilibrium
         // root bracket (robust against any residual critical-point or cloud non-monotonicity), then refine via
@@ -181,6 +181,7 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         const double continentalRate =
             continentalLiquidGate * continentalWeatheringReferenceRateKilogramsPerYear * areaScale *
             (surface.continentalAreaFraction / continentalWeatheringReferenceLandFraction) *
+            surface.continentalBioticWeatheringMultiplier *
             std::pow(pressureRatio, continentalWeatheringPressureExponent) * continentalThermalFactor;
 
         const double seafloorThermalFactor = std::exp(std::clamp(

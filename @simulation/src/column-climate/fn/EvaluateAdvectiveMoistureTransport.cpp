@@ -90,6 +90,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     detail::PreparedMoistureTransportFields prepared{};
     detail::prepareMoistureTransportFields(columns, surfaceWindField, bedrockElevationMeters, subBoilingMask,
                                            isotropicControl, prepared, activeWorkQueue);
+    result.hasActiveStomatalRecycling = prepared.hasActiveStomatalRecycling;
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
@@ -122,7 +123,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                     continue;
                 }
                 const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                double diagonalSum = cellArea * prepared.rainoutRatePerSecond[index];
+                double diagonalSum = cellArea * prepared.netRainoutRatePerSecond[index];
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
                 std::uint8_t activeSlotCount = 0U;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -169,6 +170,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, false, activeWorkQueue,
         detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations));
 
+    std::vector<double> netPrecipitationRate(cellCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -176,6 +178,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                 if (!useFullMask && subBoilingMask[index] == 0U) {
                     result.columnPrecipitableWaterKilogramsPerSquareMeter[index] = 0.0;
                     result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[index] = 0.0;
+                    netPrecipitationRate[index] = 0.0;
                     continue;
                 }
                 const double rawPrecipitableWater = result.columnPrecipitableWaterKilogramsPerSquareMeter[index];
@@ -184,16 +187,19 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                 result.columnPrecipitableWaterKilogramsPerSquareMeter[index] = clampedPrecipitableWater;
                 result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[index] =
                     prepared.rainoutRatePerSecond[index] * clampedPrecipitableWater;
+                netPrecipitationRate[index] = prepared.netRainoutRatePerSecond[index] * clampedPrecipitableWater;
             }
         });
 
-    const double rawTotalPrecipitationMassFlux = computeDeterministicAreaWeightedFluxSum(
-        grid, subBoilingMask, result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond, activeWorkQueue);
+    // Conservation balance holds strictly on net atmospheric sink sum(A_i * lambda_net_i * W_i) == sum(A_i * E_i);
+    // stomatal ET recycling over vegetated land raises gross inland precipitation while conserving 100% of H2O.
+    const double rawTotalNetPrecipitationMassFlux =
+        computeDeterministicAreaWeightedFluxSum(grid, subBoilingMask, netPrecipitationRate, activeWorkQueue);
     result.relativeMassConservationError =
-        std::abs(rawTotalPrecipitationMassFlux - totalEvaporationMassFlux) / totalEvaporationMassFlux;
+        std::abs(rawTotalNetPrecipitationMassFlux - totalEvaporationMassFlux) / totalEvaporationMassFlux;
 
-    if (rawTotalPrecipitationMassFlux > 0.0 && std::isfinite(rawTotalPrecipitationMassFlux)) {
-        const double conservationScale = totalEvaporationMassFlux / rawTotalPrecipitationMassFlux;
+    if (rawTotalNetPrecipitationMassFlux > 0.0 && std::isfinite(rawTotalNetPrecipitationMassFlux)) {
+        const double conservationScale = totalEvaporationMassFlux / rawTotalNetPrecipitationMassFlux;
         planetColumns::dispatchDeterministicChunks(
             cellCount, cellChunkSize, activeWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {

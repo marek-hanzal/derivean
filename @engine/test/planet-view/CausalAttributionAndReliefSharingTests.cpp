@@ -1,5 +1,5 @@
-// Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology
-// diagnostic layer test suite (604 lines).
+// Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology/
+// biosphere diagnostic layer test suite (654 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -56,6 +56,7 @@ namespace {
         attribution.coarseSiliciclasticThicknessMeters,
         attribution.fineSiliciclasticThicknessMeters,
         attribution.carbonateThicknessMeters,
+        attribution.biogenicCarbonateThicknessMeters,
         attribution.evaporiteThicknessMeters,
         attribution.sedimentLithificationFraction,
         attribution.maficVolcanicEdificeThicknessMeters,
@@ -81,6 +82,14 @@ namespace {
         attribution.oceanHeatConvergenceWattsPerSquareMeter,
         attribution.sandAccumulationPotential,
         attribution.deflationLagPotential,
+        attribution.oxygenPartialPressurePascals,
+        attribution.ozoneColumnDobsonUnits,
+        attribution.buriedOrganicCarbonMassKilograms,
+        attribution.crustalOxidizedOxygenMassKilograms,
+        attribution.soilThicknessMeters,
+        attribution.vegetationBiomassKilogramsPerSquareMeter,
+        attribution.leafAreaIndex,
+        attribution.canopyCoverFraction,
         attribution.canyonWallExposure,
         attribution.seaCliffExposureWeight,
         attribution.duneSandWeight,
@@ -156,6 +165,9 @@ namespace {
     const auto sedimentLayer = surfaceExplorer::buildSedimentCoverDiagnosticLayer(&columns, cellCount);
     const auto volcanicLayer = surfaceExplorer::buildVolcanicEdificesDiagnosticLayer(&columns, cellCount);
     const auto glacialLayer = surfaceExplorer::buildGlacialErosionDiagnosticLayer(&columns, cellCount);
+    const auto soilLayer = surfaceExplorer::buildSoilThicknessDiagnosticLayer(&columns, cellCount);
+    const auto biomassLayer = surfaceExplorer::buildVegetationBiomassDiagnosticLayer(&columns, cellCount);
+    const auto biogenicCarbonateLayer = surfaceExplorer::buildBiogenicCarbonateDiagnosticLayer(&columns, cellCount);
 
     const auto layerValid = [cellCount](const surfaceExplorer::DiagnosticSurfaceLayerData& layer) noexcept {
         if (layer.colorsAndScalars.size() != cellCount || !std::isfinite(layer.minimumValue) ||
@@ -167,15 +179,29 @@ namespace {
         });
     };
     const bool allValid = layerValid(precipitationLayer) && layerValid(aridityLayer) && layerValid(sedimentLayer) &&
-                          layerValid(volcanicLayer) && layerValid(glacialLayer);
+                          layerValid(volcanicLayer) && layerValid(glacialLayer) && layerValid(soilLayer) &&
+                          layerValid(biomassLayer) && layerValid(biogenicCarbonateLayer);
     const bool orderedSediment =
-        sedimentLayer.colorsAndScalars[landCell].w > 200.0f && sedimentLayer.colorsAndScalars[oceanCell].w == 0.0f;
+        sedimentLayer.colorsAndScalars[landCell].w > 200.0f && sedimentLayer.colorsAndScalars[oceanCell].w < 30.0f;
     const bool orderedVolcanic = std::abs(volcanicLayer.colorsAndScalars[landCell].w - 1'850.0f) < 1.0f &&
                                  volcanicLayer.colorsAndScalars[oceanCell].w == 0.0f;
     const bool orderedGlacial = std::abs(glacialLayer.colorsAndScalars[landCell].w - 420.0f) < 1.0f &&
                                 glacialLayer.colorsAndScalars[oceanCell].w == 0.0f;
-    if (!allValid || !orderedSediment || !orderedVolcanic || !orderedGlacial ||
-        !(precipitationLayer.maximumValue > 0.0) || !(aridityLayer.maximumValue >= aridityLayer.minimumValue)) {
+    const bool orderedSoil = std::abs(soilLayer.colorsAndScalars[landCell].w - 0.85f) < 1.0e-2f &&
+                             soilLayer.colorsAndScalars[oceanCell].w == 0.0f;
+    const bool orderedBiomass = std::abs(biomassLayer.colorsAndScalars[landCell].w - 8.5f) < 1.0e-2f &&
+                                biomassLayer.colorsAndScalars[oceanCell].w == 0.0f;
+    const bool orderedBiogenicCarbonate =
+        std::abs(biogenicCarbonateLayer.colorsAndScalars[landCell].w - 20.0f) < 1.0e-1f &&
+        std::abs(biogenicCarbonateLayer.colorsAndScalars[oceanCell].w - 12.0f) < 1.0e-1f;
+    const auto zeroBiogenicLayer = surfaceExplorer::buildBiogenicCarbonateDiagnosticLayer(nullptr, 3U);
+    const glm::vec3 zeroBiogenicStop = surfaceExplorer::detail::biogenicCarbonatePaletteStops.front();
+    const bool zeroBiogenicNeutralDark =
+        zeroBiogenicLayer.colorsAndScalars.size() == 3U && zeroBiogenicLayer.maximumValue == 0.0 &&
+        glm::length(glm::vec3{zeroBiogenicLayer.colorsAndScalars[0U]} - zeroBiogenicStop) < 1.0e-5f;
+    if (!allValid || !orderedSediment || !orderedVolcanic || !orderedGlacial || !orderedSoil || !orderedBiomass ||
+        !orderedBiogenicCarbonate || !zeroBiogenicNeutralDark || !(precipitationLayer.maximumValue > 0.0) ||
+        !(aridityLayer.maximumValue >= aridityLayer.minimumValue)) {
         std::fprintf(stderr,
                      "[FAIL] CausalAttributionAndReliefSharingTests: diagnostic layer check failed "
                      "(sediment=%.1f/%.1f volcanic=%.1f/%.1f glacial=%.1f/%.1f precipitationMaximum=%.1f)\n",
@@ -308,8 +334,13 @@ bool checkCausalAttributionAndReliefSharing() {
     columns->atmosphere.surfacePressurePascals = 101'325.0;
     columns->atmosphere.scaleHeightMeters = 8'400.0;
     columns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+    columns->atmosphere.atmosphericOxygenMassKilograms = 1.15e18;
     columns->atmosphere.atmosphericCarbonDioxideMassKilograms = 2.0e15;
     columns->atmosphere.atmosphericWaterVaporMassKilograms = 1.2e16;
+    columns->atmosphere.oxygenPartialPressurePascals = 21'223.0;
+    columns->atmosphere.ozoneColumnDobsonUnits = 300.0;
+    columns->atmosphere.buriedOrganicCarbonMassKilograms = 1.2e19;
+    columns->atmosphere.crustalOxidizedOxygenMassKilograms = 3.0e19;
 
     const auto& grid = *columns->grid;
     const std::uint32_t cellCount = columns->columnCount();
@@ -341,14 +372,19 @@ bool checkCausalAttributionAndReliefSharing() {
         columns->fineSiliciclasticMassKilograms[cellIndex] =
             isLand ? (90.0 * area * simulation::planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter) : 0.0;
         columns->crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-            isLand ? ((50.0 * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
-                      simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass)
-                   : 0.0;
+            ((isLand ? 50.0 : 25.0) * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+            simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
+        columns->biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] =
+            ((isLand ? 20.0 : 12.0) * area * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+            simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
         columns->evaporiteThicknessMeters[cellIndex] = isLand ? 3.5 : 0.0;
         columns->sedimentLithificationFraction[cellIndex] = isLand ? 0.85 : 0.0;
         columns->maficVolcanicEdificeThicknessMeters[cellIndex] = isLand ? 1'200.0 : 0.0;
         columns->felsicVolcanicEdificeThicknessMeters[cellIndex] = isLand ? 650.0 : 0.0;
         columns->glacialErosionDepthMeters[cellIndex] = isLand ? 420.0 : 0.0;
+        columns->soilRegolithMassKilograms[cellIndex] =
+            isLand ? (0.85 * area * simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter) : 0.0;
+        columns->vegetationCarbonMassKilograms[cellIndex] = isLand ? (8.5 * area) : 0.0;
         columns->impactCraters.cellImpactFluencePerSquareKilometer[cellIndex] = 1.25f;
         columns->impactCraters.cellImpactBurialDepthMeters[cellIndex] = 12.0f;
         if (isLand && grid.cellDirections[cellIndex].coordinateX > grid.cellDirections[landCell].coordinateX) {
@@ -488,25 +524,35 @@ bool checkCausalAttributionAndReliefSharing() {
         const auto& ocean = *oceanReading.surfaceAttribution;
         const double summedStageDelta = land.tectonicReliefDeltaMeters + land.fluvialReliefDeltaMeters +
                                         land.glacialVolcanicReliefDeltaMeters + land.coastalAeolianReliefDeltaMeters;
-        const bool landValuesMatch = allCausalFieldsFinite(land) && allCausalFieldsFinite(ocean) &&
-                                     std::abs(land.macroElevationMeters - 850.0) < 1.0e-3 &&
-                                     std::abs(land.flexuralDeflectionMeters - 140.0) < 1.0e-3 &&
-                                     std::abs(land.multiscaleReliefDeltaMeters - summedStageDelta) < 1.0e-6 &&
-                                     std::abs(land.coarseSiliciclasticThicknessMeters - 180.0) < 1.0e-2 &&
-                                     std::abs(land.fineSiliciclasticThicknessMeters - 90.0) < 1.0e-2 &&
-                                     std::abs(land.carbonateThicknessMeters - 50.0) < 1.0e-2 &&
-                                     std::abs(land.evaporiteThicknessMeters - 3.5) < 1.0e-3 &&
-                                     std::abs(land.sedimentLithificationFraction - 0.85) < 1.0e-3 &&
-                                     std::abs(land.maficVolcanicEdificeThicknessMeters - 1'200.0) < 1.0e-2 &&
-                                     std::abs(land.felsicVolcanicEdificeThicknessMeters - 650.0) < 1.0e-2 &&
-                                     std::abs(land.glacialErosionDepthMeters - 420.0) < 1.0e-2 &&
-                                     std::abs(land.plateSpeedMetersPerSecond - 5.0e-9) < 1.0e-12 &&
-                                     std::abs(land.impactFluencePerSquareKilometer - 1.25) < 1.0e-3 &&
-                                     std::abs(land.impactBurialDepthMeters - 12.0) < 1.0e-3 &&
-                                     land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
-                                     std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
-                                     land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 &&
-                                     land.surfaceRoughness <= 1.0;
+        const bool landValuesMatch =
+            allCausalFieldsFinite(land) && allCausalFieldsFinite(ocean) &&
+            std::abs(land.macroElevationMeters - 850.0) < 1.0e-3 &&
+            std::abs(land.flexuralDeflectionMeters - 140.0) < 1.0e-3 &&
+            std::abs(land.multiscaleReliefDeltaMeters - summedStageDelta) < 1.0e-6 &&
+            std::abs(land.coarseSiliciclasticThicknessMeters - 180.0) < 1.0e-2 &&
+            std::abs(land.fineSiliciclasticThicknessMeters - 90.0) < 1.0e-2 &&
+            std::abs(land.carbonateThicknessMeters - 50.0) < 1.0e-2 &&
+            std::abs(land.biogenicCarbonateThicknessMeters - 20.0) < 1.0e-2 &&
+            std::abs(ocean.biogenicCarbonateThicknessMeters - 12.0) < 1.0e-2 &&
+            std::abs(land.evaporiteThicknessMeters - 3.5) < 1.0e-3 &&
+            std::abs(land.sedimentLithificationFraction - 0.85) < 1.0e-3 &&
+            std::abs(land.maficVolcanicEdificeThicknessMeters - 1'200.0) < 1.0e-2 &&
+            std::abs(land.felsicVolcanicEdificeThicknessMeters - 650.0) < 1.0e-2 &&
+            std::abs(land.glacialErosionDepthMeters - 420.0) < 1.0e-2 &&
+            std::abs(land.plateSpeedMetersPerSecond - 5.0e-9) < 1.0e-12 &&
+            std::abs(land.impactFluencePerSquareKilometer - 1.25) < 1.0e-3 &&
+            std::abs(land.impactBurialDepthMeters - 12.0) < 1.0e-3 &&
+            std::abs(land.oxygenPartialPressurePascals - 21'223.0) < 1.0e-3 &&
+            std::abs(land.ozoneColumnDobsonUnits - 300.0) < 1.0e-3 &&
+            std::abs(land.buriedOrganicCarbonMassKilograms - 1.2e19) < 1.0e12 &&
+            std::abs(land.crustalOxidizedOxygenMassKilograms - 3.0e19) < 1.0e12 &&
+            std::abs(land.soilThicknessMeters - 0.85) < 1.0e-2 &&
+            std::abs(land.vegetationBiomassKilogramsPerSquareMeter - 8.5) < 1.0e-2 && land.leafAreaIndex > 6.0 &&
+            land.canopyCoverFraction > 0.90 && ocean.soilThicknessMeters == 0.0 &&
+            ocean.vegetationBiomassKilogramsPerSquareMeter == 0.0 && ocean.leafAreaIndex == 0.0 &&
+            ocean.canopyCoverFraction == 0.0 && land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
+            std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
+            land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 && land.surfaceRoughness <= 1.0;
         if (!landValuesMatch) {
             std::fprintf(stderr,
                          "[FAIL] CausalAttributionAndReliefSharingTests: land/ocean causal value mismatch "
@@ -572,12 +618,16 @@ bool checkCausalAttributionAndReliefSharing() {
             const auto wetCoastal = planetView::buildSurfaceCausalAttribution(snapshot, wetCoastalDirection);
             const double minimumOceanWave = std::min(firstWaveMeters, secondWaveMeters);
             if (!wetCoastal || !(wetCoastal->waterDepthMeters > 0.0) ||
-                !(wetCoastal->significantWaveHeightMeters >= minimumOceanWave * 0.99)) {
+                !(wetCoastal->significantWaveHeightMeters >= minimumOceanWave * 0.99) ||
+                wetCoastal->soilThicknessMeters != 0.0 || wetCoastal->vegetationBiomassKilogramsPerSquareMeter != 0.0 ||
+                wetCoastal->leafAreaIndex != 0.0 || wetCoastal->canopyCoverFraction != 0.0) {
                 std::fprintf(stderr,
-                             "[FAIL] CausalAttributionAndReliefSharingTests: submerged coastal wave diluted by land "
-                             "(depth=%.2f wave=%.3f minCornerWave=%.3f)\n",
+                             "[FAIL] CausalAttributionAndReliefSharingTests: submerged coastal attribution failed "
+                             "(depth=%.2f wave=%.3f minCornerWave=%.3f soil=%.3f biomass=%.3f)\n",
                              wetCoastal ? wetCoastal->waterDepthMeters : -1.0,
-                             wetCoastal ? wetCoastal->significantWaveHeightMeters : -1.0, minimumOceanWave);
+                             wetCoastal ? wetCoastal->significantWaveHeightMeters : -1.0, minimumOceanWave,
+                             wetCoastal ? wetCoastal->soilThicknessMeters : -1.0,
+                             wetCoastal ? wetCoastal->vegetationBiomassKilogramsPerSquareMeter : -1.0);
                 return false;
             }
             verifiedDryCoastalGating = true;

@@ -91,8 +91,10 @@ ImpactAtmosphericErosionResult applyImpactAtmosphericErosionKernel(
     const double removedWater = atmosphere.atmosphericWaterVaporMassKilograms * removeFraction;
     const double removedCarbonDioxide = atmosphere.atmosphericCarbonDioxideMassKilograms * removeFraction;
     const double removedNitrogen = atmosphere.atmosphericNitrogenMassKilograms * removeFraction;
+    const double removedOxygen = atmosphere.atmosphericOxygenMassKilograms * removeFraction;
     const double removedSilicate = atmosphere.atmosphericSilicateVaporMassKilograms * removeFraction;
-    const double actualRemovedMass = removedWater + removedCarbonDioxide + removedNitrogen + removedSilicate;
+    const double actualRemovedMass =
+        removedWater + removedCarbonDioxide + removedNitrogen + removedOxygen + removedSilicate;
     if (!(actualRemovedMass > 0.0)) {
         return result;
     }
@@ -107,18 +109,21 @@ ImpactAtmosphericErosionResult applyImpactAtmosphericErosionKernel(
         removedWater * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanAtmosphereTemperature) +
         removedCarbonDioxide * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * meanAtmosphereTemperature +
         removedNitrogen * nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanAtmosphereTemperature +
+        removedOxygen * oxygenGasSpecificHeatJoulesPerKilogramKelvin * meanAtmosphereTemperature +
         removedSilicate * computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(meanAtmosphereTemperature);
     const double clampedRemovedEnergy = std::min(removedEnthalpy, atmosphere.volatileAndAtmosphereInternalEnergyJoules);
 
     atmosphere.atmosphericWaterVaporMassKilograms -= removedWater;
     atmosphere.atmosphericCarbonDioxideMassKilograms -= removedCarbonDioxide;
     atmosphere.atmosphericNitrogenMassKilograms -= removedNitrogen;
+    atmosphere.atmosphericOxygenMassKilograms -= removedOxygen;
     atmosphere.atmosphericSilicateVaporMassKilograms -= removedSilicate;
     atmosphere.volatileAndAtmosphereInternalEnergyJoules -= clampedRemovedEnergy;
 
     atmosphere.cumulativeEscapedWaterMassKilograms += removedWater;
     atmosphere.cumulativeEscapedCarbonDioxideMassKilograms += removedCarbonDioxide;
     atmosphere.cumulativeEscapedNitrogenMassKilograms += removedNitrogen;
+    atmosphere.cumulativeEscapedOxygenMassKilograms += removedOxygen;
     atmosphere.cumulativeEscapedSilicateVaporMassKilograms += removedSilicate;
     atmosphere.cumulativeEscapedAtmosphericEnergyJoules += clampedRemovedEnergy;
 

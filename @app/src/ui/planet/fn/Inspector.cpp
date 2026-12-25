@@ -108,11 +108,18 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         if (columns->parameters.enableAtmosphere && atmosphere.surfacePressurePascals > 0.0) {
             const double totalPressure = atmosphere.surfacePressurePascals;
             atmosphereRows += row("Surface pressure", formatAtmosphericPressure(totalPressure));
-            atmosphereRows += row("CO₂ / H₂O / N₂",
-                                  std::format("{:.1f}% / {:.1f}% / {:.1f}%",
+            atmosphereRows += row("CO₂ / H₂O / N₂ / O₂",
+                                  std::format("{:.1f}% / {:.1f}% / {:.1f}% / {:.1f}%",
                                               (atmosphere.carbonDioxidePartialPressurePascals / totalPressure) * 100.0,
                                               (atmosphere.waterVaporPartialPressurePascals / totalPressure) * 100.0,
-                                              (atmosphere.nitrogenPartialPressurePascals / totalPressure) * 100.0));
+                                              (atmosphere.nitrogenPartialPressurePascals / totalPressure) * 100.0,
+                                              (atmosphere.oxygenPartialPressurePascals / totalPressure) * 100.0));
+            atmosphereRows += row("Oxygen (O₂) / Ozone (O₃)",
+                                  std::format("{} · {:.1f} DU",
+                                              atmosphere.oxygenPartialPressurePascals > 0.0
+                                                  ? formatAtmosphericPressure(atmosphere.oxygenPartialPressurePascals)
+                                                  : std::string{"0 Pa"},
+                                              atmosphere.ozoneColumnDobsonUnits));
             if (atmosphere.silicateVaporPartialPressurePascals > 1.0) {
                 atmosphereRows +=
                     row("Silicate vapor",
@@ -136,6 +143,12 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
             }
             atmosphereRows +=
                 row("Carbonate CO₂", std::format("{:.2e} kg", atmosphere.crustCarbonateCarbonDioxideMassKilograms));
+            if (columns->parameters.enableBiosphere || atmosphere.buriedOrganicCarbonMassKilograms > 0.0 ||
+                atmosphere.crustalOxidizedOxygenMassKilograms > 0.0) {
+                atmosphereRows += row("Buried C / Oxid. O₂",
+                                      std::format("{:.2e} / {:.2e} kg", atmosphere.buriedOrganicCarbonMassKilograms,
+                                                  atmosphere.crustalOxidizedOxygenMassKilograms));
+            }
         } else {
             atmosphereRows += row("Surface pressure", "Vacuum");
         }

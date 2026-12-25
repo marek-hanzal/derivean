@@ -76,6 +76,23 @@ void accumulateAtmosphereSummary(columnAtmosphere::ColumnAtmosphereStepSummary& 
     destination.spaceEscapedMassKilograms += increment.spaceEscapedMassKilograms;
 }
 
+void accumulateBiosphereSummary(columnBiosphere::ColumnBiosphereStepSummary& destination,
+                                const columnBiosphere::ColumnBiosphereStepSummary& increment) noexcept {
+    destination.habitableSunlitOceanFraction = increment.habitableSunlitOceanFraction;
+    destination.subaerialLandFraction = increment.subaerialLandFraction;
+    destination.buriedOrganicCarbonMassKilograms += increment.buriedOrganicCarbonMassKilograms;
+    destination.terrestrialBuriedOrganicCarbonMassKilograms += increment.terrestrialBuriedOrganicCarbonMassKilograms;
+    destination.oxygenProducedMassKilograms += increment.oxygenProducedMassKilograms;
+    destination.volcanicAndCrustalOxygenTitratedMassKilograms +=
+        increment.volcanicAndCrustalOxygenTitratedMassKilograms;
+    destination.oxidativeWeatheringCarbonMassKilograms += increment.oxidativeWeatheringCarbonMassKilograms;
+    destination.subductedRedoxCarbonDioxideMassKilograms += increment.subductedRedoxCarbonDioxideMassKilograms;
+    destination.meanLandSoilThicknessMeters = increment.meanLandSoilThicknessMeters;
+    destination.meanLandBiomassCarbonDensityKilogramsPerSquareMeter =
+        increment.meanLandBiomassCarbonDensityKilogramsPerSquareMeter;
+    destination.vegetatedLandFraction = increment.vegetatedLandFraction;
+}
+
 void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummary& destination,
                                   const columnHydrosphere::ColumnHydrosphereStepSummary& increment) noexcept {
     destination.activeWetBasinCount = increment.activeWetBasinCount;

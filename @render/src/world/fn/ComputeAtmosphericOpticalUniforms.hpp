@@ -37,13 +37,14 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const double carbonDioxideFraction =
         std::clamp(atmosphere.carbonDioxidePartialPressurePascals / totalPressure, 0.0, 1.0);
     const double nitrogenFraction = std::clamp(atmosphere.nitrogenPartialPressurePascals / totalPressure, 0.0, 1.0);
+    const double oxygenFraction = std::clamp(atmosphere.oxygenPartialPressurePascals / totalPressure, 0.0, 1.0);
     const double silicateFraction =
         std::clamp(atmosphere.silicateVaporPartialPressurePascals / totalPressure, 0.0, 1.0);
 
     // Composition-weighted molecular Rayleigh scattering cross-section relative to N2 scaled by P / (mu * g).
     const double rayleighMultiplier = simulation::atmosphereState::computeRayleighColumnMultiplier(
         totalPressure, surfaceGravityMetersPerSecondSquared, atmosphere.meanMolarMassKilogramsPerMole, nitrogenFraction,
-        carbonDioxideFraction, waterFraction, silicateFraction);
+        carbonDioxideFraction, waterFraction, silicateFraction, oxygenFraction);
     const glm::vec3 rayleighOpticalDepth = earthReferenceRayleighOpticalDepth * static_cast<float>(rayleighMultiplier);
 
     // Partition total condensate Mie optical depth cleanly between shallow ground fog and upper-atmosphere Mie.
@@ -93,16 +94,15 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         glm::mix(neutralCloudSpectrum, silicateCondensateSpectrum, silicateSpectrumBlend) *
         static_cast<float>(totalUpperMieScalar);
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
-    const glm::vec3 condensateAbsorption =
-        glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate);
-    const glm::vec3 fogVerticalOpticalDepth{static_cast<float>(totalFogOpticalDepth)};
-    const glm::vec3 totalVerticalExtinction =
-        rayleighOpticalDepth + mieOpticalDepth + fogVerticalOpticalDepth + condensateAbsorption;
-    const double meanVerticalOpticalDepth =
-        (static_cast<double>(totalVerticalExtinction.x) + static_cast<double>(totalVerticalExtinction.y) +
-         static_cast<double>(totalVerticalExtinction.z)) /
+    const glm::vec3 totalAbsorption = glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate) +
+                                      computeChappuisOzoneAbsorptionOpticalDepthRgb(atmosphere.ozoneColumnDobsonUnits);
+    const glm::vec3 totalVerticalScattering =
+        rayleighOpticalDepth + mieOpticalDepth + glm::vec3{static_cast<float>(totalFogOpticalDepth)};
+    const double meanVerticalScatteringOpticalDepth =
+        (static_cast<double>(totalVerticalScattering.x) + static_cast<double>(totalVerticalScattering.y) +
+         static_cast<double>(totalVerticalScattering.z)) /
         3.0;
-    const double multiScatterWeight = std::clamp(1.0 - std::exp(-meanVerticalOpticalDepth / 1.6), 0.0, 1.0);
+    const double multiScatterWeight = std::clamp(1.0 - std::exp(-meanVerticalScatteringOpticalDepth / 1.6), 0.0, 1.0);
     const glm::vec3 thinRayleighBlueTint{0.46f, 0.68f, 1.00f};
     const glm::vec3 opticallyThickWhiteTint{0.96f, 0.96f, 0.95f};
     const glm::vec3 silicateCondensateTint{1.00f, 0.56f, 0.30f};
@@ -118,7 +118,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.78 * multiScatterWeight, 0.0, 0.86);
     const glm::dvec3 zenithSunTransmittanceRgb = evaluateSpectralDirectSolarTransmittanceRgb(
         1.0, 1.0, totalFogOpticalDepth, static_cast<double>(rayleighOpticalDepth.y),
-        glm::dvec3(mieOpticalDepth + condensateAbsorption));
+        glm::dvec3(mieOpticalDepth + totalAbsorption));
     const double surfaceDirectSunTransmittance =
         std::clamp(computeRec709LinearLuminance(glm::vec3(zenithSunTransmittanceRgb)), 0.0, 1.0);
 
@@ -196,7 +196,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     return AtmosphericOpticalUniforms{
         .rayleighOpticalDepthAndMieAsymmetry = {rayleighOpticalDepth, mieAsymmetry},
         .mieOpticalDepthAndMultiScatterWeight = {mieOpticalDepth, static_cast<float>(multiScatterWeight)},
-        .absorptionOpticalDepthAndSkyIrradianceBoost = {condensateAbsorption, static_cast<float>(skyIrradianceBoost)},
+        .absorptionOpticalDepthAndSkyIrradianceBoost = {totalAbsorption, static_cast<float>(skyIrradianceBoost)},
         .multiScatterTintAndSurfaceSunTransmittance = {multiScatterTint,
                                                        static_cast<float>(surfaceDirectSunTransmittance)},
         .lowerBoundaryThermalRadianceAndFogExtinction = {lowerBoundaryThermalRadiance,

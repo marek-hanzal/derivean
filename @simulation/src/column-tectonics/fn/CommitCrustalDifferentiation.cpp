@@ -12,13 +12,23 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
-void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
-                                          const CellDifferentiationCommitInputs& commitInputs,
-                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
+double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                            const CellDifferentiationCommitInputs& commitInputs,
+                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
     constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
+    double buriedVegetationCarbonKilograms = 0.0;
+    const auto buryVegetationFraction = [&](double fraction) noexcept {
+        const double clampedFraction = std::clamp(fraction, 0.0, 1.0);
+        const double currentVegetation = columns.vegetationCarbonMassKilograms[selfCell];
+        if (clampedFraction > 0.0 && currentVegetation > 0.0) {
+            const double buried = currentVegetation * clampedFraction;
+            columns.vegetationCarbonMassKilograms[selfCell] = std::max(0.0, currentVegetation - buried);
+            buriedVegetationCarbonKilograms += buried;
+        }
+    };
 
     columns.basaltMassKilograms[selfCell] =
         std::max(0.0, columns.basaltMassKilograms[selfCell] + commitInputs.basaltChangeKilograms);
@@ -56,10 +66,12 @@ void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns,
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
                          youngRidgeLithosphereThicknessMeters * commitInputs.freshRidgeFraction);
         planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.freshRidgeFraction);
+        buryVegetationFraction(commitInputs.freshRidgeFraction);
     }
 
     if (commitInputs.surfaceRecycleFraction > 0.0) {
         planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.surfaceRecycleFraction);
+        buryVegetationFraction(commitInputs.surfaceRecycleFraction);
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
@@ -141,8 +153,14 @@ void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns,
     }
 
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
+    if (columns.surfaceLiquidFraction[selfCell] > 0.05) {
+        columns.soilRegolithMassKilograms[selfCell] = 0.0;
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] = 0.0;
+        buryVegetationFraction(1.0);
+    }
     columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =
         computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, selfCell);
+    return buriedVegetationCarbonKilograms;
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

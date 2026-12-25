@@ -1,6 +1,7 @@
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
@@ -37,7 +38,7 @@ void resizeDrainageSnapshot(ColumnHydrologicDrainageSnapshot& snapshot, std::uin
 
 } // namespace
 
-double evaluateBudykoEvaporativeIndex(double aridityIndex) noexcept {
+double evaluateBudykoEvaporativeIndex(double aridityIndex, double canopyCoverFraction) noexcept {
     if (std::isinf(aridityIndex) && aridityIndex > 0.0) {
         return 1.0;
     }
@@ -47,7 +48,25 @@ double evaluateBudykoEvaporativeIndex(double aridityIndex) noexcept {
     const double hyperbolicTangentTerm = aridityIndex < 1.0e-4 ? 1.0 : std::tanh(1.0 / aridityIndex);
     const double waterAvailabilityTerm = -std::expm1(-aridityIndex);
     const double product = aridityIndex * hyperbolicTangentTerm * waterAvailabilityTerm;
-    return std::clamp(std::sqrt(std::max(product, 0.0)), 0.0, 1.0);
+    const double baseEvaporativeIndex = std::clamp(std::sqrt(std::max(product, 0.0)), 0.0, 1.0);
+    const double clampedCanopy = std::isfinite(canopyCoverFraction) ? std::clamp(canopyCoverFraction, 0.0, 1.0) : 0.0;
+    if (!(clampedCanopy > 0.0)) {
+        return baseEvaporativeIndex;
+    }
+    // Zhang et al. (2004, Water Resour. Res. 40, W02502): blend directly from abiotic Budyko (1974) to Fu (omega =
+    // 2.84) forested watershed retention (E/P ~= 0.7236 at Phi = 1) with an overflow/cancellation-safe high-Phi guard.
+    constexpr double forestedFuParameter = 2.84;
+    double fuForest = 1.0;
+    if (aridityIndex <= 1.0) {
+        fuForest =
+            1.0 + aridityIndex - std::pow(1.0 + std::pow(aridityIndex, forestedFuParameter), 1.0 / forestedFuParameter);
+    } else if (aridityIndex <= 1.0e4) {
+        const double inversePower = std::pow(aridityIndex, -forestedFuParameter);
+        fuForest = 1.0 - aridityIndex * std::expm1(std::log1p(inversePower) / forestedFuParameter);
+    }
+    const double forestedTarget =
+        std::clamp(std::max(baseEvaporativeIndex, fuForest), 0.0, std::min(1.0, aridityIndex));
+    return baseEvaporativeIndex + clampedCanopy * (forestedTarget - baseEvaporativeIndex);
 }
 
 ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
@@ -178,7 +197,14 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
                 std::clamp(potentialRate / std::max(grossRate, budykoAridityDenominatorFloorMetersPerSecond), 0.0,
                            maximumBudykoAridityIndex);
             aridityIndex[cellIndex] = localAridity;
-            const double evaporativeRatio = evaluateBudykoEvaporativeIndex(localAridity);
+            const double canopyCover =
+                !(columns.waterMassKilograms[cellIndex] > 0.0)
+                    ? columnBiosphere::evaluateColumnVegetationTraits(
+                          columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns,
+                                                                                                       cellIndex))
+                          .canopyCoverFraction
+                    : 0.0;
+            const double evaporativeRatio = evaluateBudykoEvaporativeIndex(localAridity, canopyCover);
             const double localNetRunoff =
                 hasActiveHydrology ? std::max(0.0, grossRate * (1.0 - evaporativeRatio)) : 0.0;
             netRunoffSurplus[cellIndex] = localNetRunoff;

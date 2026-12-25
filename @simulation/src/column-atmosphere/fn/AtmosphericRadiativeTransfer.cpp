@@ -52,7 +52,7 @@ void populateShortwaveAlbedoAndCondensates(const detail::AtmosphericRadiativeCol
             columnState.effectiveTotalPressurePascals, surfaceGravityMetersPerSecondSquared,
             columnState.meanMolarMassKilogramsPerMole, columnState.nitrogenMoleFraction,
             columnState.carbonDioxideMoleFraction, columnState.waterVaporMoleFraction,
-            columnState.silicateVaporMoleFraction);
+            columnState.silicateVaporMoleFraction, columnState.oxygenMoleFraction);
     const double waterColumnMassPerSquareMeter =
         columnState.effectiveWaterVaporMassKilograms / columnState.effectiveSurfaceAreaSquareMeters;
     const double waterShortwaveRayleighTransmission =
@@ -106,6 +106,7 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
 
     const double carbonDioxideMass = std::max(0.0, state.atmosphericCarbonDioxideMassKilograms);
     const double nitrogenMass = std::max(0.0, state.atmosphericNitrogenMassKilograms);
+    const double oxygenMass = std::max(0.0, state.atmosphericOxygenMassKilograms);
     const double waterSaturationPressure = computeWaterSaturationVaporPressurePascals(temperature);
     const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(temperature);
 
@@ -117,7 +118,7 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
     const double effectiveWaterVaporMass = vaporCeilings.effectiveWaterVaporMassKilograms;
     const double silicateVaporMass = vaporCeilings.effectiveSilicateVaporMassKilograms;
     const GasColumnInventory dryGasInventory =
-        computeDryGasColumnInventory(carbonDioxideMass, nitrogenMass, silicateVaporMass);
+        computeDryGasColumnInventory(carbonDioxideMass, nitrogenMass, silicateVaporMass, oxygenMass);
     const double dryMass = dryGasInventory.massKilograms;
     const double dryMoles = dryGasInventory.moles;
     const double dryHydrostaticPressure = dryMass * pressurePerKilogram;
@@ -136,6 +137,8 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
         totalMoles > 0.0 ? ((carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) / totalMoles) : 0.0;
     const double nitrogenMoleFraction =
         totalMoles > 0.0 ? ((nitrogenMass / nitrogenMolarMassKilogramsPerMole) / totalMoles) : 0.0;
+    const double oxygenMoleFraction =
+        totalMoles > 0.0 ? ((oxygenMass / oxygenMolarMassKilogramsPerMole) / totalMoles) : 0.0;
     const double waterVaporMoleFraction =
         totalMoles > 0.0 ? ((effectiveWaterVaporMass / waterMolarMassKilogramsPerMole) / totalMoles) : 0.0;
     const double silicateVaporMoleFraction =
@@ -146,6 +149,7 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
         .pressurePerKilogram = pressurePerKilogram,
         .carbonDioxideMassKilograms = carbonDioxideMass,
         .nitrogenMassKilograms = nitrogenMass,
+        .oxygenMassKilograms = oxygenMass,
         .effectiveWaterVaporMassKilograms = effectiveWaterVaporMass,
         .silicateVaporMassKilograms = silicateVaporMass,
         .dryHydrostaticPressurePascals = dryHydrostaticPressure,
@@ -154,6 +158,7 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
         .meanMolarMassKilogramsPerMole = meanMolarMass,
         .carbonDioxideMoleFraction = carbonDioxideMoleFraction,
         .nitrogenMoleFraction = nitrogenMoleFraction,
+        .oxygenMoleFraction = oxygenMoleFraction,
         .waterVaporMoleFraction = waterVaporMoleFraction,
         .silicateVaporMoleFraction = silicateVaporMoleFraction,
         .waterVaporPartialPressurePascals = waterVaporMoleFraction * effectiveTotalPressure,

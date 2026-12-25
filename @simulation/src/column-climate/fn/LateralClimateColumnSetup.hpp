@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
@@ -95,9 +96,12 @@ inline void prepareLateralClimateColumnParameters(
 
                 const double snowCover =
                     index < terrestrialSnowCoverFraction.size() ? terrestrialSnowCoverFraction[index] : 0.0;
+                const double vegetationCarbonDensity =
+                    columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns, index);
                 const double bareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
                     basaltFraction, felsicFraction, ironFraction, surfaceScan.waterDepthMeters[index],
-                    columns.surfaceIceFraction[index], columns.surfaceTemperatureKelvin[index], snowCover);
+                    columns.surfaceIceFraction[index], columns.surfaceTemperatureKelvin[index], snowCover,
+                    vegetationCarbonDensity);
                 const double rawLatitudeFactor = hasLatitudeFactors ? inputs.latitudeInsolationFactors[index] : 1.0;
                 const double absorbedSolarFlux = columnThermal::computeColumnAbsorbedSolarFluxWattsPerSquareMeter(
                     inputs.solarConstantWattsPerSquareMeter, rawLatitudeFactor, bareBondAlbedo,

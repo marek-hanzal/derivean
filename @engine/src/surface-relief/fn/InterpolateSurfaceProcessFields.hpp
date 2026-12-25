@@ -49,11 +49,15 @@ namespace derivean::engine::surfaceExplorer {
         .coarseSiliciclasticThicknessMeters = nonNegative(processFields.cellCoarseSiliciclasticThicknessMeters),
         .fineSiliciclasticThicknessMeters = nonNegative(processFields.cellFineSiliciclasticThicknessMeters),
         .carbonateThicknessMeters = nonNegative(processFields.cellCarbonateThicknessMeters),
+        .biogenicCarbonateThicknessMeters = nonNegative(processFields.cellBiogenicCarbonateThicknessMeters),
         .evaporiteThicknessMeters = nonNegative(processFields.cellEvaporiteThicknessMeters),
         .sedimentLithificationFraction = unit(processFields.cellSedimentLithificationFraction),
         .maficVolcanicEdificeThicknessMeters = nonNegative(processFields.cellMaficVolcanicEdificeThicknessMeters),
         .felsicVolcanicEdificeThicknessMeters = nonNegative(processFields.cellFelsicVolcanicEdificeThicknessMeters),
         .glacialErosionDepthMeters = nonNegative(processFields.cellGlacialErosionDepthMeters),
+        .soilThicknessMeters = nonNegative(processFields.cellSoilThicknessMeters),
+        .vegetationBiomassKilogramsPerSquareMeter =
+            nonNegative(processFields.cellVegetationBiomassKilogramsPerSquareMeter),
         .brittleDamage = unit(cellPlasticDamages),
         .maximumIncidentEdgeDamage = unit(deformation.maximumIncidentEdgeDamage),
         .signedConvergencePerSecond =
@@ -88,6 +92,7 @@ namespace derivean::engine::surfaceExplorer {
         .windEastMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windEastMetersPerSecond, cellIndex, 0.0f),
         .windNorthMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windNorthMetersPerSecond, cellIndex, 0.0f),
         .aerodynamicDragLengthMeters = nonNegative(aeolian.aerodynamicDragLengthMeters, 0.5f),
+        .oxygenPartialPressurePascals = std::max(0.0f, processFields.oxygenPartialPressurePascals),
     };
 }
 
@@ -112,11 +117,15 @@ namespace derivean::engine::surfaceExplorer {
         .coarseSiliciclasticThicknessMeters = blend(&SurfaceProcessPointSample::coarseSiliciclasticThicknessMeters),
         .fineSiliciclasticThicknessMeters = blend(&SurfaceProcessPointSample::fineSiliciclasticThicknessMeters),
         .carbonateThicknessMeters = blend(&SurfaceProcessPointSample::carbonateThicknessMeters),
+        .biogenicCarbonateThicknessMeters = blend(&SurfaceProcessPointSample::biogenicCarbonateThicknessMeters),
         .evaporiteThicknessMeters = blend(&SurfaceProcessPointSample::evaporiteThicknessMeters),
         .sedimentLithificationFraction = blend(&SurfaceProcessPointSample::sedimentLithificationFraction),
         .maficVolcanicEdificeThicknessMeters = blend(&SurfaceProcessPointSample::maficVolcanicEdificeThicknessMeters),
         .felsicVolcanicEdificeThicknessMeters = blend(&SurfaceProcessPointSample::felsicVolcanicEdificeThicknessMeters),
         .glacialErosionDepthMeters = blend(&SurfaceProcessPointSample::glacialErosionDepthMeters),
+        .soilThicknessMeters = blend(&SurfaceProcessPointSample::soilThicknessMeters),
+        .vegetationBiomassKilogramsPerSquareMeter =
+            blend(&SurfaceProcessPointSample::vegetationBiomassKilogramsPerSquareMeter),
         .brittleDamage = blend(&SurfaceProcessPointSample::brittleDamage),
         .maximumIncidentEdgeDamage = blend(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
         .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),
@@ -142,6 +151,7 @@ namespace derivean::engine::surfaceExplorer {
         .windEastMetersPerSecond = blend(&SurfaceProcessPointSample::windEastMetersPerSecond),
         .windNorthMetersPerSecond = blend(&SurfaceProcessPointSample::windNorthMetersPerSecond),
         .aerodynamicDragLengthMeters = blend(&SurfaceProcessPointSample::aerodynamicDragLengthMeters),
+        .oxygenPartialPressurePascals = blend(&SurfaceProcessPointSample::oxygenPartialPressurePascals),
     };
     const bool useSphericalTransport = cornerDirections != nullptr && targetDirectionUnit != nullptr &&
                                        glm::dot(*targetDirectionUnit, *targetDirectionUnit) > 1.0e-12;

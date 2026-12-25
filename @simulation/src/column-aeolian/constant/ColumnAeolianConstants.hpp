@@ -105,4 +105,16 @@ inline constexpr double dryConvectiveGustLowerTemperatureKelvin = 292.0;
 inline constexpr double dryConvectiveGustUpperTemperatureKelvin = 312.0;
 inline constexpr double dryConvectiveGustCharacteristicVelocityRatio = 0.42;
 
+// Raupach, Gillette & Leys (1993) JGR 98(D2) 3023-3029 & Okin (2008) JGR 113 F02S10 aeolian vegetation shear-stress
+// partitioning: roughness frontal area index lambda = 0.35 * leafAreaIndex; exact Raupach stress ratio
+//   R_raupach = 1 / sqrt((1 - m * sigma * lambda) * (1 + m * beta * lambda))   (m = 0.5, sigma = 1.0, beta = 90.0)
+// in the sparse-to-moderate cover domain (lambda <= 0.40), joined C^1-smoothly to Okin exponential wind-shielding
+// asymptotic decay down to a strictly positive closed-canopy floor R_minimum = 0.08.
+inline constexpr double aeolianVegetationFrontalAreaPerLeafAreaIndex = 0.35;
+inline constexpr double raupachSpatialStressUniformityParameter = 0.5;
+inline constexpr double raupachBasalToFrontalAreaRatio = 1.0;
+inline constexpr double raupachElementToSurfaceDragRatio = 90.0;
+inline constexpr double raupachOkinTransitionRoughnessDensity = 0.40;
+inline constexpr double minimumAeolianVegetationStressRatio = 0.08;
+
 } // namespace derivean::simulation::columnAeolian

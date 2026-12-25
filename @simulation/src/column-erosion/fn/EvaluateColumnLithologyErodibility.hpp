@@ -38,7 +38,14 @@ namespace derivean::simulation::columnErosion {
         columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
     const double carbonateThickness =
         carbonateMass / (clampedArea * planetColumns::carbonateRockDensityKilogramsPerCubicMeter);
-    const double coverThickness = coarseThickness + fineThickness + carbonateThickness;
+    const double soilThickness =
+        (columnIndex < columns.soilRegolithMassKilograms.size() && columns.soilRegolithMassKilograms[columnIndex] > 0.0)
+            ? (columns.soilRegolithMassKilograms[columnIndex] /
+               (clampedArea * planetColumns::soilRegolithDensityKilogramsPerCubicMeter))
+            : 0.0;
+    const double coverThickness = soilThickness > 0.0
+                                      ? (coarseThickness + fineThickness + carbonateThickness + soilThickness)
+                                      : (coarseThickness + fineThickness + carbonateThickness);
     if (!(coverThickness > 0.0)) {
         return basementErodibility;
     }
@@ -60,11 +67,28 @@ namespace derivean::simulation::columnErosion {
     const double carbonateErodibility = carbonateMechanicalErodibilityFactor +
                                         carbonateChemicalKarstDissolutionGain * runoffFactor * carbonDioxideFactor;
 
-    const double coverErodibility = (coarseThickness * coarseErodibility + fineThickness * fineErodibility +
-                                     carbonateThickness * carbonateErodibility) /
-                                    coverThickness;
+    const double sedimentWeightedErodibility = coarseThickness * coarseErodibility + fineThickness * fineErodibility +
+                                               carbonateThickness * carbonateErodibility;
+    const double coverErodibility =
+        (soilThickness > 0.0 ? (sedimentWeightedErodibility + soilThickness * unlithifiedSoilRegolithErodibilityFactor)
+                             : sedimentWeightedErodibility) /
+        coverThickness;
     const double coverMask = std::clamp(coverThickness / std::max(coverFullMaskDepthMeters, 1.0), 0.0, 1.0);
     return basementErodibility * (1.0 - coverMask) + coverErodibility * coverMask;
+}
+
+[[nodiscard]] inline double computeColumnSurficialCoverThicknessMeters(const planetColumns::PlanetColumns& columns,
+                                                                       std::size_t columnIndex,
+                                                                       double cellAreaSquareMeters) noexcept {
+    const double sedimentThickness =
+        planetColumns::computeColumnSedimentThicknessMeters(columns, columnIndex, cellAreaSquareMeters);
+    if (columnIndex >= columns.soilRegolithMassKilograms.size() ||
+        !(columns.soilRegolithMassKilograms[columnIndex] > 0.0)) {
+        return sedimentThickness;
+    }
+    const double clampedArea = std::max(cellAreaSquareMeters, 1.0);
+    return sedimentThickness + columns.soilRegolithMassKilograms[columnIndex] /
+                                   (clampedArea * planetColumns::soilRegolithDensityKilogramsPerCubicMeter);
 }
 
 // Exact closed-form two-layer stratigraphic erosion depth integral: once a soft surficial sediment cover of thickness

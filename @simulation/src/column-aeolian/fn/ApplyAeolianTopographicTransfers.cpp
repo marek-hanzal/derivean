@@ -5,6 +5,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,10 +62,16 @@ double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
                     movedSilicate * workspace.cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram[donor];
                 const double movedCarbonate =
                     columns.crustCarbonateCarbonDioxideMassKilograms[donor] * transferFraction;
+                const double donorSoilStripRatio = workspace.cellDonorSoilStripRatio[donor];
+                const double removedSoil = donorSoilStripRatio > 0.0 ? (movedSilicate * donorSoilStripRatio) : 0.0;
+                const double remainingSilicate =
+                    removedSoil > 0.0 ? std::max(0.0, movedSilicate - removedSoil) : movedSilicate;
                 const auto detachment = planetColumns::evaluateEdgeProportionSiliciclasticDetachment(
                     donorBasaltMass, donorFelsicMass, columns.coarseSiliciclasticMassKilograms[donor],
                     columns.fineSiliciclasticMassKilograms[donor], workspace.cellDonorCoverStripRatio[donor],
-                    movedSilicate, aeolianCoarseSortingEnergyFactor, 0.0);
+                    remainingSilicate, aeolianCoarseSortingEnergyFactor, 0.0);
+                const double receiverFine = removedSoil > 0.0 ? (detachment.transportedFineKilograms + removedSoil)
+                                                              : detachment.transportedFineKilograms;
                 const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
                 const double movedVolume = movedBasalt * inverseBasaltDensity + movedFelsic * inverseFelsicDensity;
                 workspace.edgeTransfers[edgeIndex] = EdgeAeolianTransfer{
@@ -75,8 +82,9 @@ double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
                     .crustCarbonateCarbonDioxideMassKilograms = movedCarbonate,
                     .donorRemovedCoarseKilograms = detachment.donorRemovedCoarseKilograms,
                     .donorRemovedFineKilograms = detachment.donorRemovedFineKilograms,
+                    .donorRemovedSoilKilograms = removedSoil,
                     .receiverAddedCoarseKilograms = detachment.transportedCoarseKilograms,
-                    .receiverAddedFineKilograms = detachment.transportedFineKilograms,
+                    .receiverAddedFineKilograms = receiverFine,
                     .donorErodedRockDepthMeters = movedVolume / donorArea,
                 };
                 world::accumulate(chunkMass, movedSilicate);
@@ -102,6 +110,7 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                 double deltaEnergy = 0.0;
                 double deltaCoarse = 0.0;
                 double deltaFine = 0.0;
+                double deltaSoil = 0.0;
                 double deltaCarbonate = 0.0;
                 double depositedFreshSediment = 0.0;
                 double erodedRockDepth = 0.0;
@@ -120,6 +129,7 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                         deltaEnergy -= transfer.crustInternalEnergyJoules;
                         deltaCoarse -= transfer.donorRemovedCoarseKilograms;
                         deltaFine -= transfer.donorRemovedFineKilograms;
+                        deltaSoil -= transfer.donorRemovedSoilKilograms;
                         deltaCarbonate -= transfer.crustCarbonateCarbonDioxideMassKilograms;
                         erodedRockDepth += transfer.donorErodedRockDepthMeters;
                     } else {
@@ -136,7 +146,7 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                     }
                 }
                 if (deltaBasalt == 0.0 && deltaFelsic == 0.0 && deltaEnergy == 0.0 && deltaCoarse == 0.0 &&
-                    deltaFine == 0.0 && deltaCarbonate == 0.0 && erodedRockDepth == 0.0) {
+                    deltaFine == 0.0 && deltaSoil == 0.0 && deltaCarbonate == 0.0 && erodedRockDepth == 0.0) {
                     continue;
                 }
                 columns.basaltMassKilograms[cellIndex] =
@@ -149,8 +159,14 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                     std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] + deltaCoarse);
                 columns.fineSiliciclasticMassKilograms[cellIndex] =
                     std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] + deltaFine);
+                if (deltaSoil != 0.0 && cellIndex < columns.soilRegolithMassKilograms.size()) {
+                    columns.soilRegolithMassKilograms[cellIndex] =
+                        std::max(0.0, columns.soilRegolithMassKilograms[cellIndex] + deltaSoil);
+                }
+                const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
                 columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] + deltaCarbonate);
+                    std::max(0.0, previousCarbonate + deltaCarbonate);
+                planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
                 planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepth);
                 if (depositedFreshSediment > 0.0) {
                     const double updatedSediment =

@@ -1,5 +1,6 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
+#include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "rheology/fn/MeltMobility.hpp"
@@ -63,6 +64,17 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
             const double targetSkin =
                 currentSkin + meltMobility * std::max(0.0, columns.crustTemperatureKelvin[cellIndex] - currentSkin);
             columns.surfaceTemperatureKelvin[cellIndex] = std::max(currentSkin, targetSkin);
+        }
+        if (columns.surfaceTemperatureKelvin[cellIndex] > columnBiosphere::terrestrialSterilizationTemperatureKelvin ||
+            columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
+            columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+            if (columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
+                columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
+            }
+            if (columns.vegetationCarbonMassKilograms[cellIndex] > 0.0) {
+                columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
+                columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;
+            }
         }
     }
     if (mantleShockHeatAddedJoules > 0.0) {

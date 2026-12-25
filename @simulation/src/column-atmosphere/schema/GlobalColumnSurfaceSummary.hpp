@@ -10,6 +10,7 @@ struct GlobalColumnSurfaceSummary {
     double totalBasaltMassKilograms = 0.0;
     double totalSpatialSurfaceWaterMassKilograms = 0.0;
     double totalSpatialSurfaceIceMassKilograms = 0.0;
+    double totalSpatialVegetationCarbonMassKilograms = 0.0;
     double totalCrustEnergyJoules = 0.0;
     double totalCrustHeatCapacityJoulesPerKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 300.0;
@@ -20,6 +21,7 @@ struct GlobalColumnSurfaceSummary {
     double meanSurfaceThermalEmissivity = 0.94;
     double meanBasalHeatFluxWattsPerSquareMeter = 0.0;
     double continentalAreaFraction = 0.0;
+    double continentalBioticWeatheringMultiplier = 1.0;
 };
 
 } // namespace derivean::simulation::columnAtmosphere

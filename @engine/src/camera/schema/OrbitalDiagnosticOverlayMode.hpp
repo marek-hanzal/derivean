@@ -30,6 +30,9 @@ enum class OrbitalDiagnosticOverlayMode : std::uint8_t {
     SedimentCover = 22,
     VolcanicEdifices = 23,
     GlacialErosion = 24,
+    SoilThickness = 25,
+    VegetationBiomass = 26,
+    BiogenicCarbonate = 27,
 };
 
 } // namespace derivean::engine::camera

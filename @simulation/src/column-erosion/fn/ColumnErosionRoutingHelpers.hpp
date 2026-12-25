@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -15,27 +16,20 @@
 
 namespace derivean::simulation::columnErosion::detail {
 
-struct ColumnDetachedErosionLoad {
-    double erodedBasaltKilograms = 0.0;
-    double erodedFelsicKilograms = 0.0;
-    double erodedEnergyJoules = 0.0;
-    double erodedCarbonateKilograms = 0.0;
-    double actualRockDepthMeters = 0.0;
-    planetColumns::SiliciclasticDetachmentSplit detachment{};
-};
-
 inline void resetColumnErosionTransferCell(ColumnErosionWorkspace& workspace, std::uint32_t cellIndex) noexcept {
     workspace.incomingSedimentBasaltKilograms[cellIndex] = 0.0;
     workspace.incomingSedimentFelsicKilograms[cellIndex] = 0.0;
     workspace.incomingSedimentEnergyJoules[cellIndex] = 0.0;
     workspace.incomingSedimentCoarseKilograms[cellIndex] = 0.0;
     workspace.incomingSedimentFineKilograms[cellIndex] = 0.0;
+    workspace.incomingSedimentSoilKilograms[cellIndex] = 0.0;
     workspace.incomingSedimentCarbonateKilograms[cellIndex] = 0.0;
     workspace.deltaBasaltKilograms[cellIndex] = 0.0;
     workspace.deltaFelsicKilograms[cellIndex] = 0.0;
     workspace.deltaCrustEnergyJoules[cellIndex] = 0.0;
     workspace.deltaCoarseKilograms[cellIndex] = 0.0;
     workspace.deltaFineKilograms[cellIndex] = 0.0;
+    workspace.deltaSoilKilograms[cellIndex] = 0.0;
     workspace.deltaCarbonateKilograms[cellIndex] = 0.0;
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] = 0.0;
     workspace.deltaErodedRockDepthMeters[cellIndex] = 0.0;
@@ -44,13 +38,14 @@ inline void resetColumnErosionTransferCell(ColumnErosionWorkspace& workspace, st
 }
 
 inline void addDepositedSedimentLoadToCell(ColumnErosionWorkspace& workspace, std::uint32_t cellIndex, double basalt,
-                                           double felsic, double energy, double coarse, double fine,
-                                           double carbonate) noexcept {
+                                           double felsic, double energy, double coarse, double fine, double carbonate,
+                                           double soil = 0.0) noexcept {
     workspace.deltaBasaltKilograms[cellIndex] += basalt;
     workspace.deltaFelsicKilograms[cellIndex] += felsic;
     workspace.deltaCrustEnergyJoules[cellIndex] += energy;
     workspace.deltaCoarseKilograms[cellIndex] += coarse;
     workspace.deltaFineKilograms[cellIndex] += fine;
+    workspace.deltaSoilKilograms[cellIndex] += soil;
     workspace.deltaCarbonateKilograms[cellIndex] += carbonate;
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] +=
         coarse + fine + planetColumns::computeStoichiometricCarbonateMassKilograms(carbonate);
@@ -61,13 +56,14 @@ inline void applyCellErosionAndRouteDownslope(ColumnErosionWorkspace& workspace,
                                               double incomingEnergy, double incomingCoarse, double incomingFine,
                                               double incomingCarbonate, double depositedBasalt, double depositedFelsic,
                                               double depositedEnergy, double depositedCoarse, double depositedFine,
-                                              double depositedCarbonate,
-                                              const ColumnDetachedErosionLoad& eroded) noexcept {
+                                              double depositedCarbonate, const ColumnDetachedErosionLoad& eroded,
+                                              double incomingSoil = 0.0, double depositedSoil = 0.0) noexcept {
     workspace.deltaBasaltKilograms[cellIndex] += depositedBasalt - eroded.erodedBasaltKilograms;
     workspace.deltaFelsicKilograms[cellIndex] += depositedFelsic - eroded.erodedFelsicKilograms;
     workspace.deltaCrustEnergyJoules[cellIndex] += depositedEnergy - eroded.erodedEnergyJoules;
     workspace.deltaCoarseKilograms[cellIndex] += depositedCoarse - eroded.detachment.donorRemovedCoarseKilograms;
     workspace.deltaFineKilograms[cellIndex] += depositedFine - eroded.detachment.donorRemovedFineKilograms;
+    workspace.deltaSoilKilograms[cellIndex] += depositedSoil - eroded.donorRemovedSoilKilograms;
     workspace.deltaCarbonateKilograms[cellIndex] += depositedCarbonate - eroded.erodedCarbonateKilograms;
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] +=
         depositedCoarse + depositedFine +
@@ -81,43 +77,10 @@ inline void applyCellErosionAndRouteDownslope(ColumnErosionWorkspace& workspace,
         (incomingCoarse - depositedCoarse) + eroded.detachment.transportedCoarseKilograms;
     workspace.incomingSedimentFineKilograms[receiver] +=
         (incomingFine - depositedFine) + eroded.detachment.transportedFineKilograms;
+    workspace.incomingSedimentSoilKilograms[receiver] +=
+        (incomingSoil - depositedSoil) + eroded.transportedSoilKilograms;
     workspace.incomingSedimentCarbonateKilograms[receiver] +=
         (incomingCarbonate - depositedCarbonate) + eroded.erodedCarbonateKilograms;
-}
-
-[[nodiscard]] inline ColumnDetachedErosionLoad detachConservedSilicateAndLithology(
-    const planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, double cellAreaSquareMeters,
-    const ColumnSilicateErosionGeometry& geometry, double erodedSilicateKilograms, double sortingEnergyFactor,
-    double coarseComminutionFraction, double maximumCarbonateStripFraction) noexcept {
-    ColumnDetachedErosionLoad load{};
-    if (!(erodedSilicateKilograms > 0.0) || !(geometry.silicateMassKilograms > 0.0)) {
-        return load;
-    }
-    const double erodedFraction = std::clamp(erodedSilicateKilograms / geometry.silicateMassKilograms, 0.0, 1.0);
-    load.erodedBasaltKilograms = geometry.basaltMassKilograms * erodedFraction;
-    load.erodedFelsicKilograms = geometry.felsicMassKilograms * erodedFraction;
-    const double actualErodedSilicate = load.erodedBasaltKilograms + load.erodedFelsicKilograms;
-    const double specificEnthalpy =
-        geometry.totalCrustMassKilograms > 0.0
-            ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
-            : 0.0;
-    load.erodedEnergyJoules = actualErodedSilicate * specificEnthalpy;
-    load.actualRockDepthMeters =
-        actualErodedSilicate / (geometry.silicateDensityKilogramsPerCubicMeter * std::max(cellAreaSquareMeters, 1.0));
-    load.detachment = planetColumns::evaluateTopDownSiliciclasticDetachment(
-        geometry.basaltMassKilograms, geometry.felsicMassKilograms, columns.coarseSiliciclasticMassKilograms[cellIndex],
-        columns.fineSiliciclasticMassKilograms[cellIndex], actualErodedSilicate, sortingEnergyFactor,
-        coarseComminutionFraction);
-    const double donorCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
-    if (donorCarbonate > 0.0) {
-        const double coverThickness =
-            planetColumns::computeColumnSedimentThicknessMeters(columns, cellIndex, cellAreaSquareMeters);
-        const double carbonateStripFraction = std::clamp(
-            load.actualRockDepthMeters / std::max(coverThickness, minimumErodibleSilicateCrustThicknessMeters), 0.0,
-            maximumCarbonateStripFraction);
-        load.erodedCarbonateKilograms = std::min(donorCarbonate, donorCarbonate * carbonateStripFraction);
-    }
-    return load;
 }
 
 // Builds a deterministic steepest-descent directed acyclic routing graph and descending (elevation, cellIndex)
@@ -182,7 +145,7 @@ inline void commitWorkspaceErosionDeltas(planetColumns::PlanetColumns& columns, 
                     workspace.deltaCarbonateKilograms[cellIndex],
                     workspace.deltaDepositedFreshSedimentKilograms[cellIndex],
                     workspace.deltaErodedRockDepthMeters[cellIndex],
-                    workspace.deltaGlacialErosionDepthMeters[cellIndex]);
+                    workspace.deltaGlacialErosionDepthMeters[cellIndex], workspace.deltaSoilKilograms[cellIndex]);
             }
         });
 }
