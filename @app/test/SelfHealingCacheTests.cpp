@@ -42,6 +42,7 @@
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
@@ -224,7 +225,7 @@ struct SharedEdgeAuditMetrics {
 
     // Binary-search exact alignTerrainChart east boundary to <0.1 mm.
     double lowEastMeters = 0.0;
-    double highEastMeters = 4'096.0;
+    double highEastMeters = 2.0 * engine::surfaceExplorer::reanchorDistanceMeters;
     for (int iteration = 0; iteration < 32; ++iteration) {
         const double midpoint = 0.5 * (lowEastMeters + highEastMeters);
         SurfaceExplorer probe = baseExplorer;
@@ -1629,11 +1630,11 @@ struct SharedEdgeAuditMetrics {
     const glm::dvec3 sampleDirection = glm::normalize(glm::dvec3{0.23, 0.41, 0.88});
     constexpr std::uint64_t crustSeed = 0x123456789ABCDEF0ULL;
     const glm::vec3 baseAlbedo{0.18f, 0.14f, 0.12f};
-    bool farLevelOfDetailValidMaskEmpty = true;
+    bool farLevelOfDetailValidMaskRetainsElevationScalesOnly = true;
     for (const double filterWidth : testFilters) {
         const auto cachedHits = precomputeMagmaCrustVoronoiHits(sampleDirection, radiusMeters, crustSeed, filterWidth);
-        if (filterWidth >= 600.0 && cachedHits.validScaleMask != 0U) {
-            farLevelOfDetailValidMaskEmpty = false;
+        if (filterWidth >= 600.0 && cachedHits.validScaleMask != 0b0011U) {
+            farLevelOfDetailValidMaskRetainsElevationScalesOnly = false;
         }
         const MagmaOceanCrustQuery referenceQuery{
             .surfaceDirectionUnit = sampleDirection,
@@ -1692,8 +1693,9 @@ struct SharedEdgeAuditMetrics {
     const bool farCollarApplied = applyCachedMagmaCrustToSurfaceValues(
         farCollarHits, sampleDirection, radiusMeters, crustSeed, 600.0, 1200.0, 1350.0, 1850.0, 0.0, 0.0, 0.40, 37.5,
         true, farCollarElevation, farCollarTemperature, farCollarAlbedo);
-    const bool farCollarParity = farLevelOfDetailValidMaskEmpty && farCollarHits.validScaleMask == 0U &&
-                                 farCollarApplied && farCollarTemperature < 1200.0f && farCollarElevation == 100.0 &&
+    const bool farCollarParity = farLevelOfDetailValidMaskRetainsElevationScalesOnly &&
+                                 farCollarHits.validScaleMask == 0b0011U && farCollarApplied &&
+                                 farCollarTemperature < 1200.0f && farCollarElevation == 100.0 &&
                                  farCollarTemperature == farCollarReference.surfaceTemperatureKelvin &&
                                  farCollarAlbedo == farCollarReference.matteAlbedoRgb;
 
@@ -2914,8 +2916,8 @@ struct SharedEdgeAuditMetrics {
     std::vector<glm::vec4> siteTwoChunks;
     buildExplorerAndVisibleChunks(siteTwoDirection, siteTwoExplorer, siteTwoChunks);
 
-    const glm::dvec3 siteThreeDirection =
-        glm::normalize(siteTwoDirection + siteTwoExplorer.east * (4'096.0 / radiusMeters));
+    const glm::dvec3 siteThreeDirection = glm::normalize(
+        siteTwoDirection + siteTwoExplorer.east * (engine::surfaceExplorer::reanchorDistanceMeters / radiusMeters));
     SurfaceExplorer siteThreeExplorer{};
     std::vector<glm::vec4> siteThreeChunks;
     buildExplorerAndVisibleChunks(siteThreeDirection, siteThreeExplorer, siteThreeChunks);
@@ -2955,8 +2957,9 @@ struct SharedEdgeAuditMetrics {
                                           cache.lastStaticFallbackAncestors().empty() &&
                                           !cache.hasPendingProgressiveChunks();
 
-    // 3. Real continuous flight re-anchor (generation unchanged = 2, shift = 4096 m): verify graded disjoint cover
-    //    (<= 128 m within 512 m, never 4096 m), foreground-first priority, bounded frame-0 work, and full convergence.
+    // 3. Real continuous flight re-anchor (generation unchanged = 2, shift = reanchorDistanceMeters = 16,384 m): verify
+    //    graded disjoint cover (<= 128 m within 512 m, never 4096 m), foreground-first priority, bounded frame-0 work,
+    //    and full convergence.
     SurfaceChunkGeometryMap emptyEntries;
     std::vector<glm::vec4> previewCoverChunks;
     std::vector<SurfaceChunkCacheKey> previewCoverKeys;
