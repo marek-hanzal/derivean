@@ -51,6 +51,7 @@ if __name__ == "__main__":
             "planet-surface/PlanetWaterSurface.frag",
             "planet-surface/PlanetWaterSurfaceInterior.frag",
             "planet-surface/PlanetWaterSurface.vert",
+            "planet-surface/RockFormation.vert",
             "planet-surface/VolumetricPlume.vert",
             "planet-surface/VolumetricPlume.frag",
             "space-sky/BakeComputedMilkyWay.comp",
