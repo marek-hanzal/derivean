@@ -1,5 +1,6 @@
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
 
 #include <algorithm>
@@ -130,11 +131,13 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
     return result;
 }
 
-void applySolidifiedBasaltCrustOverlay(
-    std::span<const float> cellSolidifiedBasaltCrustWeight, const std::array<std::uint32_t, 3U>& vertexCellIndices,
-    const std::array<double, 3U>& barycentricWeights, glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
-    std::uint64_t planetSeed, double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut, double filterWidthMeters,
-    std::span<const float> cellLiquidMassFractions, std::span<const float> cellMeltPercolationThresholds) noexcept {
+void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasaltCrustWeight,
+                                       const std::array<std::uint32_t, 3U>& vertexCellIndices,
+                                       const std::array<double, 3U>& barycentricWeights,
+                                       glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
+                                       std::uint64_t planetSeed, double& elevationMetersInOut,
+                                       glm::vec3* matteAlbedoRgbInOut, double filterWidthMeters,
+                                       std::span<const float> cellLiquidMassFractions) noexcept {
     if (cellSolidifiedBasaltCrustWeight.empty()) {
         return;
     }
@@ -157,15 +160,8 @@ void applySolidifiedBasaltCrustOverlay(
                 barycentricWeights[1U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[1U]]) +
                 barycentricWeights[2U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[2U]]),
             0.0, 1.0);
-        double percolationThreshold = 0.40;
-        if (cellMeltPercolationThresholds.size() == cellCount) {
-            percolationThreshold = std::clamp(
-                barycentricWeights[0U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[0U]]) +
-                    barycentricWeights[1U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[1U]]) +
-                    barycentricWeights[2U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[2U]]),
-                0.05, 0.95);
-        }
-        const double moltenPercolationOnset = std::max(0.0, percolationThreshold - 0.02);
+        const double moltenPercolationOnset =
+            std::max(0.0, simulation::planetColumns::crustMeltPercolationThreshold - 0.02);
         const double rampStart = std::max(0.0, moltenPercolationOnset - 0.14);
         solidPhaseWeight = 1.0 - magmaCrustSmoothRamp(interpolatedLiquidFraction, rampStart, moltenPercolationOnset);
     }

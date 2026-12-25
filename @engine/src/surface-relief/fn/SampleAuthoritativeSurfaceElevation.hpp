@@ -32,13 +32,13 @@ struct UnifiedAuthoritativeElevationSampler {
     [[nodiscard]] static UnifiedAuthoritativeElevationSampler create(const planetRun::Snapshot& planetSnapshot) {
         UnifiedAuthoritativeElevationSampler sampler{};
         const auto extracted = acquireAuthoritativeCrustalReliefData(planetSnapshot);
-        if (!extracted || !extracted->surfaceGrid || extracted->surfaceGrid->totalCellCount == 0U) {
+        if (!extracted || !extracted->relief.grid || extracted->relief.grid->totalCellCount == 0U) {
             return sampler;
         }
         sampler.snapshot = &planetSnapshot;
         sampler.cachedRelief = extracted;
-        sampler.surfaceGrid = extracted->surfaceGrid;
-        sampler.meanSurfaceRadiusMeters = extracted->meanSurfaceRadiusMeters;
+        sampler.surfaceGrid = extracted->relief.grid;
+        sampler.meanSurfaceRadiusMeters = extracted->relief.referenceRadiusMeters;
         sampler.active = true;
         return sampler;
     }
@@ -60,6 +60,7 @@ struct UnifiedAuthoritativeElevationSampler {
             return 0.0;
         }
 
+        const PlanetarySurfaceRelief& relief = cachedRelief->relief;
         const core::Vector3Double direction{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z};
         const auto location =
             world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, direction, hintTriangleIndex);
@@ -69,9 +70,9 @@ struct UnifiedAuthoritativeElevationSampler {
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const std::uint32_t cellIndex = location.vertexCellIndices[corner];
             const double weight = location.barycentricWeights[corner];
-            elevationMeters += weight * cachedRelief->cellElevationsMeters[cellIndex];
-            skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
-            albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
+            elevationMeters += weight * relief.cellElevationsMeters[cellIndex];
+            skinKelvin += weight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[cellIndex]);
+            albedo += static_cast<float>(weight) * relief.cellMatteAlbedoRgb[cellIndex];
         }
         const double macroBaseElevationMeters = elevationMeters;
         SurfaceProcessPointSample resolvedProcessSample{};
@@ -81,12 +82,12 @@ struct UnifiedAuthoritativeElevationSampler {
             meanSurfaceRadiusMeters, skinKelvin, elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
         SurfaceOpticalProperties sampledOpticalProperties{};
-        if (evaluateSurfaceAlbedo && cachedRelief->processFields.valid) {
+        if (evaluateSurfaceAlbedo && relief.processFields.valid) {
             applyGeologicalSurfaceOpticsOverlay(
-                cachedRelief->processFields, cachedRelief->cellPlasticDamages, cachedRelief->cellLiquidMassFractions,
-                &cachedRelief->hydrosphere, cachedRelief->hasAuthoritativeSurfaceWater, location.vertexCellIndices,
-                location.barycentricWeights, surfaceDirectionUnit, meanSurfaceRadiusMeters, cachedRelief->planetSeed,
-                elevationMeters, macroBaseElevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties,
+                relief.processFields, relief.cellPlasticDamages, relief.cellLiquidMassFractions, &relief.hydrosphere,
+                relief.hasAuthoritativeSurfaceWater, location.vertexCellIndices, location.barycentricWeights,
+                surfaceDirectionUnit, meanSurfaceRadiusMeters, relief.planetSeed, elevationMeters,
+                macroBaseElevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties,
                 hasResolvedProcessSample ? &resolvedProcessSample : nullptr, landformEvaluation.combinedSlopeMagnitude,
                 landformEvaluation.applied ? &landformEvaluation : nullptr);
         }
@@ -100,11 +101,11 @@ struct UnifiedAuthoritativeElevationSampler {
             .solidBedElevationMeters = elevationMeters,
             .dryBedAlbedoRgb = albedo,
         };
-        if (cachedRelief->hasAuthoritativeSurfaceWater) {
-            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
+        if (relief.hasAuthoritativeSurfaceWater) {
+            applyOceanAndSeaIceSurfaceOverlay(relief.hydrosphere, location.vertexCellIndices,
                                               location.barycentricWeights, surfaceDirectionUnit,
-                                              meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin,
-                                              elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
+                                              meanSurfaceRadiusMeters, relief.planetSeed, skinKelvin, elevationMeters,
+                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
                                               oceanDecompositionOut != nullptr ? &decomposition : nullptr);
         }
 
@@ -172,11 +173,11 @@ struct AuthoritativeSurfaceDatumSample {
             *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
             location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters, elevationMeters,
             nullptr, nullptr, nullptr);
-        if (cachedRelief->hasAuthoritativeSurfaceWater) {
-            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
+        if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
+            applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
                                               location.barycentricWeights, surfaceDirectionUnit,
-                                              result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, skinKelvin,
-                                              elevationMeters, nullptr, 0.25);
+                                              result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
+                                              skinKelvin, elevationMeters, nullptr, 0.25);
         }
     }
     result.elevationMeters = elevationMeters;

@@ -71,9 +71,6 @@ inline void prepareChartRegionImpactCraters(
         planetary.grid->cellNeighborIndices.size() == planetary.grid->totalCellCount &&
         planetary.cellElevationsMeters.size() == planetary.grid->totalCellCount &&
         (!planetary.hasPlasticDamage || planetary.cellPlasticDamages.size() == planetary.grid->totalCellCount) &&
-        (!planetary.hasStratigraphy ||
-         (planetary.cellHorizonElevationsMeters.size() == planetary.grid->totalCellCount &&
-          planetary.cellStratigraphy.size() == planetary.grid->totalCellCount)) &&
         (planetary.cellSurfaceTemperaturesKelvin.empty() ||
          planetary.cellSurfaceTemperaturesKelvin.size() == planetary.grid->totalCellCount) &&
         (planetary.cellMatteAlbedoRgb.empty() ||
@@ -140,23 +137,11 @@ inline void prepareChartRegionImpactCraters(
                     static_cast<double>(planetary.cellPlasticDamages[thirdVertex]),
                 };
             }
-            singleTriangleOut->vertexHorizons =
-                planetary.hasStratigraphy ? std::array<double, 3U>{planetary.cellHorizonElevationsMeters[firstVertex],
-                                                                   planetary.cellHorizonElevationsMeters[secondVertex],
-                                                                   planetary.cellHorizonElevationsMeters[thirdVertex]}
-                                          : singleTriangleOut->vertexElevations;
             if (planetary.cellSlopeMagnitudes.size() == planetary.cellElevationsMeters.size()) {
                 singleTriangleOut->vertexSlopes = {
                     static_cast<double>(planetary.cellSlopeMagnitudes[firstVertex]),
                     static_cast<double>(planetary.cellSlopeMagnitudes[secondVertex]),
                     static_cast<double>(planetary.cellSlopeMagnitudes[thirdVertex]),
-                };
-            }
-            if (planetary.hasStratigraphy) {
-                singleTriangleOut->vertexStratigraphy = {
-                    planetary.cellStratigraphy[firstVertex],
-                    planetary.cellStratigraphy[secondVertex],
-                    planetary.cellStratigraphy[thirdVertex],
                 };
             }
             singleTriangleOut->hasTemperatures = !planetary.cellSurfaceTemperaturesKelvin.empty();

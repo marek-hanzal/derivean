@@ -1,5 +1,6 @@
 #include "mcp/fn/DescribeReading.hpp"
 
+#include "mcp/fn/DescribeSurfaceCausalAttribution.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <cmath>
@@ -87,6 +88,9 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading,
         });
     }
     data["components"] = std::move(components);
+    if (reading.surfaceAttribution) {
+        data["surfaceAttribution"] = describeSurfaceCausalAttribution(*reading.surfaceAttribution);
+    }
     return data;
 }
 

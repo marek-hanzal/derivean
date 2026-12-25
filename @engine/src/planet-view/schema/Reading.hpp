@@ -1,9 +1,11 @@
 #pragma once
 
+#include "planet-view/schema/SurfaceCausalAttribution.hpp"
 #include "thermodynamics/schema/ComponentPhases.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace derivean::engine::planetView {
@@ -33,6 +35,7 @@ struct Reading {
     double gravityMetersPerSecondSquared = 0.0;
     core::Vector3Double gravityAccelerationMetersPerSecondSquared{};
     std::vector<simulation::thermodynamics::ComponentPhases> components;
+    std::optional<SurfaceCausalAttribution> surfaceAttribution;
 };
 
 } // namespace derivean::engine::planetView

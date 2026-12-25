@@ -7,6 +7,10 @@ namespace derivean::engine::surfaceExplorer {
 // T3C coastal/aeolian). Strictly independent of mesh resolution or filter width.
 struct MultiscaleLandformEvaluation {
     double elevationDeltaMeters = 0.0;
+    double tectonicElevationDeltaMeters = 0.0;
+    double fluvialElevationDeltaMeters = 0.0;
+    double glacialVolcanicElevationDeltaMeters = 0.0;
+    double coastalAeolianElevationDeltaMeters = 0.0;
     double combinedSlopeMagnitude = -1.0;
     double preBenchSlopeMagnitude = -1.0;
     float exposedBedrockBoost = 0.0f;

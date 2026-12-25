@@ -72,9 +72,6 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
         query.hasAtmosphere ? std::clamp(static_cast<double>(process.sandAccumulationPotential), 0.0, 1.0) : 0.0;
     const double deflationPotential =
         query.hasAtmosphere ? std::clamp(static_cast<double>(process.deflationLagPotential), 0.0, 1.0) : 0.0;
-    const double evaporiteIndex = (query.hasAtmosphere && query.hasSurfaceHydrosphere)
-                                      ? std::clamp(static_cast<double>(process.closedBasinEvaporiteIndex), 0.0, 1.0)
-                                      : 0.0;
 
     const double flatness = 1.0 - simulation::math::evaluateSmoothStep(0.12, 0.42, effectiveSlope);
     const double slopeExposure = simulation::math::evaluateSmoothStep(
@@ -90,10 +87,9 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
         0.0, 1.0);
     const double evaporiteThicknessMeters = std::max(0.0, static_cast<double>(process.evaporiteThicknessMeters));
     const double thicknessEvaporiteWeight = simulation::math::evaluateSmoothStep(0.2, 4.0, evaporiteThicknessMeters);
-    const double burialSuppression =
-        flatness * std::clamp(0.85 * sandPotential + 0.90 * std::max(evaporiteIndex, thicknessEvaporiteWeight) +
-                                  0.45 * humidFactor * runoffNormalized,
-                              0.0, 0.92);
+    const double burialSuppression = flatness * std::clamp(0.85 * sandPotential + 0.90 * thicknessEvaporiteWeight +
+                                                               0.45 * humidFactor * runoffNormalized,
+                                                           0.0, 0.92);
     const double landformBedrockBoost = std::clamp(static_cast<double>(query.landform.exposedBedrockBoost), 0.0, 1.0);
     const double landformYardangScour = std::clamp(static_cast<double>(query.landform.yardangScourWeight), 0.0, 1.0);
     const double landformShorePlatform = std::clamp(static_cast<double>(query.landform.shorePlatformWeight), 0.0, 1.0);
@@ -172,9 +168,7 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     mantleRoughness = mixDouble(mantleRoughness, deflationIronLagRoughness, deflationLagWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, deflationIronLagGrainScale, deflationLagWeight);
 
-    const double evaporiteWeight = std::clamp(
-        std::max(evaporiteIndex * flatness * 0.96, thicknessEvaporiteWeight * (0.45 + 0.55 * flatness) * 0.96), 0.0,
-        0.96);
+    const double evaporiteWeight = std::clamp(thicknessEvaporiteWeight * (0.45 + 0.55 * flatness) * 0.96, 0.0, 0.96);
     if (evaporiteWeight > 1.0e-4) {
         const glm::vec3 saltTarget = glm::mix(aridEvaporitePlayaAlbedoRgb, evaporiteSaltPolygonAlbedoRgb,
                                               static_cast<float>(thicknessEvaporiteWeight));

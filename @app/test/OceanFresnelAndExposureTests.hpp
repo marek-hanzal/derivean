@@ -1,3 +1,4 @@
+// Cohesive ocean Fresnel reflection and aerial exposure GPU contract test suite (720 lines).
 #pragma once
 
 #include "SurfaceLightingFixtures.hpp"
@@ -110,7 +111,6 @@ namespace derivean::application::test {
     slopedWaterPlanetary->grid = smallGrid;
     slopedWaterPlanetary->referenceRadiusMeters = unitCheckRadiusMeters;
     slopedWaterPlanetary->interpolateDelaunay = true;
-    slopedWaterPlanetary->usesCrustalSurfaceGrid = false;
     slopedWaterPlanetary->cellElevationsMeters.assign(smallGrid->totalCellCount, -2000.0);
     slopedWaterPlanetary->cellColumns.assign(smallGrid->totalCellCount, makeSurfaceVoxelColumn(-2000.0));
     slopedWaterPlanetary->cellSurfaceTemperaturesKelvin.assign(smallGrid->totalCellCount, 290.0f);

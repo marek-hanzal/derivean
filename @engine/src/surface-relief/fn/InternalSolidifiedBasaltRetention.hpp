@@ -60,7 +60,7 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 [[nodiscard]] inline bool populateSolidifiedBasaltCrustWeights(const simulation::planetColumns::PlanetColumns& columns,
                                                                std::size_t chunkSize, core::WorkQueue* workQueue,
-                                                               AuthoritativeCrustalReliefData& dataInOut) {
+                                                               PlanetarySurfaceRelief& reliefInOut) {
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t chunkCount = simulation::planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     simulation::planetColumns::DeterministicChunkBuffer<std::uint8_t> chunkHasBasaltBuffer(chunkCount);
@@ -69,9 +69,9 @@ namespace derivean::engine::surfaceExplorer::detail {
     const bool hasColumnImpactFluence = columns.impactCraters.cellImpactFluencePerSquareKilometer.size() == cellCount;
     const bool hasCrustAge = columns.crustAgeSeconds.size() == cellCount;
     const bool hasPrecipitation =
-        dataInOut.processFields.drainage.grossPrecipitationMetersPerSecond.size() == cellCount;
-    const bool hasAtmosphere = dataInOut.processFields.hasAtmosphere;
-    const bool hasSurfaceHydrosphere = dataInOut.processFields.hasSurfaceHydrosphere;
+        reliefInOut.processFields.drainage.grossPrecipitationMetersPerSecond.size() == cellCount;
+    const bool hasAtmosphere = reliefInOut.processFields.hasAtmosphere;
+    const bool hasSurfaceHydrosphere = reliefInOut.processFields.hasSurfaceHydrosphere;
     const double surfacePressurePascals = columns.atmosphere.surfacePressurePascals;
     const double moltenPercolationOnset =
         std::max(0.0, simulation::planetColumns::crustMeltPercolationThreshold - 0.02);
@@ -92,19 +92,20 @@ namespace derivean::engine::surfaceExplorer::detail {
                 const double crustAgeSeconds = hasCrustAge ? columns.crustAgeSeconds[columnIndex] : 0.0;
                 const double localPrecipitation =
                     hasPrecipitation
-                        ? std::max(0.0,
-                                   static_cast<double>(
-                                       dataInOut.processFields.drainage.grossPrecipitationMetersPerSecond[columnIndex]))
+                        ? std::max(
+                              0.0,
+                              static_cast<double>(
+                                  reliefInOut.processFields.drainage.grossPrecipitationMetersPerSecond[columnIndex]))
                         : 0.0;
                 const double waterDepthMeters =
-                    std::max(0.0, static_cast<double>(dataInOut.hydrosphere.cellWaterDepthMeters[columnIndex]));
+                    std::max(0.0, static_cast<double>(reliefInOut.hydrosphere.cellWaterDepthMeters[columnIndex]));
                 const float solidifiedRetention = computeSolidifiedBasaltCrustRetention(
                     columns.basaltMassKilograms[columnIndex], bulkCrust.felsicSilicateFraction, impactFluence,
                     columns.brittleDamage[columnIndex], crustAgeSeconds, hasAtmosphere, surfacePressurePascals,
                     hasSurfaceHydrosphere, localPrecipitation, waterDepthMeters);
-                dataInOut.cellSolidifiedBasaltCrustWeight[columnIndex] = solidifiedRetention;
+                reliefInOut.cellSolidifiedBasaltCrustWeight[columnIndex] = solidifiedRetention;
                 if (solidifiedRetention > 1.0e-4f &&
-                    static_cast<double>(dataInOut.cellLiquidMassFractions[columnIndex]) < moltenPercolationOnset) {
+                    static_cast<double>(reliefInOut.cellLiquidMassFractions[columnIndex]) < moltenPercolationOnset) {
                     localAnySolidifiedBasalt = 1U;
                 }
             }

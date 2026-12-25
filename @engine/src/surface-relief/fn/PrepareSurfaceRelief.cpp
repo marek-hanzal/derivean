@@ -23,57 +23,12 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     }
 
     const auto extracted = acquireAuthoritativeCrustalReliefData(snapshot);
-    if (!extracted || !extracted->surfaceGrid || extracted->surfaceGrid->totalCellCount == 0U) {
+    if (!extracted || !hasValidPlanetarySurfaceRelief(extracted->relief)) {
         return nullptr;
     }
 
-    PlanetarySurfaceRelief builtPlanetary = buildPlanetarySurfaceRelief(
-        extracted->surfaceGrid, extracted->meanSurfaceRadiusMeters, extracted->cellElevationsMeters,
-        extracted->cellSurfaceTemperaturesKelvin, extracted->cellTopMatteAlbedosRgb, true,
-        extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy, false,
-        columns.revision, extracted->cellSlopeMagnitudes, extracted->impactCatalog, extracted->impactSpatialIndex,
-        snapshot.runIdentity, columns.revision, extracted->planetSeed);
-    bool needsBoundsRefresh = false;
-    if (extracted->hasAuthoritativeMoltenSurface) {
-        builtPlanetary.cellMobileFluidDepthMeters = extracted->cellMobileFluidDepthMeters;
-        builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
-        builtPlanetary.cellSolidusTemperaturesKelvin = extracted->cellSolidusTemperaturesKelvin;
-        builtPlanetary.cellLiquidusTemperaturesKelvin = extracted->cellLiquidusTemperaturesKelvin;
-        builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
-        builtPlanetary.cellHasNearbyMoltenFluid = extracted->cellHasNearbyMoltenFluid;
-        needsBoundsRefresh = true;
-    }
-    if (extracted->hasSolidifiedBasaltCrust) {
-        builtPlanetary.cellSolidifiedBasaltCrustWeight = extracted->cellSolidifiedBasaltCrustWeight;
-        if (extracted->hasAnyPartialMelt && !extracted->hasAuthoritativeMoltenSurface) {
-            builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
-            builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
-        }
-        needsBoundsRefresh = true;
-    }
-    if (extracted->hasAuthoritativeSurfaceWater) {
-        builtPlanetary.hydrosphere = extracted->hydrosphere;
-        if (!extracted->hasAuthoritativeSeaIce) {
-            builtPlanetary.hydrosphere.cellSurfaceIceFraction.clear();
-            builtPlanetary.hydrosphere.cellSeaIceThicknessMeters.clear();
-        }
-        needsBoundsRefresh = true;
-    }
-    if (extracted->processFields.valid) {
-        builtPlanetary.processFields = extracted->processFields;
-        builtPlanetary.cellOpticalProperties = extracted->cellOpticalProperties;
-        needsBoundsRefresh = true;
-    }
-    if (extracted->hasAnyPartialMelt && builtPlanetary.cellLiquidMassFractions.empty()) {
-        builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
-        builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
-        needsBoundsRefresh = true;
-    }
-    if (needsBoundsRefresh) {
-        refreshPlanetarySurfaceReliefBounds(builtPlanetary);
-    }
-
-    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(std::move(builtPlanetary));
+    // Alias the immutable PlanetarySurfaceRelief inside the cached AuthoritativeCrustalReliefData (zero vector copy).
+    auto planetary = std::shared_ptr<const PlanetarySurfaceRelief>(extracted, &extracted->relief);
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity)

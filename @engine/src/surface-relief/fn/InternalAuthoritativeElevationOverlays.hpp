@@ -21,25 +21,25 @@ namespace derivean::engine::surfaceExplorer::detail {
     double surfaceTemperatureKelvin, double& elevationMetersInOut,
     SurfaceProcessPointSample* resolvedProcessSampleOut = nullptr,
     bool* resolvedProcessSampleValidOut = nullptr) noexcept {
-    if (!cachedRelief.processFields.valid) {
+    const PlanetarySurfaceRelief& relief = cachedRelief.relief;
+    if (!relief.processFields.valid) {
         return {};
     }
     return applyMultiscaleLandformRelief(
         MultiscaleLandformReliefInputs{
-            .processFields = &cachedRelief.processFields,
-            .cellPlasticDamages = cachedRelief.cellPlasticDamages,
-            .cellLiquidMassFractions = cachedRelief.cellLiquidMassFractions,
-            .hydrosphere = &cachedRelief.hydrosphere,
-            .hasAuthoritativeSurfaceWater = cachedRelief.hasAuthoritativeSurfaceWater,
+            .processFields = &relief.processFields,
+            .cellPlasticDamages = relief.cellPlasticDamages,
+            .cellLiquidMassFractions = relief.cellLiquidMassFractions,
+            .hydrosphere = &relief.hydrosphere,
+            .hasAuthoritativeSurfaceWater = relief.hasAuthoritativeSurfaceWater,
             .vertexCellIndices = vertexCellIndices,
             .barycentricWeights = barycentricWeights,
             .surfaceDirectionUnit = surfaceDirectionUnit,
             .planetRadiusMeters = planetRadiusMeters,
-            .planetSeed = cachedRelief.planetSeed,
+            .planetSeed = relief.planetSeed,
             .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
-            .cellDirections = cachedRelief.surfaceGrid
-                                  ? std::span<const core::Vector3Double>(cachedRelief.surfaceGrid->cellDirections)
-                                  : std::span<const core::Vector3Double>{},
+            .cellDirections = relief.grid ? std::span<const core::Vector3Double>(relief.grid->cellDirections)
+                                          : std::span<const core::Vector3Double>{},
         },
         elevationMetersInOut, resolvedProcessSampleOut, resolvedProcessSampleValidOut);
 }
@@ -53,39 +53,40 @@ inline void applyGuardedAuthoritativeBasaltAndCraters(
     double planetRadiusMeters, double& elevationMetersInOut, glm::vec3* albedoInOut,
     const SurfaceOpticalProperties* sampledOpticalProperties, ImpactCraterOpticalState* craterOpticalStateOut,
     double filterWidthMeters = 0.25) noexcept {
+    const PlanetarySurfaceRelief& relief = cachedRelief.relief;
     bool skipAbyssalBasaltCrust =
-        cachedRelief.hasSolidifiedBasaltCrust &&
-        isDeepSubmergedAbyssalHydrosphereBed(&cachedRelief.hydrosphere, cachedRelief.hasAuthoritativeSurfaceWater,
+        relief.hasSolidifiedBasaltCrust &&
+        isDeepSubmergedAbyssalHydrosphereBed(&relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
                                              vertexCellIndices, barycentricWeights, elevationMetersInOut);
     bool appliedCratersDuringProbe = false;
-    const bool hasCraters = cachedRelief.impactCatalog && cachedRelief.impactSpatialIndex;
+    const bool hasCraters = relief.impactCatalog && relief.impactSpatialIndex;
     if (skipAbyssalBasaltCrust && hasCraters) {
         double probedElevationMeters = elevationMetersInOut;
-        applyAuthoritativeImpactCraterOverlay(grid, *cachedRelief.impactCatalog, *cachedRelief.impactSpatialIndex,
-                                              directionCore, nearestCellIndex, probedElevationMeters, nullptr, nullptr,
-                                              nullptr, &vertexCellIndices, &barycentricWeights);
+        applyAuthoritativeImpactCraterOverlay(grid, *relief.impactCatalog, *relief.impactSpatialIndex, directionCore,
+                                              nearestCellIndex, probedElevationMeters, nullptr, nullptr, nullptr,
+                                              &vertexCellIndices, &barycentricWeights);
         skipAbyssalBasaltCrust =
-            isDeepSubmergedAbyssalHydrosphereBed(&cachedRelief.hydrosphere, cachedRelief.hasAuthoritativeSurfaceWater,
+            isDeepSubmergedAbyssalHydrosphereBed(&relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
                                                  vertexCellIndices, barycentricWeights, probedElevationMeters);
         if (skipAbyssalBasaltCrust) {
             elevationMetersInOut = probedElevationMeters;
             appliedCratersDuringProbe = true;
         }
     }
-    if (cachedRelief.hasSolidifiedBasaltCrust && !skipAbyssalBasaltCrust) {
+    if (relief.hasSolidifiedBasaltCrust && !skipAbyssalBasaltCrust) {
         const glm::vec3 preBasaltAlbedo = albedoInOut != nullptr ? *albedoInOut : glm::vec3{0.0f};
-        applySolidifiedBasaltCrustOverlay(
-            cachedRelief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights, surfaceDirectionUnit,
-            planetRadiusMeters, cachedRelief.planetSeed, elevationMetersInOut, albedoInOut, filterWidthMeters,
-            cachedRelief.cellLiquidMassFractions, cachedRelief.cellMeltPercolationThresholds);
+        applySolidifiedBasaltCrustOverlay(relief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights,
+                                          surfaceDirectionUnit, planetRadiusMeters, relief.planetSeed,
+                                          elevationMetersInOut, albedoInOut, filterWidthMeters,
+                                          relief.cellLiquidMassFractions);
         if (albedoInOut != nullptr && sampledOpticalProperties != nullptr &&
             sampledOpticalProperties->snowIceCover > 0.0f) {
             *albedoInOut = glm::mix(*albedoInOut, preBasaltAlbedo, sampledOpticalProperties->snowIceCover);
         }
     }
     if (!appliedCratersDuringProbe && hasCraters) {
-        applyAuthoritativeImpactCraterOverlay(grid, *cachedRelief.impactCatalog, *cachedRelief.impactSpatialIndex,
-                                              directionCore, nearestCellIndex, elevationMetersInOut, albedoInOut,
+        applyAuthoritativeImpactCraterOverlay(grid, *relief.impactCatalog, *relief.impactSpatialIndex, directionCore,
+                                              nearestCellIndex, elevationMetersInOut, albedoInOut,
                                               craterOpticalStateOut, nullptr, &vertexCellIndices, &barycentricWeights);
     }
 }

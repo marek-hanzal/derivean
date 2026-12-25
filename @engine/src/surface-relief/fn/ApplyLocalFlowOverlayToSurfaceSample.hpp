@@ -133,7 +133,6 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
     sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
     sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
     sampleInOut.matteAlbedoRgb = blendedAlbedo;
-    sampleInOut.stratigraphy.valid = false;
     if (!isWaterFlow) {
         opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);

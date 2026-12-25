@@ -25,6 +25,11 @@ enum class OrbitalDiagnosticOverlayMode : std::uint8_t {
     MantleFlow = 17,
     WaterDepth = 18,
     SeaIce = 19,
+    Precipitation = 20,
+    Aridity = 21,
+    SedimentCover = 22,
+    VolcanicEdifices = 23,
+    GlacialErosion = 24,
 };
 
 } // namespace derivean::engine::camera

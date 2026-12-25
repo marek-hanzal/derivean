@@ -2,7 +2,6 @@
 
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
-#include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 
 #include <array>
 #include <glm/vec3.hpp>
@@ -13,7 +12,6 @@ struct UnifiedCrustalPointEvaluation {
     double elevationMeters = 0.0;
     float effectiveTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedoRgb{0.14f, 0.125f, 0.105f};
-    StratigraphicColumnSample stratigraphy{};
     float mobileFluidDepthMeters = 0.0f;
     float overhangFloorElevationMeters = 0.0f;
     float overhangCeilingElevationMeters = 0.0f;

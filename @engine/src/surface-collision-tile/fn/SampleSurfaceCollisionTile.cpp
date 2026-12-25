@@ -35,9 +35,8 @@ constexpr double minimumUniformShortcutPlanetRadiusMeters = 1.0e5;
                                                                        const PlanetarySurfaceRelief& planetary,
                                                                        double radiusMeters,
                                                                        glm::ivec2 minimumCell) noexcept {
-    if (!planetary.interpolateDelaunay || planetary.hasSurfaceGaps || planetary.hasImpactCraters ||
-        planetary.hasSolidifiedBasaltCrust || planetary.hasAuthoritativeSurfaceWater ||
-        planetary.hasAuthoritativeSeaIce ||
+    if (!planetary.interpolateDelaunay || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust ||
+        planetary.hasAuthoritativeSurfaceWater || planetary.hasAuthoritativeSeaIce ||
         (planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms) ||
         radiusMeters < minimumUniformShortcutPlanetRadiusMeters) {
         return std::nullopt;

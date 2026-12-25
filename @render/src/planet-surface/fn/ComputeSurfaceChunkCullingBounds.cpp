@@ -17,8 +17,6 @@
 namespace derivean::render::world {
 namespace {
 
-constexpr double overhangGapVerticalPaddingMeters = 24.0;
-
 [[nodiscard]] glm::dvec3 chartRadialDirection(glm::dvec2 chartMeters, double radiusMeters) noexcept {
     return glm::normalize(glm::dvec3{chartMeters.x / radiusMeters, 1.0, chartMeters.y / radiusMeters});
 }
@@ -104,8 +102,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         double localMaximum = std::numeric_limits<double>::lowest();
         const bool hasActiveLandforms =
             planetary->processFields.valid && planetary->processFields.hasActiveMultiscaleLandforms;
-        const bool hasRegionalRelief = planetary->hasImpactCraters || hasActiveLandforms ||
-                                       (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
+        const bool hasRegionalRelief = planetary->hasImpactCraters || hasActiveLandforms;
         const std::size_t probeSampleCount = (hasRegionalRelief && chunk.edgeMeters >= 16) ? 9U : 5U;
         thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
         prepareRenderChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters, {west, north},
@@ -144,7 +141,6 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                 sampleElevationAtChart(chartRadialDirection(midpoint, planetRadiusMeters));
             }
         }
-        const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
         const bool hasOceanWindWaves = planetary->hasAuthoritativeSurfaceWater &&
                                        !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();
         const double smoothInteriorFloor = (planetary->hasSolidifiedBasaltCrust || hasOceanWindWaves) ? 16.0 : 4.0;
@@ -154,8 +150,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                 planetary->hasImpactCraters ? 48.0 : std::min(48.0, std::max(smoothInteriorFloor, 3.0 * edge));
             interiorReliefPadding = std::clamp(0.65 * edge, fineChunkFloor, 1'200.0);
         }
-        const double verticalMargin =
-            std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
+        const double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum));
         // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit
         // submerged sea-ice keels; add +6.0 m padding (70.0 m total) to cover maximum sea-ice freeboard plus the 8 m
         // abyssal quantization half-step so grazing views from sea-ice floes never frustum-cull them.

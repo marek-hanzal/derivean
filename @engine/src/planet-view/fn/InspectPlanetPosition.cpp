@@ -5,6 +5,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "planet-view/fn/InternalPlanetViewHelpers.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -195,6 +196,9 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         const double liquidMantleVolume = reading.volumeCubicMeters * mantleLiquidFraction;
         reading.components.push_back({forsteriteComponent, solidMantleMass, liquidMantleMass, solidMantleVolume,
                                       liquidMantleVolume, mantleSpecificEnthalpy});
+    }
+    if (!reading.isCentralCore) {
+        reading.surfaceAttribution = buildSurfaceCausalAttribution(snapshot, unitDirection);
     }
     return reading;
 }

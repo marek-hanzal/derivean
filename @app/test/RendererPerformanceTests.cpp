@@ -1,4 +1,4 @@
-// Cohesive renderer frame-time and relief gradient performance test suite (750 lines): benchmarks orbital globe,
+// Cohesive renderer frame-time and relief gradient performance test suite (738 lines): benchmarks orbital globe,
 // flat-map, hillshade relief, 3D terrain, and Retina live-ocean coastline budgets across representative epochs.
 #include "GpuContractTests.hpp"
 
@@ -563,12 +563,11 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                             const auto* coastFlow =
                                 (coastRelief && coastRelief->localFlow) ? coastRelief->localFlow.get() : nullptr;
                             std::printf("[renderer-performance] step=228 retina-coast depth=%.1f m landforms=%d "
-                                        "activeFlow=%d hasMoltenSurface=%d hasSurfaceGaps=%d hasSeaIce=%d "
+                                        "activeFlow=%d hasMoltenSurface=%d hasSeaIce=%d "
                                         "flowGridSideCells=%u flowHalfExtentMeters=%.1f\n",
                                         coastSite.waterDepthMeters, coastSite.hasActiveMultiscaleLandforms ? 1 : 0,
                                         scene.planet.surfaceState().hasActiveSurfaceFlow ? 1 : 0,
                                         (coastPlanetary && coastPlanetary->hasAuthoritativeMoltenSurface) ? 1 : 0,
-                                        (coastPlanetary && coastPlanetary->hasSurfaceGaps) ? 1 : 0,
                                         (coastPlanetary && coastPlanetary->hasAuthoritativeSeaIce) ? 1 : 0,
                                         coastFlow ? coastFlow->gridSideCells : 0U,
                                         coastFlow ? coastFlow->halfExtentMeters : 0.0);

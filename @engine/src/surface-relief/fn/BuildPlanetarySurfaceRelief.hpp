@@ -49,22 +49,16 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.isUniformTemperature = true;
         relief.isUniformAlbedo = true;
         relief.isUniformOpticalProperties = true;
-        relief.hasSurfaceGaps = false;
         relief.hasPlasticDamage = false;
-        relief.hasStratigraphy = false;
         return;
     }
     relief.minimumTopLayer = relief.cellColumns[0U].topLayer;
     relief.maximumTopLayer = relief.cellColumns[0U].topLayer;
-    bool hasGaps = false;
     for (const SurfaceVoxelColumn& column : relief.cellColumns) {
-        const bool gap = hasSurfaceGap(column);
-        hasGaps = hasGaps || gap;
-        const auto lowest = gap ? column.floorLayer : column.topLayer;
+        const auto lowest = hasSurfaceGap(column) ? column.floorLayer : column.topLayer;
         relief.minimumTopLayer = std::min(relief.minimumTopLayer, lowest);
         relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
     }
-    relief.hasSurfaceGaps = hasGaps;
     relief.hasImpactCraters = relief.impactCatalog != nullptr && relief.impactSpatialIndex != nullptr &&
                               relief.impactSpatialIndex->hasAnyActiveCraters;
     const std::size_t cellCount = relief.cellColumns.size();
@@ -114,7 +108,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
                 std::max(relief.maximumTopLayer, makeSurfaceVoxelColumn(topSurfaceElevation).topLayer);
         }
     }
-    relief.isUniformElevation = !hasGaps && !relief.hasImpactCraters && !relief.hasSolidifiedBasaltCrust &&
+    relief.isUniformElevation = !relief.hasImpactCraters && !relief.hasSolidifiedBasaltCrust &&
                                 !relief.hasAuthoritativeSurfaceWater && !relief.processFields.valid &&
                                 relief.minimumTopLayer == relief.maximumTopLayer;
 
@@ -122,13 +116,10 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
                               std::ranges::any_of(relief.cellPlasticDamages, [](float damage) noexcept {
                                   return damage > 0.0f;
                               });
-    relief.hasStratigraphy =
-        relief.cellStratigraphy.size() == cellCount && relief.cellHorizonElevationsMeters.size() == cellCount;
     relief.hasAuthoritativeMoltenSurface =
         relief.cellMobileFluidDepthMeters.size() == cellCount && relief.cellLiquidMassFractions.size() == cellCount &&
         relief.cellSolidusTemperaturesKelvin.size() == cellCount &&
         relief.cellLiquidusTemperaturesKelvin.size() == cellCount &&
-        relief.cellMeltPercolationThresholds.size() == cellCount &&
         relief.cellHasNearbyMoltenFluid.size() == cellCount &&
         std::ranges::any_of(relief.cellHasNearbyMoltenFluid, [](std::uint8_t flag) noexcept {
             return flag != 0U;
@@ -147,7 +138,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
     } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust || relief.hasAuthoritativeSurfaceWater ||
-               relief.processFields.valid || (relief.hasStratigraphy && !relief.isUniformElevation)) {
+               relief.processFields.valid) {
         relief.isUniformAlbedo = false;
     } else {
         const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();
@@ -172,9 +163,8 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid, double referenceRadiusMeters = 0.0,
     std::span<const double> cellElevationsMeters = {}, std::span<const double> cellSurfaceTemperaturesKelvin = {},
     std::span<const glm::vec3> cellMatteAlbedoRgb = {}, bool interpolateDelaunay = true,
-    std::span<const double> cellHorizonElevationsMeters = {}, std::span<const float> cellPlasticDamages = {},
-    std::span<const CellStratigraphySummary> cellStratigraphy = {}, bool usesCrustalSurfaceGrid = false,
-    std::uint64_t sourceCrustalSurfaceRevision = 0U, std::span<const float> cellSlopeMagnitudes = {},
+    std::span<const float> cellPlasticDamages = {}, std::uint64_t sourceCrustalSurfaceRevision = 0U,
+    std::span<const float> cellSlopeMagnitudes = {},
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog = nullptr,
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex = nullptr,
     std::uint64_t sourceRunIdentity = 0U, std::uint64_t sourceMatterRevision = 0U, std::uint64_t planetSeed = 0U) {
@@ -194,7 +184,6 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     relief.sourceRunIdentity = sourceRunIdentity;
     relief.sourceMatterRevision = sourceMatterRevision;
     relief.sourceCrustalSurfaceRevision = sourceCrustalSurfaceRevision;
-    relief.usesCrustalSurfaceGrid = usesCrustalSurfaceGrid;
     relief.interpolateDelaunay = interpolateDelaunay;
     relief.cellElevationsMeters.assign(cellCount, 0.0);
     relief.cellColumns.resize(cellCount);
@@ -219,19 +208,12 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     } else {
         relief.cellMatteAlbedoRgb.assign(cellCount, defaultMatteSurfaceAlbedoRgb);
     }
-    if (cellHorizonElevationsMeters.size() == cellCount) {
-        relief.cellHorizonElevationsMeters.assign(cellHorizonElevationsMeters.begin(),
-                                                  cellHorizonElevationsMeters.end());
-    }
     if (cellPlasticDamages.size() == cellCount) {
         relief.cellPlasticDamages.resize(cellCount, 0.0f);
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const float damage = cellPlasticDamages[cellIndex];
             relief.cellPlasticDamages[cellIndex] = std::isfinite(damage) ? std::clamp(damage, 0.0f, 1.0f) : 0.0f;
         }
-    }
-    if (cellStratigraphy.size() == cellCount) {
-        relief.cellStratigraphy.assign(cellStratigraphy.begin(), cellStratigraphy.end());
     }
     if (cellSlopeMagnitudes.size() == cellCount) {
         relief.cellSlopeMagnitudes.resize(cellCount, 0.0f);

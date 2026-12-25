@@ -123,7 +123,7 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::
         data["frameNumber"] = std::to_string(*frameNumber);
     }
     if (frame.selection) {
-        data["reading"] = describeReading(*frame.selection);
+        data["reading"] = describeReading(*frame.selection, frame.status.snapshot.get());
     }
     return data;
 }
