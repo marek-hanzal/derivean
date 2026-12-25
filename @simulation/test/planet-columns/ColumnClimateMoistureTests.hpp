@@ -4,6 +4,7 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
+#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -192,10 +193,23 @@ inline void checkContinentalOrographicRainShadow(int& failures) {
             const double ridgeOffset = eastLongitude - 4.0;
             const double ridgeWeight = std::exp(-0.5 * (ridgeOffset / 5.5) * (ridgeOffset / 5.5));
             const double latitudeEnvelope = (absoluteLatitude >= 32.0 && absoluteLatitude <= 62.0) ? 1.0 : 0.0;
-            mountainColumns.elevationMeters[cellIndex] = 300.0 + 4200.0 * ridgeWeight * latitudeEnvelope;
+            const double mountainElevation = 300.0 + 4200.0 * ridgeWeight * latitudeEnvelope;
+            mountainColumns.elevationMeters[cellIndex] = mountainElevation;
             mountainColumns.waterMassKilograms[cellIndex] = 0.0;
             flatControlColumns.elevationMeters[cellIndex] = 300.0;
             flatControlColumns.waterMassKilograms[cellIndex] = 0.0;
+            const double lapseRate = columnClimate::evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
+                mountainColumns.parameters.surfaceGravityMetersPerSecondSquared,
+                columnClimate::computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(mountainColumns.atmosphere),
+                mountainColumns.atmosphere.surfacePressurePascals, 0.70);
+            mountainColumns.surfaceTemperatureKelvin[cellIndex] =
+                zonalTemperature - columnClimate::evaluateElevationLapseCoolingKelvin(
+                                       mountainColumns.atmosphere.greenhouseBlanketingFactor, mountainElevation,
+                                       lapseRate, zonalTemperature);
+            flatControlColumns.surfaceTemperatureKelvin[cellIndex] =
+                zonalTemperature -
+                columnClimate::evaluateElevationLapseCoolingKelvin(
+                    flatControlColumns.atmosphere.greenhouseBlanketingFactor, 300.0, lapseRate, zonalTemperature);
         } else {
             mountainColumns.elevationMeters[cellIndex] = -3000.0;
             mountainColumns.waterMassKilograms[cellIndex] =

@@ -92,7 +92,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     field.referenceOceanWindSpeedMetersPerSecond = referenceOceanWindSpeed;
     field.surfaceAirDensityKilogramsPerCubicMeter = aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter;
 
-    const auto geometryScan = detail::scanSurfaceWindColumnGeometry(columns, workQueue);
+    auto geometryScan = detail::scanSurfaceWindColumnGeometry(columns, meanSurfaceTemperatureKelvin, workQueue);
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const double streamfunctionReferenceSpeed = 0.5 * (referenceLandWindSpeed + referenceOceanWindSpeed);
@@ -120,15 +120,16 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                 grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
                 field.atmosphericEdgeFluxCubicMetersPerSecond, workQueue);
         }
+        field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
         return field;
     }
 
     std::array<double, zonalTemperatureLatitudeNodeCount> zonalTemperatureProfile{};
     std::vector<double> smoothedThermalAnomaly;
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
-        grid, *dualTopology, columns.surfaceTemperatureKelvin, meanSurfaceTemperatureKelvin,
-        geometryScan.minimumTemperatureKelvin, geometryScan.maximumTemperatureKelvin, zonalTemperatureProfile,
-        smoothedThermalAnomaly, workQueue);
+        grid, *dualTopology, geometryScan.seaLevelReducedTemperatureKelvin,
+        geometryScan.meanSeaLevelReducedTemperatureKelvin, geometryScan.minimumTemperatureKelvin,
+        geometryScan.maximumTemperatureKelvin, zonalTemperatureProfile, smoothedThermalAnomaly, workQueue);
     const bool hasTemperatureContrast = (geometryScan.maximumTemperatureKelvin -
                                          geometryScan.minimumTemperatureKelvin) > thermalAnomalyMinimumSpanKelvin;
 
@@ -224,6 +225,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
             grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
             field.atmosphericEdgeFluxCubicMetersPerSecond, workQueue);
     }
+    field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
     return field;
 }
 

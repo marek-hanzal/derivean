@@ -136,6 +136,10 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
             });
     }
 
+    const std::span<const double> horizontalThermalAdvectionTemperature =
+        surfaceWindField.seaLevelReducedTemperatureKelvin.size() == cellCount
+            ? std::span<const double>(surfaceWindField.seaLevelReducedTemperatureKelvin)
+            : std::span<const double>(columns.surfaceTemperatureKelvin);
     const bool useFullMask = subBoilingMask.empty();
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -171,7 +175,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
 
                 double temperatureGradientEast = 0.0;
                 double temperatureGradientNorth = 0.0;
-                computeCellSurfaceTangentGradient(grid, columns.surfaceTemperatureKelvin, index,
+                computeCellSurfaceTangentGradient(grid, horizontalThermalAdvectionTemperature, index,
                                                   temperatureGradientEast, temperatureGradientNorth);
                 const double thermalAdvectionCooling =
                     -(moistureEast * temperatureGradientEast + moistureNorth * temperatureGradientNorth);

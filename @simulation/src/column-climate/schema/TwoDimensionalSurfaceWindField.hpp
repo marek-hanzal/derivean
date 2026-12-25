@@ -16,6 +16,7 @@ struct TwoDimensionalSurfaceWindField {
     std::vector<double> windSpeedTenMetersPerSecond;
     std::vector<double> atmosphericStreamfunctionSquareMetersPerSecond;
     std::vector<double> atmosphericEdgeFluxCubicMetersPerSecond;
+    std::vector<double> seaLevelReducedTemperatureKelvin;
 };
 
 } // namespace derivean::simulation::columnClimate
