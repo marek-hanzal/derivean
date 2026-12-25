@@ -3,6 +3,7 @@
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -30,6 +31,9 @@ bool excavateResolvedColumnImpactBasin(
     world::CompensatedSum excavatedBasaltSum{};
     world::CompensatedSum excavatedIronSum{};
     world::CompensatedSum excavatedEnergySum{};
+    world::CompensatedSum excavatedCoarseSum{};
+    world::CompensatedSum excavatedFineSum{};
+    world::CompensatedSum excavatedCarbonateSum{};
     double positiveDepositWeightSum = 0.0;
     std::size_t lastPositiveIndex = workspace.quadratureCells.size();
 
@@ -85,11 +89,32 @@ bool excavateResolvedColumnImpactBasin(
         const double removedFraction = std::clamp(removedMass / totalCrustMass, 0.0, 1.0);
         const double removedEnergy = std::min(columns.crustInternalEnergyJoules[cellIndex],
                                               columns.crustInternalEnergyJoules[cellIndex] * removedFraction);
+        const double availableSilicate = availableFelsic + availableBasalt;
+        const double removedSilicate = felsicRemoved + basaltRemoved;
+        const double silicateRemovedFraction =
+            availableSilicate > 0.0 ? std::clamp(removedSilicate / availableSilicate, 0.0, 1.0) : 0.0;
+        const auto detachment = planetColumns::evaluateTopDownSiliciclasticDetachment(
+            availableBasalt, availableFelsic, columns.coarseSiliciclasticMassKilograms[cellIndex],
+            columns.fineSiliciclasticMassKilograms[cellIndex], removedSilicate, 0.65, 0.0);
+        const double removedCarbonate =
+            std::min(columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex],
+                     columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] * silicateRemovedFraction);
 
         columns.felsicMassKilograms[cellIndex] -= felsicRemoved;
         columns.basaltMassKilograms[cellIndex] -= basaltRemoved;
         columns.surfaceIronMassKilograms[cellIndex] -= ironRemoved;
         columns.crustInternalEnergyJoules[cellIndex] -= removedEnergy;
+        columns.coarseSiliciclasticMassKilograms[cellIndex] =
+            std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedCoarseKilograms);
+        columns.fineSiliciclasticMassKilograms[cellIndex] =
+            std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedFineKilograms);
+        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
+        const double surfaceRetention = std::clamp(1.0 - removedFraction, 0.0, 1.0);
+        columns.evaporiteThicknessMeters[cellIndex] *= surfaceRetention;
+        columns.maficVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;
+        columns.felsicVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;
+        columns.glacialErosionDepthMeters[cellIndex] *= surfaceRetention;
+        planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
         if (penetrationKeelFactor > 0.0 && columns.cratonicKeelThicknessMeters[cellIndex] > 0.0) {
             columns.cratonicKeelThicknessMeters[cellIndex] *=
                 std::max(0.0, 1.0 - penetrationKeelFactor * removedFraction);
@@ -99,6 +124,9 @@ bool excavateResolvedColumnImpactBasin(
         world::accumulate(excavatedBasaltSum, basaltRemoved);
         world::accumulate(excavatedIronSum, ironRemoved);
         world::accumulate(excavatedEnergySum, removedEnergy);
+        world::accumulate(excavatedCoarseSum, detachment.transportedCoarseKilograms);
+        world::accumulate(excavatedFineSum, detachment.transportedFineKilograms);
+        world::accumulate(excavatedCarbonateSum, removedCarbonate);
         refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
     }
 
@@ -106,6 +134,9 @@ bool excavateResolvedColumnImpactBasin(
     const double totalExcavatedBasalt = world::combined(excavatedBasaltSum);
     const double totalExcavatedIron = world::combined(excavatedIronSum);
     const double totalExcavatedEnergy = world::combined(excavatedEnergySum);
+    const double totalExcavatedCoarse = world::combined(excavatedCoarseSum);
+    const double totalExcavatedFine = world::combined(excavatedFineSum);
+    const double totalExcavatedCarbonate = world::combined(excavatedCarbonateSum);
     const double totalExcavatedMass = totalExcavatedFelsic + totalExcavatedBasalt + totalExcavatedIron;
     if (!(totalExcavatedMass > 0.0)) {
         return false;
@@ -116,6 +147,9 @@ bool excavateResolvedColumnImpactBasin(
     double remainingBasalt = totalExcavatedBasalt;
     double remainingIron = totalExcavatedIron;
     double remainingEnergy = totalExcavatedEnergy;
+    double remainingCoarse = totalExcavatedCoarse;
+    double remainingFine = totalExcavatedFine;
+    double remainingCarbonate = totalExcavatedCarbonate;
     for (std::size_t entry = 0U; entry < workspace.quadratureCells.size(); ++entry) {
         const double deltaMeters = workspace.quadratureElevationDeltasMeters[entry];
         if (!(deltaMeters > 0.0)) {
@@ -129,15 +163,30 @@ bool excavateResolvedColumnImpactBasin(
         const double addBasalt = isLast ? remainingBasalt : std::min(remainingBasalt, totalExcavatedBasalt * share);
         const double addIron = isLast ? remainingIron : std::min(remainingIron, totalExcavatedIron * share);
         const double addEnergy = isLast ? remainingEnergy : std::min(remainingEnergy, totalExcavatedEnergy * share);
+        const double addCoarse = isLast ? remainingCoarse : std::min(remainingCoarse, totalExcavatedCoarse * share);
+        const double addFine = isLast ? remainingFine : std::min(remainingFine, totalExcavatedFine * share);
+        const double addCarbonate =
+            isLast ? remainingCarbonate : std::min(remainingCarbonate, totalExcavatedCarbonate * share);
         remainingFelsic -= addFelsic;
         remainingBasalt -= addBasalt;
         remainingIron -= addIron;
         remainingEnergy -= addEnergy;
+        remainingCoarse -= addCoarse;
+        remainingFine -= addFine;
+        remainingCarbonate -= addCarbonate;
 
+        const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
         columns.felsicMassKilograms[cellIndex] += addFelsic;
         columns.basaltMassKilograms[cellIndex] += addBasalt;
         columns.surfaceIronMassKilograms[cellIndex] += addIron;
         columns.crustInternalEnergyJoules[cellIndex] += addEnergy;
+        columns.coarseSiliciclasticMassKilograms[cellIndex] += addCoarse;
+        columns.fineSiliciclasticMassKilograms[cellIndex] += addFine;
+        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] += addCarbonate;
+        planetColumns::blendColumnSedimentLithification(
+            columns, cellIndex, existingSediment,
+            addCoarse + addFine + planetColumns::computeStoichiometricCarbonateMassKilograms(addCarbonate), 0.0);
+        planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
         refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
     }
 

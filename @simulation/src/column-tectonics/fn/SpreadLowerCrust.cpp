@@ -125,13 +125,13 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
         });
 }
 
-void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetColumns& columns, double substepDuration,
-                                           std::vector<double>& edgeRawSpreadMass,
-                                           std::vector<double>& cellOutgoingSpreadMass,
-                                           std::vector<double>& cellIncomingSpreadMass, std::span<double> felsicDelta,
-                                           std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
-                                           std::span<double> mantleEnergyDelta,
-                                           std::span<double> cratonicKeelVolumeDelta) {
+void accumulateLowerCrustalSpreadingFluxes(
+    const planetColumns::PlanetColumns& columns, double substepDuration, std::vector<double>& edgeRawSpreadMass,
+    std::vector<double>& cellOutgoingSpreadMass, std::vector<double>& cellIncomingSpreadMass,
+    std::span<double> felsicDelta, std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
+    std::span<double> mantleEnergyDelta, std::span<double> cratonicKeelVolumeDelta,
+    std::span<double> coarseSiliciclasticDelta, std::span<double> fineSiliciclasticDelta,
+    std::span<double> crustCarbonateDelta) {
     LowerCrustalSpreadingWorkspace workspace{};
     computeLowerCrustalSpreadingEdgeTransfers(columns, substepDuration, workspace, nullptr);
     edgeRawSpreadMass = workspace.edgeSignedRawSpreadMassKilograms;
@@ -171,6 +171,26 @@ void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetColumns& c
                                                           columns.felsicMassKilograms[donor]);
             cratonicKeelVolumeDelta[donor] -= spreadKeelVolume;
             cratonicKeelVolumeDelta[receiver] += spreadKeelVolume;
+        }
+        const double donorSilicateMass = columns.basaltMassKilograms[donor] + columns.felsicMassKilograms[donor];
+        if (donorSilicateMass > 0.0) {
+            const double spreadSilicateFraction = std::clamp(spreadMass / donorSilicateMass, 0.0, 1.0);
+            if (donor < coarseSiliciclasticDelta.size() && receiver < coarseSiliciclasticDelta.size()) {
+                const double spreadCoarse = columns.coarseSiliciclasticMassKilograms[donor] * spreadSilicateFraction;
+                coarseSiliciclasticDelta[donor] -= spreadCoarse;
+                coarseSiliciclasticDelta[receiver] += spreadCoarse;
+            }
+            if (donor < fineSiliciclasticDelta.size() && receiver < fineSiliciclasticDelta.size()) {
+                const double spreadFine = columns.fineSiliciclasticMassKilograms[donor] * spreadSilicateFraction;
+                fineSiliciclasticDelta[donor] -= spreadFine;
+                fineSiliciclasticDelta[receiver] += spreadFine;
+            }
+            if (donor < crustCarbonateDelta.size() && receiver < crustCarbonateDelta.size()) {
+                const double spreadCarbonate =
+                    columns.crustCarbonateCarbonDioxideMassKilograms[donor] * spreadSilicateFraction;
+                crustCarbonateDelta[donor] -= spreadCarbonate;
+                crustCarbonateDelta[receiver] += spreadCarbonate;
+            }
         }
     }
 }

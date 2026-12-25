@@ -20,6 +20,14 @@ struct CellTransferSnapshot {
     double brittleDamage = 0.0;
     double lithosphereFabric = 0.0;
     double inverseAreaPerSquareMeter = 1.0;
+    double coarsePerSilicateMass = 0.0;
+    double finePerSilicateMass = 0.0;
+    double carbonatePerSilicateMass = 0.0;
+    double sedimentLithificationFraction = 0.0;
+    double evaporiteVolumePerSilicateMassCubicMetersPerKilogram = 0.0;
+    double maficEdificeVolumePerSilicateMassCubicMetersPerKilogram = 0.0;
+    double felsicEdificeVolumePerSilicateMassCubicMetersPerKilogram = 0.0;
+    double glacialErosionVolumePerSilicateMassCubicMetersPerKilogram = 0.0;
 };
 
 } // namespace derivean::simulation::columnTectonics

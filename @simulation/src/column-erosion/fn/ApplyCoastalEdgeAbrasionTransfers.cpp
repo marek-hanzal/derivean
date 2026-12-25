@@ -1,8 +1,10 @@
 #include "column-erosion/fn/ApplyCoastalEdgeAbrasionTransfers.hpp"
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/constant/RockCycleLithologyConstants.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -40,6 +42,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 if (!(outgoingMass > 0.0)) {
                     workspace.cellDonorLimiter[cellIndex] = 0.0;
                     workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[cellIndex] = 0.0;
+                    workspace.cellDonorCoverStripRatio[cellIndex] = 0.0;
                     continue;
                 }
                 const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
@@ -54,13 +57,19 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 const double maximumDonorMass =
                     std::min({maximumCoastalDonorCrustFractionPerSubstep * geometry.silicateMassKilograms,
                               geometry.erodibleSilicateMassKilograms, elevationBoundMass});
-                workspace.cellDonorLimiter[cellIndex] = outgoingMass > maximumDonorMass
-                                                            ? (maximumDonorMass / outgoingMass)
-                                                            : (maximumDonorMass > 0.0 ? 1.0 : 0.0);
+                const double limiter = outgoingMass > maximumDonorMass ? (maximumDonorMass / outgoingMass)
+                                                                       : (maximumDonorMass > 0.0 ? 1.0 : 0.0);
+                workspace.cellDonorLimiter[cellIndex] = limiter;
                 workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[cellIndex] =
                     geometry.totalCrustMassKilograms > 0.0
                         ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
                         : 0.0;
+                const double totalLimitedOutgoing = outgoingMass * limiter;
+                const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
+                                                           columns.fineSiliciclasticMassKilograms[cellIndex],
+                                                       geometry.silicateMassKilograms);
+                workspace.cellDonorCoverStripRatio[cellIndex] =
+                    totalLimitedOutgoing > 0.0 ? std::clamp(donorCoverMass / totalLimitedOutgoing, 0.0, 1.0) : 0.0;
             }
         });
 
@@ -94,11 +103,28 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 const double movedFelsic = donorFelsic * fraction;
                 const double movedSilicate = movedBasalt + movedFelsic;
                 const double movedEnergy = movedSilicate * workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[donor];
-                const double sign = firstIsDonor ? 1.0 : -1.0;
+                const double movedCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[donor] * fraction;
+                const auto detachment = planetColumns::evaluateEdgeProportionSiliciclasticDetachment(
+                    donorBasalt, donorFelsic, columns.coarseSiliciclasticMassKilograms[donor],
+                    columns.fineSiliciclasticMassKilograms[donor], workspace.cellDonorCoverStripRatio[donor],
+                    movedSilicate, coastalCoarseSortingEnergyFactor, 0.0);
+                const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
+                const auto donorGeometry = evaluateColumnSilicateErosionGeometry(columns, donor, donorArea);
+                const double erodedDepth =
+                    donorGeometry.silicateDensityKilogramsPerCubicMeter > 0.0
+                        ? (movedSilicate / (donorGeometry.silicateDensityKilogramsPerCubicMeter * donorArea))
+                        : 0.0;
                 workspace.edgeTransfers[edgeIndex] = EdgeErosionTransfer{
-                    .basaltMassKilograms = sign * movedBasalt,
-                    .felsicMassKilograms = sign * movedFelsic,
-                    .crustInternalEnergyJoules = sign * movedEnergy,
+                    .directionSign = firstIsDonor ? 1.0 : -1.0,
+                    .basaltMassKilograms = movedBasalt,
+                    .felsicMassKilograms = movedFelsic,
+                    .crustInternalEnergyJoules = movedEnergy,
+                    .crustCarbonateCarbonDioxideMassKilograms = movedCarbonate,
+                    .donorRemovedCoarseKilograms = detachment.donorRemovedCoarseKilograms,
+                    .donorRemovedFineKilograms = detachment.donorRemovedFineKilograms,
+                    .receiverAddedCoarseKilograms = detachment.transportedCoarseKilograms,
+                    .receiverAddedFineKilograms = detachment.transportedFineKilograms,
+                    .donorErodedRockDepthMeters = erodedDepth,
                 };
                 world::accumulate(chunkMassSum, movedSilicate);
                 chunkMaximumRetreat =
@@ -126,20 +152,48 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto cellIndex = static_cast<std::uint32_t>(index);
-                EdgeErosionTransfer netCellDelta{};
+                double deltaBasalt = 0.0;
+                double deltaFelsic = 0.0;
+                double deltaEnergy = 0.0;
+                double deltaCoarse = 0.0;
+                double deltaFine = 0.0;
+                double deltaCarbonate = 0.0;
+                double depositedFreshSediment = 0.0;
+                double erodedRockDepth = 0.0;
                 const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
                 const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
                 const std::uint8_t degree = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-                    const double incomingSign = -static_cast<double>(incidentSigns[slot]);
                     const EdgeErosionTransfer& edgeTransfer = workspace.edgeTransfers[incidentEdges[slot]];
-                    netCellDelta.basaltMassKilograms += incomingSign * edgeTransfer.basaltMassKilograms;
-                    netCellDelta.felsicMassKilograms += incomingSign * edgeTransfer.felsicMassKilograms;
-                    netCellDelta.crustInternalEnergyJoules += incomingSign * edgeTransfer.crustInternalEnergyJoules;
+                    if (edgeTransfer.directionSign == 0.0) {
+                        continue;
+                    }
+                    const bool cellIsDonor =
+                        (static_cast<double>(incidentSigns[slot]) * edgeTransfer.directionSign) > 0.0;
+                    if (cellIsDonor) {
+                        deltaBasalt -= edgeTransfer.basaltMassKilograms;
+                        deltaFelsic -= edgeTransfer.felsicMassKilograms;
+                        deltaEnergy -= edgeTransfer.crustInternalEnergyJoules;
+                        deltaCoarse -= edgeTransfer.donorRemovedCoarseKilograms;
+                        deltaFine -= edgeTransfer.donorRemovedFineKilograms;
+                        deltaCarbonate -= edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
+                        erodedRockDepth += edgeTransfer.donorErodedRockDepthMeters;
+                    } else {
+                        deltaBasalt += edgeTransfer.basaltMassKilograms;
+                        deltaFelsic += edgeTransfer.felsicMassKilograms;
+                        deltaEnergy += edgeTransfer.crustInternalEnergyJoules;
+                        deltaCoarse += edgeTransfer.receiverAddedCoarseKilograms;
+                        deltaFine += edgeTransfer.receiverAddedFineKilograms;
+                        deltaCarbonate += edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
+                        depositedFreshSediment += edgeTransfer.receiverAddedCoarseKilograms +
+                                                  edgeTransfer.receiverAddedFineKilograms +
+                                                  planetColumns::computeStoichiometricCarbonateMassKilograms(
+                                                      edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
+                    }
                 }
-                commitColumnErosionDeltasAndRefreshThermodynamics(columns, cellIndex, netCellDelta.basaltMassKilograms,
-                                                                  netCellDelta.felsicMassKilograms,
-                                                                  netCellDelta.crustInternalEnergyJoules);
+                commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
+                                                      deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
+                                                      erodedRockDepth);
             }
         });
     return result;

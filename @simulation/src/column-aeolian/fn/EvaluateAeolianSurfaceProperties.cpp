@@ -23,6 +23,7 @@ void resizeColumnAeolianWorkspace(ColumnAeolianWorkspace& workspace, std::uint32
         workspace.cellSubaerialExposure.resize(cellCount);
         workspace.cellDonorLimiter.resize(cellCount);
         workspace.cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram.resize(cellCount);
+        workspace.cellDonorCoverStripRatio.resize(cellCount);
     }
     if (workspace.edgeRawSignedMassKilograms.size() != edgeCount) {
         workspace.edgeRawSignedMassKilograms.resize(edgeCount);

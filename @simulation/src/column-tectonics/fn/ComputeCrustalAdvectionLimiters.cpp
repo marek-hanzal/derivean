@@ -64,8 +64,15 @@ void computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& 
                 const double basaltMass = columns.basaltMassKilograms[cellIndex];
                 const double felsicMass = columns.felsicMassKilograms[cellIndex];
                 const double surfaceIronMass = columns.surfaceIronMassKilograms[cellIndex];
-                const double crustMass = basaltMass + felsicMass + surfaceIronMass;
+                const double silicateMass = basaltMass + felsicMass;
+                const double crustMass = silicateMass + surfaceIronMass;
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
+                const double inverseSilicateMass = silicateMass > 0.0 ? (1.0 / silicateMass) : 0.0;
+                const double coarsePerSilicate =
+                    std::clamp(columns.coarseSiliciclasticMassKilograms[cellIndex] * inverseSilicateMass, 0.0, 1.0);
+                const double finePerSilicate =
+                    std::clamp(columns.fineSiliciclasticMassKilograms[cellIndex] * inverseSilicateMass, 0.0,
+                               std::max(0.0, 1.0 - coarsePerSilicate));
 
                 const double maximumOutBasalt = 0.45 * basaltMass;
                 const double maximumOutFelsic = 0.45 * felsicMass;
@@ -114,6 +121,20 @@ void computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& 
                     .brittleDamage = columns.brittleDamage[cellIndex],
                     .lithosphereFabric = columns.lithosphereFabric[cellIndex],
                     .inverseAreaPerSquareMeter = 1.0 / cellArea,
+                    .coarsePerSilicateMass = coarsePerSilicate,
+                    .finePerSilicateMass = finePerSilicate,
+                    .carbonatePerSilicateMass =
+                        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] * inverseSilicateMass,
+                    .sedimentLithificationFraction =
+                        std::clamp(columns.sedimentLithificationFraction[cellIndex], 0.0, 1.0),
+                    .evaporiteVolumePerSilicateMassCubicMetersPerKilogram =
+                        (columns.evaporiteThicknessMeters[cellIndex] * cellArea) * inverseSilicateMass,
+                    .maficEdificeVolumePerSilicateMassCubicMetersPerKilogram =
+                        (columns.maficVolcanicEdificeThicknessMeters[cellIndex] * cellArea) * inverseSilicateMass,
+                    .felsicEdificeVolumePerSilicateMassCubicMetersPerKilogram =
+                        (columns.felsicVolcanicEdificeThicknessMeters[cellIndex] * cellArea) * inverseSilicateMass,
+                    .glacialErosionVolumePerSilicateMassCubicMetersPerKilogram =
+                        (columns.glacialErosionDepthMeters[cellIndex] * cellArea) * inverseSilicateMass,
                 };
             }
         });

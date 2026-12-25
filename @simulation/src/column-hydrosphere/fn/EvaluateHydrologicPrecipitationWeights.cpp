@@ -3,9 +3,11 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
+#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +120,8 @@ void distributeAtmosphericPrecipitationMass(
         erosionClimateOut->potentialEvaporationMetersPerSecond.assign(potentialEvaporationMetersPerSecond.begin(),
                                                                       potentialEvaporationMetersPerSecond.end());
         erosionClimateOut->grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+        erosionClimateOut->equilibriumGlacierFraction.assign(cellCount, 0.0F);
+        erosionClimateOut->snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] == 0U) {
                 continue;
@@ -125,8 +129,33 @@ void distributeAtmosphericPrecipitationMass(
             const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
             const double share = totalGrossWeight > 0.0 ? (grossPrecipitationWeight[cellIndex] / totalGrossWeight)
                                                         : (area / totalSubBoilingArea);
-            erosionClimateOut->grossPrecipitationMetersPerSecond[cellIndex] =
-                (steadyPrecipitationVolumeRateCubicMetersPerSecond * share) / area;
+            const double grossRate = (steadyPrecipitationVolumeRateCubicMetersPerSecond * share) / area;
+            erosionClimateOut->grossPrecipitationMetersPerSecond[cellIndex] = grossRate;
+            const bool subaerialSolidLand =
+                !(columns.waterMassKilograms[cellIndex] > 0.0) &&
+                columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
+            if (subaerialSolidLand) {
+                const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+                const double potentialRate = potentialEvaporationMetersPerSecond[cellIndex];
+                const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
+                    surfaceTemperature, grossRate, potentialRate);
+                erosionClimateOut->equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
+                if (cryosphere.equilibriumGlacierFraction > 0.0F) {
+                    const double snowfallFraction =
+                        1.0 - math::evaluateSmoothStep(cryosphereSnowfallTransitionLowerKelvin,
+                                                       cryosphereSnowfallTransitionUpperKelvin, surfaceTemperature);
+                    const double snowfallRate = grossRate * snowfallFraction;
+                    const double meltExcessKelvin = std::max(0.0, surfaceTemperature - cryosphereAnnualMeltOnsetKelvin);
+                    const double meltRate =
+                        cryosphereDegreeDayMeltRateMetersPerSecondKelvin * meltExcessKelvin *
+                        math::evaluateSmoothStep(cryosphereAnnualMeltRampLowerKelvin,
+                                                 cryosphereAnnualMeltRampUpperKelvin, surfaceTemperature);
+                    const double totalAblation =
+                        std::max(0.0, potentialRate) + meltRate + cryosphereMechanicalAblationFloorMetersPerSecond;
+                    erosionClimateOut->snowfallMassBalanceMetersPerSecond[cellIndex] =
+                        std::max(0.0, snowfallRate - totalAblation);
+                }
+            }
         }
         erosionClimateOut->valid = true;
     }

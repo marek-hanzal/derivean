@@ -3,6 +3,7 @@
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -100,6 +101,43 @@ inline void commitColumnErosionDeltasAndRefreshThermodynamics(planetColumns::Pla
         columns.crustTemperatureKelvin[cellIndex] = thermalState.temperatureKelvin;
         columns.surfaceLiquidFraction[cellIndex] = thermalState.liquidFraction;
     }
+}
+
+// Commits strictly conserved silicate mass, crustal internal energy, rock-cycle lithology provenance, proportional
+// volcanic edifice erosion, and optional glacial excavation depth to one column.
+inline void commitColumnErosionAndLithologyDeltas(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
+                                                  double deltaBasaltKilograms, double deltaFelsicKilograms,
+                                                  double deltaCrustEnergyJoules, double deltaCoarseKilograms,
+                                                  double deltaFineKilograms, double deltaCarbonateKilograms,
+                                                  double depositedFreshSedimentKilograms, double erodedRockDepthMeters,
+                                                  double addedGlacialErosionDepthMeters = 0.0) noexcept {
+    if (deltaBasaltKilograms == 0.0 && deltaFelsicKilograms == 0.0 && deltaCrustEnergyJoules == 0.0 &&
+        deltaCoarseKilograms == 0.0 && deltaFineKilograms == 0.0 && deltaCarbonateKilograms == 0.0 &&
+        depositedFreshSedimentKilograms == 0.0 && erodedRockDepthMeters == 0.0 &&
+        addedGlacialErosionDepthMeters == 0.0) {
+        return;
+    }
+    commitColumnErosionDeltasAndRefreshThermodynamics(columns, cellIndex, deltaBasaltKilograms, deltaFelsicKilograms,
+                                                      deltaCrustEnergyJoules);
+    columns.coarseSiliciclasticMassKilograms[cellIndex] =
+        std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] + deltaCoarseKilograms);
+    columns.fineSiliciclasticMassKilograms[cellIndex] =
+        std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] + deltaFineKilograms);
+    columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
+        std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] + deltaCarbonateKilograms);
+    planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepthMeters);
+    if (addedGlacialErosionDepthMeters > 0.0) {
+        columns.glacialErosionDepthMeters[cellIndex] =
+            std::min(planetColumns::maximumGlacialErosionDepthMeters,
+                     columns.glacialErosionDepthMeters[cellIndex] + addedGlacialErosionDepthMeters);
+    }
+    if (depositedFreshSedimentKilograms > 0.0) {
+        const double updatedSedimentMass = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
+        const double survivingPriorSediment = std::max(0.0, updatedSedimentMass - depositedFreshSedimentKilograms);
+        planetColumns::blendColumnSedimentLithification(columns, cellIndex, survivingPriorSediment,
+                                                        depositedFreshSedimentKilograms, 0.0);
+    }
+    planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
 }
 
 } // namespace derivean::simulation::columnErosion::detail

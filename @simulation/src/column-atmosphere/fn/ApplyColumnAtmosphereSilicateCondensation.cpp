@@ -1,6 +1,7 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, doub
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const double take = columns.basaltMassKilograms[columnIndex] * removalFraction;
                 columns.basaltMassKilograms[columnIndex] -= take;
+                planetColumns::clampColumnSiliciclasticSubPartition(columns, columnIndex);
                 world::accumulate(removed, take);
             }
             chunkAppliedMass[chunkIndex] = world::combined(removed);

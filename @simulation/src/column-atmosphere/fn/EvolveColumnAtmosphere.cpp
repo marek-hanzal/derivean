@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/ColumnAtmosphereEscape.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereWeathering.hpp"
+#include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 
@@ -66,6 +67,11 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
                 columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
         }
     }
+
+    // 7b. Keep per-column spatial crust carbonate CO2 synchronized to exact machine closure with atmosphere state.
+    synchronizeSpatialCrustCarbonatePartition(columns, summary.weatheredCarbonDioxideMassKilograms,
+                                              summary.subductedCarbonateRecycledMassKilograms,
+                                              summary.thermallyDecarbonatedMassKilograms, workQueue);
 
     // 8. Final self-consistent coupled phase + enthalpy closure so committed gas partial pressures, surface
     //    temperature, and stored volatile internal energy match exact Clausius-Clapeyron coexistence without lag.

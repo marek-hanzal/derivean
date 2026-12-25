@@ -4,6 +4,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,11 @@ void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns,
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
                          youngRidgeLithosphereThicknessMeters * commitInputs.freshRidgeFraction);
+        planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.freshRidgeFraction);
+    }
+
+    if (commitInputs.surfaceRecycleFraction > 0.0) {
+        planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.surfaceRecycleFraction);
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
@@ -63,8 +69,12 @@ void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns,
         // semigroup-invariant conductive swell lid thinning toward 25 km (Detrick & Crough 1978).
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] +=
             decompressionMeltUnderplateFraction * addedDecompressionMassPerArea;
+        const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
+        columns.maficVolcanicEdificeThicknessMeters[selfCell] =
+            std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
+                     columns.maficVolcanicEdificeThicknessMeters[selfCell] +
+                         (1.0 - decompressionMeltUnderplateFraction) * addedDecompressionBasaltMeters);
         if (columns.lithosphereThicknessMeters[selfCell] > decompressionMeltLithosphereThinningFloorMeters) {
-            const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
             const double rejuvenationRetention =
                 std::exp(-addedDecompressionBasaltMeters / decompressionMeltLithosphereRejuvenationScaleMeters);
             columns.lithosphereThicknessMeters[selfCell] =
@@ -94,6 +104,17 @@ void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns,
                      columns.cratonicKeelThicknessMeters[selfCell] +
                          cratonicKeelPerFelsicThicknessRatio * maturityWeight * addedFelsicMeters);
     }
+
+    const double addedArcFelsicMassKilograms =
+        std::max(commitInputs.incomingArcFelsicMassKilograms,
+                 std::max(0.0, commitInputs.felsicChangeKilograms - commitInputs.archeanCratonMassKilograms));
+    if (addedArcFelsicMassKilograms > 0.0) {
+        const double addedArcFelsicMeters = (addedArcFelsicMassKilograms * inverseArea) / felsicDensity;
+        columns.felsicVolcanicEdificeThicknessMeters[selfCell] =
+            std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
+                     columns.felsicVolcanicEdificeThicknessMeters[selfCell] + 0.50 * addedArcFelsicMeters);
+    }
+    planetColumns::clampColumnRockCycleBounds(columns, selfCell);
 
     if (surfaceResurfacingOut != nullptr && selfCell < surfaceResurfacingOut->cellStepResurfacingFraction.size()) {
         const double substepSurvival = (1.0 - std::clamp(commitInputs.freshRidgeFraction, 0.0, 1.0)) *

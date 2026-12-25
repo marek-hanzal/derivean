@@ -46,12 +46,12 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
 
 // Compatibility helper for unit tests verifying isolated lower-crustal spreading fluxes, keel transport, and
 // conservation.
-void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetColumns& columns, double substepDuration,
-                                           std::vector<double>& edgeRawSpreadMass,
-                                           std::vector<double>& cellOutgoingSpreadMass,
-                                           std::vector<double>& cellIncomingSpreadMass, std::span<double> felsicDelta,
-                                           std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
-                                           std::span<double> mantleEnergyDelta,
-                                           std::span<double> cratonicKeelVolumeDelta = {});
+void accumulateLowerCrustalSpreadingFluxes(
+    const planetColumns::PlanetColumns& columns, double substepDuration, std::vector<double>& edgeRawSpreadMass,
+    std::vector<double>& cellOutgoingSpreadMass, std::vector<double>& cellIncomingSpreadMass,
+    std::span<double> felsicDelta, std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
+    std::span<double> mantleEnergyDelta, std::span<double> cratonicKeelVolumeDelta = {},
+    std::span<double> coarseSiliciclasticDelta = {}, std::span<double> fineSiliciclasticDelta = {},
+    std::span<double> crustCarbonateDelta = {});
 
 } // namespace derivean::simulation::columnTectonics

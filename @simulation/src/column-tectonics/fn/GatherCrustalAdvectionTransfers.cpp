@@ -1,5 +1,7 @@
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -52,6 +54,38 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         double signedKeel = 0.0;
         double signedAge = 0.0;
         double signedRelaxedMass = 0.0;
+        double signedCoarse = 0.0;
+        double signedFine = 0.0;
+        double signedCarbonate = 0.0;
+        double signedLithificationSediment = 0.0;
+        double signedEvaporiteVolume = 0.0;
+        double signedMaficEdificeVolume = 0.0;
+        double signedFelsicEdificeVolume = 0.0;
+        double signedGlacialErosionVolume = 0.0;
+
+        auto accumulateSignedLithology = [&](double direction, double transferredSilicateMass,
+                                             const CellTransferSnapshot& donorSnapshot) noexcept {
+            const double movedCoarse = transferredSilicateMass * donorSnapshot.coarsePerSilicateMass;
+            const double movedFine = transferredSilicateMass * donorSnapshot.finePerSilicateMass;
+            const double movedCarbonate = transferredSilicateMass * donorSnapshot.carbonatePerSilicateMass;
+            const double movedSediment =
+                movedCoarse + movedFine + planetColumns::computeStoichiometricCarbonateMassKilograms(movedCarbonate);
+            signedCoarse += direction * movedCoarse;
+            signedFine += direction * movedFine;
+            signedCarbonate += direction * movedCarbonate;
+            signedLithificationSediment += direction * (movedSediment * donorSnapshot.sedimentLithificationFraction);
+            signedEvaporiteVolume += direction * (transferredSilicateMass *
+                                                  donorSnapshot.evaporiteVolumePerSilicateMassCubicMetersPerKilogram);
+            signedMaficEdificeVolume +=
+                direction *
+                (transferredSilicateMass * donorSnapshot.maficEdificeVolumePerSilicateMassCubicMetersPerKilogram);
+            signedFelsicEdificeVolume +=
+                direction *
+                (transferredSilicateMass * donorSnapshot.felsicEdificeVolumePerSilicateMassCubicMetersPerKilogram);
+            signedGlacialErosionVolume +=
+                direction *
+                (transferredSilicateMass * donorSnapshot.glacialErosionVolumePerSilicateMassCubicMetersPerKilogram);
+        };
 
         if (commitEdge.directionSign != 0.0) {
             const bool forward = commitEdge.directionSign > 0.0;
@@ -81,6 +115,7 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
             signedKeel = commitEdge.directionSign * movedKeelVolume;
             signedAge = commitEdge.directionSign * (movedCrustMass * upwindSnapshot.crustAgeSeconds);
             signedRelaxedMass = commitEdge.directionSign * (movedCrustMass * upwindSnapshot.relaxedMassPerCrustMass);
+            accumulateSignedLithology(commitEdge.directionSign, movedBasalt + movedFelsic, upwindSnapshot);
 
             const double signedFlow = sign * commitEdge.directionSign;
             const double signedSweptArea = signedFlow * preparedAdvectionPointer[edgeIndex].sweptAreaSquareMeters;
@@ -117,6 +152,7 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
                 spreadDirection * (spreadMass * receiverSnapshot.mantleSpecificEnergyJoulesPerKilogram);
             signedAge += spreadDirection * (spreadMass * donorSnapshot.crustAgeSeconds);
             signedRelaxedMass += spreadDirection * (spreadMass * donorSnapshot.relaxedMassPerCrustMass);
+            accumulateSignedLithology(spreadDirection, spreadMass, donorSnapshot);
         }
 
         totals.basaltDeltaKilograms -= sign * signedBasalt;
@@ -128,6 +164,14 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         totals.keelVolumeDeltaCubicMeters -= sign * signedKeel;
         totals.ageMassDeltaKilogramSeconds -= sign * signedAge;
         totals.relaxedMassDeltaKilograms -= sign * signedRelaxedMass;
+        totals.coarseSiliciclasticDeltaKilograms -= sign * signedCoarse;
+        totals.fineSiliciclasticDeltaKilograms -= sign * signedFine;
+        totals.crustCarbonateDeltaKilograms -= sign * signedCarbonate;
+        totals.lithificationSedimentDeltaKilograms -= sign * signedLithificationSediment;
+        totals.evaporiteVolumeDeltaCubicMeters -= sign * signedEvaporiteVolume;
+        totals.maficEdificeVolumeDeltaCubicMeters -= sign * signedMaficEdificeVolume;
+        totals.felsicEdificeVolumeDeltaCubicMeters -= sign * signedFelsicEdificeVolume;
+        totals.glacialErosionVolumeDeltaCubicMeters -= sign * signedGlacialErosionVolume;
     }
 
     return totals;
