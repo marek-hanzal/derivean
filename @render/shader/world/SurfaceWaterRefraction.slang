@@ -230,10 +230,9 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
                                    (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
     if (passTwoToPassOneHandoff > 1.0e-4) {
         const float3 analyticTransmittance = exp(-popeFryAbsorptionPerMeter * min(2.0 * volumeScatterDepthMeters, 2.0e4));
-        const float3 fallbackColumnSeabedRgb = fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
-        const float3 baseSeabedRgb =
-            hasUnrefractedSolidSeabedSample ? (unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission) : fallbackColumnSeabedRgb;
-        const float3 analyticSeabedRgb = lerp(baseSeabedRgb, fallbackColumnSeabedRgb, smoothstep(8.0, 40.0, opticalDepthHintMeters));
+        const float3 analyticSeabedRgb = hasUnrefractedSolidSeabedSample
+            ? (unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission)
+            : (fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb);
         const float3 analyticRadianceRgb =
             analyticTransmittance * analyticSeabedRgb + (float3(1.0, 1.0, 1.0) - analyticTransmittance) * volumeScatterRadianceRgb;
         underwaterRadianceRgb = lerp(underwaterRadianceRgb, analyticRadianceRgb, passTwoToPassOneHandoff);

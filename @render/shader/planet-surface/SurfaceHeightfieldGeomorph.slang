@@ -1,7 +1,7 @@
 #pragma once
 
-// Continuous radial CDLOD geomorphing (position, elevation, fine-to-coarse 2s-stencil normal interpolation, and
-// vertex attributes) plus fail-safe perimeter downward skirts for Pass 1 heightfield chunks.
+// Continuous radial CDLOD geomorphing (Strugar 2009; docs/credits.md) — position, elevation, fine-to-coarse 2s-stencil
+// normal interpolation, and vertex attributes — plus fail-safe perimeter downward skirts for Pass 1 heightfield chunks.
 
 float3 evaluateHeightfieldCoarseNormal(int2 evenCorner, float centerElevation, HeightfieldStageLayout layout) {
     const int lastGridIndex = layout.verticesPerSide - 1;
@@ -99,11 +99,19 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         const int2 delta = int2(stitchEast ? 1 : 0, stitchSouth ? 1 : 0);
         return buildStitchedHeightfieldVertexOutput(gridCorner - delta, gridCorner + delta, chart, layout, 1.0);
     }
+    const uint finerEdges = coarseEdges >> 4u;
+    const bool onFinerEdgeBorder =
+        (gridCorner.x == 0 && (finerEdges & 1u) != 0u) ||
+        (gridCorner.x == cellsPerChunkSide && (finerEdges & 2u) != 0u) ||
+        (gridCorner.y == 0 && (finerEdges & 4u) != 0u) ||
+        (gridCorner.y == cellsPerChunkSide && (finerEdges & 8u) != 0u);
     const bool morphEnabled = uniforms.reservedOutputPaddingZero > 0.5;
     const float2 observerChartMeters =
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
-    const float morphFactor = evaluateSurfaceChunkMorphFactor(
-        chart, layout.chunkEdgeMeters, observerChartMeters, uniforms.chartUpWorldAndReserved.w, morphEnabled);
+    const float morphFactor = onFinerEdgeBorder
+        ? 0.0
+        : evaluateSurfaceChunkMorphFactor(
+              chart, layout.chunkEdgeMeters, observerChartMeters, uniforms.chartUpWorldAndReserved.w, morphEnabled);
     int2 firstCorner;
     int2 secondCorner;
     if (morphFactor > 1.0e-4 && resolveOddGridMorphCorners(gridCorner, firstCorner, secondCorner)) {

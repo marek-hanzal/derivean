@@ -190,4 +190,34 @@ inline void synchronizeDynamicFlowAnchorState(
     lastDynamicPatchRevision = 0U;
 }
 
+inline void synchronizeSurvivingDynamicEdgeFlagsWithFallbackCut(
+    std::span<const SurfaceChunkCacheKey> activeExternalCutKeys,
+    std::span<const SurfaceChunkCacheKey> fallbackAncestors, const SurfaceChunkKeySet& combinedCutSet,
+    std::uint32_t combinedEdgeMask, DynamicChunkBaseMap& dynamicBases,
+    SurfaceChunkGeometryMap& dynamicBakedEntries) noexcept {
+    if (activeExternalCutKeys.empty() || fallbackAncestors.empty()) {
+        return;
+    }
+    for (const SurfaceChunkCacheKey& key : activeExternalCutKeys) {
+        const glm::vec4 baseChunk{static_cast<float>(key.westMeters), static_cast<float>(key.northMeters),
+                                  static_cast<float>(key.edgeMeters), 0.0f};
+        if (surfaceChunkCoveredByFallbackAncestors(baseChunk, fallbackAncestors)) {
+            continue;
+        }
+        const float resolvedEdgeFlags = computePostFallbackEncodedEdgeFlags(key, combinedCutSet, combinedEdgeMask);
+        const glm::vec4 resolvedChunk{baseChunk.x, baseChunk.y, baseChunk.z, resolvedEdgeFlags};
+        if (auto bakedIterator = dynamicBakedEntries.find(key); bakedIterator != dynamicBakedEntries.end()) {
+            static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(bakedIterator->second, resolvedChunk));
+        }
+        if (auto baseIterator = dynamicBases.find(key); baseIterator != dynamicBases.end()) {
+            baseIterator->second.chunk.w = resolvedEdgeFlags;
+            if (baseIterator->second.staticWaterHeightfieldOpaquePass &&
+                baseIterator->second.staticWaterHeightfieldOpaquePass->valid) {
+                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(
+                    baseIterator->second.staticWaterHeightfieldOpaquePass->opaqueGeometry, resolvedChunk));
+            }
+        }
+    }
+}
+
 } // namespace derivean::render::world

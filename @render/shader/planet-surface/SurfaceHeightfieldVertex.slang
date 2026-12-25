@@ -170,14 +170,8 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     int2 secondCorner;
     if (resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner)) {
         const bool regularCorner = all(float2(int2(roofVertex.grid)) == roofVertex.grid);
-        const float2 observerChartMeters =
-            float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
-        const float morphFactor = regularCorner
-            ? 1.0
-            : evaluateSurfaceChunkMorphFactor(chart, layout.chunkEdgeMeters, observerChartMeters,
-                                              uniforms.chartUpWorldAndReserved.w,
-                                              uniforms.reservedOutputPaddingZero > 0.5);
-        return buildStitchedHeightfieldVertexOutput(firstCorner, secondCorner, chart, layout, morphFactor);
+        return buildStitchedHeightfieldVertexOutput(firstCorner, secondCorner, chart, layout,
+                                                    regularCorner ? 1.0 : 0.0);
     }
     return evaluateMorphedHeightfieldGridVertex(firstCorner, coarseEdges, cellsPerChunkSide, layout);
 }

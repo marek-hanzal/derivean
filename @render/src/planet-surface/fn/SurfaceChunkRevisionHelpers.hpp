@@ -35,6 +35,21 @@ namespace derivean::render::world {
     return false;
 }
 
+inline void collectActiveDynamicCutKeys(
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicStaticOpaqueEntries,
+    std::vector<SurfaceChunkCacheKey>& activeKeysOut) {
+    activeKeysOut.clear();
+    const auto entries = resolvedDynamicEntries.empty() ? resolvedDynamicStaticOpaqueEntries : resolvedDynamicEntries;
+    activeKeysOut.reserve(entries.size());
+    for (const CachedSurfaceChunkGeometry* entry : entries) {
+        glm::vec4 chunk{};
+        if (entry != nullptr && readCachedSurfaceEntryChunkHeader(*entry, chunk)) {
+            activeKeysOut.push_back(makeSurfaceChunkCacheKey(chunk));
+        }
+    }
+}
+
 inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurfaceChunkGeometry*>& entriesInOut,
                                                  std::span<const SurfaceChunkCacheKey> fallbackAncestors) noexcept {
     if (fallbackAncestors.empty() || entriesInOut.empty()) {

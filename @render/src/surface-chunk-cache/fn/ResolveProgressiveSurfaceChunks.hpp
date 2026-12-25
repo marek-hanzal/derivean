@@ -25,7 +25,9 @@ namespace derivean::render::world {
 template <typename EmitEntry>
 inline void resolveStaticChunksWithProgressiveFallback(
     std::span<const glm::vec4> staticChunks, SurfaceChunkGeometryMap& staticEntries, const EmitEntry& emitEntry,
-    std::vector<SurfaceChunkCacheKey>* emittedFallbackAncestorsOut = nullptr, std::uint64_t pinFrameCounter = 0U) {
+    std::vector<SurfaceChunkCacheKey>* emittedFallbackAncestorsOut = nullptr, std::uint64_t pinFrameCounter = 0U,
+    std::span<const SurfaceChunkCacheKey> activeExternalCutKeys = {}, SurfaceChunkKeySet* combinedCutSetOut = nullptr,
+    std::uint32_t* combinedEdgeMaskOut = nullptr) {
     if (emittedFallbackAncestorsOut != nullptr) {
         emittedFallbackAncestorsOut->clear();
     }
@@ -102,6 +104,14 @@ inline void resolveStaticChunksWithProgressiveFallback(
         }
     }
 
+    for (const SurfaceChunkCacheKey& externalKey : activeExternalCutKeys) {
+        if (!isChunkCoveredByAncestorSet(externalKey.westMeters, externalKey.northMeters, externalKey.edgeMeters,
+                                         maximumBlockedEdgeMeters, maximalFallbackAncestors)) {
+            emittedCutSet.insert(externalKey);
+            emittedEdgeMask |= static_cast<std::uint32_t>(externalKey.edgeMeters);
+        }
+    }
+
     for (const SurfaceChunkCacheKey& emittedKey : emittedCutKeys) {
         if (auto iterator = staticEntries.find(emittedKey); iterator != staticEntries.end()) {
             const float resolvedEdgeFlags =
@@ -112,6 +122,12 @@ inline void resolveStaticChunksWithProgressiveFallback(
             pinResidentStaticChunkAncestorChain(emittedKey, staticEntries, pinFrameCounter);
             emitEntry(emittedKey, iterator->second, resolvedChunk);
         }
+    }
+    if (combinedCutSetOut != nullptr) {
+        *combinedCutSetOut = std::move(emittedCutSet);
+    }
+    if (combinedEdgeMaskOut != nullptr) {
+        *combinedEdgeMaskOut = emittedEdgeMask;
     }
 }
 

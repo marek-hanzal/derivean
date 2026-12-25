@@ -170,6 +170,7 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
     }
     SurfaceOpticalProperties seabedOpticalProperties =
         sanitizeSurfaceOpticalProperties(originalCell.opticalProperties, originalCell.surfaceTemperatureKelvin);
+    seabedOpticalProperties.wetness = 1.0f;
     seabedOpticalProperties.snowIceCover = 0.0f;
     const float solidSeabedVisibility = 1.0f - abyssalBlendWeight;
     seabedOpticalProperties.exposedBedrockStrata *= solidSeabedVisibility;

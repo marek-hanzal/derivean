@@ -35,3 +35,22 @@ float resolveClipmapShelteredWaterWaveExposure(
         -dominantWindChartUnitOut);
     return clampedBaseExposure * lerp(1.0, clipmapShelterFactor, farFieldWaveFactor);
 }
+
+// Sunlight and moonlight entering a transparent water column pass through the flat water surface elevation in
+// surfaceLightingClipmap rather than casting an opaque solid-rock horizon shadow onto the submerged Pass-1 seabed.
+float resolveSurfaceShadowOriginElevationMeters(SurfaceClipmapUniforms clipmap, float2 chartPositionMeters,
+    float surfaceElevationMeters, float waterWeight, float4 surfaceOpticalChannels, int baseClipmapRingIndex) {
+    if (baseClipmapRingIndex >= 4 || waterWeight >= 0.05 || surfaceOpticalChannels.y <= 0.90 ||
+        surfaceOpticalChannels.w >= 0.05) {
+        return surfaceElevationMeters;
+    }
+    bool centerClipmapValid = false;
+    float unusedSpacingMeters = 0.0;
+    const float4 centerClipmapSample = sampleHeightAndEmissionClipmap(
+        surfaceLightingClipmap, clipmap, chartPositionMeters, baseClipmapRingIndex, centerClipmapValid,
+        unusedSpacingMeters);
+    if (centerClipmapValid && centerClipmapSample.r > surfaceElevationMeters + 0.15) {
+        return max(surfaceElevationMeters, centerClipmapSample.r);
+    }
+    return surfaceElevationMeters;
+}

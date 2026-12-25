@@ -107,3 +107,34 @@ float computeClipmapRingCrossFadeWeight(SurfaceClipmapUniforms clipmap, float2 c
         saturate((radialDistance - fadeStartFraction) / max(1.0 - fadeStartFraction, 1.0e-4));
     return linearFade * linearFade * linearFade * (linearFade * (6.0 * linearFade - 15.0) + 10.0);
 }
+
+// Samples terrain elevation from the finest active clipmap ring at or above minimumRingIndex with C2 radial
+// cross-fade across rings 0..2 into the next coarser ring so square clipmap borders never appear on oceans.
+float sampleRadiallyBlendedClipmapElevation(Sampler2DArray heightEmissionClipmap, SurfaceClipmapUniforms clipmap,
+                                            float2 chartMeters, int minimumRingIndex, out bool validOut) {
+    int ringIndex = max(minimumRingIndex, resolveBaseClipmapRing(clipmap, chartMeters));
+    if (ringIndex >= 4) {
+        validOut = false;
+        return 0.0;
+    }
+    float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, ringIndex);
+    if (ringIndex < 3 && ringCrossFadeWeight >= 0.999) {
+        ringIndex += 1;
+        ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, ringIndex);
+    }
+    float unusedSpacingMeters = 0.0;
+    const float4 primarySample = sampleHeightAndEmissionClipmap(
+        heightEmissionClipmap, clipmap, chartMeters, ringIndex, validOut, unusedSpacingMeters);
+    if (!validOut) {
+        return 0.0;
+    }
+    if (ringIndex < 3 && ringCrossFadeWeight > 1.0e-4) {
+        bool coarseValid = false;
+        const float4 coarseSample = sampleHeightAndEmissionClipmap(
+            heightEmissionClipmap, clipmap, chartMeters, ringIndex + 1, coarseValid, unusedSpacingMeters);
+        if (coarseValid) {
+            return lerp(primarySample.r, coarseSample.r, ringCrossFadeWeight);
+        }
+    }
+    return primarySample.r;
+}

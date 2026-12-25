@@ -415,22 +415,22 @@ namespace derivean::application::test {
         -2000.0, 2000.0f, {0.10f, 0.09f, 0.08f}, 2.5f, 8.5f, 9818U, cliffNeighborCellIndex, 35.0,
         glm::vec3{static_cast<float>(bayAwayFromCliffEast.x), static_cast<float>(bayAwayFromCliffEast.y),
                   static_cast<float>(bayAwayFromCliffEast.z)});
-    const auto leewardSweBayRelief =
+    const auto leewardShallowWaterBayRelief =
         attachShallowWaterFlowPatch(leewardBayPlanetaryBase, leewardBayExplorer, 2.0, 128U, 0.0, 2000.0f, 0.0f, 0.0f,
                                     9819U, cliffNeighborCellIndex, 0.0, 35.0);
-    const auto leewardSweBayFrame =
-        renderClearEarthWaterFrame(leewardBayExplorer, leewardSweBayRelief, leewardBaySunSky);
+    const auto leewardShallowWaterBayFrame =
+        renderClearEarthWaterFrame(leewardBayExplorer, leewardShallowWaterBayRelief, leewardBaySunSky);
 
     SurfaceExplorer elevatedLeewardBayExplorer = leewardBayExplorer;
     elevatedLeewardBayExplorer.altitudeMeters = 265.0;
     elevatedLeewardBayExplorer.pitchRadians = -0.95;
     elevatedLeewardBayExplorer.chartMeters = {36.0, 0.0};
     const auto elevatedLeewardBayFrame =
-        renderClearEarthWaterFrame(elevatedLeewardBayExplorer, leewardSweBayRelief, leewardBaySunSky);
-    if (!leewardSweBayFrame || !elevatedLeewardBayFrame) {
+        renderClearEarthWaterFrame(elevatedLeewardBayExplorer, leewardShallowWaterBayRelief, leewardBaySunSky);
+    if (!leewardShallowWaterBayFrame || !elevatedLeewardBayFrame) {
         return false;
     }
-    const double leewardPassOneContrast = measureHorizontalContrast(*leewardSweBayFrame, 80, 108, 160, 64);
+    const double leewardPassOneContrast = measureHorizontalContrast(*leewardShallowWaterBayFrame, 80, 108, 160, 64);
     const auto measureVerticalSeamSpikes = [](const SDL_Surface& frame, int startRow, int endRow,
                                               double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut,
                                               int& peakRowOut) {
@@ -455,7 +455,7 @@ namespace derivean::application::test {
     double maximumSeamLuminanceSpike = 0.0;
     double maximumSeamBlueSpike = 0.0;
     int lowPeakRow = 0;
-    measureVerticalSeamSpikes(*leewardSweBayFrame, 104, 180, maximumSeamLuminanceSpike, maximumSeamBlueSpike,
+    measureVerticalSeamSpikes(*leewardShallowWaterBayFrame, 104, 180, maximumSeamLuminanceSpike, maximumSeamBlueSpike,
                               lowPeakRow);
     double elevatedSeamLuminanceSpike = 0.0;
     double elevatedSeamBlueSpike = 0.0;
@@ -466,20 +466,42 @@ namespace derivean::application::test {
                                                    maximumSeamLuminanceSpike < 3.5 && maximumSeamBlueSpike < 4.5 &&
                                                    elevatedSeamLuminanceSpike < 3.5 && elevatedSeamBlueSpike < 4.5;
 
+    // 5. Sunlit -31.7 m coastal shelf Pass-2 -> Pass-1 handoff (180..276 m) with light breeze (H_s = 0.12 m):
+    //    submerged seabed must NOT self-shadow against the flat 0 m transparent water surface in
+    //    surfaceLightingClipmap, and Pass-2 -> Pass-1 handoff must stay smooth with zero dark bottle-green arc.
+    const auto sunlitShelfRelief = buildPlanetaryWaterRelief(-31.7, 31.7f, {0.22f, 0.20f, 0.16f}, 0.12f, 4.0f, 9820U);
+    const auto sunlitShelfExplorer = makeTestSurfaceExplorer(true, 110.0, 0.5 * std::numbers::pi, -0.45, {0.0, 0.0});
+    const auto sunlitShelfSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.35, 0.90, 0.25}));
+    const auto sunlitShelfFrame = renderClearEarthWaterFrame(sunlitShelfExplorer, sunlitShelfRelief, sunlitShelfSky);
+    if (!sunlitShelfFrame) {
+        return false;
+    }
+    const auto sunlitShelfPatch = measureSurfacePatchColor(*sunlitShelfFrame, 60, 70, 200, 90);
+    double shelfHandoffLuminanceSpike = 0.0;
+    double shelfHandoffBlueSpike = 0.0;
+    int shelfPeakRow = 0;
+    measureVerticalSeamSpikes(*sunlitShelfFrame, 65, 175, shelfHandoffLuminanceSpike, shelfHandoffBlueSpike,
+                              shelfPeakRow);
+    const bool sunlitCoastalShelfHandoffPassed = sunlitShelfPatch.meanBlue > 20.0 &&
+                                                 sunlitShelfPatch.meanLuminance > 15.0 &&
+                                                 shelfHandoffLuminanceSpike < 3.5 && shelfHandoffBlueSpike < 6.0;
+
     std::printf(
         "[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
         "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
         "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
         "clipmapShelter=(unshelteredContrast=%.2f activeCrestContrast=%.2f shelteredContrast=%.2f) | "
-        "leewardPass2To1=(pass1Contrast=%.2f lowSeamL=%.2f@r%d lowSeamB=%.2f elevSeamL=%.2f@r%d elevSeamB=%.2f)\n",
+        "leewardPass2To1=(pass1Contrast=%.2f lowSeamL=%.2f@r%d lowSeamB=%.2f elevSeamL=%.2f@r%d elevSeamB=%.2f) | "
+        "shelf31mHandoff=(meanRGB=%.1f,%.1f,%.1f L=%.1f spikeL=%.2f@r%d spikeB=%.2f)\n",
         calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
         calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
         shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
         unshelteredFarWaveContrast, activeWaveCrestFarContrast, shelteredFarWaveContrast, leewardPassOneContrast,
         maximumSeamLuminanceSpike, lowPeakRow, maximumSeamBlueSpike, elevatedSeamLuminanceSpike, elevatedPeakRow,
-        elevatedSeamBlueSpike);
+        elevatedSeamBlueSpike, sunlitShelfPatch.meanRed, sunlitShelfPatch.meanGreen, sunlitShelfPatch.meanBlue,
+        sunlitShelfPatch.meanLuminance, shelfHandoffLuminanceSpike, shelfPeakRow, shelfHandoffBlueSpike);
     return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed &&
-           leewardPassTwoToPassOneSeamPassed;
+           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed;
 }
 
 } // namespace derivean::application::test
