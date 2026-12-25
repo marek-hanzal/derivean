@@ -73,21 +73,21 @@ struct SandstoneLatticeCellCandidate {
     };
 }
 
-inline void insertClosestSandstonePillar(PreparedRockFormationColumn& column,
-                                         const PreparedSandstonePillarColumn& candidate) noexcept {
-    if (column.sandstonePillarCount < column.sandstonePillars.size()) {
-        column.sandstonePillars[column.sandstonePillarCount++] = candidate;
+template <typename Element, std::size_t Capacity>
+inline void insertClosestSandstoneElement(std::array<Element, Capacity>& elements, std::uint32_t& count,
+                                          const Element& candidate) noexcept {
+    if (count < elements.size()) {
+        elements[count++] = candidate;
         return;
     }
     std::size_t farthestIndex = 0U;
-    for (std::size_t index = 1U; index < column.sandstonePillars.size(); ++index) {
-        if (column.sandstonePillars[index].horizontalLowerBoundMeters >
-            column.sandstonePillars[farthestIndex].horizontalLowerBoundMeters) {
+    for (std::size_t index = 1U; index < elements.size(); ++index) {
+        if (elements[index].horizontalLowerBoundMeters > elements[farthestIndex].horizontalLowerBoundMeters) {
             farthestIndex = index;
         }
     }
-    if (candidate.horizontalLowerBoundMeters < column.sandstonePillars[farthestIndex].horizontalLowerBoundMeters) {
-        column.sandstonePillars[farthestIndex] = candidate;
+    if (candidate.horizontalLowerBoundMeters < elements[farthestIndex].horizontalLowerBoundMeters) {
+        elements[farthestIndex] = candidate;
     }
 }
 
@@ -129,11 +129,7 @@ inline void tryInsertSandstoneBridge(PreparedRockFormationColumn& column, glm::d
         .horizontalLowerBoundMeters = std::max(std::abs(localAlongMeters) - (halfLengthMeters + 0.40),
                                                std::abs(localAcrossMeters) - (halfWidthMeters + 0.40)),
     };
-    if (column.sandstoneBridgeCount < column.sandstoneBridges.size()) {
-        column.sandstoneBridges[column.sandstoneBridgeCount++] = bridge;
-    } else if (bridge.horizontalLowerBoundMeters < column.sandstoneBridges[1U].horizontalLowerBoundMeters) {
-        column.sandstoneBridges[1U] = bridge;
-    }
+    insertClosestSandstoneElement(column.sandstoneBridges, column.sandstoneBridgeCount, bridge);
 }
 
 // Prepares the closest organic strike-oriented Adrspach / Teplicke skaly sandstone towers and connecting pillar-to-
@@ -209,7 +205,7 @@ inline void populatePreparedSandstoneRockCityColumn(PreparedRockFormationColumn&
                 .sineLobePhaseFour = std::sin(lobePhaseFour),
                 .overhangStrength = cell.overhangStrength,
             };
-            insertClosestSandstonePillar(column, pillar);
+            insertClosestSandstoneElement(column.sandstonePillars, column.sandstonePillarCount, pillar);
         }
     }
 

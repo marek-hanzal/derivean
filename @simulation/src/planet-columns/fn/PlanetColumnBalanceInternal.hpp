@@ -24,9 +24,6 @@ namespace derivean::simulation::planetColumns::detail {
 
 [[nodiscard]] bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex) noexcept;
 
-[[nodiscard]] std::expected<void, std::string> validatePlanetColumnsEdges(const PlanetColumns& columns,
-                                                                          core::WorkQueue* workQueue);
-
 [[nodiscard]] std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColumns& columns);
 
 [[nodiscard]] std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const PlanetColumns& columns,

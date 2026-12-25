@@ -81,12 +81,13 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     // 2. Apply boiling off superheated/molten crust, Clausius-Clapeyron evaporation, atmospheric moisture transport,
     //    Hadley/Ferrel/orographic precipitation, and Budyko (1974) aridity closure.
+    const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
     std::vector<double> routedColumnWaterMass;
     std::vector<std::uint8_t> subBoilingMask;
     columnClimate::TwoDimensionalSurfaceWindField cachedSurfaceWindField{};
     const HydrologicClimateForcingResult forcingResult = evaluateHydrologicClimateForcing(
-        columns, unloadedBedrockElevations, durationSeconds, applyClimateWeatherCycle, routedColumnWaterMass,
-        subBoilingMask, workQueue, erosionClimateOut, &cachedSurfaceWindField);
+        columns, unloadedBedrockElevations, midpointElapsedSeconds, durationSeconds, applyClimateWeatherCycle,
+        routedColumnWaterMass, subBoilingMask, workQueue, erosionClimateOut, &cachedSurfaceWindField);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");
@@ -152,8 +153,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
             const auto oceanCirculation =
                 cachedSurfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount
                     ? columnClimate::evaluatePlanetaryOceanCirculation(columns, cachedSurfaceWindField, workQueue)
-                    : columnClimate::evaluatePlanetaryOceanCirculation(
-                          columns, interval.beginSeconds.toDouble() + 0.5 * durationSeconds, workQueue);
+                    : columnClimate::evaluatePlanetaryOceanCirculation(columns, midpointElapsedSeconds, workQueue);
             if (oceanCirculation.hasActiveOceanCirculation &&
                 oceanCirculation.oceanHeatConvergenceWattsPerSquareMeter.size() == cellCount) {
                 oceanBasalHeatFluxWattsPerSquareMeter.assign(cellCount, temperatePolarOceanHeatFluxWattsPerSquareMeter);

@@ -80,7 +80,6 @@ namespace derivean::engine::test {
         const bool alpineCell = direction.coordinateX >= 0.0 && direction.coordinateY > 0.25;
         const double area = grid.cellAreasSquareMeters[cellIndex];
         earthColumns->surfaceLiquidFraction[cellIndex] = 0.0;
-        earthColumns->solidificationTimeSeconds[cellIndex] = 1.0e15;
         earthColumns->surfaceIceFraction[cellIndex] = 0.0;
         earthColumns->surfaceIceMassKilograms[cellIndex] = 0.0;
         if (oceanCell) {
@@ -302,7 +301,6 @@ namespace derivean::engine::test {
                 basinWaterDepths[corner] * grid.cellAreasSquareMeters[cell] *
                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
             basinColumns->felsicMassKilograms[cell] = 0.0;
-            basinColumns->solidificationTimeSeconds[cell] = 1.0e15;
             basinColumns->surfaceTemperatureKelvin[cell] = 288.0;
             basinColumns->crustTemperatureKelvin[cell] = 288.0;
         }

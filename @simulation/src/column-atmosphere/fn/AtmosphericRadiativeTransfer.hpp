@@ -7,9 +7,9 @@
 
 namespace derivean::simulation::columnAtmosphere {
 
-// Evaluates C-infinity semi-gray convective-radiative greenhouse blanketing, physical molecular-Rayleigh + condensing
-// cloud Bond albedo, and North (1975) meridional heat transport strictly from authoritative species masses/pressures,
-// Dalton mole fractions, gravity, and surface temperature.
+// Evaluates C-infinity semi-gray convective-radiative greenhouse blanketing and physical molecular-Rayleigh +
+// condensing cloud Bond albedo strictly from authoritative species masses/pressures, Dalton mole fractions, gravity,
+// and surface temperature.
 // Exact vacuum limit: surfacePressurePascals <= 0 -> tau = 0, greenhouseFactor = 1, albedo = bareSurfaceBondAlbedo.
 [[nodiscard]] AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
     const PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,

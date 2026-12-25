@@ -117,8 +117,7 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
         if (relief->planetaryCells &&
             engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
             const auto& planetary = *relief->planetaryCells;
-            const bool hasRegionalMargins =
-                planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation);
+            const bool hasRegionalMargins = planetary.hasImpactCraters;
             const bool hasActiveLandforms =
                 planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
             const double lowerMarginMeters =

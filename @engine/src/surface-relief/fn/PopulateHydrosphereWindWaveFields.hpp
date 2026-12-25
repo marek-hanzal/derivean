@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
@@ -10,9 +11,10 @@
 namespace derivean::engine::surfaceExplorer {
 
 // Populates per-column authoritative ocean wind-wave JONSWAP fields from PlanetColumns via columnHydrosphere.
-inline void populateHydrosphereWindWaveFields(const planetRun::Snapshot& snapshot, bool anySurfaceWater,
-                                              core::WorkQueue* workQueue,
-                                              SurfaceHydrosphereReliefFields& hydrosphereOut) {
+inline void populateHydrosphereWindWaveFields(
+    const planetRun::Snapshot& snapshot, bool anySurfaceWater,
+    const simulation::columnClimate::TwoDimensionalSurfaceWindField& sharedSurfaceWindField, core::WorkQueue* workQueue,
+    SurfaceHydrosphereReliefFields& hydrosphereOut) {
     const auto* columns = snapshot.columns();
     if (columns == nullptr) {
         return;
@@ -23,9 +25,8 @@ inline void populateHydrosphereWindWaveFields(const planetRun::Snapshot& snapsho
         !(columns->atmosphere.surfacePressurePascals > 0.0)) {
         return;
     }
-    const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
     const auto windWaveField =
-        simulation::columnHydrosphere::evaluatePlanetaryOceanWindAndFetch(*columns, elapsedSeconds, workQueue);
+        simulation::columnHydrosphere::evaluatePlanetaryOceanWindAndFetch(*columns, sharedSurfaceWindField, workQueue);
     if (!windWaveField.hasAnyWindWaves || windWaveField.columnSamples.empty()) {
         return;
     }

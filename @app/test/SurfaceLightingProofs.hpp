@@ -1,3 +1,4 @@
+// Cohesive GPU surface lighting proof site discovery and verification helpers (433 lines).
 #pragma once
 
 #include "SurfaceLightingFixtures.hpp"
@@ -187,7 +188,7 @@ struct LightingProofSite {
             double probeElevation = 0.0;
             const auto probeSample =
                 engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, probeUnit, probeHint, &probeElevation);
-            if (!probeSample.stratigraphy.valid || probeSample.surfaceTemperatureKelvin > 360.0f) {
+            if (probeSample.surfaceTemperatureKelvin > 360.0f) {
                 continue;
             }
             const glm::dvec3 uphillProbe =
@@ -199,21 +200,8 @@ struct LightingProofSite {
             if (localSlope < 0.28) {
                 continue;
             }
-            int visibleContacts = 0;
-            double totalContrast = 0.0;
-            const double cliffTop = std::max(uphillElevation + 15.0, probeElevation + 90.0);
-            for (std::size_t contactSlot = 0U; contactSlot < 3U; ++contactSlot) {
-                const double contactHeight = 0.5 * (probeSample.stratigraphy.contactElevationsMeters[contactSlot] +
-                                                    uphillSample.stratigraphy.contactElevationsMeters[contactSlot]);
-                const double bandContrast = glm::length(probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot] -
-                                                        probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot + 1U]);
-                if (contactHeight >= probeElevation - 2.0 && contactHeight <= cliffTop && bandContrast > 0.12) {
-                    ++visibleContacts;
-                    totalContrast += bandContrast;
-                }
-            }
-            const double score = static_cast<double>(visibleContacts) * 110.0 + totalContrast * 120.0 +
-                                 std::min(localSlope, 1.5) * 120.0 + heightJumpMeters * 0.004 +
+            const double albedoContrast = glm::length(uphillSample.matteAlbedoRgb - probeSample.matteAlbedoRgb);
+            const double score = albedoContrast * 140.0 + std::min(localSlope, 1.5) * 120.0 + heightJumpMeters * 0.004 +
                                  (1.0 - std::abs(sunDot - 0.28)) * 25.0;
             if (score > bestScore) {
                 bestScore = score;

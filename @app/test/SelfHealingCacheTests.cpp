@@ -1,4 +1,4 @@
-// Cohesive CPU/Metal contract verification suite (1460 lines): covers PlanetColumns chunk geometry cache hit stability
+// Cohesive CPU/Metal contract verification suite (3,206 lines): covers PlanetColumns chunk geometry cache hit stability
 // and culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, live bolide/seismic thermal extinction invalidation, and
 // PlanetSurfaceRenderer failed-submission GPU upload recovery.
@@ -89,7 +89,6 @@ struct HighReliefColumnFixture {
     std::vector<double> temperatures(cellCount, 290.0);
     std::vector<glm::vec3> albedos(cellCount, {0.22f, 0.21f, 0.20f});
     std::vector<float> damages(cellCount, 0.50f);
-    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
 
     std::uint32_t peakCellIndex = 0U;
     double bestAlignment = -2.0;
@@ -108,14 +107,12 @@ struct HighReliefColumnFixture {
     catalog->bombardmentSeed = 42U;
     catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 18.0f);
     catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0f);
-    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0f);
     catalog->cellImpactDegradation.assign(cellCount, 0.0f);
     auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
         simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
 
-    PlanetarySurfaceRelief planetary =
-        buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, temperatures, albedos, true, elevations, damages,
-                                    stratigraphy, true, 1U, {}, catalog, spatialIndex);
+    PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(
+        grid, radiusMeters, elevations, temperatures, albedos, true, damages, 1U, {}, catalog, spatialIndex);
 
     const glm::dvec3 siteDirection{peakDirection.coordinateX, peakDirection.coordinateY, peakDirection.coordinateZ};
     return HighReliefColumnFixture{
@@ -1001,7 +998,6 @@ struct SharedEdgeAuditMetrics {
     std::vector<double> temperatures(cellCount, 290.0);
     std::vector<glm::vec3> albedos(cellCount, glm::vec3{0.32f, 0.30f, 0.28f});
     std::vector<float> damages(cellCount, 0.0f);
-    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
 
     auto catalog = std::make_shared<simulation::crustalImpacts::ImpactCraterCatalog>();
     catalog->bombardmentSeed = 0x88ULL;
@@ -1010,7 +1006,6 @@ struct SharedEdgeAuditMetrics {
     catalog->cellSurfaceGenerationId[43U] = 1U;
     catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0006F);
     catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
-    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
     catalog->cellImpactDegradation.assign(cellCount, 0.0F);
     catalog->cellImpactHistoryTracks.assign(cellCount, {});
     catalog->cellMaterialOriginX.resize(cellCount);
@@ -1032,9 +1027,8 @@ struct SharedEdgeAuditMetrics {
 
     auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
         simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
-    PlanetarySurfaceRelief planetary =
-        buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, temperatures, albedos, true, elevations, damages,
-                                    stratigraphy, true, 0x88U, {}, catalog, spatialIndex);
+    PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(
+        grid, radiusMeters, elevations, temperatures, albedos, true, damages, 0x88U, {}, catalog, spatialIndex);
     const SurfaceRelief relief{
         .reference = {},
         .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(planetary)),
@@ -1540,34 +1534,10 @@ struct SharedEdgeAuditMetrics {
     auto grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
     const std::vector<double> elevations(grid->totalCellCount, 12.0);
     PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, {}, {}, true);
-    planetary.usesCrustalSurfaceGrid = true;
     planetary.isUniformElevation = false;
-
-    // 1. Mark one antipodal column with a surface gap; local chunks must skip gap overhead while overlapping chunks do.
-    std::uint32_t antipodalCellIndex = 0U;
-    std::uint32_t localCellIndex = 0U;
-    double minimumDot = 2.0;
-    double maximumDot = -2.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < grid->totalCellCount; ++cellIndex) {
-        const double zCoordinate = grid->cellDirections[cellIndex].coordinateZ;
-        if (zCoordinate < minimumDot) {
-            minimumDot = zCoordinate;
-            antipodalCellIndex = cellIndex;
-        }
-        if (zCoordinate > maximumDot) {
-            maximumDot = zCoordinate;
-            localCellIndex = cellIndex;
-        }
-    }
-    planetary.hasSurfaceGaps = true;
-    planetary.cellColumns[antipodalCellIndex].floorLayer = 1;
-    planetary.cellColumns[antipodalCellIndex].ceilingLayer = 4;
 
     const SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
     const glm::vec4 localChunk{0.0f, 0.0f, 32.0f, 0.0f};
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    const bool remoteGapOverlap =
-        chunkMayHavePlanetarySurfaceGaps(localChunk, planetary, explorer, radiusMeters, triangleHint);
     LocalSurfaceFlowSnapshot waterFlow{};
     waterFlow.fluidKind = SurfaceFlowFluidKind::Water;
     waterFlow.planetRadiusMeters = radiusMeters;
@@ -1580,29 +1550,14 @@ struct SharedEdgeAuditMetrics {
     waterFlow.minimumNormalDot = 0.99;
     waterFlow.hasActiveMobileFlow = true;
     waterFlow.patchRevision = 1U;
-    const SurfaceRelief remoteGapRelief{
+    const SurfaceRelief baseContractRelief{
         .reference = {},
         .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(planetary),
         .baseRevision = 1U,
         .revision = 1U,
     };
-    const bool cacheableWithoutLocalGap = canCacheDynamicContinuousHeightfield(
-        remoteGapRelief, remoteGapRelief.planetaryCells.get(), waterFlow, localChunk, explorer, radiusMeters);
-
-    PlanetarySurfaceRelief localGapPlanetary = planetary;
-    localGapPlanetary.cellColumns[localCellIndex].floorLayer = 1;
-    localGapPlanetary.cellColumns[localCellIndex].ceilingLayer = 4;
-    triangleHint = invalidDelaunayTriangleHint;
-    const bool localGapOverlap =
-        chunkMayHavePlanetarySurfaceGaps(localChunk, localGapPlanetary, explorer, radiusMeters, triangleHint);
-    const SurfaceRelief localGapRelief{
-        .reference = {},
-        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(localGapPlanetary)),
-        .baseRevision = 2U,
-        .revision = 2U,
-    };
-    const bool cacheableWithLocalGap = canCacheDynamicContinuousHeightfield(
-        localGapRelief, localGapRelief.planetaryCells.get(), waterFlow, localChunk, explorer, radiusMeters);
+    const bool cacheableContinuousWater = canCacheDynamicContinuousHeightfield(
+        baseContractRelief, baseContractRelief.planetaryCells.get(), waterFlow, localChunk, explorer, radiusMeters);
 
     // 2. Verify compact 239-word heightfield record and encodedEdgeFlags decoupling across chunk.w shifts.
     SurfaceChunkGeometryCache chunkCache;
@@ -1611,12 +1566,12 @@ struct SharedEdgeAuditMetrics {
     std::size_t shiftedEdgeRemeshed = 0U;
     chunkCache.beginFrame();
     chunkCache.resolveStaticChunks(std::span<const glm::vec4>{&localChunk, 1U}, explorer, radiusMeters,
-                                   &remoteGapRelief, nullptr, resolvedEntries, firstRemeshed);
+                                   &baseContractRelief, nullptr, resolvedEntries, firstRemeshed);
     const std::size_t bakedWordCount = resolvedEntries.empty() ? 0U : resolvedEntries[0U]->heightfieldRoofWords.size();
     const glm::vec4 shiftedEdgeChunk{0.0f, 0.0f, 32.0f, 5.0f};
     chunkCache.beginFrame();
     chunkCache.resolveStaticChunks(std::span<const glm::vec4>{&shiftedEdgeChunk, 1U}, explorer, radiusMeters,
-                                   &remoteGapRelief, nullptr, resolvedEntries, shiftedEdgeRemeshed);
+                                   &baseContractRelief, nullptr, resolvedEntries, shiftedEdgeRemeshed);
     const float updatedHeaderEdgeFlags =
         (!resolvedEntries.empty() && !resolvedEntries[0U]->heightfieldRoofWords.empty())
             ? resolvedEntries[0U]->heightfieldRoofWords[0U].w
@@ -1714,7 +1669,7 @@ struct SharedEdgeAuditMetrics {
     waterSnapshot->minimumElevationMeters = 12.0;
     waterSnapshot->maximumElevationMeters = 12.2;
     waterSnapshot->peakWaveHeightMeters = 0.2;
-    SurfaceRelief waterClipmapRelief = remoteGapRelief;
+    SurfaceRelief waterClipmapRelief = baseContractRelief;
     waterClipmapRelief.localFlow = waterSnapshot;
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> rings{};
     SurfaceClipmapTrackingState tracking{};
@@ -1873,7 +1828,6 @@ struct SharedEdgeAuditMetrics {
     std::vector<glm::vec3> coastalAlbedos(planetaryCellCount, dryShoreAlbedo);
     PlanetarySurfaceRelief coastalPlanetary =
         buildPlanetarySurfaceRelief(grid, radiusMeters, coastalElevations, coastalTemperatures, coastalAlbedos, true);
-    coastalPlanetary.usesCrustalSurfaceGrid = true;
     coastalPlanetary.isUniformElevation = false;
     coastalPlanetary.hydrosphere.cellWaterDepthMeters.assign(planetaryCellCount, 0.0f);
     coastalPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(planetaryCellCount, 12.0);
@@ -1980,7 +1934,6 @@ struct SharedEdgeAuditMetrics {
     std::vector<double> deepOceanElevations(planetaryCellCount, -12.15);
     PlanetarySurfaceRelief deepOceanPlanetary =
         buildPlanetarySurfaceRelief(grid, radiusMeters, deepOceanElevations, coastalTemperatures, coastalAlbedos, true);
-    deepOceanPlanetary.usesCrustalSurfaceGrid = true;
     deepOceanPlanetary.isUniformElevation = false;
     deepOceanPlanetary.hydrosphere.cellWaterDepthMeters.assign(planetaryCellCount, 12.15f);
     deepOceanPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(planetaryCellCount, 0.0);
@@ -2103,27 +2056,27 @@ struct SharedEdgeAuditMetrics {
         emittedFallbackKeys.front() == makeSurfaceChunkCacheKey(parentFallbackChunk) &&
         fallbackAncestors.size() == 1U && fallbackAncestors.front() == makeSurfaceChunkCacheKey(parentFallbackChunk);
 
-    const bool passed =
-        !remoteGapOverlap && cacheableWithoutLocalGap && localGapOverlap && !cacheableWithLocalGap &&
-        bakedWordCount == heightfieldSurfaceChunkDrawWords && heightfieldSurfaceChunkDrawWords == 239U &&
-        firstRemeshed == 1U && shiftedEdgeRemeshed == 0U && updatedHeaderEdgeFlags == 5.0f &&
-        maximumMagmaElevationDifference < 1.0e-12 && maximumMagmaTemperatureDifference == 0.0f &&
-        maximumMagmaAlbedoDifference == 0.0f && farCollarParity && coldShoreOuterBlendPassed &&
-        solidifiedEdgeOuterBlendPassed && coastalRunupWettedPassed && staticSeabedWaveInvariantPassed &&
-        decoupledFourMeterOpaqueOmissionPassed && pureWaterEarlyZPassed && progressiveQuadtreeFallbackPassed &&
-        mildWaveResult.updatedTexelCount == 0U && anchorShiftResult.updatedTexelCount == 0U &&
-        surgeResult.updatedTexelCount > 0U && exposureCacheBitExact && exposureUpdatedOnTopologyChange;
-    std::printf("  [wave1c-contracts] localGaps=%d/%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
+    const bool passed = cacheableContinuousWater && bakedWordCount == heightfieldSurfaceChunkDrawWords &&
+                        heightfieldSurfaceChunkDrawWords == 239U && firstRemeshed == 1U && shiftedEdgeRemeshed == 0U &&
+                        updatedHeaderEdgeFlags == 5.0f && maximumMagmaElevationDifference < 1.0e-12 &&
+                        maximumMagmaTemperatureDifference == 0.0f && maximumMagmaAlbedoDifference == 0.0f &&
+                        farCollarParity && coldShoreOuterBlendPassed && solidifiedEdgeOuterBlendPassed &&
+                        coastalRunupWettedPassed && staticSeabedWaveInvariantPassed &&
+                        decoupledFourMeterOpaqueOmissionPassed && pureWaterEarlyZPassed &&
+                        progressiveQuadtreeFallbackPassed && mildWaveResult.updatedTexelCount == 0U &&
+                        anchorShiftResult.updatedTexelCount == 0U && surgeResult.updatedTexelCount > 0U &&
+                        exposureCacheBitExact && exposureUpdatedOnTopologyChange;
+    std::printf("  [wave1c-contracts] cacheableWater=%d compactWords=%zu edgeHitRemesh=%zu magmaErr=(%.1e m,%.1e K) "
                 "farCollar=%d magmaOuterBlend=%d/%d(%.1fK,%.1fK) coastalRunup=%d seabedWaveInvariant=%d "
                 "decoupled4mWater=%d earlyZWater=%d progressiveCut=%d waterClipmapSkip=%zu/%zu->%zu bfsCache=%d/%d\n",
-                remoteGapOverlap ? 1 : 0, localGapOverlap ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed,
-                maximumMagmaElevationDifference, maximumMagmaTemperatureDifference, farCollarParity ? 1 : 0,
-                coldShoreOuterBlendPassed ? 1 : 0, solidifiedEdgeOuterBlendPassed ? 1 : 0, coldShoreMarginTemperature,
-                solidifiedEdgeMarginTemperature, coastalRunupWettedPassed ? 1 : 0,
-                staticSeabedWaveInvariantPassed ? 1 : 0, decoupledFourMeterOpaqueOmissionPassed ? 1 : 0,
-                pureWaterEarlyZPassed ? 1 : 0, progressiveQuadtreeFallbackPassed ? 1 : 0,
-                mildWaveResult.updatedTexelCount, anchorShiftResult.updatedTexelCount, surgeResult.updatedTexelCount,
-                exposureCacheBitExact ? 1 : 0, exposureUpdatedOnTopologyChange ? 1 : 0);
+                cacheableContinuousWater ? 1 : 0, bakedWordCount, shiftedEdgeRemeshed, maximumMagmaElevationDifference,
+                maximumMagmaTemperatureDifference, farCollarParity ? 1 : 0, coldShoreOuterBlendPassed ? 1 : 0,
+                solidifiedEdgeOuterBlendPassed ? 1 : 0, coldShoreMarginTemperature, solidifiedEdgeMarginTemperature,
+                coastalRunupWettedPassed ? 1 : 0, staticSeabedWaveInvariantPassed ? 1 : 0,
+                decoupledFourMeterOpaqueOmissionPassed ? 1 : 0, pureWaterEarlyZPassed ? 1 : 0,
+                progressiveQuadtreeFallbackPassed ? 1 : 0, mildWaveResult.updatedTexelCount,
+                anchorShiftResult.updatedTexelCount, surgeResult.updatedTexelCount, exposureCacheBitExact ? 1 : 0,
+                exposureUpdatedOnTopologyChange ? 1 : 0);
     return passed;
 }
 
@@ -2636,7 +2589,6 @@ struct SharedEdgeAuditMetrics {
     std::vector<glm::vec3> calmAlbedos(calmCellCount, dryBeachAlbedo);
     PlanetarySurfaceRelief calmPlanetary = buildPlanetarySurfaceRelief(calmGrid, fixture.radiusMeters, calmElevations,
                                                                        calmTemperatures, calmAlbedos, true);
-    calmPlanetary.usesCrustalSurfaceGrid = true;
     calmPlanetary.isUniformElevation = false;
     calmPlanetary.hydrosphere.cellWaterDepthMeters.assign(calmCellCount, 0.0f);
     calmPlanetary.hydrosphere.cellWaterSurfaceElevationMeters.assign(calmCellCount, 12.0);
@@ -3168,7 +3120,6 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
     }
 
     PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, {}, {}, true);
-    planetary.usesCrustalSurfaceGrid = true;
     planetary.isUniformElevation = false;
 
     const SurfaceRelief relief{

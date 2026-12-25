@@ -44,9 +44,7 @@ struct PlanetAtmosphereState {
     double infraredOpticalDepth = 0.0;
     double greenhouseBlanketingFactor = 1.0;
     double effectiveBondAlbedo = 0.08;
-    double meridionalHeatTransportFactor = 0.0;
     double steamSaturationFraction = 0.0;
-    double hazeOpticalFraction = 0.0;
     double silicateCondensateFraction = 0.0;
     // Reference initial magma-ocean melt fraction recorded at t = 0 so crystallization exsolution tracks actual
     // solidification monotonically without fabricating volatiles.

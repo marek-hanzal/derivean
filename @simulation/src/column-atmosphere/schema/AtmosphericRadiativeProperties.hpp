@@ -8,9 +8,7 @@ struct AtmosphericRadiativeProperties {
     double greenhouseBlanketingFactor = 1.0;
     double atmosphericShortwaveAlbedo = 0.0;
     double effectiveBondAlbedo = 0.08;
-    double meridionalHeatTransportFactor = 0.0;
     double steamSaturationFraction = 0.0;
-    double hazeOpticalFraction = 0.0;
     double silicateCondensateFraction = 0.0;
 };
 

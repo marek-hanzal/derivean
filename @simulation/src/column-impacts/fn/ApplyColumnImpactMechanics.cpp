@@ -5,6 +5,7 @@
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -80,8 +81,8 @@ void accumulateBolideImpactMomentum(const crustalImpacts::PhysicalBolideImpactEv
 }
 
 // Through-lithosphere spherical shock-wave plate cracking (Melosh 1989; O'Neill et al. 2017, 2020): gated strictly on
-// uncapped basin diameter, full lithosphere penetration, and peak shock pressure. Updates incident edgeDamage with the
-// geometric pair mean sqrt(D_i * D_j), stamps bolide.impactTimeSeconds at >= 0.50, and counts first-time fractures.
+// uncapped basin diameter, full lithosphere penetration, and peak shock pressure. Updates cell brittleDamage and counts
+// unique incident edges whose geometric pair mean sqrt(D_i * D_j) crosses the 0.50 fracture threshold during the event.
 void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
                                    const crustalImpacts::PhysicalBolideImpactEvent& bolide,
                                    const crustalImpacts::BolideImpactSurfaceResponse& response,
@@ -101,9 +102,14 @@ void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns, std::u
     const std::uint64_t fractureSeed =
         computeDeterministicImpactFractureSeed(columns.impactCraters.bombardmentSeed, bolide);
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    const std::size_t footprintCount = workspace.fractureCells.size();
+    workspace.fractureCellUpdatedDamage.resize(footprintCount);
     bool appliedAnyPlateCrack = false;
 
-    for (const std::uint32_t cellIndex : workspace.fractureCells) {
+    for (std::size_t entryIndex = 0U; entryIndex < footprintCount; ++entryIndex) {
+        const std::uint32_t cellIndex = workspace.fractureCells[entryIndex];
+        const double existingDamage = columns.brittleDamage[cellIndex];
+        double updatedDamage = existingDamage;
         const double dotProduct =
             std::clamp(core::computeDotProduct(grid.cellDirections[cellIndex], bolide.impactDirectionUnit), -1.0, 1.0);
         const double radialDistanceMeters = planetRadiusMeters * std::acos(dotProduct);
@@ -117,36 +123,54 @@ void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns, std::u
             response.peakShockPressurePascals, depthAveragedByerleeYieldPascals, fractureSeed,
             response.lithosphericPenetrationRatio, response.solidCrustCompetenceFactor);
         if (shockDamage > 0.0) {
-            const double clampedDamage = std::min(planetColumns::maximumBrittleDamageValue,
-                                                  std::max(columns.brittleDamage[cellIndex], shockDamage));
-            if (clampedDamage > columns.brittleDamage[cellIndex]) {
-                columns.brittleDamage[cellIndex] = clampedDamage;
+            const double clampedDamage =
+                std::min(planetColumns::maximumBrittleDamageValue, std::max(existingDamage, shockDamage));
+            if (clampedDamage > existingDamage) {
+                updatedDamage = clampedDamage;
                 appliedAnyPlateCrack = true;
             }
         }
+        workspace.fractureCellUpdatedDamage[entryIndex] = updatedDamage;
     }
 
     if (!appliedAnyPlateCrack) {
         return;
     }
     ++summaryInOut.plateCrackingImpactCount;
+
+    workspace.fractureIncidentEdges.clear();
+    workspace.fractureIncidentEdges.reserve(footprintCount * 6U);
     for (const std::uint32_t cellIndex : workspace.fractureCells) {
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = incidentEdges[slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const double geometricPairDamage =
-                std::clamp(std::sqrt(std::max(0.0, columns.brittleDamage[edge.firstCellIndex] *
-                                                       columns.brittleDamage[edge.secondCellIndex])),
-                           0.0, planetColumns::maximumBrittleDamageValue);
-            if (geometricPairDamage > columns.edgeDamage[edgeIndex]) {
-                columns.edgeDamage[edgeIndex] = geometricPairDamage;
-                if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && geometricPairDamage >= 0.50) {
-                    columns.edgeFractureTimeSeconds[edgeIndex] = bolide.impactTimeSeconds;
-                    ++summaryInOut.newlyFracturedEdgeCount;
-                }
-            }
+            workspace.fractureIncidentEdges.push_back(incidentEdges[slot]);
+        }
+    }
+    std::sort(workspace.fractureIncidentEdges.begin(), workspace.fractureIncidentEdges.end());
+    workspace.fractureIncidentEdges.erase(
+        std::unique(workspace.fractureIncidentEdges.begin(), workspace.fractureIncidentEdges.end()),
+        workspace.fractureIncidentEdges.end());
+
+    const std::size_t uniqueEdgeCount = workspace.fractureIncidentEdges.size();
+    workspace.fractureEdgeWasFractured.resize(uniqueEdgeCount);
+    for (std::size_t edgeSlot = 0U; edgeSlot < uniqueEdgeCount; ++edgeSlot) {
+        const std::uint32_t edgeIndex = workspace.fractureIncidentEdges[edgeSlot];
+        workspace.fractureEdgeWasFractured[edgeSlot] =
+            planetColumns::evaluateColumnEdgeDamage(columns, edgeIndex) >= 0.50 ? 1U : 0U;
+    }
+
+    for (std::size_t entryIndex = 0U; entryIndex < footprintCount; ++entryIndex) {
+        columns.brittleDamage[workspace.fractureCells[entryIndex]] = workspace.fractureCellUpdatedDamage[entryIndex];
+    }
+
+    for (std::size_t edgeSlot = 0U; edgeSlot < uniqueEdgeCount; ++edgeSlot) {
+        if (workspace.fractureEdgeWasFractured[edgeSlot] != 0U) {
+            continue;
+        }
+        const std::uint32_t edgeIndex = workspace.fractureIncidentEdges[edgeSlot];
+        if (planetColumns::evaluateColumnEdgeDamage(columns, edgeIndex) >= 0.50) {
+            ++summaryInOut.newlyFracturedEdgeCount;
         }
     }
 }

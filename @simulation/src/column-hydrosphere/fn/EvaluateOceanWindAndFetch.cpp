@@ -21,10 +21,10 @@
 namespace derivean::simulation::columnHydrosphere {
 namespace {
 
-[[nodiscard]] PlanetaryOceanWindWaveField evaluateOceanWindAndFetchInternal(const planetColumns::PlanetColumns& columns,
-                                                                            double elapsedSeconds,
-                                                                            bool coastalBoundaryOnly,
-                                                                            core::WorkQueue* workQueue) {
+[[nodiscard]] PlanetaryOceanWindWaveField evaluateOceanWindAndFetchInternal(
+    const planetColumns::PlanetColumns& columns,
+    const columnClimate::TwoDimensionalSurfaceWindField* precomputedSurfaceWindField, double elapsedSeconds,
+    bool coastalBoundaryOnly, core::WorkQueue* workQueue) {
     PlanetaryOceanWindWaveField field{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return field;
@@ -87,9 +87,18 @@ namespace {
         field.columnSamples.resize(cellCount);
     }
 
-    const auto surfaceWindField =
-        columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false);
-    if (!(surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter > 0.0) ||
+    columnClimate::TwoDimensionalSurfaceWindField computedSurfaceWindField{};
+    const columnClimate::TwoDimensionalSurfaceWindField* activeWindFieldPointer = precomputedSurfaceWindField;
+    if (activeWindFieldPointer == nullptr) {
+        computedSurfaceWindField =
+            columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false);
+        activeWindFieldPointer = &computedSurfaceWindField;
+    }
+    const auto& surfaceWindField = *activeWindFieldPointer;
+    if (surfaceWindField.windEastMetersPerSecond.size() != cellCount ||
+        surfaceWindField.windNorthMetersPerSecond.size() != cellCount ||
+        surfaceWindField.windSpeedTenMetersPerSecond.size() != cellCount ||
+        !(surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter > 0.0) ||
         !(surfaceWindField.referenceOceanWindSpeedMetersPerSecond > 1.0e-4)) {
         return field;
     }
@@ -175,14 +184,20 @@ namespace {
 
 } // namespace
 
+PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue) {
+    return evaluateOceanWindAndFetchInternal(columns, &surfaceWindField, 0.0, false, workQueue);
+}
+
 PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(const planetColumns::PlanetColumns& columns,
                                                                double elapsedSeconds, core::WorkQueue* workQueue) {
-    return evaluateOceanWindAndFetchInternal(columns, elapsedSeconds, false, workQueue);
+    return evaluateOceanWindAndFetchInternal(columns, nullptr, elapsedSeconds, false, workQueue);
 }
 
 PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(const planetColumns::PlanetColumns& columns,
                                                              double elapsedSeconds, core::WorkQueue* workQueue) {
-    return evaluateOceanWindAndFetchInternal(columns, elapsedSeconds, true, workQueue);
+    return evaluateOceanWindAndFetchInternal(columns, nullptr, elapsedSeconds, true, workQueue);
 }
 
 } // namespace derivean::simulation::columnHydrosphere

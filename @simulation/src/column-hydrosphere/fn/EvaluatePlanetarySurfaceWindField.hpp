@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/fn/EvaluatePlanetaryOceanSurfaceWind.hpp"
 #include "column-hydrosphere/schema/PlanetarySurfaceWindField.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -11,9 +12,13 @@ class WorkQueue;
 
 namespace derivean::simulation::columnHydrosphere {
 
-// Evaluates deterministic all-column 10 m surface wind components [m/s] (east, north, speed) on both land and ocean
-// columns using the shared Hadley/Ferrel/Polar circulation belts and baroclinic thermal-wind equation (1T == NT
-// bitwise identical; strictly zero when surfacePressurePascals <= 0 or atmosphere is disabled).
+// Projects a precomputed 2D planetary surface wind field into per-column float32 surface wind arrays (east, north,
+// speed) on both land and ocean columns (1T == NT bitwise identical).
+[[nodiscard]] PlanetarySurfaceWindField evaluatePlanetarySurfaceWindField(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue = nullptr);
+
+// Convenience overload computing the 2D planetary surface wind field at elapsedSeconds before projecting to float32.
 [[nodiscard]] PlanetarySurfaceWindField evaluatePlanetarySurfaceWindField(
     const planetColumns::PlanetColumns& columns,
     double elapsedSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds),

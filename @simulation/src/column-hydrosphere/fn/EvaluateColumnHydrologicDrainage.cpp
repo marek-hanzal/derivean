@@ -10,7 +10,6 @@
 #include "column-hydrosphere/fn/RouteSteadyStateCatchmentDrainage.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -51,8 +50,9 @@ double evaluateBudykoEvaporativeIndex(double aridityIndex) noexcept {
     return std::clamp(std::sqrt(std::max(product, 0.0)), 0.0, 1.0);
 }
 
-ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetColumns::PlanetColumns& columns,
-                                                                  core::WorkQueue* workQueue) {
+ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue) {
     ColumnHydrologicDrainageSnapshot snapshot{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return snapshot;
@@ -80,6 +80,13 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
 
     bool hasActiveHydrology = false;
     if (atmosphereActive) {
+        const bool hasMatchingSurfaceWindField = surfaceWindField.windEastMetersPerSecond.size() == cellCount &&
+                                                 surfaceWindField.windNorthMetersPerSecond.size() == cellCount &&
+                                                 surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount;
+        const columnClimate::TwoDimensionalSurfaceWindField emptySurfaceWindField{};
+        const columnClimate::TwoDimensionalSurfaceWindField& activeSurfaceWindField =
+            hasMatchingSurfaceWindField ? surfaceWindField : emptySurfaceWindField;
+
         const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
             grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, referenceEvaporationTemperatureKelvin,
             workQueue);
@@ -90,8 +97,6 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
             columnAtmosphere::computeWaterSaturationVaporPressurePascals(referenceEvaporationTemperatureKelvin);
         const double baseAerodynamicWindFactor =
             detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
-        const auto surfaceWindField = columnClimate::evaluateTwoDimensionalSurfaceWind(
-            columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), workQueue, false);
 
         std::vector<double> wetEvaporationFlux(cellCount, 0.0);
         world::CompensatedSum subBoilingAreaSum{};
@@ -110,8 +115,8 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
                                            ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
                                            : 0.0;
             const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
-                baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
-                columns.parameters.uniformInsolationControl);
+                baseAerodynamicWindFactor, activeSurfaceWindField, cellIndex,
+                columns.waterMassKilograms[cellIndex] > 0.0, columns.parameters.uniformInsolationControl);
             const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
                 columns.surfaceTemperatureKelvin[cellIndex], seaIceCover, localAerodynamicWindFactor,
                 referenceSaturationPressure);
@@ -150,7 +155,8 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
                     }
                 }
                 const auto moistureTransport = columnClimate::evaluateAdvectiveMoistureTransport(
-                    columns, surfaceWindField, columns.elevationMeters, subBoilingMask, evaporativeMassFlux, workQueue);
+                    columns, activeSurfaceWindField, columns.elevationMeters, subBoilingMask, evaporativeMassFlux,
+                    workQueue);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     if (subBoilingMask[cellIndex] == 0U) {
                         continue;
@@ -197,6 +203,17 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
     detail::routeSteadyStateCatchmentDrainage(columns, subBoilingMask, grossPrecipitation, potentialEvaporation,
                                               netRunoffSurplus, aridityIndex, hasActiveHydrology, snapshot);
     return snapshot;
+}
+
+ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetColumns::PlanetColumns& columns,
+                                                                  double elapsedSeconds, core::WorkQueue* workQueue) {
+    if (!columns.grid || columns.columnCount() == 0U || !columns.parameters.enableAtmosphere ||
+        !(columns.atmosphere.surfacePressurePascals > 0.0)) {
+        return evaluateColumnHydrologicDrainage(columns, columnClimate::TwoDimensionalSurfaceWindField{}, workQueue);
+    }
+    const auto surfaceWindField =
+        columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false);
+    return evaluateColumnHydrologicDrainage(columns, surfaceWindField, workQueue);
 }
 
 } // namespace derivean::simulation::columnHydrosphere

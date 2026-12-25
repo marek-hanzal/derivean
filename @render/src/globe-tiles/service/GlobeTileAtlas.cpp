@@ -111,8 +111,8 @@ bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
         return false;
     }
     const bool hasValidRelief = regionalMap != nullptr && regionalMap->authoritativeRelief != nullptr &&
-                                regionalMap->authoritativeRelief->surfaceGrid != nullptr &&
-                                regionalMap->authoritativeRelief->surfaceGrid->totalCellCount > 0U;
+                                regionalMap->authoritativeRelief->relief.grid != nullptr &&
+                                regionalMap->authoritativeRelief->relief.grid->totalCellCount > 0U;
     if (!hasValidRelief) {
         if (activeAtlasAvailable_) {
             clearResidentState();

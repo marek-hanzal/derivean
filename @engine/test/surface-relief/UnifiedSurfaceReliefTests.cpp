@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (6,356 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,370 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
@@ -1491,8 +1491,6 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
     std::fill(solidifiedColumns->surfaceTemperatureKelvin.begin(), solidifiedColumns->surfaceTemperatureKelvin.end(),
               424.0);
     std::fill(solidifiedColumns->surfaceLiquidFraction.begin(), solidifiedColumns->surfaceLiquidFraction.end(), 0.0);
-    std::fill(solidifiedColumns->solidificationTimeSeconds.begin(), solidifiedColumns->solidificationTimeSeconds.end(),
-              1.0e13);
     std::fill(solidifiedColumns->felsicMassKilograms.begin(), solidifiedColumns->felsicMassKilograms.end(), 0.0);
     std::fill(solidifiedColumns->brittleDamage.begin(), solidifiedColumns->brittleDamage.end(), 0.0);
     solidifiedColumns->impactCraters.macroCraters.clear();
@@ -1632,7 +1630,6 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
                   1000.0);
         shorelineColumns->surfaceTemperatureKelvin[0U] = 2000.0;
         shorelineColumns->surfaceLiquidFraction[0U] = 0.95;
-        shorelineColumns->solidificationTimeSeconds[0U] = -1.0;
 
         auto shorelineSample =
             std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
@@ -2073,20 +2070,20 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         surfaceExplorer::readSurfaceColumnProperties(halfIronSnapshot, halfIronColumnIndex);
     const auto halfIronReliefData =
         surfaceExplorer::buildAuthoritativeCrustalReliefData(halfIronSnapshot, nullptr, false);
+    const auto& halfIronRelief = halfIronReliefData.relief;
     if (std::abs(halfIronSurfaceProperties.ironFraction - 0.50) > 1.0e-9 ||
         std::abs(halfIronSurfaceProperties.liquidFraction - 0.60) > 1.0e-9 ||
-        std::abs(static_cast<double>(halfIronReliefData.cellLiquidMassFractions[halfIronColumnIndex]) - 0.60) >
-            1.0e-5 ||
-        halfIronReliefData.cellHasNearbyMoltenFluid[halfIronColumnIndex] == 0U ||
-        !(halfIronReliefData.cellMobileFluidDepthMeters[halfIronColumnIndex] > 0.0f) ||
-        !halfIronReliefData.hasAuthoritativeMoltenSurface || halfIronReliefData.hasSolidifiedBasaltCrust) {
+        std::abs(static_cast<double>(halfIronRelief.cellLiquidMassFractions[halfIronColumnIndex]) - 0.60) > 1.0e-5 ||
+        halfIronRelief.cellHasNearbyMoltenFluid[halfIronColumnIndex] == 0U ||
+        !(halfIronRelief.cellMobileFluidDepthMeters[halfIronColumnIndex] > 0.0f) ||
+        !halfIronRelief.hasAuthoritativeMoltenSurface || halfIronRelief.hasSolidifiedBasaltCrust) {
         std::fprintf(stderr,
                      "[FAIL] UnifiedSurfaceReliefTests: 50%% iron + 50%% basalt crust phase mismatch "
                      "(surfaceLiquid=%.6f reliefLiquid=%.6f hasMolten=%d hasSolidified=%d)\n",
                      halfIronSurfaceProperties.liquidFraction,
-                     static_cast<double>(halfIronReliefData.cellLiquidMassFractions[halfIronColumnIndex]),
-                     halfIronReliefData.hasAuthoritativeMoltenSurface ? 1 : 0,
-                     halfIronReliefData.hasSolidifiedBasaltCrust ? 1 : 0);
+                     static_cast<double>(halfIronRelief.cellLiquidMassFractions[halfIronColumnIndex]),
+                     halfIronRelief.hasAuthoritativeMoltenSurface ? 1 : 0,
+                     halfIronRelief.hasSolidifiedBasaltCrust ? 1 : 0);
         return false;
     }
 
@@ -5335,7 +5332,20 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
         evaporiteQuery.process.grossPrecipitationMetersPerSecond = 2.0e-9f;
         evaporiteQuery.process.budykoAridityIndex = 6.0f;
         evaporiteQuery.process.closedBasinEvaporiteIndex = 0.92f;
+        evaporiteQuery.process.evaporiteThicknessMeters = 8.0f;
         const auto evaporite = surfaceExplorer::evaluateGeologicalSurfaceOptics(evaporiteQuery);
+
+        auto unevolvedClosedBasinQuery = evaporiteQuery;
+        unevolvedClosedBasinQuery.process.evaporiteThicknessMeters = 0.0f;
+        const auto unevolvedClosedBasin = surfaceExplorer::evaluateGeologicalSurfaceOptics(unevolvedClosedBasinQuery);
+        if (!(evaporite.matteAlbedoRgb.r > unevolvedClosedBasin.matteAlbedoRgb.r + 0.15f)) {
+            std::fprintf(
+                stderr,
+                "[FAIL] UnifiedSurfaceReliefTests: evaporite optics must require evolved evaporiteThicknessMeters "
+                "(evolvedR=%.3f unevolvedR=%.3f)\n",
+                evaporite.matteAlbedoRgb.r, unevolvedClosedBasin.matteAlbedoRgb.r);
+            return false;
+        }
 
         surfaceExplorer::GeologicalSurfaceOpticsQuery humidQuery{};
         humidQuery.surfaceDirectionUnit = evaporiteQuery.surfaceDirectionUnit;
@@ -5497,7 +5507,7 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
         }
 
         // Fix 4 [T2 P2-2] (a): Exact single-blend parity at T = 860 K (blendWeight = 0.5) between orbital
-        // cellTopMatteAlbedosRgb and 3D samplePlanetarySurfaceWithHint (zero double-blending).
+        // cellMatteAlbedoRgb and 3D samplePlanetarySurfaceWithHint (zero double-blending).
         auto transitionColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*cooledColumns);
         transitionColumns->revision += 1U;
         for (std::uint32_t cellIndex = 0U; cellIndex < transitionColumns->columnCount(); ++cellIndex) {
@@ -5526,7 +5536,7 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
         const auto transitionPointSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
             *transitionRelief->planetaryCells, vertexDirectionGlm, transitionHint, nullptr, nullptr, nullptr, false,
             nullptr, transitionRelief->planetaryCells->characteristicCellSpacingMeters);
-        const glm::vec3 orbitalTransitionAlbedo = transitionExtracted->cellTopMatteAlbedosRgb[0U];
+        const glm::vec3 orbitalTransitionAlbedo = transitionExtracted->relief.cellMatteAlbedoRgb[0U];
         if (glm::length(transitionPointSample.matteAlbedoRgb - orbitalTransitionAlbedo) > 1.0e-5f) {
             std::fprintf(stderr,
                          "[FAIL] UnifiedSurfaceReliefTests: 860 K single-blend parity mismatch "
@@ -5629,14 +5639,14 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
         std::uint32_t controlHint = surfaceExplorer::invalidDelaunayTriangleHint;
         const auto controlPoint = surfaceExplorer::samplePlanetarySurfaceWithHint(*hotControlRelief->planetaryCells,
                                                                                   boundaryProbeDirection, controlHint);
-        if (!(hotColdExtracted->cellTopMatteAlbedosRgb[coldVertexIndex].b > 0.65f) ||
+        if (!(hotColdExtracted->relief.cellMatteAlbedoRgb[coldVertexIndex].b > 0.65f) ||
             !(boundaryPoint.surfaceTemperatureKelvin > 910.0f && boundaryPoint.surfaceTemperatureKelvin < 1050.0f) ||
             glm::length(boundaryPoint.matteAlbedoRgb - controlPoint.matteAlbedoRgb) > 1.0e-5f ||
             boundaryPoint.matteAlbedoRgb.b > 0.10f || boundaryPoint.opticalProperties.snowIceCover != 0.0f) {
             std::fprintf(stderr,
                          "[FAIL] UnifiedSurfaceReliefTests: 950 K snow-albedo halo bleed check failed "
                          "(coldB=%.3f probeT=%.1f K probeAlbedo=(%.3f,%.3f,%.3f) control=(%.3f,%.3f,%.3f) snow=%.3f)\n",
-                         hotColdExtracted->cellTopMatteAlbedosRgb[coldVertexIndex].b,
+                         hotColdExtracted->relief.cellMatteAlbedoRgb[coldVertexIndex].b,
                          boundaryPoint.surfaceTemperatureKelvin, boundaryPoint.matteAlbedoRgb.r,
                          boundaryPoint.matteAlbedoRgb.g, boundaryPoint.matteAlbedoRgb.b, controlPoint.matteAlbedoRgb.r,
                          controlPoint.matteAlbedoRgb.g, controlPoint.matteAlbedoRgb.b,
@@ -5832,8 +5842,8 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Kolo A relief preparation failed\n");
                 return false;
             }
-            if (!diversityData->processFields.oceanCirculation ||
-                !diversityData->processFields.oceanCirculation->hasActiveOceanCirculation) {
+            if (!diversityData->relief.processFields.oceanCirculation ||
+                !diversityData->relief.processFields.oceanCirculation->hasActiveOceanCirculation) {
                 std::fprintf(stderr,
                              "[FAIL] UnifiedSurfaceReliefTests: oceanCirculation was not populated on ocean world\n");
                 return false;
@@ -5845,9 +5855,11 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
             std::uint32_t mountainHint = surfaceExplorer::invalidDelaunayTriangleHint;
             const auto mountainSample3d = surfaceExplorer::samplePlanetarySurfaceWithHint(
                 *diversityRelief->planetaryCells, mountainUnit, mountainHint);
-            const float orbitalMountainSnow = diversityData->cellOpticalProperties[alpineMountainCell].snowIceCover;
-            const float orbitalLowlandSnow = diversityData->cellOpticalProperties[warmLowlandCell].snowIceCover;
-            const float orbitalSubDatumSnow = diversityData->cellOpticalProperties[subDatumBasinCell].snowIceCover;
+            const float orbitalMountainSnow =
+                diversityData->relief.cellOpticalProperties[alpineMountainCell].snowIceCover;
+            const float orbitalLowlandSnow = diversityData->relief.cellOpticalProperties[warmLowlandCell].snowIceCover;
+            const float orbitalSubDatumSnow =
+                diversityData->relief.cellOpticalProperties[subDatumBasinCell].snowIceCover;
             if (!(orbitalMountainSnow > 0.55f) || !(mountainSample3d.opticalProperties.snowIceCover > 0.55f) ||
                 !(orbitalLowlandSnow < 0.05f) || !(orbitalSubDatumSnow < 0.05f)) {
                 std::fprintf(stderr,
@@ -5914,7 +5926,7 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 plateauSnapshot.sample = plateauSample;
                 const auto plateauData = surfaceExplorer::acquireAuthoritativeCrustalReliefData(plateauSnapshot);
                 const float orbitalPlateauSnow =
-                    plateauData ? plateauData->cellOpticalProperties[warmLowlandCell].snowIceCover : 1.0f;
+                    plateauData ? plateauData->relief.cellOpticalProperties[warmLowlandCell].snowIceCover : 1.0f;
 
                 if (!plateauOptics.applied || !subCellSummitOptics.applied || !coldHighPlateauOptics.applied ||
                     !coldLowlandOptics.applied || !(plateauOptics.opticalProperties.snowIceCover < 0.10f) ||
@@ -5931,10 +5943,10 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 }
             }
 
-            const float youngFreshness = diversityData->processFields.cellBasaltFreshness[youngBasaltCell];
-            const float ancientFreshness = diversityData->processFields.cellBasaltFreshness[ancientBasaltCell];
-            const glm::vec3 youngAlbedo = diversityData->cellTopMatteAlbedosRgb[youngBasaltCell];
-            const glm::vec3 ancientAlbedo = diversityData->cellTopMatteAlbedosRgb[ancientBasaltCell];
+            const float youngFreshness = diversityData->relief.processFields.cellBasaltFreshness[youngBasaltCell];
+            const float ancientFreshness = diversityData->relief.processFields.cellBasaltFreshness[ancientBasaltCell];
+            const glm::vec3 youngAlbedo = diversityData->relief.cellMatteAlbedoRgb[youngBasaltCell];
+            const glm::vec3 ancientAlbedo = diversityData->relief.cellMatteAlbedoRgb[ancientBasaltCell];
             if (!(youngFreshness > 0.99f) || !(ancientFreshness < 0.01f) || !(youngAlbedo.r < 0.095f) ||
                 !(ancientAlbedo.r > youngAlbedo.r + 0.020f)) {
                 std::fprintf(stderr,
@@ -5946,8 +5958,9 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
 
             // Mature weathered atmosphere+water basalt (> 500 Myr) must weather/bury polygonal Voronoi cooling joints
             // toward 0.0 while young volcanic basalt (< 150 Myr) and airless basalt retain full cooling-plate fabric.
-            const float youngSolidifiedWeight = diversityData->cellSolidifiedBasaltCrustWeight[youngBasaltCell];
-            const float ancientWeatheredWeight = diversityData->cellSolidifiedBasaltCrustWeight[ancientBasaltCell];
+            const float youngSolidifiedWeight = diversityData->relief.cellSolidifiedBasaltCrustWeight[youngBasaltCell];
+            const float ancientWeatheredWeight =
+                diversityData->relief.cellSolidifiedBasaltCrustWeight[ancientBasaltCell];
             auto airlessAncientColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*diversityColumns);
             airlessAncientColumns->revision += 1U;
             airlessAncientColumns->parameters.enableAtmosphere = false;
@@ -5962,7 +5975,8 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
             const auto airlessAncientData =
                 surfaceExplorer::acquireAuthoritativeCrustalReliefData(airlessAncientSnapshot);
             const float ancientAirlessWeight =
-                airlessAncientData ? airlessAncientData->cellSolidifiedBasaltCrustWeight[ancientBasaltCell] : 0.0f;
+                airlessAncientData ? airlessAncientData->relief.cellSolidifiedBasaltCrustWeight[ancientBasaltCell]
+                                   : 0.0f;
             if (!airlessAncientData || !(youngSolidifiedWeight > 0.90f) || !(ancientWeatheredWeight < 0.01f) ||
                 !(ancientAirlessWeight > 0.90f)) {
                 std::fprintf(stderr,
@@ -5983,9 +5997,9 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
             planetRun::Snapshot raisedCoastSnapshot = baseSnapshot;
             raisedCoastSnapshot.sample = raisedCoastSample;
             const auto raisedCoastData = surfaceExplorer::acquireAuthoritativeCrustalReliefData(raisedCoastSnapshot);
-            const glm::vec3 coastalOrbitalAlbedo = diversityData->cellTopMatteAlbedosRgb[coastalBeachCell];
+            const glm::vec3 coastalOrbitalAlbedo = diversityData->relief.cellMatteAlbedoRgb[coastalBeachCell];
             const glm::vec3 raisedCoastAlbedo =
-                raisedCoastData ? raisedCoastData->cellTopMatteAlbedosRgb[coastalBeachCell] : glm::vec3{0.0f};
+                raisedCoastData ? raisedCoastData->relief.cellMatteAlbedoRgb[coastalBeachCell] : glm::vec3{0.0f};
             if (!raisedCoastData || !(coastalOrbitalAlbedo.r > raisedCoastAlbedo.r + 0.04f)) {
                 std::fprintf(stderr,
                              "[FAIL] UnifiedSurfaceReliefTests: orbital coastal beach sand failed "
@@ -6182,8 +6196,8 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startTime).count();
             std::printf("[surface-relief-bench] L%u (%u cells) buildAuthoritativeCrustalReliefData=%.2f ms\n",
                         subdivisionLevel, cooledLevelColumns->columnCount(), elapsedMilliseconds);
-            if (!builtReliefData.processFields.valid ||
-                builtReliefData.cellOpticalProperties.size() != cooledLevelColumns->columnCount()) {
+            if (!builtReliefData.relief.processFields.valid ||
+                builtReliefData.relief.cellOpticalProperties.size() != cooledLevelColumns->columnCount()) {
                 std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: L%u process fields missing\n",
                              subdivisionLevel);
                 return false;

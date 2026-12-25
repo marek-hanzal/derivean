@@ -1,7 +1,6 @@
 #pragma once
 
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
-#include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <array>
@@ -18,9 +17,7 @@ struct LocatedPlanetaryDelaunayTriangle {
     std::array<double, 3U> barycentricWeights{};
     std::array<double, 3U> vertexElevations{};
     std::array<double, 3U> vertexDamages{};
-    std::array<double, 3U> vertexHorizons{};
     std::array<double, 3U> vertexSlopes{};
-    std::array<CellStratigraphySummary, 3U> vertexStratigraphy{};
     float surfaceTemperatureKelvin = 0.0f;
     glm::vec3 fallbackAlbedo{0.14f, 0.125f, 0.105f};
     float mobileFluidDepthMeters = 0.0f;

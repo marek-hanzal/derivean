@@ -184,21 +184,4 @@ std::array<double, 3U> canonicalizeDelaunayBarycentricWeights(
     return barycentricWeights;
 }
 
-// Smooth barycentric evaluation of permanently baked L_surface impact relief (standalone queries without
-// CrustalSurfaceState; engine queries already receive cellBakedImpactReliefMeters through surfaceElevationMeters).
-double evaluateBakedImpactReliefAtDirection(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                            const ImpactCraterCatalog& catalog,
-                                            const core::Vector3Double& unitDirection) noexcept {
-    if (catalog.cellBakedImpactReliefMeters.size() != surfaceGrid.totalCellCount || surfaceGrid.totalCellCount == 0U) {
-        return 0.0;
-    }
-    const auto location = world::voronoiSphere::locateDelaunayBarycentric(surfaceGrid, unitDirection);
-    return location.barycentricWeights[0U] *
-               static_cast<double>(catalog.cellBakedImpactReliefMeters[location.vertexCellIndices[0U]]) +
-           location.barycentricWeights[1U] *
-               static_cast<double>(catalog.cellBakedImpactReliefMeters[location.vertexCellIndices[1U]]) +
-           location.barycentricWeights[2U] *
-               static_cast<double>(catalog.cellBakedImpactReliefMeters[location.vertexCellIndices[2U]]);
-}
-
 } // namespace derivean::simulation::crustalImpacts

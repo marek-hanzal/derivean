@@ -32,7 +32,7 @@ struct ColumnDeformationFieldSnapshot {
     // slab-pull direction and force with cross-strike elevation and felsic-thickness gradients.
     std::vector<float> scarpPolarityCrossStrike;
 
-    // Maximum columns.edgeDamage across incident Voronoi edges [0, 1].
+    // Maximum derived geometric-mean pair edge damage across incident Voronoi edges [0, 1].
     std::vector<float> maximumIncidentEdgeDamage;
 
     // Total silicate crustal thickness basaltThicknessMeters + felsicThicknessMeters [m].

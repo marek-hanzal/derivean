@@ -174,7 +174,7 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                                           barycentricWeights, directionUnit, relief.referenceRadiusMeters,
                                           relief.planetSeed, evaluationInOut.elevationMeters,
                                           elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb, filterWidthMeters,
-                                          relief.cellLiquidMassFractions, relief.cellMeltPercolationThresholds);
+                                          relief.cellLiquidMassFractions);
         if (!elevationOnly && evaluationInOut.opticalProperties.snowIceCover > 0.0f) {
             evaluationInOut.matteAlbedoRgb = glm::mix(evaluationInOut.matteAlbedoRgb, preBasaltAlbedo,
                                                       evaluationInOut.opticalProperties.snowIceCover);
@@ -200,9 +200,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
 [[nodiscard]] inline UnifiedCrustalPointEvaluation evaluatePlanetarySurfacePointWithCascade(
     const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
     const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& /*vertexDamages*/,
-    const std::array<double, 3U>& /*vertexHorizons*/, const std::array<double, 3U>& /*vertexSlopes*/,
-    const std::array<CellStratigraphySummary, 3U>& /*vertexStratigraphy*/,
-    const std::array<double, 3U>& barycentricWeights, float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
+    const std::array<double, 3U>& /*vertexSlopes*/, const std::array<double, 3U>& barycentricWeights,
+    float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* /*cascadeOptions*/ = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false,
@@ -219,11 +218,9 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
 [[nodiscard]] inline DualStagePlanetaryPointEvaluation evaluatePlanetarySurfaceDualStagePoint(
     const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
     const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& /*vertexDamages*/,
-    const std::array<double, 3U>& /*vertexHorizons*/, const std::array<double, 3U>& /*vertexSlopes*/,
-    const std::array<CellStratigraphySummary, 3U>& /*vertexStratigraphy*/,
-    const std::array<double, 3U>& barycentricWeights, float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
-    PlanetaryCascadeEvaluationMode /*evaluationMode*/, bool /*cacheOnlyNonBlocking*/,
-    PlanetaryCascadeTileFootprint* /*footprint*/ = nullptr,
+    const std::array<double, 3U>& /*vertexSlopes*/, const std::array<double, 3U>& barycentricWeights,
+    float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo, PlanetaryCascadeEvaluationMode /*evaluationMode*/,
+    bool /*cacheOnlyNonBlocking*/, PlanetaryCascadeTileFootprint* /*footprint*/ = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false,
     double filterWidthMeters = 0.25,

@@ -14,6 +14,7 @@ struct ColumnTectonicsStepScratch {
     PlateVelocitySolveOutput velocityOutput;
     std::vector<double> chunkMaximumStress;
     std::vector<double> chunkMaximumStrainRate;
+    std::vector<double> previousBrittleDamage;
     std::vector<std::uint32_t> chunkNewlyFractured;
     std::vector<std::uint32_t> chunkActiveDamaged;
     std::vector<double> chunkMaximumDamage;

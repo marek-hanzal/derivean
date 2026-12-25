@@ -5,6 +5,7 @@
 #include "column-tectonics/schema/CellDeformationStencilSample.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -49,7 +50,7 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
     const bool hasSlabPull = columns.slabPullForceNewtonsPerMeter.size() == cellCount &&
                              columns.slabPullDirectionEast.size() == cellCount &&
                              columns.slabPullDirectionNorth.size() == cellCount;
-    const bool hasEdgeDamage = columns.edgeDamage.size() == edgeCount;
+    const bool hasBrittleDamage = columns.brittleDamage.size() == cellCount;
 
     const auto strainRateGeometry = acquireStaticStrainRateGeometry(grid);
     const auto* stencils = strainRateGeometry->cellStencils.data();
@@ -57,7 +58,11 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
 
     std::vector<core::Vector3Double> plateVelocityVectorsMetersPerSecond(cellCount);
     std::vector<double> crustalThicknessDoubleMeters(cellCount, 0.0);
+    bool anyPositiveBrittleDamage = false;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (hasBrittleDamage && detail::sanitizeFiniteDouble(columns.brittleDamage[cellIndex]) > 0.0) {
+            anyPositiveBrittleDamage = true;
+        }
         if (hasPlateVelocity) {
             const double velocityEast =
                 detail::sanitizeFiniteDouble(columns.plateVelocityEastMetersPerSecond[cellIndex]);
@@ -96,9 +101,17 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
 
     std::vector<double> intactCellVorticityPerSecond(cellCount, 0.0);
     if (hasPlateVelocity) {
-        const std::span<const double> damageSpan =
-            hasEdgeDamage ? std::span<const double>(columns.edgeDamage) : std::span<const double>{};
-        computeIntactWeightedCellVorticityPerSecond(grid, plateVelocityVectorsMetersPerSecond, damageSpan,
+        std::vector<double> derivedEdgeDamage;
+        if (anyPositiveBrittleDamage) {
+            derivedEdgeDamage.resize(edgeCount);
+            for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                derivedEdgeDamage[edgeIndex] = planetColumns::evaluatePairEdgeDamage(
+                    detail::sanitizeFiniteDouble(columns.brittleDamage[edge.firstCellIndex]),
+                    detail::sanitizeFiniteDouble(columns.brittleDamage[edge.secondCellIndex]));
+            }
+        }
+        computeIntactWeightedCellVorticityPerSecond(grid, plateVelocityVectorsMetersPerSecond, derivedEdgeDamage,
                                                     intactCellVorticityPerSecond, nullptr, strainRateGeometry.get());
     }
 
@@ -125,6 +138,8 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
                                : 0.0;
         const double selfFabric =
             hasLithosphereFabric ? detail::sanitizeFiniteDouble(columns.lithosphereFabric[cellIndex]) : 0.0;
+        const double selfBrittleDamage =
+            hasBrittleDamage ? detail::sanitizeFiniteDouble(columns.brittleDamage[cellIndex]) : 0.0;
 
         double rateEastEast = 0.0;
         double rateEastNorth = 0.0;
@@ -139,10 +154,11 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
         for (std::uint8_t slot = 0U; slot < stencil.neighborCount; ++slot) {
             const std::uint32_t edgeIndex = stencil.edgeIndices[slot];
             const std::uint32_t neighborIndex = stencil.neighborIndices[slot];
-            if (hasEdgeDamage) {
+            if (hasBrittleDamage && selfBrittleDamage > 0.0) {
+                const double neighborBrittleDamage = detail::sanitizeFiniteDouble(columns.brittleDamage[neighborIndex]);
                 maximumIncidentDamage =
                     std::max(maximumIncidentDamage,
-                             std::clamp(detail::sanitizeFiniteDouble(columns.edgeDamage[edgeIndex]), 0.0, 1.0));
+                             planetColumns::evaluatePairEdgeDamage(selfBrittleDamage, neighborBrittleDamage));
             }
             if (hasPlateVelocity) {
                 const auto& edge = grid.edges[edgeIndex];

@@ -15,8 +15,8 @@ namespace derivean::simulation::planetEvolution::detail {
 
 // Reconciles ImpactCraterCatalog cellSurfaceGenerationId solid/molten parity after deferred post-catalog thermal
 // evolution so no solidified cell ends a committed step with an odd/molten generation identifier, and any remelted
-// cell clears stale solid crater tracks, burial fluence bounds, per-band mesoscale tracks, and molten-host macro
-// craters while advancing cleanly to an odd molten generation.
+// cell clears stale solid crater tracks, per-band mesoscale tracks, and molten-host macro craters while advancing
+// cleanly to an odd molten generation.
 std::expected<void, std::string> synchronizeSurfaceGenerationParityAfterThermal(planetColumns::PlanetColumns& columns,
                                                                                 core::WorkQueue* workQueue) {
     if (!columns.grid) {
@@ -53,8 +53,6 @@ std::expected<void, std::string> synchronizeSurfaceGenerationParityAfterThermal(
                     const auto& cellDirection = grid.cellDirections[cellIndex];
                     catalog.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
                     catalog.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
-                    catalog.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
-                    catalog.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
                     catalog.cellImpactDegradation[cellIndex] = 0.0F;
                     catalog.cellImpactHistoryTracks[cellIndex] = crustalImpacts::CellImpactHistoryTrack{};
                     if (hasBandFluence) {

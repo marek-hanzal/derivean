@@ -54,8 +54,8 @@ bool continuousHeightfieldChunkOverlapsFlow(glm::vec4 chunk, const LocalSurfaceF
 }
 
 bool canCacheDynamicContinuousHeightfield(const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
-                                          const LocalSurfaceFlowSnapshot& localFlow, glm::vec4 chunk,
-                                          const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+                                          const LocalSurfaceFlowSnapshot& localFlow, glm::vec4 /*chunk*/,
+                                          const SurfaceExplorer& /*explorer*/, double /*radiusMeters*/) noexcept {
     if (engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) ||
         engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
         return false;
@@ -64,14 +64,7 @@ bool canCacheDynamicContinuousHeightfield(const SurfaceRelief& relief, const Pla
                                 (planetary == nullptr || !planetary->hasAuthoritativeMoltenSurface);
     const bool cacheableMagma = localFlow.fluidKind == SurfaceFlowFluidKind::Magma &&
                                 (planetary == nullptr || !planetary->hasAuthoritativeSurfaceWater);
-    if (!cacheableWater && !cacheableMagma) {
-        return false;
-    }
-    if (planetary != nullptr && planetary->hasSurfaceGaps && chunk.z < 256.0f) {
-        std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
-        return !chunkMayHavePlanetarySurfaceGaps(chunk, *planetary, explorer, radiusMeters, hintTriangleIndex);
-    }
-    return true;
+    return cacheableWater || cacheableMagma;
 }
 
 void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk,

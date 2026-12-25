@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,771 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,786 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -25,6 +25,7 @@
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -173,7 +174,8 @@ void checkSymmetricControlAndConservation(int& failures) {
     requireSimulationNear(failures, "Seed 0 exact spherical symmetry across columns",
                           finalBalance.maximumSurfaceTemperatureKelvin, finalBalance.minimumSurfaceTemperatureKelvin,
                           1.0e-11, "K");
-    requireSimulationCondition(failures, state->solidificationTimeSeconds[0U] >= 0.0,
+    requireSimulationCondition(failures,
+                               state->surfaceLiquidFraction[0U] <= planetColumns::crustMeltPercolationThreshold,
                                "Seed 0 magma ocean solidifies within 10 Myr");
 
     // Verify step verifier rejects artificial energy leak AND constituent iron->silicate swap.
@@ -245,8 +247,8 @@ void checkSeededDeterminismAndParallelParity(int& failures) {
             const bool levelFourBitwiseEqual =
                 std::memcmp(leftFour.elevationMeters.data(), rightFour.elevationMeters.data(),
                             leftFour.elevationMeters.size() * sizeof(double)) == 0 &&
-                std::memcmp(leftFour.edgeDamage.data(), rightFour.edgeDamage.data(),
-                            leftFour.edgeDamage.size() * sizeof(double)) == 0 &&
+                std::memcmp(leftFour.brittleDamage.data(), rightFour.brittleDamage.data(),
+                            leftFour.brittleDamage.size() * sizeof(double)) == 0 &&
                 std::memcmp(leftFour.plateVelocityEastMetersPerSecond.data(),
                             rightFour.plateVelocityEastMetersPerSecond.data(),
                             leftFour.plateVelocityEastMetersPerSecond.size() * sizeof(double)) == 0 &&
@@ -292,14 +294,12 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             meanMelt += state.surfaceLiquidFraction[columnIndex];
         }
         const double count = static_cast<double>(state.columnCount());
-        const std::size_t damagedEdges =
-            static_cast<std::size_t>(std::count_if(state.edgeDamage.begin(), state.edgeDamage.end(), [](double damage) {
-                return damage >= 0.05;
-            }));
-        const double maxStressMpa =
-            state.tectonicStressPascals.empty()
-                ? 0.0
-                : (*std::max_element(state.tectonicStressPascals.begin(), state.tectonicStressPascals.end())) * 1.0e-6;
+        std::size_t damagedEdges = 0U;
+        for (std::size_t edgeIndex = 0U; edgeIndex < state.edgeCount(); ++edgeIndex) {
+            if (planetColumns::evaluateColumnEdgeDamage(state, edgeIndex) >= 0.05) {
+                ++damagedEdges;
+            }
+        }
         double maxMantleCmYr = 0.0;
         double maxPlateCmYr = 0.0;
         double maxFelsicKm = 0.0;
@@ -378,7 +378,6 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
         (void)meanLithosphereMeters;
         (void)meanCrustTemperature;
         (void)meanHeatFlux;
-        (void)maxStressMpa;
     };
 
     reportState(0.0, 0.0);
@@ -443,8 +442,6 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
                         leftActive.felsicMassKilograms.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.mantleTemperatureKelvin.data(), rightActive.mantleTemperatureKelvin.data(),
                         leftActive.mantleTemperatureKelvin.size() * sizeof(double)) == 0 &&
-            std::memcmp(leftActive.edgeDamage.data(), rightActive.edgeDamage.data(),
-                        leftActive.edgeDamage.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.flexuralDeflectionMeters.data(), rightActive.flexuralDeflectionMeters.data(),
                         leftActive.flexuralDeflectionMeters.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.data(),
@@ -1061,7 +1058,8 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         slabGateColumns->felsicThicknessMeters[flankCell] = 30'000.0;
         slabGateColumns->lithosphereThicknessMeters[flankCell] = 50'000.0;
         slabGateColumns->elevationMeters[flankCell] = 2'000.0;
-        slabGateColumns->edgeDamage[ridgeEdgeIndex] = 0.99;
+        slabGateColumns->brittleDamage[ridgeEdge.firstCellIndex] = 0.99;
+        slabGateColumns->brittleDamage[ridgeEdge.secondCellIndex] = 0.99;
         // Divergent ridge: cell 0 and flankCell move away from their shared edge.
         const double testSpeed = 0.03 / chronology::secondsPerJulianYear;
         const auto& outwardFirst = ridgeEdge.outwardTangentFromFirst;
@@ -1641,8 +1639,8 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
             double coarseDamageSum = 0.0;
             double fineDamageSum = 0.0;
             for (std::size_t edgeIndex = 0U; edgeIndex < currentCoarse.edgeCount(); ++edgeIndex) {
-                coarseDamageSum += currentCoarse.edgeDamage[edgeIndex];
-                fineDamageSum += currentFine.edgeDamage[edgeIndex];
+                coarseDamageSum += planetColumns::evaluateColumnEdgeDamage(currentCoarse, edgeIndex);
+                fineDamageSum += planetColumns::evaluateColumnEdgeDamage(currentFine, edgeIndex);
             }
             const double coarseDamageMean = coarseDamageSum / static_cast<double>(currentCoarse.edgeCount());
             const double fineDamageMean = fineDamageSum / static_cast<double>(currentFine.edgeCount());
@@ -1788,13 +1786,14 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
         state->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
         state->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
     }
-    std::fill(state->edgeDamage.begin(), state->edgeDamage.end(), 0.0);
+    std::fill(state->brittleDamage.begin(), state->brittleDamage.end(), 0.0);
     const std::size_t trenchEdgeIndex = 0U;
     const auto& trenchEdge = grid.edges[trenchEdgeIndex];
     const std::uint32_t continentCell = trenchEdge.firstCellIndex;
     state->felsicMassKilograms[continentCell] = 32'000.0 * felsicDensity * grid.cellAreasSquareMeters[continentCell];
     state->cratonicKeelThicknessMeters[continentCell] = 120'000.0;
-    state->edgeDamage[trenchEdgeIndex] = 0.99;
+    state->brittleDamage[trenchEdge.firstCellIndex] = 0.99;
+    state->brittleDamage[trenchEdge.secondCellIndex] = 0.99;
     planetColumns::computeColumnIsostasy(*state);
     const double convergentSpeed = 0.03 / chronology::secondsPerJulianYear;
     const auto& continentToOcean = trenchEdge.outwardTangentFromFirst;
@@ -2235,11 +2234,15 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
             riftColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
         }
         planetColumns::computeColumnIsostasy(*riftColumns);
+        std::fill(riftColumns->brittleDamage.begin(), riftColumns->brittleDamage.end(), 0.0);
         for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
             const auto& edge = grid.edges[edgeIndex];
             const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
                                         (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
-            riftColumns->edgeDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
+            if (crossesEquator) {
+                riftColumns->brittleDamage[edge.firstCellIndex] = 0.999;
+                riftColumns->brittleDamage[edge.secondCellIndex] = 0.999;
+            }
         }
         const auto velocityOutput =
             columnTectonics::solveThinViscousSheetPlateVelocity(*riftColumns, zeroSlabForces, 0.0, nullptr);
@@ -2253,10 +2256,12 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                 core::subtractVectors(velocityOutput.plateVelocity3dMetersPerSecond[edge.firstCellIndex],
                                       velocityOutput.plateVelocity3dMetersPerSecond[edge.secondCellIndex]);
             const double jumpSpeed = core::computeVectorLength(difference);
-            if (riftColumns->edgeDamage[edgeIndex] > 0.5) {
+            const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                                        (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
+            if (crossesEquator) {
                 riftJumpSum += jumpSpeed;
                 ++riftEdgeCount;
-            } else {
+            } else if (planetColumns::evaluateColumnEdgeDamage(*riftColumns, edgeIndex) <= 0.5) {
                 const double normalVelocity =
                     core::computeDotProduct(velocityOutput.plateVelocity3dMetersPerSecond[edge.firstCellIndex],
                                             edge.outwardTangentFromFirst) +
@@ -2314,7 +2319,6 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 hemisphereSign * (0.0005 / chronology::secondsPerJulianYear);
             uniformColumns->mantleVelocityNorthMetersPerSecond[cellIndex] = 0.0;
         }
-        std::fill(uniformColumns->edgeDamage.begin(), uniformColumns->edgeDamage.end(), 0.0);
         planetColumns::computeColumnIsostasy(*uniformColumns);
 
         const auto weakOutput = columnTectonics::solveThinViscousSheetPlateVelocity(
@@ -2765,11 +2769,15 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
         }
         planetColumns::computeColumnIsostasy(*columns);
+        std::fill(columns->brittleDamage.begin(), columns->brittleDamage.end(), 0.0);
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
             const auto& edge = grid.edges[edgeIndex];
             const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
                                         (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
-            columns->edgeDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
+            if (crossesEquator) {
+                columns->brittleDamage[edge.firstCellIndex] = 0.999;
+                columns->brittleDamage[edge.secondCellIndex] = 0.999;
+            }
         }
         std::vector<core::Vector3Double> slabForces;
         std::vector<double> slabDrag;
@@ -2905,9 +2913,6 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
                 planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1620.0;
-        }
-        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
-            columns->edgeDamage[edgeIndex] = 0.90;
         }
         planetColumns::computeColumnIsostasy(*columns);
 
@@ -3142,17 +3147,17 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     requireSimulationNear(failures, "Exact Bernoulli RT delamination 1 vs 10 substep invariance",
                           integrateBernoulliDelamination(1U), integrateBernoulliDelamination(10U), 1.0e-6, "m");
 
-    // 14. Authoritative state validator rejects out-of-contract damage (> 0.999) on both columns and edges.
+    // 14. Authoritative state validator rejects out-of-contract brittle damage (< 0 or > 0.999).
     auto invalidDamageColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (invalidDamageColumns) {
-        auto badCell = *invalidDamageColumns;
-        badCell.brittleDamage[0U] = 1.05;
-        auto badEdge = *invalidDamageColumns;
-        badEdge.edgeDamage[0U] = 1.0;
+        auto badHighDamage = *invalidDamageColumns;
+        badHighDamage.brittleDamage[0U] = 1.05;
+        auto badNegativeDamage = *invalidDamageColumns;
+        badNegativeDamage.brittleDamage[0U] = -0.01;
         requireSimulationCondition(failures,
-                                   !planetColumns::validatePlanetColumnsState(badCell).has_value() &&
-                                       !planetColumns::validatePlanetColumnsState(badEdge).has_value(),
-                                   "validatePlanetColumnsState rejects brittleDamage > 0.999 and edgeDamage > 0.999");
+                                   !planetColumns::validatePlanetColumnsState(badHighDamage).has_value() &&
+                                       !planetColumns::validatePlanetColumnsState(badNegativeDamage).has_value(),
+                                   "validatePlanetColumnsState rejects brittleDamage outside [0, 0.999]");
     }
 
     // 15. Backstop-confined magmatic ceilings (Stern 2002; Profeta et al. 2015), trapped intra-continental pocket
@@ -3741,6 +3746,16 @@ void checkDeterministicChunkBufferAndBoundaryGuards(int& failures) {
         planetColumns::allocateInitialPlanetColumns(earthParameters, earthParameters.totalMassKilograms);
     requireSimulationCondition(failures, !negativeVolatile.has_value() && !excessiveVolatile.has_value(),
                                "allocateInitialPlanetColumns rejects out-of-range totalVolatileMassKilograms");
+
+    // 4. Derived geometric-mean pair edge damage guards individual non-positive and non-finite operands.
+    const double quietNotANumber = std::numeric_limits<double>::quiet_NaN();
+    requireSimulationCondition(failures,
+                               planetColumns::evaluatePairEdgeDamage(-0.5, -0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(-0.5, 0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(0.5, -0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(quietNotANumber, 0.5) == 0.0 &&
+                                   std::abs(planetColumns::evaluatePairEdgeDamage(0.25, 1.0) - 0.5) < 1.0e-12,
+                               "evaluatePairEdgeDamage guards negative and non-finite operands individually");
 }
 
 } // namespace

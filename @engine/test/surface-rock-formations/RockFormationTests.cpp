@@ -1,4 +1,4 @@
-// Cohesive surface rock-formations verification suite (1000 lines): covers zero-activation early-out, physical
+// Cohesive surface rock-formations verification suite (999 lines): covers zero-activation early-out, physical
 // activation for sandstone/karst/sea-cliff provinces, 3D overhangs and analytical overhang AO, watertight tile-seam
 // stitching, least-recently-used WorkQueue streaming, Jolt walkability, strike rotation, top envelope, and roof stop.
 #include "surface-rock-formations/RockFormationTests.hpp"
@@ -78,7 +78,6 @@ struct SyntheticPlanetConfiguration {
     planetary->interpolateDelaunay = true;
 
     planetary->cellElevationsMeters.assign(cellCount, configuration.elevationMeters);
-    planetary->cellHorizonElevationsMeters.assign(cellCount, configuration.elevationMeters);
     planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(configuration.elevationMeters));
     planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, configuration.surfaceTemperatureKelvin);
     planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.34f, 0.29f, 0.22f});

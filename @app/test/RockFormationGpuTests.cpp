@@ -1,4 +1,4 @@
-// Cohesive GPU contract verification suite (837 lines) for Milestone 4B sparse 3D dual-contoured rock cities: verifies
+// Cohesive GPU contract verification suite (833 lines) for Milestone 4B sparse 3D dual-contoured rock cities: verifies
 // zero overhead outside active provinces, sunlit Adrspach sandstone 3D towers & overhang shading contrast, Ring 0-only
 // clipmap directional horizon shadows, coastal submerged texel safety, sloped-canyon frustum culling, < 1.0 ms/frame
 // GPU budget, progressive streaming convergence, and submission rollback safety.
@@ -93,7 +93,6 @@ constexpr double rockCityPlanetRadiusMeters = 6'371'000.0;
     const float brittleDamage = activateSandstoneProvince ? 0.42f : 0.0f;
     const float macroSlope = activateSandstoneProvince ? 0.03f : 0.002f;
     planetary->cellElevationsMeters.assign(cellCount, baseElevationMeters);
-    planetary->cellHorizonElevationsMeters.assign(cellCount, baseElevationMeters);
     planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(baseElevationMeters));
     planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 286.0f);
     planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.34f, 0.29f, 0.22f});
@@ -401,7 +400,6 @@ struct SandstoneColumnProbe {
     auto coastalPlanetary = std::make_shared<PlanetarySurfaceRelief>(*coastalRelief.planetaryCells);
     const std::size_t cellCount = coastalPlanetary->cellElevationsMeters.size();
     coastalPlanetary->cellElevationsMeters.assign(cellCount, -10.0);
-    coastalPlanetary->cellHorizonElevationsMeters.assign(cellCount, -10.0);
     coastalPlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-10.0));
     coastalPlanetary->hasAuthoritativeSurfaceWater = true;
     coastalPlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 10.0f);
@@ -442,12 +440,10 @@ struct SandstoneColumnProbe {
     canyonPlanetary->referenceRadiusMeters = canyonPlanetRadiusMeters;
     const std::size_t canyonCellCount = canyonGrid->totalCellCount;
     canyonPlanetary->cellElevationsMeters.resize(canyonCellCount);
-    canyonPlanetary->cellHorizonElevationsMeters.resize(canyonCellCount);
     canyonPlanetary->cellColumns.resize(canyonCellCount);
     for (std::size_t index = 0U; index < canyonCellCount; ++index) {
         const double elevation = 100.0 + 12'000.0 * canyonGrid->cellDirections[index].coordinateX;
         canyonPlanetary->cellElevationsMeters[index] = elevation;
-        canyonPlanetary->cellHorizonElevationsMeters[index] = elevation;
         canyonPlanetary->cellColumns[index] = makeSurfaceVoxelColumn(elevation);
     }
     auto resizeProcessField = [canyonCellCount](auto& vector, auto value) {

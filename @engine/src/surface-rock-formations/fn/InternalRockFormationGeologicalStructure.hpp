@@ -91,10 +91,8 @@ inline void populateRockFormationTileGeologicalStructure(const surfaceExplorer::
     meshInOut.columnarBasaltWeight =
         static_cast<float>(std::clamp(basaltSignal, 0.0, 1.0) * (1.0 - 0.85 * sedimentaryFraction));
     meshInOut.metamorphicFoliationWeight = static_cast<float>(foliationSignal * (1.0 - 0.80 * sedimentaryFraction));
-    meshInOut.evaporitePolygonsWeight = static_cast<float>(
-        std::max(std::clamp(static_cast<double>(process.closedBasinEvaporiteIndex), 0.0, 1.0),
-                 simulation::math::evaluateSmoothStep(
-                     0.2, 3.0, std::max(0.0, static_cast<double>(process.evaporiteThicknessMeters)))));
+    meshInOut.evaporitePolygonsWeight = static_cast<float>(simulation::math::evaluateSmoothStep(
+        0.2, 4.0, std::max(0.0, static_cast<double>(process.evaporiteThicknessMeters))));
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

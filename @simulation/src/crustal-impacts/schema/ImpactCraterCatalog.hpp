@@ -30,9 +30,9 @@ struct CellImpactHistoryTrack {
 };
 
 // Authoritative planetary impact crater state persisted losslessly across Deep-Time steps.
-// Stores sub-resolution explicit macro craters in a pointer-stable paged history channel, permanently baked
-// L_surface flexural impact relief, material-bound Lagrangian crust origins and surface remelt generations,
-// monotonic arrival-fluence cohort history tracks (burial + unclamped degradation), and cumulative bolide accounting.
+// Stores sub-resolution explicit macro craters in a pointer-stable paged history channel, material-bound Lagrangian
+// crust origins and surface remelt generations, monotonic arrival-fluence cohort history tracks (burial + unclamped
+// degradation), and cumulative bolide accounting.
 struct ImpactCraterCatalog {
     std::uint64_t bombardmentSeed = 0U;
     double elapsedBombardmentSeconds = 0.0;
@@ -53,8 +53,6 @@ struct ImpactCraterCatalog {
     history::PagedHistoryChannel<ImpactCraterRecord> craterBirthRecords;
     std::vector<float> cellImpactFluencePerSquareKilometer;
     std::vector<float> cellImpactBurialDepthMeters;
-    std::vector<float> cellImpactBurialFluenceFloor;
-    std::vector<float> cellImpactBurialFluenceCeiling;
     std::vector<float> cellImpactDegradation;
     std::vector<CellImpactHistoryTrack> cellImpactHistoryTracks;
     // Per-band transmitted fluence [N(>=1 km)/km^2 equivalent] and arrival-fluence cohort history tracks encoding
@@ -64,7 +62,6 @@ struct ImpactCraterCatalog {
     std::vector<std::array<float, mesoscaleBandCount>> cellMesoscaleBandFluencePerSquareKilometer;
     std::vector<float> cellMesoscaleBandReferenceFluencePerSquareKilometer;
     std::vector<std::array<CellImpactHistoryTrack, mesoscaleBandCount>> cellMesoscaleBandHistoryTracks;
-    std::vector<float> cellBakedImpactReliefMeters;
     // Parity-encoded remelt generation: even = active solid crust generation, odd = currently super-solidus molten.
     std::vector<std::uint32_t> cellSurfaceGenerationId;
     // Advected Lagrangian unit direction where each cell's solid crustal patch originated (re-seeded on remelt).

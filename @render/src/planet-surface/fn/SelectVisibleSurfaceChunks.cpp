@@ -50,8 +50,7 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
         if (relief->planetaryCells &&
             engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
             planetary = &*relief->planetaryCells;
-            const bool hasRegionalMargins =
-                planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
+            const bool hasRegionalMargins = planetary->hasImpactCraters;
             const bool hasActiveLandforms =
                 planetary->processFields.valid && planetary->processFields.hasActiveMultiscaleLandforms;
             const double basaltCrustMargin =

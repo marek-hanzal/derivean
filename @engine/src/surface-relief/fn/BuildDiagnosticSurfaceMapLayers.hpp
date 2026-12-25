@@ -2,6 +2,7 @@
 
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/schema/DiagnosticSurfaceLayerData.hpp"
+#include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 
 #include <cstdint>
 #include <span>
@@ -23,6 +24,11 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     SlabPull = 10,
     WaterDepth = 11,
     SeaIce = 12,
+    Precipitation = 13,
+    Aridity = 14,
+    SedimentCover = 15,
+    VolcanicEdifices = 16,
+    GlacialErosion = 17,
 };
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -65,6 +71,21 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildSeaIceDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildPrecipitationDiagnosticLayer(
+    const SurfaceProcessReliefFields* processFields, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildAridityDiagnosticLayer(const SurfaceProcessReliefFields* processFields,
+                                                                     std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildSedimentCoverDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildVolcanicEdificesDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildGlacialErosionDiagnosticLayer(
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 } // namespace derivean::engine::surfaceExplorer

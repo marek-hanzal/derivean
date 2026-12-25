@@ -38,12 +38,13 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
 }
 
 [[nodiscard]] UnpackedGlobeTexelSample evaluateGlobeTileTexel(
-    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& relief,
+    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief,
     const derivean::world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const glm::dvec3& unitDirection,
     double safeRadiusMeters, double texelSpacingMeters, double resolvedFloeWeight, bool hasCraters,
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters, std::uint32_t endBandIndex,
     bool includeGardenedRegolith, std::uint32_t& hintTriangleIndex, std::uint32_t& cachedProcessTriangleIndex,
     std::array<engine::surfaceExplorer::SurfaceProcessPointSample, 3U>& cachedProcessCorners) noexcept {
+    const auto& relief = authoritativeRelief.relief;
     const core::Vector3Double directionCore{unitDirection.x, unitDirection.y, unitDirection.z};
     const auto location = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(surfaceGrid, directionCore,
                                                                                             hintTriangleIndex);
@@ -55,8 +56,8 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
         const std::uint32_t cellIndex = location.vertexCellIndices[corner];
         const double weight = location.barycentricWeights[corner];
         elevationMeters += weight * relief.cellElevationsMeters[cellIndex];
-        skinTemperatureKelvin += weight * relief.cellSurfaceTemperaturesKelvin[cellIndex];
-        matteAlbedoRgb += static_cast<float>(weight) * relief.cellTopMatteAlbedosRgb[cellIndex];
+        skinTemperatureKelvin += weight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[cellIndex]);
+        matteAlbedoRgb += static_cast<float>(weight) * relief.cellMatteAlbedoRgb[cellIndex];
     }
 
     const double macroBaseElevationMeters = elevationMeters;
@@ -99,7 +100,7 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
     }
 
     applyGuardedGlobeTileBasaltAndCraters(
-        relief, directionCore, unitDirection, location.nearestCellIndex, location.vertexCellIndices,
+        authoritativeRelief, directionCore, unitDirection, location.nearestCellIndex, location.vertexCellIndices,
         location.barycentricWeights, safeRadiusMeters, texelSpacingMeters, hasCraters, activeRegionalCraters,
         endBandIndex, includeGardenedRegolith, sampledOpticalProperties, elevationMeters, matteAlbedoRgb);
 
@@ -148,13 +149,14 @@ BakedGlobeTileData bakeGlobeTile(const engine::surfaceExplorer::AuthoritativeCru
     bakedTile.texelSpacingMeters = static_cast<float>(texelSpacingMeters);
     bakedTile.albedoAndDryLandMaskRgba8.resize(globeTileTexelCountPerSlice * 4U, 0U);
     bakedTile.elevationThermalWaterHalf4.resize(globeTileTexelCountPerSlice * 4U, 0U);
-    if (!authoritativeRelief.surfaceGrid || authoritativeRelief.surfaceGrid->totalCellCount == 0U) {
+    const auto& relief = authoritativeRelief.relief;
+    if (!relief.grid || relief.grid->totalCellCount == 0U) {
         return bakedTile;
     }
 
-    const auto& surfaceGrid = *authoritativeRelief.surfaceGrid;
-    const bool hasCraters = authoritativeRelief.impactCatalog && authoritativeRelief.impactSpatialIndex &&
-                            authoritativeRelief.impactSpatialIndex->hasAnyActiveCraters;
+    const auto& surfaceGrid = *relief.grid;
+    const bool hasCraters =
+        relief.impactCatalog && relief.impactSpatialIndex && relief.impactSpatialIndex->hasAnyActiveCraters;
     const std::uint32_t endBandIndex = selectGlobeTileNyquistCraterEndBandIndex(texelSpacingMeters);
     const bool includeGardenedRegolith = texelSpacingMeters < globeTileGardenedRegolithCutoffSpacingMeters;
     simulation::crustalImpacts::RegionalImpactCraterSet regionalCraters{};

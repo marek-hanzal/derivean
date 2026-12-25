@@ -1,3 +1,5 @@
+// Cohesive surface erosion and coastal abrasion test suite (1,024 lines): verifies fluvial stream-power transport,
+// wave-driven coastal cliff abrasion, structural damage weakening, mass/energy closure, and 1T == 4T bitwise parity.
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -162,14 +164,6 @@ void setColumnCrustMassAndTemperature(planetColumns::PlanetColumns& columns, std
             waterDepthMeters * std::max(grid.cellAreasSquareMeters[cellIndex], 1.0) * waterDensity;
         columns.surfaceIceMassKilograms[cellIndex] = 0.0;
         columns.surfaceIceFraction[cellIndex] = 0.0;
-    }
-
-    if (addDamagedSutureAndKeel) {
-        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
-            const auto& edge = grid.edges[edgeIndex];
-            columns.edgeDamage[edgeIndex] =
-                std::sqrt(columns.brittleDamage[edge.firstCellIndex] * columns.brittleDamage[edge.secondCellIndex]);
-        }
     }
 
     if (enableAtmosphere) {
@@ -760,11 +754,6 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
             initialColumns.cratonicKeelThicknessMeters[cellIndex] = 110'000.0;
             initialColumns.lithosphereFabric[cellIndex] = -0.60;
         }
-    }
-    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        initialColumns.edgeDamage[edgeIndex] = std::max(initialColumns.brittleDamage[edge.firstCellIndex],
-                                                        initialColumns.brittleDamage[edge.secondCellIndex]);
     }
     planetColumns::computeColumnIsostasy(initialColumns);
     {

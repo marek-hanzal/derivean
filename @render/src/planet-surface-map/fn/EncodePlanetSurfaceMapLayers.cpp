@@ -23,54 +23,6 @@ void runSurfaceMapTasks(core::WorkQueue* workQueue, std::size_t taskCount, Callb
     workQueue->runBatch(taskCount, std::forward<Callback>(callback));
 }
 
-[[nodiscard]] std::optional<std::size_t> mapOverlayModeToDiagnosticLayerIndex(
-    engine::camera::OrbitalDiagnosticOverlayMode overlayMode) noexcept {
-    using engine::camera::OrbitalDiagnosticOverlayMode;
-    switch (overlayMode) {
-    case OrbitalDiagnosticOverlayMode::NaturalSurface:
-        return std::nullopt;
-    case OrbitalDiagnosticOverlayMode::Temperature:
-        return 0U;
-    case OrbitalDiagnosticOverlayMode::IronFraction:
-        return 1U;
-    case OrbitalDiagnosticOverlayMode::Pressure:
-        return 2U;
-    case OrbitalDiagnosticOverlayMode::Density:
-        return 3U;
-    case OrbitalDiagnosticOverlayMode::LiquidFraction:
-        return 4U;
-    case OrbitalDiagnosticOverlayMode::Gravity:
-        return 5U;
-    case OrbitalDiagnosticOverlayMode::Elevation:
-        return 6U;
-    case OrbitalDiagnosticOverlayMode::CrustalMotion:
-        return 7U;
-    case OrbitalDiagnosticOverlayMode::CrustalStrain:
-        return 8U;
-    case OrbitalDiagnosticOverlayMode::HeatFlux:
-        return 9U;
-    case OrbitalDiagnosticOverlayMode::LowerCrustBasalt:
-        return 10U;
-    case OrbitalDiagnosticOverlayMode::UpperCrustFelsic:
-        return 11U;
-    case OrbitalDiagnosticOverlayMode::ThermalLithosphere:
-        return 12U;
-    case OrbitalDiagnosticOverlayMode::PlasticDamage:
-        return 13U;
-    case OrbitalDiagnosticOverlayMode::CratonicKeel:
-        return 14U;
-    case OrbitalDiagnosticOverlayMode::SlabPull:
-        return 15U;
-    case OrbitalDiagnosticOverlayMode::MantleFlow:
-        return 16U;
-    case OrbitalDiagnosticOverlayMode::WaterDepth:
-        return 17U;
-    case OrbitalDiagnosticOverlayMode::SeaIce:
-        return 18U;
-    }
-    return std::nullopt;
-}
-
 void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation::planetColumns::PlanetColumns& columns,
                                   const engine::surfaceExplorer::AuthoritativeCrustalReliefData& extractedRelief,
                                   const PlanetSurfaceMapScalarBuffers& scalarBuffers, std::uint32_t cellCount,
@@ -104,7 +56,7 @@ void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation
         break;
     case 6U:
         surfaceMap.elevationLayer =
-            engine::surfaceExplorer::buildElevationDiagnosticLayer(extractedRelief.cellElevationsMeters);
+            engine::surfaceExplorer::buildElevationDiagnosticLayer(extractedRelief.relief.cellElevationsMeters);
         break;
     case 7U:
         surfaceMap.crustalMotionLayer = engine::surfaceExplorer::buildCrustalMotionDiagnosticLayer(&columns, cellCount);
@@ -146,6 +98,25 @@ void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation
     case 18U:
         surfaceMap.seaIceLayer = engine::surfaceExplorer::buildSeaIceDiagnosticLayer(&columns, cellCount);
         break;
+    case 19U:
+        surfaceMap.precipitationLayer = engine::surfaceExplorer::buildPrecipitationDiagnosticLayer(
+            &extractedRelief.relief.processFields, cellCount);
+        break;
+    case 20U:
+        surfaceMap.aridityLayer =
+            engine::surfaceExplorer::buildAridityDiagnosticLayer(&extractedRelief.relief.processFields, cellCount);
+        break;
+    case 21U:
+        surfaceMap.sedimentCoverLayer = engine::surfaceExplorer::buildSedimentCoverDiagnosticLayer(&columns, cellCount);
+        break;
+    case 22U:
+        surfaceMap.volcanicEdificesLayer =
+            engine::surfaceExplorer::buildVolcanicEdificesDiagnosticLayer(&columns, cellCount);
+        break;
+    case 23U:
+        surfaceMap.glacialErosionLayer =
+            engine::surfaceExplorer::buildGlacialErosionDiagnosticLayer(&columns, cellCount);
+        break;
     default:
         break;
     }
@@ -161,7 +132,7 @@ bool populatePlanetSurfaceMapDiagnosticLayers(
     const auto isCancelled = [&]() noexcept {
         return static_cast<bool>(shouldCancel) && shouldCancel();
     };
-    const auto& surfaceGrid = *extractedRelief.surfaceGrid;
+    const auto& surfaceGrid = *extractedRelief.relief.grid;
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
 
     const auto buildDiagnosticLayerTask = [&](std::size_t layerIndex) {
@@ -172,7 +143,7 @@ bool populatePlanetSurfaceMapDiagnosticLayers(
     };
 
     if (buildOptions.buildAllDiagnosticLayers) {
-        runSurfaceMapTasks(workQueue, 19U, buildDiagnosticLayerTask);
+        runSurfaceMapTasks(workQueue, planetSurfaceMapDiagnosticLayerCount, buildDiagnosticLayerTask);
     } else if (const auto selectedIndex = mapOverlayModeToDiagnosticLayerIndex(buildOptions.activeOverlayMode);
                selectedIndex.has_value()) {
         buildDiagnosticLayerTask(*selectedIndex);

@@ -1,8 +1,8 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
-#include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -61,10 +61,8 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
 
                 const double cratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
                 const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
-                const double advectedPairDamage =
-                    std::sqrt(std::max(0.0, columns.brittleDamage[first] * columns.brittleDamage[second]));
-                const double seedDamage = std::clamp(std::max(columns.edgeDamage[edgeIndex], advectedPairDamage), 0.0,
-                                                     columnFracture::maximumDamageValue);
+                const double seedDamage =
+                    planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first], columns.brittleDamage[second]);
                 const double intactFraction = std::clamp(1.0 - seedDamage, 0.0, 1.0);
 
                 const double intactViscosity = intactLithosphereViscosityPascalSeconds * cratonFactor;

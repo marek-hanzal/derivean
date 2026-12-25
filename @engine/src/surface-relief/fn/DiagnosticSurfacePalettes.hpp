@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
+#include "surface-relief/fn/ClimateLithologyDiagnosticPalettes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -156,6 +157,16 @@ inline constexpr std::array<glm::vec3, 5U> seaIcePaletteStops{{
         return waterDepthPaletteStops;
     case ScalarDiagnosticPalette::SeaIce:
         return seaIcePaletteStops;
+    case ScalarDiagnosticPalette::Precipitation:
+        return precipitationPaletteStops;
+    case ScalarDiagnosticPalette::Aridity:
+        return aridityPaletteStops;
+    case ScalarDiagnosticPalette::SedimentCover:
+        return sedimentCoverPaletteStops;
+    case ScalarDiagnosticPalette::VolcanicEdifices:
+        return volcanicEdificesPaletteStops;
+    case ScalarDiagnosticPalette::GlacialErosion:
+        return glacialErosionPaletteStops;
     }
     return thermalPaletteStops;
 }

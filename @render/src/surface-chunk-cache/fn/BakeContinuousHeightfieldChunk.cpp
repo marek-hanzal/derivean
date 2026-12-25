@@ -202,39 +202,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                    &output.waterSurfaceHasDryShorelineVertex);
     }
 
-    // Preserve individual overhang cavity cells on intermediate continuous chunks only where gaps overlap this chunk.
-    if (planetary.hasSurfaceGaps && chunk.z < 256.0f &&
-        chunkMayHavePlanetarySurfaceGaps(chunk, planetary, explorer, radiusMeters, hintTriangleIndex,
-                                         activeSingleTriangle)) {
-        for (int row = 0; row < cellsPerSide; ++row) {
-            for (int column = 0; column < cellsPerSide; ++column) {
-                const glm::dvec2 chartPoint =
-                    origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
-                const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-                const auto gapSample =
-                    usesLocalFlow
-                        ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, nullptr,
-                                                      activeRegionalCraters, false, activeSingleTriangle)
-                        : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr, nullptr,
-                                                         activeRegionalCraters, false, activeSingleTriangle);
-                if (hasSurfaceGap(gapSample.column)) {
-                    const std::size_t cellIndex =
-                        static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
-                    output.gapWords.push_back(chunk);
-                    const float packedGapTemperature = packSurfaceTemperatureAndAttributesToSafeFloat(
-                        gapSample.surfaceTemperatureKelvin, gapSample.opticalProperties);
-                    output.gapWords.emplace_back(
-                        static_cast<float>(gapSample.column.floorLayer * surfaceVoxelHeightMeters),
-                        static_cast<float>(gapSample.column.ceilingLayer * surfaceVoxelHeightMeters),
-                        packedGapTemperature, static_cast<float>(cellIndex));
-                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                        gapSample.matteAlbedoRgb, 0.0f, gapSample.opticalProperties.snowIceCover);
-                    output.gapWords.emplace_back(packedGapAlbedo, packedGapAlbedo, 0.0f, 1.0f);
-                }
-            }
-        }
-    }
-
     output.bakedWithNonBlockingFallback = false;
     output.bakedWithMagmaCrust = appliedAnyMagmaCrust;
     output.bakedMagmaCrustEpoch =

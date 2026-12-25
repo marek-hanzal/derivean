@@ -64,7 +64,7 @@ double readCellMaximumActiveFluence(const ImpactCraterCatalog& catalog, std::uin
 }
 
 // Continuous monotonic burial ramp B_now - B(F_arrival) from the cell's arrival-fluence cohort history (falls back to
-// legacy scalar floor/ceiling only when a caller manually constructs a catalog without cohort tracks).
+// scalar burial depth at arrivalFluence <= 0 only when a caller manually constructs a catalog without cohort tracks).
 double evaluateBurialFillForArrivalFluence(const ImpactCraterCatalog& catalog, std::uint32_t cellIndex,
                                            double arrivalFluence) noexcept {
     if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
@@ -79,23 +79,10 @@ double evaluateBurialFillForArrivalFluence(const ImpactCraterCatalog& catalog, s
         return 0.0;
     }
     const double burialDepthMeters = static_cast<double>(catalog.cellImpactBurialDepthMeters[cellIndex]);
-    if (!(burialDepthMeters > 0.0)) {
+    if (!(burialDepthMeters > 0.0) || arrivalFluence > 0.0) {
         return 0.0;
     }
-    const double ceilingFluence = cellIndex < catalog.cellImpactBurialFluenceCeiling.size()
-                                      ? static_cast<double>(catalog.cellImpactBurialFluenceCeiling[cellIndex])
-                                      : 0.0;
-    const double floorFluence = cellIndex < catalog.cellImpactBurialFluenceFloor.size()
-                                    ? static_cast<double>(catalog.cellImpactBurialFluenceFloor[cellIndex])
-                                    : 0.0;
-    if (arrivalFluence <= floorFluence) {
-        return std::min(burialDepthMeters, maximumCumulativeBurialDepthMeters);
-    }
-    if (arrivalFluence >= ceilingFluence || !(ceilingFluence > floorFluence)) {
-        return 0.0;
-    }
-    const double fraction = (ceilingFluence - arrivalFluence) / (ceilingFluence - floorFluence);
-    return std::min(burialDepthMeters * std::clamp(fraction, 0.0, 1.0), maximumCumulativeBurialDepthMeters);
+    return std::min(burialDepthMeters, maximumCumulativeBurialDepthMeters);
 }
 
 // Cohort post-arrival degradation fraction D(F_arrival) = 1 - exp(-Lambda_post(F_arrival)) in [0, 1]: newly arriving

@@ -66,9 +66,7 @@ void refreshRadiativeAtmosphereState(PlanetAtmosphereState& state, double surfac
     state.infraredOpticalDepth = radiative.infraredOpticalDepth;
     state.greenhouseBlanketingFactor = radiative.greenhouseBlanketingFactor;
     state.effectiveBondAlbedo = radiative.effectiveBondAlbedo;
-    state.meridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
     state.steamSaturationFraction = radiative.steamSaturationFraction;
-    state.hazeOpticalFraction = radiative.hazeOpticalFraction;
     state.silicateCondensateFraction = radiative.silicateCondensateFraction;
 }
 

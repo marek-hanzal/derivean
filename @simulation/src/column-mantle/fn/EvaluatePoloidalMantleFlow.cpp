@@ -132,8 +132,6 @@ void evaluatePoloidalMantleVelocityAndTraction(
                     tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
                 const double tractionNorth =
                     tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
-                columns.basalTractionEastPascals[cellIndex] = tractionEast;
-                columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
                 localMaximumTraction = std::max(localMaximumTraction,
                                                 std::sqrt(tractionEast * tractionEast + tractionNorth * tractionNorth));
             }
