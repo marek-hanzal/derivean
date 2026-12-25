@@ -34,6 +34,19 @@ struct AuthoritativeReliefCacheState {
     return state;
 }
 
+[[nodiscard]] bool hasAnyCatalogCratersOrFluence(
+    const simulation::crustalImpacts::ImpactCraterCatalog& catalog) noexcept {
+    if (!catalog.macroCraters.empty()) {
+        return true;
+    }
+    for (const float fluence : catalog.cellImpactFluencePerSquareKilometer) {
+        if (fluence > 0.0F) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool matchesCacheKey(const CachedAuthoritativeReliefEntry& entry, const void* columnsPointer,
                                    std::uint64_t runIdentity, std::uint64_t planetSeed, std::uint64_t revision,
                                    double elapsedSeconds, double meanSurfaceRadiusMeters) noexcept {
@@ -75,6 +88,8 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
 
     auto built = std::make_shared<const AuthoritativeCrustalReliefData>(
         buildAuthoritativeCrustalReliefData(snapshot, workQueue, requireImpactSpatialIndex));
+    const bool effectiveHasImpactSpatialIndex =
+        requireImpactSpatialIndex || !hasAnyCatalogCratersOrFluence(sharedColumns->impactCraters);
     {
         std::scoped_lock lock(cache.mutex);
         // Share an equal-or-stronger live entry if another thread published one concurrently.
@@ -99,7 +114,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
             }
             if (matchesCacheKey(entry, columnsPointer, runIdentity, seed, revision, elapsedSeconds,
                                 meanSurfaceRadiusMeters) &&
-                entry.hasImpactSpatialIndex == requireImpactSpatialIndex) {
+                entry.hasImpactSpatialIndex == effectiveHasImpactSpatialIndex) {
                 targetSlot = &entry;
             }
         }
@@ -115,7 +130,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
             .revision = revision,
             .elapsedSeconds = elapsedSeconds,
             .meanSurfaceRadiusMeters = meanSurfaceRadiusMeters,
-            .hasImpactSpatialIndex = requireImpactSpatialIndex,
+            .hasImpactSpatialIndex = effectiveHasImpactSpatialIndex,
             .data = built,
         };
     }

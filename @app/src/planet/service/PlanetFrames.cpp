@@ -138,6 +138,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             status.snapshot->sample->time, viewport_.view, surfaceSession_.surface,
             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
         if (viewport_.view.selection) {
+            ensureActiveSelectionRelief(mapCache_, *status.snapshot);
             if (viewport_.view.selection->followsSurfaceDepth) {
                 // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
                 // topography never leaves the inspector floating above ground or shifted in depth, while preserving

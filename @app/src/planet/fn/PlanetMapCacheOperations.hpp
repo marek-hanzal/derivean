@@ -13,12 +13,34 @@ namespace derivean::application {
 
 inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
     mapCache.surfaceMap.reset();
+    mapCache.selectionRelief.reset();
     mapCache.pointOfInterestCatalog.reset();
     mapCache.mapRunIdentity = 0U;
     mapCache.mapRevision = 0U;
     mapCache.mapPublicationSerial = 0U;
+    mapCache.selectionReliefRunIdentity = 0U;
+    mapCache.selectionReliefRevision = 0U;
     mapCache.pointOfInterestRunIdentity = 0U;
     mapCache.pointOfInterestRevision = 0U;
+}
+
+inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const engine::planetRun::Snapshot& snapshot) {
+    const std::uint64_t revision = snapshot.revision();
+    if (mapCache.surfaceMap && mapCache.surfaceMap->authoritativeRelief &&
+        mapCache.mapRunIdentity == snapshot.runIdentity && mapCache.mapRevision == revision) {
+        // The live surfaceMap already pins the exact relief with spatial index; drop any redundant fallback reference.
+        mapCache.selectionRelief.reset();
+        mapCache.selectionReliefRunIdentity = 0U;
+        mapCache.selectionReliefRevision = 0U;
+        return;
+    }
+    if (mapCache.selectionRelief && mapCache.selectionReliefRunIdentity == snapshot.runIdentity &&
+        mapCache.selectionReliefRevision == revision) {
+        return;
+    }
+    mapCache.selectionRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+    mapCache.selectionReliefRunIdentity = snapshot.runIdentity;
+    mapCache.selectionReliefRevision = revision;
 }
 
 inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engine::planetRun::Status& status,
@@ -42,6 +64,12 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             mapCache.mapRunIdentity = status.runIdentity;
             mapCache.mapRevision = completedRevision;
             mapCache.mapPublicationSerial = completedPublicationSerial;
+            if (mapCache.selectionReliefRunIdentity == status.runIdentity &&
+                mapCache.selectionReliefRevision <= completedRevision) {
+                mapCache.selectionRelief.reset();
+                mapCache.selectionReliefRunIdentity = 0U;
+                mapCache.selectionReliefRevision = 0U;
+            }
             if (completedCatalog && completedCatalog != mapCache.pointOfInterestCatalog) {
                 mapCache.pointOfInterestCatalog = std::move(completedCatalog);
                 mapCache.pointOfInterestRunIdentity = status.runIdentity;

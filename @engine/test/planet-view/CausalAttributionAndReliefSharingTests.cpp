@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology
-// diagnostic layer test suite (545 lines).
+// diagnostic layer test suite (574 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -403,6 +403,35 @@ bool checkCausalAttributionAndReliefSharing() {
             timeShiftedExtracted.get() == extracted.get()) {
             std::fprintf(stderr,
                          "[FAIL] CausalAttributionAndReliefSharingTests: relief cache ignored radius or time key\n");
+            return false;
+        }
+
+        // Verify crater-free relief built without spatial index is reused zero-copy when spatial index is requested.
+        std::weak_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> weakCraterFree;
+        {
+            auto craterFreeColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*columns);
+            craterFreeColumns->revision += 1U;
+            craterFreeColumns->impactCraters.macroCraters.clear();
+            std::fill(craterFreeColumns->impactCraters.cellImpactFluencePerSquareKilometer.begin(),
+                      craterFreeColumns->impactCraters.cellImpactFluencePerSquareKilometer.end(), 0.0F);
+            auto craterFreeSample = std::make_shared<std::remove_cvref_t<decltype(*snapshot.sample)>>(*snapshot.sample);
+            craterFreeSample->columns = craterFreeColumns;
+            planetRun::Snapshot craterFreeSnapshot = snapshot;
+            craterFreeSnapshot.sample = craterFreeSample;
+            const auto unindexed =
+                surfaceExplorer::acquireAuthoritativeCrustalReliefData(craterFreeSnapshot, nullptr, false);
+            weakCraterFree = unindexed;
+            const auto indexed =
+                surfaceExplorer::acquireAuthoritativeCrustalReliefData(craterFreeSnapshot, nullptr, true);
+            if (!unindexed || indexed.get() != unindexed.get()) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: crater-free relief was not reused\n");
+                return false;
+            }
+        }
+        if (!weakCraterFree.expired()) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: crater-free weak entry stayed alive\n");
             return false;
         }
 

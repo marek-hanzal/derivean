@@ -1,4 +1,5 @@
 #include "mcp/constant/PlanetLayers.hpp"
+#include "planet/fn/PlanetMapCacheOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 
 #include <algorithm>
@@ -134,6 +135,7 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
     if (!status.snapshot || !viewport_.view.selection) {
         return std::unexpected("Select a location on the planet first.");
     }
+    ensureActiveSelectionRelief(mapCache_, *status.snapshot);
     auto selected = engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection, depthMeters);
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
@@ -148,6 +150,7 @@ PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double position
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
     }
+    ensureActiveSelectionRelief(mapCache_, *status.snapshot);
     auto selected = engine::planetView::selectAtPosition(*status.snapshot, positionMeters);
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
@@ -162,6 +165,7 @@ PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double no
     if (!status.snapshot) {
         return std::unexpected("No planet on screen.");
     }
+    ensureActiveSelectionRelief(mapCache_, *status.snapshot);
     const double aspect = presentation_.prepared ? presentation_.prepared->aspectRatio : currentViewportAspectRatio();
     auto effectiveView = viewport_.view;
     effectiveView.flatMap = isFlatMapActive();

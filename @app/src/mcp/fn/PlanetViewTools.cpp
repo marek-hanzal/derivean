@@ -5,6 +5,7 @@
 #include "mcp/fn/SelectPlanetSite.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
@@ -18,6 +19,9 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
         return std::unexpected("No planet available.");
     }
     const auto& snapshot = *status.snapshot;
+    // Pin the authoritative relief once across site selection, depth projection, inspection, and reading serialization.
+    const auto cachedRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+    static_cast<void>(cachedRelief);
     auto selected = detail::selectSite(planet, snapshot, planet.view(), arguments);
     if (!selected) {
         return std::unexpected(std::move(selected.error()));

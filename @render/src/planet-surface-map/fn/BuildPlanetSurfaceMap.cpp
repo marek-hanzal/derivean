@@ -36,8 +36,10 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         return nullptr;
     }
 
-    const auto extractedShared = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(
-        snapshot, workQueue, buildOptions.buildAllDiagnosticLayers);
+    // Always include the lightweight impact spatial index on the background worker so live inspection and post-pause
+    // refinement reuse the exact same AuthoritativeCrustalReliefData without rebuilding wind, drainage, or optics.
+    const auto extractedShared =
+        engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue, true);
     if (!extractedShared || !extractedShared->relief.grid || extractedShared->relief.grid->totalCellCount == 0U) {
         return nullptr;
     }
