@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
+#include "column-tectonics/schema/CellLithologyTransferSnapshot.hpp"
 #include "column-tectonics/schema/CellTransferSnapshot.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
 #include "column-tectonics/schema/EdgeRawTransferPacket.hpp"
@@ -20,17 +21,16 @@ struct CrustalAdvectionWorkspace {
     std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
     std::vector<PreparedCommitEdge> preparedCommitEdges;
     std::vector<EdgeRawTransferPacket> edgeRawTransfers;
-    std::vector<double> edgeFaceFabric;
-    std::vector<double> edgeFaceDamage;
     std::vector<CellTransferSnapshot> cellSnapshots;
+    std::vector<CellLithologyTransferSnapshot> cellLithologySnapshots;
     std::vector<double> cellDenudationExcessMeters;
     std::vector<double> cellDenudationDiffusivitySquareMetersPerSecond;
     std::vector<double> cellLowerCrustExcessMeters;
     std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
     std::vector<double> cellEffectiveExcessOrogenMeters;
-    std::vector<double> cellTrappedBasinEnclosureWeight;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
     std::vector<std::uint8_t> chunkHasSurfaceIron;
+    std::vector<std::uint8_t> chunkActiveLithologyMask;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount);
 };

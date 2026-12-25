@@ -18,10 +18,14 @@ class WorkQueue;
 
 namespace derivean::simulation::columnTectonics::detail {
 
-[[nodiscard]] double computeAmbientReferenceMantleTemperatureKelvin(const planetColumns::PlanetColumns& columns,
-                                                                    double meanMantleTemperatureKelvin,
-                                                                    CrustalDifferentiationWorkspace& workspace,
-                                                                    core::WorkQueue* workQueue);
+struct MantleReferenceTemperatures {
+    double meanMantleTemperatureKelvin = 1600.0;
+    double ambientReferenceMantleTemperatureKelvin = 1600.0;
+};
+
+[[nodiscard]] MantleReferenceTemperatures computeMantleReferenceTemperatures(
+    const planetColumns::PlanetColumns& columns, bool computeAmbientReference,
+    CrustalDifferentiationWorkspace& workspace, core::WorkQueue* workQueue);
 
 void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColumns& columns, std::size_t cellIndex,
                                                 const CrustalDifferentiationParameters& parameters,

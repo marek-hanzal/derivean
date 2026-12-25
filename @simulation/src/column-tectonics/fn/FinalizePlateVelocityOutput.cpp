@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/NoNetRotationProjection.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -68,6 +69,8 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
                                  PlateVelocitySolveOutput& output, core::WorkQueue* workQueue) {
     // 4. Gather maximum plate speed and exact per-cell CFL outflow/inflow flux rates in deterministic chunk order.
     const std::uint32_t cellCount = grid.totalCellCount;
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     workspace.chunkMaximumSpeed.resize(cellChunkCount);
     workspace.chunkMaximumFluxRate.resize(cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
@@ -88,7 +91,7 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
                     const double signedVelocity = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]) *
                                                   workspace.edgeNormalVelocityMetersPerSecond[edgeIndex];
-                    const double fluxAreaRate = signedVelocity * grid.edges[edgeIndex].edgeLengthMeters;
+                    const double fluxAreaRate = signedVelocity * edgeMetricsPointer[edgeIndex].edgeLengthMeters;
                     if (fluxAreaRate > 0.0) {
                         outflowAreaRate += fluxAreaRate;
                     } else if (fluxAreaRate < 0.0) {

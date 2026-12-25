@@ -3,6 +3,7 @@
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -22,45 +23,35 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
 
     // 2. Precompute per-edge static visco-plastic rheology properties (intact viscosity, Reuss shear-zone floor,
     //    damaged yield stress including Lenardic craton stiffening and dry-vs-wet hydration stiffening, and L-stable
-    //    Kaus, Muhlhaus & May 2010 theta = 1.0 implicit GPE stabilization weights).
-    workspace.edgeMeanSolid.resize(edgeCount);
-    workspace.edgeMeanLithosphere.resize(edgeCount);
-    workspace.edgeMeanBrittle.resize(edgeCount);
-    workspace.edgeIntactViscosity.resize(edgeCount);
-    workspace.edgeDamagedViscosity.resize(edgeCount);
-    workspace.edgeFaultFloorViscosity.resize(edgeCount);
-    workspace.edgeLogDamagedViscosity.resize(edgeCount);
-    workspace.edgeLogFaultFloorViscosity.resize(edgeCount);
-    workspace.edgeYieldStressPascals.resize(edgeCount);
-    workspace.edgeSeedDamage.resize(edgeCount);
-    workspace.edgeMaximumThickenedCrustWeight.resize(edgeCount);
-    workspace.edgeMinimumThickenedCrustWeight.resize(edgeCount);
-    workspace.edgeMeanGravitationalPotentialEnergyStiffness.resize(edgeCount);
-    workspace.edgeMinimumGravitationalPotentialEnergyStiffness.resize(edgeCount);
-    workspace.edgeSubductionTrenchContrast.resize(edgeCount);
-    workspace.edgeGeometryFactor.resize(edgeCount);
+    //    Kaus, Muhlhaus & May 2010 theta = 1.0 implicit GPE stabilization weights) into one compact AoS stream.
+    workspace.staticEdgeRheology.resize(edgeCount);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
+    auto* staticEdgePointer = workspace.staticEdgeRheology.data();
+    const double* solidFractionPointer = workspace.cellSolidFraction.data();
+    const double* brittleThicknessPointer = workspace.cellBrittleThickness.data();
+    const double* columnGravitationalPotentialEnergyStiffnessPointer =
+        workspace.columnGravitationalPotentialEnergyStiffness.data();
 
     planetColumns::dispatchDeterministicChunks(
         edgeCount, adaptiveEdgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const auto& edge = grid.edges[edgeIndex];
-                const std::uint32_t first = edge.firstCellIndex;
-                const std::uint32_t second = edge.secondCellIndex;
+                const auto& edgeMetrics = edgeMetricsPointer[edgeIndex];
+                const std::uint32_t first = edgeMetrics.firstCellIndex;
+                const std::uint32_t second = edgeMetrics.secondCellIndex;
 
-                const double meanSolid =
-                    0.5 * (workspace.cellSolidFraction[first] + workspace.cellSolidFraction[second]);
+                const double meanSolid = 0.5 * (solidFractionPointer[first] + solidFractionPointer[second]);
                 const double meanLithosphere =
                     0.5 * (columns.lithosphereThicknessMeters[first] + columns.lithosphereThicknessMeters[second]);
-                const double meanBrittle =
-                    0.5 * (workspace.cellBrittleThickness[first] + workspace.cellBrittleThickness[second]);
+                const double meanBrittle = 0.5 * (brittleThicknessPointer[first] + brittleThicknessPointer[second]);
                 const double meanKeel =
                     0.5 * (columns.cratonicKeelThicknessMeters[first] + columns.cratonicKeelThicknessMeters[second]);
                 const double meanFelsic =
                     0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
 
                 const double cratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
-                const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
+                const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edgeMetrics.centerDistanceMeters);
                 const double seedDamage =
                     planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first], columns.brittleDamage[second]);
                 const double intactFraction = std::clamp(1.0 - seedDamage, 0.0, 1.0);
@@ -117,31 +108,40 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                     excessFirst / (excessFirst + gpeStabilizationExcessCrustHalfScaleMeters);
                 const double secondExcessWeight =
                     excessSecond / (excessSecond + gpeStabilizationExcessCrustHalfScaleMeters);
-
-                workspace.edgeMeanSolid[edgeIndex] = meanSolid;
-                workspace.edgeMeanLithosphere[edgeIndex] = meanLithosphere;
-                workspace.edgeMeanBrittle[edgeIndex] = meanBrittle;
-                workspace.edgeIntactViscosity[edgeIndex] = intactViscosity;
-                workspace.edgeDamagedViscosity[edgeIndex] = damagedViscosity;
-                workspace.edgeFaultFloorViscosity[edgeIndex] = faultFloorViscosity;
-                workspace.edgeLogDamagedViscosity[edgeIndex] = std::log(std::max(damagedViscosity, 1.0));
-                workspace.edgeLogFaultFloorViscosity[edgeIndex] = std::log(std::max(faultFloorViscosity, 1.0));
-                workspace.edgeYieldStressPascals[edgeIndex] = yieldStressPascals;
-                workspace.edgeSeedDamage[edgeIndex] = seedDamage;
-                workspace.edgeMaximumThickenedCrustWeight[edgeIndex] =
+                const double maximumThickenedCrustWeight =
                     maximumExcessCrustMeters / (maximumExcessCrustMeters + gpeStabilizationExcessCrustHalfScaleMeters);
-                workspace.edgeMinimumThickenedCrustWeight[edgeIndex] =
+                const double minimumThickenedCrustWeight =
                     minimumExcessCrustMeters / (minimumExcessCrustMeters + gpeStabilizationExcessCrustHalfScaleMeters);
-                workspace.edgeMeanGravitationalPotentialEnergyStiffness[edgeIndex] =
-                    0.5 * (workspace.columnGravitationalPotentialEnergyStiffness[first] +
-                           workspace.columnGravitationalPotentialEnergyStiffness[second]);
-                workspace.edgeMinimumGravitationalPotentialEnergyStiffness[edgeIndex] =
-                    std::min(workspace.columnGravitationalPotentialEnergyStiffness[first],
-                             workspace.columnGravitationalPotentialEnergyStiffness[second]);
-                workspace.edgeSubductionTrenchContrast[edgeIndex] =
-                    std::max(firstSlabWeight * secondExcessWeight, secondSlabWeight * firstExcessWeight);
-                workspace.edgeGeometryFactor[edgeIndex] =
-                    edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
+                const double meanGravitationalPotentialEnergyStiffness =
+                    0.5 * (columnGravitationalPotentialEnergyStiffnessPointer[first] +
+                           columnGravitationalPotentialEnergyStiffnessPointer[second]);
+                const double minimumGravitationalPotentialEnergyStiffness =
+                    std::min(columnGravitationalPotentialEnergyStiffnessPointer[first],
+                             columnGravitationalPotentialEnergyStiffnessPointer[second]);
+
+                staticEdgePointer[edgeIndex] = StaticPlateEdgeRheology{
+                    .meanSolid = meanSolid,
+                    .twoMeanSolid = 2.0 * meanSolid,
+                    .fourMeanSolidLithosphere = 4.0 * meanSolid * meanLithosphere,
+                    .solidYieldGate = computeSolidYieldGate(meanSolid),
+                    .meanBrittleThicknessMeters = meanBrittle,
+                    .inverseIntactViscosity = 1.0 / std::max(intactViscosity, 1.0),
+                    .damagedViscosityPascalSeconds = damagedViscosity,
+                    .faultFloorViscosityPascalSeconds = faultFloorViscosity,
+                    .logDamagedViscosity = std::log(std::max(damagedViscosity, 1.0)),
+                    .logFaultFloorViscosity = std::log(std::max(faultFloorViscosity, 1.0)),
+                    .yieldStressPascals = yieldStressPascals,
+                    .seedDamage = seedDamage,
+                    .maximumStabilizationViscosityMeters = 2.0 * intactViscosity * meanSolid * meanLithosphere,
+                    .maximumThickenedCrustWeight = maximumThickenedCrustWeight,
+                    .deltaThickenedCrustWeight = minimumThickenedCrustWeight - maximumThickenedCrustWeight,
+                    .meanGravitationalPotentialEnergyStiffness = meanGravitationalPotentialEnergyStiffness,
+                    .deltaGravitationalPotentialEnergyStiffness =
+                        minimumGravitationalPotentialEnergyStiffness - meanGravitationalPotentialEnergyStiffness,
+                    .subductionTrenchContrast =
+                        std::max(firstSlabWeight * secondExcessWeight, secondSlabWeight * firstExcessWeight),
+                    .geometryFactor = edgeMetrics.edgeLengthOverCenterDistance,
+                };
             }
         });
 }

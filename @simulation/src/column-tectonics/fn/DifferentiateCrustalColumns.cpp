@@ -36,6 +36,8 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkHasActiveArc.resize(chunkCount);
         chunkRidgeEmplaced.resize(chunkCount);
         chunkDecompressionMeltEmplaced.resize(chunkCount);
+        chunkMeanMantleWeightedTemperature.resize(chunkCount);
+        chunkMeanMantleSolidAngle.resize(chunkCount);
         chunkAmbientReferenceWeightedTemperature.resize(chunkCount);
         chunkAmbientReferenceWeight.resize(chunkCount);
         chunkBasaltRecycled.resize(chunkCount);
@@ -65,15 +67,10 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         compactGeometry = ownedGeometry.get();
     }
 
-    double meanMantleTemperature = 1600.0;
-    double ambientReferenceMantleTemperature = 1600.0;
+    detail::MantleReferenceTemperatures referenceTemperatures{};
     if (archeanTtgRateFactor > 0.0 || decompressionMeltRateFactor > 0.0) {
-        meanMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
-            grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
-        if (decompressionMeltRateFactor > 0.0) {
-            ambientReferenceMantleTemperature = detail::computeAmbientReferenceMantleTemperatureKelvin(
-                columns, meanMantleTemperature, workspace, workQueue);
-        }
+        referenceTemperatures = detail::computeMantleReferenceTemperatures(columns, decompressionMeltRateFactor > 0.0,
+                                                                           workspace, workQueue);
     }
 
     const CrustalDifferentiationParameters parameters{
@@ -81,8 +78,8 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         .subductionRateFactor = subductionRateFactor,
         .archeanCratonRateFactor = archeanTtgRateFactor,
         .decompressionMeltRateFactor = decompressionMeltRateFactor,
-        .meanMantleTemperatureKelvin = meanMantleTemperature,
-        .ambientReferenceMantleTemperatureKelvin = ambientReferenceMantleTemperature,
+        .meanMantleTemperatureKelvin = referenceTemperatures.meanMantleTemperatureKelvin,
+        .ambientReferenceMantleTemperatureKelvin = referenceTemperatures.ambientReferenceMantleTemperatureKelvin,
         .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
         .zeroLiquidSolidFraction = 1.0 - rheology::smoothMeltMobilityFactor(0.0),
     };
@@ -100,13 +97,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 workspace.cellBaseActivityFlags[cellIndex] = 0U;
                 workspace.cellHasOverridingArc[cellIndex] = 0U;
-                workspace.cellFreshRidgeFraction[cellIndex] = 0.0;
-                workspace.cellDecompressionMeltMass[cellIndex] = 0.0;
                 workspace.cellArcheanTtgMass[cellIndex] = 0.0;
-                workspace.cellSubductionFelsicRecycleFraction[cellIndex] = 0.0;
-                workspace.cellSurfaceRecycleFraction[cellIndex] = 0.0;
-                workspace.cellArcFelsicMass[cellIndex] = 0.0;
-                workspace.cellSelfArcCeilingMeters[cellIndex] = 0.0;
 
                 CellDifferentiationDelta delta{};
                 detail::evaluateCellRidgeAndDecompressionMagmatism(columns, cellIndex, parameters, workspace, delta);
