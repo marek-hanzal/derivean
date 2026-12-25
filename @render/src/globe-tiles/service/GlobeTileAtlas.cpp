@@ -110,7 +110,8 @@ bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
     if (graphicsDeviceHandle_ == nullptr || !bakeWorker_) {
         return false;
     }
-    const bool hasValidRelief = regionalMap != nullptr && regionalMap->authoritativeRelief != nullptr &&
+    const bool hasValidRelief = regionalMap != nullptr && regionalMap->hasFullProcessRelief &&
+                                regionalMap->authoritativeRelief != nullptr &&
                                 regionalMap->authoritativeRelief->relief.grid != nullptr &&
                                 regionalMap->authoritativeRelief->relief.grid->totalCellCount > 0U;
     if (!hasValidRelief) {

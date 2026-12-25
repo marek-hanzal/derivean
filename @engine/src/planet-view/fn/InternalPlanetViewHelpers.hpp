@@ -9,6 +9,7 @@ namespace derivean::engine::planetView::detail {
 
 [[nodiscard]] double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot,
                                                       const core::Vector3Double& unitDirection,
-                                                      std::uint32_t fallbackColumnIndex) noexcept;
+                                                      std::uint32_t fallbackColumnIndex,
+                                                      bool includeFullProcessRelief = true) noexcept;
 
 } // namespace derivean::engine::planetView::detail

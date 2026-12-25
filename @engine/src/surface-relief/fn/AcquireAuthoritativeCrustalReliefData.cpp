@@ -21,6 +21,7 @@ struct CachedAuthoritativeReliefEntry {
     double elapsedSeconds = 0.0;
     double meanSurfaceRadiusMeters = 0.0;
     bool hasImpactSpatialIndex = false;
+    bool hasFullProcessRelief = false;
     std::weak_ptr<const AuthoritativeCrustalReliefData> data;
 };
 
@@ -56,10 +57,17 @@ struct AuthoritativeReliefCacheState {
            entry.elapsedSeconds == elapsedSeconds && entry.meanSurfaceRadiusMeters == meanSurfaceRadiusMeters;
 }
 
+[[nodiscard]] bool entrySatisfiesRequirements(const CachedAuthoritativeReliefEntry& entry,
+                                              bool requireImpactSpatialIndex, bool requireFullProcessRelief) noexcept {
+    return (!requireImpactSpatialIndex || entry.hasImpactSpatialIndex) &&
+           (!requireFullProcessRelief || entry.hasFullProcessRelief);
+}
+
 } // namespace
 
 std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrustalReliefData(
-    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue, bool requireImpactSpatialIndex) {
+    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue, bool requireImpactSpatialIndex,
+    bool requireFullProcessRelief) {
     if (!hasValidSurfaceSnapshot(snapshot)) {
         return nullptr;
     }
@@ -79,7 +87,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
         for (const auto& entry : cache.entries) {
             if (matchesCacheKey(entry, columnsPointer, runIdentity, seed, revision, elapsedSeconds,
                                 meanSurfaceRadiusMeters) &&
-                (!requireImpactSpatialIndex || entry.hasImpactSpatialIndex)) {
+                entrySatisfiesRequirements(entry, requireImpactSpatialIndex, requireFullProcessRelief)) {
                 if (auto locked = entry.data.lock(); locked) {
                     return locked;
                 }
@@ -88,17 +96,18 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
     }
 
     auto built = std::make_shared<const AuthoritativeCrustalReliefData>(
-        buildAuthoritativeCrustalReliefData(snapshot, workQueue, requireImpactSpatialIndex));
+        buildAuthoritativeCrustalReliefData(snapshot, workQueue, requireImpactSpatialIndex, requireFullProcessRelief));
     const bool effectiveHasImpactSpatialIndex =
         requireImpactSpatialIndex ||
         !hasAnyCatalogCratersOrFluence(sharedColumns->impactCraters, sharedColumns->columnCount());
+    const bool effectiveHasFullProcessRelief = requireFullProcessRelief;
     {
         std::scoped_lock lock(cache.mutex);
         // Share an equal-or-stronger live entry if another thread published one concurrently.
         for (const auto& entry : cache.entries) {
             if (matchesCacheKey(entry, columnsPointer, runIdentity, seed, revision, elapsedSeconds,
                                 meanSurfaceRadiusMeters) &&
-                (!requireImpactSpatialIndex || entry.hasImpactSpatialIndex)) {
+                entrySatisfiesRequirements(entry, requireImpactSpatialIndex, requireFullProcessRelief)) {
                 if (auto locked = entry.data.lock(); locked) {
                     return locked;
                 }
@@ -116,7 +125,8 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
             }
             if (matchesCacheKey(entry, columnsPointer, runIdentity, seed, revision, elapsedSeconds,
                                 meanSurfaceRadiusMeters) &&
-                entry.hasImpactSpatialIndex == effectiveHasImpactSpatialIndex) {
+                (effectiveHasImpactSpatialIndex || !entry.hasImpactSpatialIndex) &&
+                (effectiveHasFullProcessRelief || !entry.hasFullProcessRelief)) {
                 targetSlot = &entry;
             }
         }
@@ -133,6 +143,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
             .elapsedSeconds = elapsedSeconds,
             .meanSurfaceRadiusMeters = meanSurfaceRadiusMeters,
             .hasImpactSpatialIndex = effectiveHasImpactSpatialIndex,
+            .hasFullProcessRelief = effectiveHasFullProcessRelief,
             .data = built,
         };
     }

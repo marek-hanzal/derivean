@@ -34,9 +34,11 @@ template <typename CancelPredicate>
     const render::world::PlanetSurfaceMapBuildOptions& buildOptions, core::WorkQueue* workQueue,
     const CancelPredicate& shouldCancel) {
     PrimaryPreparationJobResult result{};
-    if (!buildOptions.buildAllDiagnosticLayers && !shouldCancel()) {
+    if ((!buildOptions.buildAllDiagnosticLayers || buildOptions.fastOrbitalLivePlayback) && !shouldCancel()) {
         result.surfaceMap = render::world::buildPlanetSurfaceMap(
-            snapshot, workQueue, render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true},
+            snapshot, workQueue,
+            render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true,
+                                                        .fastOrbitalLivePlayback = false},
             shouldCancel);
     }
     if (!shouldCancel()) {
@@ -51,8 +53,35 @@ template <typename CancelPredicate>
 } // namespace
 
 void PlanetMapPreparationWorker::runWorkerLoop() {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::PerformanceCore);
+    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
+    constexpr auto livePlaybackMinimumInterval = std::chrono::milliseconds(50);
     std::optional<PreparationRequest> pendingRefinementRequest;
+    std::chrono::steady_clock::time_point lastLiveMapCompletionTime{};
+    bool hasLastLiveMapCompletion = false;
+    std::uint64_t lastLiveMapGeneration = 0U;
+    std::uint64_t lastLiveMapRunIdentity = 0U;
+    engine::camera::OrbitalDiagnosticOverlayMode lastLiveOverlayMode =
+        engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+    engine::camera::VectorOverlayMode lastLiveVectorOverlayMode = engine::camera::VectorOverlayMode::None;
+
+    const auto resolveLiveThrottleDeadline = [&]() noexcept -> std::optional<std::chrono::steady_clock::time_point> {
+        if (!pendingRequest_.has_value() || !hasLastLiveMapCompletion) {
+            return std::nullopt;
+        }
+        const PreparationRequest& candidate = *pendingRequest_;
+        if (candidate.immediate || candidate.buildOptions.buildAllDiagnosticLayers ||
+            candidate.generation != lastLiveMapGeneration || candidate.runIdentity != lastLiveMapRunIdentity ||
+            candidate.buildOptions.activeOverlayMode != lastLiveOverlayMode ||
+            candidate.buildOptions.activeVectorOverlayMode != lastLiveVectorOverlayMode) {
+            return std::nullopt;
+        }
+        const auto earliestNextTime = lastLiveMapCompletionTime + livePlaybackMinimumInterval;
+        if (std::chrono::steady_clock::now() >= earliestNextTime) {
+            return std::nullopt;
+        }
+        return earliestNextTime;
+    };
+
     for (;;) {
         PreparationRequest request{};
         bool runRefinementPass = false;
@@ -62,7 +91,17 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 (pendingRefinementRequest->generation != generation_ || pendingRequest_.has_value())) {
                 pendingRefinementRequest.reset();
             }
-            if (pendingRefinementRequest.has_value()) {
+            if (pendingRequest_.has_value()) {
+                if (const auto throttleDeadline = resolveLiveThrottleDeadline(); throttleDeadline.has_value()) {
+                    // Coalesce high-rate live Deep-Time steps at <= 20 Hz while waking immediately on pause,
+                    // overlay switches, waitForExact, run reset, or shutdown.
+                    wakeCondition_.wait_until(lock, *throttleDeadline, [&]() noexcept {
+                        return stopRequested_ || !pendingRequest_.has_value() ||
+                               !resolveLiveThrottleDeadline().has_value();
+                    });
+                    continue;
+                }
+            } else if (pendingRefinementRequest.has_value()) {
                 // Defer background full-layer + POI refinement briefly after playback settles so live map updates stay
                 // fluid on every Deep-Time step without waiting for POI label extraction.
                 constexpr auto refinementIdleDelay = std::chrono::milliseconds(400);
@@ -70,10 +109,16 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     return stopRequested_ || pendingRequest_.has_value() ||
                            pendingRefinementRequest->generation != generation_;
                 });
+                if (!stopRequested_ && pendingRequest_.has_value()) {
+                    continue;
+                }
             } else {
                 wakeCondition_.wait(lock, [&]() noexcept {
                     return stopRequested_ || pendingRequest_.has_value();
                 });
+                if (!stopRequested_ && pendingRequest_.has_value()) {
+                    continue;
+                }
             }
             if (stopRequested_) {
                 return;
@@ -133,9 +178,23 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
 
         PrimaryPreparationJobResult primary{};
         const bool buildPointsOfInterestNow = request.buildOptions.buildAllDiagnosticLayers;
+        // Run live-stepping orbital maps strictly on this single Utility worker thread so PlanetRun keeps all P-cores.
+        core::WorkQueue* const primaryWorkQueue =
+            request.buildOptions.buildAllDiagnosticLayers ? preparationWorkQueue_.get() : nullptr;
         if (request.snapshot) {
             primary = executePrimaryPreparationJob(*request.snapshot, request.planetSeed, request.buildOptions,
-                                                   preparationWorkQueue_.get());
+                                                   primaryWorkQueue);
+        }
+
+        if (!request.buildOptions.buildAllDiagnosticLayers && !request.immediate) {
+            lastLiveMapCompletionTime = std::chrono::steady_clock::now();
+            hasLastLiveMapCompletion = true;
+            lastLiveMapGeneration = request.generation;
+            lastLiveMapRunIdentity = request.runIdentity;
+            lastLiveOverlayMode = request.buildOptions.activeOverlayMode;
+            lastLiveVectorOverlayMode = request.buildOptions.activeVectorOverlayMode;
+        } else {
+            hasLastLiveMapCompletion = false;
         }
 
         {
@@ -156,7 +215,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     .pointOfInterestCatalog = std::move(primary.pointOfInterestCatalog),
                 };
                 if (!pendingRequest_.has_value() && request.snapshot &&
-                    !request.buildOptions.buildAllDiagnosticLayers) {
+                    (!request.buildOptions.buildAllDiagnosticLayers || request.buildOptions.fastOrbitalLivePlayback)) {
                     pendingRefinementRequest = std::move(request);
                 }
             }
