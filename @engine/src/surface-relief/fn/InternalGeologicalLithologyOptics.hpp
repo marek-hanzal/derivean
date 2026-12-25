@@ -93,8 +93,8 @@ struct GeologicalLithologyBedrockAndSand {
     const glm::vec3 shaleAlbedo =
         glm::mix(humidDarkShaleAlbedoRgb, aridVariegatedShaleAlbedoRgb, static_cast<float>(aridFactor));
     const double freshChalkPreference = std::clamp(
-        0.45 + 0.55 * std::max(exposedBedrockStrata, static_cast<double>(query.landform.seaCliffExposureWeight)) -
-            0.35 * humidFactor * (1.0 - exposedBedrockStrata),
+        0.10 + 0.90 * std::max(exposedBedrockStrata, static_cast<double>(query.landform.seaCliffExposureWeight)) -
+            0.10 * humidFactor * (1.0 - exposedBedrockStrata),
         0.0, 1.0);
     const glm::vec3 carbonateAlbedo = glm::mix(weatheredKarstLimestoneAlbedoRgb, paleLimestoneChalkAlbedoRgb,
                                                static_cast<float>(freshChalkPreference));
@@ -144,9 +144,11 @@ struct GeologicalLithologyBedrockAndSand {
     // Wave-sorted coastal/dune sand inherits carbonate coral/shell sand on pale limestone shelves.
     glm::vec3 waveSortedSandAlbedo =
         glm::mix(maficVolcanicBlackSandAlbedoRgb, quartzArkosicSandAlbedoRgb, static_cast<float>(felsicOpticalWeight));
-    if (sedimentaryCoverWeight > 1.0e-4 && carbonateShare > 0.15) {
-        waveSortedSandAlbedo = glm::mix(waveSortedSandAlbedo, paleLimestoneChalkAlbedoRgb * 0.96f,
-                                        static_cast<float>(0.75 * sedimentaryCoverWeight * carbonateShare));
+    const double carbonateSandMask = simulation::math::evaluateSmoothStep(0.10, 0.35, carbonateShare);
+    if (sedimentaryCoverWeight > 1.0e-4 && carbonateSandMask > 1.0e-4) {
+        waveSortedSandAlbedo =
+            glm::mix(waveSortedSandAlbedo, paleLimestoneChalkAlbedoRgb * 0.96f,
+                     static_cast<float>(0.75 * sedimentaryCoverWeight * carbonateShare * carbonateSandMask));
     }
     waveSortedSandAlbedo *= sandToneScale;
 
@@ -154,31 +156,31 @@ struct GeologicalLithologyBedrockAndSand {
     const double canyonWallWeight = std::clamp(static_cast<double>(query.landform.canyonWallExposure), 0.0, 1.0);
     const double landformBedrockBoost = std::clamp(static_cast<double>(query.landform.exposedBedrockBoost), 0.0, 1.0);
     const double bedResistance = std::clamp(static_cast<double>(query.landform.sedimentaryBedResistance), 0.0, 1.0);
-    glm::vec3 cliffBedrockAlbedo = baseBedrockAlbedo;
-    if (sedimentaryCoverWeight > 0.05) {
-        const double capCarbonateFraction =
-            (sandstoneShare + carbonateShare) > 1.0e-3 ? (carbonateShare / (sandstoneShare + carbonateShare)) : 0.0;
-        const glm::vec3 resistantCaprockAlbedo =
-            glm::mix(sandstoneAlbedo, carbonateAlbedo, static_cast<float>(capCarbonateFraction));
-        const glm::vec3 strataSyncedAlbedo =
-            glm::mix(shaleAlbedo, resistantCaprockAlbedo, static_cast<float>(bedResistance)) * mineralTintRgb;
-        const double strataBandShare =
-            std::clamp(sedimentaryCoverWeight * std::max({0.92 * canyonWallWeight, 0.72 * exposedBedrockStrata,
-                                                          0.55 * landformBedrockBoost}),
-                       0.0, 0.95);
-        cliffBedrockAlbedo = glm::mix(baseBedrockAlbedo, strataSyncedAlbedo, static_cast<float>(strataBandShare));
-    } else {
-        const double strataBand = 0.5 + 0.5 * std::sin(query.localElevationMeters * (2.0 * std::numbers::pi / 55.0) +
-                                                       1.4 * mineralNoiseSample.mineralNoise);
-        const glm::vec3 aridCanyonStrataAlbedo = glm::mix(aridSandstoneOchreAlbedoRgb, aridLimestoneBuffStrataAlbedoRgb,
-                                                          static_cast<float>(0.38 * strataBand)) *
-                                                 mineralTintRgb;
-        const double aridCliffOchreShare = std::clamp(
-            aridFactor * felsicSedimentFraction * std::max(0.88 * canyonWallWeight, 0.52 * landformBedrockBoost), 0.0,
-            0.92);
-        cliffBedrockAlbedo =
-            glm::mix(baseBedrockAlbedo, aridCanyonStrataAlbedo, static_cast<float>(aridCliffOchreShare));
-    }
+    const double capCarbonateFraction =
+        (sandstoneShare + carbonateShare) > 1.0e-3 ? (carbonateShare / (sandstoneShare + carbonateShare)) : 0.0;
+    const glm::vec3 resistantCaprockAlbedo =
+        glm::mix(sandstoneAlbedo, carbonateAlbedo, static_cast<float>(capCarbonateFraction));
+    const glm::vec3 strataSyncedAlbedo =
+        glm::mix(shaleAlbedo, resistantCaprockAlbedo, static_cast<float>(bedResistance)) * mineralTintRgb;
+    const double strataBandShare =
+        std::clamp(sedimentaryCoverWeight *
+                       std::max({0.92 * canyonWallWeight, 0.72 * exposedBedrockStrata, 0.55 * landformBedrockBoost}),
+                   0.0, 0.95);
+    const glm::vec3 sedimentaryCliffAlbedo =
+        glm::mix(baseBedrockAlbedo, strataSyncedAlbedo, static_cast<float>(strataBandShare));
+
+    const double strataBand = 0.5 + 0.5 * std::sin(query.localElevationMeters * (2.0 * std::numbers::pi / 55.0) +
+                                                   1.4 * mineralNoiseSample.mineralNoise);
+    const glm::vec3 aridCanyonStrataAlbedo =
+        glm::mix(aridSandstoneOchreAlbedoRgb, aridLimestoneBuffStrataAlbedoRgb, static_cast<float>(0.38 * strataBand)) *
+        mineralTintRgb;
+    const double aridCliffOchreShare =
+        std::clamp(aridFactor * felsicSedimentFraction * std::max(0.88 * canyonWallWeight, 0.52 * landformBedrockBoost),
+                   0.0, 0.92);
+    const glm::vec3 aridCliffFallback =
+        glm::mix(baseBedrockAlbedo, aridCanyonStrataAlbedo, static_cast<float>(aridCliffOchreShare));
+    const glm::vec3 cliffBedrockAlbedo =
+        glm::mix(aridCliffFallback, sedimentaryCliffAlbedo, static_cast<float>(sedimentaryCoverWeight));
 
     output.baseBedrockAlbedo = baseBedrockAlbedo;
     output.cliffBedrockAlbedo = cliffBedrockAlbedo;

@@ -14,7 +14,6 @@
 
 #include <array>
 #include <cstddef>
-#include <utility>
 
 namespace derivean::render::world {
 namespace {

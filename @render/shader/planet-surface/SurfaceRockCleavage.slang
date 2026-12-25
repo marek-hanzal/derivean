@@ -159,15 +159,16 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
     RockCleavageAccumulation accumulation = {float3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0};
 
     // 1. Strike-rotated conjugate fracture sets (~1.70x incommensurate ~2.2 m vs ~3.8 m wavelengths, zero waffle grid).
-    const int primaryDipVertical = int(round(lerp(8.0, 5.0, foliationFabricWeight)));
+    const float strikeAnisotropy = lerp(0.80, 1.15, geological.strikeCoherence);
+    const float crossConjugateScale = lerp(1.12, 0.88, geological.strikeCoherence);
     accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction,
-        int3(-strikeFirst.y, primaryDipVertical, strikeFirst.x), int3(-strikeSecond.y, primaryDipVertical, strikeSecond.x),
+        int3(-strikeFirst.y, 8, strikeFirst.x), int3(-strikeSecond.y, 8, strikeSecond.x),
         azimuth, 7u, warpFirst, effectiveFootprintMeters, effectiveVerticalFootprintMeters, primaryWeight,
-        lerp(0.30, 0.36, foliationFabricWeight) * baseStrength, patchFirst, primaryCreviceStrength, 271u, accumulation);
+        lerp(0.30, 0.36, foliationFabricWeight) * strikeAnisotropy * baseStrength, patchFirst, primaryCreviceStrength, 271u, accumulation);
     accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction,
         int3(crossFirst.y, -12, -crossFirst.x), int3(crossSecond.y, -12, -crossSecond.x), azimuth, 8u,
         warpSecond, effectiveFootprintMeters, effectiveVerticalFootprintMeters, primaryWeight,
-        lerp(0.28, 0.22, columnarFabricWeight) * baseStrength, patchSecond, primaryCreviceStrength, 523u, accumulation);
+        lerp(0.28, 0.22, columnarFabricWeight) * crossConjugateScale * baseStrength, patchSecond, primaryCreviceStrength, 523u, accumulation);
 
     // 2. Columnar basalt hexagonal triad (3 steep ~87 deg joint sets at exact 120 deg intervals).
     if (columnarFabricWeight > 1.0e-3) {
@@ -199,8 +200,8 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
     if (foliationFabricWeight > 1.0e-3) {
         accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction, int3(-strikeFirst.y, 6, strikeFirst.x),
             int3(-strikeSecond.y, 6, strikeSecond.x), azimuth, 6u, 0.45 * warpSecond, effectiveFootprintMeters,
-            effectiveVerticalFootprintMeters, primaryWeight, 0.24 * foliationFabricWeight * baseStrength, patchThird,
-            primaryCreviceStrength, 1571u, accumulation);
+            effectiveVerticalFootprintMeters, primaryWeight, 0.24 * foliationFabricWeight * strikeAnisotropy * baseStrength,
+            patchThird, primaryCreviceStrength, 1571u, accumulation);
     }
 
     // 4. Close-up secondary frost-shatter dihedrals + macro outcrop continuation with exact Toksvig variance handoff.
@@ -213,8 +214,10 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
             effectiveVerticalFootprintMeters, secondaryWeight, secondaryAmplitude, patchSecond, secondaryCreviceStrength,
             1217u, accumulation);
     } else {
-        const float unresolvedSlope = 0.52 * secondaryAmplitude;
-        accumulation.unresolvedVariance += unresolvedSlope * unresolvedSlope;
+        const float firstWeight = 1.0 - azimuth.blendWeight;
+        const float unresolvedSlope = 0.52 * min(secondaryAmplitude, 0.28);
+        accumulation.unresolvedVariance +=
+            unresolvedSlope * unresolvedSlope * (firstWeight * firstWeight + azimuth.blendWeight * azimuth.blendWeight);
     }
 
     const float macroOutcropAmplitude = 0.17 * baseStrength;

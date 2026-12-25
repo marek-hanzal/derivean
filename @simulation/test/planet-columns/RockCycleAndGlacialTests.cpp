@@ -1,15 +1,15 @@
-// Cohesive core unit test suite (374 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
+// Cohesive core unit test suite (495 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
 // volcanic edifices, evaporite playas, and Hallet glacial fjord overdeepening.
 #include "RockCycleTestHelpers.hpp"
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
-#include "column-erosion/constant/RockCycleLithologyConstants.hpp"
 #include "column-erosion/fn/EvaluateColumnLithologyErodibility.hpp"
 #include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -17,9 +17,9 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::test {
 namespace {
@@ -181,6 +181,67 @@ void checkTemperateGlacialFjordOverdeepening(int& failures) {
         "Grounded marine outlet glacier continues deepening flooded fjord floor with exact conservation");
 }
 
+void checkGlacialDenudationMonotonicity(int& failures) {
+    auto built = rockCycle::buildBaseRockCyclePlanet(3U, 264.0, false);
+    requireSimulationCondition(failures, built.has_value(), "Glacial monotonicity planet initializes");
+    if (!built) {
+        return;
+    }
+    auto baseColumns = std::move(*built);
+    const std::uint32_t cellCount = baseColumns.columnCount();
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        rockCycle::configureColumnCrustAndThermalState(baseColumns, cellIndex, 7'000.0, 18'000.0, 420.0, 264.0);
+    }
+    rockCycle::configureColumnCrustAndThermalState(baseColumns, 0U, 7'000.0, 38'000.0, 420.0, 264.0);
+    planetColumns::computeColumnIsostasy(baseColumns);
+
+    const time::PhysicalInterval interval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(2.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const auto measureDepthMeters = [&](float glacierFraction, double snowBalanceMetersPerYear) {
+        auto columns = baseColumns;
+        columnHydrosphere::HydrosphereErosionClimateContext climate{};
+        climate.subBoilingMask.assign(cellCount, 1U);
+        climate.grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+        climate.potentialEvaporationMetersPerSecond.assign(cellCount, 0.0);
+        climate.equilibriumGlacierFraction.assign(cellCount, 0.0F);
+        climate.snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+        climate.equilibriumGlacierFraction[0U] = glacierFraction;
+        climate.snowfallMassBalanceMetersPerSecond[0U] = snowBalanceMetersPerYear / chronology::secondsPerJulianYear;
+        climate.valid = true;
+        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, interval, climate, {}));
+        return columns.glacialErosionDepthMeters[0U];
+    };
+
+    constexpr std::array<float, 6U> glacierFractions{0.0F, 0.04F, 0.06F, 0.25F, 0.50F, 1.0F};
+    std::array<double, 6U> coverDepths{};
+    bool coverMonotonic = true;
+    for (std::size_t index = 0U; index < glacierFractions.size(); ++index) {
+        coverDepths[index] = measureDepthMeters(glacierFractions[index], 0.40);
+        if (index > 0U && !(coverDepths[index] > coverDepths[index - 1U])) {
+            coverMonotonic = false;
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        coverDepths[0U] == 0.0 && coverDepths[1U] > 0.0 && coverMonotonic && coverDepths[2U] < 6.0 * coverDepths[1U],
+        "Hallet glacial denudation is strictly monotonic and smooth across glacier cover 0..1 without 0.05 cliff");
+
+    constexpr std::array<double, 5U> snowBalancesMetersPerYear{0.005, 0.02, 0.05, 0.20, 1.0};
+    std::array<double, 5U> snowDepths{};
+    bool snowMonotonic = true;
+    for (std::size_t index = 0U; index < snowBalancesMetersPerYear.size(); ++index) {
+        snowDepths[index] = measureDepthMeters(0.60F, snowBalancesMetersPerYear[index]);
+        if (index > 0U && !(snowDepths[index] > snowDepths[index - 1U])) {
+            snowMonotonic = false;
+        }
+    }
+    requireSimulationCondition(
+        failures, snowDepths[0U] > 0.0 && snowMonotonic,
+        "Hallet glacial denudation is strictly monotonic across snowfall balance 0.005..1.0 m/yr");
+}
+
 void checkLithologyContrastAndDiagenesis(int& failures) {
     auto built = rockCycle::buildBaseRockCyclePlanet(3U, 290.0, true);
     requireSimulationCondition(failures, built.has_value(), "Lithology contrast planet initializes");
@@ -249,6 +310,48 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             (erodedMud / erodedSandstone) > 13.0 && (erodedMud / erodedSandstone) < 20.0,
         "Fluvial erosion incises lithified sandstone ~5x slower than shale and ~18x slower than mud");
 
+    // Humid high-P_CO2 (4000 Pa) two-layer carbonate-over-basement incision must stay <= cover + bare basement depth.
+    constexpr double thinCarbonateCoverMeters = 40.0;
+    const auto measureHumidCarbonDioxideIncisionDepthMeters = [&](double carbonateCoverMeters) {
+        auto columns = baseColumns;
+        rockCycle::configureColumnCrustAndThermalState(columns, 0U, 7'000.0, 32'000.0, 400.0, 292.0);
+        rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(columns, 4'000.0, 100'000.0, 292.0);
+        planetColumns::computeColumnIsostasy(columns);
+        if (carbonateCoverMeters > 0.0) {
+            columns.crustCarbonateCarbonDioxideMassKilograms[0U] =
+                (carbonateCoverMeters * cellArea * planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+                planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
+            columns.sedimentLithificationFraction[0U] = 1.0;
+        }
+        const double basaltBefore = columns.basaltMassKilograms[0U];
+        const double felsicBefore = columns.felsicMassKilograms[0U];
+        const double silicateMassBefore = basaltBefore + felsicBefore;
+        const double silicateVolumeBefore = basaltBefore / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
+                                            felsicBefore / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        const double silicateDensityBefore = silicateMassBefore / silicateVolumeBefore;
+        columnHydrosphere::HydrosphereErosionClimateContext climate{};
+        climate.subBoilingMask.assign(columns.columnCount(), 1U);
+        climate.grossPrecipitationMetersPerSecond.assign(columns.columnCount(), 1.8 / chronology::secondsPerJulianYear);
+        climate.potentialEvaporationMetersPerSecond.assign(columns.columnCount(),
+                                                           0.3 / chronology::secondsPerJulianYear);
+        climate.valid = true;
+        const time::PhysicalInterval incisionInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(4.0e6 * chronology::secondsPerJulianYear)},
+        };
+        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, incisionInterval, climate, {}));
+        const double erodedSilicate =
+            silicateMassBefore - (columns.basaltMassKilograms[0U] + columns.felsicMassKilograms[0U]);
+        return erodedSilicate / (silicateDensityBefore * cellArea);
+    };
+    const double bareBasementIncisionDepth = measureHumidCarbonDioxideIncisionDepthMeters(0.0);
+    const double carbonateOverBasementDepth = measureHumidCarbonDioxideIncisionDepthMeters(thinCarbonateCoverMeters);
+    requireSimulationCondition(
+        failures,
+        bareBasementIncisionDepth > 20.0 && carbonateOverBasementDepth > bareBasementIncisionDepth &&
+            carbonateOverBasementDepth <= thinCarbonateCoverMeters + bareBasementIncisionDepth * 1.001,
+        "Humid 4000 Pa P_CO2 two-layer carbonate-over-basement incision stays bounded by cover + bare basement depth");
+
     // Walderhaug semigroup diagenesis and amphibolite/magmatic metamorphic reset.
     auto singleStep = baseColumns;
     const double initialCoarseMass =
@@ -282,6 +385,23 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             singleStep.evaporiteThicknessMeters[0U] < 1.0e-3 &&
             singleStep.maficVolcanicEdificeThicknessMeters[0U] < 1.0e-2,
         "Metamorphic recrystallization above 773 K resets surficial sediments, evaporites, and edifices");
+
+    // Continuous Walderhaug lithification across the 773 K metamorphic recrystallization onset (772.5 K vs 773.5 K).
+    auto belowOnset = baseColumns;
+    belowOnset.coarseSiliciclasticMassKilograms[0U] = initialCoarseMass;
+    belowOnset.sedimentLithificationFraction[0U] = 0.20;
+    belowOnset.crustTemperatureKelvin[0U] = 772.5;
+    auto aboveOnset = belowOnset;
+    aboveOnset.crustTemperatureKelvin[0U] = 773.5;
+    const double twoHundredThousandYears = 2.0e5 * chronology::secondsPerJulianYear;
+    columnErosion::evolveColumnSedimentDiagenesis(belowOnset, twoHundredThousandYears);
+    columnErosion::evolveColumnSedimentDiagenesis(aboveOnset, twoHundredThousandYears);
+    requireSimulationCondition(
+        failures,
+        belowOnset.sedimentLithificationFraction[0U] > 0.35 && aboveOnset.sedimentLithificationFraction[0U] > 0.35 &&
+            std::abs(aboveOnset.sedimentLithificationFraction[0U] - belowOnset.sedimentLithificationFraction[0U]) <
+                0.01,
+        "Walderhaug diagenesis remains continuous across the 773 K metamorphic recrystallization onset");
 }
 
 void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
@@ -366,6 +486,7 @@ int runRockCycleAndGlacialCoreTests() {
     int failures = 0;
     checkMarsLikeColdDryZeroControls(failures);
     checkTemperateGlacialFjordOverdeepening(failures);
+    checkGlacialDenudationMonotonicity(failures);
     checkLithologyContrastAndDiagenesis(failures);
     checkSpatialCarbonateEdificesAndEvaporites(failures);
     return failures;

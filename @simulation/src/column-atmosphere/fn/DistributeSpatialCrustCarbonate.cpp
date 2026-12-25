@@ -158,8 +158,17 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     const double currentSpatialTotal = detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
     if (targetTotal == 0.0) {
         if (currentSpatialTotal > 0.0) {
-            std::fill(columns.crustCarbonateCarbonDioxideMassKilograms.begin(),
-                      columns.crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, workQueue,
+                [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                        columns.crustCarbonateCarbonDioxideMassKilograms[index] = 0.0;
+                        if (!(columns.coarseSiliciclasticMassKilograms[index] > 0.0) &&
+                            !(columns.fineSiliciclasticMassKilograms[index] > 0.0)) {
+                            columns.sedimentLithificationFraction[index] = 0.0;
+                        }
+                    }
+                });
         }
         return;
     }
@@ -189,26 +198,37 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
         depositSpatialCarbonateMass(columns, weathered, reusableWeights, chunkSize, workQueue);
     }
 
+    struct LargestCarbonateAnchor {
+        std::size_t cellIndex = 0U;
+        double largestMassKilograms = -1.0;
+    };
+
+    const auto findLargestAnchor = [&]() noexcept -> LargestCarbonateAnchor {
+        LargestCarbonateAnchor anchor{};
+        for (std::size_t index = 0U; index < cellCount; ++index) {
+            if (columns.crustCarbonateCarbonDioxideMassKilograms[index] > anchor.largestMassKilograms) {
+                anchor.largestMassKilograms = columns.crustCarbonateCarbonDioxideMassKilograms[index];
+                anchor.cellIndex = index;
+            }
+        }
+        return anchor;
+    };
+
     double residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
-    if (std::abs(residual) > 1.0e-10 * std::max(targetTotal, 1.0)) {
+    LargestCarbonateAnchor anchor = findLargestAnchor();
+    if (std::abs(residual) > 1.0e-12 * std::max(targetTotal, 1.0) ||
+        (residual < 0.0 && -residual > anchor.largestMassKilograms)) {
         if (residual > 0.0) {
             depositSpatialCarbonateMass(columns, residual, reusableWeights, chunkSize, workQueue);
         } else {
             withdrawSpatialCarbonateMass(columns, -residual, false, false, reusableWeights, chunkSize, workQueue);
         }
         residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
+        anchor = findLargestAnchor();
     }
     if (std::abs(residual) > 0.0) {
-        std::size_t anchorIndex = 0U;
-        double largestValue = -1.0;
-        for (std::size_t index = 0U; index < cellCount; ++index) {
-            if (columns.crustCarbonateCarbonDioxideMassKilograms[index] > largestValue) {
-                largestValue = columns.crustCarbonateCarbonDioxideMassKilograms[index];
-                anchorIndex = index;
-            }
-        }
-        columns.crustCarbonateCarbonDioxideMassKilograms[anchorIndex] =
-            std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[anchorIndex] + residual);
+        columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] =
+            std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] + residual);
     }
 }
 

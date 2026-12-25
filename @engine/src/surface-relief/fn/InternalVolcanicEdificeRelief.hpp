@@ -20,10 +20,21 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
     using namespace fluvial;
     namespace constants = surfaceExplorer::glacialVolcanic;
 
+    const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
+    const double bathymetricTaper =
+        clampedWetDomain > 0.0
+            ? (1.0 - clampedWetDomain *
+                         (1.0 - smoothStep(-500.0, -40.0,
+                                           query.macroBaseElevationMeters - query.waterSurfaceElevationMeters)))
+            : 1.0;
+    if (!(bathymetricTaper > 0.0)) {
+        return {};
+    }
+
     DualScalar totalDelta{};
     const double maficMeters = std::max<double>(0.0, query.processSample.maficVolcanicEdificeThicknessMeters);
-    const double maficGate =
-        smoothStep(constants::maficShieldThicknessLowerMeters, constants::maficShieldThicknessUpperMeters, maficMeters);
+    const double maficGate = bathymetricTaper * smoothStep(constants::maficShieldThicknessLowerMeters,
+                                                           constants::maficShieldThicknessUpperMeters, maficMeters);
     if (maficGate > 0.0) {
         const double baseHeight =
             std::clamp(maficMeters * constants::maficShieldHeightThicknessRatio,
@@ -80,8 +91,8 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
     }
 
     const double felsicMeters = std::max<double>(0.0, query.processSample.felsicVolcanicEdificeThicknessMeters);
-    const double felsicGate =
-        smoothStep(constants::felsicConeThicknessLowerMeters, constants::felsicConeThicknessUpperMeters, felsicMeters);
+    const double felsicGate = bathymetricTaper * smoothStep(constants::felsicConeThicknessLowerMeters,
+                                                            constants::felsicConeThicknessUpperMeters, felsicMeters);
     if (felsicGate > 0.0) {
         const double baseProminence = constants::felsicConeBaseProminenceMeters +
                                       constants::felsicConeAdditionalProminenceMeters *

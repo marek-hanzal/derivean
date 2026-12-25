@@ -120,12 +120,12 @@ inline void applyCellErosionAndRouteDownslope(ColumnErosionWorkspace& workspace,
     return load;
 }
 
-// Builds a deterministic steepest-descent DAG and descending (elevation, cellIndex) topological order over
-// routingSurface.
-inline void buildSteepestDescentRoutingDag(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                           const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                           std::span<const double> routingSurfaceMeters, std::size_t cellChunkSize,
-                                           ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue) {
+// Builds a deterministic steepest-descent directed acyclic routing graph and descending (elevation, cellIndex)
+// topological order over routingSurfaceMeters.
+inline void buildSteepestDescentRoutingGraph(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                             const planetColumns::CompactColumnGridGeometry& compactGeometry,
+                                             std::span<const double> routingSurfaceMeters, std::size_t cellChunkSize,
+                                             ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {

@@ -153,7 +153,7 @@ EvaporitePolygonSample evaluateEvaporiteSaltPolygons(uint3 biasedVoxelCell, floa
     const float ridgeHalfWidth = clamp(max(0.075, 0.45 * effectiveFootprintMeters / 3.2), 0.075, 0.22);
     const float normalizedEdge = saturate(edgeDistance / ridgeHalfWidth);
     const float ridgeProfile = (1.0 - normalizedEdge) * (1.0 - normalizedEdge) * (1.0 + 2.0 * normalizedEdge);
-    const float ridgeSlope = -6.0 * normalizedEdge * (1.0 - normalizedEdge) / ridgeHalfWidth;
+    const float ridgeSlope = 6.0 * normalizedEdge * (1.0 - normalizedEdge) / ridgeHalfWidth;
     const float2 slopeEastSouth = bisectorUnit * (ridgeSlope * 0.055 * activeWeight);
     result.ridgeGradientChart = float3(slopeEastSouth.x, 0.0, slopeEastSouth.y);
     result.albedoMultiplier = 1.0 + 0.075 * ridgeProfile * activeWeight;

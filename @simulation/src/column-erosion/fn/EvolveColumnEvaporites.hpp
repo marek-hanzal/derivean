@@ -56,7 +56,9 @@ inline void evolveColumnEvaporiteForFluvialCell(planetColumns::PlanetColumns& co
     if (isEndorheicSink && potentialEvaporationMetersPerSecond > grossPrecipitationMetersPerSecond &&
         surfaceTemperature > evaporiteBrineFreezingTemperatureKelvin && catchmentDischargeCubicMetersPerSecond > 0.0) {
         const double clampedArea = std::max(cellAreaSquareMeters, 1.0);
-        const double evaporativeFluxCapacity = clampedArea * potentialEvaporationMetersPerSecond;
+        const double netEvaporativeDeficitMetersPerSecond =
+            std::max(0.0, potentialEvaporationMetersPerSecond - grossPrecipitationMetersPerSecond);
+        const double evaporativeFluxCapacity = clampedArea * netEvaporativeDeficitMetersPerSecond;
         const double evaporatedRunoffFlux = std::min(catchmentDischargeCubicMetersPerSecond, evaporativeFluxCapacity);
         const double soluteMassKilograms =
             evaporatedRunoffFlux * evaporiteRunoffSoluteConcentrationKilogramsPerCubicMeter * durationSeconds;

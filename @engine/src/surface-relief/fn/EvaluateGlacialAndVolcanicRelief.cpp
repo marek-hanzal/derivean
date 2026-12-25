@@ -34,6 +34,15 @@ using namespace glacialVolcanic;
     if (!(gate > 0.0)) {
         return {};
     }
+    const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
+    const DualScalar heightAboveWater{query.preElevationMeters - query.waterSurfaceElevationMeters,
+                                      query.preGradientEastNorth};
+    const DualScalar subaerialGate = clampedWetDomain > 0.0
+                                         ? (1.0 - clampedWetDomain * (1.0 - smoothStep(-40.0, 20.0, heightAboveWater)))
+                                         : DualScalar{1.0, {0.0, 0.0}};
+    if (!(subaerialGate.value > 0.0)) {
+        return {};
+    }
 
     const double lapseRate = query.environmentalLapseRateKelvinPerMeter > 1.0e-4
                                  ? query.environmentalLapseRateKelvinPerMeter
@@ -43,10 +52,12 @@ using namespace glacialVolcanic;
         (query.surfaceTemperatureKelvin - equilibriumLineTemperatureKelvin) / lapseRate;
     const DualScalar heightRelativeToEquilibriumLine{query.preElevationMeters - equilibriumLineElevationMeters,
                                                      query.preGradientEastNorth};
-    const DualScalar cirqueEquilibriumLineBand = smoothStep(-350.0, 150.0, heightRelativeToEquilibriumLine);
-    if (!(cirqueEquilibriumLineBand.value > 0.0)) {
+    const DualScalar upperAlpineZone = smoothStep(-350.0, 150.0, heightRelativeToEquilibriumLine);
+    if (!(upperAlpineZone.value > 0.0)) {
         return {};
     }
+    const DualScalar cirqueFloorBand = smoothStep(-260.0, 40.0, heightRelativeToEquilibriumLine) *
+                                       (1.0 - smoothStep(260.0, 750.0, heightRelativeToEquilibriumLine));
 
     const AlpineCirqueFieldAccumulation field = evaluateAlpineCirqueLatticeField(worldPoint, radiusMeters, seed);
     if (!(field.sumWeightFirst.value > 0.0)) {
@@ -65,12 +76,15 @@ using namespace glacialVolcanic;
     const double bowlDepth = cirqueBaseBowlDepthMeters + cirqueAdditionalBowlDepthMeters * glacialMask;
     const double areteLift = areteCrestBaseLiftMeters + areteCrestAdditionalLiftMeters * glacialMask;
     const double hornLift = pyramidalHornBaseProminenceMeters + pyramidalHornAdditionalProminenceMeters * glacialMask;
-    const DualScalar cirqueExcavation =
-        (-bowlDepth) * field.bowlSignal * (1.0 - 0.85 * areteMask) - cirqueTarnOverdeepeningMeters * field.tarnSignal;
-    cirqueWallWeightOut = std::clamp(gate * cirqueEquilibriumLineBand.value *
-                                         std::max({field.headwallSignal.value, areteMask.value, hornMask.value}),
-                                     0.0, 1.0);
-    return (gate * cirqueEquilibriumLineBand) * (cirqueExcavation + areteLift * areteMask + hornLift * hornMask);
+    const DualScalar cirqueExcavation = cirqueFloorBand * ((-bowlDepth) * field.bowlSignal * (1.0 - 0.85 * areteMask) -
+                                                           cirqueTarnOverdeepeningMeters * field.tarnSignal);
+    const DualScalar alpineLift = upperAlpineZone * (areteLift * areteMask + hornLift * hornMask);
+    cirqueWallWeightOut =
+        std::clamp(gate * subaerialGate.value *
+                       std::max({cirqueFloorBand.value * field.headwallSignal.value,
+                                 upperAlpineZone.value * areteMask.value, upperAlpineZone.value * hornMask.value}),
+                   0.0, 1.0);
+    return (gate * subaerialGate) * (cirqueExcavation + alpineLift);
 }
 
 [[nodiscard]] DualScalar evaluateDrownedFjordsAndMoraines(const GlacialAndVolcanicReliefQuery& query,
@@ -80,9 +94,9 @@ using namespace glacialVolcanic;
                                                           double& moraineWeightOut) noexcept {
     DualScalar totalDelta{};
     const double glacialDepthMeters = std::max<double>(0.0, query.processSample.glacialErosionDepthMeters);
-    const double fjordGate = query.hasNearbyWater ? smoothStep(fjordGlacialErosionLowerMeters,
-                                                               fjordGlacialErosionUpperMeters, glacialDepthMeters)
-                                                  : 0.0;
+    const double fjordGate =
+        smoothStep(0.02, 0.12, std::clamp(query.wetWeightSum, 0.0, 1.0)) *
+        smoothStep(fjordGlacialErosionLowerMeters, fjordGlacialErosionUpperMeters, glacialDepthMeters);
     if (fjordGate > 0.0) {
         const DualScalar heightAboveWater{query.preElevationMeters - query.waterSurfaceElevationMeters,
                                           query.preGradientEastNorth};
@@ -92,11 +106,11 @@ using namespace glacialVolcanic;
             const auto warpBasis =
                 buildQuinticLatticeBasis(worldPoint.value, fjordWarpInverseWavelengthMeters, seed ^ fjordWarpSeedSalt);
             const DualScalar warpPrimary = evaluateQuinticChannel(warpBasis, 0U, worldPoint);
-            const glm::dvec2 rawFlow =
-                std::hypot(query.processSample.downhillFlowEast, query.processSample.downhillFlowNorth) > 1.0e-4
-                    ? glm::dvec2{query.processSample.downhillFlowEast, query.processSample.downhillFlowNorth}
-                    : -glm::dvec2{query.processSample.topographicGradientEast,
-                                  query.processSample.topographicGradientNorth};
+            const glm::dvec2 downhillFlow{query.processSample.downhillFlowEast, query.processSample.downhillFlowNorth};
+            const glm::dvec2 fallbackSlopeFlow{-query.processSample.topographicGradientEast,
+                                               -query.processSample.topographicGradientNorth};
+            const double downhillWeight = smoothStep(0.01, 0.06, glm::length(downhillFlow));
+            const glm::dvec2 rawFlow = downhillWeight * downhillFlow + (1.0 - downhillWeight) * fallbackSlopeFlow;
             const FluvialFlowMeanderFrame meander = buildFluvialFlowMeanderFrame(
                 frame, worldPoint, warpBasis, warpPrimary, rawFlow, fjordChannelWavelengthMeters);
             const DualScalar channelNoise = evaluateAlongFlowFilteredTrunkNoise(
@@ -135,11 +149,12 @@ using namespace glacialVolcanic;
         (1.0 - smoothStep(moraineGentleSlopeLowerGradient, moraineGentleSlopeUpperGradient,
                           std::max<double>(0.0, query.processSample.macroSlopeMagnitude)));
     if (moraineGate > 0.0) {
-        const DualScalar subaerial =
-            query.hasNearbyWater ? smoothStep(0.0, 12.0,
-                                              DualScalar{query.preElevationMeters - query.waterSurfaceElevationMeters,
-                                                         query.preGradientEastNorth})
-                                 : DualScalar{1.0, {0.0, 0.0}};
+        const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
+        const DualScalar heightAboveWater{query.preElevationMeters - query.waterSurfaceElevationMeters,
+                                          query.preGradientEastNorth};
+        const DualScalar subaerial = clampedWetDomain > 0.0
+                                         ? (1.0 - clampedWetDomain * (1.0 - smoothStep(0.0, 12.0, heightAboveWater)))
+                                         : DualScalar{1.0, {0.0, 0.0}};
         const DualScalar coarse =
             sampleQuinticNoise(worldPoint, moraineCoarseInverseWavelengthMeters, seed ^ moraineCoarseSeedSalt);
         const DualScalar fine =
@@ -175,7 +190,7 @@ GlacialAndVolcanicReliefSample evaluateGlacialAndVolcanicRelief(const GlacialAnd
     const WarpedSpatialPoint worldPoint{frame.normalUnit * radiusMeters, frame.eastUnit, frame.northUnit};
     const std::uint64_t seed = query.planetSeed != 0U ? query.planetSeed : defaultSeed;
     const double glacialMask =
-        std::max(std::clamp<double>(query.processSample.equilibriumGlacierFraction, 0.0, 1.0),
+        std::max(smoothStep(0.01, 0.15, std::clamp<double>(query.processSample.equilibriumGlacierFraction, 0.0, 1.0)),
                  smoothStep(glacialErosionActivationLowerMeters, glacialErosionActivationUpperMeters,
                             std::max<double>(0.0, query.processSample.glacialErosionDepthMeters)));
 

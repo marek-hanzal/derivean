@@ -2,7 +2,6 @@
 
 #include "column-erosion/constant/RockCycleLithologyConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -61,7 +60,6 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                     attenuateAndSnap(columns.felsicVolcanicEdificeThicknessMeters[index]);
                     attenuateAndSnap(columns.glacialErosionDepthMeters[index]);
                     planetColumns::clampColumnRockCycleBounds(columns, index);
-                    continue;
                 }
 
                 const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);

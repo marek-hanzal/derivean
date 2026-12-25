@@ -51,6 +51,7 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
 
                 double netRunoff = 0.0;
                 double effectiveErodibility = 0.0;
+                double surfaceLithologyMultiplier = 0.0;
                 if (!isSubmerged && climateContext.subBoilingMask[cellIndex] != 0U) {
                     const double competence = columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex);
                     const double unfrozenFactor = math::evaluateSmoothStep(fluvialFrozenRunoffLowerTemperatureKelvin,
@@ -80,6 +81,7 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                                                         : 0.0;
                             const double lithologyFactor = evaluateColumnLithologyErodibilityMultiplier(
                                 columns, cellIndex, cellArea, netRunoff, carbonDioxidePartialPressure);
+                            surfaceLithologyMultiplier = lithologyFactor;
                             const double structuralFactor = 1.0 + fluvialBrittleDamageErodibilityGain * damage +
                                                             fluvialRegolithErodibilityGain * regolith;
                             const double keelRatio = std::clamp(columns.cratonicKeelThicknessMeters[cellIndex] /
@@ -96,6 +98,7 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                 }
                 workspace.runoffDischargeCubicMetersPerSecond[cellIndex] = cellArea * netRunoff;
                 workspace.fluvialEffectiveErodibilityMetersPerSecond[cellIndex] = effectiveErodibility;
+                workspace.fluvialSurfaceLithologyMultiplier[cellIndex] = surfaceLithologyMultiplier;
                 if (netRunoff > 0.0) {
                     localHasRunoff = 1U;
                 }
@@ -114,8 +117,8 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
         return false;
     }
 
-    buildSteepestDescentRoutingDag(grid, compactGeometry, workspace.effectiveSurfaceElevationMeters, cellChunkSize,
-                                   workspace, workQueue);
+    buildSteepestDescentRoutingGraph(grid, compactGeometry, workspace.effectiveSurfaceElevationMeters, cellChunkSize,
+                                     workspace, workQueue);
     return true;
 }
 

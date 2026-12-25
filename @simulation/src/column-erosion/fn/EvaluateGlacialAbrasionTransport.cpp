@@ -31,15 +31,15 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
         return result;
     }
 
-    // Fast O(N) early-out when no sub-boiling column carries active glacier cover (> 0.05).
+    // Fast O(N) early-out when no sub-boiling column carries active glacier cover and positive snowfall balance.
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             std::uint8_t localActive = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 if (climateContext.subBoilingMask[index] != 0U &&
-                    static_cast<double>(climateContext.equilibriumGlacierFraction[index]) >
-                        minimumActiveGlacierCoverFraction) {
+                    static_cast<double>(climateContext.equilibriumGlacierFraction[index]) > 0.0 &&
+                    climateContext.snowfallMassBalanceMetersPerSecond[index] > 0.0) {
                     localActive = 1U;
                     break;
                 }
@@ -78,17 +78,17 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                 const double glacierFraction =
                     std::clamp(static_cast<double>(climateContext.equilibriumGlacierFraction[cellIndex]), 0.0, 1.0);
                 const double snowBalance = std::max(0.0, climateContext.snowfallMassBalanceMetersPerSecond[cellIndex]);
-                const bool subaerialGlacierSource =
-                    !(waterMass > 0.0) && climateContext.subBoilingMask[cellIndex] != 0U &&
-                    glacierFraction > minimumActiveGlacierCoverFraction && snowBalance > 0.0;
+                const bool subaerialGlacierSource = !(waterMass > 0.0) &&
+                                                    climateContext.subBoilingMask[cellIndex] != 0U &&
+                                                    glacierFraction > 0.0 && snowBalance > 0.0;
                 workspace.glacialIceDischargeCubicMetersPerSecond[cellIndex] =
-                    subaerialGlacierSource ? (cellArea * snowBalance * waterToIceVolumeRatio) : 0.0;
+                    subaerialGlacierSource ? (cellArea * glacierFraction * snowBalance * waterToIceVolumeRatio) : 0.0;
                 detail::resetColumnErosionTransferCell(workspace, cellIndex);
             }
         });
 
-    detail::buildSteepestDescentRoutingDag(grid, compactGeometry, workspace.unloadedBedrockElevationMeters,
-                                           cellChunkSize, workspace, workQueue);
+    detail::buildSteepestDescentRoutingGraph(grid, compactGeometry, workspace.unloadedBedrockElevationMeters,
+                                             cellChunkSize, workspace, workQueue);
 
     // 2. Top-to-bottom Hallet abrasion/quarrying sweep with marine flotation grounding and moraine deposition.
     world::CompensatedSum transportedMassSum{};
@@ -119,20 +119,27 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                                                            workspace.unloadedBedrockElevationMeters[receiver])
                                        : 0.0;
         const double slope = bedrockDrop / std::max(workspace.downslopeCenterDistancesMeters[cellIndex], 1.0);
-        const double fluxPresence =
-            math::evaluateSmoothStep(0.0, cellArea * glacierOutletFluxPresenceScaleMetersPerSecond, iceDischarge);
-        const double effectiveCover = std::max(glacierFractionSelf, fluxPresence);
+        const double localSnowBalance = std::max(0.0, climateContext.snowfallMassBalanceMetersPerSecond[cellIndex]);
+        const double localIceSource = (!isSubmerged && climateContext.subBoilingMask[cellIndex] != 0U &&
+                                       glacierFractionSelf > 0.0 && localSnowBalance > 0.0)
+                                          ? (cellArea * glacierFractionSelf * localSnowBalance * waterToIceVolumeRatio)
+                                          : 0.0;
+        const double incomingIceDischarge = std::max(0.0, iceDischarge - localIceSource);
+        const double outletFluxPresence = math::evaluateSmoothStep(
+            0.0, cellArea * glacierOutletFluxPresenceScaleMetersPerSecond, incomingIceDischarge);
+        const double effectiveCover = std::max(glacierFractionSelf, outletFluxPresence);
         const double plasticThickness =
             std::min(maximumPlasticGlacierThicknessMeters,
                      glacierBasalYieldStressPascals / (glacierIceDensityKilogramsPerCubicMeter * gravity *
-                                                       std::max(slope, minimumGlacierSlopeForPlasticThickness))) *
-            effectiveCover;
-        const double flotationGroundingDepth = std::min(maximumGlacialFlotationGroundingDepthMeters,
-                                                        glacierFlotationGroundingDepthRatio * plasticThickness);
+                                                       std::max(slope, minimumGlacierSlopeForPlasticThickness)));
+        const double flotationGroundingDepth =
+            std::min(maximumGlacialFlotationGroundingDepthMeters,
+                     glacierFlotationGroundingDepthRatio * plasticThickness * effectiveCover);
 
         const bool calvesAtMarineMargin = isSubmerged && waterDepth >= flotationGroundingDepth;
-        const bool meltsAtWarmTerminus = !isSubmerged && glacierFractionSelf <= minimumActiveGlacierCoverFraction;
-        if (calvesAtMarineMargin || meltsAtWarmTerminus || receiver == cellIndex || !(plasticThickness > 0.0)) {
+        const bool meltsAtWarmTerminus = !isSubmerged && !(glacierFractionSelf > 0.0);
+        if (calvesAtMarineMargin || meltsAtWarmTerminus || receiver == cellIndex || !(plasticThickness > 0.0) ||
+            !(effectiveCover > 0.0)) {
             if (hasIncomingLoad) {
                 detail::addDepositedSedimentLoadToCell(workspace, cellIndex, incomingBasalt, incomingFelsic,
                                                        incomingEnergy, incomingCoarse, incomingFine, incomingCarbonate);
@@ -147,7 +154,7 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
             (isSubmerged || receiverIsSubmerged)
                 ? 0.0
                 : (glacierFractionDown < glacierFractionSelf
-                       ? std::clamp(0.5 * (1.0 - glacierFractionDown / std::max(glacierFractionSelf, 0.05)), 0.0, 1.0)
+                       ? std::clamp(0.5 * (1.0 - glacierFractionDown / std::max(glacierFractionSelf, 1.0e-6)), 0.0, 1.0)
                        : 0.0);
         const double depositedBasalt = incomingBasalt * depositionFraction;
         const double depositedFelsic = incomingFelsic * depositionFraction;
@@ -163,17 +170,13 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
         const double competence = columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex);
         if (temperateSlidingGate > 0.0 && competence > 0.0 && iceDischarge > 0.0 && bedrockDrop > 0.0 &&
             climateContext.subBoilingMask[cellIndex] != 0U) {
-            const double localSnowBalance = std::max(0.0, climateContext.snowfallMassBalanceMetersPerSecond[cellIndex]);
-            const double localIceSource = (!isSubmerged && glacierFractionSelf > minimumActiveGlacierCoverFraction)
-                                              ? (cellArea * localSnowBalance * waterToIceVolumeRatio)
-                                              : 0.0;
             const auto dropBounds = detail::computeGlacialDropBoundsMeters(
                 columns, cellIndex, receiver, isSubmerged, receiverIsSubmerged, waterDepth, bedrockDrop,
                 flotationGroundingDepth, iceDischarge > localIceSource * 1.25);
             const double allowedElevationDrop = dropBounds.allowedElevationDropMeters;
             const double drivingReliefGate = math::evaluateSmoothStep(
                 glacierDrivingReliefLowerMeters, glacierDrivingReliefUpperMeters, dropBounds.drivingReliefMeters);
-            const double effectiveWidth = std::max(1.0, effectiveCover * std::sqrt(cellArea));
+            const double effectiveWidth = std::max(1.0, std::sqrt(cellArea));
             const double slidingSpeed = temperateSlidingGate * drivingReliefGate *
                                         std::min(maximumGlacierBasalSlidingSpeedMetersPerSecond,
                                                  iceDischarge / (effectiveWidth * plasticThickness));
@@ -190,8 +193,9 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                                                                        fluvialCratonicKeelResistanceScaleMeters,
                                                                    0.0, 1.0);
                 const double rawUncappedDepth =
-                    (halletGlacialAbrasionCoefficientSecondsPerMeter * lithologyFactor * brittleQuarryingFactor *
-                     slidingSpeed * slidingSpeed * competence * geometry.silicateExposureFraction * durationSeconds) /
+                    (effectiveCover * halletGlacialAbrasionCoefficientSecondsPerMeter * lithologyFactor *
+                     brittleQuarryingFactor * slidingSpeed * slidingSpeed * competence *
+                     geometry.silicateExposureFraction * durationSeconds) /
                     keelResistance;
                 const double rawRockDepth = integrateTwoLayerCoverOverBasementDepthMeters(
                     rawUncappedDepth, planetColumns::computeColumnSedimentThicknessMeters(columns, cellIndex, cellArea),

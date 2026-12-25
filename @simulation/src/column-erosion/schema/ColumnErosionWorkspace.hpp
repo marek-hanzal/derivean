@@ -13,6 +13,7 @@ struct ColumnErosionWorkspace {
     std::vector<double> unloadedBedrockElevationMeters;
     std::vector<double> effectiveSurfaceElevationMeters;
     std::vector<double> fluvialEffectiveErodibilityMetersPerSecond;
+    std::vector<double> fluvialSurfaceLithologyMultiplier;
     std::vector<double> runoffDischargeCubicMetersPerSecond;
     std::vector<double> glacialIceDischargeCubicMetersPerSecond;
     std::vector<std::uint32_t> downslopeReceiverCellIndices;
@@ -52,6 +53,7 @@ struct ColumnErosionWorkspace {
             unloadedBedrockElevationMeters.resize(cellCount);
             effectiveSurfaceElevationMeters.resize(cellCount);
             fluvialEffectiveErodibilityMetersPerSecond.resize(cellCount);
+            fluvialSurfaceLithologyMultiplier.resize(cellCount);
             runoffDischargeCubicMetersPerSecond.resize(cellCount);
             glacialIceDischargeCubicMetersPerSecond.resize(cellCount);
             downslopeReceiverCellIndices.resize(cellCount);

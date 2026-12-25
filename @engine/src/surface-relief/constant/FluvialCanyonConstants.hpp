@@ -93,7 +93,6 @@ inline constexpr double gullyAridCanyonDepthLowerMeters = 45.0;
 inline constexpr double gullyAridCanyonDepthUpperMeters = 110.0;
 inline constexpr double gullyRegionalSlopeLowerGradient = 0.0055;
 inline constexpr double gullyRegionalSlopeUpperGradient = 0.0120;
-inline constexpr double trunkFlowElongationMeters = 0.14 * trunkWavelengthMeters;
 inline constexpr double tributaryFlowElongationMeters = 0.22 * tributaryWavelengthMeters;
 inline constexpr double tributaryConfluenceCosine = 0.6156614753256583; // cosine of 52 degrees
 inline constexpr double tributaryConfluenceSine = 0.7880107536067219;   // sine of 52 degrees

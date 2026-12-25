@@ -180,11 +180,7 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
                 const double coverThickness =
                     planetColumns::computeColumnSedimentThicknessMeters(columns, cellIndex, cellArea);
                 if (coverThickness > 0.0 && rawRockDepth > coverThickness) {
-                    const double carbonDioxidePressure = columns.parameters.enableAtmosphere
-                                                             ? columns.atmosphere.carbonDioxidePartialPressurePascals
-                                                             : 0.0;
-                    const double surfaceLithology = evaluateColumnLithologyErodibilityMultiplier(
-                        columns, cellIndex, cellArea, 0.0, carbonDioxidePressure);
+                    const double surfaceLithology = workspace.fluvialSurfaceLithologyMultiplier[cellIndex];
                     const double basementLithology =
                         evaluateCrystallineBasementErodibilityMultiplier(columns, cellIndex);
                     rawRockDepth = integrateTwoLayerCoverOverBasementDepthMeters(rawRockDepth, coverThickness,

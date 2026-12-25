@@ -107,6 +107,7 @@ struct ResolvedMultiscaleBaseContext {
     SurfaceProcessPointSample processSample{};
     bool hasNearbyWater = false;
     double waterSurfaceElevationMeters = 0.0;
+    double wetWeightSum = 0.0;
     double wetDomainWeight = 0.0;
     double significantWaveHeightMeters = 0.0;
 };
@@ -147,6 +148,7 @@ struct ResolvedMultiscaleBaseContext {
         if (wetBasin.valid) {
             context.hasNearbyWater = true;
             context.waterSurfaceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;
+            context.wetWeightSum = wetBasin.wetWeightSum;
             context.wetDomainWeight = wetBasin.wetDomainWeight;
             context.significantWaveHeightMeters = interpolateWetCornerSignificantWaveHeightMeters(
                 *inputs.hydrosphere, inputs.vertexCellIndices, wetBasin.activeBasinWeights, wetBasin.wetWeightSum);

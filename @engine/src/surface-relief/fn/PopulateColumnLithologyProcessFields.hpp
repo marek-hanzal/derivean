@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 
@@ -13,12 +14,16 @@
 
 namespace derivean::engine::surfaceExplorer::detail {
 
-// Bulk rock densities [kg/m^3] and CaCO3/CO2 stoichiometric mass ratio used to project conserved column rock-cycle
-// masses into surface relief thickness fields (Sclater & Christie 1980; Morse & Mackenzie 1990; docs/credits.md).
-inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2'550.0;
-inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2'400.0;
-inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2'710.0;
-inline constexpr double calciumCarbonateToCarbonDioxideMassRatio = 100.0869 / 44.0095;
+// Bulk rock densities [kg/m^3] and CaCO3/CO2 stoichiometric mass ratio imported from single-source-of-truth simulation
+// lithology constants (Sclater & Christie 1980; Morse & Mackenzie 1990; docs/credits.md).
+inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter =
+    simulation::planetColumns::coarseSiliciclasticDensityKilogramsPerCubicMeter;
+inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter =
+    simulation::planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
+inline constexpr double carbonateRockDensityKilogramsPerCubicMeter =
+    simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
+inline constexpr double calciumCarbonateToCarbonDioxideMassRatio =
+    simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
 inline constexpr double maximumColumnEvaporiteThicknessMeters = 120.0;
 inline constexpr double maximumColumnVolcanicEdificeThicknessMeters = 12'000.0;
 inline constexpr double maximumColumnGlacialErosionDepthMeters = 6'000.0;

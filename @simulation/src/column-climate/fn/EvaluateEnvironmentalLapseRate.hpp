@@ -11,10 +11,12 @@
 
 namespace derivean::simulation::columnClimate {
 
-// Equilibrium terrestrial snow/ice cover and temperate/polar glacier cover fractions in [0, 1].
+// Equilibrium terrestrial snow/ice cover, temperate/polar glacier cover fractions in [0, 1], and net positive snowfall
+// mass balance [m/s] (water-equivalent) for subglacial ice discharge.
 struct TerrestrialCryosphereEquilibrium {
     float equilibriumSnowIceFraction = 0.0f;
     float equilibriumGlacierFraction = 0.0f;
+    double netSnowfallMassBalanceMetersPerSecond = 0.0;
 };
 
 // Mass-weighted atmospheric constant-pressure specific heat capacity c_p [J/(kg*K)] from committed gas species.
@@ -151,6 +153,8 @@ struct TerrestrialCryosphereEquilibrium {
 
     equilibrium.equilibriumSnowIceFraction = static_cast<float>(snowFraction);
     equilibrium.equilibriumGlacierFraction = static_cast<float>(glacierFraction);
+    equilibrium.netSnowfallMassBalanceMetersPerSecond =
+        equilibrium.equilibriumGlacierFraction > 0.0f ? std::max(0.0, snowfallRate - totalAblationRate) : 0.0;
     return equilibrium;
 }
 

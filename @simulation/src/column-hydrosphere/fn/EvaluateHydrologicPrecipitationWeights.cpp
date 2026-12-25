@@ -140,21 +140,8 @@ void distributeAtmosphericPrecipitationMass(
                 const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
                     surfaceTemperature, grossRate, potentialRate);
                 erosionClimateOut->equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
-                if (cryosphere.equilibriumGlacierFraction > 0.0F) {
-                    const double snowfallFraction =
-                        1.0 - math::evaluateSmoothStep(cryosphereSnowfallTransitionLowerKelvin,
-                                                       cryosphereSnowfallTransitionUpperKelvin, surfaceTemperature);
-                    const double snowfallRate = grossRate * snowfallFraction;
-                    const double meltExcessKelvin = std::max(0.0, surfaceTemperature - cryosphereAnnualMeltOnsetKelvin);
-                    const double meltRate =
-                        cryosphereDegreeDayMeltRateMetersPerSecondKelvin * meltExcessKelvin *
-                        math::evaluateSmoothStep(cryosphereAnnualMeltRampLowerKelvin,
-                                                 cryosphereAnnualMeltRampUpperKelvin, surfaceTemperature);
-                    const double totalAblation =
-                        std::max(0.0, potentialRate) + meltRate + cryosphereMechanicalAblationFloorMetersPerSecond;
-                    erosionClimateOut->snowfallMassBalanceMetersPerSecond[cellIndex] =
-                        std::max(0.0, snowfallRate - totalAblation);
-                }
+                erosionClimateOut->snowfallMassBalanceMetersPerSecond[cellIndex] =
+                    cryosphere.netSnowfallMassBalanceMetersPerSecond;
             }
         }
         erosionClimateOut->valid = true;

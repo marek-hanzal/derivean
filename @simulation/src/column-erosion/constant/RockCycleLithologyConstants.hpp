@@ -58,7 +58,7 @@ inline constexpr double evaporiteBrineFreezingTemperatureKelvin = 268.0;
 // 350:193-195), and Cuffey & Paterson (2010) regional-scale subglacial abrasion/quarrying and marine fjord flotation
 // grounding constants. Regional cell-mean K_g = 2.0e-8 yr/m (accounting for valley-trough width fraction within macro
 // Voronoi cells) reproduces ~0.1-0.3 mm/yr alpine granite denudation, ~1-3 mm/yr fractured coastal fjord incision, and
-// ~0.005 mm/yr cratonic shield erosion while capping cell-mean marine overdeepening at 700 m below sea level.
+// ~0.005 mm/yr cratonic shield erosion while capping cell-mean marine overdeepening at 450 m below sea level.
 inline constexpr double glacierIceDensityKilogramsPerCubicMeter = 917.0;
 inline constexpr double glacierFlotationGroundingDepthRatio =
     glacierIceDensityKilogramsPerCubicMeter / columnHydrosphere::referenceSeawaterDensityKilogramsPerCubicMeter;
@@ -68,7 +68,6 @@ inline constexpr double maximumPlasticGlacierThicknessMeters = 3'000.0;
 inline constexpr double minimumGlacierSlopeForPlasticThickness = 0.004;
 inline constexpr double glacierDrivingReliefLowerMeters = 200.0;
 inline constexpr double glacierDrivingReliefUpperMeters = 900.0;
-inline constexpr double minimumActiveGlacierCoverFraction = 0.05;
 inline constexpr double glacierOutletFluxPresenceScaleMetersPerSecond = 0.05 / chronology::secondsPerJulianYear;
 inline constexpr double glacierTemperateSlidingLowerTemperatureKelvin = 245.0;
 inline constexpr double glacierTemperateSlidingUpperTemperatureKelvin = 266.0;

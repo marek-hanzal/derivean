@@ -14,8 +14,8 @@ namespace derivean::simulation::planetColumns {
 inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
 inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
     calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
-inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2650.0;
-inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2450.0;
+inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2'550.0;
+inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2'400.0;
 inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2710.0;
 inline constexpr double evaporiteSaltDensityKilogramsPerCubicMeter = 2160.0;
 

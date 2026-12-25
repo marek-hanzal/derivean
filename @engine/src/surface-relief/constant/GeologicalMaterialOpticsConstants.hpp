@@ -64,7 +64,6 @@ inline constexpr float humidAlluvialLoamRoughness = 0.74f;
 inline constexpr float humidAlluvialLoamGrainScale = 0.22f;
 
 inline constexpr glm::vec3 aridEvaporitePlayaAlbedoRgb{0.68f, 0.655f, 0.615f};
-inline constexpr float aridEvaporitePlayaRoughness = 0.52f;
 inline constexpr float aridEvaporitePlayaGrainScale = 0.05f;
 
 inline constexpr glm::vec3 deflationIronLagAlbedoRgb{0.135f, 0.108f, 0.092f};

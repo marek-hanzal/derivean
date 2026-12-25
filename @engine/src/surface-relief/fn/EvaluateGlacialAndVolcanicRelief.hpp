@@ -21,8 +21,8 @@ struct GlacialAndVolcanicReliefQuery {
     double preElevationMeters = 0.0;
     double macroBaseElevationMeters = 0.0;
     double waterSurfaceElevationMeters = 0.0;
-    bool hasNearbyWater = false;
-    bool hasAtmosphere = false;
+    double wetWeightSum = 0.0;
+    double wetDomainWeight = 0.0;
     double environmentalLapseRateKelvinPerMeter = 0.0;
     double surfaceTemperatureKelvin = 288.0;
     double liquidMassFraction = 0.0;
