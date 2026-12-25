@@ -1,6 +1,5 @@
 #pragma once
 
-#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -10,15 +9,12 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Stoichiometric CaCO3 / CO2 mass ratio (100.0869 / 44.0095 ~= 2.27421) and reference lithology bulk densities
-// (Morse & Mackenzie 1990; Sclater & Christie 1980; Warren 2010; Paola, Heller & Angevine 1992).
-inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
-inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
-    calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
+// Reference lithology bulk densities (Sclater & Christie 1980; Warren 2010; Paola, Heller & Angevine 1992).
+// Carbonate constants (calciumCarbonateMolarMassKilogramsPerMole, stoichiometricCarbonateMassPerCarbonDioxideMass,
+// carbonateRockDensityKilogramsPerCubicMeter) are canonically defined in SyncBiogenicCarbonateSubpartition.hpp.
 inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2'550.0;
 inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2'400.0;
 inline constexpr double soilRegolithDensityKilogramsPerCubicMeter = 1'450.0;
-inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2710.0;
 inline constexpr double evaporiteSaltDensityKilogramsPerCubicMeter = 2160.0;
 
 // Paola, Heller & Angevine (1992) crystalline-basement mechanical clastic sorting bounds:

@@ -1,4 +1,4 @@
-// Cohesive core unit test suite (496 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
+// Cohesive core unit test suite (527 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
 // volcanic edifices, evaporite playas, and Hallet glacial fjord overdeepening.
 #include "RockCycleTestHelpers.hpp"
 #include "SimulationTestSupport.hpp"
@@ -240,6 +240,37 @@ void checkGlacialDenudationMonotonicity(int& failures) {
     requireSimulationCondition(
         failures, snowDepths[0U] > 0.0 && snowMonotonic,
         "Hallet glacial denudation is strictly monotonic across snowfall balance 0.005..1.0 m/yr");
+
+    // Two-layer soil-mantled granite throttling: thin pedogenic soil cover (20 m) must NOT cause basement overshoot.
+    constexpr double soilCoverMeters = 20.0;
+    const auto measureSoilMantledGlacialDepthMeters = [&](double soilThicknessMeters) {
+        auto columns = baseColumns;
+        const double area = columns.grid->cellAreasSquareMeters[0U];
+        columns.soilRegolithMassKilograms[0U] =
+            soilThicknessMeters * area * planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+        columnHydrosphere::HydrosphereErosionClimateContext climate{};
+        climate.subBoilingMask.assign(cellCount, 1U);
+        climate.grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+        climate.potentialEvaporationMetersPerSecond.assign(cellCount, 0.0);
+        climate.equilibriumGlacierFraction.assign(cellCount, 0.0F);
+        climate.snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+        climate.equilibriumGlacierFraction[0U] = 0.90F;
+        climate.snowfallMassBalanceMetersPerSecond[0U] = 0.80 / chronology::secondsPerJulianYear;
+        climate.valid = true;
+        const time::PhysicalInterval longInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
+        };
+        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, longInterval, climate, {}));
+        return columns.glacialErosionDepthMeters[0U];
+    };
+    const double bareGraniteGlacialDepth = measureSoilMantledGlacialDepthMeters(0.0);
+    const double soilMantledGlacialDepth = measureSoilMantledGlacialDepthMeters(soilCoverMeters);
+    requireSimulationCondition(
+        failures,
+        bareGraniteGlacialDepth > 25.0 && soilMantledGlacialDepth > bareGraniteGlacialDepth &&
+            soilMantledGlacialDepth <= soilCoverMeters + bareGraniteGlacialDepth * 1.001,
+        "Soil-mantled glacial abrasion throttles cleanly to crystalline basement without overshooting soil depth");
 }
 
 void checkLithologyContrastAndDiagenesis(int& failures) {

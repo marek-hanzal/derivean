@@ -84,8 +84,9 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     }
 
     if (bioturbationCandidate) {
-        const BioturbationCreepStepResult bioturbation = evaluateColumnBioturbationCreep(
-            columns, *compactGeometry, durationSeconds, cellChunkSize, edgeChunkSize, workspace, workQueue);
+        const BioturbationCreepStepResult bioturbation =
+            evaluateColumnBioturbationCreep(columns, *compactGeometry, durationSeconds, cellChunkSize, edgeChunkSize,
+                                            workspace, workQueue, &climateContext);
         summary.bioturbationTransportedSoilMassKilograms = bioturbation.transportedSoilMassKilograms;
         summary.activeBioturbationEdgeCount = bioturbation.activeEdgeCount;
         if (bioturbation.transportedSoilMassKilograms > 0.0) {

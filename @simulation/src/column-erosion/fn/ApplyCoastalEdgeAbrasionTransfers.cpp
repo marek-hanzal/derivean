@@ -42,6 +42,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 if (!(outgoingMass > 0.0)) {
                     workspace.cellDonorLimiter[cellIndex] = 0.0;
                     workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[cellIndex] = 0.0;
+                    workspace.cellDonorSoilStripRatio[cellIndex] = 0.0;
                     workspace.cellDonorCoverStripRatio[cellIndex] = 0.0;
                     continue;
                 }
@@ -65,11 +66,22 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                         ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
                         : 0.0;
                 const double totalLimitedOutgoing = outgoingMass * limiter;
+                const double donorSoilMass =
+                    (cellIndex < columns.soilRegolithMassKilograms.size() &&
+                     columns.soilRegolithMassKilograms[cellIndex] > 0.0)
+                        ? std::min(columns.soilRegolithMassKilograms[cellIndex], geometry.silicateMassKilograms)
+                        : 0.0;
+                const double soilRemovedTotal = std::min(totalLimitedOutgoing, donorSoilMass);
+                workspace.cellDonorSoilStripRatio[cellIndex] =
+                    (totalLimitedOutgoing > 0.0 && soilRemovedTotal > 0.0)
+                        ? std::clamp(soilRemovedTotal / totalLimitedOutgoing, 0.0, 1.0)
+                        : 0.0;
+                const double postSoilOutgoing = std::max(0.0, totalLimitedOutgoing - soilRemovedTotal);
                 const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
                                                            columns.fineSiliciclasticMassKilograms[cellIndex],
-                                                       geometry.silicateMassKilograms);
+                                                       std::max(0.0, geometry.silicateMassKilograms - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
-                    totalLimitedOutgoing > 0.0 ? std::clamp(donorCoverMass / totalLimitedOutgoing, 0.0, 1.0) : 0.0;
+                    postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
             }
         });
 
@@ -104,10 +116,16 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 const double movedSilicate = movedBasalt + movedFelsic;
                 const double movedEnergy = movedSilicate * workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[donor];
                 const double movedCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[donor] * fraction;
+                const double donorSoilStripRatio = workspace.cellDonorSoilStripRatio[donor];
+                const double removedSoil = donorSoilStripRatio > 0.0 ? (movedSilicate * donorSoilStripRatio) : 0.0;
+                const double remainingSilicate =
+                    removedSoil > 0.0 ? std::max(0.0, movedSilicate - removedSoil) : movedSilicate;
                 const auto detachment = planetColumns::evaluateEdgeProportionSiliciclasticDetachment(
                     donorBasalt, donorFelsic, columns.coarseSiliciclasticMassKilograms[donor],
                     columns.fineSiliciclasticMassKilograms[donor], workspace.cellDonorCoverStripRatio[donor],
-                    movedSilicate, coastalCoarseSortingEnergyFactor, 0.0);
+                    remainingSilicate, coastalCoarseSortingEnergyFactor, 0.0);
+                const double receiverFine = removedSoil > 0.0 ? (detachment.transportedFineKilograms + removedSoil)
+                                                              : detachment.transportedFineKilograms;
                 const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
                 const auto donorGeometry = evaluateColumnSilicateErosionGeometry(columns, donor, donorArea);
                 const double erodedDepth =
@@ -123,7 +141,8 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                     .donorRemovedCoarseKilograms = detachment.donorRemovedCoarseKilograms,
                     .donorRemovedFineKilograms = detachment.donorRemovedFineKilograms,
                     .receiverAddedCoarseKilograms = detachment.transportedCoarseKilograms,
-                    .receiverAddedFineKilograms = detachment.transportedFineKilograms,
+                    .receiverAddedFineKilograms = receiverFine,
+                    .donorRemovedSoilKilograms = removedSoil,
                     .donorErodedRockDepthMeters = erodedDepth,
                 };
                 world::accumulate(chunkMassSum, movedSilicate);
@@ -157,6 +176,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 double deltaEnergy = 0.0;
                 double deltaCoarse = 0.0;
                 double deltaFine = 0.0;
+                double deltaSoil = 0.0;
                 double deltaCarbonate = 0.0;
                 double depositedFreshSediment = 0.0;
                 double erodedRockDepth = 0.0;
@@ -176,6 +196,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                         deltaEnergy -= edgeTransfer.crustInternalEnergyJoules;
                         deltaCoarse -= edgeTransfer.donorRemovedCoarseKilograms;
                         deltaFine -= edgeTransfer.donorRemovedFineKilograms;
+                        deltaSoil -= edgeTransfer.donorRemovedSoilKilograms;
                         deltaCarbonate -= edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
                         erodedRockDepth += edgeTransfer.donorErodedRockDepthMeters;
                     } else {
@@ -193,7 +214,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 }
                 commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
                                                       deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
-                                                      erodedRockDepth);
+                                                      erodedRockDepth, 0.0, deltaSoil);
             }
         });
     return result;

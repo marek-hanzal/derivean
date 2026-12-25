@@ -15,12 +15,17 @@
 namespace derivean::simulation::columnErosion {
 namespace {
 
-[[nodiscard]] bool isDrySolidBioturbationColumn(const planetColumns::PlanetColumns& columns,
-                                                std::uint32_t cellIndex) noexcept {
+[[nodiscard]] bool isDrySolidBioturbationColumn(
+    const planetColumns::PlanetColumns& columns,
+    const columnHydrosphere::HydrosphereErosionClimateContext* climateContext, std::uint32_t cellIndex) noexcept {
+    const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+    const double cryosphereCover =
+        detail::computeEffectiveBioturbationCryosphereCover(columns, climateContext, cellIndex);
     return !(columns.waterMassKilograms[cellIndex] > 0.0) &&
-           columns.surfaceTemperatureKelvin[cellIndex] < bioturbationHotCrustCutoffTemperatureKelvin &&
+           surfaceTemperature > fluvialFrozenRunoffLowerTemperatureKelvin &&
+           surfaceTemperature < bioturbationHotCrustCutoffTemperatureKelvin &&
            columns.surfaceLiquidFraction[cellIndex] <= bioturbationMoltenCrustCutoffLiquidFraction &&
-           columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex) > 0.0;
+           cryosphereCover < 1.0 && columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex) > 0.0;
 }
 
 [[nodiscard]] double computeOutgoingCellSoilMassKilograms(const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -45,7 +50,7 @@ namespace {
 BioturbationCreepStepResult evaluateColumnBioturbationCreep(
     planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     double durationSeconds, std::size_t cellChunkSize, std::size_t edgeChunkSize, ColumnErosionWorkspace& workspace,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const columnHydrosphere::HydrosphereErosionClimateContext* climateContext) {
     BioturbationCreepStepResult result{};
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -72,7 +77,8 @@ BioturbationCreepStepResult evaluateColumnBioturbationCreep(
                 const double elevationDifference = columns.elevationMeters[first] - columns.elevationMeters[second];
                 if (!(std::abs(elevationDifference) > minimumFluvialRoutingElevationDropMeters) ||
                     !(metrics.centerDistanceMeters > 0.0) || !(metrics.edgeLengthMeters > 0.0) ||
-                    !isDrySolidBioturbationColumn(columns, first) || !isDrySolidBioturbationColumn(columns, second)) {
+                    !isDrySolidBioturbationColumn(columns, climateContext, first) ||
+                    !isDrySolidBioturbationColumn(columns, climateContext, second)) {
                     workspace.edgeRawSignedMassKilograms[edgeIndex] = 0.0;
                     continue;
                 }
@@ -90,8 +96,14 @@ BioturbationCreepStepResult evaluateColumnBioturbationCreep(
                 const double donorSoilThickness =
                     columns.soilRegolithMassKilograms[donor] /
                     (donorArea * planetColumns::soilRegolithDensityKilogramsPerCubicMeter);
+                const double donorCryosphereCover =
+                    detail::computeEffectiveBioturbationCryosphereCover(columns, climateContext, donor);
+                const double unfrozenFactor = math::evaluateSmoothStep(fluvialFrozenRunoffLowerTemperatureKelvin,
+                                                                       fluvialFrozenRunoffUpperTemperatureKelvin,
+                                                                       columns.surfaceTemperatureKelvin[donor]);
                 const double diffusivity = evaluateBioturbationEffectiveDiffusivitySquareMetersPerSecond(
-                    donorBiomassDensity, donorSoilThickness, oxygenPartialPressurePascals);
+                                               donorBiomassDensity, donorSoilThickness, oxygenPartialPressurePascals) *
+                                           unfrozenFactor * (1.0 - donorCryosphereCover);
                 if (!(diffusivity > 0.0)) {
                     workspace.edgeRawSignedMassKilograms[edgeIndex] = 0.0;
                     continue;

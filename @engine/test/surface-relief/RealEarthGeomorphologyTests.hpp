@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral + groundcover + reef optics regression suite (1,139 lines).
+// volcanic morphology, continuity/taper, and USGS mineral + groundcover + reef optics regression suite (1,265 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -1104,14 +1104,140 @@ template <typename Evaluator>
                                        fossilCliffOptics.matteAlbedoRgb.g > 0.47f &&
                                        fossilCliffOptics.matteAlbedoRgb.r > abioticCliffOptics.matteAlbedoRgb.r + 0.08f;
 
-    if (!shallowReefBrightIvory || !deepPelagicUnchanged || !fossilCliffBrightened) {
+    // 4. Shoreline C1 continuity across z = 0 (-1e-3 m vs 0 m vs +1e-3 m) for both submerged coral seabed and
+    //    exposed reef limestone rock, plus exact wetDomainWeight == 0 suppression.
+    auto shorelineShallowZero = shallowReefQuery;
+    shorelineShallowZero.localElevationMeters = 0.0;
+    shorelineShallowZero.macroBaseElevationMeters = 0.0;
+    shorelineShallowZero.heightAboveWaterlineMeters = 0.0;
+    auto shorelineShallowMinusMillimeter = shorelineShallowZero;
+    shorelineShallowMinusMillimeter.localElevationMeters = -1.0e-3;
+    shorelineShallowMinusMillimeter.macroBaseElevationMeters = -1.0e-3;
+    shorelineShallowMinusMillimeter.heightAboveWaterlineMeters = -1.0e-3;
+    const auto shorelineShallowZeroOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineShallowZero);
+    const auto shorelineShallowMinusOptics =
+        surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineShallowMinusMillimeter);
+
+    auto dryDomainSubmergedQuery = shallowReefQuery;
+    dryDomainSubmergedQuery.wetDomainWeight = 0.0;
+    auto dryDomainBareQuery = dryDomainSubmergedQuery;
+    dryDomainBareQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto dryDomainSubmergedOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(dryDomainSubmergedQuery);
+    const auto dryDomainBareOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(dryDomainBareQuery);
+
+    auto shorelineCliffBelow = fossilCliffQuery;
+    shorelineCliffBelow.hasNearbyWetBasin = true;
+    shorelineCliffBelow.wetDomainWeight = 1.0;
+    shorelineCliffBelow.isSubmerged = true;
+    shorelineCliffBelow.localElevationMeters = -1.0e-3;
+    shorelineCliffBelow.macroBaseElevationMeters = -1.0e-3;
+    shorelineCliffBelow.heightAboveWaterlineMeters = -1.0e-3;
+    shorelineCliffBelow.landform.seaCliffExposureWeight = 0.0f;
+    shorelineCliffBelow.landform.exposedBedrockBoost = 1.0f;
+    shorelineCliffBelow.landform.sedimentaryBedResistance = 1.0f;
+    shorelineCliffBelow.process.carbonateThicknessMeters = 120.0f;
+    shorelineCliffBelow.process.biogenicCarbonateThicknessMeters = 25.0f;
+    auto shorelineCliffAtZero = shorelineCliffBelow;
+    shorelineCliffAtZero.localElevationMeters = 0.0;
+    shorelineCliffAtZero.macroBaseElevationMeters = 0.0;
+    shorelineCliffAtZero.heightAboveWaterlineMeters = 0.0;
+    auto shorelineCliffAbove = shorelineCliffBelow;
+    shorelineCliffAbove.isSubmerged = false;
+    shorelineCliffAbove.localElevationMeters = 1.0e-3;
+    shorelineCliffAbove.macroBaseElevationMeters = 1.0e-3;
+    shorelineCliffAbove.heightAboveWaterlineMeters = 1.0e-3;
+    const auto shorelineCliffBelowOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineCliffBelow);
+    const auto shorelineCliffZeroOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineCliffAtZero);
+    const auto shorelineCliffAboveOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineCliffAbove);
+    const bool shorelineContinuous =
+        glm::length(shorelineShallowMinusOptics.matteAlbedoRgb - shorelineShallowZeroOptics.matteAlbedoRgb) < 1.0e-4f &&
+        glm::length(shorelineCliffBelowOptics.matteAlbedoRgb - shorelineCliffZeroOptics.matteAlbedoRgb) < 1.0e-4f &&
+        glm::length(shorelineCliffBelowOptics.matteAlbedoRgb - shorelineCliffAboveOptics.matteAlbedoRgb) < 1.0e-4f &&
+        dryDomainSubmergedOptics.matteAlbedoRgb.r < shallowReefOptics.matteAlbedoRgb.r - 0.30f &&
+        glm::length(dryDomainSubmergedOptics.matteAlbedoRgb - dryDomainBareOptics.matteAlbedoRgb) < 0.02f;
+
+    // 5. C1 depth falloff across 65 m photic cutoff (64.9 m vs 65.0 m vs 65.1 m).
+    auto cutoffInsideQuery = shallowReefQuery;
+    cutoffInsideQuery.localElevationMeters = -64.9;
+    cutoffInsideQuery.macroBaseElevationMeters = -64.9;
+    cutoffInsideQuery.heightAboveWaterlineMeters = -64.9;
+    auto cutoffBoundaryQuery = cutoffInsideQuery;
+    cutoffBoundaryQuery.localElevationMeters = -65.0;
+    cutoffBoundaryQuery.macroBaseElevationMeters = -65.0;
+    cutoffBoundaryQuery.heightAboveWaterlineMeters = -65.0;
+    auto cutoffOutsideQuery = cutoffInsideQuery;
+    cutoffOutsideQuery.localElevationMeters = -65.1;
+    cutoffOutsideQuery.macroBaseElevationMeters = -65.1;
+    cutoffOutsideQuery.heightAboveWaterlineMeters = -65.1;
+    auto cutoffBareQuery = cutoffBoundaryQuery;
+    cutoffBareQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto cutoffInsideOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(cutoffInsideQuery);
+    const auto cutoffBoundaryOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(cutoffBoundaryQuery);
+    const auto cutoffOutsideOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(cutoffOutsideQuery);
+    const auto cutoffBareOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(cutoffBareQuery);
+    const bool depthCutoffContinuous =
+        glm::length(cutoffInsideOptics.matteAlbedoRgb - cutoffBoundaryOptics.matteAlbedoRgb) < 1.0e-4f &&
+        glm::length(cutoffBoundaryOptics.matteAlbedoRgb - cutoffOutsideOptics.matteAlbedoRgb) < 1.0e-5f &&
+        glm::length(cutoffBoundaryOptics.matteAlbedoRgb - cutoffBareOptics.matteAlbedoRgb) < 1.0e-5f;
+
+    // 6. Muddy-shelf suppression (150 m fine mud buries coral seabed) and thick siliciclastic canyon non-overwrite.
+    auto muddyShelfQuery = shallowReefQuery;
+    muddyShelfQuery.process.fineSiliciclasticThicknessMeters = 150.0f;
+    auto muddyShelfBareQuery = muddyShelfQuery;
+    muddyShelfBareQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto muddyShelfOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(muddyShelfQuery);
+    const auto muddyShelfBareOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(muddyShelfBareQuery);
+    const bool muddyShelfSuppressed =
+        glm::length(muddyShelfOptics.matteAlbedoRgb - muddyShelfBareOptics.matteAlbedoRgb) < 0.01f &&
+        muddyShelfOptics.matteAlbedoRgb.r < shallowReefOptics.matteAlbedoRgb.r - 0.25f;
+
+    auto buriedCanyonQuery = fossilCliffQuery;
+    buriedCanyonQuery.process.coarseSiliciclasticThicknessMeters = 600.0f;
+    buriedCanyonQuery.process.fineSiliciclasticThicknessMeters = 300.0f;
+    auto buriedCanyonAbioticQuery = buriedCanyonQuery;
+    buriedCanyonAbioticQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto buriedCanyonOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(buriedCanyonQuery);
+    const auto buriedCanyonAbioticOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(buriedCanyonAbioticQuery);
+    const bool buriedCanyonPreserved =
+        glm::length(buriedCanyonOptics.matteAlbedoRgb - buriedCanyonAbioticOptics.matteAlbedoRgb) < 0.01f;
+
+    // 7. Dense vegetation and alpine/polar snowpack cleanly cover uplifted gentle fossil reef plateaus.
+    auto vegetatedFossilPlateauQuery = fossilCliffQuery;
+    vegetatedFossilPlateauQuery.localSlopeMagnitudeOverride = 0.03;
+    vegetatedFossilPlateauQuery.landform.seaCliffExposureWeight = 0.0f;
+    vegetatedFossilPlateauQuery.landform.exposedBedrockBoost = 0.0f;
+    vegetatedFossilPlateauQuery.process.grossPrecipitationMetersPerSecond = 3.5e-8f;
+    vegetatedFossilPlateauQuery.process.budykoAridityIndex = 0.65f;
+    vegetatedFossilPlateauQuery.process.soilThicknessMeters = 0.90f;
+    vegetatedFossilPlateauQuery.process.vegetationBiomassKilogramsPerSquareMeter = 12.0f;
+    const auto vegetatedFossilPlateau = surfaceExplorer::evaluateGeologicalSurfaceOptics(vegetatedFossilPlateauQuery);
+    const bool vegetationNonOverride =
+        vegetatedFossilPlateau.applied &&
+        vegetatedFossilPlateau.matteAlbedoRgb.g > vegetatedFossilPlateau.matteAlbedoRgb.r * 1.20f &&
+        vegetatedFossilPlateau.matteAlbedoRgb.g > vegetatedFossilPlateau.matteAlbedoRgb.b * 1.20f &&
+        vegetatedFossilPlateau.opticalProperties.roughness >= 0.88f;
+
+    auto snowFossilPlateauQuery = vegetatedFossilPlateauQuery;
+    snowFossilPlateauQuery.surfaceTemperatureKelvin = 262.0;
+    snowFossilPlateauQuery.process.soilThicknessMeters = 0.0f;
+    snowFossilPlateauQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    snowFossilPlateauQuery.process.equilibriumSnowIceFraction = 0.95f;
+    const auto snowFossilPlateau = surfaceExplorer::evaluateGeologicalSurfaceOptics(snowFossilPlateauQuery);
+    const bool snowNonOverride = snowFossilPlateau.applied &&
+                                 snowFossilPlateau.opticalProperties.snowIceCover > 0.80f &&
+                                 snowFossilPlateau.matteAlbedoRgb.b > snowFossilPlateau.matteAlbedoRgb.r &&
+                                 snowFossilPlateau.matteAlbedoRgb.b > 0.75f;
+
+    if (!shallowReefBrightIvory || !deepPelagicUnchanged || !fossilCliffBrightened || !shorelineContinuous ||
+        !depthCutoffContinuous || !muddyShelfSuppressed || !buriedCanyonPreserved || !vegetationNonOverride ||
+        !snowNonOverride) {
         std::fprintf(stderr,
                      "[FAIL] RealEarthGeomorphologyTests: biogenic reef/fossil optics check failed "
-                     "(shallowIvory=%d r=%.3f bareR=%.3f deepUnchanged=%d fossilCliff=%d cliffR=%.3f abioticR=%.3f)\n",
-                     shallowReefBrightIvory ? 1 : 0, static_cast<double>(shallowReefOptics.matteAlbedoRgb.r),
-                     static_cast<double>(bareSubmergedOptics.matteAlbedoRgb.r), deepPelagicUnchanged ? 1 : 0,
-                     fossilCliffBrightened ? 1 : 0, static_cast<double>(fossilCliffOptics.matteAlbedoRgb.r),
-                     static_cast<double>(abioticCliffOptics.matteAlbedoRgb.r));
+                     "(shallowIvory=%d deepUnchanged=%d fossilCliff=%d shoreline=%d cutoff=%d muddy=%d "
+                     "buriedCanyon=%d vegetation=%d snow=%d)\n",
+                     shallowReefBrightIvory ? 1 : 0, deepPelagicUnchanged ? 1 : 0, fossilCliffBrightened ? 1 : 0,
+                     shorelineContinuous ? 1 : 0, depthCutoffContinuous ? 1 : 0, muddyShelfSuppressed ? 1 : 0,
+                     buriedCanyonPreserved ? 1 : 0, vegetationNonOverride ? 1 : 0, snowNonOverride ? 1 : 0);
         return false;
     }
     return true;

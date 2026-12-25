@@ -7,6 +7,7 @@
 #include "surface-relief/schema/GeologicalSurfaceOpticsSample.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
 
@@ -43,10 +44,17 @@ namespace derivean::engine::surfaceExplorer::detail {
     if (biogenicCarbonateMeters > 1.0e-4 && waterDepthMeters > 0.0 &&
         waterDepthMeters < submergedReefOpticsCutoffDepthMeters) {
         const double reefThicknessWeight = simulation::math::evaluateSmoothStep(0.2, 8.0, biogenicCarbonateMeters);
+        const double shorelineEntryWeight = simulation::math::evaluateSmoothStep(0.0, 1.5, waterDepthMeters);
         const double photicDepthWeight =
             1.0 - simulation::math::evaluateSmoothStep(submergedReefOpticsFullDepthMeters,
                                                        submergedReefOpticsCutoffDepthMeters, waterDepthMeters);
-        const double reefSeabedBlend = std::clamp(0.92 * reefThicknessWeight * photicDepthWeight, 0.0, 0.92);
+        const double wetDomainGate = std::clamp(query.wetDomainWeight, 0.0, 1.0);
+        const double fineSiliciclasticMeters =
+            std::max(0.0, static_cast<double>(query.process.fineSiliciclasticThicknessMeters));
+        const double mudClearance = std::exp(-std::min(fineSiliciclasticMeters / 25.0, 40.0));
+        const double reefSeabedBlend = std::clamp(0.92 * reefThicknessWeight * shorelineEntryWeight *
+                                                      photicDepthWeight * wetDomainGate * mudClearance,
+                                                  0.0, 0.92);
         seabedAlbedo = glm::mix(seabedAlbedo, biogenicReefCoralSandAlbedoRgb, static_cast<float>(reefSeabedBlend));
         seabedRoughness = mixScalar(seabedRoughness, biogenicReefCoralSandRoughness, reefSeabedBlend);
         seabedGrainScale = mixScalar(seabedGrainScale, biogenicReefCoralSandGrainScale, reefSeabedBlend);

@@ -198,7 +198,7 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                      geometry.silicateExposureFraction * durationSeconds) /
                     keelResistance;
                 const double rawRockDepth = integrateTwoLayerCoverOverBasementDepthMeters(
-                    rawUncappedDepth, planetColumns::computeColumnSedimentThicknessMeters(columns, cellIndex, cellArea),
+                    rawUncappedDepth, computeColumnSurficialCoverThicknessMeters(columns, cellIndex, cellArea),
                     lithologyFactor, basementLithology);
                 const double rawElevationDrop = rawRockDepth * geometry.airyBuoyancyFactor;
                 const double cappedElevationDrop =

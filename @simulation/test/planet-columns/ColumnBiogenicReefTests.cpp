@@ -1,10 +1,11 @@
 // Cohesive biogenic coral-reef calcification, pelagic calcifier CCD gating, Ferrario et al. (2014) coastal wave-power
-// attenuation, uplifted fossil limestone preservation, exact sub-partition closure, and 1T==4T parity (620 lines).
+// attenuation, uplifted fossil limestone preservation, exact sub-partition closure, and 1T==4T parity (680 lines).
 #include "planet-columns/ColumnBiogenicReefTests.hpp"
 
 #include "SimulationTestSupport.hpp"
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
@@ -244,16 +245,23 @@ void checkSpatialBiogenicCarbonateSelectivityAndZeroControls(int& failures) {
               anoxicAbioticReference.crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
     columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(anoxicAbioticReference, depositMass, 0.0, 0.0);
 
+    auto disabledAtmospherePlanet = columns;
+    disabledAtmospherePlanet.parameters.enableAtmosphere = false;
+    disabledAtmospherePlanet.atmosphere.crustCarbonateCarbonDioxideMassKilograms = depositMass;
+    columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(disabledAtmospherePlanet, depositMass, 0.0, 0.0);
+
     requireSimulationCondition(
         failures,
         rockCycle::sumVectorCompensated(anoxicPlanet.biogenicCarbonateCarbonDioxideMassKilograms) == 0.0 &&
             rockCycle::sumVectorCompensated(dryMarsPlanet.biogenicCarbonateCarbonDioxideMassKilograms) == 0.0 &&
             rockCycle::sumVectorCompensated(hotVenusPlanet.biogenicCarbonateCarbonDioxideMassKilograms) == 0.0 &&
             rockCycle::sumVectorCompensated(abioticDisabledPlanet.biogenicCarbonateCarbonDioxideMassKilograms) == 0.0 &&
+            rockCycle::sumVectorCompensated(disabledAtmospherePlanet.biogenicCarbonateCarbonDioxideMassKilograms) ==
+                0.0 &&
             rockCycle::bitwiseDoubleVectorsEqual(anoxicPlanet.crustCarbonateCarbonDioxideMassKilograms,
                                                  anoxicAbioticReference.crustCarbonateCarbonDioxideMassKilograms),
-        "Anoxic pre-GOE, dry Mars, hot Venus, and !enableBiosphere produce strictly 0 biogenic carbonate with exact "
-        "abiotic parity");
+        "Anoxic pre-GOE, dry Mars, hot Venus, !enableBiosphere, and !enableAtmosphere produce strictly 0 biogenic "
+        "carbonate with exact abiotic parity");
 }
 
 void checkFerrarioCoastalWaveAttenuationAndParity(int& failures) {
@@ -322,9 +330,8 @@ void checkFerrarioCoastalWaveAttenuationAndParity(int& failures) {
     double addedCarbonateTotal = 0.0;
     for (const std::uint32_t shelfCell : shallowCoastalOceanCells) {
         const double area = grid.cellAreasSquareMeters[shelfCell];
-        const double reefCarbonDioxideMass =
-            (16.0 * area * planetColumns::biogenicCarbonateRockDensityKilogramsPerCubicMeter) /
-            planetColumns::biogenicCarbonateStoichiometricMassRatio;
+        const double reefCarbonDioxideMass = (16.0 * area * planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+                                             planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
         reefShelfColumns.crustCarbonateCarbonDioxideMassKilograms[shelfCell] = reefCarbonDioxideMass;
         reefShelfColumns.biogenicCarbonateCarbonDioxideMassKilograms[shelfCell] = reefCarbonDioxideMass;
         addedCarbonateTotal += reefCarbonDioxideMass;
@@ -601,6 +608,58 @@ void checkUpliftedFossilPreservationAndCoupledConservation(int& failures) {
         "Coupled biogenic-reef step preserves < 1e-13 elemental C/O2/mass/energy conservation and exact 1T==4T parity");
 }
 
+void checkMixedCarbonateAeolianDeflationPreservesBiogenicRatio(int& failures) {
+    auto built = rockCycle::buildBaseRockCyclePlanet(2U, 300.0, true);
+    requireSimulationCondition(failures, built.has_value(), "Mixed-carbonate aeolian deflation planet initializes");
+    if (!built) {
+        return;
+    }
+    auto columns = std::move(*built);
+    const std::uint32_t cellCount = columns.columnCount();
+    constexpr std::uint32_t highlandCell = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double felsicMeters = cellIndex == highlandCell ? 8'000.0 : 0.0;
+        rockCycle::configureColumnCrustAndThermalState(columns, cellIndex, 1'000.0, felsicMeters, 340.0, 300.0);
+        columns.waterMassKilograms[cellIndex] = 0.0;
+        columns.brittleDamage[cellIndex] = 0.95;
+    }
+    constexpr double initialHighlandCarbonate = 1.0e15;
+    constexpr double expectedBiogenicRatio = 0.40;
+    columns.crustCarbonateCarbonDioxideMassKilograms[highlandCell] = initialHighlandCarbonate;
+    columns.biogenicCarbonateCarbonDioxideMassKilograms[highlandCell] =
+        expectedBiogenicRatio * initialHighlandCarbonate;
+    columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms = initialHighlandCarbonate;
+    planetColumns::computeColumnIsostasy(columns);
+
+    const time::PhysicalInterval deflationInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(500.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const auto stepResult = columnAeolian::evolveColumnAeolian(columns, deflationInterval, std::stop_token{}, nullptr);
+    const double finalHighlandCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[highlandCell];
+    const double finalHighlandBiogenic = columns.biogenicCarbonateCarbonDioxideMassKilograms[highlandCell];
+    const double deflatedFraction = (initialHighlandCarbonate - finalHighlandCarbonate) / initialHighlandCarbonate;
+    const double finalBiogenicRatio =
+        finalHighlandCarbonate > 0.0 ? (finalHighlandBiogenic / finalHighlandCarbonate) : 0.0;
+    const double ratioDrift = std::abs(finalBiogenicRatio - expectedBiogenicRatio);
+    const double totalCarbonateAfter =
+        rockCycle::sumVectorCompensated(columns.crustCarbonateCarbonDioxideMassKilograms);
+    const double closureError = std::abs(totalCarbonateAfter - initialHighlandCarbonate) / initialHighlandCarbonate;
+    if (currentTest.verbose) {
+        std::printf("  [Aeolian Mixed Carbonate] transported=%.3e kg deflatedFraction=%.3e ratio=%.12f drift=%.3e "
+                    "closure=%.2e\n",
+                    stepResult ? stepResult->transportedCrustMassKilograms : -1.0, deflatedFraction, finalBiogenicRatio,
+                    ratioDrift, closureError);
+    }
+    requireSimulationCondition(
+        failures,
+        stepResult.has_value() && stepResult->transportedCrustMassKilograms > 0.0 && finalHighlandCarbonate > 0.0 &&
+            deflatedFraction > 1.0e-8 && ratioDrift < 1.0e-6 * expectedBiogenicRatio * deflatedFraction &&
+            ratioDrift < 1.0e-12 && closureError < 1.0e-14 && verifyBiogenicSubPartitionBounds(columns) &&
+            planetColumns::validatePlanetColumnsState(columns).has_value(),
+        "Mixed-carbonate aeolian deflation preserves exact biogenic carbonate fraction instead of concentrating it");
+}
+
 } // namespace
 
 int runColumnBiogenicReefCoreTests() {
@@ -608,6 +667,7 @@ int runColumnBiogenicReefCoreTests() {
     checkLocalBiogenicReefAndFerrarioLaws(failures);
     checkSpatialBiogenicCarbonateSelectivityAndZeroControls(failures);
     checkFerrarioCoastalWaveAttenuationAndParity(failures);
+    checkMixedCarbonateAeolianDeflationPreservesBiogenicRatio(failures);
     return failures;
 }
 

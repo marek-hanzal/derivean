@@ -136,7 +136,8 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
         return contribution.activity;
     };
     const auto& process = query.processSample;
-    const VegetatedHillslopeSmoothingContext hillslope = evaluateVegetatedHillslopeSmoothingContext(process);
+    const VegetatedHillslopeSmoothingContext hillslope =
+        evaluateVegetatedHillslopeSmoothingContext(process, 0.0, std::sqrt(weights.macroGradientSquared));
     const auto accumulateScarp = [&](double weight, const TectonicSteppedScarpDescriptor& descriptor) noexcept {
         return weight > 0.0
                    ? accumulate(weight, evaluateSteppedScarpPair(frame, descriptor, hillslope.secondaryScarpRetention))

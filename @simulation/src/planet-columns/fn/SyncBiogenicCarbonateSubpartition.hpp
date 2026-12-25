@@ -9,13 +9,12 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Stoichiometric CaCO3 / CO2 mass ratio and calcite bulk rock density (Morse & Mackenzie 1990; docs/credits.md)
-// shared for biogenic carbonate thickness conversion without circular header coupling.
-inline constexpr double biogenicCarbonateCalciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
-inline constexpr double biogenicCarbonateStoichiometricMassRatio =
-    biogenicCarbonateCalciumCarbonateMolarMassKilogramsPerMole /
-    atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
-inline constexpr double biogenicCarbonateRockDensityKilogramsPerCubicMeter = 2'710.0;
+// Canonical stoichiometric CaCO3 / CO2 mass ratio (100.0869 / 44.0095 ~= 2.27421) and calcite bulk rock density
+// (Morse & Mackenzie 1990; docs/credits.md) shared with CrustalLithologyTransferHelpers.hpp without circular coupling.
+inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
+inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
+    calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
+inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2'710.0;
 
 // Strictly clamps biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] into
 // [0.0, crustCarbonateCarbonDioxideMassKilograms[columnIndex]] so biogenic carbonate remains a pure sub-partition
@@ -68,8 +67,8 @@ inline void scaleBiogenicCarbonateProportionally(PlanetColumns& columns, std::si
     if (!std::isfinite(biogenicCarbonDioxideMass) || !(biogenicCarbonDioxideMass > 0.0)) {
         return 0.0;
     }
-    return (biogenicCarbonDioxideMass * biogenicCarbonateStoichiometricMassRatio) /
-           (cellAreaSquareMeters * biogenicCarbonateRockDensityKilogramsPerCubicMeter);
+    return (biogenicCarbonDioxideMass * stoichiometricCarbonateMassPerCarbonDioxideMass) /
+           (cellAreaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter);
 }
 
 } // namespace derivean::simulation::planetColumns

@@ -1,4 +1,4 @@
-// Cohesive Milestone 5 Slice B2 mechanical biotic geomorphology verification suite (646 lines): controlled A/B fluvial
+// Cohesive Milestone 5 Slice B2 mechanical biotic geomorphology verification suite (792 lines): controlled A/B fluvial
 // root-cohesion & top-down soil stripping, Raupach/Okin aeolian stabilization, and Gabet/Roering bioturbation creep.
 #include "planet-columns/ColumnBioticGeomorphologyTests.hpp"
 
@@ -11,6 +11,7 @@
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/fn/EvaluateCoastalWaveAbrasion.hpp"
 #include "column-erosion/fn/EvaluateColumnBioturbationCreep.hpp"
 #include "column-erosion/fn/EvaluateSurfaceErosionLaws.hpp"
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
@@ -631,6 +632,150 @@ void checkGabetRoeringBioturbationSoilCreep(int& failures) {
                                        1.0e-14 &&
                                    verifySiliciclasticSubPartitionInvariant(thinSoilPlanet),
                                "bioturbation donor outflow limiter caps outgoing soil cleanly with exact conservation");
+
+    // 4. Frozen, ice/snow/glacier-covered, molten, and submerged columns produce exact zero bioturbation creep,
+    //    while partial cryosphere cover scales flux smoothly.
+    const auto runBlockedCase = [&](planetColumns::PlanetColumns candidate,
+                                    const columnHydrosphere::HydrosphereErosionClimateContext* climatePointer) {
+        return columnErosion::evaluateColumnBioturbationCreep(candidate, *compactGeometry, stepDurationSeconds,
+                                                              cellChunkSize, edgeChunkSize, workspace, nullptr,
+                                                              climatePointer);
+    };
+
+    auto frozenPlanet = oxicSingle;
+    frozenPlanet.soilRegolithMassKilograms[ridgeCell] = 1.0 * grid.cellAreasSquareMeters[ridgeCell] * soilDensity;
+    frozenPlanet.surfaceTemperatureKelvin[ridgeCell] = 260.0;
+    const auto frozenResult = runBlockedCase(frozenPlanet, nullptr);
+
+    auto surfaceIcePlanet = oxicSingle;
+    surfaceIcePlanet.soilRegolithMassKilograms[ridgeCell] = 1.0 * grid.cellAreasSquareMeters[ridgeCell] * soilDensity;
+    surfaceIcePlanet.surfaceIceFraction[ridgeCell] = 1.0;
+    const auto surfaceIceResult = runBlockedCase(surfaceIcePlanet, nullptr);
+
+    auto snowClimate = buildUniformHumidClimateContext(cellCount, 0.0, 0.0);
+    snowClimate.equilibriumSnowIceFraction[ridgeCell] = 1.0f;
+    const auto snowCoveredResult = runBlockedCase(basePlanet, &snowClimate);
+    auto snowCoveredOxic = oxicSingle;
+    snowCoveredOxic.soilRegolithMassKilograms[ridgeCell] = 1.0 * grid.cellAreasSquareMeters[ridgeCell] * soilDensity;
+    const auto snowCoveredOxicResult = runBlockedCase(snowCoveredOxic, &snowClimate);
+
+    auto glacierClimate = buildUniformHumidClimateContext(cellCount, 0.0, 0.0);
+    glacierClimate.equilibriumGlacierFraction[ridgeCell] = 1.0f;
+    const auto glacierCoveredResult = runBlockedCase(snowCoveredOxic, &glacierClimate);
+
+    auto partialSnowClimate = buildUniformHumidClimateContext(cellCount, 0.0, 0.0);
+    partialSnowClimate.equilibriumSnowIceFraction[ridgeCell] = 0.5f;
+    auto warmBaselinePlanet = basePlanet;
+    warmBaselinePlanet.parameters.enableBiosphere = true;
+    warmBaselinePlanet.atmosphere.oxygenPartialPressurePascals =
+        atmosphereState::earthReferenceOxygenPartialPressurePascals;
+    auto partialSnowPlanet = warmBaselinePlanet;
+    const auto warmBaselineResult = runBlockedCase(warmBaselinePlanet, nullptr);
+    const auto partialSnowResult = runBlockedCase(partialSnowPlanet, &partialSnowClimate);
+
+    auto hotMoltenPlanet = snowCoveredOxic;
+    hotMoltenPlanet.surfaceTemperatureKelvin[ridgeCell] = 600.0;
+    const auto hotMoltenResult = runBlockedCase(hotMoltenPlanet, nullptr);
+
+    auto liquidMeltPlanet = snowCoveredOxic;
+    liquidMeltPlanet.surfaceLiquidFraction[ridgeCell] = 0.08;
+    const auto liquidMeltResult = runBlockedCase(liquidMeltPlanet, nullptr);
+
+    auto submergedRidgePlanet = snowCoveredOxic;
+    submergedRidgePlanet.waterMassKilograms[ridgeCell] =
+        10.0 * grid.cellAreasSquareMeters[ridgeCell] * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    const auto submergedRidgeResult = runBlockedCase(submergedRidgePlanet, nullptr);
+
+    requireSimulationCondition(
+        failures,
+        frozenResult.transportedSoilMassKilograms == 0.0 && frozenResult.activeEdgeCount == 0U &&
+            surfaceIceResult.transportedSoilMassKilograms == 0.0 && surfaceIceResult.activeEdgeCount == 0U &&
+            snowCoveredResult.transportedSoilMassKilograms == 0.0 &&
+            snowCoveredOxicResult.transportedSoilMassKilograms == 0.0 && snowCoveredOxicResult.activeEdgeCount == 0U &&
+            glacierCoveredResult.transportedSoilMassKilograms == 0.0 && glacierCoveredResult.activeEdgeCount == 0U &&
+            hotMoltenResult.transportedSoilMassKilograms == 0.0 && hotMoltenResult.activeEdgeCount == 0U &&
+            liquidMeltResult.transportedSoilMassKilograms == 0.0 && liquidMeltResult.activeEdgeCount == 0U &&
+            submergedRidgeResult.transportedSoilMassKilograms == 0.0 && submergedRidgeResult.activeEdgeCount == 0U,
+        "bioturbation creep is strictly zero on frozen, ice/snow/glacier-covered, molten, and submerged columns");
+    requireSimulationNear(failures, "partial 50% snow cover halves bioturbation soil creep smoothly",
+                          partialSnowResult.transportedSoilMassKilograms /
+                              std::max(warmBaselineResult.transportedSoilMassKilograms, 1.0),
+                          0.5, 1.0e-3, "x");
+}
+
+void checkCoastalAbrasionTopDownSoilStripping(int& failures) {
+    auto built = buildBaseRockCyclePlanet(2U, 294.0, true);
+    requireSimulationCondition(failures, built.has_value(), "build base planet for coastal soil stripping test");
+    if (!built) {
+        return;
+    }
+    auto columns = std::move(*built);
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    constexpr double soilDensity = planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        const double surfaceTemperature = 276.0 + 28.0 * (1.0 - std::abs(direction.coordinateY));
+        if (direction.coordinateX > 0.15) {
+            configureColumnCrustAndThermalState(columns, cellIndex, 7'000.0, 26'000.0, 380.0, surfaceTemperature);
+            columns.waterMassKilograms[cellIndex] = 0.0;
+            columns.brittleDamage[cellIndex] = 0.50;
+            columns.soilRegolithMassKilograms[cellIndex] = 4.0 * area * soilDensity;
+        } else {
+            configureColumnCrustAndThermalState(columns, cellIndex, 7'000.0, 0.0, 380.0, surfaceTemperature);
+            columns.waterMassKilograms[cellIndex] = 2'000.0 * area * waterDensity;
+            columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+        }
+    }
+    planetColumns::computeColumnIsostasy(columns);
+
+    const double initialSilicate =
+        sumVectorCompensated(columns.basaltMassKilograms) + sumVectorCompensated(columns.felsicMassKilograms);
+    const double initialEnergy = sumVectorCompensated(columns.crustInternalEnergyJoules);
+    const double initialLandSoil = sumVectorCompensated(columns.soilRegolithMassKilograms);
+    double initialMarineFine = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (columns.waterMassKilograms[cellIndex] > 0.0) {
+            initialMarineFine += columns.fineSiliciclasticMassKilograms[cellIndex];
+        }
+    }
+
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(columns.edgeCount());
+    columnErosion::ColumnErosionWorkspace workspace{};
+    workspace.resize(cellCount, columns.edgeCount(),
+                     planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize),
+                     planetColumns::computeDeterministicChunkCount(columns.edgeCount(), edgeChunkSize));
+    const auto coastalResult = columnErosion::evaluateCoastalWaveAbrasion(
+        columns, *compactGeometry, 0.0, 2.0e6 * chronology::secondsPerJulianYear, cellChunkSize, edgeChunkSize,
+        workspace, nullptr);
+
+    const double finalSilicate =
+        sumVectorCompensated(columns.basaltMassKilograms) + sumVectorCompensated(columns.felsicMassKilograms);
+    const double finalEnergy = sumVectorCompensated(columns.crustInternalEnergyJoules);
+    const double finalLandSoil = sumVectorCompensated(columns.soilRegolithMassKilograms);
+    double finalMarineFine = 0.0;
+    bool marineHasSoil = false;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (columns.waterMassKilograms[cellIndex] > 0.0) {
+            finalMarineFine += columns.fineSiliciclasticMassKilograms[cellIndex];
+            if (columns.soilRegolithMassKilograms[cellIndex] > 0.0) {
+                marineHasSoil = true;
+            }
+        }
+    }
+    const double silicateDrift = std::abs(finalSilicate - initialSilicate) / std::max(initialSilicate, 1.0);
+    const double energyDrift = std::abs(finalEnergy - initialEnergy) / std::max(initialEnergy, 1.0);
+    requireSimulationCondition(
+        failures,
+        coastalResult.transportedCrustMassKilograms > 0.0 && finalLandSoil < initialLandSoil && !marineHasSoil &&
+            finalMarineFine > initialMarineFine + (initialLandSoil - finalLandSoil) * 0.999 &&
+            silicateDrift < 1.0e-13 && energyDrift < 1.0e-13 && verifySiliciclasticSubPartitionInvariant(columns) &&
+            planetColumns::validatePlanetColumnsState(columns).has_value(),
+        "coastal wave abrasion strips land donor soil top-down into marine fine mud with exact conservation");
 }
 
 } // namespace
@@ -640,6 +785,7 @@ int runColumnBioticGeomorphologyTests() {
     checkFluvialBioticAttenuationAndSoilStripping(failures);
     checkRaupachOkinAeolianStabilization(failures);
     checkGabetRoeringBioturbationSoilCreep(failures);
+    checkCoastalAbrasionTopDownSoilStripping(failures);
     return failures;
 }
 

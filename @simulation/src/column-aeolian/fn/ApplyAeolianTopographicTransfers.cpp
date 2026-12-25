@@ -5,6 +5,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -162,8 +163,10 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                     columns.soilRegolithMassKilograms[cellIndex] =
                         std::max(0.0, columns.soilRegolithMassKilograms[cellIndex] + deltaSoil);
                 }
+                const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
                 columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] + deltaCarbonate);
+                    std::max(0.0, previousCarbonate + deltaCarbonate);
+                planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
                 planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepth);
                 if (depositedFreshSediment > 0.0) {
                     const double updatedSediment =

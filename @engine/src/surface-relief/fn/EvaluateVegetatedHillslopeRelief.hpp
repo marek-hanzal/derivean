@@ -95,18 +95,22 @@ namespace detail {
 }
 
 [[nodiscard]] inline VegetatedHillslopeSmoothingContext evaluateVegetatedHillslopeSmoothingContext(
-    const SurfaceProcessPointSample& processSample, double canyonWallExposure = 0.0) noexcept {
+    const SurfaceProcessPointSample& processSample, double canyonWallExposure = 0.0,
+    double minimumMacroSlopeMagnitude = 0.0) noexcept {
     if (!(static_cast<double>(processSample.soilThicknessMeters) > vegetatedHillslopeLowerSoilThicknessMeters) ||
         !(static_cast<double>(processSample.vegetationBiomassKilogramsPerSquareMeter) >
           vegetatedHillslopeLowerBiomassKilogramsPerSquareMeter)) {
         return {};
     }
-    const double macroSlope = std::max(std::isfinite(processSample.macroSlopeMagnitude)
-                                           ? std::max(0.0, static_cast<double>(processSample.macroSlopeMagnitude))
-                                           : 0.0,
-                                       std::isfinite(processSample.topographicReliefSlope)
-                                           ? std::max(0.0, static_cast<double>(processSample.topographicReliefSlope))
-                                           : 0.0);
+    const double minimumMacroSlope =
+        std::isfinite(minimumMacroSlopeMagnitude) ? std::max(0.0, minimumMacroSlopeMagnitude) : 0.0;
+    const double macroSlope = std::max({std::isfinite(processSample.macroSlopeMagnitude)
+                                            ? std::max(0.0, static_cast<double>(processSample.macroSlopeMagnitude))
+                                            : 0.0,
+                                        std::isfinite(processSample.topographicReliefSlope)
+                                            ? std::max(0.0, static_cast<double>(processSample.topographicReliefSlope))
+                                            : 0.0,
+                                        minimumMacroSlope});
     const double glacierFraction =
         std::isfinite(processSample.equilibriumGlacierFraction)
             ? std::clamp(static_cast<double>(processSample.equilibriumGlacierFraction), 0.0, 1.0)

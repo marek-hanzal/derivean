@@ -108,8 +108,11 @@ struct LargestCarbonateAnchor {
     }
     const double iceFraction =
         index < columns.surfaceIceFraction.size() ? std::clamp(columns.surfaceIceFraction[index], 0.0, 1.0) : 0.0;
-    const double oxygenPressure = std::max(0.0, columns.atmosphere.oxygenPartialPressurePascals);
-    const double carbonDioxidePressure = std::max(0.0, columns.atmosphere.carbonDioxidePartialPressurePascals);
+    const double oxygenPressure =
+        columns.parameters.enableAtmosphere ? std::max(0.0, columns.atmosphere.oxygenPartialPressurePascals) : 0.0;
+    const double carbonDioxidePressure = columns.parameters.enableAtmosphere
+                                             ? std::max(0.0, columns.atmosphere.carbonDioxidePartialPressurePascals)
+                                             : 0.0;
     const double biogenicReefWeight = evaluateBiogenicReefDepositionWeight(
         waterDepth, surfaceTemperature, iceFraction, fineThickness, oxygenPressure, carbonDioxidePressure);
     const double biogenicPelagicWeight = evaluateBiogenicPelagicCalcifierWeight(

@@ -108,11 +108,19 @@ struct GeologicalLithologyBedrockAndSand {
         0.0, 1.0);
     const double biogenicCarbonateMeters = std::max(0.0, static_cast<double>(process.biogenicCarbonateThicknessMeters));
     const double fossilReefWeight = simulation::math::evaluateSmoothStep(2.0, 20.0, biogenicCarbonateMeters);
+    const double reefCarbonateShareWeight = simulation::math::evaluateSmoothStep(0.05, 0.35, carbonateShare);
+    const double waterDepthMeters = std::max(0.0, -query.heightAboveWaterlineMeters);
+    const double fossilCarbonateDepthRetention =
+        query.hasNearbyWetBasin
+            ? (1.0 - simulation::math::evaluateSmoothStep(submergedReefOpticsFullDepthMeters,
+                                                          submergedReefOpticsCutoffDepthMeters, waterDepthMeters))
+            : (query.isSubmerged ? 0.0 : 1.0);
     glm::vec3 carbonateAlbedo = glm::mix(weatheredKarstLimestoneAlbedoRgb, paleLimestoneChalkAlbedoRgb,
                                          static_cast<float>(freshChalkPreference));
-    if (!query.isSubmerged && fossilReefWeight > 1.0e-4) {
+    if (fossilReefWeight > 1.0e-4 && fossilCarbonateDepthRetention > 1.0e-4) {
         carbonateAlbedo = glm::mix(carbonateAlbedo, fossilReefLimestoneAlbedoRgb,
-                                   static_cast<float>(0.85 * fossilReefWeight * (0.35 + 0.65 * freshChalkPreference)));
+                                   static_cast<float>(0.85 * fossilReefWeight * fossilCarbonateDepthRetention *
+                                                      (0.35 + 0.65 * freshChalkPreference)));
     }
 
     if (sedimentaryCoverWeight > 1.0e-4) {
@@ -166,7 +174,9 @@ struct GeologicalLithologyBedrockAndSand {
             glm::mix(waveSortedSandAlbedo, paleLimestoneChalkAlbedoRgb * 0.96f,
                      static_cast<float>(0.75 * sedimentaryCoverWeight * carbonateShare * carbonateSandMask));
     }
-    const double coralSandWeight = simulation::math::evaluateSmoothStep(0.2, 8.0, biogenicCarbonateMeters);
+    const double coralMudClearance = std::exp(-std::min(fineMeters / 25.0, 40.0));
+    const double coralSandWeight = simulation::math::evaluateSmoothStep(0.2, 8.0, biogenicCarbonateMeters) *
+                                   reefCarbonateShareWeight * coralMudClearance;
     if (coralSandWeight > 1.0e-4) {
         waveSortedSandAlbedo =
             glm::mix(waveSortedSandAlbedo, biogenicReefCoralSandAlbedoRgb, static_cast<float>(0.85 * coralSandWeight));
@@ -204,13 +214,17 @@ struct GeologicalLithologyBedrockAndSand {
         glm::mix(baseBedrockAlbedo, aridCanyonStrataAlbedo, static_cast<float>(aridCliffOchreShare));
     glm::vec3 cliffBedrockAlbedo =
         glm::mix(aridCliffFallback, sedimentaryCliffAlbedo, static_cast<float>(sedimentaryCoverWeight));
-    if (!query.isSubmerged && fossilReefWeight > 1.0e-4) {
+    const double subaerialFossilCliffGate =
+        query.hasNearbyWetBasin ? simulation::math::evaluateSmoothStep(0.0, 2.5, query.heightAboveWaterlineMeters)
+                                : (query.isSubmerged ? 0.0 : 1.0);
+    if (fossilReefWeight > 1.0e-4 && reefCarbonateShareWeight > 1.0e-4 && subaerialFossilCliffGate > 1.0e-4) {
         const double cliffExposureGate =
             std::clamp(std::max({exposedBedrockStrata, canyonWallWeight,
                                  static_cast<double>(query.landform.seaCliffExposureWeight), landformBedrockBoost}),
                        0.0, 1.0);
-        const double fossilCliffBlend =
-            std::clamp(0.85 * fossilReefWeight * (0.25 + 0.75 * cliffExposureGate), 0.0, 0.85);
+        const double fossilCliffBlend = std::clamp(0.85 * fossilReefWeight * reefCarbonateShareWeight *
+                                                       subaerialFossilCliffGate * (0.25 + 0.75 * cliffExposureGate),
+                                                   0.0, 0.85);
         cliffBedrockAlbedo = glm::mix(cliffBedrockAlbedo, fossilReefLimestoneAlbedoRgb * mineralTintRgb,
                                       static_cast<float>(fossilCliffBlend));
     }

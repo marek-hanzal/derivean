@@ -41,6 +41,7 @@ struct ColumnErosionWorkspace {
     std::vector<double> cellLowestAdjacentWetElevationMeters;
     std::vector<double> cellDonorLimiter;
     std::vector<double> cellDonorSpecificEnthalpyJoulesPerKilogram;
+    std::vector<double> cellDonorSoilStripRatio;
     std::vector<double> cellDonorCoverStripRatio;
     std::vector<double> edgeRawSignedMassKilograms;
     std::vector<double> edgeRawRetreatMeters;
@@ -84,6 +85,7 @@ struct ColumnErosionWorkspace {
             cellLowestAdjacentWetElevationMeters.resize(cellCount);
             cellDonorLimiter.resize(cellCount);
             cellDonorSpecificEnthalpyJoulesPerKilogram.resize(cellCount);
+            cellDonorSoilStripRatio.resize(cellCount);
             cellDonorCoverStripRatio.resize(cellCount);
         }
         if (edgeRawSignedMassKilograms.size() != edgeCount) {

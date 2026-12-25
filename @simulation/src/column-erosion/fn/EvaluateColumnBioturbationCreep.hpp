@@ -3,6 +3,7 @@
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -76,9 +77,32 @@ struct BioturbationCreepStepResult {
 [[nodiscard]] BioturbationCreepStepResult evaluateColumnBioturbationCreep(
     planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     double durationSeconds, std::size_t cellChunkSize, std::size_t edgeChunkSize, ColumnErosionWorkspace& workspace,
-    core::WorkQueue* workQueue);
+    core::WorkQueue* workQueue, const columnHydrosphere::HydrosphereErosionClimateContext* climateContext = nullptr);
 
 namespace detail {
+
+[[nodiscard]] inline double computeEffectiveBioturbationCryosphereCover(
+    const planetColumns::PlanetColumns& columns,
+    const columnHydrosphere::HydrosphereErosionClimateContext* climateContext, std::uint32_t cellIndex) noexcept {
+    double cryosphereCover =
+        (cellIndex < columns.surfaceIceFraction.size() && std::isfinite(columns.surfaceIceFraction[cellIndex]))
+            ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
+            : 0.0;
+    if (climateContext != nullptr && climateContext->valid) {
+        const double snowCover =
+            (cellIndex < climateContext->equilibriumSnowIceFraction.size() &&
+             std::isfinite(climateContext->equilibriumSnowIceFraction[cellIndex]))
+                ? std::clamp(static_cast<double>(climateContext->equilibriumSnowIceFraction[cellIndex]), 0.0, 1.0)
+                : 0.0;
+        const double glacierCover =
+            (cellIndex < climateContext->equilibriumGlacierFraction.size() &&
+             std::isfinite(climateContext->equilibriumGlacierFraction[cellIndex]))
+                ? std::clamp(static_cast<double>(climateContext->equilibriumGlacierFraction[cellIndex]), 0.0, 1.0)
+                : 0.0;
+        cryosphereCover = std::max(cryosphereCover, std::max(snowCover, glacierCover));
+    }
+    return cryosphereCover;
+}
 
 [[nodiscard]] inline EdgeErosionTransfer buildBioturbationEdgeTransfer(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactEdgeMetrics& metrics, double rawSignedMass,

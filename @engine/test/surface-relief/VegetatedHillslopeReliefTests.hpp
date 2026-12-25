@@ -1,5 +1,5 @@
 // Cohesive Milestone 5 Slice B2 vegetated rolling-hillslope relief smoothing, arid cliff preservation, and analytical
-// gradient parity test suite (328 lines).
+// gradient parity test suite (348 lines).
 #pragma once
 
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
@@ -86,6 +86,26 @@ namespace derivean::engine::test::detail::realEarth {
     if (bareCenter.elevationDeltaMeters != bareSoilOnlyCenter.elevationDeltaMeters ||
         bareCenter.analyticalGradientEastNorth != bareSoilOnlyCenter.analyticalGradientEastNorth) {
         std::fprintf(stderr, "[FAIL] VegetatedHillslopeReliefTests: B == 0 did not stay exact bitwise unchanged\n");
+        return false;
+    }
+
+    // Standalone TectonicLandformQuery setting only topographicGradientEast/North triggers steep cliff suppression.
+    auto standaloneGradientBareCliff = bareHillsQuery;
+    standaloneGradientBareCliff.processSample.macroSlopeMagnitude = 0.0f;
+    standaloneGradientBareCliff.processSample.topographicReliefSlope = 0.0f;
+    standaloneGradientBareCliff.topographicGradientEast = 0.30;
+    standaloneGradientBareCliff.topographicGradientNorth = 0.0;
+    auto standaloneGradientVegetatedCliff = standaloneGradientBareCliff;
+    standaloneGradientVegetatedCliff.processSample.soilThicknessMeters = 0.85f;
+    standaloneGradientVegetatedCliff.processSample.vegetationBiomassKilogramsPerSquareMeter = 8.0f;
+    const auto standaloneBareSample = surfaceExplorer::evaluateTectonicMountainRelief(standaloneGradientBareCliff);
+    const auto standaloneVegetatedSample =
+        surfaceExplorer::evaluateTectonicMountainRelief(standaloneGradientVegetatedCliff);
+    if (standaloneBareSample.elevationDeltaMeters != standaloneVegetatedSample.elevationDeltaMeters ||
+        standaloneBareSample.analyticalGradientEastNorth != standaloneVegetatedSample.analyticalGradientEastNorth) {
+        std::fprintf(
+            stderr,
+            "[FAIL] VegetatedHillslopeReliefTests: standalone topographicGradient steep cliff failed suppression\n");
         return false;
     }
 
