@@ -12,15 +12,17 @@
 
 namespace derivean::render::world {
 
-// Uploads dirty static/dynamic surface geometry buffers plus per-frame dynamic voxel and volumetric plume instances.
+// Uploads dirty static/dynamic surface geometry, 3D rock formations, dynamic voxels, and volumetric plume instances.
 [[nodiscard]] bool uploadPlanetSurfaceFrameResources(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, bool staticUploadRequired, bool dynamicUploadRequired,
     SurfaceGeometryGpuBuffer& staticGeometryBuffer, SurfaceGeometryGpuBuffer& dynamicGeometryBuffer,
     std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries,
     std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
-    DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer, VolumetricPlumeRenderer& volumetricPlumeRenderer,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    double radiusMeters, const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut);
+    RockFormationRenderer& rockFormationRenderer, DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer,
+    VolumetricPlumeRenderer& volumetricPlumeRenderer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters, float aspectRatio,
+    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
+    const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut);
 
 // Records the opaque surface + dynamic voxel + sky render pass, volumetric plume pass, and HDR bloom resolve.
 [[nodiscard]] bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept;

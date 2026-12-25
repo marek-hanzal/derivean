@@ -19,5 +19,6 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyRockFormationsGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

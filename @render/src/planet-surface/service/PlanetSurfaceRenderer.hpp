@@ -1,7 +1,7 @@
 #pragma once
 
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
-#include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "planet-surface/schema/SurfaceUploadedChunkSignature.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
@@ -9,6 +9,7 @@
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
+#include "planet-surface/service/RockFormationRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
@@ -26,14 +27,11 @@
 #include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
-#include <SDL3/SDL_rect.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <memory>
-#include <optional>
-#include <span>
 #include <vector>
 
 namespace derivean::render {
@@ -44,31 +42,6 @@ class GraphicsDevice;
 namespace world {
 
 struct SpaceSkyLayout;
-
-struct PlanetSurfaceDrawOptions {
-    bool daylightEnabled = true;
-    bool waterRenderingVisible = true;
-    bool allowProgressiveChunkStreaming = false;
-    bool allowStaggeredClipmapReset = true;
-    SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
-    float surfaceAtmosphericPressureScale = 0.0f;
-    float atmosphericScaleHeightMeters = 8400.0f;
-    AtmosphericOpticalUniforms atmosphericOptics{};
-    std::optional<SDL_Rect> viewport{};
-    // Optional explicit frame delta [seconds] for base-2 logarithmic temporal eye adaptation:
-    // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,
-    // and positive applies deterministic exponential adaptation for that exact duration.
-    float exposureAdaptationDeltaSeconds = -1.0f;
-    // Active 3D physical dynamic voxels (incoming bolide clusters + flying/settled ballistic ejecta + rockfalls).
-    std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels{};
-    // Active 3D GPU raymarched volumetric impact, rockfall, and fissure plumes (zero 2D billboards).
-    std::span<const engine::seismicMechanics::VolumetricPlumeInstance> volumetricPlumes{};
-    // Instantaneous physical P/S/Rayleigh seismic displacement in chart (east, up, south) meters.
-    glm::dvec3 seismicCameraDisplacementChartMeters{0.0, 0.0, 0.0};
-    // Optional explicit depth target dimensions for offscreen passes whose depth texture is not device-owned.
-    std::uint32_t depthTargetWidthPixels = 0U;
-    std::uint32_t depthTargetHeightPixels = 0U;
-};
 
 class PlanetSurfaceRenderer {
   public:
@@ -158,7 +131,15 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return chunkCache_.hasPendingProgressiveChunks();
+        return chunkCache_.hasPendingProgressiveChunks() || rockFormationRenderer_.hasPendingProgressiveTiles();
+    }
+
+    [[nodiscard]] std::size_t visibleRockFormationTileCount() const noexcept {
+        return rockFormationRenderer_.visibleTileCount();
+    }
+
+    [[nodiscard]] std::uint32_t uploadedRockFormationTriangleCount() const noexcept {
+        return rockFormationRenderer_.uploadedTriangleCount();
     }
 
     [[nodiscard]] std::size_t staticArenaResidentSlotCount() const noexcept {
@@ -195,6 +176,7 @@ class PlanetSurfaceRenderer {
     PlanetSurfaceSkyRenderer skyRenderer_{};
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
+    RockFormationRenderer rockFormationRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
