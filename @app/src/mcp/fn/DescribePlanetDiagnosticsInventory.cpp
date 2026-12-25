@@ -89,6 +89,7 @@ nlohmann::json describePlanetDiagnosticAtmosphere(const engine::planetRun::Snaps
              {{"atmosphericGasTotal", atmosphere.totalAtmosphericGasMassKilograms()},
               {"atmosphericOxygen", atmosphere.atmosphericOxygenMassKilograms},
               {"buriedOrganicCarbon", atmosphere.buriedOrganicCarbonMassKilograms},
+              {"spatialVegetationCarbon", snapshot.balance.spatialVegetationCarbonMassKilograms},
               {"crustalOxidizedOxygen", atmosphere.crustalOxidizedOxygenMassKilograms},
               {"spatialSurfaceWater", snapshot.balance.waterMassKilograms},
               {"surfaceSeaIce", snapshot.balance.surfaceIceMassKilograms},

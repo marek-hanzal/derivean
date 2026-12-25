@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral optics regression suite (883 lines).
+// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (993 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -96,6 +96,8 @@ template <typename Evaluator>
     columns.maficVolcanicEdificeThicknessMeters = {2'400.0, 0.0, 0.0};
     columns.felsicVolcanicEdificeThicknessMeters = {0.0, 1'850.0, 0.0};
     columns.glacialErosionDepthMeters = {0.0, 320.0, 160.0};
+    columns.soilRegolithMassKilograms = {0.0, 1'450.0 * 1.2 * areaSquareMeters, 1'450.0 * 0.4 * areaSquareMeters};
+    columns.vegetationCarbonMassKilograms = {0.0, 12.0 * areaSquareMeters, 4.0 * areaSquareMeters};
 
     surfaceExplorer::SurfaceProcessReliefFields fields{};
     fields.valid = true;
@@ -121,6 +123,8 @@ template <typename Evaluator>
         !nearEqual(fields.cellMaficVolcanicEdificeThicknessMeters[0U], 2'400.0f, 1.0e-2f) ||
         !nearEqual(fields.cellFelsicVolcanicEdificeThicknessMeters[1U], 1'850.0f, 1.0e-2f) ||
         !nearEqual(fields.cellGlacialErosionDepthMeters[1U], 320.0f, 1.0e-2f) ||
+        !nearEqual(fields.cellSoilThicknessMeters[1U], 1.2f, 1.0e-3f) ||
+        !nearEqual(fields.cellVegetationBiomassKilogramsPerSquareMeter[1U], 12.0f, 1.0e-3f) ||
         !(fields.cellBasaltFreshness[0U] > 0.99f && fields.cellBasaltFreshness[1U] < 0.01f)) {
         std::fprintf(stderr, "[FAIL] RealEarthGeomorphologyTests: lithology column-to-field conversion mismatch\n");
         return false;
@@ -135,7 +139,9 @@ template <typename Evaluator>
         !nearEqual(sample.sedimentLithificationFraction, 0.5875f, 1.0e-3f) ||
         !nearEqual(sample.maficVolcanicEdificeThicknessMeters, 1'200.0f, 1.0e-2f) ||
         !nearEqual(sample.felsicVolcanicEdificeThicknessMeters, 462.5f, 1.0e-2f) ||
-        !nearEqual(sample.glacialErosionDepthMeters, 120.0f, 1.0e-2f)) {
+        !nearEqual(sample.glacialErosionDepthMeters, 120.0f, 1.0e-2f) ||
+        !nearEqual(sample.soilThicknessMeters, 0.4f, 1.0e-3f) ||
+        !nearEqual(sample.vegetationBiomassKilogramsPerSquareMeter, 4.0f, 1.0e-3f)) {
         std::fprintf(stderr,
                      "[FAIL] RealEarthGeomorphologyTests: barycentric interpolation of 8 lithology fields failed\n");
         return false;
@@ -870,6 +876,109 @@ template <typename Evaluator>
     return true;
 }
 
+[[nodiscard]] inline bool checkPedogenicSoilAndVegetationGroundcoverOptics() {
+    surfaceExplorer::GeologicalSurfaceOpticsQuery flatForestQuery{};
+    flatForestQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.5, 0.5, 0.7071});
+    flatForestQuery.planetSeed = 42U;
+    flatForestQuery.localElevationMeters = 280.0;
+    flatForestQuery.macroBaseElevationMeters = 280.0;
+    flatForestQuery.seaLevelElevationMeters = 0.0;
+    flatForestQuery.surfaceTemperatureKelvin = 292.0;
+    flatForestQuery.localSlopeMagnitudeOverride = 0.03;
+    flatForestQuery.hasAtmosphere = true;
+    flatForestQuery.hasSurfaceHydrosphere = true;
+    flatForestQuery.process.felsicSilicateFraction = 0.75f;
+    flatForestQuery.process.grossPrecipitationMetersPerSecond = 3.5e-8f;
+    flatForestQuery.process.budykoAridityIndex = 0.65f;
+    flatForestQuery.process.soilThicknessMeters = 0.90f;
+    flatForestQuery.process.vegetationBiomassKilogramsPerSquareMeter = 12.0f;
+
+    auto bareFlatQuery = flatForestQuery;
+    bareFlatQuery.process.soilThicknessMeters = 0.0f;
+    bareFlatQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto bareFlat = surfaceExplorer::evaluateGeologicalSurfaceOptics(bareFlatQuery);
+    const auto humidForest = surfaceExplorer::evaluateGeologicalSurfaceOptics(flatForestQuery);
+
+    // 1. Humid woodland turns flat terrain matte green (G > R, G > B, roughness >= 0.88).
+    const bool forestIsMatteGreen =
+        humidForest.applied && humidForest.matteAlbedoRgb.g > humidForest.matteAlbedoRgb.r * 1.25f &&
+        humidForest.matteAlbedoRgb.g > humidForest.matteAlbedoRgb.b * 1.25f &&
+        humidForest.opticalProperties.roughness >= 0.88f && humidForest.matteAlbedoRgb.r < bareFlat.matteAlbedoRgb.r;
+
+    // 2. Semi-arid steppe grass shifts continuously warmer/more golden than humid meadow grass.
+    auto meadowQuery = flatForestQuery;
+    meadowQuery.process.vegetationBiomassKilogramsPerSquareMeter = 1.1f;
+    meadowQuery.process.budykoAridityIndex = 0.6f;
+    auto steppeQuery = meadowQuery;
+    steppeQuery.process.budykoAridityIndex = 2.0f;
+    const auto humidMeadow = surfaceExplorer::evaluateGeologicalSurfaceOptics(meadowQuery);
+    const auto aridSteppe = surfaceExplorer::evaluateGeologicalSurfaceOptics(steppeQuery);
+    const bool steppeWarmerThanMeadow = aridSteppe.matteAlbedoRgb.r > humidMeadow.matteAlbedoRgb.r + 0.05f;
+
+    // 3. Steep bedrock cliff (> 35 deg, slope = 1.4) suppresses vegetation groundcover back to bare cliff rock.
+    auto steepCliffVegetatedQuery = flatForestQuery;
+    steepCliffVegetatedQuery.localSlopeMagnitudeOverride = 1.4;
+    steepCliffVegetatedQuery.landform.canyonWallExposure = 0.95f;
+    steepCliffVegetatedQuery.landform.exposedBedrockBoost = 0.90f;
+    steepCliffVegetatedQuery.landform.applied = true;
+    auto steepCliffBareQuery = steepCliffVegetatedQuery;
+    steepCliffBareQuery.process.soilThicknessMeters = 0.0f;
+    steepCliffBareQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto steepCliffVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(steepCliffVegetatedQuery);
+    const auto steepCliffBare = surfaceExplorer::evaluateGeologicalSurfaceOptics(steepCliffBareQuery);
+    const bool cliffSuppressed =
+        glm::length(steepCliffVegetated.matteAlbedoRgb - steepCliffBare.matteAlbedoRgb) < 0.01f;
+
+    // 4. Salt playa, submerged seabed, and molten lava strictly suppress vegetation groundcover.
+    auto playaVegetatedQuery = flatForestQuery;
+    playaVegetatedQuery.process.evaporiteThicknessMeters = 10.0f;
+    playaVegetatedQuery.process.budykoAridityIndex = 6.0f;
+    const auto playaVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(playaVegetatedQuery);
+    const bool playaSuppressed = playaVegetated.matteAlbedoRgb.r > 0.60f && playaVegetated.matteAlbedoRgb.b > 0.55f;
+
+    auto submergedQuery = flatForestQuery;
+    submergedQuery.isSubmerged = true;
+    submergedQuery.heightAboveWaterlineMeters = -25.0;
+    auto submergedBareQuery = submergedQuery;
+    submergedBareQuery.process.soilThicknessMeters = 0.0f;
+    submergedBareQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto submergedVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(submergedQuery);
+    const auto submergedBare = surfaceExplorer::evaluateGeologicalSurfaceOptics(submergedBareQuery);
+    const bool submergedSuppressed =
+        glm::length(submergedVegetated.matteAlbedoRgb - submergedBare.matteAlbedoRgb) < 1.0e-5f;
+
+    auto lavaQuery = flatForestQuery;
+    lavaQuery.surfaceTemperatureKelvin = 980.0;
+    lavaQuery.liquidMassFraction = 0.25;
+    const auto lavaOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(lavaQuery);
+    const bool lavaSuppressed = !lavaOptics.applied;
+
+    // 5. Betts (2000) boreal canopy snow-masking darkens partial boreal snow relative to bare snowpack.
+    auto borealSnowQuery = flatForestQuery;
+    borealSnowQuery.surfaceTemperatureKelvin = 270.0;
+    borealSnowQuery.process.equilibriumSnowIceFraction = 0.60f;
+    borealSnowQuery.process.equilibriumGlacierFraction = 0.0f;
+    auto bareSnowQuery = borealSnowQuery;
+    bareSnowQuery.process.soilThicknessMeters = 0.0f;
+    bareSnowQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto borealSnow = surfaceExplorer::evaluateGeologicalSurfaceOptics(borealSnowQuery);
+    const auto bareSnow = surfaceExplorer::evaluateGeologicalSurfaceOptics(bareSnowQuery);
+    const bool borealSnowDarkened = borealSnow.matteAlbedoRgb.r < bareSnow.matteAlbedoRgb.r - 0.08f &&
+                                    borealSnow.opticalProperties.snowIceCover > 0.30f;
+
+    if (!forestIsMatteGreen || !steppeWarmerThanMeadow || !cliffSuppressed || !playaSuppressed ||
+        !submergedSuppressed || !lavaSuppressed || !borealSnowDarkened) {
+        std::fprintf(stderr,
+                     "[FAIL] RealEarthGeomorphologyTests: groundcover optics check failed "
+                     "(forest=%d steppe=%d cliff=%d playa=%d submerged=%d lava=%d borealSnow=%d)\n",
+                     forestIsMatteGreen ? 1 : 0, steppeWarmerThanMeadow ? 1 : 0, cliffSuppressed ? 1 : 0,
+                     playaSuppressed ? 1 : 0, submergedSuppressed ? 1 : 0, lavaSuppressed ? 1 : 0,
+                     borealSnowDarkened ? 1 : 0);
+        return false;
+    }
+    return true;
+}
+
 } // namespace detail::realEarth
 
 [[nodiscard]] inline bool runRealEarthGeomorphologyTests() {
@@ -877,7 +986,8 @@ template <typename Evaluator>
            detail::realEarth::checkTectonicBiotWavelengthAndStrikeAnisotropy() &&
            detail::realEarth::checkGrandCanyonDifferentialStratigraphyAndDrainage() &&
            detail::realEarth::checkAlpineGlacialAndVolcanicReliefAndEarlyOut() &&
-           detail::realEarth::checkUsgsMineralOpticsAndSeaCliffFix();
+           detail::realEarth::checkUsgsMineralOpticsAndSeaCliffFix() &&
+           detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics();
 }
 
 } // namespace derivean::engine::test

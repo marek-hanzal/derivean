@@ -58,6 +58,12 @@ struct PlanetColumns {
     std::vector<double> felsicVolcanicEdificeThicknessMeters;
     std::vector<double> glacialErosionDepthMeters;
 
+    // --- Pedogenic Soil & Continuous Terrestrial Flora (per Voronoi column, size = columnCount) ---
+    // soilRegolithMassKilograms is a strict sub-partition (coarse + fine + soil <= basalt + felsic).
+    // vegetationCarbonMassKilograms is conserved living terrestrial organic carbon [kg C] (>= 0).
+    std::vector<double> soilRegolithMassKilograms;
+    std::vector<double> vegetationCarbonMassKilograms;
+
     // --- Derived Column Geometry (Airy + Pratt isostasy & spherical elastic lithospheric flexure) ---
     std::vector<double> basaltThicknessMeters;
     std::vector<double> felsicThicknessMeters;

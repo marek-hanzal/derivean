@@ -77,6 +77,10 @@ namespace derivean::application::ui {
             row("Buried C / Oxid. O₂", std::format("{:.2e} / {:.2e} kg", attribution.buriedOrganicCarbonMassKilograms,
                                                    attribution.crustalOxidizedOxygenMassKilograms));
     }
+    climateRows += row("Soil / Biomass", std::format("{:.2f} m · {:.2f} kg C/m²", attribution.soilThicknessMeters,
+                                                     attribution.vegetationBiomassKilogramsPerSquareMeter));
+    climateRows += row("Leaf area / Canopy", std::format("{:.2f} · {}", attribution.leafAreaIndex,
+                                                         formatPercent(attribution.canopyCoverFraction)));
 
     std::string tectonicRows;
     tectonicRows += row("Elevation (Macro / Flex / 3D)",

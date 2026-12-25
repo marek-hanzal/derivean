@@ -1,4 +1,4 @@
-// Cohesive core unit test suite (495 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
+// Cohesive core unit test suite (496 lines) for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
 // volcanic edifices, evaporite playas, and Hallet glacial fjord overdeepening.
 #include "RockCycleTestHelpers.hpp"
 #include "SimulationTestSupport.hpp"
@@ -440,7 +440,8 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
         inputs.felsicChangeKilograms = 800.0 * area * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
         inputs.incomingArcFelsicMassKilograms = inputs.felsicChangeKilograms;
         inputs.mantleChangeKilograms = -(inputs.basaltChangeKilograms + inputs.felsicChangeKilograms);
-        columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 0U, inputs, nullptr);
+        static_cast<void>(
+            columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 0U, inputs, nullptr));
         requireSimulationNear(failures, "Mafic edifice grows by 0.65 * decompression basalt",
                               edificeColumns.maficVolcanicEdificeThicknessMeters[0U], 650.0, 1.0e-9, "m");
         requireSimulationNear(failures, "Felsic edifice grows by 0.50 * arc felsic",

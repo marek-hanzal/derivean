@@ -1,5 +1,6 @@
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
@@ -44,9 +45,11 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         areaSquareMeters > 0.0 ? (columns.waterMassKilograms[columnIndex] /
                                   (areaSquareMeters * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
                                : 0.0;
+    const double vegetationCarbonDensity =
+        columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns, columnIndex);
     const double bareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
         basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
-        columns.surfaceTemperatureKelvin[columnIndex], terrestrialSnowCoverFraction);
+        columns.surfaceTemperatureKelvin[columnIndex], terrestrialSnowCoverFraction, vegetationCarbonDensity);
     const double effectiveRadiativeEmissivity = computeColumnEffectiveRadiativeEmissivity(
         emissivity, atmosphericInfraredOpticalDepth, localGreenhouseBlanketingFactor, atmosphereActive);
     const double absorbedSolarFlux = computeColumnAbsorbedSolarFluxWattsPerSquareMeter(
@@ -125,7 +128,7 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
 
     const double postSubstepBareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
         basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
-        solved.skinTemperatureKelvin, terrestrialSnowCoverFraction);
+        solved.skinTemperatureKelvin, terrestrialSnowCoverFraction, vegetationCarbonDensity);
 
     return ColumnThermalTotals{
         .radiatedEnergyJoules = solved.radiatedEnergyJoules,

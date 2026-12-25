@@ -108,6 +108,11 @@ bool excavateResolvedColumnImpactBasin(
             std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedCoarseKilograms);
         columns.fineSiliciclasticMassKilograms[cellIndex] =
             std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedFineKilograms);
+        columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+        if (columns.vegetationCarbonMassKilograms[cellIndex] > 0.0) {
+            columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
+            columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;
+        }
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
         const double surfaceRetention = std::clamp(1.0 - removedFraction, 0.0, 1.0);
         columns.evaporiteThicknessMeters[cellIndex] *= surfaceRetention;

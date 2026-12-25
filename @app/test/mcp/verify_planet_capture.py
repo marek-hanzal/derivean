@@ -16,6 +16,8 @@ LAYERS = {
     "sedimentCover",
     "volcanicEdifices",
     "glacialErosion",
+    "soilThickness",
+    "vegetationBiomass",
     "temperature",
     "heatFlux",
     "mantleFlow",

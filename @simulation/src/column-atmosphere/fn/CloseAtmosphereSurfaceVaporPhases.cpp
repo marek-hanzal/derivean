@@ -94,7 +94,8 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
     const double meanMantleTemperature = std::max(surface.meanMantleTemperatureKelvin, 10.0);
     const double targetVolatileEnergy = computeTargetVolatileWithPendingCarbonDioxideJoules(
         atmosphere, clampedSurfaceTemperature, meanMantleTemperature, surface.totalSpatialSurfaceWaterMassKilograms,
-        surface.totalSpatialSurfaceIceMassKilograms, pendingAtmosphericCarbonDioxideKilograms);
+        surface.totalSpatialSurfaceIceMassKilograms, pendingAtmosphericCarbonDioxideKilograms,
+        surface.totalSpatialVegetationCarbonMassKilograms);
     const double rawEnergyIntoCrust = atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy;
     const double desiredEnergyIntoCrust =
         rawEnergyIntoCrust > 0.0
@@ -160,7 +161,7 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
         const double targetVolatileEnergy = computeTargetVolatileWithPendingCarbonDioxideJoules(
             atmosphere, committedSurfaceTemperature, committedMantleTemperature,
             workingSurface.totalSpatialSurfaceWaterMassKilograms, workingSurface.totalSpatialSurfaceIceMassKilograms,
-            clampedPendingCarbonDioxide);
+            clampedPendingCarbonDioxide, workingSurface.totalSpatialVegetationCarbonMassKilograms);
         const double residualEnergy =
             std::abs(atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy);
         const double totalVolatileScale =

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
@@ -39,6 +40,7 @@ inline constexpr std::uint32_t moistureTransportSolverMaximumIterations = 600U;
 struct PreparedMoistureTransportFields {
     std::vector<double> edgeNormalMoistureVelocityMetersPerSecond;
     std::vector<double> rainoutRatePerSecond;
+    std::vector<double> netRainoutRatePerSecond;
 };
 
 [[nodiscard]] inline double evaluateHadleyFerrelOverturningFactor(double absoluteLatitudeDegrees,
@@ -79,6 +81,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
 
     preparedOut.edgeNormalMoistureVelocityMetersPerSecond.assign(edgeCount, 0.0);
     preparedOut.rainoutRatePerSecond.assign(cellCount, baselineRainoutRatePerSecond);
+    preparedOut.netRainoutRatePerSecond.assign(cellCount, baselineRainoutRatePerSecond);
     if (isotropicControl) {
         return;
     }
@@ -145,6 +148,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 if (!useFullMask && subBoilingMask[index] == 0U) {
                     preparedOut.rainoutRatePerSecond[index] = 0.0;
+                    preparedOut.netRainoutRatePerSecond[index] = 0.0;
                     continue;
                 }
                 const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
@@ -212,7 +216,14 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                 const double modulatedRainoutRate = baselineRainoutRatePerSecond * dynamicalFactor *
                                                         thermalCondensationFactor * foehnSuppressionFactor +
                                                     orographicRainoutAdditionPerSecond;
-                preparedOut.rainoutRatePerSecond[index] = std::max(minimumRainoutRatePerSecond, modulatedRainoutRate);
+                const double grossRainoutRate = std::max(minimumRainoutRatePerSecond, modulatedRainoutRate);
+                const double vegetationDensity =
+                    columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns, index);
+                const double stomatalRecyclingFraction =
+                    columnBiosphere::evaluateStomatalEvapotranspirationRecyclingFraction(
+                        vegetationDensity, columns.surfaceTemperatureKelvin[index], subaerialLandMask[index] == 0U);
+                preparedOut.rainoutRatePerSecond[index] = grossRainoutRate;
+                preparedOut.netRainoutRatePerSecond[index] = grossRainoutRate * (1.0 - stomatalRecyclingFraction);
             }
         });
 }

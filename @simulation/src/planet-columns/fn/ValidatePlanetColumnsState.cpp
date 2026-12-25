@@ -50,7 +50,8 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.evaporiteThicknessMeters) || !hasColumnCount(columns.sedimentLithificationFraction) ||
         !hasColumnCount(columns.maficVolcanicEdificeThicknessMeters) ||
         !hasColumnCount(columns.felsicVolcanicEdificeThicknessMeters) ||
-        !hasColumnCount(columns.glacialErosionDepthMeters) || !hasColumnCount(columns.basaltThicknessMeters) ||
+        !hasColumnCount(columns.glacialErosionDepthMeters) || !hasColumnCount(columns.soilRegolithMassKilograms) ||
+        !hasColumnCount(columns.vegetationCarbonMassKilograms) || !hasColumnCount(columns.basaltThicknessMeters) ||
         !hasColumnCount(columns.felsicThicknessMeters) || !hasColumnCount(columns.flexuralDeflectionMeters) ||
         !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||

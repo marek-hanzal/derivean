@@ -12,9 +12,11 @@ namespace derivean::simulation::columnAtmosphere::detail {
 
 double computeTargetVolatileWithPendingCarbonDioxideJoules(
     const PlanetAtmosphereState& atmosphere, double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
-    double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms) noexcept {
+    double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms,
+    double spatialVegetationCarbonMassKilograms) noexcept {
     return computeVolatileReservoirTargetEnergyJoules(atmosphere, surfaceTemperatureKelvin, mantleTemperatureKelvin,
-                                                      spatialWaterMassKilograms, spatialIceMassKilograms) +
+                                                      spatialWaterMassKilograms, spatialIceMassKilograms,
+                                                      spatialVegetationCarbonMassKilograms) +
            std::max(0.0, pendingCarbonDioxideKilograms) * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
                surfaceTemperatureKelvin;
 }
@@ -46,7 +48,8 @@ double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const PlanetAtmosphe
         const double trialIceMass =
             std::min(surface.totalSpatialSurfaceIceMassKilograms, trialAtmosphere.condensedSurfaceWaterMassKilograms);
         const double trialTargetVolatileEnergy = computeTargetVolatileWithPendingCarbonDioxideJoules(
-            trialAtmosphere, clampedCandidate, meanMantleTemperature, 0.0, trialIceMass, clampedPendingCarbonDioxide);
+            trialAtmosphere, clampedCandidate, meanMantleTemperature, 0.0, trialIceMass, clampedPendingCarbonDioxide,
+            surface.totalSpatialVegetationCarbonMassKilograms);
         const double requiredCrustEnergyChange = crustHeatCapacity * (clampedCandidate - initialSurfaceTemperature) +
                                                  signedBasaltMassDeltaKilograms * referenceCrustSpecificEnthalpy;
         return requiredCrustEnergyChange + trialTargetVolatileEnergy - storedVolatileEnergy;

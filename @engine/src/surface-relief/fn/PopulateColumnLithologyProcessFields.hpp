@@ -22,6 +22,8 @@ inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter =
     simulation::planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
 inline constexpr double carbonateRockDensityKilogramsPerCubicMeter =
     simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
+inline constexpr double soilRegolithDensityKilogramsPerCubicMeter =
+    simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
 inline constexpr double calciumCarbonateToCarbonDioxideMassRatio =
     simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
 inline constexpr double maximumColumnEvaporiteThicknessMeters = 120.0;
@@ -50,6 +52,8 @@ inline void resizeColumnLithologyProcessFields(SurfaceProcessReliefFields& proce
     processFields.cellMaficVolcanicEdificeThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellFelsicVolcanicEdificeThicknessMeters.resize(cellCount, 0.0f);
     processFields.cellGlacialErosionDepthMeters.resize(cellCount, 0.0f);
+    processFields.cellSoilThicknessMeters.resize(cellCount, 0.0f);
+    processFields.cellVegetationBiomassKilogramsPerSquareMeter.resize(cellCount, 0.0f);
 }
 
 inline void populateColumnLithologyProcessFieldsForCell(const simulation::planetColumns::PlanetColumns& columns,
@@ -107,6 +111,15 @@ inline void populateColumnLithologyProcessFieldsForCell(const simulation::planet
     processFields.cellGlacialErosionDepthMeters[columnIndex] =
         static_cast<float>(std::clamp(readSafeColumnFieldValue(columns.glacialErosionDepthMeters, columnIndex), 0.0,
                                       maximumColumnGlacialErosionDepthMeters));
+    const double soilMass = std::max(0.0, readSafeColumnFieldValue(columns.soilRegolithMassKilograms, columnIndex));
+    const double soilThicknessMeters = (soilMass * inverseArea) / soilRegolithDensityKilogramsPerCubicMeter;
+    processFields.cellSoilThicknessMeters[columnIndex] =
+        std::isfinite(soilThicknessMeters) ? static_cast<float>(std::max(0.0, soilThicknessMeters)) : 0.0f;
+    const double vegetationCarbonMass =
+        std::max(0.0, readSafeColumnFieldValue(columns.vegetationCarbonMassKilograms, columnIndex));
+    const double vegetationBiomassDensity = vegetationCarbonMass * inverseArea;
+    processFields.cellVegetationBiomassKilogramsPerSquareMeter[columnIndex] =
+        std::isfinite(vegetationBiomassDensity) ? static_cast<float>(std::max(0.0, vegetationBiomassDensity)) : 0.0f;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

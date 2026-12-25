@@ -42,6 +42,7 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkArcProduced.resize(chunkCount);
         chunkArcheanTtgProduced.resize(chunkCount);
         chunkOverflowRecycled.resize(chunkCount);
+        chunkBuriedVegetationCarbon.resize(chunkCount);
     }
 }
 

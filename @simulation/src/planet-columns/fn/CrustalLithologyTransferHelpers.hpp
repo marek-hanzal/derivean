@@ -16,6 +16,7 @@ inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
     calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
 inline constexpr double coarseSiliciclasticDensityKilogramsPerCubicMeter = 2'550.0;
 inline constexpr double fineSiliciclasticDensityKilogramsPerCubicMeter = 2'400.0;
+inline constexpr double soilRegolithDensityKilogramsPerCubicMeter = 1'450.0;
 inline constexpr double carbonateRockDensityKilogramsPerCubicMeter = 2710.0;
 inline constexpr double evaporiteSaltDensityKilogramsPerCubicMeter = 2160.0;
 
@@ -131,25 +132,30 @@ struct SiliciclasticDetachmentSplit {
         edgeDetachedSilicateMassKilograms, erodedFromCover, energySortingFactor, coarseComminutionFraction);
 }
 
-// Strictly enforces coarseSiliciclastic + fineSiliciclastic <= basalt + felsic and zeros lithification when bare.
+// Strictly enforces coarseSiliciclastic + fineSiliciclastic + soilRegolith <= basalt + felsic and zeros lithification
+// when bare.
 inline void clampColumnSiliciclasticSubPartition(PlanetColumns& columns, std::size_t columnIndex) noexcept {
     double coarse = std::max(0.0, columns.coarseSiliciclasticMassKilograms[columnIndex]);
     double fine = std::max(0.0, columns.fineSiliciclasticMassKilograms[columnIndex]);
+    double soil = std::max(0.0, columns.soilRegolithMassKilograms[columnIndex]);
     const double silicateMass = std::max(0.0, columns.basaltMassKilograms[columnIndex]) +
                                 std::max(0.0, columns.felsicMassKilograms[columnIndex]);
-    const double totalSiliciclastic = coarse + fine;
+    const double totalSiliciclastic = coarse + fine + soil;
     if (totalSiliciclastic > silicateMass) {
         if (silicateMass > 0.0) {
             const double scale = silicateMass / totalSiliciclastic;
             coarse = std::min(silicateMass, coarse * scale);
             fine = std::max(0.0, std::min(fine * scale, silicateMass - coarse));
+            soil = std::max(0.0, std::min(soil * scale, silicateMass - coarse - fine));
         } else {
             coarse = 0.0;
             fine = 0.0;
+            soil = 0.0;
         }
     }
     columns.coarseSiliciclasticMassKilograms[columnIndex] = coarse;
     columns.fineSiliciclasticMassKilograms[columnIndex] = fine;
+    columns.soilRegolithMassKilograms[columnIndex] = soil;
     const double carbonateMass =
         computeStoichiometricCarbonateMassKilograms(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
     columns.sedimentLithificationFraction[columnIndex] =
@@ -215,6 +221,7 @@ inline void attenuateColumnLithologyOnResurfacing(PlanetColumns& columns, std::s
     const double retention = std::clamp(1.0 - resurfacingFraction, 0.0, 1.0);
     columns.coarseSiliciclasticMassKilograms[columnIndex] *= retention;
     columns.fineSiliciclasticMassKilograms[columnIndex] *= retention;
+    columns.soilRegolithMassKilograms[columnIndex] *= retention;
     columns.evaporiteThicknessMeters[columnIndex] *= retention;
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= retention;
     columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= retention;

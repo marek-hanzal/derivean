@@ -70,6 +70,8 @@
                 <button id="mapLayer_sedimentCover" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sediment Cover</div></button>
                 <button id="mapLayer_volcanicEdifices" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Volcanic Edifices</div></button>
                 <button id="mapLayer_glacialErosion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Glacial Erosion</div></button>
+                <button id="mapLayer_soilThickness" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Soil Thickness</div></button>
+                <button id="mapLayer_vegetationBiomass" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Vegetation Biomass</div></button>
                 <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
                 <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
@@ -142,6 +144,7 @@
                     <button id="precipitation">Precipitation</button><button id="aridity">Aridity</button>
                     <button id="sedimentCover">Sediment</button><button id="volcanicEdifices">Volcanic</button>
                     <button id="glacialErosion">Glacial</button>
+                    <button id="soilThickness">Soil</button><button id="vegetationBiomass">Biomass</button>
                     <button id="temperature">Temperature</button><button id="heatFlux">Heat Flux</button>
                     <button id="mantleFlow">Mantle</button><button id="crustalMotion">Motion</button>
                     <button id="crustalStrain">Strain</button><button id="plasticDamage">Damage</button>

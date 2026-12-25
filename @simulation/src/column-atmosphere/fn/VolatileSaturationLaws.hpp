@@ -203,7 +203,8 @@ namespace derivean::simulation::columnAtmosphere {
 // surface sea ice so sublimation obeys Hess's law (L_s = L_v + L_f) identically.
 [[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0) noexcept {
+    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
+    double spatialVegetationCarbonMassKilograms = 0.0) noexcept {
     const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
     const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
                                    crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
@@ -226,22 +227,24 @@ namespace derivean::simulation::columnAtmosphere {
     const double crustalOxidizedOxygenEnergy = state.crustalOxidizedOxygenMassKilograms *
                                                crustalOxidizedOxygenSpecificHeatJoulesPerKilogramKelvin *
                                                clampedSurface;
-    const double buriedOrganicCarbonEnergy =
-        state.buriedOrganicCarbonMassKilograms * organicCarbonSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double organicCarbonEnergy =
+        (state.buriedOrganicCarbonMassKilograms + std::max(0.0, spatialVegetationCarbonMassKilograms)) *
+        organicCarbonSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double silicateVaporEnergy = state.atmosphericSilicateVaporMassKilograms *
                                        computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
     return carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy + nitrogenEnergy +
-           oxygenEnergy + crustalOxidizedOxygenEnergy + buriedOrganicCarbonEnergy + silicateVaporEnergy;
+           oxygenEnergy + crustalOxidizedOxygenEnergy + organicCarbonEnergy + silicateVaporEnergy;
 }
 
-// Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,
-// T_mantle).
+// Target sensible + latent internal energy [J] of all volatile, atmosphere, and organic reservoirs at (T_surf, T_m).
 [[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0) noexcept {
+    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
+    double spatialVegetationCarbonMassKilograms = 0.0) noexcept {
     return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
            computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin,
-                                                    spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms);
+                                                    spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms,
+                                                    spatialVegetationCarbonMassKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

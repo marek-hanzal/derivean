@@ -73,6 +73,9 @@ void computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& 
                 const double finePerSilicate =
                     std::clamp(columns.fineSiliciclasticMassKilograms[cellIndex] * inverseSilicateMass, 0.0,
                                std::max(0.0, 1.0 - coarsePerSilicate));
+                const double soilPerSilicate =
+                    std::clamp(columns.soilRegolithMassKilograms[cellIndex] * inverseSilicateMass, 0.0,
+                               std::max(0.0, 1.0 - coarsePerSilicate - finePerSilicate));
 
                 const double maximumOutBasalt = 0.45 * basaltMass;
                 const double maximumOutFelsic = 0.45 * felsicMass;
@@ -123,6 +126,9 @@ void computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& 
                     .inverseAreaPerSquareMeter = 1.0 / cellArea,
                     .coarsePerSilicateMass = coarsePerSilicate,
                     .finePerSilicateMass = finePerSilicate,
+                    .soilPerSilicateMass = soilPerSilicate,
+                    .vegetationCarbonPerSilicateMass =
+                        columns.vegetationCarbonMassKilograms[cellIndex] * inverseSilicateMass,
                     .carbonatePerSilicateMass =
                         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] * inverseSilicateMass,
                     .sedimentLithificationFraction =

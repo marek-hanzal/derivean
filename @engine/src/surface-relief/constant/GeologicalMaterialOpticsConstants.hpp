@@ -68,6 +68,22 @@ inline constexpr glm::vec3 humidAlluvialLoamAlbedoRgb{0.175f, 0.148f, 0.115f};
 inline constexpr float humidAlluvialLoamRoughness = 0.74f;
 inline constexpr float humidAlluvialLoamGrainScale = 0.22f;
 
+// Continuous pedogenic organic loam and matte terrestrial foliage groundcover linear sRGB anchors (Kokaly et al. 2017;
+// Bonan 2008; Betts 2000; docs/credits.md). Strictly matte dielectric roughness (~0.90-0.92, zero plastic specular).
+inline constexpr glm::vec3 organicHumusSoilAlbedoRgb{0.088f, 0.068f, 0.048f};
+inline constexpr float organicHumusSoilRoughness = 0.90f;
+inline constexpr float organicHumusSoilGrainScale = 0.30f;
+
+inline constexpr glm::vec3 tundraMossLichenAlbedoRgb{0.135f, 0.145f, 0.092f};
+inline constexpr glm::vec3 humidMeadowGrassAlbedoRgb{0.082f, 0.148f, 0.046f};
+inline constexpr glm::vec3 semiAridSteppeGrassAlbedoRgb{0.210f, 0.175f, 0.082f};
+inline constexpr glm::vec3 borealConiferCanopyAlbedoRgb{0.032f, 0.062f, 0.042f};
+inline constexpr glm::vec3 temperateWoodlandCanopyAlbedoRgb{0.040f, 0.088f, 0.032f};
+inline constexpr float vegetationGroundcoverRoughness = 0.92f;
+inline constexpr float vegetationGroundcoverGrainScale = 0.36f;
+inline constexpr double vegetationCliffSuppressionSlopeLowerGradient = 0.49; // ~26 deg
+inline constexpr double vegetationCliffSuppressionSlopeUpperGradient = 0.70; // ~35 deg
+
 inline constexpr glm::vec3 aridEvaporitePlayaAlbedoRgb{0.68f, 0.655f, 0.615f};
 inline constexpr float aridEvaporitePlayaGrainScale = 0.05f;
 

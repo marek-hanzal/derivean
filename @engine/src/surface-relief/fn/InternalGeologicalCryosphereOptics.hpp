@@ -17,7 +17,7 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     double runoffNormalized, double precipitationSupply, double evaporiteWeight, bool hasActiveRainfall,
     double snowPatchNoise, double snowPatchVisibility, glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
     double& surfaceGrainScaleInOut, double& exposedBedrockStrataInOut, double& surfaceWetnessOut,
-    double& snowIceCoverOut) noexcept {
+    double& snowIceCoverOut, double borealCanopySnowMaskFraction = 0.0) noexcept {
     surfaceWetnessOut = 0.0;
     snowIceCoverOut = 0.0;
     const double riparianBoost = std::clamp(static_cast<double>(query.landform.riparianWetnessBoost), 0.0, 1.0);
@@ -121,12 +121,21 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
 
     const double blueIceShare = std::clamp(
         glacierFraction * (0.22 + 0.56 * simulation::math::evaluateSmoothStep(0.15, 0.60, effectiveSlope)), 0.0, 0.78);
-    const glm::vec3 cryosphereAlbedo =
+    glm::vec3 cryosphereAlbedo =
         glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb, static_cast<float>(blueIceShare));
-    const double cryosphereRoughness =
-        mixDouble(alpineFineSnowpackRoughness, compactedGlacialBlueIceRoughness, blueIceShare);
+    double cryosphereRoughness = mixDouble(alpineFineSnowpackRoughness, compactedGlacialBlueIceRoughness, blueIceShare);
     const double cryosphereGrainScale =
         mixDouble(alpineFineSnowpackGrainScale, compactedGlacialBlueIceGrainScale, blueIceShare);
+    if (borealCanopySnowMaskFraction > 1.0e-4) {
+        // Betts (2000) / Bonan (2008): boreal woody crowns darken partial snow cover while deep ice sheets stay bright.
+        const double canopySnowMasking =
+            std::clamp(borealCanopySnowMaskFraction * (1.0 - 0.85 * glacierFraction) *
+                           (1.0 - 0.55 * simulation::math::evaluateSmoothStep(0.65, 0.98, snowIceCover)),
+                       0.0, 1.0);
+        cryosphereAlbedo =
+            glm::mix(cryosphereAlbedo, borealConiferCanopyAlbedoRgb, static_cast<float>(0.48 * canopySnowMasking));
+        cryosphereRoughness = mixDouble(cryosphereRoughness, vegetationGroundcoverRoughness, 0.45 * canopySnowMasking);
+    }
 
     surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, cryosphereAlbedo, static_cast<float>(snowIceCover));
     surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, cryosphereRoughness, snowIceCover);

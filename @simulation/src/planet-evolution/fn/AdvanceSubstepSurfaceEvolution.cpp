@@ -34,16 +34,18 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
 
     // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so condensed
     // oceans/lakes populate authoritative columns.waterMassKilograms BEFORE biosphere, surface erosion & aeolian.
+    const bool needHydrosphereClimateContext =
+        inputs.enableSurfaceErosion || (columns.parameters.enableBiosphere && columns.parameters.enableAtmosphere);
     columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
-        inputs.enableSurfaceErosion ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux);
+        needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }
     accumulateHydrosphereSummary(resultInOut.hydrosphere, *preAeolianHydrosphere);
 
-    // Engine 4c (Slice B0): Global O2-C_org-O3 biogeochemistry, volcanic/crustal titration, and Chapman ozone.
+    // Engine 4c (Slices B0-B1): Global O2-C_org-O3 biogeochemistry, pedogenic soil, continuous terrestrial flora & O3.
     if (columns.parameters.enableBiosphere && columns.parameters.enableAtmosphere) {
         const columnBiosphere::BiosphereStepForcing biosphereForcing{
             .volcanicMagmaMassKilograms = volcanicForcing.ridgeBasaltEmplacedKilograms +
@@ -51,6 +53,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
                                           volcanicForcing.arcFelsicProducedKilograms,
             .subductedBasaltRecycledKilograms = volcanicForcing.subductedBasaltRecycledKilograms,
             .weatheredCarbonDioxideMassKilograms = substepWeatheredCarbonDioxideMassKilograms,
+            .climateContext = erosionClimateContext.valid ? &erosionClimateContext : nullptr,
         };
         auto biosphereStep = columnBiosphere::evolveColumnBiosphere(columns, substepInterval, biosphereForcing,
                                                                     inputs.cancellation, inputs.workQueue);

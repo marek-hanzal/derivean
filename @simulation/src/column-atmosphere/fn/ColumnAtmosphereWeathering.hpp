@@ -181,6 +181,7 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         const double continentalRate =
             continentalLiquidGate * continentalWeatheringReferenceRateKilogramsPerYear * areaScale *
             (surface.continentalAreaFraction / continentalWeatheringReferenceLandFraction) *
+            surface.continentalBioticWeatheringMultiplier *
             std::pow(pressureRatio, continentalWeatheringPressureExponent) * continentalThermalFactor;
 
         const double seafloorThermalFactor = std::exp(std::clamp(

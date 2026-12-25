@@ -54,6 +54,9 @@ namespace derivean::engine::surfaceExplorer {
         .maficVolcanicEdificeThicknessMeters = nonNegative(processFields.cellMaficVolcanicEdificeThicknessMeters),
         .felsicVolcanicEdificeThicknessMeters = nonNegative(processFields.cellFelsicVolcanicEdificeThicknessMeters),
         .glacialErosionDepthMeters = nonNegative(processFields.cellGlacialErosionDepthMeters),
+        .soilThicknessMeters = nonNegative(processFields.cellSoilThicknessMeters),
+        .vegetationBiomassKilogramsPerSquareMeter =
+            nonNegative(processFields.cellVegetationBiomassKilogramsPerSquareMeter),
         .brittleDamage = unit(cellPlasticDamages),
         .maximumIncidentEdgeDamage = unit(deformation.maximumIncidentEdgeDamage),
         .signedConvergencePerSecond =
@@ -118,6 +121,9 @@ namespace derivean::engine::surfaceExplorer {
         .maficVolcanicEdificeThicknessMeters = blend(&SurfaceProcessPointSample::maficVolcanicEdificeThicknessMeters),
         .felsicVolcanicEdificeThicknessMeters = blend(&SurfaceProcessPointSample::felsicVolcanicEdificeThicknessMeters),
         .glacialErosionDepthMeters = blend(&SurfaceProcessPointSample::glacialErosionDepthMeters),
+        .soilThicknessMeters = blend(&SurfaceProcessPointSample::soilThicknessMeters),
+        .vegetationBiomassKilogramsPerSquareMeter =
+            blend(&SurfaceProcessPointSample::vegetationBiomassKilogramsPerSquareMeter),
         .brittleDamage = blend(&SurfaceProcessPointSample::brittleDamage),
         .maximumIncidentEdgeDamage = blend(&SurfaceProcessPointSample::maximumIncidentEdgeDamage),
         .signedConvergencePerSecond = blend(&SurfaceProcessPointSample::signedConvergencePerSecond),

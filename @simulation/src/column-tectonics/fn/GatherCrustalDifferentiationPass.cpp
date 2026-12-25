@@ -30,6 +30,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             world::CompensatedSum localArcProduced{};
             world::CompensatedSum localArcheanCratonProduced{};
             world::CompensatedSum localOverflowRecycled{};
+            world::CompensatedSum localBuriedVegetationCarbon{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
                 const std::uint8_t baseFlag = baseFlagsPointer[selfCell];
@@ -146,12 +147,23 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                     continue;
                 }
 
-                commitCellDifferentiationColumnState(columns, selfCell, commitInputs, surfaceResurfacingOut);
+                const double buriedVegetationCarbon =
+                    commitCellDifferentiationColumnState(columns, selfCell, commitInputs, surfaceResurfacingOut);
+                if (buriedVegetationCarbon > 0.0) {
+                    world::accumulate(localBuriedVegetationCarbon, buriedVegetationCarbon);
+                }
             }
             workspace.chunkArcProduced[chunkIndex] = world::combined(localArcProduced);
             workspace.chunkArcheanTtgProduced[chunkIndex] = world::combined(localArcheanCratonProduced);
             workspace.chunkOverflowRecycled[chunkIndex] = world::combined(localOverflowRecycled);
+            workspace.chunkBuriedVegetationCarbon[chunkIndex] = world::combined(localBuriedVegetationCarbon);
         });
+
+    const double totalBuriedVegetationCarbon =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkBuriedVegetationCarbon);
+    if (totalBuriedVegetationCarbon > 0.0) {
+        columns.atmosphere.buriedOrganicCarbonMassKilograms += totalBuriedVegetationCarbon;
+    }
 
     summary.ridgeBasaltEmplacedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkRidgeEmplaced);
     summary.decompressionMeltEmplacedKilograms +=

@@ -15,6 +15,8 @@ struct CellAdvectionTransferTotals {
     double relaxedMassDeltaKilograms = 0.0;
     double coarseSiliciclasticDeltaKilograms = 0.0;
     double fineSiliciclasticDeltaKilograms = 0.0;
+    double soilRegolithDeltaKilograms = 0.0;
+    double vegetationCarbonDeltaKilograms = 0.0;
     double crustCarbonateDeltaKilograms = 0.0;
     double lithificationSedimentDeltaKilograms = 0.0;
     double evaporiteVolumeDeltaCubicMeters = 0.0;

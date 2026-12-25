@@ -9,8 +9,8 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 105U after adding global biosphere O2-C_org-O3 redox reservoirs and enableBiosphere control.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 105U;
+// Bumped to 106U after adding per-column pedogenic soil regolith and conserved living vegetation carbon arrays.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 106U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).

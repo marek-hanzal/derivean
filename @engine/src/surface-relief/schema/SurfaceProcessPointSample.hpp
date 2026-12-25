@@ -15,6 +15,8 @@ struct SurfaceProcessPointSample {
     float maficVolcanicEdificeThicknessMeters = 0.0f;
     float felsicVolcanicEdificeThicknessMeters = 0.0f;
     float glacialErosionDepthMeters = 0.0f;
+    float soilThicknessMeters = 0.0f;
+    float vegetationBiomassKilogramsPerSquareMeter = 0.0f;
     float brittleDamage = 0.0f;
     float maximumIncidentEdgeDamage = 0.0f;
     float signedConvergencePerSecond = 0.0f;

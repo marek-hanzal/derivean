@@ -38,6 +38,8 @@ struct SurfaceProcessReliefFields {
     std::vector<float> cellMaficVolcanicEdificeThicknessMeters;
     std::vector<float> cellFelsicVolcanicEdificeThicknessMeters;
     std::vector<float> cellGlacialErosionDepthMeters;
+    std::vector<float> cellSoilThicknessMeters;
+    std::vector<float> cellVegetationBiomassKilogramsPerSquareMeter;
     std::vector<float> cellTopographicReliefSlope;
     std::vector<float> cellTopographicLaplacianPerMeter;
     std::vector<float> cellDrainageAreaRatio;

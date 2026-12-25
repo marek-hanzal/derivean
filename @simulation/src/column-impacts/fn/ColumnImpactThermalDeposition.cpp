@@ -64,6 +64,14 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
                 currentSkin + meltMobility * std::max(0.0, columns.crustTemperatureKelvin[cellIndex] - currentSkin);
             columns.surfaceTemperatureKelvin[cellIndex] = std::max(currentSkin, targetSkin);
         }
+        if (columns.surfaceTemperatureKelvin[cellIndex] > 600.0 || columns.crustTemperatureKelvin[cellIndex] > 600.0 ||
+            columns.surfaceLiquidFraction[cellIndex] > 0.05) {
+            columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+            if (columns.vegetationCarbonMassKilograms[cellIndex] > 0.0) {
+                columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
+                columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;
+            }
+        }
     }
     if (mantleShockHeatAddedJoules > 0.0) {
         const double mantleMass = columns.mantleMassKilograms[cellIndex];

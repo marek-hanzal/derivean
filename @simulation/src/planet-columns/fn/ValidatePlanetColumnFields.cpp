@@ -50,8 +50,12 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         columns.coarseSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.fineSiliciclasticMassKilograms[columnIndex]) &&
         columns.fineSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
-        (columns.coarseSiliciclasticMassKilograms[columnIndex] + columns.fineSiliciclasticMassKilograms[columnIndex]) <=
-            siliciclasticSubPartitionLimitKilograms &&
+        std::isfinite(columns.soilRegolithMassKilograms[columnIndex]) &&
+        columns.soilRegolithMassKilograms[columnIndex] >= 0.0 &&
+        (columns.coarseSiliciclasticMassKilograms[columnIndex] + columns.fineSiliciclasticMassKilograms[columnIndex] +
+         columns.soilRegolithMassKilograms[columnIndex]) <= siliciclasticSubPartitionLimitKilograms &&
+        std::isfinite(columns.vegetationCarbonMassKilograms[columnIndex]) &&
+        columns.vegetationCarbonMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) &&
         columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.evaporiteThicknessMeters[columnIndex]) &&

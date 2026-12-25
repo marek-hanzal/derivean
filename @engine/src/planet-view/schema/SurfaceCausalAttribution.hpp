@@ -59,6 +59,10 @@ struct SurfaceCausalAttribution {
     double ozoneColumnDobsonUnits = 0.0;
     double buriedOrganicCarbonMassKilograms = 0.0;
     double crustalOxidizedOxygenMassKilograms = 0.0;
+    double soilThicknessMeters = 0.0;
+    double vegetationBiomassKilogramsPerSquareMeter = 0.0;
+    double leafAreaIndex = 0.0;
+    double canopyCoverFraction = 0.0;
 
     // 3D surface reconstruction, optics, and rock-formation drivers.
     double canyonWallExposure = 0.0;

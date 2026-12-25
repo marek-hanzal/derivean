@@ -3,7 +3,10 @@
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "atmosphere-state/schema/PlanetAtmosphereState.hpp"
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
+#include "column-biosphere/fn/EvaluateChapmanOzoneColumn.hpp"
+#include "column-biosphere/fn/EvaluateTerrestrialFloraLaws.hpp"
 #include "column-biosphere/schema/ColumnBiosphereStepResult.hpp"
+#include "math/fn/Smoothstep.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,11 +24,14 @@ struct BiosphereRedoxIntegrationInputs {
     double volcanicOxygenDemandRateKilogramsPerYear = 0.0;
     double totalSubductionDecayRate = 0.0;
     double weatheredCarbonDioxideMassKilograms = 0.0;
+    double terrestrialBurialBaseRateCarbonKilogramsPerYear = 0.0;
+    double terrestrialBurialMeanAridityIndex = 1.0;
 };
 
 struct DaltonCarbonOxygenPressures {
     double carbonDioxidePascals = 0.0;
     double oxygenPascals = 0.0;
+    double totalPressurePascals = 0.0;
 };
 
 [[nodiscard]] inline DaltonCarbonOxygenPressures evaluateCarbonDioxideAndOxygenPartialPressures(
@@ -46,6 +52,7 @@ struct DaltonCarbonOxygenPressures {
     return DaltonCarbonOxygenPressures{
         .carbonDioxidePascals = (carbonDioxideMoles / totalMoles) * totalPressure,
         .oxygenPascals = (oxygenMoles / totalMoles) * totalPressure,
+        .totalPressurePascals = totalPressure,
     };
 }
 
@@ -86,7 +93,8 @@ struct DaltonCarbonOxygenPressures {
             atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericOxygenMassKilograms,
             fixedOtherGasMass, fixedOtherGasMoles, inputs.pressurePerKilogram);
 
-        // 1. Marine oxygenic organic carbon burial (CO2 -> C_org + O2).
+        // 1. Marine + terrestrial oxygenic organic carbon burial (CO2 -> C_org + O2).
+        double marineBurialRateCarbonKilogramsPerYear = 0.0;
         if (inputs.habitableSunlitOceanFraction > 0.0 && preBurialPressures.carbonDioxidePascals > 0.0) {
             const double carbonDioxideSubstrateFactor =
                 preBurialPressures.carbonDioxidePascals /
@@ -98,22 +106,38 @@ struct DaltonCarbonOxygenPressures {
             const double oxicRemineralizationFactor =
                 1.0 / (1.0 + oxicMarineRemineralizationSensitivity *
                                  (preBurialPressures.oxygenPascals / oxidativeWeatheringHalfSaturationOxygenPascals));
-            const double marineBurialRateCarbonKilogramsPerYear =
+            marineBurialRateCarbonKilogramsPerYear =
                 referenceMarineOrganicCarbonBurialRateKilogramsPerYear * inputs.areaScale *
                 (inputs.habitableSunlitOceanFraction / referenceHabitableSunlitOceanFraction) *
                 carbonDioxideSubstrateFactor * inputs.nutrientSupplyFactor * phosphorusAvailabilityFactor *
                 oxicRemineralizationFactor;
+        }
+        double terrestrialBurialRateCarbonKilogramsPerYear = 0.0;
+        if (inputs.terrestrialBurialBaseRateCarbonKilogramsPerYear > 0.0 &&
+            preBurialPressures.carbonDioxidePascals > 0.0) {
+            const double ozoneDobsonUnits = evaluateChapmanOzoneColumnDobsonUnits(preBurialPressures.oxygenPascals);
+            const double ultravioletFactor = evaluateUltravioletOzoneShieldingFactor(ozoneDobsonUnits);
+            const double oxygenMoleFraction =
+                preBurialPressures.totalPressurePascals > 0.0
+                    ? std::clamp(preBurialPressures.oxygenPascals / preBurialPressures.totalPressurePascals, 0.0, 1.0)
+                    : 0.0;
+            const double fireSurvival =
+                evaluateWildfireSurvivalFactor(oxygenMoleFraction, inputs.terrestrialBurialMeanAridityIndex);
+            const double peatCombustionFactor =
+                fireSurvival * fireSurvival * (1.0 - math::evaluateSmoothStep(0.18, 0.27, oxygenMoleFraction));
+            terrestrialBurialRateCarbonKilogramsPerYear =
+                inputs.terrestrialBurialBaseRateCarbonKilogramsPerYear * ultravioletFactor * peatCombustionFactor;
+        }
+        const double totalBurialRateCarbonKilogramsPerYear =
+            marineBurialRateCarbonKilogramsPerYear + terrestrialBurialRateCarbonKilogramsPerYear;
+        if (totalBurialRateCarbonKilogramsPerYear > 0.0) {
             const double desiredCarbonDioxideDrawdown =
-                (marineBurialRateCarbonKilogramsPerYear / carbonFraction) * substepYears;
-            // Ocean dissolved inorganic carbon is buffered by intra-step oxidative kerogen CO2 return and crustal
-            // carbonate dissolution (Berner 2004; Lenton et al. 2018), keeping the Walker-Hays-Kasting atmospheric CO2
-            // thermostat strictly intact while conserving elemental carbon and redox oxygen to machine precision.
+                (totalBurialRateCarbonKilogramsPerYear / carbonFraction) * substepYears;
             const double availableCarbonate = std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms);
             const double atmosphericExcess = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms -
                                                                initialEquilibriumAtmosphericCarbonDioxide);
-            const double maximumCarbonDioxideDrawdown = availableCarbonate + atmosphericExcess;
             const double actualCarbonDioxideDrawdown =
-                std::min(desiredCarbonDioxideDrawdown, maximumCarbonDioxideDrawdown);
+                std::min(desiredCarbonDioxideDrawdown, availableCarbonate + atmosphericExcess);
             if (actualCarbonDioxideDrawdown > 0.0) {
                 const double takenFromExcessAtmosphere = std::min(actualCarbonDioxideDrawdown, atmosphericExcess);
                 const double takenFromCarbonate =
@@ -121,6 +145,8 @@ struct DaltonCarbonOxygenPressures {
                 const double totalCommittedCarbonDioxide = takenFromCarbonate + takenFromExcessAtmosphere;
                 const double buriedCarbon = totalCommittedCarbonDioxide * carbonFraction;
                 const double producedOxygen = totalCommittedCarbonDioxide - buriedCarbon;
+                const double terrestrialShare =
+                    terrestrialBurialRateCarbonKilogramsPerYear / totalBurialRateCarbonKilogramsPerYear;
 
                 atmosphere.crustCarbonateCarbonDioxideMassKilograms -= takenFromCarbonate;
                 divertedCarbonateTotal += takenFromCarbonate;
@@ -128,6 +154,7 @@ struct DaltonCarbonOxygenPressures {
                 atmosphere.buriedOrganicCarbonMassKilograms += buriedCarbon;
                 atmosphere.atmosphericOxygenMassKilograms += producedOxygen;
                 summary.buriedOrganicCarbonMassKilograms += buriedCarbon;
+                summary.terrestrialBuriedOrganicCarbonMassKilograms += buriedCarbon * terrestrialShare;
                 summary.marineOxygenProducedMassKilograms += producedOxygen;
             }
         }

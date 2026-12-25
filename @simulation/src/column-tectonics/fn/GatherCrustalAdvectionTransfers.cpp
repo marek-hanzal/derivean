@@ -56,6 +56,8 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         double signedRelaxedMass = 0.0;
         double signedCoarse = 0.0;
         double signedFine = 0.0;
+        double signedSoil = 0.0;
+        double signedVegetationCarbon = 0.0;
         double signedCarbonate = 0.0;
         double signedLithificationSediment = 0.0;
         double signedEvaporiteVolume = 0.0;
@@ -67,11 +69,16 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
                                              const CellTransferSnapshot& donorSnapshot) noexcept {
             const double movedCoarse = transferredSilicateMass * donorSnapshot.coarsePerSilicateMass;
             const double movedFine = transferredSilicateMass * donorSnapshot.finePerSilicateMass;
+            const double movedSoil = transferredSilicateMass * donorSnapshot.soilPerSilicateMass;
+            const double movedVegetationCarbon =
+                transferredSilicateMass * donorSnapshot.vegetationCarbonPerSilicateMass;
             const double movedCarbonate = transferredSilicateMass * donorSnapshot.carbonatePerSilicateMass;
             const double movedSediment =
                 movedCoarse + movedFine + planetColumns::computeStoichiometricCarbonateMassKilograms(movedCarbonate);
             signedCoarse += direction * movedCoarse;
             signedFine += direction * movedFine;
+            signedSoil += direction * movedSoil;
+            signedVegetationCarbon += direction * movedVegetationCarbon;
             signedCarbonate += direction * movedCarbonate;
             signedLithificationSediment += direction * (movedSediment * donorSnapshot.sedimentLithificationFraction);
             signedEvaporiteVolume += direction * (transferredSilicateMass *
@@ -166,6 +173,8 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         totals.relaxedMassDeltaKilograms -= sign * signedRelaxedMass;
         totals.coarseSiliciclasticDeltaKilograms -= sign * signedCoarse;
         totals.fineSiliciclasticDeltaKilograms -= sign * signedFine;
+        totals.soilRegolithDeltaKilograms -= sign * signedSoil;
+        totals.vegetationCarbonDeltaKilograms -= sign * signedVegetationCarbon;
         totals.crustCarbonateDeltaKilograms -= sign * signedCarbonate;
         totals.lithificationSedimentDeltaKilograms -= sign * signedLithificationSediment;
         totals.evaporiteVolumeDeltaCubicMeters -= sign * signedEvaporiteVolume;

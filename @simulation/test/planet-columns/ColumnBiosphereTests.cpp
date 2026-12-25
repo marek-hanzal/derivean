@@ -1,5 +1,5 @@
 // Cohesive global O2-C_org-O3 biogeochemistry, Chapman ozone, stoichiometry/enthalpy closure, zero-life controls,
-// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (548 lines).
+// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (619 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -11,7 +11,9 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "column-biosphere/fn/EvaluateChapmanOzoneColumn.hpp"
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-biosphere/fn/EvolveColumnBiosphere.hpp"
+#include "planet-columns/ColumnBiosphereTerrestrialTests.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
@@ -43,6 +45,8 @@ namespace {
            equalVector(left.crustInternalEnergyJoules, right.crustInternalEnergyJoules) &&
            equalVector(left.mantleInternalEnergyJoules, right.mantleInternalEnergyJoules) &&
            equalVector(left.crustCarbonateCarbonDioxideMassKilograms, right.crustCarbonateCarbonDioxideMassKilograms) &&
+           equalVector(left.soilRegolithMassKilograms, right.soilRegolithMassKilograms) &&
+           equalVector(left.vegetationCarbonMassKilograms, right.vegetationCarbonMassKilograms) &&
            equalVector(left.surfaceTemperatureKelvin, right.surfaceTemperatureKelvin);
 }
 
@@ -287,19 +291,33 @@ void checkDryMarsAndHotVenusZeroLifeControls(int& failures) {
         }
     }
 
-    const auto isStrictlyLifeless = [](const atmosphereState::PlanetAtmosphereState& atmosphere) noexcept {
-        return atmosphere.atmosphericOxygenMassKilograms == 0.0 && atmosphere.oxygenPartialPressurePascals == 0.0 &&
-               atmosphere.ozoneColumnDobsonUnits == 0.0 && atmosphere.buriedOrganicCarbonMassKilograms == 0.0 &&
-               atmosphere.crustalOxidizedOxygenMassKilograms == 0.0;
+    const auto isStrictlyAbioticAndBarren = [](const planetColumns::PlanetColumns& columns,
+                                               bool requireZeroSoil) noexcept {
+        const auto& atmosphere = columns.atmosphere;
+        const bool emptyAtmosphereRedox =
+            atmosphere.atmosphericOxygenMassKilograms == 0.0 && atmosphere.oxygenPartialPressurePascals == 0.0 &&
+            atmosphere.ozoneColumnDobsonUnits == 0.0 && atmosphere.buriedOrganicCarbonMassKilograms == 0.0 &&
+            atmosphere.crustalOxidizedOxygenMassKilograms == 0.0;
+        if (!emptyAtmosphereRedox) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < columns.columnCount(); ++index) {
+            if (columns.vegetationCarbonMassKilograms[index] != 0.0) {
+                return false;
+            }
+            if (requireZeroSoil && columns.soilRegolithMassKilograms[index] != 0.0) {
+                return false;
+            }
+        }
+        return true;
     };
-    requireSimulationCondition(failures, isStrictlyLifeless(dryMars->atmosphere),
-                               "Dry Mars produces strictly 0 kg O2, 0 DU O3, and 0 kg buriedOrganicCarbon over 1 Gyr");
+    requireSimulationCondition(failures, isStrictlyAbioticAndBarren(*dryMars, true),
+                               "Dry Mars produces strictly 0 soil, 0 biomass, 0 O2, 0 O3, and 0 C_org over 1 Gyr");
     requireSimulationCondition(
-        failures, isStrictlyLifeless(hotVenus->atmosphere),
-        "Hot 735 K Venus produces strictly 0 kg O2, 0 DU O3, and 0 kg buriedOrganicCarbon over 1 Gyr");
-    requireSimulationCondition(
-        failures, isStrictlyLifeless(boilingOcean->atmosphere),
-        "360 K ocean above 345.15 K phototrophic ceiling produces strictly 0 O2 and 0 buriedOrganicCarbon over 1 Gyr");
+        failures, isStrictlyAbioticAndBarren(*hotVenus, true),
+        "Hot 735 K Venus produces strictly 0 soil, 0 biomass, 0 O2, 0 O3, and 0 C_org over 1 Gyr");
+    requireSimulationCondition(failures, isStrictlyAbioticAndBarren(*boilingOcean, false),
+                               "360 K boiling ocean produces strictly 0 biomass, 0 O2, 0 O3, and 0 C_org over 1 Gyr");
 }
 
 void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32_t subdivisionLevel) {
@@ -325,6 +343,7 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
     double elapsedMillionYears = 0.0;
     double archeanPeakOxygenPascals = 0.0;
     double greatOxidationEventAgeMillionYears = -1.0;
+    double continentalGreeningAgeMillionYears = -1.0;
     double maximumCarbonDrift = 0.0;
     double maximumOxygenDrift = 0.0;
     double maximumMassDrift = 0.0;
@@ -445,6 +464,9 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
             if (greatOxidationEventAgeMillionYears < 0.0 && state.atmosphere.oxygenPartialPressurePascals >= 200.0) {
                 greatOxidationEventAgeMillionYears = elapsedMillionYears;
             }
+            if (continentalGreeningAgeMillionYears < 0.0 && next->biosphere.vegetatedLandFraction > 0.01) {
+                continentalGreeningAgeMillionYears = elapsedMillionYears;
+            }
             if (currentTest.verbose && std::abs(elapsedMillionYears - targetMillionYears) < 1.0e-6) {
                 const auto& atmosphere = state.atmosphere;
                 const double oxygenPercent =
@@ -455,18 +477,17 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
                     (next->tectonics.ridgeBasaltEmplacedKilograms + next->tectonics.decompressionMeltEmplacedKilograms +
                      next->tectonics.arcFelsicProducedKilograms) /
                     (stepMillionYears * 1.0e6);
-                const auto surfaceDiagnostics = columnAtmosphere::summarizeGlobalSurfaceColumns(state, &workQueue);
                 std::printf("  [Bio L%u t=%6.1f Myr] T=%5.1f K | P=%.3f bar (CO2=%.4f) | P_O2=%8.1f Pa (%5.2f%%) | "
-                            "O3=%5.1f DU | C_org=%.2e kg | O2_ox=%.2e kg | f_hab=%.2f | q=%.3f W/m2 Tm=%.0f K | "
+                            "O3=%5.1f DU | C_org=%.2e | f_hab=%.2f f_land=%.2f | soil=%.2fm B=%.2f veg=%.0f%% | "
                             "magma=%.2e W=%.2e\n",
                             subdivisionLevel, elapsedMillionYears, afterBalance.meanSurfaceTemperatureKelvin,
                             atmosphere.surfacePressurePascals * 1.0e-5,
                             atmosphere.carbonDioxidePartialPressurePascals * 1.0e-5,
                             atmosphere.oxygenPartialPressurePascals, oxygenPercent, atmosphere.ozoneColumnDobsonUnits,
-                            atmosphere.buriedOrganicCarbonMassKilograms, atmosphere.crustalOxidizedOxygenMassKilograms,
-                            next->biosphere.habitableSunlitOceanFraction,
-                            surfaceDiagnostics.meanBasalHeatFluxWattsPerSquareMeter,
-                            surfaceDiagnostics.meanMantleTemperatureKelvin, magmaRate,
+                            atmosphere.buriedOrganicCarbonMassKilograms, next->biosphere.habitableSunlitOceanFraction,
+                            next->biosphere.subaerialLandFraction, next->biosphere.meanLandSoilThicknessMeters,
+                            next->biosphere.meanLandBiomassCarbonDensityKilogramsPerSquareMeter,
+                            100.0 * next->biosphere.vegetatedLandFraction, magmaRate,
                             next->atmosphere.weatheredCarbonDioxideMassKilograms / (stepMillionYears * 1.0e6));
             }
         }
@@ -481,14 +502,60 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
         finalAtmosphere.surfacePressurePascals > 0.0
             ? (100.0 * finalAtmosphere.oxygenPartialPressurePascals / finalAtmosphere.surfacePressurePascals)
             : 0.0;
+    const auto finalDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(
+        state, elapsedMillionYears * secondsPerMillionYears, &workQueue);
+    double landSolidAngle = 0.0;
+    double weightedSoilThickness = 0.0;
+    double maximumSoilThickness = 0.0;
+    double weightedBiomass = 0.0;
+    double maximumBiomass = 0.0;
+    double vegetatedLandSolidAngle = 0.0;
+    double aridBarrenLandSolidAngle = 0.0;
+    double polarCryoBarrenLandSolidAngle = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < state.columnCount(); ++cellIndex) {
+        if (state.waterMassKilograms[cellIndex] > 0.0) {
+            continue;
+        }
+        const double solidAngle = state.grid->cellSolidAnglesSteradians[cellIndex];
+        const double soilThickness = columnBiosphere::computeColumnSoilThicknessMeters(state, cellIndex);
+        const double biomassDensity =
+            columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(state, cellIndex);
+        landSolidAngle += solidAngle;
+        weightedSoilThickness += solidAngle * soilThickness;
+        maximumSoilThickness = std::max(maximumSoilThickness, soilThickness);
+        weightedBiomass += solidAngle * biomassDensity;
+        maximumBiomass = std::max(maximumBiomass, biomassDensity);
+        if (biomassDensity >= 0.05) {
+            vegetatedLandSolidAngle += solidAngle;
+        } else {
+            const float snowFraction = cellIndex < finalDrainage.equilibriumSnowIceFraction.size()
+                                           ? finalDrainage.equilibriumSnowIceFraction[cellIndex]
+                                           : 0.0f;
+            if (state.surfaceTemperatureKelvin[cellIndex] < 270.0 || snowFraction > 0.5f) {
+                polarCryoBarrenLandSolidAngle += solidAngle;
+            } else {
+                aridBarrenLandSolidAngle += solidAngle;
+            }
+        }
+    }
+    const double landFraction = landSolidAngle / (4.0 * std::numbers::pi);
+    const double meanSoilThickness = landSolidAngle > 0.0 ? (weightedSoilThickness / landSolidAngle) : 0.0;
+    const double meanLandBiomass = landSolidAngle > 0.0 ? (weightedBiomass / landSolidAngle) : 0.0;
+    const double vegetatedLandFraction = landSolidAngle > 0.0 ? (vegetatedLandSolidAngle / landSolidAngle) : 0.0;
+    const double aridBarrenLandFraction = landSolidAngle > 0.0 ? (aridBarrenLandSolidAngle / landSolidAngle) : 0.0;
+    const double polarCryoLandFraction = landSolidAngle > 0.0 ? (polarCryoBarrenLandSolidAngle / landSolidAngle) : 0.0;
+
     if (currentTest.verbose) {
-        std::printf("  [Bio L%u Summary] GOE=%.1f Myr | ArcheanPeakP_O2=%.2f Pa | Final P_O2=%.1f Pa (%.2f%%) | "
-                    "O3=%.1f DU | C_org=%.3e kg | O2_ox=%.3e kg | maxDrift(C=%.2e O2=%.2e M=%.2e E=%.2e)\n",
-                    subdivisionLevel, greatOxidationEventAgeMillionYears, archeanPeakOxygenPascals,
-                    finalAtmosphere.oxygenPartialPressurePascals, finalOxygenPercent,
-                    finalAtmosphere.ozoneColumnDobsonUnits, finalAtmosphere.buriedOrganicCarbonMassKilograms,
-                    finalAtmosphere.crustalOxidizedOxygenMassKilograms, maximumCarbonDrift, maximumOxygenDrift,
-                    maximumMassDrift, maximumEnergyDrift);
+        std::printf("  [Bio L%u Summary] GOE=%.1f Myr | Greening=%.1f Myr | ArcheanPeakP_O2=%.2f Pa | "
+                    "Final P_O2=%.1f Pa (%.2f%%) | O3=%.1f DU | land=%.1f%% | soil mean=%.3f m max=%.3f m | "
+                    "B mean=%.2f max=%.2f kg C/m2 | veg=%.1f%% arid=%.1f%% cryo=%.1f%% | "
+                    "maxDrift(C=%.2e O2=%.2e M=%.2e E=%.2e)\n",
+                    subdivisionLevel, greatOxidationEventAgeMillionYears, continentalGreeningAgeMillionYears,
+                    archeanPeakOxygenPascals, finalAtmosphere.oxygenPartialPressurePascals, finalOxygenPercent,
+                    finalAtmosphere.ozoneColumnDobsonUnits, 100.0 * landFraction, meanSoilThickness,
+                    maximumSoilThickness, meanLandBiomass, maximumBiomass, 100.0 * vegetatedLandFraction,
+                    100.0 * aridBarrenLandFraction, 100.0 * polarCryoLandFraction, maximumCarbonDrift,
+                    maximumOxygenDrift, maximumMassDrift, maximumEnergyDrift);
     }
 
     requireSimulationCondition(failures, archeanPeakOxygenPascals < 10.0,
@@ -530,11 +597,15 @@ int runColumnBiosphereCoreTests() {
     checkChapmanOzoneAnchorsAndMonotonicity(failures);
     checkExactConservationAbioticParityAndDeterminism(failures);
     checkDryMarsAndHotVenusZeroLifeControls(failures);
+    biosphereDetail::checkHeimsathSoilPioneerBootstrapAndUltravioletGating(failures);
+    biosphereDetail::checkGeocarbWeatheringAlbedoAndStomatalRecycling(failures);
+    biosphereDetail::checkTectonicsAndBolideConservativeBiosphereTransfer(failures);
     return failures;
 }
 
 int runColumnBiosphereIntegrationTests() {
     int failures = 0;
+    biosphereDetail::checkCoupledContinentalGreeningAndBiomeSpread(failures);
     checkEmergentGreatOxidationEventAndStabilization(failures, 2U);
     return failures;
 }

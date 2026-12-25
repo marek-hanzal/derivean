@@ -7,8 +7,11 @@
 #include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
+#include "column-biosphere/fn/EvolveColumnTerrestrialBiosphere.hpp"
 #include "column-biosphere/fn/IntegrateBiosphereRedox.hpp"
+#include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
 #include "column-biosphere/fn/SampleBiosphereHabitability.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,14 +43,25 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
     summary.habitableSunlitOceanFraction = habitability.habitableSunlitOceanFraction;
     summary.subaerialLandFraction = habitability.subaerialLandFraction;
 
+    columnAtmosphere::GlobalColumnSurfaceSummary workingSurface =
+        columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
+    const bool hasAnyWater = workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0 ||
+                             atmosphere.condensedSurfaceWaterMassKilograms > 0.0 ||
+                             atmosphere.atmosphericWaterVaporMassKilograms > 0.0;
+    bool hasAnySoil = false;
+    for (const double soilMass : columns.soilRegolithMassKilograms) {
+        if (soilMass > 0.0) {
+            hasAnySoil = true;
+            break;
+        }
+    }
     if (!(habitability.habitableSunlitOceanFraction > 0.0) && !(atmosphere.atmosphericOxygenMassKilograms > 0.0) &&
         !(atmosphere.buriedOrganicCarbonMassKilograms > 0.0) &&
-        !(atmosphere.crustalOxidizedOxygenMassKilograms > 0.0)) {
+        !(atmosphere.crustalOxidizedOxygenMassKilograms > 0.0) &&
+        !(workingSurface.totalSpatialVegetationCarbonMassKilograms > 0.0) && !hasAnySoil && !hasAnyWater) {
         return summary;
     }
 
-    columnAtmosphere::GlobalColumnSurfaceSummary workingSurface =
-        columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
     const double durationYears = durationSeconds / chronology::secondsPerJulianYear;
     const double gravityMetersPerSecondSquared = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     const double surfaceAreaSquareMeters = std::max(workingSurface.totalSurfaceAreaSquareMeters, 1.0);
@@ -57,22 +71,30 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
 
     const double beforeSurfaceVolatileEnergyJoules = columnAtmosphere::computeSurfaceVolatileTargetEnergyJoules(
         atmosphere, meanSurfaceTemperatureKelvin, workingSurface.totalSpatialSurfaceWaterMassKilograms,
-        workingSurface.totalSpatialSurfaceIceMassKilograms);
+        workingSurface.totalSpatialSurfaceIceMassKilograms, workingSurface.totalSpatialVegetationCarbonMassKilograms);
     const double beforeMantleVolatileEnergyJoules =
         columnAtmosphere::computeMantleVolatileTargetEnergyJoules(atmosphere, meanMantleTemperatureKelvin);
 
-    // Riverine continental silicate weathering dominates marine phosphorus supply, with a smaller hydrothermal/seafloor
-    // basalt alteration baseline on early low-continent worlds (Bjerrum & Canfield 2002; Lenton et al. 2018). When
-    // silicate weathering shuts down (frozen or dry planet), new nutrient supply drops cleanly to zero.
+    columnHydrosphere::HydrosphereErosionClimateContext fallbackClimate{};
+    const columnHydrosphere::HydrosphereErosionClimateContext* activeClimate = forcing.climateContext;
+    if ((activeClimate == nullptr || !activeClimate->valid) && hasAnyWater) {
+        fallbackClimate = detail::buildFallbackBiosphereClimateContext(
+            columns, interval.beginSeconds.toDouble() + 0.5 * durationSeconds, workQueue);
+        if (fallbackClimate.valid) {
+            activeClimate = &fallbackClimate;
+        }
+    }
+    const detail::TerrestrialBurialCapacitySample terrestrialBurialCapacity =
+        detail::sampleTerrestrialOrganicBurialCapacity(columns, activeClimate, workQueue);
+
     const double totalWeatheringRateKilogramsPerYear =
         std::max(0.0, forcing.weatheredCarbonDioxideMassKilograms) / durationYears;
     const double continentalPhosphorusYield =
         seafloorWeatheringPhosphorusBaseYield +
         (1.0 - seafloorWeatheringPhosphorusBaseYield) *
             std::clamp(workingSurface.continentalAreaFraction / oxidativeWeatheringReferenceLandFraction, 0.0, 1.5);
-    const double effectivePhosphorusWeatheringRate = totalWeatheringRateKilogramsPerYear * continentalPhosphorusYield;
     const double normalizedWeatheringRate =
-        effectivePhosphorusWeatheringRate /
+        (totalWeatheringRateKilogramsPerYear * continentalPhosphorusYield) /
         std::max(referenceContinentalWeatheringRateKilogramsPerYear * areaScale, 1.0);
     const double nutrientSupplyFactor =
         std::clamp(std::pow(std::max(normalizedWeatheringRate, 0.0), weatheringNutrientSupplyExponent),
@@ -104,6 +126,9 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
                 hydrothermalOxygenSinkRateKilogramsPerYear,
             .totalSubductionDecayRate = subductedBasaltRatio * oceanicRedoxShare,
             .weatheredCarbonDioxideMassKilograms = forcing.weatheredCarbonDioxideMassKilograms,
+            .terrestrialBurialBaseRateCarbonKilogramsPerYear =
+                terrestrialBurialCapacity.baseBurialRateCarbonKilogramsPerYear,
+            .terrestrialBurialMeanAridityIndex = terrestrialBurialCapacity.weightedMeanAridityIndex,
         },
         summary);
 
@@ -112,10 +137,20 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
                                                                     workQueue);
     }
 
+    // Refresh hydrostatic partial pressures and Chapman O3 so terrestrial flora sees post-redox UV shielding & O2.
+    columnAtmosphere::refreshHydrostaticAtmosphereState(atmosphere, gravityMetersPerSecondSquared,
+                                                        surfaceAreaSquareMeters, meanSurfaceTemperatureKelvin);
+    const detail::TerrestrialEvolutionOutput terrestrial =
+        detail::evolveColumnTerrestrialSoilAndFlora(columns, activeClimate, durationYears, workQueue);
+    summary.meanLandSoilThicknessMeters = terrestrial.meanLandSoilThicknessMeters;
+    summary.meanLandBiomassCarbonDensityKilogramsPerSquareMeter =
+        terrestrial.meanLandBiomassCarbonDensityKilogramsPerSquareMeter;
+    summary.vegetatedLandFraction = terrestrial.vegetatedLandFraction;
+
     // Close sensible enthalpy strictly conservatively against crust and mantle columns (< 1e-15 energy residual).
     const double afterSurfaceVolatileEnergyJoules = columnAtmosphere::computeSurfaceVolatileTargetEnergyJoules(
         atmosphere, meanSurfaceTemperatureKelvin, workingSurface.totalSpatialSurfaceWaterMassKilograms,
-        workingSurface.totalSpatialSurfaceIceMassKilograms);
+        workingSurface.totalSpatialSurfaceIceMassKilograms, terrestrial.finalSpatialVegetationCarbonMassKilograms);
     const double afterMantleVolatileEnergyJoules =
         columnAtmosphere::computeMantleVolatileTargetEnergyJoules(atmosphere, meanMantleTemperatureKelvin);
 
@@ -145,7 +180,9 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
         atmosphere.volatileAndAtmosphereInternalEnergyJoules -= appliedEnergyIntoMantle;
     }
 
-    if (std::abs(appliedEnergyIntoCrust) > 0.0 || std::abs(appliedEnergyIntoMantle) > 0.0) {
+    if (std::abs(appliedEnergyIntoCrust) > 0.0 || std::abs(appliedEnergyIntoMantle) > 0.0 ||
+        terrestrial.finalSpatialVegetationCarbonMassKilograms > 0.0 ||
+        workingSurface.totalSpatialVegetationCarbonMassKilograms > 0.0) {
         workingSurface = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
     }
     atmosphere.lastEquilibratedMantleTemperatureKelvin = std::max(workingSurface.meanMantleTemperatureKelvin, 1.0);

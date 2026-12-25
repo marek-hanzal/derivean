@@ -167,6 +167,10 @@ inline constexpr std::array<glm::vec3, 5U> seaIcePaletteStops{{
         return volcanicEdificesPaletteStops;
     case ScalarDiagnosticPalette::GlacialErosion:
         return glacialErosionPaletteStops;
+    case ScalarDiagnosticPalette::SoilThickness:
+        return soilThicknessPaletteStops;
+    case ScalarDiagnosticPalette::VegetationBiomass:
+        return vegetationBiomassPaletteStops;
     }
     return thermalPaletteStops;
 }

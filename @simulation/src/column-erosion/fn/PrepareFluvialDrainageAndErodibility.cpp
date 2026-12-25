@@ -1,5 +1,6 @@
 #include "column-erosion/fn/PrepareFluvialDrainageAndErodibility.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/fn/ColumnErosionRoutingHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
@@ -68,8 +69,13 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                                     std::max(grossPrecipitation,
                                              columnHydrosphere::budykoAridityDenominatorFloorMetersPerSecond),
                                 0.0, columnHydrosphere::maximumBudykoAridityIndex);
+                            const double canopyCover =
+                                columnBiosphere::evaluateColumnVegetationTraits(
+                                    columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(
+                                        columns, cellIndex))
+                                    .canopyCoverFraction;
                             const double evaporativeIndex =
-                                columnHydrosphere::evaluateBudykoEvaporativeIndex(aridityIndex);
+                                columnHydrosphere::evaluateBudykoEvaporativeIndex(aridityIndex, canopyCover);
                             netRunoff = grossPrecipitation * (1.0 - evaporativeIndex) * unfrozenFactor;
                         }
                         const auto geometry = evaluateColumnSilicateErosionGeometry(columns, cellIndex, cellArea);

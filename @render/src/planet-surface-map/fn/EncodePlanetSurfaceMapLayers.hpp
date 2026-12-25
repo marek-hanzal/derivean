@@ -16,7 +16,7 @@ class WorkQueue;
 
 namespace derivean::render::world {
 
-inline constexpr std::size_t planetSurfaceMapDiagnosticLayerCount = 24U;
+inline constexpr std::size_t planetSurfaceMapDiagnosticLayerCount = 26U;
 
 [[nodiscard]] constexpr std::optional<std::size_t> mapOverlayModeToDiagnosticLayerIndex(
     engine::camera::OrbitalDiagnosticOverlayMode overlayMode) noexcept {
@@ -72,6 +72,10 @@ inline constexpr std::size_t planetSurfaceMapDiagnosticLayerCount = 24U;
         return 22U;
     case OrbitalDiagnosticOverlayMode::GlacialErosion:
         return 23U;
+    case OrbitalDiagnosticOverlayMode::SoilThickness:
+        return 24U;
+    case OrbitalDiagnosticOverlayMode::VegetationBiomass:
+        return 25U;
     }
     return std::nullopt;
 }

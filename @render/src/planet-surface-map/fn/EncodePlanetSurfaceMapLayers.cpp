@@ -117,6 +117,13 @@ void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation
         surfaceMap.glacialErosionLayer =
             engine::surfaceExplorer::buildGlacialErosionDiagnosticLayer(&columns, cellCount);
         break;
+    case 24U:
+        surfaceMap.soilThicknessLayer = engine::surfaceExplorer::buildSoilThicknessDiagnosticLayer(&columns, cellCount);
+        break;
+    case 25U:
+        surfaceMap.vegetationBiomassLayer =
+            engine::surfaceExplorer::buildVegetationBiomassDiagnosticLayer(&columns, cellCount);
+        break;
     default:
         break;
     }

@@ -71,4 +71,57 @@ inline constexpr double oceanicSubductableRedoxFraction = 0.10;
 inline constexpr double maximumBiosphereRedoxSubstepYears = 2.5e5;
 inline constexpr unsigned maximumBiosphereRedoxSubsteps = 512U;
 
+// Heimsath et al. (1997, Nature 388, 358-361; docs/credits.md) exponential pedogenic soil production law:
+//   dh_soil/dt = P_0 * Phi_weather * (1 + gamma_bio * f_root(B)) * exp(-h_soil / h*) - k_denude(B) * h_soil.
+inline constexpr double referenceSoilProductionRateMetersPerYear = 50.0e-6; // 50 m/Myr
+inline constexpr double soilProductionDecayScaleDepthMeters = 0.6;
+inline constexpr double soilRegolithDensityKilogramsPerCubicMeter = 1'450.0;
+inline constexpr double bioticSoilProductionAmplification = 2.5;
+inline constexpr double bareSoilDenudationRatePerYear = 80.0e-6; // ~12.5 kyr bare regolith washout
+inline constexpr double rootedSoilRetentionFactor = 5.5;         // roots extend residence time ~6.5x to ~81 kyr
+inline constexpr double submergedSoilConversionRatePerYear = 1.0e-3;
+inline constexpr double terrestrialSterilizationTemperatureKelvin = 600.0;
+
+// Continuous terrestrial flora biomass & plant-trait laws (Pan et al. 2011; Erb et al. 2018; Monsi & Saeki 1953/2005;
+// Cockell 2000; Belcher et al. 2010; Lenton & Watson 2000; Lenton et al. 2016; docs/credits.md).
+inline constexpr double maximumTerrestrialBiomassCarbonDensityKilogramsPerSquareMeter = 22.0;
+inline constexpr double maximumLeafAreaIndex = 6.5;
+inline constexpr double leafAreaIndexBiomassScaleKilogramsPerSquareMeter = 2.2;
+inline constexpr double canopyBeerLambertExtinctionCoefficient = 0.5;
+inline constexpr double woodyTransitionLowerBiomassKilogramsPerSquareMeter = 1.2;
+inline constexpr double woodyTransitionUpperBiomassKilogramsPerSquareMeter = 6.0;
+inline constexpr double rootCohesionBiomassScaleKilogramsPerSquareMeter = 1.8;
+
+inline constexpr double ultravioletShieldingLowerOzoneDobsonUnits = 100.0;
+inline constexpr double ultravioletShieldingUpperOzoneDobsonUnits = 220.0;
+inline constexpr double terrestrialFloraColdLowerTemperatureKelvin = 266.0;
+inline constexpr double terrestrialFloraColdUpperTemperatureKelvin = 293.0;
+inline constexpr double terrestrialFloraHotLowerTemperatureKelvin = 312.0;
+inline constexpr double terrestrialFloraHotUpperTemperatureKelvin = 332.0;
+inline constexpr double terrestrialCarbonDioxideHalfSaturationPascals = 8.0;
+inline constexpr double pioneerBareRockSoilFactor = 0.04;
+inline constexpr double soilHalfSaturationDepthMeters = 0.35;
+inline constexpr double terrestrialBiomassTurnoverYears = 100.0;
+inline constexpr double terrestrialDiebackTurnoverYears = 10.0;
+
+// Belcher et al. (2010) / Lenton & Watson (2000) atmospheric oxygen wildfire suppression ramp above 17% O2.
+inline constexpr double wildfireLowerOxygenMoleFraction = 0.17;
+inline constexpr double wildfireUpperOxygenMoleFraction = 0.32;
+inline constexpr double wildfireMaximumMortalityFraction = 0.88;
+
+// Terrestrial net primary productivity and unrespired organic carbon burial fraction (Lenton et al. 2016, PNAS 113;
+// Pan et al. 2011; docs/credits.md): ~99.88% heterotrophically respired, ~0.12% buried into sedimentary coal/peat.
+inline constexpr double maximumTerrestrialNetPrimaryProductivityKilogramsPerSquareMeterPerYear = 1.0;
+inline constexpr double terrestrialOrganicBurialFractionOfProductivity = 0.0012;
+
+// GEOCARB biotic silicate weathering amplification (Schwartzman & Volk 1989; Berner 2004; docs/credits.md): bare
+// abiotic continents weather at 0.25x modern vegetated Earth (4x biotic amplification).
+inline constexpr double abioticContinentalWeatheringBaselineFraction = 0.25;
+inline constexpr double continentalBioticWeatheringSaturationScale = 0.22;
+
+// Stomatal evapotranspiration recycling over unfrozen vegetated land (van der Ent et al. 2010; Spracklen et al. 2012).
+inline constexpr double maximumStomatalEvapotranspirationRecyclingFraction = 0.42;
+inline constexpr double stomatalRecyclingFreezingLowerKelvin = 273.15;
+inline constexpr double stomatalRecyclingWarmUpperKelvin = 290.0;
+
 } // namespace derivean::simulation::columnBiosphere

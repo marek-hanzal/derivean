@@ -64,6 +64,10 @@ namespace derivean::application {
              {"ozoneColumnDobsonUnits", attribution.ozoneColumnDobsonUnits},
              {"buriedOrganicCarbonMassKilograms", attribution.buriedOrganicCarbonMassKilograms},
              {"crustalOxidizedOxygenMassKilograms", attribution.crustalOxidizedOxygenMassKilograms},
+             {"soilThicknessMeters", attribution.soilThicknessMeters},
+             {"vegetationBiomassKilogramsPerSquareMeter", attribution.vegetationBiomassKilogramsPerSquareMeter},
+             {"leafAreaIndex", attribution.leafAreaIndex},
+             {"canopyCoverFraction", attribution.canopyCoverFraction},
          }},
         {"surfaceReconstructionDrivers",
          {

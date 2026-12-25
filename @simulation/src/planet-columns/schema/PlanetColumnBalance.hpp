@@ -20,6 +20,7 @@ struct PlanetColumnBalance {
     double mantleVolatileMassKilograms = 0.0;
     double crustCarbonateMassKilograms = 0.0;
     double spatialCrustCarbonateMassKilograms = 0.0;
+    double spatialVegetationCarbonMassKilograms = 0.0;
     double buriedOrganicCarbonMassKilograms = 0.0;
     double crustalOxidizedOxygenMassKilograms = 0.0;
     double condensedSurfaceWaterMassKilograms = 0.0;

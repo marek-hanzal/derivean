@@ -11,8 +11,9 @@ class WorkQueue;
 
 namespace derivean::simulation::columnHydrosphere {
 
-// Exact Budyko (1974) evaporative index E_actual / P_gross = sqrt(Phi * tanh(1 / Phi) * (1 - exp(-Phi))) in [0, 1].
-[[nodiscard]] double evaluateBudykoEvaporativeIndex(double aridityIndex) noexcept;
+// Exact Budyko (1974) evaporative index E_actual / P_gross in [0, 1], with Zhang et al. (2004) forested watershed
+// retention modulation (omega = 2.0 -> 2.84) when canopyCoverFraction > 0 and exact abiotic parity at 0.
+[[nodiscard]] double evaluateBudykoEvaporativeIndex(double aridityIndex, double canopyCoverFraction = 0.0) noexcept;
 
 // Evaluates a read-only, timestep-independent steady-state hydrologic climate, catchment drainage, closed-basin
 // evaporite, and terrestrial cryosphere equilibrium snapshot from committed PlanetColumns state using a precomputed 2D

@@ -1,5 +1,6 @@
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
@@ -139,6 +140,13 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
                                                                      surfaceDirectionUnit, waterDepthMeters);
 
     using detail::sanitizeFiniteDouble;
+    const double soilThicknessMeters = std::max(0.0, sanitizeFiniteDouble(processSample.soilThicknessMeters));
+    const double vegetationBiomassKilogramsPerSquareMeter =
+        waterDepthMeters > 0.0
+            ? 0.0
+            : std::max(0.0, sanitizeFiniteDouble(processSample.vegetationBiomassKilogramsPerSquareMeter));
+    const auto vegetationTraits =
+        simulation::columnBiosphere::evaluateColumnVegetationTraits(vegetationBiomassKilogramsPerSquareMeter);
     SurfaceCausalAttribution attribution{
         .macroElevationMeters = macroElevationMeters,
         .flexuralDeflectionMeters = sampleDouble(columns->flexuralDeflectionMeters),
@@ -199,6 +207,10 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .buriedOrganicCarbonMassKilograms = sanitizeFiniteDouble(columns->atmosphere.buriedOrganicCarbonMassKilograms),
         .crustalOxidizedOxygenMassKilograms =
             sanitizeFiniteDouble(columns->atmosphere.crustalOxidizedOxygenMassKilograms),
+        .soilThicknessMeters = soilThicknessMeters,
+        .vegetationBiomassKilogramsPerSquareMeter = vegetationBiomassKilogramsPerSquareMeter,
+        .leafAreaIndex = sanitizeFiniteDouble(vegetationTraits.leafAreaIndex),
+        .canopyCoverFraction = std::clamp(sanitizeFiniteDouble(vegetationTraits.canopyCoverFraction), 0.0, 1.0),
         .canyonWallExposure = sanitizeFiniteDouble(landformEvaluation.canyonWallExposure),
         .seaCliffExposureWeight = sanitizeFiniteDouble(landformEvaluation.seaCliffExposureWeight),
         .duneSandWeight = sanitizeFiniteDouble(landformEvaluation.duneSandWeight),

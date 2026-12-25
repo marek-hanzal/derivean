@@ -1,5 +1,6 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -25,6 +26,7 @@ struct SurfaceTotalsSample {
     double basaltMass = 0.0;
     double spatialWaterMass = 0.0;
     double spatialIceMass = 0.0;
+    double spatialVegetationCarbonMass = 0.0;
     double crustEnergy = 0.0;
     double crustHeatCapacity = 0.0;
     double weightedSurfaceTemperature = 0.0;
@@ -36,6 +38,7 @@ struct SurfaceTotalsSample {
     double weightedEmissivity = 0.0;
     double weightedBasalHeatFlux = 0.0;
     double continentalSolidAngle = 0.0;
+    double continentalBioticActivitySolidAngle = 0.0;
 };
 
 struct SurfaceTotalsAccumulator {
@@ -46,6 +49,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum basaltMass{};
     world::CompensatedSum spatialWaterMass{};
     world::CompensatedSum spatialIceMass{};
+    world::CompensatedSum spatialVegetationCarbonMass{};
     world::CompensatedSum crustEnergy{};
     world::CompensatedSum crustHeatCapacity{};
     world::CompensatedSum weightedSurfaceTemperature{};
@@ -57,6 +61,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum weightedEmissivity{};
     world::CompensatedSum weightedBasalHeatFlux{};
     world::CompensatedSum continentalSolidAngle{};
+    world::CompensatedSum continentalBioticActivitySolidAngle{};
 };
 
 void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const SurfaceTotalsSample& sample) noexcept {
@@ -67,6 +72,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.basaltMass, sample.basaltMass);
     world::accumulate(accumulator.spatialWaterMass, sample.spatialWaterMass);
     world::accumulate(accumulator.spatialIceMass, sample.spatialIceMass);
+    world::accumulate(accumulator.spatialVegetationCarbonMass, sample.spatialVegetationCarbonMass);
     world::accumulate(accumulator.crustEnergy, sample.crustEnergy);
     world::accumulate(accumulator.crustHeatCapacity, sample.crustHeatCapacity);
     world::accumulate(accumulator.weightedSurfaceTemperature, sample.weightedSurfaceTemperature);
@@ -78,6 +84,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.weightedEmissivity, sample.weightedEmissivity);
     world::accumulate(accumulator.weightedBasalHeatFlux, sample.weightedBasalHeatFlux);
     world::accumulate(accumulator.continentalSolidAngle, sample.continentalSolidAngle);
+    world::accumulate(accumulator.continentalBioticActivitySolidAngle, sample.continentalBioticActivitySolidAngle);
 }
 
 [[nodiscard]] SurfaceTotalsSample combineSurfaceTotals(const SurfaceTotalsAccumulator& accumulator) noexcept {
@@ -89,6 +96,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .basaltMass = world::combined(accumulator.basaltMass),
         .spatialWaterMass = world::combined(accumulator.spatialWaterMass),
         .spatialIceMass = world::combined(accumulator.spatialIceMass),
+        .spatialVegetationCarbonMass = world::combined(accumulator.spatialVegetationCarbonMass),
         .crustEnergy = world::combined(accumulator.crustEnergy),
         .crustHeatCapacity = world::combined(accumulator.crustHeatCapacity),
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
@@ -100,6 +108,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .weightedEmissivity = world::combined(accumulator.weightedEmissivity),
         .weightedBasalHeatFlux = world::combined(accumulator.weightedBasalHeatFlux),
         .continentalSolidAngle = world::combined(accumulator.continentalSolidAngle),
+        .continentalBioticActivitySolidAngle = world::combined(accumulator.continentalBioticActivitySolidAngle),
     };
 }
 
@@ -132,9 +141,13 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                     cellArea > 0.0 ? (columns.waterMassKilograms[columnIndex] /
                                       (cellArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
                                    : 0.0;
+                const double vegetationCarbonMass = columns.vegetationCarbonMassKilograms[columnIndex];
+                const double vegetationCarbonDensity = cellArea > 0.0 ? (vegetationCarbonMass / cellArea) : 0.0;
+                const auto vegetationTraits = columnBiosphere::evaluateColumnVegetationTraits(vegetationCarbonDensity);
                 const double bareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
                     basaltFraction, felsicFraction, ironFraction, waterDepthMeters,
-                    columns.surfaceIceFraction[columnIndex], columns.surfaceTemperatureKelvin[columnIndex]);
+                    columns.surfaceIceFraction[columnIndex], columns.surfaceTemperatureKelvin[columnIndex], 0.0,
+                    vegetationCarbonDensity);
                 // Planetary Bond albedo weights each surface element by incident annual-mean solar insolation.
                 const double insolationFactor = columns.parameters.uniformInsolationControl
                                                     ? 1.0
@@ -157,6 +170,8 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                 // Continental silicate weathering scales with emerged felsic crust fraction (>= 3..12 km felsic).
                 const double landWeight =
                     math::evaluateSmoothStep(3000.0, 12000.0, columns.felsicThicknessMeters[columnIndex]);
+                const double bioticActivity =
+                    0.5 * (vegetationTraits.rootCohesionFraction + vegetationTraits.canopyCoverFraction);
 
                 accumulateSurfaceTotals(
                     chunkAccumulator,
@@ -168,6 +183,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .basaltMass = basaltMass,
                         .spatialWaterMass = columns.waterMassKilograms[columnIndex],
                         .spatialIceMass = columns.surfaceIceMassKilograms[columnIndex],
+                        .spatialVegetationCarbonMass = vegetationCarbonMass,
                         .crustEnergy = columns.crustInternalEnergyJoules[columnIndex],
                         .crustHeatCapacity = crustMass * effectiveSpecificHeat,
                         .weightedSurfaceTemperature = solidAngle * columns.surfaceTemperatureKelvin[columnIndex],
@@ -179,6 +195,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .weightedEmissivity = solidAngle * emissivity,
                         .weightedBasalHeatFlux = solidAngle * columns.basalHeatFluxWattsPerSquareMeter[columnIndex],
                         .continentalSolidAngle = solidAngle * landWeight,
+                        .continentalBioticActivitySolidAngle = solidAngle * landWeight * bioticActivity,
                     });
             }
             chunkTotals[chunkIndex] = combineSurfaceTotals(chunkAccumulator);
@@ -198,6 +215,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.totalBasaltMassKilograms = globalTotals.basaltMass;
     summary.totalSpatialSurfaceWaterMassKilograms = globalTotals.spatialWaterMass;
     summary.totalSpatialSurfaceIceMassKilograms = globalTotals.spatialIceMass;
+    summary.totalSpatialVegetationCarbonMassKilograms = globalTotals.spatialVegetationCarbonMass;
     summary.totalCrustEnergyJoules = globalTotals.crustEnergy;
     summary.totalCrustHeatCapacityJoulesPerKelvin = globalTotals.crustHeatCapacity;
     summary.meanSurfaceTemperatureKelvin = globalTotals.weightedSurfaceTemperature / summary.totalSolidAngle;
@@ -212,6 +230,13 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.meanBasalHeatFluxWattsPerSquareMeter = globalTotals.weightedBasalHeatFlux / summary.totalSolidAngle;
     summary.continentalAreaFraction =
         std::clamp(globalTotals.continentalSolidAngle / summary.totalSolidAngle, 0.0, 1.0);
+    const double meanContinentalBioticActivity =
+        globalTotals.continentalSolidAngle > 0.0
+            ? std::clamp(globalTotals.continentalBioticActivitySolidAngle / globalTotals.continentalSolidAngle, 0.0,
+                         1.0)
+            : 0.0;
+    summary.continentalBioticWeatheringMultiplier = columnBiosphere::evaluateGeocarbBioticWeatheringMultiplier(
+        meanContinentalBioticActivity, columns.parameters.enableBiosphere);
     return summary;
 }
 

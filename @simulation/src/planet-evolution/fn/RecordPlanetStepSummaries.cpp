@@ -81,11 +81,16 @@ void accumulateBiosphereSummary(columnBiosphere::ColumnBiosphereStepSummary& des
     destination.habitableSunlitOceanFraction = increment.habitableSunlitOceanFraction;
     destination.subaerialLandFraction = increment.subaerialLandFraction;
     destination.buriedOrganicCarbonMassKilograms += increment.buriedOrganicCarbonMassKilograms;
+    destination.terrestrialBuriedOrganicCarbonMassKilograms += increment.terrestrialBuriedOrganicCarbonMassKilograms;
     destination.marineOxygenProducedMassKilograms += increment.marineOxygenProducedMassKilograms;
     destination.volcanicAndCrustalOxygenTitratedMassKilograms +=
         increment.volcanicAndCrustalOxygenTitratedMassKilograms;
     destination.oxidativeWeatheringCarbonMassKilograms += increment.oxidativeWeatheringCarbonMassKilograms;
     destination.subductedRedoxCarbonDioxideMassKilograms += increment.subductedRedoxCarbonDioxideMassKilograms;
+    destination.meanLandSoilThicknessMeters = increment.meanLandSoilThicknessMeters;
+    destination.meanLandBiomassCarbonDensityKilogramsPerSquareMeter =
+        increment.meanLandBiomassCarbonDensityKilogramsPerSquareMeter;
+    destination.vegetatedLandFraction = increment.vegetatedLandFraction;
 }
 
 void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummary& destination,

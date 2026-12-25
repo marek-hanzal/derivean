@@ -41,6 +41,7 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkArcProduced;
     std::vector<double> chunkArcheanTtgProduced;
     std::vector<double> chunkOverflowRecycled;
+    std::vector<double> chunkBuriedVegetationCarbon;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount);
 };
