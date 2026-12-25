@@ -83,4 +83,35 @@ namespace derivean::simulation::columnAeolian {
     return (particleDensityKilogramsPerCubicMeter / airDensityKilogramsPerCubicMeter) * grainDiameterMeters;
 }
 
+// Raupach, Gillette & Leys (1993) & Okin (2008) C^1 strictly decreasing vegetation shear-stress partitioning ratio
+// R_vegetation(leafAreaIndex) in [0.08, 1.0]. Returns exact 1.0 for barren deserts (leafAreaIndex <= 0) and stays
+// strictly finite and positive even for closed canopy forests (lambda >= 2.0).
+[[nodiscard]] inline double evaluateAeolianVegetationStressRatio(double leafAreaIndex) noexcept {
+    if (!std::isfinite(leafAreaIndex) || !(leafAreaIndex > 0.0)) {
+        return 1.0;
+    }
+    const double roughnessDensity = aeolianVegetationFrontalAreaPerLeafAreaIndex * leafAreaIndex;
+    constexpr double basalShieldingFactor = raupachSpatialStressUniformityParameter * raupachBasalToFrontalAreaRatio;
+    constexpr double frontalDragFactor = raupachSpatialStressUniformityParameter * raupachElementToSurfaceDragRatio;
+    if (roughnessDensity <= raupachOkinTransitionRoughnessDensity) {
+        const double denominator =
+            (1.0 - basalShieldingFactor * roughnessDensity) * (1.0 + frontalDragFactor * roughnessDensity);
+        return std::clamp(1.0 / std::sqrt(denominator), minimumAeolianVegetationStressRatio, 1.0);
+    }
+    constexpr double transitionRoughness = raupachOkinTransitionRoughnessDensity;
+    constexpr double transitionDenominator =
+        (1.0 - basalShieldingFactor * transitionRoughness) * (1.0 + frontalDragFactor * transitionRoughness);
+    constexpr double transitionDenominatorSlope = (frontalDragFactor - basalShieldingFactor) -
+                                                  2.0 * basalShieldingFactor * frontalDragFactor * transitionRoughness;
+    const double transitionSquareRoot = std::sqrt(transitionDenominator);
+    const double transitionStressRatio = 1.0 / transitionSquareRoot;
+    const double transitionNegativeSlope =
+        (0.5 * transitionDenominatorSlope) / (transitionDenominator * transitionSquareRoot);
+    const double tailSpan = std::max(transitionStressRatio - minimumAeolianVegetationStressRatio, 1.0e-12);
+    const double exponentialDecayRate = transitionNegativeSlope / tailSpan;
+    const double excessRoughness = roughnessDensity - transitionRoughness;
+    return minimumAeolianVegetationStressRatio +
+           tailSpan * std::exp(-std::min(exponentialDecayRate * excessRoughness, 80.0));
+}
+
 } // namespace derivean::simulation::columnAeolian

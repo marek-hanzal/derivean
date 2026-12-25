@@ -110,11 +110,12 @@ inline void commitColumnErosionAndLithologyDeltas(planetColumns::PlanetColumns& 
                                                   double deltaCrustEnergyJoules, double deltaCoarseKilograms,
                                                   double deltaFineKilograms, double deltaCarbonateKilograms,
                                                   double depositedFreshSedimentKilograms, double erodedRockDepthMeters,
-                                                  double addedGlacialErosionDepthMeters = 0.0) noexcept {
+                                                  double addedGlacialErosionDepthMeters = 0.0,
+                                                  double deltaSoilKilograms = 0.0) noexcept {
     if (deltaBasaltKilograms == 0.0 && deltaFelsicKilograms == 0.0 && deltaCrustEnergyJoules == 0.0 &&
         deltaCoarseKilograms == 0.0 && deltaFineKilograms == 0.0 && deltaCarbonateKilograms == 0.0 &&
         depositedFreshSedimentKilograms == 0.0 && erodedRockDepthMeters == 0.0 &&
-        addedGlacialErosionDepthMeters == 0.0) {
+        addedGlacialErosionDepthMeters == 0.0 && deltaSoilKilograms == 0.0) {
         return;
     }
     commitColumnErosionDeltasAndRefreshThermodynamics(columns, cellIndex, deltaBasaltKilograms, deltaFelsicKilograms,
@@ -123,6 +124,10 @@ inline void commitColumnErosionAndLithologyDeltas(planetColumns::PlanetColumns& 
         std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] + deltaCoarseKilograms);
     columns.fineSiliciclasticMassKilograms[cellIndex] =
         std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] + deltaFineKilograms);
+    if (deltaSoilKilograms != 0.0 && cellIndex < columns.soilRegolithMassKilograms.size()) {
+        columns.soilRegolithMassKilograms[cellIndex] =
+            std::max(0.0, columns.soilRegolithMassKilograms[cellIndex] + deltaSoilKilograms);
+    }
     columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
         std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] + deltaCarbonateKilograms);
     planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepthMeters);

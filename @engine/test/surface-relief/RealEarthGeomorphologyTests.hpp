@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (1039 lines).
+// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (1,046 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -1027,13 +1027,20 @@ template <typename Evaluator>
 
 } // namespace detail::realEarth
 
+} // namespace derivean::engine::test
+
+#include "surface-relief/VegetatedHillslopeReliefTests.hpp"
+
+namespace derivean::engine::test {
+
 [[nodiscard]] inline bool runRealEarthGeomorphologyTests() {
     return detail::realEarth::checkColumnLithologyPlumbingAndInterpolation() &&
            detail::realEarth::checkTectonicBiotWavelengthAndStrikeAnisotropy() &&
            detail::realEarth::checkGrandCanyonDifferentialStratigraphyAndDrainage() &&
            detail::realEarth::checkAlpineGlacialAndVolcanicReliefAndEarlyOut() &&
            detail::realEarth::checkUsgsMineralOpticsAndSeaCliffFix() &&
-           detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics();
+           detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics() &&
+           detail::realEarth::checkVegetatedRollingHillslopeReliefSmoothing();
 }
 
 } // namespace derivean::engine::test

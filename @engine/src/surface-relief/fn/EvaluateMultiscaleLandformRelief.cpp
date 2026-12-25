@@ -4,6 +4,7 @@
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
 #include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
 #include "surface-relief/fn/EvaluateTectonicMountainRelief.hpp"
+#include "surface-relief/fn/EvaluateVegetatedHillslopeRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -135,8 +136,11 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     const glm::dvec2 finalGradientEastNorth =
         preCoastalGradientEastNorth + glm::dvec2{coastalAeolian.gradientEast, coastalAeolian.gradientNorth};
 
-    const float tectonicOpticalRetention =
-        static_cast<float>(std::clamp(burialScale * (1.0 - fluvial.appliedAggradationWeight), 0.0, 1.0));
+    const double vegetatedMantleSmoothing =
+        evaluateVegetatedHillslopeSmoothingContext(processSample, static_cast<double>(fluvial.canyonWallExposure))
+            .soilMantleSmoothingWeight;
+    const float tectonicOpticalRetention = static_cast<float>(std::clamp(
+        burialScale * (1.0 - fluvial.appliedAggradationWeight) * (1.0 - 0.50 * vegetatedMantleSmoothing), 0.0, 1.0));
     const float tectonicFractureBrecciaWeight = tectonic.fractureBrecciaWeight * tectonicOpticalRetention;
     const float exposedBedrockBoost =
         std::max({tectonic.exposedBedrockBoost * tectonicOpticalRetention, fluvial.canyonWallExposure,

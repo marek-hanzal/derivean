@@ -9,6 +9,7 @@ namespace derivean::simulation::columnErosion {
 // erodibility multipliers K_lith spanning ~26.7x from unlithified mud (12.0) to intact basalt (0.45), with ~5.38x
 // contrast between lithified shale (3.5) and lithified quartz sandstone (0.65).
 inline constexpr double unlithifiedFineSiliciclasticErodibilityFactor = 12.0;
+inline constexpr double unlithifiedSoilRegolithErodibilityFactor = 10.0;
 inline constexpr double lithifiedShaleErodibilityFactor = 3.5;
 inline constexpr double unlithifiedCoarseSiliciclasticErodibilityFactor = 6.0;
 inline constexpr double lithifiedSandstoneErodibilityFactor = 0.65;

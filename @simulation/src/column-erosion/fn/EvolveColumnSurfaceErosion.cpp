@@ -1,6 +1,7 @@
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 
 #include "column-erosion/fn/EvaluateCoastalWaveAbrasion.hpp"
+#include "column-erosion/fn/EvaluateColumnBioturbationCreep.hpp"
 #include "column-erosion/fn/EvaluateFluvialStreamPowerTransport.hpp"
 #include "column-erosion/fn/EvaluateGlacialAbrasionTransport.hpp"
 #include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
@@ -33,7 +34,8 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
 
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    if (!atmosphereActive && !climateContext.valid) {
+    const bool bioturbationCandidate = columns.parameters.enableBiosphere && columns.edgeCount() > 0U;
+    if (!atmosphereActive && !climateContext.valid && !bioturbationCandidate) {
         evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue);
         return summary;
     }
@@ -81,6 +83,20 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         return std::unexpected("Column surface erosion cancelled");
     }
 
+    if (bioturbationCandidate) {
+        const BioturbationCreepStepResult bioturbation = evaluateColumnBioturbationCreep(
+            columns, *compactGeometry, durationSeconds, cellChunkSize, edgeChunkSize, workspace, workQueue);
+        summary.bioturbationTransportedSoilMassKilograms = bioturbation.transportedSoilMassKilograms;
+        summary.activeBioturbationEdgeCount = bioturbation.activeEdgeCount;
+        if (bioturbation.transportedSoilMassKilograms > 0.0) {
+            planetColumns::computeColumnIsostasy(columns, workQueue);
+        }
+    }
+
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column surface erosion cancelled");
+    }
+
     if (atmosphereActive && edgeCount > 0U) {
         const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
         const CoastalAbrasionStepResult coastal =
@@ -95,9 +111,9 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     }
 
     evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue);
-    summary.transportedCrustMassKilograms = summary.fluvialTransportedCrustMassKilograms +
-                                            summary.glacialTransportedCrustMassKilograms +
-                                            summary.coastalTransportedCrustMassKilograms;
+    summary.transportedCrustMassKilograms =
+        summary.fluvialTransportedCrustMassKilograms + summary.glacialTransportedCrustMassKilograms +
+        summary.coastalTransportedCrustMassKilograms + summary.bioturbationTransportedSoilMassKilograms;
     return summary;
 }
 

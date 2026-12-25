@@ -139,11 +139,21 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                                                : (maximumDonorMass > 0.0 ? 1.0 : 0.0);
                 workspace.cellDonorLimiter[cellIndex] = massLimiter;
                 const double totalLimitedOutgoing = outgoingSilicateMass * massLimiter;
+                const double donorSoilMass = (cellIndex < columns.soilRegolithMassKilograms.size() &&
+                                              columns.soilRegolithMassKilograms[cellIndex] > 0.0)
+                                                 ? std::min(columns.soilRegolithMassKilograms[cellIndex], silicateMass)
+                                                 : 0.0;
+                const double soilRemovedTotal = std::min(totalLimitedOutgoing, donorSoilMass);
+                workspace.cellDonorSoilStripRatio[cellIndex] =
+                    (totalLimitedOutgoing > 0.0 && soilRemovedTotal > 0.0)
+                        ? std::clamp(soilRemovedTotal / totalLimitedOutgoing, 0.0, 1.0)
+                        : 0.0;
+                const double postSoilOutgoing = std::max(0.0, totalLimitedOutgoing - soilRemovedTotal);
                 const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
                                                            columns.fineSiliciclasticMassKilograms[cellIndex],
-                                                       silicateMass);
+                                                       std::max(0.0, silicateMass - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
-                    totalLimitedOutgoing > 0.0 ? std::clamp(donorCoverMass / totalLimitedOutgoing, 0.0, 1.0) : 0.0;
+                    postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
 
                 double donorSurfaceSpecificEnthalpy = 0.0;
                 if (outgoingSilicateMass > 0.0 && massLimiter > 0.0 && silicateMass > 0.0) {

@@ -1,7 +1,9 @@
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
+#include "column-aeolian/fn/EvaluateAeolianMoistureAndBedformLaws.hpp"
 #include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
+#include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -23,6 +25,7 @@ void resizeColumnAeolianWorkspace(ColumnAeolianWorkspace& workspace, std::uint32
         workspace.cellSubaerialExposure.resize(cellCount);
         workspace.cellDonorLimiter.resize(cellCount);
         workspace.cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram.resize(cellCount);
+        workspace.cellDonorSoilStripRatio.resize(cellCount);
         workspace.cellDonorCoverStripRatio.resize(cellCount);
     }
     if (workspace.edgeRawSignedMassKilograms.size() != edgeCount) {
@@ -135,8 +138,21 @@ AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetric
                     hasImpactFluence
                         ? crustalImpacts::computeVertexGardenedRegolithStrength(columns.impactCraters, columnIndex)
                         : 0.0;
-                const double erodibility = competence * subaerialExposure * silicateExposureFraction *
-                                           (1.0 + damageBoost + aeolianRegolithFluenceErodibilityGain * regolithFactor);
+                const double rawErodibility =
+                    competence * subaerialExposure * silicateExposureFraction *
+                    (1.0 + damageBoost + aeolianRegolithFluenceErodibilityGain * regolithFactor);
+                double erodibility = rawErodibility;
+                if (columns.parameters.enableBiosphere) {
+                    const double biomassDensity =
+                        columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns,
+                                                                                                     columnIndex);
+                    if (biomassDensity > 0.0) {
+                        const double leafAreaIndex =
+                            columnBiosphere::evaluateColumnVegetationTraits(biomassDensity).leafAreaIndex;
+                        const double stressRatio = evaluateAeolianVegetationStressRatio(leafAreaIndex);
+                        erodibility *= stressRatio * stressRatio * stressRatio;
+                    }
+                }
                 workspace.cellErodibilityFactor[columnIndex] = erodibility;
 
                 if (!computeStabilityAndSolidAngleMetrics ||

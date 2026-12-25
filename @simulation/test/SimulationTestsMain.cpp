@@ -20,6 +20,7 @@ int runColumnAtmosphereSecularTests();
 int runColumnBiosphereCoreTests();
 int runColumnBiosphereIntegrationTests();
 int runColumnBiosphereSecularTests();
+int runColumnBioticGeomorphologyTests();
 int runColumnClimateCoreTests();
 int runColumnErosionCoreTests();
 int runColumnErosionIntegrationTests();
@@ -81,6 +82,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "columnAtmosphereSecular", .integration = runColumnAtmosphereSecularTests, .explicitOnly = true},
     {.name = "columnBiosphere", .core = runColumnBiosphereCoreTests, .integration = runColumnBiosphereIntegrationTests},
     {.name = "columnBiosphereSecular", .integration = runColumnBiosphereSecularTests, .explicitOnly = true},
+    {.name = "columnBioticGeomorphology", .core = runColumnBioticGeomorphologyTests},
     {.name = "columnClimate", .core = runColumnClimateCoreTests},
     {.name = "columnErosion", .core = runColumnErosionCoreTests, .integration = runColumnErosionIntegrationTests},
     {.name = "columnErosionSecular", .integration = runColumnErosionSecularTests, .explicitOnly = true},

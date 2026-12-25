@@ -1,6 +1,8 @@
 #pragma once
 
 #include "surface-relief/fn/EvaluateTectonicMountainRelief.hpp"
+#include "surface-relief/fn/EvaluateVegetatedHillslopeRelief.hpp"
+#include "surface-relief/fn/InternalTectonicLocalFrame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,19 +37,10 @@ struct TectonicComponentContribution {
             (tectonicProvinceAmplitudeSpanScale * provinceRamp.slope) * provinceNoise.gradientEastNorth};
 }
 
-struct TectonicLocalFrame {
-    SphericalTangentVector worldPoint{};
-    SphericalTangentVector strikeAxis{};
-    SphericalTangentVector polarityVector{};
-    SphericalTangentVector macroSlopeDirection{};
-    double effectiveCoherence = 1.0;
-    glm::dvec2 effectiveCoherenceGradient{0.0, 0.0};
-    std::uint64_t seed = tectonicDefaultSeedSalt;
-};
-
 [[nodiscard]] inline TectonicComponentContribution evaluateOrogenicFoldBelt(
     const TectonicLocalFrame& frame, double glacierSharpening, double subaerialAlpine, double felsicCompetence,
-    double wavelengthScale, const ScalarTangentGradient& provinceScale) noexcept {
+    double wavelengthScale, const ScalarTangentGradient& provinceScale,
+    const VegetatedHillslopeSmoothingContext& hillslope = {}) noexcept {
     const double inverseWavelengthScale = 1.0 / wavelengthScale;
     const double effectiveCompetence = felsicCompetence * wavelengthScale;
     const double zeroMeanOffsetMeters =
@@ -71,14 +64,20 @@ struct TectonicLocalFrame {
                 .activityMask = massifEnvelope};
     }
 
-    const double sharpness = tectonicOrogenBaseRidgeSharpness + tectonicOrogenGlacierSharpnessBoost * glacierSharpening;
+    const double baseSharpness = hillslope.soilMantleSmoothingWeight > 0.0
+                                     ? (tectonicOrogenBaseRidgeSharpness * hillslope.orogenRidgeSharpnessScale)
+                                     : tectonicOrogenBaseRidgeSharpness;
+    const double sharpness = baseSharpness + tectonicOrogenGlacierSharpnessBoost * glacierSharpening;
+    const double angularWeight = hillslope.soilMantleSmoothingWeight > 0.0
+                                     ? (tectonicRidgeAngularWeight * hillslope.orogenRidgeAngularBlendScale)
+                                     : tectonicRidgeAngularWeight;
     const double decayRate = tectonicRidgeExponentialScale * std::sqrt(sharpness);
     const auto& primary = tectonicOrogenOctaves[0U];
     const ScalarTangentGradient baseZero = evaluateStrikeAlignedNoise(
         frame.worldPoint, primary.wavelengthMeters * wavelengthScale,
         primary.inverseWavelengthMeters * inverseWavelengthScale, frame.strikeAxis, frame.effectiveCoherence,
         frame.effectiveCoherenceGradient, frame.seed ^ primary.seedSalt);
-    const ScalarTangentGradient ridgeZero = evaluateSmoothRidge(baseZero, sharpness, decayRate);
+    const ScalarTangentGradient ridgeZero = evaluateSmoothRidge(baseZero, sharpness, decayRate, angularWeight);
     const double primaryAmplitude = primary.amplitudeMeters * effectiveCompetence;
     double massifHeightMeters = primaryAmplitude * ridgeZero.value;
     glm::dvec2 massifHeightGradient = primaryAmplitude * ridgeZero.gradientEastNorth;
@@ -107,9 +106,14 @@ struct TectonicLocalFrame {
                                                    frame.strikeAxis, frame.effectiveCoherence,
                                                    frame.effectiveCoherenceGradient, frame.seed ^ octave.seedSalt)
                 : evaluateProjectedQuinticNoise(position, scaledInverseWavelength, frame.seed ^ octave.seedSalt);
-        const ScalarTangentGradient ridge = evaluateSmoothRidge(signal, sharpness, decayRate);
-        const double amplitude =
+        const ScalarTangentGradient ridge = evaluateSmoothRidge(signal, sharpness, decayRate, angularWeight);
+        const double hillslopeRetention = index == 1U ? hillslope.orogenMesoSubRidgeRetention
+                                                      : (index == 2U ? hillslope.orogenMediumSubRidgeRetention
+                                                                     : hillslope.orogenFineSubRidgeRetention);
+        const double rawAmplitude =
             octave.amplitudeMeters * effectiveCompetence * (index == 3U ? (0.35 + 0.65 * subaerialAlpine) : 1.0);
+        const double amplitude =
+            hillslope.soilMantleSmoothingWeight > 0.0 ? (rawAmplitude * hillslopeRetention) : rawAmplitude;
         const double modulation = octave.modulationBase + octave.modulationGain * ridgeZero.value;
         massifHeightMeters += amplitude * modulation * ridge.value;
         massifHeightGradient += amplitude * (modulation * ridge.gradientEastNorth +
@@ -128,7 +132,8 @@ struct TectonicLocalFrame {
 }
 
 [[nodiscard]] inline TectonicComponentContribution evaluateSteppedScarpPair(
-    const TectonicLocalFrame& frame, const TectonicSteppedScarpDescriptor& descriptor) noexcept {
+    const TectonicLocalFrame& frame, const TectonicSteppedScarpDescriptor& descriptor,
+    double secondaryScarpRetention = 1.0) noexcept {
     const auto evaluateStep = [](const ScalarTangentGradient& input, double steepness) noexcept {
         const double scaled = steepness * input.value;
         const double inverseMagnitude = 1.0 / std::sqrt(1.0 + scaled * scaled);
@@ -164,7 +169,9 @@ struct TectonicLocalFrame {
     const double secondaryGateValue = 0.15 + 0.85 * stepZero.activityMask.value;
     const glm::dvec2 secondaryGateGradient = 0.85 * stepZero.activityMask.gradientEastNorth;
     const double primaryGain = descriptor.primaryAmplitudeMeters;
-    const double secondaryGain = descriptor.secondaryAmplitudeMeters;
+    const double secondaryGain = secondaryScarpRetention < 1.0
+                                     ? (descriptor.secondaryAmplitudeMeters * secondaryScarpRetention)
+                                     : descriptor.secondaryAmplitudeMeters;
     const double tilt = descriptor.primaryTiltSlope;
     return {.elevationMeters = primaryGain * (stepZero.elevationMeters - tilt * signalZero.value) +
                                secondaryGain * secondaryGateValue * secondary.elevationMeters,
@@ -190,49 +197,6 @@ struct TectonicLocalFrame {
     return {.elevationMeters = amplitudeMeters * (creaseValue + bevelValue),
             .gradientEastNorth = (amplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
             .activity = clampTectonicUnit(1.0 - creaseRoot)};
-}
-
-[[nodiscard]] inline TectonicLocalFrame buildTectonicLocalFrame(const TectonicLandformQuery& query,
-                                                                double macroGradientSquared) noexcept {
-    const double radiusMeters = std::max(query.planetRadiusMeters, tectonicMinimumPlanetRadiusMeters);
-    const SphericalTangentFrame tangentFrame = buildSharedSphericalTangentFrame(query.unitDirection, radiusMeters);
-    const SphericalTangentVector worldPoint{tangentFrame.normalUnit * radiusMeters, tangentFrame.eastUnit,
-                                            tangentFrame.northUnit};
-    const glm::dvec2 rawStrike{query.principalStrikeEast, query.principalStrikeNorth};
-    const double strikeSquared = glm::dot(rawStrike, rawStrike);
-    const glm::dvec2 strike = std::isfinite(strikeSquared) && strikeSquared > 1.0e-18
-                                  ? rawStrike * (1.0 / std::sqrt(strikeSquared))
-                                  : glm::dvec2{1.0, 0.0};
-    const double rawCoherence =
-        std::isfinite(query.principalStrikeCoherence) ? clampTectonicUnit(query.principalStrikeCoherence) : 1.0;
-    const double coherenceFraction = clampTectonicUnit((rawCoherence - tectonicStrikeCoherenceBounds.lowerBound) *
-                                                       tectonicStrikeCoherenceBounds.inverseSpan);
-    const double coherenceGate = coherenceFraction * coherenceFraction * coherenceFraction *
-                                 (coherenceFraction * (coherenceFraction * 6.0 - 15.0) + 10.0);
-    const double effectiveCoherence = coherenceGate * tangentFrame.polarDirectionGate;
-    const glm::dvec2 effectiveCoherenceGradient{0.0, coherenceGate * tangentFrame.polarDirectionGateNorthSlope};
-    const double polarity =
-        std::isfinite(query.scarpPolarityCrossStrike) ? std::clamp(query.scarpPolarityCrossStrike, -1.0, 1.0) : 0.0;
-    const SphericalTangentVector crossStrikeBase = tangentFrame.tangentVector(strike.y, -strike.x);
-    const double polarityScale = polarity * effectiveCoherence;
-    const glm::dvec2 polarityScaleGradient = polarity * effectiveCoherenceGradient;
-    const SphericalTangentVector polarityVector{
-        polarityScale * crossStrikeBase.value,
-        polarityScale * crossStrikeBase.eastDerivative + polarityScaleGradient.x * crossStrikeBase.value,
-        polarityScale * crossStrikeBase.northDerivative + polarityScaleGradient.y * crossStrikeBase.value};
-    const double inverseRegularizedMacro =
-        1.0 / std::sqrt(macroGradientSquared + tectonicMacroSlopeRegularizationSquared);
-    const double safeGradientEast = std::isfinite(query.topographicGradientEast) ? query.topographicGradientEast : 0.0;
-    const double safeGradientNorth =
-        std::isfinite(query.topographicGradientNorth) ? query.topographicGradientNorth : 0.0;
-    return {worldPoint,
-            tangentFrame.tangentVector(strike.x, strike.y),
-            polarityVector,
-            tangentFrame.polarGatedTangentVector(safeGradientEast * inverseRegularizedMacro,
-                                                 safeGradientNorth * inverseRegularizedMacro),
-            effectiveCoherence,
-            effectiveCoherenceGradient,
-            query.planetSeed != 0U ? query.planetSeed : tectonicDefaultSeedSalt};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail
