@@ -1,12 +1,14 @@
 #pragma once
 
 #include "column-aeolian/schema/ColumnAeolianTransportSnapshot.hpp"
+#include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-hydrosphere/schema/ColumnHydrologicDrainageSnapshot.hpp"
 #include "column-hydrosphere/schema/PlanetarySurfaceWindField.hpp"
 #include "column-tectonics/schema/ColumnDeformationFieldSnapshot.hpp"
 
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace derivean::engine::surfaceExplorer {
@@ -24,6 +26,7 @@ struct SurfaceProcessReliefFields {
     simulation::columnHydrosphere::PlanetarySurfaceWindField surfaceWind{};
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
+    std::shared_ptr<const simulation::columnClimate::PlanetaryOceanCirculationField> oceanCirculation;
     std::vector<float> cellSurfaceIronMassFraction;
     std::vector<float> cellBasaltFreshness;
     std::vector<float> cellTopographicReliefSlope;

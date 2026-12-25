@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/fn/EvaluatePlanetarySurfaceWindField.hpp"
 #include "column-tectonics/fn/EvaluateColumnDeformationField.hpp"
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/common.hpp>
+#include <memory>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
@@ -77,6 +79,14 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
     processFields.drainage = simulation::columnHydrosphere::evaluateColumnHydrologicDrainage(*columns, workQueue);
     processFields.aeolian = simulation::columnAeolian::evaluateColumnAeolianTransport(
         *columns, processFields.surfaceWind, processFields.drainage, elapsedSeconds, workQueue);
+    processFields.oceanCirculation.reset();
+    if (hasAtmosphere && anySurfaceWater) {
+        auto oceanCirculation = std::make_shared<simulation::columnClimate::PlanetaryOceanCirculationField>(
+            simulation::columnClimate::evaluatePlanetaryOceanCirculation(*columns, elapsedSeconds, workQueue));
+        if (oceanCirculation->hasActiveOceanCirculation) {
+            processFields.oceanCirculation = std::move(oceanCirculation);
+        }
+    }
 
     bool anyPrecipitation = false;
     for (const float precipitation : processFields.drainage.grossPrecipitationMetersPerSecond) {
@@ -196,7 +206,10 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
                         .planetRadiusMeters = dataInOut.meanSurfaceRadiusMeters,
                         .planetSeed = dataInOut.planetSeed,
                         .localElevationMeters = dataInOut.cellElevationsMeters[columnIndex],
-                        .macroBaseElevationMeters = processFields.referenceBaseElevationMeters,
+                        .macroBaseElevationMeters = dataInOut.cellElevationsMeters[columnIndex],
+                        .seaLevelElevationMeters = std::isfinite(processFields.referenceBaseElevationMeters)
+                                                       ? processFields.referenceBaseElevationMeters
+                                                       : 0.0,
                         .surfaceTemperatureKelvin = temperatureKelvin,
                         .liquidMassFraction = liquidFraction,
                         .filterWidthMeters = dataInOut.characteristicCellSpacingMeters,

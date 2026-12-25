@@ -1,8 +1,10 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -16,6 +18,12 @@ namespace derivean::simulation::columnHydrosphere::detail {
 // Aerodynamic pressure-coupling factor scaling Clausius-Clapeyron evaporation in thin vs dense atmospheres.
 [[nodiscard]] double computeEvaporationAerodynamicWindFactor(double surfacePressurePascals) noexcept;
 
+// Modulates the pressure-coupled aerodynamic evaporation factor by local 2D 10 m surface wind speed when not in
+// uniformInsolationControl: baseFactor * (0.45 + 0.55 * clamp(localWindSpeed / referenceWindSpeed, 0.2, 2.5)).
+[[nodiscard]] double resolveColumnEvaporationAerodynamicFactor(
+    double baseAerodynamicFactor, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    std::size_t columnIndex, bool hasSurfaceWater, bool uniformInsolationControl) noexcept;
+
 // Physical Clausius-Clapeyron open-water/ice potential evaporation rate [m/s] (Held & Soden 2006; Trenberth et al.
 // 2007; Wagner & Pruss 2002; Murphy & Koop 2005).
 [[nodiscard]] double evaluatePotentialEvaporationMetersPerSecond(double surfaceTemperatureKelvin,
@@ -23,24 +31,21 @@ namespace derivean::simulation::columnHydrosphere::detail {
                                                                  double aerodynamicWindFactor,
                                                                  double referenceSaturationPressurePascals) noexcept;
 
-// Computes unnormalized gross precipitation weights over cool sub-boiling columns using finite-length L_moist = 2,500
-// km screened-Helmholtz moisture transport (Trenberth 1998), Hadley/Ferrel/Polar convergence belts (Held & Soden
-// 2006), and zonal trade/westerly orographic uplift & rain shadow (Roe 2005). Returns the compensated sum of weights.
-[[nodiscard]] double computeGrossPrecipitationWeights(const planetColumns::PlanetColumns& columns,
-                                                      std::span<const double> bedrockElevationMeters,
-                                                      std::span<const std::uint8_t> subBoilingMask,
-                                                      std::span<const double> evaporativeSourceField,
-                                                      bool hasSpatialEvaporativeSource, double globalCondensateFlux,
-                                                      std::vector<double>& grossPrecipitationWeightOut,
-                                                      core::WorkQueue* workQueue);
+// Computes gross precipitation mass-flux weights over cool sub-boiling columns using the conservative 2D advective
+// moisture transport PDE (Trenberth 1998; Smith & Barstad 2004; Roe 2005; Gill 1982; Hartmann 2016).
+[[nodiscard]] double computeGrossPrecipitationWeights(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
+    std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
+    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue);
 
-// Distributes totalPrecipitableWaterMassKilograms across cool sub-boiling columns using finite-length L_moist = 2,500
-// km horizontal moisture transport (Trenberth 1998), Hadley/Ferrel/Polar convergence belts (Held & Soden 2006), zonal
-// trade/westerly orographic uplift & rain shadow (Roe 2005), and dimensionless Budyko P_gross - E_pot aridity closure
-// so arid subtropical and rain-shadow basins remain dry while conserving 100% of H2O mass.
+// Distributes totalPrecipitableWaterMassKilograms across cool sub-boiling columns using conservative 2D advective
+// atmospheric moisture transport and dimensionless Budyko P_gross - E_pot aridity closure so arid subtropical and
+// rain-shadow basins remain dry while conserving 100% of H2O mass.
 void distributeAtmosphericPrecipitationMass(
-    const planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
-    std::span<const std::uint8_t> subBoilingMask, std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    std::span<const double> unloadedBedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
+    std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
