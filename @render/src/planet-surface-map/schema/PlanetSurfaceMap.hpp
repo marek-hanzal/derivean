@@ -74,6 +74,7 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer glacialErosionLayer;
     PlanetSurfaceMapLayer soilThicknessLayer;
     PlanetSurfaceMapLayer vegetationBiomassLayer;
+    PlanetSurfaceMapLayer biogenicCarbonateLayer;
 
     // World-space tangent vector overlays per cell: xyz = unit tangent orthogonal to surface normal, w = strength
     // [0,1].
@@ -159,6 +160,8 @@ struct PlanetSurfaceMap {
         return &surfaceMap.soilThicknessLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::VegetationBiomass:
         return &surfaceMap.vegetationBiomassLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::BiogenicCarbonate:
+        return &surfaceMap.biogenicCarbonateLayer;
     }
     return nullptr;
 }

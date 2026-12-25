@@ -1,5 +1,5 @@
 // Cohesive global O2-C_org-O3 biogeochemistry, Chapman ozone, stoichiometry/enthalpy closure, zero-life controls,
-// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (712 lines).
+// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (714 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -50,6 +50,8 @@ namespace {
            equalVector(left.crustCarbonateCarbonDioxideMassKilograms, right.crustCarbonateCarbonDioxideMassKilograms) &&
            equalVector(left.soilRegolithMassKilograms, right.soilRegolithMassKilograms) &&
            equalVector(left.vegetationCarbonMassKilograms, right.vegetationCarbonMassKilograms) &&
+           equalVector(left.biogenicCarbonateCarbonDioxideMassKilograms,
+                       right.biogenicCarbonateCarbonDioxideMassKilograms) &&
            equalVector(left.surfaceTemperatureKelvin, right.surfaceTemperatureKelvin);
 }
 

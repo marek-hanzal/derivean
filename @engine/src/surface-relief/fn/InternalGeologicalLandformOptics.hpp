@@ -35,19 +35,31 @@ namespace derivean::engine::surfaceExplorer::detail {
                                                        bedrockExposureSlopeUpperGradient, effectiveSlope),
                   0.85 * shorePlatformBoost, 0.85 * bedrockBoost}) *
         (1.0 - 0.80 * coastalSandWeight);
+    glm::vec3 seabedAlbedo = glm::mix(baseBedrockAlbedo, waveSortedSandAlbedo, static_cast<float>(coastalSandWeight));
+    double seabedRoughness = mixScalar(baseBedrockRoughness, waveSortedSandRoughness, coastalSandWeight);
+    double seabedGrainScale = mixScalar(baseBedrockGrainScale, waveSortedSandGrainScale, coastalSandWeight);
+    const double biogenicCarbonateMeters =
+        std::max(0.0, static_cast<double>(query.process.biogenicCarbonateThicknessMeters));
+    if (biogenicCarbonateMeters > 1.0e-4 && waterDepthMeters > 0.0 &&
+        waterDepthMeters < submergedReefOpticsCutoffDepthMeters) {
+        const double reefThicknessWeight = simulation::math::evaluateSmoothStep(0.2, 8.0, biogenicCarbonateMeters);
+        const double photicDepthWeight =
+            1.0 - simulation::math::evaluateSmoothStep(submergedReefOpticsFullDepthMeters,
+                                                       submergedReefOpticsCutoffDepthMeters, waterDepthMeters);
+        const double reefSeabedBlend = std::clamp(0.92 * reefThicknessWeight * photicDepthWeight, 0.0, 0.92);
+        seabedAlbedo = glm::mix(seabedAlbedo, biogenicReefCoralSandAlbedoRgb, static_cast<float>(reefSeabedBlend));
+        seabedRoughness = mixScalar(seabedRoughness, biogenicReefCoralSandRoughness, reefSeabedBlend);
+        seabedGrainScale = mixScalar(seabedGrainScale, biogenicReefCoralSandGrainScale, reefSeabedBlend);
+    }
     return GeologicalSurfaceOpticsSample{
-        .matteAlbedoRgb =
-            glm::clamp(glm::mix(baseBedrockAlbedo, waveSortedSandAlbedo, static_cast<float>(coastalSandWeight)),
-                       glm::vec3{0.015f}, glm::vec3{0.95f}),
+        .matteAlbedoRgb = glm::clamp(seabedAlbedo, glm::vec3{0.015f}, glm::vec3{0.95f}),
         .opticalProperties = sanitizeSurfaceOpticalProperties(
             SurfaceOpticalProperties{
-                .roughness =
-                    static_cast<float>(mixScalar(baseBedrockRoughness, waveSortedSandRoughness, coastalSandWeight)),
+                .roughness = static_cast<float>(seabedRoughness),
                 .wetness = 0.0f,
                 .exposedBedrockStrata = static_cast<float>(exposedBedrock),
                 .snowIceCover = 0.0f,
-                .mineralGrainScale =
-                    static_cast<float>(mixScalar(baseBedrockGrainScale, waveSortedSandGrainScale, coastalSandWeight)),
+                .mineralGrainScale = static_cast<float>(seabedGrainScale),
             },
             static_cast<float>(query.surfaceTemperatureKelvin)),
         .blendWeight = static_cast<float>(solidGeologyWeight),

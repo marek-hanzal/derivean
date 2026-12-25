@@ -51,9 +51,11 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.maficVolcanicEdificeThicknessMeters) ||
         !hasColumnCount(columns.felsicVolcanicEdificeThicknessMeters) ||
         !hasColumnCount(columns.glacialErosionDepthMeters) || !hasColumnCount(columns.soilRegolithMassKilograms) ||
-        !hasColumnCount(columns.vegetationCarbonMassKilograms) || !hasColumnCount(columns.basaltThicknessMeters) ||
-        !hasColumnCount(columns.felsicThicknessMeters) || !hasColumnCount(columns.flexuralDeflectionMeters) ||
-        !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
+        !hasColumnCount(columns.vegetationCarbonMassKilograms) ||
+        !hasColumnCount(columns.biogenicCarbonateCarbonDioxideMassKilograms) ||
+        !hasColumnCount(columns.basaltThicknessMeters) || !hasColumnCount(columns.felsicThicknessMeters) ||
+        !hasColumnCount(columns.flexuralDeflectionMeters) || !hasColumnCount(columns.elevationMeters) ||
+        !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.mantleVelocityNorthMetersPerSecond) ||
         !hasColumnCount(columns.plateVelocityEastMetersPerSecond) ||

@@ -25,6 +25,7 @@ struct CellTransferSnapshot {
     double soilPerSilicateMass = 0.0;
     double vegetationCarbonPerSilicateMass = 0.0;
     double carbonatePerSilicateMass = 0.0;
+    double biogenicCarbonatePerSilicateMass = 0.0;
     double sedimentLithificationFraction = 0.0;
     double evaporiteVolumePerSilicateMassCubicMetersPerKilogram = 0.0;
     double maficEdificeVolumePerSilicateMassCubicMetersPerKilogram = 0.0;

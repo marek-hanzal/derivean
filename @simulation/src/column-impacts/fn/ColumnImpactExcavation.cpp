@@ -4,6 +4,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -113,7 +114,9 @@ bool excavateResolvedColumnImpactBasin(
             columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
             columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;
         }
+        const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
+        planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
         const double surfaceRetention = std::clamp(1.0 - removedFraction, 0.0, 1.0);
         columns.evaporiteThicknessMeters[cellIndex] *= surfaceRetention;
         columns.maficVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;

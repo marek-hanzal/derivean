@@ -124,6 +124,10 @@ void encodeDiagnosticLayerByIndex(PlanetSurfaceMap& surfaceMap, const simulation
         surfaceMap.vegetationBiomassLayer =
             engine::surfaceExplorer::buildVegetationBiomassDiagnosticLayer(&columns, cellCount);
         break;
+    case 26U:
+        surfaceMap.biogenicCarbonateLayer =
+            engine::surfaceExplorer::buildBiogenicCarbonateDiagnosticLayer(&columns, cellCount);
+        break;
     default:
         break;
     }

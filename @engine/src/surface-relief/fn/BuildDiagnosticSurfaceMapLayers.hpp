@@ -31,6 +31,7 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     GlacialErosion = 17,
     SoilThickness = 18,
     VegetationBiomass = 19,
+    BiogenicCarbonate = 20,
 };
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -94,6 +95,9 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildVegetationBiomassDiagnosticLayer(
+    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildBiogenicCarbonateDiagnosticLayer(
     const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount);
 
 } // namespace derivean::engine::surfaceExplorer

@@ -75,4 +75,14 @@ inline constexpr std::array<glm::vec3, 5U> vegetationBiomassPaletteStops{{
     {0.07f, 0.36f, 0.22f},
 }};
 
+// Biogenic reef, pelagic ooze, and uplifted fossil carbonate thickness palette [m]: zero neutral slate ->
+// deep lagoon teal -> luminous coral turquoise -> warm reef sand -> bright aragonite/chalk ivory.
+inline constexpr std::array<glm::vec3, 5U> biogenicCarbonatePaletteStops{{
+    {0.07f, 0.08f, 0.10f},
+    {0.12f, 0.42f, 0.48f},
+    {0.20f, 0.72f, 0.72f},
+    {0.78f, 0.84f, 0.68f},
+    {0.97f, 0.95f, 0.86f},
+}};
+
 } // namespace derivean::engine::surfaceExplorer::detail

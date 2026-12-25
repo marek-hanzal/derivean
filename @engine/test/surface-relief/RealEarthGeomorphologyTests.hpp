@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (1039 lines).
+// volcanic morphology, continuity/taper, and USGS mineral + groundcover + reef optics regression suite (1132 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -90,7 +90,11 @@ template <typename Evaluator>
     columns.coarseSiliciclasticMassKilograms = {2'550.0 * 400.0 * areaSquareMeters, 0.0, 0.0};
     columns.fineSiliciclasticMassKilograms = {2'400.0 * 250.0 * areaSquareMeters, 0.0, 0.0};
     columns.crustCarbonateCarbonDioxideMassKilograms = {(2'710.0 * 180.0 * areaSquareMeters) / (100.0869 / 44.0095),
-                                                        0.0, 0.0};
+                                                        0.0,
+                                                        (2'710.0 * 40.0 * areaSquareMeters) / (100.0869 / 44.0095)};
+    columns.biogenicCarbonateCarbonDioxideMassKilograms = {(2'710.0 * 60.0 * areaSquareMeters) / (100.0869 / 44.0095),
+                                                           0.0,
+                                                           (2'710.0 * 20.0 * areaSquareMeters) / (100.0869 / 44.0095)};
     columns.evaporiteThicknessMeters = {12.5, 0.0, 0.0};
     columns.sedimentLithificationFraction = {0.85, 0.15, 0.50};
     columns.maficVolcanicEdificeThicknessMeters = {2'400.0, 0.0, 0.0};
@@ -118,6 +122,8 @@ template <typename Evaluator>
     if (!nearEqual(fields.cellCoarseSiliciclasticThicknessMeters[0U], 400.0f, 1.0e-2f) ||
         !nearEqual(fields.cellFineSiliciclasticThicknessMeters[0U], 250.0f, 1.0e-2f) ||
         !nearEqual(fields.cellCarbonateThicknessMeters[0U], 180.0f, 1.0e-2f) ||
+        !nearEqual(fields.cellBiogenicCarbonateThicknessMeters[0U], 60.0f, 1.0e-2f) ||
+        !nearEqual(fields.cellBiogenicCarbonateThicknessMeters[2U], 20.0f, 1.0e-2f) ||
         !nearEqual(fields.cellEvaporiteThicknessMeters[0U], 12.5f, 1.0e-3f) ||
         !nearEqual(fields.cellSedimentLithificationFraction[0U], 0.85f, 1.0e-4f) ||
         !nearEqual(fields.cellMaficVolcanicEdificeThicknessMeters[0U], 2'400.0f, 1.0e-2f) ||
@@ -134,7 +140,8 @@ template <typename Evaluator>
         surfaceExplorer::interpolateSurfaceProcessPoint(fields, {}, {0U, 1U, 2U}, {0.5, 0.25, 0.25}, false);
     if (!nearEqual(sample.coarseSiliciclasticThicknessMeters, 200.0f, 1.0e-2f) ||
         !nearEqual(sample.fineSiliciclasticThicknessMeters, 125.0f, 1.0e-2f) ||
-        !nearEqual(sample.carbonateThicknessMeters, 90.0f, 1.0e-2f) ||
+        !nearEqual(sample.carbonateThicknessMeters, 100.0f, 1.0e-2f) ||
+        !nearEqual(sample.biogenicCarbonateThicknessMeters, 35.0f, 1.0e-2f) ||
         !nearEqual(sample.evaporiteThicknessMeters, 6.25f, 1.0e-3f) ||
         !nearEqual(sample.sedimentLithificationFraction, 0.5875f, 1.0e-3f) ||
         !nearEqual(sample.maficVolcanicEdificeThicknessMeters, 1'200.0f, 1.0e-2f) ||
@@ -1025,6 +1032,91 @@ template <typename Evaluator>
     return true;
 }
 
+[[nodiscard]] inline bool checkBiogenicReefAndFossilLimestoneOptics() {
+    surfaceExplorer::GeologicalSurfaceOpticsQuery shallowReefQuery{};
+    shallowReefQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.42, 0.54, 0.73});
+    shallowReefQuery.planetSeed = 42U;
+    shallowReefQuery.localElevationMeters = -10.0;
+    shallowReefQuery.macroBaseElevationMeters = -10.0;
+    shallowReefQuery.seaLevelElevationMeters = 0.0;
+    shallowReefQuery.heightAboveWaterlineMeters = -10.0;
+    shallowReefQuery.isSubmerged = true;
+    shallowReefQuery.hasNearbyWetBasin = true;
+    shallowReefQuery.wetDomainWeight = 1.0;
+    shallowReefQuery.surfaceTemperatureKelvin = 300.0;
+    shallowReefQuery.localSlopeMagnitudeOverride = 0.04;
+    shallowReefQuery.hasAtmosphere = true;
+    shallowReefQuery.hasSurfaceHydrosphere = true;
+    shallowReefQuery.process.felsicSilicateFraction = 0.0f;
+    shallowReefQuery.process.carbonateThicknessMeters = 20.0f;
+    shallowReefQuery.process.biogenicCarbonateThicknessMeters = 15.0f;
+
+    auto bareSubmergedQuery = shallowReefQuery;
+    bareSubmergedQuery.process.carbonateThicknessMeters = 0.0f;
+    bareSubmergedQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto shallowReefOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(shallowReefQuery);
+    const auto bareSubmergedOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(bareSubmergedQuery);
+
+    // 1. Shallow submerged coral reef seabed brightens toward ivory coral-sand {0.68, 0.65, 0.56} for Pope-Fry
+    //    turquoise lagoons.
+    const bool shallowReefBrightIvory =
+        shallowReefOptics.applied && shallowReefOptics.matteAlbedoRgb.r > 0.58f &&
+        shallowReefOptics.matteAlbedoRgb.g > 0.55f && shallowReefOptics.matteAlbedoRgb.b > 0.46f &&
+        shallowReefOptics.matteAlbedoRgb.r > bareSubmergedOptics.matteAlbedoRgb.r + 0.35f;
+
+    // 2. Deep submerged pelagic ooze (> 65 m depth) does NOT brighten into shallow coral lagoon seabed.
+    auto deepPelagicQuery = shallowReefQuery;
+    deepPelagicQuery.localElevationMeters = -80.0;
+    deepPelagicQuery.macroBaseElevationMeters = -80.0;
+    deepPelagicQuery.heightAboveWaterlineMeters = -80.0;
+    auto deepBareQuery = deepPelagicQuery;
+    deepBareQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto deepPelagicOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(deepPelagicQuery);
+    const auto deepBareOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(deepBareQuery);
+    const bool deepPelagicUnchanged =
+        glm::length(deepPelagicOptics.matteAlbedoRgb - deepBareOptics.matteAlbedoRgb) < 1.0e-5f;
+
+    // 3. Uplifted subaerial fossil reef limestone brightens exposed bedrock/sea cliffs toward pale ivory-cream
+    //    {0.66, 0.63, 0.56} (Dolomites / White Cliffs of Dover) relative to bare abiotic bedrock.
+    surfaceExplorer::GeologicalSurfaceOpticsQuery fossilCliffQuery{};
+    fossilCliffQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.58, 0.46, 0.67});
+    fossilCliffQuery.planetSeed = 42U;
+    fossilCliffQuery.localElevationMeters = 450.0;
+    fossilCliffQuery.macroBaseElevationMeters = 450.0;
+    fossilCliffQuery.seaLevelElevationMeters = 0.0;
+    fossilCliffQuery.heightAboveWaterlineMeters = 450.0;
+    fossilCliffQuery.isSubmerged = false;
+    fossilCliffQuery.surfaceTemperatureKelvin = 286.0;
+    fossilCliffQuery.localSlopeMagnitudeOverride = 0.90;
+    fossilCliffQuery.hasAtmosphere = true;
+    fossilCliffQuery.hasSurfaceHydrosphere = true;
+    fossilCliffQuery.landform.seaCliffExposureWeight = 0.85f;
+    fossilCliffQuery.landform.exposedBedrockBoost = 0.90f;
+    fossilCliffQuery.landform.applied = true;
+    fossilCliffQuery.process.felsicSilicateFraction = 0.70f;
+    fossilCliffQuery.process.carbonateThicknessMeters = 35.0f;
+    fossilCliffQuery.process.biogenicCarbonateThicknessMeters = 25.0f;
+    auto abioticCliffQuery = fossilCliffQuery;
+    abioticCliffQuery.process.biogenicCarbonateThicknessMeters = 0.0f;
+    const auto fossilCliffOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(fossilCliffQuery);
+    const auto abioticCliffOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(abioticCliffQuery);
+    const bool fossilCliffBrightened = fossilCliffOptics.applied && fossilCliffOptics.matteAlbedoRgb.r > 0.50f &&
+                                       fossilCliffOptics.matteAlbedoRgb.g > 0.47f &&
+                                       fossilCliffOptics.matteAlbedoRgb.r > abioticCliffOptics.matteAlbedoRgb.r + 0.08f;
+
+    if (!shallowReefBrightIvory || !deepPelagicUnchanged || !fossilCliffBrightened) {
+        std::fprintf(stderr,
+                     "[FAIL] RealEarthGeomorphologyTests: biogenic reef/fossil optics check failed "
+                     "(shallowIvory=%d r=%.3f bareR=%.3f deepUnchanged=%d fossilCliff=%d cliffR=%.3f abioticR=%.3f)\n",
+                     shallowReefBrightIvory ? 1 : 0, static_cast<double>(shallowReefOptics.matteAlbedoRgb.r),
+                     static_cast<double>(bareSubmergedOptics.matteAlbedoRgb.r), deepPelagicUnchanged ? 1 : 0,
+                     fossilCliffBrightened ? 1 : 0, static_cast<double>(fossilCliffOptics.matteAlbedoRgb.r),
+                     static_cast<double>(abioticCliffOptics.matteAlbedoRgb.r));
+        return false;
+    }
+    return true;
+}
+
 } // namespace detail::realEarth
 
 [[nodiscard]] inline bool runRealEarthGeomorphologyTests() {
@@ -1033,7 +1125,8 @@ template <typename Evaluator>
            detail::realEarth::checkGrandCanyonDifferentialStratigraphyAndDrainage() &&
            detail::realEarth::checkAlpineGlacialAndVolcanicReliefAndEarlyOut() &&
            detail::realEarth::checkUsgsMineralOpticsAndSeaCliffFix() &&
-           detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics();
+           detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics() &&
+           detail::realEarth::checkBiogenicReefAndFossilLimestoneOptics();
 }
 
 } // namespace derivean::engine::test

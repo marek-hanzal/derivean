@@ -171,6 +171,8 @@ inline constexpr std::array<glm::vec3, 5U> seaIcePaletteStops{{
         return soilThicknessPaletteStops;
     case ScalarDiagnosticPalette::VegetationBiomass:
         return vegetationBiomassPaletteStops;
+    case ScalarDiagnosticPalette::BiogenicCarbonate:
+        return biogenicCarbonatePaletteStops;
     }
     return thermalPaletteStops;
 }

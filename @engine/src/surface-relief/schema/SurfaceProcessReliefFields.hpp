@@ -33,6 +33,7 @@ struct SurfaceProcessReliefFields {
     std::vector<float> cellCoarseSiliciclasticThicknessMeters;
     std::vector<float> cellFineSiliciclasticThicknessMeters;
     std::vector<float> cellCarbonateThicknessMeters;
+    std::vector<float> cellBiogenicCarbonateThicknessMeters;
     std::vector<float> cellEvaporiteThicknessMeters;
     std::vector<float> cellSedimentLithificationFraction;
     std::vector<float> cellMaficVolcanicEdificeThicknessMeters;

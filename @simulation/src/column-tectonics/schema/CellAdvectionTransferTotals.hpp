@@ -18,6 +18,7 @@ struct CellAdvectionTransferTotals {
     double soilRegolithDeltaKilograms = 0.0;
     double vegetationCarbonDeltaKilograms = 0.0;
     double crustCarbonateDeltaKilograms = 0.0;
+    double biogenicCarbonateDeltaKilograms = 0.0;
     double lithificationSedimentDeltaKilograms = 0.0;
     double evaporiteVolumeDeltaCubicMeters = 0.0;
     double maficEdificeVolumeDeltaCubicMeters = 0.0;

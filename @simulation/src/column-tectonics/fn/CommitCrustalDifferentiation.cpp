@@ -155,6 +155,7 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
     if (columns.surfaceLiquidFraction[selfCell] > 0.05) {
         columns.soilRegolithMassKilograms[selfCell] = 0.0;
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] = 0.0;
         buryVegetationFraction(1.0);
     }
     columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =

@@ -26,6 +26,7 @@ struct SurfaceCausalAttribution {
     double coarseSiliciclasticThicknessMeters = 0.0;
     double fineSiliciclasticThicknessMeters = 0.0;
     double carbonateThicknessMeters = 0.0;
+    double biogenicCarbonateThicknessMeters = 0.0;
     double evaporiteThicknessMeters = 0.0;
     double sedimentLithificationFraction = 0.0;
     double maficVolcanicEdificeThicknessMeters = 0.0;

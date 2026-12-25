@@ -12,6 +12,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -126,7 +127,15 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(planetColumns::PlanetColum
                 }
 
                 const double wetWaterDepth = columns.waterMassKilograms[wetCell] / (wetArea * waterDensity);
-                const double shelfTransmission = computeCoastalShelfWaveTransmissionFactor(wetWaterDepth);
+                double shelfTransmission = computeCoastalShelfWaveTransmissionFactor(wetWaterDepth);
+                if (columns.parameters.enableBiosphere && shelfTransmission > 0.0) {
+                    const double reefThicknessMeters =
+                        planetColumns::computeColumnBiogenicCarbonateThicknessMeters(columns, wetCell, wetArea);
+                    if (reefThicknessMeters > 0.0) {
+                        shelfTransmission *=
+                            computeCoastalReefWaveTransmissionFactor(wetWaterDepth, reefThicknessMeters);
+                    }
+                }
                 if (!(shelfTransmission > 0.0)) {
                     continue;
                 }

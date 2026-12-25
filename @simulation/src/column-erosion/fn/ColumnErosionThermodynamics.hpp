@@ -4,6 +4,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -123,8 +124,10 @@ inline void commitColumnErosionAndLithologyDeltas(planetColumns::PlanetColumns& 
         std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] + deltaCoarseKilograms);
     columns.fineSiliciclasticMassKilograms[cellIndex] =
         std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] + deltaFineKilograms);
+    const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
     columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-        std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] + deltaCarbonateKilograms);
+        std::max(0.0, previousCarbonate + deltaCarbonateKilograms);
+    planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
     planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepthMeters);
     if (addedGlacialErosionDepthMeters > 0.0) {
         columns.glacialErosionDepthMeters[cellIndex] =

@@ -32,6 +32,7 @@ namespace derivean::application::ui {
     lithologyRows += row("Carbonate / Evaporite",
                          std::format("{} / {:.1f} m", formatMetersOrKilometers(attribution.carbonateThicknessMeters),
                                      attribution.evaporiteThicknessMeters));
+    lithologyRows += row("Biogenic carbonate", formatMetersOrKilometers(attribution.biogenicCarbonateThicknessMeters));
     lithologyRows += row("Lithification", formatPercent(attribution.sedimentLithificationFraction));
     lithologyRows +=
         row("Volcanic (Mafic / Felsic)",

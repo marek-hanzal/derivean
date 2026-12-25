@@ -32,6 +32,7 @@ namespace derivean::application {
              {"coarseSiliciclasticThicknessMeters", attribution.coarseSiliciclasticThicknessMeters},
              {"fineSiliciclasticThicknessMeters", attribution.fineSiliciclasticThicknessMeters},
              {"carbonateThicknessMeters", attribution.carbonateThicknessMeters},
+             {"biogenicCarbonateThicknessMeters", attribution.biogenicCarbonateThicknessMeters},
              {"evaporiteThicknessMeters", attribution.evaporiteThicknessMeters},
              {"sedimentLithificationFraction", attribution.sedimentLithificationFraction},
              {"maficVolcanicEdificeThicknessMeters", attribution.maficVolcanicEdificeThicknessMeters},

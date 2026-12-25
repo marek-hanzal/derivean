@@ -18,6 +18,7 @@ LAYERS = {
     "glacialErosion",
     "soilThickness",
     "vegetationBiomass",
+    "biogenicCarbonate",
     "temperature",
     "heatFlux",
     "mantleFlow",

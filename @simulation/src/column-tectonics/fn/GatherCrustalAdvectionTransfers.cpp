@@ -59,6 +59,7 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         double signedSoil = 0.0;
         double signedVegetationCarbon = 0.0;
         double signedCarbonate = 0.0;
+        double signedBiogenicCarbonate = 0.0;
         double signedLithificationSediment = 0.0;
         double signedEvaporiteVolume = 0.0;
         double signedMaficEdificeVolume = 0.0;
@@ -73,6 +74,8 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
             const double movedVegetationCarbon =
                 transferredSilicateMass * donorSnapshot.vegetationCarbonPerSilicateMass;
             const double movedCarbonate = transferredSilicateMass * donorSnapshot.carbonatePerSilicateMass;
+            const double movedBiogenicCarbonate =
+                std::min(movedCarbonate, transferredSilicateMass * donorSnapshot.biogenicCarbonatePerSilicateMass);
             const double movedSediment =
                 movedCoarse + movedFine + planetColumns::computeStoichiometricCarbonateMassKilograms(movedCarbonate);
             signedCoarse += direction * movedCoarse;
@@ -80,6 +83,7 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
             signedSoil += direction * movedSoil;
             signedVegetationCarbon += direction * movedVegetationCarbon;
             signedCarbonate += direction * movedCarbonate;
+            signedBiogenicCarbonate += direction * movedBiogenicCarbonate;
             signedLithificationSediment += direction * (movedSediment * donorSnapshot.sedimentLithificationFraction);
             signedEvaporiteVolume += direction * (transferredSilicateMass *
                                                   donorSnapshot.evaporiteVolumePerSilicateMassCubicMetersPerKilogram);
@@ -176,6 +180,7 @@ CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
         totals.soilRegolithDeltaKilograms -= sign * signedSoil;
         totals.vegetationCarbonDeltaKilograms -= sign * signedVegetationCarbon;
         totals.crustCarbonateDeltaKilograms -= sign * signedCarbonate;
+        totals.biogenicCarbonateDeltaKilograms -= sign * signedBiogenicCarbonate;
         totals.lithificationSedimentDeltaKilograms -= sign * signedLithificationSediment;
         totals.evaporiteVolumeDeltaCubicMeters -= sign * signedEvaporiteVolume;
         totals.maficEdificeVolumeDeltaCubicMeters -= sign * signedMaficEdificeVolume;
