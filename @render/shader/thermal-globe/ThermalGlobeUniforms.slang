@@ -36,6 +36,11 @@ struct GlobeEdgeOverlayRecord {
     float4 colorAndWeight;
 };
 
+struct GlobeTileNodeRecord {
+    uint4 childNodeIndices;
+    uint4 sliceLevelBaseAndSpacing;
+};
+
 struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
     float4 cameraPositionAndRadius;
@@ -53,9 +58,15 @@ struct ThermalGlobeUniforms {
     float4 atmosphericShellParameters;
     uint4 regionalGridCountsAndFlags;
     uint4 rootHierarchyNodeIndices[5];
-    // x: linear HDR radiance output (>0), y: scalar Elevation diagnostic layer (>0), zw: reserved.
+    // x: linear HDR radiance output (>0), y: scalar Elevation diagnostic layer (>0),
+    // z: globe tile atlas ready (>0), w: topographic contours enabled (>0).
     uint4 outputModeAndPadding;
     AtmosphericOpticalUniforms atmosphericOptics;
+    float4 cameraRightAndAspect;
+    float4 cameraUpAndTangentHalfFieldOfView;
+    float4 cameraForwardAndAltitudeUnits;
+    // x: seaLevelReferenceMeters, y: elevationNegativeBoundMeters, z: elevationPositiveBoundMeters, w: reserved.
+    float4 tileAtlasDatumAndElevationBounds;
 };
 
 struct ThermalGlobeVertexOutput {

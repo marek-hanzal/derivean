@@ -1,5 +1,6 @@
-// Orbital globe, 2:1 flat map, and space-sky fragment entry point: orchestrates natural Lambertian + Planck
-// blackbody shading, atmospheric shell, orbital cloud deck, linear-HDR output, and crisp diagnostic overlays.
+// Orbital globe, 2:1 flat map, and space-sky fragment entry point: cancellation-free deep-zoom ray-sphere
+// intersection (Haines, Gunther & Akenine-Moller 2019), cubed-sphere quadtree tile atlas + contours, atmospheric
+// shell, orbital cloud deck, linear-HDR output, and Voronoi diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/ThermalGlobeDiagnosticOverlay.slang"
@@ -45,20 +46,31 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         return float4(encodeLinearToDitheredSrgb(applyAgxToneMapping(skyRadiance, exposure), input.clipPosition.xy), 1.0);
     }
 
-    const float projectedDistance = dot(-cameraPosition, ray);
-    const float distanceSquared = dot(cameraPosition, cameraPosition) - projectedDistance * projectedDistance;
-    const float signedDistanceSquared = radius * radius - distanceSquared;
+    // Cancellation-free ray-sphere intersection (Haines, Gunther & Akenine-Moller 2019, Ray Tracing Gems Ch. 7).
+    const float3 cameraForward = uniforms.cameraForwardAndAltitudeUnits.xyz;
+    const float altitudeUnits = max(uniforms.cameraForwardAndAltitudeUnits.w, 0.0);
+    const float3 cameraUnit = -cameraForward;
+    const float projectedDistance = (radius + altitudeUnits) * dot(cameraForward, ray);
+    const float3 closestPoint = cameraUnit * radius + (cameraUnit * altitudeUnits + ray * projectedDistance);
+    const float signedDistanceSquared = radius * radius - dot(closestPoint, closestPoint);
     const float halfPixelDistanceSquared = max(0.5 * fwidth(signedDistanceSquared), 1.0e-6);
     const float planetCoverage = projectedDistance > 0.0
         ? smoothstep(-halfPixelDistanceSquared, halfPixelDistanceSquared, signedDistanceSquared)
         : 0.0;
 
-    const float distanceToSurface = projectedDistance - sqrt(max(signedDistanceSquared, 0.0));
-    const float3 normal = normalize(cameraPosition + ray * distanceToSurface);
+    const float quadraticConstant = altitudeUnits * (2.0 * radius + altitudeUnits);
+    const float farIntersectionDistance = max(projectedDistance + sqrt(max(signedDistanceSquared, 0.0)), 1.0e-6);
+    const float distanceToSurface = quadraticConstant / farIntersectionDistance;
+    const float3 normal = normalize(cameraUnit * radius + (cameraUnit * altitudeUnits + ray * distanceToSurface));
+
     const float metersPerUnit = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
     const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
         moon.nearDistanceMeters < distanceToSurface * metersPerUnit;
-    const bool sampleSurfaceDirections = sampleRegionalDerivatives || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const bool tileAtlasReady = uniforms.outputModeAndPadding.z != 0u;
+    const bool isElevationLayer = diagnosticMap && (uniforms.outputModeAndPadding.y != 0u);
+    const bool useTileAtlasShading = regionalMap && tileAtlasReady && (!diagnosticMap || isElevationLayer);
+    const bool sampleSurfaceDirections =
+        sampleRegionalDerivatives || useTileAtlasShading || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
 
@@ -80,7 +92,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         );
     }
 
-    const float3 observerUpDirection = length(cameraPosition) > 0.0 ? normalize(cameraPosition) : float3(0.0);
+    const float3 observerUpDirection = cameraUnit;
     const float sunHeightAboveLimbRadians = evaluateSunHeightAbovePlanetLimbRadians(
         cameraPosition, radius, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz
     );
@@ -100,18 +112,24 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     edgeSample.overlayColor = float3(0.0);
     edgeSample.overlayCoverage = 0.0;
     if (planetCoverage > 0.0) {
+        const bool needVoronoiRegion =
+            regionalMap && (!useTileAtlasShading || showGrid || showVectorOverlay || showEdgeOverlay);
         const ThermalGlobeRegionSample sample =
-            regionalMap ? sampleThermalGlobeRegion(normal) : (ThermalGlobeRegionSample)0;
+            needVoronoiRegion ? sampleThermalGlobeRegion(normal) : (ThermalGlobeRegionSample)0;
         locatedRegion = sample.nearestCell;
         if (showGrid || showEdgeOverlay) {
             edgeSample = evaluateThermalGlobeEdges(
                 locatedRegion, normal, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay
             );
         }
-        globeColor = evaluateOrbitalPlanetShadedColor(
-            input, sample, normal, ray, sunDirection, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil,
-            atmospherePressureScale, exposure, regionalMap, diagnosticMap, outputLinearHdr
-        );
+        globeColor = useTileAtlasShading
+            ? evaluateTileAtlasOrbitalPlanetShadedColor(
+                  input, normal, rightDirectionStep, downDirectionStep, ray, sunDirection, atmosphereTransmittance,
+                  atmosphereInscatter, foregroundSolarVeil, atmospherePressureScale, exposure, diagnosticMap,
+                  outputLinearHdr)
+            : evaluateOrbitalPlanetShadedColor(
+                  input, sample, normal, ray, sunDirection, atmosphereTransmittance, atmosphereInscatter,
+                  foregroundSolarVeil, atmospherePressureScale, exposure, regionalMap, diagnosticMap, outputLinearHdr);
     }
 
     const float3 foregroundMoonColor = foregroundMoon

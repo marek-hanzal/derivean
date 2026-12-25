@@ -3,6 +3,7 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
@@ -20,9 +21,14 @@ struct PlanetSurfaceMap {
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> grid;
     // Pre-packed GPU Voronoi topology + BVH cached per VoronoiSphereGrid on the background map worker.
     std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
+    // Authoritative relief snapshot backing asynchronous cube-face quadtree LOD tile baking (null on synthetic maps).
+    std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> authoritativeRelief;
     std::uint64_t visualRevision = 0U;
     std::uint64_t buildSerial = 0U;
     double meanSurfaceRadiusMeters = 6.371e6;
+    double seaLevelReferenceMeters = 0.0;
+    double elevationNegativeBoundMeters = -10'000.0;
+    double elevationPositiveBoundMeters = 10'000.0;
     double meanSurfaceTemperatureKelvin = 1350.0;
     double surfaceAtmosphericPressureScale = 0.0;
     double atmosphericScaleHeightMeters = 8400.0;

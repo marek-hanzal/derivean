@@ -3,6 +3,8 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "camera/schema/VectorOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "globe-tiles/schema/GlobeTileSelectionRequest.hpp"
+#include "globe-tiles/service/GlobeTileAtlas.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
 #include "thermal-globe/schema/GlobeEdgeOverlayRecord.hpp"
@@ -35,10 +37,15 @@ class ThermalGlobeStorageBuffers {
 
     [[nodiscard]] bool prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
                                      engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-                                     engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay);
+                                     engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
+                                     const GlobeTileSelectionRequest* tileSelectionRequest = nullptr);
 
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
+    void bindTileAtlasSamplers(SDL_GPURenderPass* renderPass) const noexcept;
+    [[nodiscard]] bool isTileAtlasReady() const noexcept;
+    [[nodiscard]] bool hasPendingGlobeTiles() const noexcept;
+    void waitForPendingGlobeTiles() noexcept;
     [[nodiscard]] float resolveAdaptedOrbitalExposure(float targetExposureScale, std::uint64_t mapIdentity,
                                                       std::uint64_t visualRevision, bool flatMapEnabled,
                                                       bool daylightEnabled, bool diagnosticOverlayActive) noexcept;
@@ -54,6 +61,7 @@ class ThermalGlobeStorageBuffers {
     ResizableStorageBuffer hierarchyNodes_{};
     ResizableStorageBuffer cellVisuals_{};
     ResizableStorageBuffer edgeOverlays_{};
+    GlobeTileAtlas globeTileAtlas_{};
 
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> uploadedGrid_;
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices_{};
