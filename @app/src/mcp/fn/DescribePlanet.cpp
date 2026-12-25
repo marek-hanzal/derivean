@@ -40,7 +40,11 @@ json describeView(const engine::planetView::View& view) {
         {"latitudeRadians", view.latitudeRadians},
         {"zoom", view.zoom},
         {"flatMap", view.flatMap},
+        {"flatZoom", view.flatZoom},
+        {"flatCenterLongitudeRadians", view.flatCenterLongitudeRadians},
+        {"flatCenterLatitudeRadians", view.flatCenterLatitudeRadians},
         {"showGrid", view.showGrid},
+        {"showContours", view.showContours},
         {"daylight", view.daylight},
     };
     for (const auto& [layer, name] : planetLayers) {

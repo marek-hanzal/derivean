@@ -165,6 +165,11 @@ void DiagnosticHud::activate(const std::string& action) {
         if (!planet_->surfaceActive() || planet_->surfaceMapOverlayOpen()) {
             outcome = planet_->toggleShowGrid();
         }
+    } else if (action == "contours" || action == "toggleContours") {
+        if (!planet_->surfaceActive() || planet_->surfaceMapOverlayOpen()) {
+            outcome = planet_->toggleShowContours();
+            refreshMapOverlays();
+        }
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
         refreshMapOverlays();

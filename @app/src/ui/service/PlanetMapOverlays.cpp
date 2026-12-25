@@ -114,7 +114,7 @@ void DiagnosticHud::refreshMapOverlays() {
         renderLegendPanel(*document_, nullptr, overlay.pointOfInterestFilter, visibility.atlasLabelsVisible,
                           overlay.bolideMarkersVisible, false, std::nullopt, false);
         renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
-                             overlay.lastOverlayView.flatMap, false);
+                             overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours, false);
         return;
     }
 
@@ -190,7 +190,8 @@ void DiagnosticHud::refreshMapOverlays() {
                       overlay.lastUpcomingBolide.has_value(), overlay.lastSelectedColumnIndex,
                       visibility.legendPanelVisible);
     renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
-                         overlay.lastOverlayView.flatMap, visibility.mapLayersPanelVisible);
+                         overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours,
+                         visibility.mapLayersPanelVisible);
     if (context_ != nullptr) {
         context_->Update();
     }

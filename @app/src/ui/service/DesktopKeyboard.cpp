@@ -156,6 +156,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_G:
         activate("grid");
         break;
+    case SDLK_C:
+        if (!event.repeat) {
+            activate("contours");
+        }
+        break;
     case SDLK_P:
         if (!event.repeat) {
             activate("toggleProjection");

@@ -89,6 +89,16 @@ PlanetControl::Result PlanetControl::toggleShowGrid() {
     return setShowGrid(!viewport_.view.showGrid);
 }
 
+PlanetControl::Result PlanetControl::setShowContours(bool showContours) {
+    viewport_.view.showContours = showContours;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleShowContours() {
+    return setShowContours(!viewport_.view.showContours);
+}
+
 PlanetControl::Result PlanetControl::setLayer(engine::planetView::Layer layer) {
     viewport_.view.layer = layer;
     presentation_.prepared.reset();
