@@ -63,12 +63,28 @@ struct SurfaceChunkBoundsKeyHash {
     };
 }
 
+[[nodiscard]] inline std::uint8_t readCachedSurfaceChunkEdgeFlags(const CachedSurfaceChunkGeometry& entry) noexcept {
+    if (!entry.omitOpaqueRoofPass) {
+        if (entry.roofKind == SurfaceChunkRoofKind::Heightfield && !entry.heightfieldRoofWords.empty()) {
+            return static_cast<std::uint8_t>(std::lround(entry.heightfieldRoofWords[0U].w));
+        }
+        if (entry.roofKind == SurfaceChunkRoofKind::Uniform || entry.roofKind == SurfaceChunkRoofKind::Transition) {
+            return static_cast<std::uint8_t>(std::lround(entry.uniformRoofWords[0U].w));
+        }
+    }
+    if (!entry.waterSurfaceWords.empty()) {
+        return static_cast<std::uint8_t>(std::lround(entry.waterSurfaceWords[0U].w));
+    }
+    return 0U;
+}
+
+// Updates per-frame edge stitch flags without bumping geometryRevision so persistent GPU arena slots stay resident
+// with zero slot orphaning; per-draw edge flags stream cleanly through the compact transient indirection table.
 [[nodiscard]] inline bool synchronizeCachedHeightfieldHeaderEdgeFlags(CachedSurfaceChunkGeometry& entry,
                                                                       glm::vec4 chunk) noexcept {
     if (entry.omitOpaqueRoofPass) {
         if (!entry.waterSurfaceWords.empty() && entry.waterSurfaceWords[0U].w != chunk.w) {
             entry.waterSurfaceWords[0U].w = chunk.w;
-            entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
             return true;
         }
         return false;
@@ -92,7 +108,6 @@ struct SurfaceChunkBoundsKeyHash {
                 entry.transitionTargetHeightfieldWords[0U].w = chunk.w;
             }
         }
-        entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         return true;
     }
     if (entry.roofKind == SurfaceChunkRoofKind::Uniform || entry.roofKind == SurfaceChunkRoofKind::Transition) {
@@ -104,7 +119,6 @@ struct SurfaceChunkBoundsKeyHash {
         }
         entry.uniformRoofWords[0U].w = chunk.w;
         entry.roofKind = expectedKind;
-        entry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
         return true;
     }
     return false;

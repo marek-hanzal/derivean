@@ -302,6 +302,45 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                       "40 Myr Alt 500 m 2,000 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
             checkStep(highAltitudeSummary.meanMilliseconds < 25.0 && highAltitudeSummary.maximumMilliseconds < 150.0,
                       "40 Myr Alt 500 m 2,000 m/s stays within post-4G-5a synchronous reanchor envelope");
+
+            // Continuous 72-frame hill-crossing + panning flight stability check: verify zero disappearing chunks /
+            // zero empty frames and zero GPU arena emergency reclamations across altitude undulation and yaw sweeps.
+            checkStep(scene.planet.setSurfaceFlying(true).has_value() &&
+                          scene.planet.setSurfaceCruiseSpeed(60.0).has_value(),
+                      "configure 60 m/s hill-crossing stability leg");
+            const std::uint64_t emergencyBeforeLeg = scene.surfaceRenderer.staticArenaEmergencyReclamationCount();
+            std::size_t minimumVisibleChunksDuringLeg = std::numeric_limits<std::size_t>::max();
+            std::uint32_t minimumHeightfieldsDuringLeg = std::numeric_limits<std::uint32_t>::max();
+            bool allStabilityFramesComplete = true;
+            for (int frameIndex = 0; frameIndex < 72; ++frameIndex) {
+                const double phase = static_cast<double>(frameIndex) * 0.14;
+                const double targetAltitude = 36.0 + 18.0 * std::sin(phase);
+                const double altitudeDelta = targetAltitude - scene.planet.surfaceState().explorer.altitudeMeters;
+                const engine::surfaceExplorer::SurfaceMotion motion{
+                    .forward = 1.0,
+                    .vertical = std::clamp(altitudeDelta / 10.0, -0.5, 0.5),
+                };
+                allStabilityFramesComplete &= scene.planet.stepSurfaceMotion(motion, 1.0 / 30.0).has_value();
+                allStabilityFramesComplete &=
+                    scene.planet.setSurfaceOrientation(0.4 + 0.55 * std::sin(phase * 0.7), -0.22).has_value();
+                allStabilityFramesComplete &=
+                    (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                minimumVisibleChunksDuringLeg =
+                    std::min(minimumVisibleChunksDuringLeg, scene.surfaceRenderer.visibleChunkCount());
+                minimumHeightfieldsDuringLeg =
+                    std::min(minimumHeightfieldsDuringLeg, scene.surfaceRenderer.heightfieldChunkCount());
+            }
+            const std::uint64_t emergencyDelta =
+                scene.surfaceRenderer.staticArenaEmergencyReclamationCount() - emergencyBeforeLeg;
+            std::printf("[flight-2000ms] hill-crossing-pan-72f complete=%d minVisible=%zu minHeightfields=%u "
+                        "arenaEmergencyReclaims=%llu\n",
+                        allStabilityFramesComplete ? 1 : 0, minimumVisibleChunksDuringLeg, minimumHeightfieldsDuringLeg,
+                        static_cast<unsigned long long>(emergencyDelta));
+            checkStep(allStabilityFramesComplete && minimumVisibleChunksDuringLeg > 100U &&
+                          minimumHeightfieldsDuringLeg > 100U,
+                      "72-frame hill-crossing + panning flight has zero disappearing chunks or sky holes");
+            checkStep(emergencyDelta == 0U,
+                      "72-frame hill-crossing + panning flight incurs zero GPU arena emergency reclamations");
         }
 
         // 2. Year-0 molten magma ocean at LIVE +180 s: fly at 2,000 m/s across dozens of 128 m wet tiles, then

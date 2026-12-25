@@ -7,8 +7,6 @@
 namespace derivean::render::world {
 namespace {
 
-constexpr std::size_t maximumStaticCacheEntries = 12'288U;
-constexpr std::size_t maximumStaticCacheBytes = 192ULL * 1024ULL * 1024ULL;
 constexpr std::size_t maximumDynamicCacheEntries = 4'096U;
 
 template <typename EntryType>

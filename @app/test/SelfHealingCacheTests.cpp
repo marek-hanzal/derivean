@@ -1278,18 +1278,47 @@ struct SharedEdgeAuditMetrics {
         return true;
     };
 
-    const auto surfacesMatchPixelExact = [](const PresentedFrame::Surface& first,
-                                            const PresentedFrame::Surface& second) noexcept -> bool {
+    const auto surfacesMatchPixelExact = [](const PresentedFrame::Surface& first, const PresentedFrame::Surface& second,
+                                            const char* label) noexcept -> bool {
         if (!first || !second || first->w != second->w || first->h != second->h) {
             return false;
         }
-        const std::size_t rowBytes = static_cast<std::size_t>(first->w) * 3U;
+        std::size_t mismatchPixelCount = 0U;
+        int maximumChannelDelta = 0;
+        int firstMismatchColumn = -1;
+        int firstMismatchRow = -1;
+        std::uint8_t firstRgb[3]{};
+        std::uint8_t secondRgb[3]{};
         for (int row = 0; row < first->h; ++row) {
             const auto* firstRow = static_cast<const std::uint8_t*>(first->pixels) + row * first->pitch;
             const auto* secondRow = static_cast<const std::uint8_t*>(second->pixels) + row * second->pitch;
-            if (std::memcmp(firstRow, secondRow, rowBytes) != 0) {
-                return false;
+            for (int column = 0; column < first->w; ++column) {
+                const int deltaRed =
+                    std::abs(static_cast<int>(firstRow[column * 3 + 0]) - static_cast<int>(secondRow[column * 3 + 0]));
+                const int deltaGreen =
+                    std::abs(static_cast<int>(firstRow[column * 3 + 1]) - static_cast<int>(secondRow[column * 3 + 1]));
+                const int deltaBlue =
+                    std::abs(static_cast<int>(firstRow[column * 3 + 2]) - static_cast<int>(secondRow[column * 3 + 2]));
+                const int pixelDelta = std::max({deltaRed, deltaGreen, deltaBlue});
+                if (pixelDelta != 0) {
+                    if (mismatchPixelCount == 0U) {
+                        firstMismatchColumn = column;
+                        firstMismatchRow = row;
+                        std::memcpy(firstRgb, firstRow + column * 3, 3U);
+                        std::memcpy(secondRgb, secondRow + column * 3, 3U);
+                    }
+                    ++mismatchPixelCount;
+                    maximumChannelDelta = std::max(maximumChannelDelta, pixelDelta);
+                }
             }
+        }
+        if (mismatchPixelCount != 0U) {
+            std::fprintf(stderr,
+                         "[submit-retry] %s pixel mismatch: count=%zu maxDelta=%d first=(%d,%d) "
+                         "recovered=(%u,%u,%u) fresh=(%u,%u,%u)\n",
+                         label, mismatchPixelCount, maximumChannelDelta, firstMismatchColumn, firstMismatchRow,
+                         firstRgb[0], firstRgb[1], firstRgb[2], secondRgb[0], secondRgb[1], secondRgb[2]);
+            return false;
         }
         return true;
     };
@@ -1344,7 +1373,8 @@ struct SharedEdgeAuditMetrics {
         freshColdImage ? measureSurfacePatchColor(*freshColdImage, 0, 0, static_cast<int>(widthPixels),
                                                   static_cast<int>(heightPixels))
                        : PatchColorStatistics{};
-    const bool recoveredMatchesFreshColdPixelExact = surfacesMatchPixelExact(recoveredImage, freshColdImage);
+    const bool recoveredMatchesFreshColdPixelExact =
+        surfacesMatchPixelExact(recoveredImage, freshColdImage, "cold-retry");
 
     // Cancel a frame that mutates the persistent GPU arena, then shift camera yaw/position so the retry frame draws a
     // different visible chunk set overlapping the cancelled chunks plus >= 1 newly streamed chunk.
@@ -1379,7 +1409,8 @@ struct SharedEdgeAuditMetrics {
     PresentedFrame::Surface freshShiftedImage{nullptr, SDL_DestroySurface};
     const bool freshShiftedDrawn =
         renderFreshControlImage(shiftedRetryExplorer, shiftedRetryStream, *coldRelief, freshShiftedImage);
-    const bool shiftedMatchesFreshPixelExact = surfacesMatchPixelExact(shiftedRecoveredImage, freshShiftedImage);
+    const bool shiftedMatchesFreshPixelExact =
+        surfacesMatchPixelExact(shiftedRecoveredImage, freshShiftedImage, "shifted-retry");
 
     // Directly verify persistent GPU arena transaction rollback, spurious-replay elimination, and roof validation.
     const auto makeValidHeightfieldChunk = [](std::uint64_t revision, float westMeters) {

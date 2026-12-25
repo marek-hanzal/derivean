@@ -25,8 +25,8 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 flashlightDirectionAndPower{};
     glm::vec4 flashlightConeAndReferenceDistance{};
     float cameraExposureScale = 0.94f;
-    float linearHdrOutput = 0.0f; // > 0.5 selects linear HDR radiance output.
-    float reservedOutputPaddingZero = 0.0f;
+    float linearHdrOutput = 0.0f;           // > 0.5 selects linear HDR radiance output.
+    float reservedOutputPaddingZero = 0.0f; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
     float reservedOutputPaddingOne = 0.0f;
     // x: reference initial skin/bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin),
     // z: skin cooling gate start (kelvin), w: skin cooling gate end (kelvin).
@@ -39,6 +39,8 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 cascadeAnchorSurfacePointAndReserved{};
     AtmosphericOpticalUniforms atmosphericOptics{};
     // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
+    // w lanes pack observer (chartMeters.x, altitudeMeters, chartMeters.y) matching UpdateSurfaceChunkStream's 3D
+    // metric.
     glm::vec4 chartEastWorldAndReserved{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 chartUpWorldAndReserved{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 chartSouthWorldAndReserved{0.0f, 0.0f, 1.0f, 0.0f};

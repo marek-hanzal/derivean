@@ -23,12 +23,20 @@ float loadPackedScalar(uint baseWordIndex, uint scalarIndex) {
     return loadSurfaceGeometryWord(baseWordIndex + scalarIndex / 4u)[scalarIndex % 4u];
 }
 
-uint resolveSurfaceRecordWord(uint baseOffsetWords, uint instanceIdentifier, uint recordStrideWords,
-                              bool useIndirectionTable) {
+void resolveSurfaceRecordAndEdgeFlags(uint baseOffsetWords, uint instanceIdentifier, uint recordStrideWords,
+                                      bool useIndirectionTable, out uint recordWordOut, out uint encodedEdgeFlagsOut,
+                                      out bool hasOverrideEdgeFlagsOut) {
     if (useIndirectionTable) {
-        return asuint(loadPackedScalar(baseOffsetWords, instanceIdentifier)) & 0x1FFFFFFFu;
+        const float4 packedPair = loadSurfaceGeometryWord(baseOffsetWords + (instanceIdentifier >> 1u));
+        const float2 instanceEntry = (instanceIdentifier & 1u) == 0u ? packedPair.xy : packedPair.zw;
+        recordWordOut = asuint(instanceEntry.x) & 0x1FFFFFFFu;
+        encodedEdgeFlagsOut = uint(instanceEntry.y + 0.5);
+        hasOverrideEdgeFlagsOut = true;
+        return;
     }
-    return baseOffsetWords + recordStrideWords * instanceIdentifier;
+    recordWordOut = baseOffsetWords + recordStrideWords * instanceIdentifier;
+    encodedEdgeFlagsOut = 0u;
+    hasOverrideEdgeFlagsOut = false;
 }
 
 float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {

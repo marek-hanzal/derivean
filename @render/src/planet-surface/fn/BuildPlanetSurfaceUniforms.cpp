@@ -72,6 +72,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
     };
     surface.cameraExposureScale = cameraExposureScale;
+    surface.reservedOutputPaddingZero = 1.0f;
     const LocalLunarIlluminationState lunarIllumination =
         evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
     surface.localMoonDirectionAndIrradianceScale = lunarIllumination.directionAndIrradianceScale;
@@ -82,9 +83,13 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     };
     surface.atmosphericOptics =
         resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
-    surface.chartEastWorldAndReserved = {glm::vec3(explorer.east), 0.0f};
-    surface.chartUpWorldAndReserved = {glm::vec3(explorer.up), 0.0f};
-    surface.chartSouthWorldAndReserved = {glm::vec3(explorer.south), 0.0f};
+    const double sanitizedAltitudeMeters =
+        (std::isfinite(explorer.altitudeMeters) && explorer.altitudeMeters > 0.0)
+            ? std::min(explorer.altitudeMeters, 0.5 * static_cast<double>(outerSurfaceChartExtentMeters))
+            : 0.0;
+    surface.chartEastWorldAndReserved = {glm::vec3(explorer.east), static_cast<float>(explorer.chartMeters.x)};
+    surface.chartUpWorldAndReserved = {glm::vec3(explorer.up), static_cast<float>(sanitizedAltitudeMeters)};
+    surface.chartSouthWorldAndReserved = {glm::vec3(explorer.south), static_cast<float>(explorer.chartMeters.y)};
     return surface;
 }
 
