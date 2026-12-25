@@ -1,110 +1,154 @@
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chunk-stream/fn/BalanceSurfaceChunkQuadtree.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-// Preserves strict 2:1 quadtree balance across all altitudes because altitudeFloorMeters and
-// maximumSurfaceChunkEdgeMeters are constant for a given tree evaluation and surfaceRefinementRangeInChunks >= 2.
-// Capping outer chunks at 262,144 m (16.4 km/cell) keeps high-altitude curved horizons smooth without coarse facets.
-inline constexpr int maximumSurfaceChunkEdgeMeters = static_cast<int>(1U << 18U);
+constexpr double chartTeleportResetThresholdMeters = 1024.0;
 
-[[nodiscard]] bool shouldRefine(glm::ivec2 center, int altitudeFloorMeters, int west, int north, int edge) noexcept {
-    if (edge > maximumSurfaceChunkEdgeMeters) {
+[[nodiscard]] double sanitizeObserverAltitudeMeters(double altitudeMeters) noexcept {
+    if (!std::isfinite(altitudeMeters) || altitudeMeters <= 0.0) {
+        return 0.0;
+    }
+    return std::min(altitudeMeters, 0.5 * static_cast<double>(outerSurfaceChartExtentMeters));
+}
+
+[[nodiscard]] double computeNodeThreeDimensionalDistanceMeters(glm::dvec2 observerChartMeters,
+                                                               double observerAltitudeMeters, int westMeters,
+                                                               int northMeters, int edgeMeters) noexcept {
+    const double minimumEastMeters = static_cast<double>(westMeters);
+    const double maximumEastMeters = static_cast<double>(westMeters + edgeMeters);
+    const double minimumNorthMeters = static_cast<double>(northMeters);
+    const double maximumNorthMeters = static_cast<double>(northMeters + edgeMeters);
+    const double deltaEastMeters =
+        std::max({minimumEastMeters - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEastMeters});
+    const double deltaNorthMeters =
+        std::max({minimumNorthMeters - observerChartMeters.y, 0.0, observerChartMeters.y - maximumNorthMeters});
+    return std::sqrt(deltaEastMeters * deltaEastMeters + deltaNorthMeters * deltaNorthMeters +
+                     observerAltitudeMeters * observerAltitudeMeters);
+}
+
+[[nodiscard]] bool shouldRefineNodeWithHysteresis(
+    glm::dvec2 observerChartMeters, double observerAltitudeMeters, int westMeters, int northMeters, int edgeMeters,
+    const std::vector<SurfaceChunkQuadtreeNodeKey>& sortedPreviousSplitKeys) noexcept {
+    if (edgeMeters > maximumSurfaceChunkEdgeMeters) {
         return true;
     }
-    const int eastDistance = std::max({west - center.x, center.x - west - edge, 0});
-    const int southDistance = std::max({north - center.y, center.y - north - edge, 0});
-    const int effectiveDistance = std::max({eastDistance, southDistance, altitudeFloorMeters});
-    return edge > smallestSurfaceChunkMeters &&
-           effectiveDistance < surfaceDetailClearanceMeters + surfaceRefinementRangeInChunks * edge;
+    if (edgeMeters <= smallestSurfaceChunkMeters) {
+        return false;
+    }
+    const double splitRadiusMeters = computeSurfaceChunkSplitRadiusMeters(edgeMeters);
+    const double distanceMeters = computeNodeThreeDimensionalDistanceMeters(observerChartMeters, observerAltitudeMeters,
+                                                                            westMeters, northMeters, edgeMeters);
+    if (distanceMeters < splitRadiusMeters) {
+        return true;
+    }
+    const double mergeRadiusMeters = splitRadiusMeters * surfaceChunkMergeHysteresisScale;
+    if (distanceMeters >= mergeRadiusMeters) {
+        return false;
+    }
+    const SurfaceChunkQuadtreeNodeKey nodeKey{westMeters, northMeters, edgeMeters};
+    return std::binary_search(sortedPreviousSplitKeys.begin(), sortedPreviousSplitKeys.end(), nodeKey);
 }
 
-void selectSurfaceChunks(std::vector<SurfaceChunk>& result, glm::ivec2 center, int altitudeFloorMeters, int west,
-                         int north, int edge) {
-    if (!shouldRefine(center, altitudeFloorMeters, west, north, edge)) {
-        result.push_back({west, north, edge});
+void collectSplitQuadtreeNodes(detail::SplitNodeSet& activeSplitNodes, glm::dvec2 observerChartMeters,
+                               double observerAltitudeMeters, int westMeters, int northMeters, int edgeMeters,
+                               const std::vector<SurfaceChunkQuadtreeNodeKey>& sortedPreviousSplitKeys) {
+    if (!shouldRefineNodeWithHysteresis(observerChartMeters, observerAltitudeMeters, westMeters, northMeters,
+                                        edgeMeters, sortedPreviousSplitKeys)) {
         return;
     }
-    const int half = edge / 2;
-    selectSurfaceChunks(result, center, altitudeFloorMeters, west, north, half);
-    selectSurfaceChunks(result, center, altitudeFloorMeters, west + half, north, half);
-    selectSurfaceChunks(result, center, altitudeFloorMeters, west, north + half, half);
-    selectSurfaceChunks(result, center, altitudeFloorMeters, west + half, north + half, half);
+    activeSplitNodes.insert(SurfaceChunkQuadtreeNodeKey{westMeters, northMeters, edgeMeters});
+    const int halfEdgeMeters = edgeMeters / 2;
+    collectSplitQuadtreeNodes(activeSplitNodes, observerChartMeters, observerAltitudeMeters, westMeters, northMeters,
+                              halfEdgeMeters, sortedPreviousSplitKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, observerChartMeters, observerAltitudeMeters,
+                              westMeters + halfEdgeMeters, northMeters, halfEdgeMeters, sortedPreviousSplitKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, observerChartMeters, observerAltitudeMeters, westMeters,
+                              northMeters + halfEdgeMeters, halfEdgeMeters, sortedPreviousSplitKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, observerChartMeters, observerAltitudeMeters,
+                              westMeters + halfEdgeMeters, northMeters + halfEdgeMeters, halfEdgeMeters,
+                              sortedPreviousSplitKeys);
 }
 
-[[nodiscard]] int snapDown(int coordinate, int edge) noexcept {
-    const int remainder = coordinate % edge;
-    return coordinate - remainder - (remainder < 0 ? edge : 0);
-}
-
-[[nodiscard]] int quantizeAltitudeFloorMeters(double altitudeMeters) noexcept {
-    if (!std::isfinite(altitudeMeters) || altitudeMeters <= static_cast<double>(surfaceDetailClearanceMeters)) {
-        return 0;
+void emitQuadtreeLeaves(const detail::SplitNodeSet& activeSplitNodes, std::vector<SurfaceChunk>& chunksOut,
+                        int westMeters, int northMeters, int edgeMeters) {
+    const SurfaceChunkQuadtreeNodeKey nodeKey{westMeters, northMeters, edgeMeters};
+    if (!activeSplitNodes.contains(nodeKey)) {
+        chunksOut.push_back({westMeters, northMeters, edgeMeters});
+        return;
     }
-    // Keep finest voxels right beneath low-altitude flight and scale smoothly with high altitude.
-    const double scaled = 0.35 * (altitudeMeters - static_cast<double>(surfaceDetailClearanceMeters));
-    const double clamped = std::min(scaled, 0.5 * static_cast<double>(outerSurfaceChartExtentMeters));
-    return static_cast<int>(std::floor(clamped / surfaceStreamAnchorStepMeters)) * surfaceStreamAnchorStepMeters;
+    const int halfEdgeMeters = edgeMeters / 2;
+    emitQuadtreeLeaves(activeSplitNodes, chunksOut, westMeters, northMeters, halfEdgeMeters);
+    emitQuadtreeLeaves(activeSplitNodes, chunksOut, westMeters + halfEdgeMeters, northMeters, halfEdgeMeters);
+    emitQuadtreeLeaves(activeSplitNodes, chunksOut, westMeters, northMeters + halfEdgeMeters, halfEdgeMeters);
+    emitQuadtreeLeaves(activeSplitNodes, chunksOut, westMeters + halfEdgeMeters, northMeters + halfEdgeMeters,
+                       halfEdgeMeters);
 }
 
 } // namespace
 
 void updateSurfaceChunkStream(SurfaceChunkStream& stream, glm::dvec2 chartPositionMeters, double altitudeMeters) {
-    const glm::ivec2 center{
-        static_cast<int>(std::round(chartPositionMeters.x / surfaceStreamAnchorStepMeters)) *
-            surfaceStreamAnchorStepMeters,
-        static_cast<int>(std::round(chartPositionMeters.y / surfaceStreamAnchorStepMeters)) *
-            surfaceStreamAnchorStepMeters,
+    const double sanitizedAltitudeMeters = sanitizeObserverAltitudeMeters(altitudeMeters);
+    if (stream.chunks.empty()) {
+        stream.previousSplitNodeKeys.clear();
+        stream.hasInitializedQuadtree = false;
+    } else if (stream.hasInitializedQuadtree) {
+        const double deltaEastMeters = chartPositionMeters.x - stream.lastObserverChartMeters.x;
+        const double deltaNorthMeters = chartPositionMeters.y - stream.lastObserverChartMeters.y;
+        const double chartShiftSquaredMeters = deltaEastMeters * deltaEastMeters + deltaNorthMeters * deltaNorthMeters;
+        if (chartShiftSquaredMeters == 0.0 && sanitizedAltitudeMeters == stream.lastObserverAltitudeMeters) {
+            return;
+        }
+        if (chartShiftSquaredMeters > chartTeleportResetThresholdMeters * chartTeleportResetThresholdMeters) {
+            stream.previousSplitNodeKeys.clear();
+        }
+    }
+
+    detail::SplitNodeSet activeSplitNodes;
+    activeSplitNodes.reserve(std::max<std::size_t>(stream.previousSplitNodeKeys.size() + 64U, 1024U));
+    constexpr int extentMeters = outerSurfaceChartExtentMeters;
+    collectSplitQuadtreeNodes(activeSplitNodes, chartPositionMeters, sanitizedAltitudeMeters, -extentMeters,
+                              -extentMeters, extentMeters, stream.previousSplitNodeKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, chartPositionMeters, sanitizedAltitudeMeters, 0, -extentMeters,
+                              extentMeters, stream.previousSplitNodeKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, chartPositionMeters, sanitizedAltitudeMeters, -extentMeters, 0,
+                              extentMeters, stream.previousSplitNodeKeys);
+    collectSplitQuadtreeNodes(activeSplitNodes, chartPositionMeters, sanitizedAltitudeMeters, 0, 0, extentMeters,
+                              stream.previousSplitNodeKeys);
+    detail::enforceTwoToOneQuadtreeBalance(activeSplitNodes);
+
+    std::vector<SurfaceChunkQuadtreeNodeKey> sortedNextSplitKeys(activeSplitNodes.begin(), activeSplitNodes.end());
+    std::ranges::sort(sortedNextSplitKeys);
+
+    stream.lastObserverChartMeters = chartPositionMeters;
+    stream.lastObserverAltitudeMeters = sanitizedAltitudeMeters;
+    stream.centerMeters = glm::ivec2{
+        static_cast<int>(std::lround(chartPositionMeters.x)),
+        static_cast<int>(std::lround(chartPositionMeters.y)),
     };
-    const int altitudeFloor = quantizeAltitudeFloorMeters(altitudeMeters);
-    if (!stream.chunks.empty() && stream.centerMeters == center && stream.altitudeFloorMeters == altitudeFloor) {
+    stream.altitudeFloorMeters = static_cast<int>(std::lround(sanitizedAltitudeMeters));
+
+    if (stream.hasInitializedQuadtree && !stream.chunks.empty() &&
+        sortedNextSplitKeys == stream.previousSplitNodeKeys) {
         return;
     }
-    stream.centerMeters = center;
-    stream.altitudeFloorMeters = altitudeFloor;
+
+    stream.previousSplitNodeKeys = std::move(sortedNextSplitKeys);
+    stream.hasInitializedQuadtree = true;
     stream.chunks.clear();
-    constexpr int extent = outerSurfaceChartExtentMeters;
-    selectSurfaceChunks(stream.chunks, center, altitudeFloor, -extent, -extent, extent);
-    selectSurfaceChunks(stream.chunks, center, altitudeFloor, 0, -extent, extent);
-    selectSurfaceChunks(stream.chunks, center, altitudeFloor, -extent, 0, extent);
-    selectSurfaceChunks(stream.chunks, center, altitudeFloor, 0, 0, extent);
-    for (auto& chunk : stream.chunks) {
-        const int west = chunk.westMeters;
-        const int north = chunk.northMeters;
-        const int edge = chunk.edgeMeters;
-        const int coarseEdge = edge * 2;
-        const auto hasCoarserNeighbor = [&](int east, int south) {
-            if (coarseEdge > extent || east < -extent || east >= extent || south < -extent || south >= extent) {
-                return false;
-            }
-            const int parentEdge = coarseEdge * 2;
-            return !shouldRefine(center, altitudeFloor, snapDown(east, coarseEdge), snapDown(south, coarseEdge),
-                                 coarseEdge) &&
-                   (coarseEdge == extent || shouldRefine(center, altitudeFloor, snapDown(east, parentEdge),
-                                                         snapDown(south, parentEdge), parentEdge));
-        };
-        const auto hasFinerNeighbor = [&](int east, int south) {
-            return east >= -extent && east < extent && south >= -extent && south < extent &&
-                   shouldRefine(center, altitudeFloor, snapDown(east, edge), snapDown(south, edge), edge);
-        };
-        chunk.coarseEdges =
-            static_cast<std::uint8_t>((hasCoarserNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
-                                      (hasCoarserNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
-                                      (hasCoarserNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
-                                      (hasCoarserNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
-        const auto finer =
-            static_cast<std::uint8_t>((hasFinerNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
-                                      (hasFinerNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
-                                      (hasFinerNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
-                                      (hasFinerNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
-        chunk.fineEdges =
-            static_cast<std::uint8_t>(static_cast<unsigned>(finer) & ~static_cast<unsigned>(chunk.coarseEdges));
-    }
+    emitQuadtreeLeaves(activeSplitNodes, stream.chunks, -extentMeters, -extentMeters, extentMeters);
+    emitQuadtreeLeaves(activeSplitNodes, stream.chunks, 0, -extentMeters, extentMeters);
+    emitQuadtreeLeaves(activeSplitNodes, stream.chunks, -extentMeters, 0, extentMeters);
+    emitQuadtreeLeaves(activeSplitNodes, stream.chunks, 0, 0, extentMeters);
+    detail::computeBalancedLeafEdgeFlags(activeSplitNodes, stream.chunks);
 }
 
 } // namespace derivean::engine::surfaceExplorer

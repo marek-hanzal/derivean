@@ -188,13 +188,16 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);
         const float farFieldWaveExposure = resolveClipmapShelteredWaterWaveExposure(
             uniforms, waterChartPointMeters, chartPositionMeters, surfaceElevationMeters, planetRadiusMeters, 1.0,
-            unusedDominantWindChartUnit);
+            unusedDominantWindChartUnit, true);
         float unresolvedWaveSlopeVariance = 0.0015;
         const float3 waterNormal = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, surfaceNormal, radialUp,
             viewDirectionUnit, waterChartPointMeters, eyeDistanceMeters, planetRadiusMeters,
             uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
             uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, farFieldWaveExposure);
+        const float windCapillaryDrive = farFieldWaveExposure * smoothstep(0.0, 0.15, atmospherePressureScale) *
+            smoothstep(0.02, 0.25, uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y);
+        unresolvedWaveSlopeVariance += 0.002116 * windCapillaryDrive * windCapillaryDrive;
         const float waterEffectiveRoughness =
             evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
         WaterEnvironmentDome waterEnvironmentDome;

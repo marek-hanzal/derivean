@@ -44,7 +44,10 @@ float3 resolveEdgePreservingRockMacroNormal(float3 interpolatedVertexNormalUnit,
     const float quadCoherence =
         orthogonalityCoherence * stretchCoherence * (1.0 - smoothstep(0.035, 0.12, depthJumpRatio)) * silhouetteCoherence;
     const float creaseWeight = smoothstep(0.06, 0.22, saturate(1.0 - dot(interpolatedVertexNormalUnit, geometricFaceNormalUnit)));
-    const float blendWeight = 0.72 * rockCreaseEligibility * creaseWeight * quadCoherence;
+    // Fade geometric face-normal creases before the 64 m LOD boundary so triangle-size steps never outline squares.
+    const float lodCreaseFade = (1.0 - smoothstep(26.0, 56.0, eyeDistanceMeters)) *
+                                (1.0 - smoothstep(0.08, 0.24, max(derivativeLengthX, derivativeLengthY)));
+    const float blendWeight = 0.72 * rockCreaseEligibility * creaseWeight * quadCoherence * lodCreaseFade;
     return blendWeight > 1.0e-4
         ? normalize(lerp(interpolatedVertexNormalUnit, geometricFaceNormalUnit, blendWeight))
         : interpolatedVertexNormalUnit;

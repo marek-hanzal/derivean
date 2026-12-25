@@ -12,8 +12,10 @@
 
 namespace derivean::render::world::detail {
 
+// Packs 2 instance records per vec4: (.x = encoded arena word offset, .y = per-draw encodedEdgeFlags) for instance 2k,
+// and (.z, .w) for instance 2k + 1. Decouples edge-flag flips from immutable GPU arena slots (zero slot churn).
 [[nodiscard]] inline std::uint32_t indirectionTableWordCount(std::uint32_t instanceCount) noexcept {
-    return (instanceCount + 3U) / 4U;
+    return (instanceCount + 1U) / 2U;
 }
 
 [[nodiscard]] inline SurfaceGeometryDrawCounts computeArenaDrawCounts(
@@ -45,18 +47,20 @@ namespace derivean::render::world::detail {
     return counts;
 }
 
-template <typename EmitWordOffsets>
+template <typename EmitInstanceRecord>
 inline void writePackedArenaIndirectionTable(glm::vec4*& writeCursor, std::uint32_t expectedCount,
-                                             const EmitWordOffsets& emitWordOffsets) noexcept {
+                                             const EmitInstanceRecord& emitInstanceRecord) noexcept {
     if (expectedCount == 0U) {
         return;
     }
     glm::vec4 currentWord{0.0f};
     std::uint32_t lane = 0U;
-    emitWordOffsets([&](std::uint32_t recordBaseWord) noexcept {
-        currentWord[static_cast<glm::length_t>(lane)] = encodeSurfaceArenaWordOffset(recordBaseWord);
+    emitInstanceRecord([&](std::uint32_t recordBaseWord, float encodedEdgeFlags) noexcept {
+        const auto scalarOffset = static_cast<glm::length_t>(lane * 2U);
+        currentWord[scalarOffset] = encodeSurfaceArenaWordOffset(recordBaseWord);
+        currentWord[scalarOffset + 1] = encodedEdgeFlags;
         ++lane;
-        if (lane == 4U) {
+        if (lane == 2U) {
             *writeCursor++ = currentWord;
             currentWord = glm::vec4{0.0f};
             lane = 0U;
@@ -80,7 +84,7 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
             if (!entry->waterSurfaceWords.empty() && !entry->waterSurfaceHasDryShorelineVertex) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->waterSurfaceBaseWord);
+                    emit(slot->waterSurfaceBaseWord, entry->waterSurfaceWords[0U].w);
                 }
             }
         }
@@ -89,7 +93,7 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
             if (!entry->waterSurfaceWords.empty() && entry->waterSurfaceHasDryShorelineVertex) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->waterSurfaceBaseWord);
+                    emit(slot->waterSurfaceBaseWord, entry->waterSurfaceWords[0U].w);
                 }
             }
         }
@@ -98,7 +102,7 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
             if (isRegularIndexedHeightfieldChunk(*entry)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->roofBaseWord);
+                    emit(slot->roofBaseWord, entry->heightfieldRoofWords[0U].w);
                 }
             }
         }
@@ -108,7 +112,7 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
             if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
                 !isRegularIndexedHeightfieldChunk(*entry)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
-                    emit(slot->roofBaseWord);
+                    emit(slot->roofBaseWord, entry->heightfieldRoofWords[0U].w);
                 }
             }
         }

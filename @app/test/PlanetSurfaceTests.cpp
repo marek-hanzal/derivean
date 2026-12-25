@@ -2,6 +2,7 @@
 // batch determinism, 5-pipeline water/sea-ice/coastal-surf render parity, Pass 2 translucent water geometry and 3D
 // water voxel shoreline/pool contracts, landing daylight contrast, elevated chart-switch flight, flashlight, and map.
 #include "GpuContractTests.hpp"
+#include "SurfaceStreamingAndSeamRegressionTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
@@ -1243,6 +1244,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
 
         scene.releaseRenderResources();
     }
+    passed &= verifySurfaceStreamingStabilityAndZeroArenaChurn(headless);
     headless.shutdown();
     return passed;
 }

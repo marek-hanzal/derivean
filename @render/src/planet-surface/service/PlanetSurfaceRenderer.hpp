@@ -3,6 +3,7 @@
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
+#include "planet-surface/schema/SurfaceUploadedChunkSignature.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
@@ -160,6 +161,26 @@ class PlanetSurfaceRenderer {
         return chunkCache_.hasPendingProgressiveChunks();
     }
 
+    [[nodiscard]] std::size_t staticArenaResidentSlotCount() const noexcept {
+        return staticBuffer_.arenaState.residentSlots.size();
+    }
+
+    [[nodiscard]] std::uint64_t staticArenaTotalAllocatedSlotCount() const noexcept {
+        return staticBuffer_.arenaState.totalAllocatedSlotCount;
+    }
+
+    [[nodiscard]] std::uint64_t staticArenaTotalFullRebuildCount() const noexcept {
+        return staticBuffer_.arenaState.totalFullRebuildCount;
+    }
+
+    [[nodiscard]] std::uint64_t staticArenaEmergencyReclamationCount() const noexcept {
+        return staticBuffer_.arenaState.emergencyReclamationCount;
+    }
+
+    [[nodiscard]] std::size_t lastStaticFallbackAncestorCount() const noexcept {
+        return chunkCache_.lastStaticFallbackAncestors().size();
+    }
+
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 const engine::surfaceExplorer::SurfaceRelief* relief, double displayTimeSeconds,
@@ -190,13 +211,13 @@ class PlanetSurfaceRenderer {
     std::vector<glm::vec4> staticChunks_;
     std::vector<glm::vec4> dynamicCandidates_;
     std::vector<glm::vec4> staticFallbackChunks_;
-    std::vector<std::uint64_t> lastUploadedStaticEntryRevisions_;
-    std::vector<std::uint64_t> lastUploadedDynamicEntryRevisions_;
+    std::vector<SurfaceUploadedChunkSignature> lastUploadedStaticEntrySignatures_;
+    std::vector<SurfaceUploadedChunkSignature> lastUploadedDynamicEntrySignatures_;
     std::uint64_t lastUploadedStaticEpoch_ = 0U;
     bool hasUploadedStaticBuffer_ = false;
     bool hasUploadedDynamicBuffer_ = false;
-    std::vector<std::uint64_t> pendingUploadedStaticEntryRevisions_;
-    std::vector<std::uint64_t> pendingUploadedDynamicEntryRevisions_;
+    std::vector<SurfaceUploadedChunkSignature> pendingUploadedStaticEntrySignatures_;
+    std::vector<SurfaceUploadedChunkSignature> pendingUploadedDynamicEntrySignatures_;
     std::uint64_t pendingUploadedStaticEpoch_ = 0U;
     bool hasPendingStaticUpload_ = false;
     bool hasPendingDynamicUpload_ = false;
