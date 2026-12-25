@@ -2,6 +2,7 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
+#include "column-climate/schema/LateralClimateHeatTransportWorkspace.hpp"
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
@@ -47,6 +48,6 @@ namespace derivean::simulation::columnClimate {
 [[nodiscard]] LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
     const planetColumns::PlanetColumns& columns, const TwoDimensionalSurfaceWindField& surfaceWindField,
     const PlanetaryOceanCirculationField& oceanCirculationField, const LateralClimateHeatTransportInputs& inputs,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, LateralClimateHeatTransportWorkspace* workspace = nullptr);
 
 } // namespace derivean::simulation::columnClimate

@@ -4,7 +4,6 @@
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "math/fn/Smoothstep.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"

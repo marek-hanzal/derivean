@@ -1,3 +1,6 @@
+// Cohesive Milestone 3B2 coupled 2D lateral heat transport, exact energy conservation, maritime/boundary-current
+// contrast, elevation lapse cooling, Mars/Venus pressure scaling, terrestrial snow albedo, and polar sea-ice coupling
+// test suite (677 lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"

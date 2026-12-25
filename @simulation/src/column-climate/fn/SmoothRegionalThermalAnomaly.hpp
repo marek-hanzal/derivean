@@ -6,6 +6,7 @@
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -46,14 +47,20 @@ struct SurfaceWindGeometryScan {
     scan.surfaceBoundaryHeightMeters.assign(cellCount, 0.0);
     scan.seaLevelReducedTemperatureKelvin.assign(cellCount, 0.0);
     std::vector<double> waterDepthMetersByCell(cellCount, 0.0);
+    const bool atmosphereActive =
+        columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+    const double boilingThresholdKelvin = atmosphereActive
+                                              ? columnHydrosphere::detail::computeEffectiveLocalBoilingThresholdKelvin(
+                                                    columns, meanSurfaceTemperatureKelvin)
+                                              : 0.0;
     planetColumns::DeterministicChunkBuffer<double> chunkTotalArea(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkWetArea(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkWetSurfaceElevationSum(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkAllElevationSum(chunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkDeepOceanSolidAngle(chunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkDeepOceanElevationSum(chunkCount, 0.0);
     double* totalAreaPointer = chunkTotalArea.data();
     double* wetAreaPointer = chunkWetArea.data();
-    double* wetSurfaceElevationPointer = chunkWetSurfaceElevationSum.data();
-    double* allElevationPointer = chunkAllElevationSum.data();
+    double* deepOceanSolidAnglePointer = chunkDeepOceanSolidAngle.data();
+    double* deepOceanElevationPointer = chunkDeepOceanElevationSum.data();
 
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     planetColumns::dispatchDeterministicChunks(
@@ -61,8 +68,8 @@ struct SurfaceWindGeometryScan {
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localTotalArea = 0.0;
             double localWetArea = 0.0;
-            double localWetSurfaceElevation = 0.0;
-            double localAllElevation = 0.0;
+            double localDeepOceanSolidAngle = 0.0;
+            double localDeepOceanElevation = 0.0;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double area = std::max(grid.cellAreasSquareMeters[index], 0.0);
                 const double waterDepthMeters = (area > 0.0 && columns.waterMassKilograms[index] > 0.0)
@@ -79,36 +86,45 @@ struct SurfaceWindGeometryScan {
                 const double boundaryHeight = columns.elevationMeters[index] + waterDepthMeters;
                 scan.surfaceBoundaryHeightMeters[index] = boundaryHeight;
                 localTotalArea += area;
-                localAllElevation += area * columns.elevationMeters[index];
-                if (waterDepthMeters > 0.0) {
+                const double temperature = columns.surfaceTemperatureKelvin[index];
+                const bool subBoiling = !columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, index) &&
+                                        !(boilingThresholdKelvin > 0.0 && temperature > boilingThresholdKelvin);
+                if (waterDepthMeters > 0.0 && subBoiling) {
                     localWetArea += area;
-                    localWetSurfaceElevation += area * boundaryHeight;
+                    if (waterDepthMeters > minimumActiveOceanDepthMeters) {
+                        const double solidAngle = grid.cellSolidAnglesSteradians[index];
+                        localDeepOceanSolidAngle += solidAngle;
+                        localDeepOceanElevation += solidAngle * boundaryHeight;
+                    }
                 }
             }
             totalAreaPointer[chunkIndex] = localTotalArea;
             wetAreaPointer[chunkIndex] = localWetArea;
-            wetSurfaceElevationPointer[chunkIndex] = localWetSurfaceElevation;
-            allElevationPointer[chunkIndex] = localAllElevation;
+            deepOceanSolidAnglePointer[chunkIndex] = localDeepOceanSolidAngle;
+            deepOceanElevationPointer[chunkIndex] = localDeepOceanElevation;
         });
 
     double totalArea = 0.0;
     double wetArea = 0.0;
-    double wetSurfaceElevation = 0.0;
-    double allElevation = 0.0;
+    double deepOceanSolidAngle = 0.0;
+    double deepOceanElevation = 0.0;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         totalArea += totalAreaPointer[chunkIndex];
         wetArea += wetAreaPointer[chunkIndex];
-        wetSurfaceElevation += wetSurfaceElevationPointer[chunkIndex];
-        allElevation += allElevationPointer[chunkIndex];
+        deepOceanSolidAngle += deepOceanSolidAnglePointer[chunkIndex];
+        deepOceanElevation += deepOceanElevationPointer[chunkIndex];
     }
     const double wetAreaFraction = totalArea > 0.0 ? std::clamp(wetArea / totalArea, 0.0, 1.0) : 0.0;
-    const double seaLevelReferenceMeters =
-        wetArea > 0.0 ? (wetSurfaceElevation / wetArea) : (totalArea > 0.0 ? (allElevation / totalArea) : 0.0);
-    const double specificHeat = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
-    const double lapseRateKelvinPerMeter = evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
-        columns.parameters.surfaceGravityMetersPerSecondSquared, specificHeat,
-        columns.atmosphere.surfacePressurePascals, wetAreaFraction);
+    const double seaLevelReferenceMeters = deepOceanSolidAngle > 0.0 ? (deepOceanElevation / deepOceanSolidAngle) : 0.0;
     const double baseGreenhouseFactor = std::max(columns.atmosphere.greenhouseBlanketingFactor, 1.0);
+    const bool applyLapseRestoration =
+        atmosphereActive && !columns.parameters.uniformInsolationControl && (baseGreenhouseFactor > 1.0);
+    const double specificHeat = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
+    const double lapseRateKelvinPerMeter =
+        applyLapseRestoration ? evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
+                                    columns.parameters.surfaceGravityMetersPerSecondSquared, specificHeat,
+                                    columns.atmosphere.surfacePressurePascals, wetAreaFraction)
+                              : 0.0;
 
     planetColumns::DeterministicChunkBuffer<double> chunkMinimumTemperature(chunkCount,
                                                                             std::numeric_limits<double>::infinity());
@@ -127,8 +143,11 @@ struct SurfaceWindGeometryScan {
                     waterDepthMetersByCell[index] > 0.0
                         ? 0.0
                         : std::max(0.0, columns.elevationMeters[index] - seaLevelReferenceMeters);
-                const double lapseCooling = evaluateElevationLapseCoolingKelvin(
-                    baseGreenhouseFactor, heightAboveSeaLevel, lapseRateKelvinPerMeter, meanSurfaceTemperatureKelvin);
+                const double lapseCooling =
+                    applyLapseRestoration
+                        ? evaluateElevationLapseCoolingKelvin(baseGreenhouseFactor, heightAboveSeaLevel,
+                                                              lapseRateKelvinPerMeter, meanSurfaceTemperatureKelvin)
+                        : 0.0;
                 const double reducedTemperature = columns.surfaceTemperatureKelvin[index] + lapseCooling;
                 scan.seaLevelReducedTemperatureKelvin[index] = reducedTemperature;
                 localMinimum = std::min(localMinimum, reducedTemperature);

@@ -1,3 +1,6 @@
+// Cohesive Milestone 3 column-climate verification suite covering the deterministic sparse Voronoi BiCGSTAB PDE
+// solver, environmental lapse rate and cryosphere laws, 2D Matsuno-Gill surface winds, spherical Stommel-Ekman ocean
+// gyres, coupled 2D lateral heat transport, and conservative 2D advective moisture transport (681 lines).
 #include "SimulationTestSupport.hpp"
 #include "planet-columns/ColumnClimateHeatTests.hpp"
 #include "planet-columns/ColumnClimateMoistureTests.hpp"
@@ -19,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -170,6 +174,16 @@ void checkSparseSolverAndLapseLaws(int& failures) {
         allZeroBitwise &= (value == 0.0);
     }
 
+    // Non-finite (NaN) RHS must return converged == false with zeroed solution (never falsely claim convergence).
+    SparseVoronoiLinearSystem nonFiniteSystem = system;
+    nonFiniteSystem.rightHandSide[0] = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> nonFiniteSolution(cellCount, 7.0);
+    const auto nonFiniteResult = solveSparseVoronoiLinearSystem(nonFiniteSystem, nonFiniteSolution, true, &workQueue);
+    bool nonFiniteRejectedCleanly = !nonFiniteResult.converged;
+    for (double value : nonFiniteSolution) {
+        nonFiniteRejectedCleanly &= (value == 0.0);
+    }
+
     // Continuous analytical Y_2^0 screened-Helmholtz check on L3: (1 + 6 * (L/R)^2) Y_2^0 = Y_2^0.
     std::vector<double> secondHarmonic(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -212,10 +226,10 @@ void checkSparseSolverAndLapseLaws(int& failures) {
     requireSimulationCondition(
         failures,
         resultSingle.converged && resultMulti.converged && relativeSolutionError < 1.0e-7 &&
-            solutionSingle == solutionMulti && allZeroBitwise && helmholtzResult.converged &&
-            maximumEigenmodeError < 0.02,
+            solutionSingle == solutionMulti && allZeroBitwise && nonFiniteRejectedCleanly &&
+            helmholtzResult.converged && maximumEigenmodeError < 0.02,
         "Sparse Voronoi BiCGSTAB converges on non-symmetric Y10/Y20 advection-diffusion (< 1e-7), zeroes on zero RHS, "
-        "matches analytical Y20 Helmholtz eigenvalue, and preserves 1T == 4T bitwise parity");
+        "rejects non-finite RHS, matches analytical Y20 Helmholtz eigenvalue, and preserves 1T == 4T bitwise parity");
     requireSimulationCondition(
         failures,
         wetEarthLapseRate > 0.0063 && wetEarthLapseRate < 0.0066 && dryEarthLapseRate > wetEarthLapseRate &&
@@ -345,6 +359,7 @@ void checkTwoDimensionalMatsunoGillSurfaceWind(int& failures) {
         windSingle.windEastMetersPerSecond == windMulti.windEastMetersPerSecond &&
         windSingle.windNorthMetersPerSecond == windMulti.windNorthMetersPerSecond &&
         windSingle.windSpeedTenMetersPerSecond == windMulti.windSpeedTenMetersPerSecond &&
+        windSingle.seaLevelReducedTemperatureKelvin == windMulti.seaLevelReducedTemperatureKelvin &&
         windSingle.atmosphericStreamfunctionSquareMetersPerSecond ==
             windMulti.atmosphericStreamfunctionSquareMetersPerSecond &&
         windSingle.atmosphericEdgeFluxCubicMetersPerSecond == windMulti.atmosphericEdgeFluxCubicMetersPerSecond;

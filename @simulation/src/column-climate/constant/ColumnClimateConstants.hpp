@@ -46,8 +46,6 @@ inline constexpr double referenceSeawaterDensityKilogramsPerCubicMeter =
     columnHydrosphere::referenceSeawaterDensityKilogramsPerCubicMeter;
 inline constexpr double seawaterSpecificHeatCapacityJoulesPerKilogramKelvin = 3990.0;
 inline constexpr double oceanEffectiveHeatTransportFraction = 0.25;
-inline constexpr double oceanMixedLayerAdvectionDepthMeters = 50.0;
-inline constexpr double upwellingThermoclineTemperatureContrastKelvin = 12.0;
 
 // Tropospheric environmental lapse rate and elevation-attenuated greenhouse constants (Robinson & Catling 2012;
 // Hartmann 2016; Pierrehumbert 2010; North 1975; Williams & Kasting 1997; docs/credits.md):
@@ -64,7 +62,6 @@ inline constexpr double referenceDryAirSpecificHeatJoulesPerKilogramKelvin = 100
 // Lateral climate thermal transport, terrestrial snow albedo, and atmospheric moisture transport constants (North 1975;
 // Sellers 1969; Williams & Kasting 1997; Trenberth 1998; Smith & Barstad 2004 JAS 61; Roe 2005; Frierson et al. 2006;
 // Pierrehumbert 2010; Hartmann 2016; Vallis 2017; docs/credits.md).
-inline constexpr double northReferenceMeridionalDiffusivityWattsPerSquareMeterKelvin = 0.44;
 inline constexpr double atmosphericEddyThermalDiffusivitySquareMetersPerSecond = 1.5e6;
 // Lower-troposphere baroclinic eddy active column mass fraction (~400 hPa / 1000 hPa; Peixoto & Oort 1992;
 // Hartmann 2016; Vallis 2017) and water-vapor to dry-air scale-height ratio H_q / H_p (~2.5 km / 8.4 km; Trenberth
@@ -90,18 +87,16 @@ inline constexpr double oceanBasalHeatFluxConvergenceWeight = 0.4;
 inline constexpr double oceanBasalHeatFluxMinimumWattsPerSquareMeter = 2.0;
 inline constexpr double oceanBasalHeatFluxMaximumWattsPerSquareMeter = 60.0;
 inline constexpr std::uint32_t lateralClimateMaximumNewtonIterations = 12U;
-inline constexpr double lateralClimateNewtonStepToleranceKelvin = 1.0e-6;
+inline constexpr double lateralClimateNewtonStepToleranceKelvin = 1.0e-3;
+inline constexpr double lateralClimateNewtonLinearRelativeTolerance = 1.0e-5;
 inline constexpr double lateralClimateMaximumRelativeCoolingStepFraction = 0.5;
-inline constexpr double terrestrialSnowBondAlbedo = 0.68;
-inline constexpr double terrestrialGlacierBondAlbedo = 0.72;
-inline constexpr double orographicPrecipitationCondensationTimeSeconds = 1000.0;
-inline constexpr double orographicPrecipitationFalloutTimeSeconds = 1000.0;
 inline constexpr double atmosphericMoistureDiffusivitySquareMetersPerSecond = 1.2e6;
 inline constexpr double atmosphericMoistureResidenceTimeSeconds =
     columnHydrosphere::atmosphericMoistureResidenceTimeSeconds;
 
 // Deterministic sparse Voronoi BiCGSTAB solver defaults (van der Vorst 1992 SIAM J. Sci. Stat. Comput. 13).
 inline constexpr double sparseVoronoiSolverDefaultRelativeTolerance = 1.0e-10;
+inline constexpr double stommelOceanSolverRelativeTolerance = 1.0e-6;
 inline constexpr std::uint32_t sparseVoronoiSolverDefaultMaximumIterations = 500U;
 
 } // namespace derivean::simulation::columnClimate

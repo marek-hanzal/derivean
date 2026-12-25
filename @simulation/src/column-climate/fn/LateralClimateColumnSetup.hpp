@@ -14,6 +14,7 @@
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -32,9 +33,9 @@ struct LateralClimateColumnParameters {
 inline void prepareLateralClimateColumnParameters(
     const planetColumns::PlanetColumns& columns, const LateralClimateSurfaceScan& surfaceScan,
     const LateralClimateHeatTransportInputs& inputs, double specificHeatAirJoulesPerKilogramKelvin,
-    std::span<const double> terrestrialSnowCoverFraction, std::vector<double>& localGreenhouseFactorOut,
-    std::vector<double>& elevationLapseCoolingOut, LateralClimateColumnParameters& parametersOut,
-    core::WorkQueue* workQueue) {
+    std::span<const double> terrestrialSnowCoverFraction, std::span<const double> warmStartPotentialTemperatureKelvin,
+    std::vector<double>& localGreenhouseFactorOut, std::vector<double>& elevationLapseCoolingOut,
+    LateralClimateColumnParameters& parametersOut, core::WorkQueue* workQueue) {
     const std::size_t cellCount = columns.columnCount();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const double baseGreenhouse = inputs.atmosphereActive ? std::max(inputs.baseGreenhouseBlanketingFactor, 1.0) : 1.0;
@@ -62,6 +63,7 @@ inline void prepareLateralClimateColumnParameters(
     constexpr double cosmicBackground = material::cosmicMicrowaveBackgroundTemperatureKelvin;
     constexpr double cosmicBackgroundFourth = cosmicBackground * cosmicBackground * cosmicBackground * cosmicBackground;
     const bool hasLatitudeFactors = inputs.latitudeInsolationFactors.size() == cellCount;
+    const bool hasWarmStart = warmStartPotentialTemperatureKelvin.size() == cellCount;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -121,21 +123,77 @@ inline void prepareLateralClimateColumnParameters(
                 parametersOut.geothermalConductanceWattsPerSquareMeterKelvin[index] = climateGeothermalConductance;
                 parametersOut.crustTemperatureKelvin[index] = crustTemperature;
 
-                const double spaceFlux = effectiveEmissivity * stefanBoltzmann * cosmicBackgroundFourth;
-                const double localEquilibriumTemperature =
-                    std::max(cosmicBackground, columnThermal::solveSurfaceSkinTemperatureKelvin(
-                                                   crustTemperature, climateGeothermalConductance,
-                                                   absorbedSolarFlux + spaceFlux, effectiveEmissivity));
-                const double surfaceTemperature = columns.surfaceTemperatureKelvin[index];
-                const double warmStartTemperature =
-                    surfaceTemperature > climateBalanceMoltenOrHotSurfaceThresholdKelvin
-                        ? localEquilibriumTemperature
-                        : std::clamp(surfaceTemperature, 0.5 * localEquilibriumTemperature,
-                                     1.5 * localEquilibriumTemperature);
-                parametersOut.potentialTemperatureKelvin[index] =
-                    std::max(cosmicBackground, warmStartTemperature) + lapseCooling;
+                if (hasWarmStart && std::isfinite(warmStartPotentialTemperatureKelvin[index]) &&
+                    warmStartPotentialTemperatureKelvin[index] >= cosmicBackground + lapseCooling) {
+                    parametersOut.potentialTemperatureKelvin[index] = warmStartPotentialTemperatureKelvin[index];
+                } else {
+                    const double spaceFlux = effectiveEmissivity * stefanBoltzmann * cosmicBackgroundFourth;
+                    const double localEquilibriumTemperature =
+                        std::max(cosmicBackground, columnThermal::solveSurfaceSkinTemperatureKelvin(
+                                                       crustTemperature, climateGeothermalConductance,
+                                                       absorbedSolarFlux + spaceFlux, effectiveEmissivity));
+                    const double surfaceTemperature = columns.surfaceTemperatureKelvin[index];
+                    const double warmStartTemperature =
+                        surfaceTemperature > climateBalanceMoltenOrHotSurfaceThresholdKelvin
+                            ? localEquilibriumTemperature
+                            : std::clamp(surfaceTemperature, 0.5 * localEquilibriumTemperature,
+                                         1.5 * localEquilibriumTemperature);
+                    parametersOut.potentialTemperatureKelvin[index] =
+                        std::max(cosmicBackground, warmStartTemperature) + lapseCooling;
+                }
             }
         });
+}
+
+// Applies one damped Newton update to potentialTemperatureKelvin keeping T_s >= cosmicBackground, returning max |dT|.
+[[nodiscard]] inline double applyDampedClimateNewtonStep(
+    std::size_t cellCount, std::size_t cellChunkSize, std::size_t cellChunkCount,
+    std::span<const double> newtonStepKelvin, std::span<const double> elevationLapseCoolingKelvin,
+    std::vector<double>& potentialTemperatureKelvin, planetColumns::DeterministicChunkBuffer<double>& chunkMaximumStep,
+    planetColumns::DeterministicChunkBuffer<double>& chunkMinimumDamping, core::WorkQueue* workQueue) {
+    constexpr double cosmicBackground = material::cosmicMicrowaveBackgroundTemperatureKelvin;
+    double* maximumStepPointer = chunkMaximumStep.data();
+    double* minimumDampingPointer = chunkMinimumDamping.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximum = 0.0;
+            double localDamping = 1.0;
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const double stepValue = newtonStepKelvin[index];
+                localMaximum = std::max(localMaximum, std::abs(stepValue));
+                if (stepValue < 0.0) {
+                    const double currentTemperature =
+                        potentialTemperatureKelvin[index] - elevationLapseCoolingKelvin[index];
+                    if (currentTemperature > cosmicBackground + 1.0) {
+                        const double allowedCooling =
+                            lateralClimateMaximumRelativeCoolingStepFraction * (currentTemperature - cosmicBackground);
+                        if (-stepValue > allowedCooling) {
+                            localDamping = std::min(localDamping, allowedCooling / (-stepValue));
+                        }
+                    }
+                }
+            }
+            maximumStepPointer[chunkIndex] = localMaximum;
+            minimumDampingPointer[chunkIndex] = localDamping;
+        });
+
+    double maximumStep = 0.0;
+    double dampingFactor = 1.0;
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        maximumStep = std::max(maximumStep, maximumStepPointer[chunkIndex]);
+        dampingFactor = std::min(dampingFactor, minimumDampingPointer[chunkIndex]);
+    }
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const double minimumPotential = cosmicBackground + elevationLapseCoolingKelvin[index];
+                potentialTemperatureKelvin[index] = std::max(
+                    minimumPotential, potentialTemperatureKelvin[index] + dampingFactor * newtonStepKelvin[index]);
+            }
+        });
+    return maximumStep;
 }
 
 } // namespace derivean::simulation::columnClimate::detail

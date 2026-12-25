@@ -3,6 +3,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
+#include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -38,12 +39,14 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(const planetColumns::Planet
     const std::size_t cellCount = columns.columnCount();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     terrestrialSnowCoverFractionOut.assign(cellCount, 0.0);
 
     const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
-    const auto surfaceScan = detail::scanLateralClimateSurfaceState(columns, atmosphereActive, meanSurfaceTemperature,
-                                                                    totalSpatialSurfaceWaterMassKilograms, workQueue);
+        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, activeWorkQueue);
+    const auto surfaceScan = detail::scanLateralClimateSurfaceState(
+        columns, atmosphereActive, meanSurfaceTemperature, totalSpatialSurfaceWaterMassKilograms, activeWorkQueue);
     const double surfacePressurePascals =
         atmosphereActive ? std::max(0.0, columns.atmosphere.surfacePressurePascals) : 0.0;
     const double pressureActivation =
@@ -59,7 +62,7 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(const planetColumns::Planet
     planetColumns::DeterministicChunkBuffer<AlbedoChunkTotals> chunkTotalsBuffer(chunkCount);
     AlbedoChunkTotals* chunkTotals = chunkTotalsBuffer.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
+        cellCount, chunkSize, activeWorkQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum insolationWeightSum{};
             world::CompensatedSum weightedAlbedoSum{};

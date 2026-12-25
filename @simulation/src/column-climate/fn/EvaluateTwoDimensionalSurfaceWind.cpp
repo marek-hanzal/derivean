@@ -3,6 +3,7 @@
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-climate/fn/SmoothRegionalThermalAnomaly.hpp"
+#include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
@@ -57,6 +58,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     field.windEastMetersPerSecond.assign(cellCount, 0.0);
     field.windNorthMetersPerSecond.assign(cellCount, 0.0);
     field.windSpeedTenMetersPerSecond.assign(cellCount, 0.0);
@@ -70,10 +73,11 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
         return field;
     }
 
-    const double meanSurfaceTemperatureKelvin = std::max(
-        planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin,
-                                                     columnAeolian::referenceEarthSurfaceTemperatureKelvin, workQueue),
-        10.0);
+    const double meanSurfaceTemperatureKelvin =
+        std::max(planetColumns::computeSolidAngleWeightedMean(
+                     grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin,
+                     columnAeolian::referenceEarthSurfaceTemperatureKelvin, activeWorkQueue),
+                 10.0);
     field.meanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
 
     const auto aeolianRegime =
@@ -92,7 +96,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     field.referenceOceanWindSpeedMetersPerSecond = referenceOceanWindSpeed;
     field.surfaceAirDensityKilogramsPerCubicMeter = aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter;
 
-    auto geometryScan = detail::scanSurfaceWindColumnGeometry(columns, meanSurfaceTemperatureKelvin, workQueue);
+    auto geometryScan = detail::scanSurfaceWindColumnGeometry(columns, meanSurfaceTemperatureKelvin, activeWorkQueue);
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const double streamfunctionReferenceSpeed = 0.5 * (referenceLandWindSpeed + referenceOceanWindSpeed);
@@ -100,7 +104,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
 
     if (columns.parameters.uniformInsolationControl) {
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, chunkSize, activeWorkQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
                     const double speed =
                         geometryScan.openWaterMask[index] != 0U ? referenceOceanWindSpeed : referenceLandWindSpeed;
@@ -118,7 +123,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
         if (computeAtmosphericStreamfunction) {
             detail::populateAtmosphericEdgeFluxesFromStreamfunction(
                 grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
-                field.atmosphericEdgeFluxCubicMetersPerSecond, workQueue);
+                field.atmosphericEdgeFluxCubicMetersPerSecond, activeWorkQueue);
         }
         field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
         return field;
@@ -129,7 +134,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
         grid, *dualTopology, geometryScan.seaLevelReducedTemperatureKelvin,
         geometryScan.meanSeaLevelReducedTemperatureKelvin, geometryScan.minimumTemperatureKelvin,
-        geometryScan.maximumTemperatureKelvin, zonalTemperatureProfile, smoothedThermalAnomaly, workQueue);
+        geometryScan.maximumTemperatureKelvin, zonalTemperatureProfile, smoothedThermalAnomaly, activeWorkQueue);
     const bool hasTemperatureContrast = (geometryScan.maximumTemperatureKelvin -
                                          geometryScan.minimumTemperatureKelvin) > thermalAnomalyMinimumSpanKelvin;
 
@@ -144,7 +149,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     const auto zonalIntegralTable = detail::buildZonalStreamfunctionIntegralTable();
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, activeWorkQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double sineLatitude = std::clamp(grid.cellDirections[index].coordinateY, -1.0, 1.0);
                 const double localReferenceSpeed =
@@ -223,7 +228,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     if (computeAtmosphericStreamfunction) {
         detail::populateAtmosphericEdgeFluxesFromStreamfunction(
             grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
-            field.atmosphericEdgeFluxCubicMetersPerSecond, workQueue);
+            field.atmosphericEdgeFluxCubicMetersPerSecond, activeWorkQueue);
     }
     field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
     return field;

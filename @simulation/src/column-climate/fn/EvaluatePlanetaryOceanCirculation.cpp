@@ -4,6 +4,7 @@
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-climate/fn/OceanEkmanAndHeatTransport.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
+#include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
@@ -31,6 +32,8 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     field.activeOceanMask.assign(cellCount, 0U);
     field.barotropicStreamfunctionCubicMetersPerSecond.assign(cellCount, 0.0);
     field.edgeVolumeFluxCubicMetersPerSecond.assign(grid.edges.size(), 0.0);
@@ -51,8 +54,8 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     const double meanSurfaceTemperatureKelvin =
         surfaceWindField.meanSurfaceTemperatureKelvin > 0.0
             ? surfaceWindField.meanSurfaceTemperatureKelvin
-            : std::max(planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
-                                                                    columns.surfaceTemperatureKelvin, 288.0, workQueue),
+            : std::max(planetColumns::computeSolidAngleWeightedMean(
+                           grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, activeWorkQueue),
                        10.0);
     const double boilingThresholdKelvin =
         columnHydrosphere::detail::computeEffectiveLocalBoilingThresholdKelvin(columns, meanSurfaceTemperatureKelvin);
@@ -66,7 +69,7 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
 
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue,
+        cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             std::uint32_t localActiveCount = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -115,6 +118,11 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         return field;
     }
 
+    const double absoluteRotationRate = std::abs(planetaryRotationRateRadiansPerSecond);
+    if (!(absoluteRotationRate > 0.0)) {
+        return field;
+    }
+
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double meanGridSpacingMeters =
@@ -122,7 +130,7 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     const double boundaryLayerWidthMeters =
         std::max(stommelMinimumBoundaryLayerWidthMeters, stommelGridSpacingBoundaryLayerFactor * meanGridSpacingMeters);
     const double stommelFrictionPerSecond =
-        (2.0 * planetaryRotationRateRadiansPerSecond / planetRadiusMeters) * boundaryLayerWidthMeters;
+        (2.0 * absoluteRotationRate / planetRadiusMeters) * boundaryLayerWidthMeters;
     const double aquaplanetRegularization =
         (stommelAquaplanetRegularizationRatio * stommelFrictionPerSecond) / (planetRadiusMeters * planetRadiusMeters);
 
@@ -131,7 +139,8 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     stommelSystem.rightHandSide.assign(cellCount, 0.0);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, activeWorkQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 auto& row = stommelSystem.rows[index];
                 if (field.activeOceanMask[index] == 0U) {
@@ -191,12 +200,12 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         });
 
     static_cast<void>(solveSparseVoronoiLinearSystem(stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond,
-                                                     false, workQueue, sparseVoronoiSolverDefaultRelativeTolerance,
+                                                     false, activeWorkQueue, stommelOceanSolverRelativeTolerance,
                                                      sparseVoronoiSolverDefaultMaximumIterations));
 
-    detail::populateOceanEdgeFluxesAndVelocities(grid, *dualTopology, waterDepthMeters, field, workQueue);
-    detail::evaluateOceanEkmanUpwellingAndHeatConvergence(grid, columns, surfaceWindStressPascals,
-                                                          planetaryRotationRateRadiansPerSecond, field, workQueue);
+    detail::populateOceanEdgeFluxesAndVelocities(grid, *dualTopology, waterDepthMeters, field, activeWorkQueue);
+    detail::evaluateOceanEkmanUpwellingAndHeatConvergence(
+        grid, columns, surfaceWindStressPascals, planetaryRotationRateRadiansPerSecond, field, activeWorkQueue);
     field.hasActiveOceanCirculation = true;
     return field;
 }

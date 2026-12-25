@@ -26,14 +26,21 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     detail::resizeSolverWorkspace(workspace, cellCount, chunkCount);
     if (!warmStartFromSolution || solution.size() != cellCount) {
         solution.assign(cellCount, 0.0);
     }
 
     const double rightHandSideNormSquared =
-        detail::prepareDiagonalAndRightHandSideNormSquared(linearSystem, workspace, chunkSize, workQueue);
-    if (!(rightHandSideNormSquared > 0.0) || !std::isfinite(rightHandSideNormSquared)) {
+        detail::prepareDiagonalAndRightHandSideNormSquared(linearSystem, workspace, chunkSize, activeWorkQueue);
+    if (!std::isfinite(rightHandSideNormSquared)) {
+        std::fill(solution.begin(), solution.end(), 0.0);
+        result.converged = false;
+        return result;
+    }
+    if (!(rightHandSideNormSquared > 0.0)) {
         std::fill(solution.begin(), solution.end(), 0.0);
         result.converged = true;
         return result;
@@ -45,7 +52,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     const double scaledBreakdownFloor = detail::relativeBreakdownTolerance * rightHandSideNormSquared;
 
     double residualNormSquared =
-        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, workQueue);
+        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
     result.initialResidualNorm = std::sqrt(std::max(residualNormSquared, 0.0));
     if (residualNormSquared <= toleranceNormSquared) {
         result.finalResidualNorm = result.initialResidualNorm;
@@ -54,7 +61,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         return result;
     }
 
-    double previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, workQueue);
+    double previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
     const double* inverseDiagonal = workspace.inverseDiagonal.data();
     double* residualData = workspace.residual.data();
     double* shadowData = workspace.shadowResidual.data();
@@ -68,17 +75,17 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     double* chunkSecondary = workspace.chunkSecondarySums.data();
 
     auto restartWithJacobi = [&]() {
-        detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, workQueue);
-        detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, workQueue);
+        detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+        detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         residualNormSquared =
-            detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, workQueue);
-        previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, workQueue);
+            detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+        previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
     };
 
     for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
         result.iterations = iteration + 1U;
         const double sigmaDenominator =
-            detail::applyPreconditionedActionAndShadowDot(linearSystem, workspace, chunkSize, workQueue);
+            detail::applyPreconditionedActionAndShadowDot(linearSystem, workspace, chunkSize, activeWorkQueue);
         if (!std::isfinite(sigmaDenominator) || std::abs(sigmaDenominator) <= scaledBreakdownFloor ||
             !std::isfinite(previousShadowDot) || std::abs(previousShadowDot) <= scaledBreakdownFloor) {
             restartWithJacobi();
@@ -90,7 +97,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
 
         const double stepAlpha = previousShadowDot / sigmaDenominator;
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue,
+            cellCount, chunkSize, activeWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localIntermediateNorm{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
@@ -106,7 +113,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         if (intermediateNormSquared <= toleranceNormSquared) {
             double* solutionData = solution.data();
             planetColumns::dispatchDeterministicChunks(
-                cellCount, chunkSize, workQueue,
+                cellCount, chunkSize, activeWorkQueue,
                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                         solutionData[cellIndex] += stepAlpha * preconditionedDirection[cellIndex];
@@ -117,8 +124,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
 
         double omegaNumerator = 0.0;
         double omegaDenominator = 0.0;
-        detail::applyPreconditionedActionAndOmegaDots(linearSystem, workspace, chunkSize, workQueue, omegaNumerator,
-                                                      omegaDenominator);
+        detail::applyPreconditionedActionAndOmegaDots(linearSystem, workspace, chunkSize, activeWorkQueue,
+                                                      omegaNumerator, omegaDenominator);
         if (!std::isfinite(omegaDenominator) || omegaDenominator <= scaledBreakdownFloor) {
             restartWithJacobi();
             if (residualNormSquared <= toleranceNormSquared) {
@@ -130,7 +137,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         const double stabilizationOmega = omegaNumerator / omegaDenominator;
         double* solutionData = solution.data();
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue,
+            cellCount, chunkSize, activeWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localResidualNorm{};
                 world::CompensatedSum localNextShadowDot{};
@@ -165,7 +172,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         const double conjugateBeta = (nextShadowDot / previousShadowDot) * (stepAlpha / stabilizationOmega);
         previousShadowDot = nextShadowDot;
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, chunkSize, activeWorkQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     searchData[cellIndex] =
                         residualData[cellIndex] +
@@ -175,7 +183,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     }
 
     double trueResidualNormSquared =
-        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, workQueue);
+        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
     if (!std::isfinite(trueResidualNormSquared) || trueResidualNormSquared > toleranceNormSquared) {
         if (!std::isfinite(trueResidualNormSquared)) {
             std::fill(solution.begin(), solution.end(), 0.0);
@@ -184,9 +192,9 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         const std::uint32_t fallbackSweeps = std::min<std::uint32_t>(maximumIterations, 128U);
         for (std::uint32_t sweep = 0U; sweep < fallbackSweeps && trueResidualNormSquared > toleranceNormSquared;
              ++sweep) {
-            detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, workQueue);
+            detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
             trueResidualNormSquared =
-                detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, workQueue);
+                detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         }
     }
 

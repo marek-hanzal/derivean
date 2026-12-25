@@ -14,6 +14,9 @@ namespace derivean::simulation::columnClimate::detail {
 inline constexpr double jacobiFallbackDampingFactor = 0.8;
 inline constexpr double relativeBreakdownTolerance = 1.0e-30;
 inline constexpr double minimumDiagonalMagnitude = 1.0e-300;
+// Thread-count-independent cell threshold below which deterministic chunks execute inline to avoid WorkQueue barrier
+// overhead on L2-L4 grids (<= 2,562 cells) while preserving exact 1T == NT bitwise chunk reduction parity.
+inline constexpr std::size_t sparseVoronoiParallelDispatchMinimumCells = 4096U;
 
 [[nodiscard]] inline double evaluateSparseRowAction(const SparseVoronoiMatrixRow& row, std::size_t cellIndex,
                                                     const double* inputVector) noexcept {

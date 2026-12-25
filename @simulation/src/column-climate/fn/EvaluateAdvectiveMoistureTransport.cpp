@@ -3,6 +3,7 @@
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/AdvectiveMoistureHelpers.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
+#include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -67,6 +68,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     result.columnPrecipitableWaterKilogramsPerSquareMeter.assign(cellCount, 0.0);
     result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond.assign(cellCount, 0.0);
     if (evaporativeMassFluxKilogramsPerSquareMeterPerSecond.size() != cellCount ||
@@ -75,7 +78,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     }
 
     const double totalEvaporationMassFlux = computeDeterministicAreaWeightedFluxSum(
-        grid, subBoilingMask, evaporativeMassFluxKilogramsPerSquareMeterPerSecond, workQueue);
+        grid, subBoilingMask, evaporativeMassFluxKilogramsPerSquareMeterPerSecond, activeWorkQueue);
     result.totalEvaporationMassFluxKilogramsPerSecond = totalEvaporationMassFlux;
     if (!(totalEvaporationMassFlux > 0.0) || !std::isfinite(totalEvaporationMassFlux)) {
         result.totalEvaporationMassFluxKilogramsPerSecond = 0.0;
@@ -86,7 +89,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                                   !(columns.atmosphere.surfacePressurePascals > 0.0);
     detail::PreparedMoistureTransportFields prepared{};
     detail::prepareMoistureTransportFields(columns, surfaceWindField, bedrockElevationMeters, subBoilingMask,
-                                           isotropicControl, prepared, workQueue);
+                                           isotropicControl, prepared, activeWorkQueue);
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
@@ -108,7 +111,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     moistureSystem.rightHandSide.assign(cellCount, 0.0);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, activeWorkQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 auto& row = moistureSystem.rows[index];
                 if (!useFullMask && subBoilingMask[index] == 0U) {
@@ -162,11 +166,12 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         });
 
     static_cast<void>(solveSparseVoronoiLinearSystem(
-        moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, false, workQueue,
+        moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, false, activeWorkQueue,
         detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations));
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, activeWorkQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 if (!useFullMask && subBoilingMask[index] == 0U) {
                     result.columnPrecipitableWaterKilogramsPerSquareMeter[index] = 0.0;
@@ -183,14 +188,14 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         });
 
     const double rawTotalPrecipitationMassFlux = computeDeterministicAreaWeightedFluxSum(
-        grid, subBoilingMask, result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond, workQueue);
+        grid, subBoilingMask, result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond, activeWorkQueue);
     result.relativeMassConservationError =
         std::abs(rawTotalPrecipitationMassFlux - totalEvaporationMassFlux) / totalEvaporationMassFlux;
 
     if (rawTotalPrecipitationMassFlux > 0.0 && std::isfinite(rawTotalPrecipitationMassFlux)) {
         const double conservationScale = totalEvaporationMassFlux / rawTotalPrecipitationMassFlux;
         planetColumns::dispatchDeterministicChunks(
-            cellCount, cellChunkSize, workQueue,
+            cellCount, cellChunkSize, activeWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
                     if (!useFullMask && subBoilingMask[index] == 0U) {
@@ -201,7 +206,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                 }
             });
         result.totalPrecipitationMassFluxKilogramsPerSecond = computeDeterministicAreaWeightedFluxSum(
-            grid, subBoilingMask, result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond, workQueue);
+            grid, subBoilingMask, result.grossPrecipitationRateKilogramsPerSquareMeterPerSecond, activeWorkQueue);
     }
     return result;
 }
