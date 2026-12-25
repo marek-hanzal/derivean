@@ -6,6 +6,7 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceProcessPointSample {
     float felsicSilicateFraction = 0.0f;
     float surfaceIronMassFraction = 0.0f;
+    float basaltFreshness = 0.0f;
     float brittleDamage = 0.0f;
     float maximumIncidentEdgeDamage = 0.0f;
     float signedConvergencePerSecond = 0.0f;

@@ -55,6 +55,7 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
+#include "surface-relief/fn/EvaluateCachedMagmaCrust.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
@@ -5668,6 +5669,277 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                          "(valleySnow=%.3f summitSnow=%.3f)\n",
                          lapseValley.opticalProperties.snowIceCover, lapseSummit.opticalProperties.snowIceCover);
             return false;
+        }
+
+        // Kolo A checks: (1) macro elevation lapse alpine snowline on BOTH orbital & 3D terrain without sub-datum
+        // overheating, (2) fresh dark volcanic basalt from crustAgeSeconds, (3) desert ochre widening & quartz erg
+        // preservation against deflationIronLag overwrite, (4) coastal neighbor beach & flat glacier blue-ice tint,
+        // and (5) strictly resolution-independent magma crust elevation across LOD filter widths.
+        {
+            auto diversityColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*cooledColumns);
+            diversityColumns->revision += 17U;
+            const auto& diversityGrid = *diversityColumns->grid;
+            std::uint32_t alpineMountainCell = 0U;
+            std::uint32_t warmLowlandCell = 0U;
+            std::uint32_t subDatumBasinCell = 0U;
+            std::uint32_t youngBasaltCell = 0U;
+            std::uint32_t ancientBasaltCell = 0U;
+            std::uint32_t coastalBeachCell = 0U;
+            std::uint32_t inlandControlCell = 0U;
+            bool foundAlpine = false, foundLowland = false, foundSubDatum = false;
+            bool foundYoung = false, foundAncient = false, foundCoastal = false, foundInland = false;
+            for (std::uint32_t cellIndex = 0U; cellIndex < diversityColumns->columnCount(); ++cellIndex) {
+                const bool oceanCell = diversityGrid.cellDirections[cellIndex].coordinateX < 0.0;
+                diversityColumns->surfaceTemperatureKelvin[cellIndex] = 289.0;
+                diversityColumns->crustTemperatureKelvin[cellIndex] = 289.0;
+                diversityColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+                diversityColumns->crustAgeSeconds[cellIndex] = 1'000.0e6 * simulation::chronology::secondsPerJulianYear;
+                diversityColumns->elevationMeters[cellIndex] = oceanCell ? -1'500.0 : 200.0;
+                diversityColumns->waterMassKilograms[cellIndex] =
+                    oceanCell ? (1'500.0 * diversityGrid.cellAreasSquareMeters[cellIndex] *
+                                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                              : 0.0;
+                diversityColumns->felsicMassKilograms[cellIndex] =
+                    oceanCell ? 0.0 : (2.0 * diversityColumns->basaltMassKilograms[cellIndex]);
+                if (oceanCell) {
+                    continue;
+                }
+                bool bordersOcean = false;
+                const std::uint8_t neighborCount = diversityGrid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighbor = diversityGrid.cellNeighborIndices[cellIndex][slot];
+                    if (neighbor < diversityColumns->columnCount() &&
+                        diversityGrid.cellDirections[neighbor].coordinateX < 0.0) {
+                        bordersOcean = true;
+                        break;
+                    }
+                }
+                const bool equatorialHumidBelt = std::abs(diversityGrid.cellDirections[cellIndex].coordinateY) < 0.25;
+                if (bordersOcean && !foundCoastal && equatorialHumidBelt) {
+                    coastalBeachCell = cellIndex;
+                    foundCoastal = true;
+                } else if (!bordersOcean) {
+                    if (!foundAlpine && equatorialHumidBelt) {
+                        alpineMountainCell = cellIndex;
+                        foundAlpine = true;
+                    } else if (!foundInland && equatorialHumidBelt) {
+                        inlandControlCell = cellIndex;
+                        foundInland = true;
+                    } else if (!foundLowland) {
+                        warmLowlandCell = cellIndex;
+                        foundLowland = true;
+                    } else if (!foundSubDatum) {
+                        subDatumBasinCell = cellIndex;
+                        foundSubDatum = true;
+                    } else if (!foundYoung) {
+                        youngBasaltCell = cellIndex;
+                        foundYoung = true;
+                    } else if (!foundAncient) {
+                        ancientBasaltCell = cellIndex;
+                        foundAncient = true;
+                    }
+                }
+            }
+            if (!foundAlpine || !foundLowland || !foundSubDatum || !foundYoung || !foundAncient || !foundCoastal ||
+                !foundInland) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to assign Kolo A test cells\n");
+                return false;
+            }
+            diversityColumns->elevationMeters[alpineMountainCell] = 5'200.0;
+            const std::uint8_t alpineNeighborCount = diversityGrid.cellPolygonVertexCounts[alpineMountainCell];
+            for (std::uint8_t slot = 0U; slot < alpineNeighborCount; ++slot) {
+                const std::uint32_t neighbor = diversityGrid.cellNeighborIndices[alpineMountainCell][slot];
+                if (neighbor < diversityColumns->columnCount() && neighbor != warmLowlandCell &&
+                    neighbor != subDatumBasinCell && neighbor != youngBasaltCell && neighbor != ancientBasaltCell &&
+                    neighbor != coastalBeachCell && neighbor != inlandControlCell &&
+                    diversityColumns->waterMassKilograms[neighbor] == 0.0) {
+                    diversityColumns->elevationMeters[neighbor] = 5'200.0;
+                }
+            }
+            diversityColumns->elevationMeters[subDatumBasinCell] = -180.0;
+            diversityColumns->elevationMeters[coastalBeachCell] = 1.5;
+            diversityColumns->elevationMeters[inlandControlCell] = 200.0;
+            diversityColumns->felsicMassKilograms[youngBasaltCell] = 0.0;
+            diversityColumns->crustAgeSeconds[youngBasaltCell] = 4.0e6 * simulation::chronology::secondsPerJulianYear;
+            diversityColumns->felsicMassKilograms[ancientBasaltCell] = 0.0;
+            diversityColumns->crustAgeSeconds[ancientBasaltCell] =
+                1'500.0e6 * simulation::chronology::secondsPerJulianYear;
+
+            auto diversitySample =
+                std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+            diversitySample->columns = diversityColumns;
+            planetRun::Snapshot diversitySnapshot = baseSnapshot;
+            diversitySnapshot.sample = diversitySample;
+            const auto diversityRelief = surfaceExplorer::prepareSurfaceRelief(diversitySnapshot);
+            const auto diversityData = surfaceExplorer::acquireAuthoritativeCrustalReliefData(diversitySnapshot);
+            if (!diversityRelief || !diversityRelief->planetaryCells || !diversityData) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Kolo A relief preparation failed\n");
+                return false;
+            }
+
+            const auto& mountainDirection = diversityGrid.cellDirections[alpineMountainCell];
+            const glm::dvec3 mountainUnit{mountainDirection.coordinateX, mountainDirection.coordinateY,
+                                          mountainDirection.coordinateZ};
+            std::uint32_t mountainHint = surfaceExplorer::invalidDelaunayTriangleHint;
+            const auto mountainSample3d = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                *diversityRelief->planetaryCells, mountainUnit, mountainHint);
+            const float orbitalMountainSnow = diversityData->cellOpticalProperties[alpineMountainCell].snowIceCover;
+            const float orbitalLowlandSnow = diversityData->cellOpticalProperties[warmLowlandCell].snowIceCover;
+            const float orbitalSubDatumSnow = diversityData->cellOpticalProperties[subDatumBasinCell].snowIceCover;
+            if (!(orbitalMountainSnow > 0.55f) || !(mountainSample3d.opticalProperties.snowIceCover > 0.55f) ||
+                !(orbitalLowlandSnow < 0.05f) || !(orbitalSubDatumSnow < 0.05f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: macro lapse alpine snowline failed "
+                             "(orbMtn=%.3f 3dMtn=%.3f low=%.3f sub=%.3f)\n",
+                             orbitalMountainSnow, mountainSample3d.opticalProperties.snowIceCover, orbitalLowlandSnow,
+                             orbitalSubDatumSnow);
+                return false;
+            }
+
+            const float youngFreshness = diversityData->processFields.cellBasaltFreshness[youngBasaltCell];
+            const float ancientFreshness = diversityData->processFields.cellBasaltFreshness[ancientBasaltCell];
+            const glm::vec3 youngAlbedo = diversityData->cellTopMatteAlbedosRgb[youngBasaltCell];
+            const glm::vec3 ancientAlbedo = diversityData->cellTopMatteAlbedosRgb[ancientBasaltCell];
+            if (!(youngFreshness > 0.99f) || !(ancientFreshness < 0.01f) || !(youngAlbedo.r < 0.095f) ||
+                !(ancientAlbedo.r > youngAlbedo.r + 0.020f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: fresh dark volcanic basalt failed "
+                             "(youngF=%.3f ancF=%.3f youngR=%.3f ancR=%.3f)\n",
+                             youngFreshness, ancientFreshness, youngAlbedo.r, ancientAlbedo.r);
+                return false;
+            }
+
+            // Controlled perturbation on the exact same coastal cell: +1.5 m low-lying coast receives adjacent-ocean
+            // beach sand brightening relative to the exact same cell raised to +50 m above the 8 m beach zone.
+            auto raisedCoastColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*diversityColumns);
+            raisedCoastColumns->revision += 1U;
+            raisedCoastColumns->elevationMeters[coastalBeachCell] = 50.0;
+            auto raisedCoastSample =
+                std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+            raisedCoastSample->columns = raisedCoastColumns;
+            planetRun::Snapshot raisedCoastSnapshot = baseSnapshot;
+            raisedCoastSnapshot.sample = raisedCoastSample;
+            const auto raisedCoastData = surfaceExplorer::acquireAuthoritativeCrustalReliefData(raisedCoastSnapshot);
+            const glm::vec3 coastalOrbitalAlbedo = diversityData->cellTopMatteAlbedosRgb[coastalBeachCell];
+            const glm::vec3 raisedCoastAlbedo =
+                raisedCoastData ? raisedCoastData->cellTopMatteAlbedosRgb[coastalBeachCell] : glm::vec3{0.0f};
+            if (!raisedCoastData || !(coastalOrbitalAlbedo.r > raisedCoastAlbedo.r + 0.04f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: orbital coastal beach sand failed "
+                             "(coastalR=%.3f raisedCoastR=%.3f)\n",
+                             coastalOrbitalAlbedo.r, raisedCoastAlbedo.r);
+                return false;
+            }
+
+            // Desert ochre widening on mixed crust + deflationIronLag attenuation on active quartz sand ergs.
+            surfaceExplorer::GeologicalSurfaceOpticsQuery mixedAridQuery{};
+            mixedAridQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.6, 0.45, 0.66});
+            mixedAridQuery.planetSeed = 42U;
+            mixedAridQuery.surfaceTemperatureKelvin = 298.0;
+            mixedAridQuery.hasAtmosphere = true;
+            mixedAridQuery.hasSurfaceHydrosphere = true;
+            mixedAridQuery.localSlopeMagnitudeOverride = 0.02;
+            mixedAridQuery.process.felsicSilicateFraction = 0.45f;
+            mixedAridQuery.process.grossPrecipitationMetersPerSecond = 2.0e-9f;
+            mixedAridQuery.process.budykoAridityIndex = 5.0f;
+            const auto mixedAridOchre = surfaceExplorer::evaluateGeologicalSurfaceOptics(mixedAridQuery);
+
+            auto quartzErgQuery = mixedAridQuery;
+            quartzErgQuery.process.felsicSilicateFraction = 0.85f;
+            quartzErgQuery.process.sandAccumulationPotential = 0.85f;
+            quartzErgQuery.process.deflationLagPotential = 0.70f;
+            auto rockyHamadaQuery = quartzErgQuery;
+            rockyHamadaQuery.process.sandAccumulationPotential = 0.0f;
+            const auto quartzErg = surfaceExplorer::evaluateGeologicalSurfaceOptics(quartzErgQuery);
+            const auto rockyHamada = surfaceExplorer::evaluateGeologicalSurfaceOptics(rockyHamadaQuery);
+
+            // Flat heavy continental glacier cyan-blue tint vs non-glacial snowpack.
+            surfaceExplorer::GeologicalSurfaceOpticsQuery flatGlacierQuery{};
+            flatGlacierQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.1, 0.98, 0.15});
+            flatGlacierQuery.planetSeed = 42U;
+            flatGlacierQuery.surfaceTemperatureKelvin = 248.0;
+            flatGlacierQuery.hasAtmosphere = true;
+            flatGlacierQuery.hasSurfaceHydrosphere = true;
+            flatGlacierQuery.localSlopeMagnitudeOverride = 0.02;
+            flatGlacierQuery.process.felsicSilicateFraction = 0.65f;
+            flatGlacierQuery.process.grossPrecipitationMetersPerSecond = 2.0e-8f;
+            flatGlacierQuery.process.budykoAridityIndex = 0.6f;
+            flatGlacierQuery.process.equilibriumSnowIceFraction = 1.0f;
+            flatGlacierQuery.process.equilibriumGlacierFraction = 0.90f;
+            auto flatPureSnowQuery = flatGlacierQuery;
+            flatPureSnowQuery.process.equilibriumGlacierFraction = 0.0f;
+            const auto flatGlacier = surfaceExplorer::evaluateGeologicalSurfaceOptics(flatGlacierQuery);
+            const auto flatPureSnow = surfaceExplorer::evaluateGeologicalSurfaceOptics(flatPureSnowQuery);
+
+            if (!(mixedAridOchre.matteAlbedoRgb.r > mixedAridOchre.matteAlbedoRgb.b + 0.06f) ||
+                !(quartzErg.matteAlbedoRgb.r > 0.36f) || !(rockyHamada.matteAlbedoRgb.r < 0.28f) ||
+                !(quartzErg.matteAlbedoRgb.r > rockyHamada.matteAlbedoRgb.r + 0.10f) ||
+                !(flatGlacier.matteAlbedoRgb.b > flatGlacier.matteAlbedoRgb.r + 0.08f) ||
+                !(flatGlacier.matteAlbedoRgb.r < flatPureSnow.matteAlbedoRgb.r - 0.05f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: desert ochre/erg or flat glacier optics failed "
+                             "(ochreR=%.3f ochreB=%.3f ergR=%.3f hamadaR=%.3f glacR=%.3f glacB=%.3f snowR=%.3f)\n",
+                             mixedAridOchre.matteAlbedoRgb.r, mixedAridOchre.matteAlbedoRgb.b,
+                             quartzErg.matteAlbedoRgb.r, rockyHamada.matteAlbedoRgb.r, flatGlacier.matteAlbedoRgb.r,
+                             flatGlacier.matteAlbedoRgb.b, flatPureSnow.matteAlbedoRgb.r);
+                return false;
+            }
+
+            // Magma crust elevation LOD invariance across filter widths [0.25..600.0] m while optical temperature
+            // remains band-limited.
+            const glm::dvec3 magmaDirection = glm::normalize(glm::dvec3{0.23, 0.41, 0.88});
+            constexpr double magmaRadiusMeters = 6'371'000.0;
+            constexpr std::uint64_t magmaSeed = 0x123456789ABCDEF0ULL;
+            const glm::vec3 baseBasalt{0.18f, 0.14f, 0.12f};
+            const auto makeMagmaQuery = [&](double filterWidthMeters) {
+                return surfaceExplorer::MagmaOceanCrustQuery{
+                    .surfaceDirectionUnit = magmaDirection,
+                    .planetRadiusMeters = magmaRadiusMeters,
+                    .bulkTemperatureKelvin = 1'950.0,
+                    .solidusTemperatureKelvin = 1'350.0,
+                    .liquidusTemperatureKelvin = 1'850.0,
+                    .mobileDepthMeters = 6.0,
+                    .liquidMassFraction = 0.92,
+                    .meltPercolationThreshold = 0.40,
+                    .elapsedSeconds = 37.5,
+                    .filterWidthMeters = filterWidthMeters,
+                    .worldCrustSeed = magmaSeed,
+                    .hasNearbyMoltenFluid = false,
+                };
+            };
+            const auto referenceFineMagma = surfaceExplorer::evaluateMagmaOceanCrust(makeMagmaQuery(0.25), baseBasalt);
+            double maximumMagmaElevationDrift = 0.0;
+            for (const double filterWidth : {0.25, 0.50, 1.0, 2.0, 4.0, 32.0, 600.0}) {
+                const auto sample = surfaceExplorer::evaluateMagmaOceanCrust(makeMagmaQuery(filterWidth), baseBasalt);
+                const auto cachedHits = surfaceExplorer::precomputeMagmaCrustVoronoiHits(
+                    magmaDirection, magmaRadiusMeters, magmaSeed, filterWidth);
+                const double cachedElevation = surfaceExplorer::evaluateCachedMagmaCrustElevationDelta(
+                    cachedHits, 1'950.0, 1'350.0, 1'850.0, 6.0, 0.92, 0.40, 37.5, filterWidth, false);
+                double appliedElevation = 0.0;
+                float appliedTemperature = 1'950.0f;
+                glm::vec3 appliedAlbedo = baseBasalt;
+                static_cast<void>(surfaceExplorer::applyCachedMagmaCrustToSurfaceValues(
+                    cachedHits, magmaDirection, magmaRadiusMeters, magmaSeed, filterWidth, 1'950.0, 1'350.0, 1'850.0,
+                    6.0, 0.92, 0.40, 37.5, false, appliedElevation, appliedTemperature, appliedAlbedo));
+                maximumMagmaElevationDrift =
+                    std::max({maximumMagmaElevationDrift,
+                              std::abs(sample.elevationDeltaMeters - referenceFineMagma.elevationDeltaMeters),
+                              std::abs(cachedElevation - referenceFineMagma.elevationDeltaMeters),
+                              std::abs(appliedElevation - referenceFineMagma.elevationDeltaMeters)});
+                if (filterWidth >= 600.0 && cachedHits.validScaleMask != 0U) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: far magma cachedHits validScaleMask non-zero\n");
+                    return false;
+                }
+            }
+            if (!(std::abs(referenceFineMagma.elevationDeltaMeters) > 1.0e-3) ||
+                !(maximumMagmaElevationDrift <= 1.0e-12)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: magma crust elevation LOD drift detected "
+                             "(ref=%.6f m maxDrift=%.3e m)\n",
+                             referenceFineMagma.elevationDeltaMeters, maximumMagmaElevationDrift);
+                return false;
+            }
         }
 
         // Measure BuildAuthoritativeCrustalReliefData latency on L4 (2,562 cells) and L5 (10,242 cells).

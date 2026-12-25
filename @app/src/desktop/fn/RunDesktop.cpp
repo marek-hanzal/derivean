@@ -7,6 +7,7 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "mcp/service/McpSession.hpp"
+#include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -149,7 +150,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                                  (explorer.flying && motion.vertical != 0.0) || motion.jump;
             const bool airborne =
                 !explorer.flying && (explorer.altitudeMeters > 0.0 || explorer.radialVelocityMetersPerSecond != 0.0);
-            if ((driving || airborne) && elapsedSeconds > 0.0) {
+            const bool transitioning = engine::surfaceExplorer::hasActiveSurfaceExplorerTransition(explorer);
+            if ((driving || airborne || transitioning) && elapsedSeconds > 0.0) {
                 if (const auto moved = scene.planet.stepSurfaceMotion(motion, elapsedSeconds); moved) {
                     activeSurfaceMotion = true;
                     redraw = true;

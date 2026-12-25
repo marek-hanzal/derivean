@@ -24,7 +24,8 @@ void resetSurfaceExplorerMotionState(SurfaceExplorer& explorer) noexcept {
 
 bool hasActiveSurfaceExplorerTransition(const SurfaceExplorer& explorer) noexcept {
     if (explorer.flying) {
-        return false;
+        return explorer.horizontalVelocityMetersPerSecond.x != 0.0 ||
+               explorer.horizontalVelocityMetersPerSecond.y != 0.0 || explorer.radialVelocityMetersPerSecond != 0.0;
     }
     return explorer.stepSmoothingOffsetMeters != 0.0 || explorer.landingDipOffsetMeters != 0.0 ||
            explorer.landingDipVelocityMetersPerSecond != 0.0 || explorer.horizontalVelocityMetersPerSecond.x != 0.0 ||
@@ -53,6 +54,25 @@ glm::dvec2 updateSurfaceExplorerHorizontalVelocity(glm::dvec2 currentVelocityMet
         currentVelocityMetersPerSecond + (desiredVelocityMetersPerSecond - currentVelocityMetersPerSecond) * blend;
     if (!steering && grounded && glm::length(updated) < horizontalStopSpeedMetersPerSecond) {
         return {0.0, 0.0};
+    }
+    return updated;
+}
+
+glm::dvec3 updateSurfaceExplorerFlightVelocity(glm::dvec3 currentVelocityMetersPerSecond,
+                                               glm::dvec3 desiredVelocityMetersPerSecond, double stepSeconds) noexcept {
+    if (!(stepSeconds > 0.0)) {
+        return currentVelocityMetersPerSecond;
+    }
+    const double blend = 1.0 - std::exp(-stepSeconds / flightVelocityTimeConstantSeconds);
+    glm::dvec3 updated =
+        currentVelocityMetersPerSecond + (desiredVelocityMetersPerSecond - currentVelocityMetersPerSecond) * blend;
+    if (desiredVelocityMetersPerSecond.x == 0.0 && desiredVelocityMetersPerSecond.y == 0.0 &&
+        std::hypot(updated.x, updated.y) < flightStopSpeedMetersPerSecond) {
+        updated.x = 0.0;
+        updated.y = 0.0;
+    }
+    if (desiredVelocityMetersPerSecond.z == 0.0 && std::abs(updated.z) < flightStopSpeedMetersPerSecond) {
+        updated.z = 0.0;
     }
     return updated;
 }

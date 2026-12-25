@@ -95,7 +95,7 @@ PlanetControl::Result PlanetControl::setSurfaceCruiseSpeed(double speedMetersPer
     }
     if (!std::isfinite(speedMetersPerSecond) || speedMetersPerSecond < minimumFlightMetersPerSecond ||
         speedMetersPerSecond > maximumCruiseMetersPerSecond) {
-        return std::unexpected("Cruise speed out of range [1, 2000] m/s.");
+        return std::unexpected("Cruise speed out of range [4, 120] m/s.");
     }
     surface.cruiseMetersPerSecond = speedMetersPerSecond;
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;

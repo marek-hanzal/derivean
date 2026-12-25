@@ -23,18 +23,10 @@ inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double rad
         return;
     }
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    const bool highSpeedFlight =
-        surface.explorer.flying && std::hypot(surface.explorer.lastObservedFlightVelocityMetersPerSecond.x,
-                                              surface.explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
-    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-        .anchorDistanceMeters = 0.0,
-        .forceAuthoritativeStageB = !highSpeedFlight,
-        .allowNonBlockingVisualFallback = highSpeedFlight,
-    };
     double continuousElevationMeters = 0.0;
     const auto surfaceSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
         *surface.relief, engine::surfaceExplorer::surfaceGroundDirection(surface.explorer, radiusMeters), triangleHint,
-        &continuousElevationMeters, &cascadeOptions);
+        &continuousElevationMeters);
     surface.groundElevationMeters =
         (surface.explorer.insideSurfaceGap && engine::surfaceExplorer::hasSurfaceGap(surfaceSample.column))
             ? (surfaceSample.column.floorLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters)
