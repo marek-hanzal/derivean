@@ -7,7 +7,6 @@
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-rock-formations/schema/RockFormationProvinceWeights.hpp"
-#include "surface-rock-formations/schema/RockFormationTileMesh.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>

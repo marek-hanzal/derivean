@@ -17,7 +17,7 @@
 float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                    float3 radialUp, float3 lightDirection, float planetRadiusMeters,
                                    float lightAngularRadiusRadians, float outerFadeWeight, int baseRingIndex,
-                                   int maximumHorizonSteps = 12) {
+                                   int maximumHorizonSteps = 12, float minimumStartDistanceMeters = 0.0) {
     if (outerFadeWeight <= 0.0 || baseRingIndex >= 4 || maximumHorizonSteps <= 0) {
         return 1.0;
     }
@@ -54,6 +54,7 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
     float stepDistanceMeters = (effectiveBaseRingIndex < 3 && ringCrossFadeWeight > 1.0e-4)
         ? (fineStartDistanceMeters * exp2(startStepOctaves * ringCrossFadeWeight))
         : fineStartDistanceMeters;
+    stepDistanceMeters = max(stepDistanceMeters, minimumStartDistanceMeters);
     if (minimumShadowTangent > 0.0 &&
         stepDistanceMeters * minimumShadowTangent +
             0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius >= maximumPlanetaryReliefMeters) {

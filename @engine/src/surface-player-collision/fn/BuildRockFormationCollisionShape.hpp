@@ -42,7 +42,7 @@ namespace derivean::engine::surfaceExplorer {
     SingleDelaunayTriangleRegion sharedTriangle{};
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, neighborhoodMinimum, neighborhoodMaximum,
-                                    regionalCraters, &triangleHint, &sharedTriangle);
+                                    regionalCraters, &triangleHint, &sharedTriangle, 0U);
     const SingleDelaunayTriangleRegion* activeTriangle = sharedTriangle.valid ? &sharedTriangle : nullptr;
 
     JPH::StaticCompoundShapeSettings compoundSettings;
@@ -61,7 +61,7 @@ namespace derivean::engine::surfaceExplorer {
                 .levelOfDetail = 0U,
                 .planetRevision = relief->baseRevision,
             };
-            const auto tileMesh = cache.acquireTileSync(explorer, planetary, radiusMeters, tileKey);
+            const auto tileMesh = cache.acquireTileSynchronously(explorer, planetary, radiusMeters, tileKey);
             if (!tileMesh || !tileMesh->hasGeometry()) {
                 continue;
             }

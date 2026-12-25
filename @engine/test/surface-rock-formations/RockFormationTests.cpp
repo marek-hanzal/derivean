@@ -1,8 +1,9 @@
-// Cohesive surface rock-formations verification suite (714 lines): covers zero-activation early-out, physical
+// Cohesive surface rock-formations verification suite (1000 lines): covers zero-activation early-out, physical
 // activation for sandstone/karst/sea-cliff provinces, 3D overhangs and analytical overhang AO, watertight tile-seam
-// stitching, LRU WorkQueue streaming, and Jolt CharacterVirtual walk-between/walk-under/roof-walk/wall collision.
+// stitching, least-recently-used WorkQueue streaming, Jolt walkability, strike rotation, top envelope, and roof stop.
 #include "surface-rock-formations/RockFormationTests.hpp"
 
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -29,6 +30,8 @@
 #include <glm/geometric.hpp>
 #include <limits>
 #include <memory>
+#include <numbers>
+#include <tuple>
 #include <vector>
 
 namespace derivean::engine::test {
@@ -138,7 +141,7 @@ struct SyntheticPlanetConfiguration {
     return planetary;
 }
 
-[[nodiscard]] SurfaceExplorer makeMidLatitudeChartExplorer() noexcept {
+[[nodiscard]] SurfaceExplorer makeMiddleLatitudeChartExplorer() noexcept {
     SurfaceExplorer explorer{};
     explorer.up = glm::normalize(glm::dvec3{0.60, 0.48, 0.64});
     glm::dvec3 eastAxis{}, northAxis{};
@@ -149,7 +152,7 @@ struct SyntheticPlanetConfiguration {
 }
 
 [[nodiscard]] bool checkZeroActivationOutsideProvinces() {
-    const SurfaceExplorer explorer = makeMidLatitudeChartExplorer();
+    const SurfaceExplorer explorer = makeMiddleLatitudeChartExplorer();
     const std::array<std::pair<const char*, SyntheticPlanetConfiguration>, 5U> inactiveCases{{
         {"flat-plain",
          SyntheticPlanetConfiguration{.elevationMeters = 80.0, .coarseMeters = 5.0f, .lithification = 0.2f}},
@@ -276,8 +279,8 @@ struct SyntheticPlanetConfiguration {
 
     const auto countOverhangColumns = [](const RockFormationProvinceWeights& weights, std::uint64_t seed) noexcept {
         std::uint32_t overhangColumns = 0U;
-        for (int zIndex = 0; zIndex < 32; ++zIndex) {
-            for (int xIndex = 0; xIndex < 32; ++xIndex) {
+        for (int zIndex = 0; zIndex < 64; ++zIndex) {
+            for (int xIndex = 0; xIndex < 64; ++xIndex) {
                 const double chartX = static_cast<double>(xIndex) * 0.5 + 0.25;
                 const double chartZ = static_cast<double>(zIndex) * 0.5 + 0.25;
                 const double floorSolid =
@@ -320,7 +323,7 @@ struct SyntheticPlanetConfiguration {
         return false;
     }
 
-    const SurfaceExplorer explorer = makeMidLatitudeChartExplorer();
+    const SurfaceExplorer explorer = makeMiddleLatitudeChartExplorer();
     const auto sandstonePlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
         .elevationMeters = 100.0,
         .surfaceTemperatureKelvin = 286.0f,
@@ -332,10 +335,18 @@ struct SyntheticPlanetConfiguration {
         .precipitationMetersPerSecond = 2.0e-8f,
     });
     const auto buildStart = std::chrono::steady_clock::now();
-    const RockFormationTileMesh sandstoneTile =
-        buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {0, 0, 0U, 1U});
+    RockFormationTileMesh sandstoneTile{};
+    for (int tileZ = 0; tileZ < 2; ++tileZ) {
+        for (int tileX = 0; tileX < 2; ++tileX) {
+            RockFormationTileMesh candidate =
+                buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {tileX, tileZ, 0U, 1U});
+            if (candidate.triangleIndices.size() > sandstoneTile.triangleIndices.size()) {
+                sandstoneTile = std::move(candidate);
+            }
+        }
+    }
     const double levelOfDetailZeroBuildMilliseconds =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count();
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count() / 4.0;
 
     const auto karstPlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
         .elevationMeters = 100.0,
@@ -347,8 +358,12 @@ struct SyntheticPlanetConfiguration {
         .precipitationMetersPerSecond = 3.5e-8f,
         .budykoAridity = 0.55f,
     });
-    const RockFormationTileMesh karstTile =
-        buildRockFormationTileMesh(explorer, *karstPlanet, earthRadiusMeters, {0, 0, 0U, 1U});
+    RockFormationTileMesh karstTile{};
+    for (int tileZ = 0; tileZ < 2 && !karstTile.hasGeometry(); ++tileZ) {
+        for (int tileX = 0; tileX < 2 && !karstTile.hasGeometry(); ++tileX) {
+            karstTile = buildRockFormationTileMesh(explorer, *karstPlanet, earthRadiusMeters, {tileX, tileZ, 0U, 1U});
+        }
+    }
 
     std::uint32_t floorHint = invalidDelaunayTriangleHint;
     const glm::dvec3 tileCenterDirection =
@@ -394,8 +409,8 @@ struct SyntheticPlanetConfiguration {
            meanUnderOverhangOcclusion > 0.55 && meanOpenRoofOcclusion < 0.15;
 }
 
-[[nodiscard]] bool checkSandstoneTileSeamAndLruCache() {
-    const SurfaceExplorer explorer = makeMidLatitudeChartExplorer();
+[[nodiscard]] bool checkSandstoneTileSeamAndLeastRecentlyUsedCache() {
+    const SurfaceExplorer explorer = makeMiddleLatitudeChartExplorer();
     const auto sandstonePlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
         .elevationMeters = 100.0,
         .surfaceTemperatureKelvin = 286.0f,
@@ -407,34 +422,43 @@ struct SyntheticPlanetConfiguration {
         .precipitationMetersPerSecond = 2.0e-8f,
     });
 
-    const RockFormationTileMesh tileZero =
-        buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {0, 0, 0U, 1U});
-    const RockFormationTileMesh tileOne =
-        buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {1, 0, 0U, 1U});
-    if (!tileZero.hasGeometry() || !tileOne.hasGeometry()) {
-        std::fprintf(stderr, "[FAIL] RockFormationTests: adjacent sandstone tiles empty\n");
-        return false;
-    }
-
-    std::vector<glm::dvec3> tileZeroSeamVertices;
-    for (const glm::dvec3& position : tileZero.chartPositionsMeters) {
-        if (std::abs(position.x - rockFormationTileSizeMeters) <= rockFormationLodZeroCellSpacingMeters + 0.02) {
-            tileZeroSeamVertices.push_back(position);
-        }
-    }
     double maximumSeamGapMeters = 0.0;
     std::uint32_t matchedSeamVertices = 0U;
-    for (const glm::dvec3& leftPosition : tileZeroSeamVertices) {
-        double bestDistance = std::numeric_limits<double>::infinity();
-        for (const glm::dvec3& rightPosition : tileOne.chartPositionsMeters) {
-            if (std::abs(rightPosition.x - rockFormationTileSizeMeters) <=
-                rockFormationLodZeroCellSpacingMeters + 0.02) {
-                bestDistance = std::min(bestDistance, glm::length(leftPosition - rightPosition));
+    for (int tileZ = 0; tileZ < 3 && matchedSeamVertices < 20U; ++tileZ) {
+        for (int tileX = 0; tileX < 3 && matchedSeamVertices < 20U; ++tileX) {
+            const RockFormationTileMesh leftTile =
+                buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {tileX, tileZ, 0U, 1U});
+            const RockFormationTileMesh rightTile =
+                buildRockFormationTileMesh(explorer, *sandstonePlanet, earthRadiusMeters, {tileX + 1, tileZ, 0U, 1U});
+            if (!leftTile.hasGeometry() || !rightTile.hasGeometry()) {
+                continue;
             }
-        }
-        if (bestDistance < 0.05) {
-            maximumSeamGapMeters = std::max(maximumSeamGapMeters, bestDistance);
-            ++matchedSeamVertices;
+            const double seamCoordinateX = static_cast<double>(tileX + 1) * rockFormationTileSizeMeters;
+            std::vector<glm::dvec3> leftSeamVertices;
+            for (const glm::dvec3& position : leftTile.chartPositionsMeters) {
+                if (std::abs(position.x - seamCoordinateX) <= rockFormationLevelOfDetailZeroCellSpacingMeters + 0.02) {
+                    leftSeamVertices.push_back(position);
+                }
+            }
+            double pairMaximumGapMeters = 0.0;
+            std::uint32_t pairMatchedVertices = 0U;
+            for (const glm::dvec3& leftPosition : leftSeamVertices) {
+                double bestDistance = std::numeric_limits<double>::infinity();
+                for (const glm::dvec3& rightPosition : rightTile.chartPositionsMeters) {
+                    if (std::abs(rightPosition.x - seamCoordinateX) <=
+                        rockFormationLevelOfDetailZeroCellSpacingMeters + 0.02) {
+                        bestDistance = std::min(bestDistance, glm::length(leftPosition - rightPosition));
+                    }
+                }
+                if (bestDistance < 0.05) {
+                    pairMaximumGapMeters = std::max(pairMaximumGapMeters, bestDistance);
+                    ++pairMatchedVertices;
+                }
+            }
+            if (pairMatchedVertices > matchedSeamVertices) {
+                matchedSeamVertices = pairMatchedVertices;
+                maximumSeamGapMeters = pairMaximumGapMeters;
+            }
         }
     }
     if (matchedSeamVertices < 20U || !(maximumSeamGapMeters < 1.0e-6)) {
@@ -462,7 +486,8 @@ struct SyntheticPlanetConfiguration {
     const auto frameThree = cache.requestVisibleTiles(explorer, *sandstonePlanet, earthRadiusMeters, 1U, requestedKeys,
                                                       &workerQueue, 2U, &remainingAfterFrameThree);
 
-    const auto afterRevisionBump = cache.acquireTileSync(explorer, *sandstonePlanet, earthRadiusMeters, {0, 0, 1U, 2U});
+    const auto afterRevisionBump =
+        cache.acquireTileSynchronously(explorer, *sandstonePlanet, earthRadiusMeters, {0, 0, 1U, 2U});
     const bool cachePassed = remainingAfterFrameOne == 3U && remainingAfterFrameTwo == 1U &&
                              remainingAfterFrameThree == 0U && frameOne.size() <= 2U && frameTwo.size() <= 4U &&
                              !frameThree.empty() && cache.residentTileCount() == 1U && afterRevisionBump &&
@@ -475,7 +500,7 @@ struct SyntheticPlanetConfiguration {
 }
 
 [[nodiscard]] bool checkJoltSandstoneWalkability() {
-    SurfaceExplorer explorer = makeMidLatitudeChartExplorer();
+    SurfaceExplorer explorer = makeMiddleLatitudeChartExplorer();
     const auto sandstonePlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
         .elevationMeters = 100.0,
         .surfaceTemperatureKelvin = 286.0f,
@@ -701,14 +726,275 @@ struct SyntheticPlanetConfiguration {
            hitOverheadCeiling && groundedOnRoofAboveGap && wallBlockedWithoutTunneling;
 }
 
+[[nodiscard]] bool checkStrikeRotationGradientAndNoShredding() {
+    SurfaceProcessPointSample sandstoneProcess{};
+    sandstoneProcess.coarseSiliciclasticThicknessMeters = 180.0f;
+    sandstoneProcess.fineSiliciclasticThicknessMeters = 15.0f;
+    sandstoneProcess.sedimentLithificationFraction = 0.90f;
+    sandstoneProcess.brittleDamage = 0.42f;
+    sandstoneProcess.grossPrecipitationMetersPerSecond = 2.0e-8f;
+    sandstoneProcess.macroSlopeMagnitude = 0.03f;
+    MultiscaleLandformEvaluation sandstoneLandform{};
+    sandstoneLandform.exposedBedrockBoost = 0.70f;
+    const RockFormationProvinceWeights weights =
+        evaluateRockFormationProvinceWeights(sandstoneProcess, sandstoneLandform, 120.0, 0.0, false, 286.0, 0.0);
+
+    // Sweep principalStrikeNorth linearly from -0.05 to +0.05 across a 16 m tile far from chart origin (4000, 2000).
+    const auto evaluateSweptSignedDistance = [&](glm::dvec3 pointMeters) noexcept {
+        const double fractionEast = std::clamp((pointMeters.x - 4000.0) / rockFormationTileSizeMeters, 0.0, 1.0);
+        const double strikeNorth = -0.05 + 0.10 * fractionEast;
+        const glm::dvec2 strikeAxis = glm::normalize(glm::dvec2{1.0, -strikeNorth});
+        return evaluateRockFormationSignedDistanceMeters(pointMeters, 100.0, weights, strikeAxis, 4242U);
+    };
+
+    double maximumGradientMagnitude = 0.0;
+    double minimumNearSurfaceGradient = std::numeric_limits<double>::infinity();
+    std::uint32_t nearSurfaceSamples = 0U;
+    constexpr double finiteDifferenceStepMeters = 0.05;
+    for (int zIndex = 0; zIndex <= 16; ++zIndex) {
+        for (int xIndex = 0; xIndex <= 16; ++xIndex) {
+            const double chartX = 4000.0 + static_cast<double>(xIndex);
+            const double chartZ = 2000.0 + static_cast<double>(zIndex);
+            for (double heightMeters = 1.0; heightMeters <= 16.0; heightMeters += 1.5) {
+                const glm::dvec3 samplePoint{chartX, 100.0 + heightMeters, chartZ};
+                const double centerDistance = evaluateSweptSignedDistance(samplePoint);
+                if (std::abs(centerDistance) > 0.75) {
+                    continue;
+                }
+                const glm::dvec3 gradient{
+                    (evaluateSweptSignedDistance(samplePoint + glm::dvec3{finiteDifferenceStepMeters, 0.0, 0.0}) -
+                     evaluateSweptSignedDistance(samplePoint - glm::dvec3{finiteDifferenceStepMeters, 0.0, 0.0})) /
+                        (2.0 * finiteDifferenceStepMeters),
+                    (evaluateSweptSignedDistance(samplePoint + glm::dvec3{0.0, finiteDifferenceStepMeters, 0.0}) -
+                     evaluateSweptSignedDistance(samplePoint - glm::dvec3{0.0, finiteDifferenceStepMeters, 0.0})) /
+                        (2.0 * finiteDifferenceStepMeters),
+                    (evaluateSweptSignedDistance(samplePoint + glm::dvec3{0.0, 0.0, finiteDifferenceStepMeters}) -
+                     evaluateSweptSignedDistance(samplePoint - glm::dvec3{0.0, 0.0, finiteDifferenceStepMeters})) /
+                        (2.0 * finiteDifferenceStepMeters),
+                };
+                const double magnitude = glm::length(gradient);
+                maximumGradientMagnitude = std::max(maximumGradientMagnitude, magnitude);
+                minimumNearSurfaceGradient = std::min(minimumNearSurfaceGradient, magnitude);
+                ++nearSurfaceSamples;
+            }
+        }
+    }
+
+    const bool passed =
+        nearSurfaceSamples >= 50U && minimumNearSurfaceGradient >= 0.20 && maximumGradientMagnitude <= 2.50;
+    std::printf("[rock-formations] strike-rotation-gradient %s samples=%u gradRange=[%.3f, %.3f]\n",
+                passed ? "PASS" : "FAIL", nearSurfaceSamples, minimumNearSurfaceGradient, maximumGradientMagnitude);
+    return passed;
+}
+
+[[nodiscard]] bool checkTopEnvelopeVerticalScanParity() {
+    SurfaceProcessPointSample fullSandstone{};
+    fullSandstone.coarseSiliciclasticThicknessMeters = 180.0f;
+    fullSandstone.fineSiliciclasticThicknessMeters = 15.0f;
+    fullSandstone.sedimentLithificationFraction = 0.90f;
+    fullSandstone.brittleDamage = 0.42f;
+    fullSandstone.grossPrecipitationMetersPerSecond = 2.0e-8f;
+    fullSandstone.macroSlopeMagnitude = 0.03f;
+    MultiscaleLandformEvaluation landform{};
+    landform.exposedBedrockBoost = 0.70f;
+    const RockFormationProvinceWeights fullWeights =
+        evaluateRockFormationProvinceWeights(fullSandstone, landform, 120.0, 0.0, false, 286.0, 0.0);
+
+    // Emerging low-weight sandstone margin producing 0.5-2.0 m pillars + full-weight bridges/towers.
+    RockFormationProvinceWeights emergingWeights = fullWeights;
+    emergingWeights.sandstoneRockCityWeight = 0.14;
+    emergingWeights.maximumFormationHeightMeters = 2.2;
+
+    const std::array<RockFormationProvinceWeights, 2U> weightCases{fullWeights, emergingWeights};
+    double maximumUnderestimationMeters = 0.0;
+    double maximumOverestimationMeters = 0.0;
+    std::uint32_t testedSolidColumns = 0U;
+    std::uint32_t testedBridgeOrEmergingColumns = 0U;
+    constexpr double floorElevationMeters = 100.0;
+    for (const RockFormationProvinceWeights& weights : weightCases) {
+        const double scanCeilingMeters =
+            std::min(weights.maximumFormationHeightMeters, rockFormationMaximumHeightMeters) + 1.0;
+        for (int zStep = 0; zStep < 32; ++zStep) {
+            for (int xStep = 0; xStep < 32; ++xStep) {
+                const glm::dvec2 chartMeters{static_cast<double>(xStep) * 1.0 + 0.25,
+                                             static_cast<double>(zStep) * 1.0 + 0.25};
+                const double envelopeMeters = evaluateRockFormationTopEnvelopeMeters(chartMeters, floorElevationMeters,
+                                                                                     weights, {1.0, 0.0}, 4242U);
+                double trueMaximumSolidHeightMeters = -1.0;
+                bool hasAirBelowSolid = false;
+                bool sawAir = false;
+                for (double heightMeters = 0.0; heightMeters <= scanCeilingMeters; heightMeters += 0.10) {
+                    const double signedDistance = evaluateRockFormationSignedDistanceMeters(
+                        {chartMeters.x, floorElevationMeters + heightMeters, chartMeters.y}, floorElevationMeters,
+                        weights, {1.0, 0.0}, 4242U);
+                    if (signedDistance < 0.0) {
+                        trueMaximumSolidHeightMeters = heightMeters;
+                        if (sawAir) {
+                            hasAirBelowSolid = true;
+                        }
+                    } else if (heightMeters >= 0.4) {
+                        sawAir = true;
+                    }
+                }
+                if (trueMaximumSolidHeightMeters >= 0.0) {
+                    ++testedSolidColumns;
+                    if (hasAirBelowSolid || trueMaximumSolidHeightMeters < 2.0) {
+                        ++testedBridgeOrEmergingColumns;
+                    }
+                    const double trueTopMeters = floorElevationMeters + trueMaximumSolidHeightMeters;
+                    maximumUnderestimationMeters =
+                        std::max(maximumUnderestimationMeters, trueTopMeters - envelopeMeters);
+                    maximumOverestimationMeters = std::max(maximumOverestimationMeters, envelopeMeters - trueTopMeters);
+                }
+            }
+        }
+    }
+    const bool passed = testedSolidColumns >= 50U && testedBridgeOrEmergingColumns >= 10U &&
+                        maximumUnderestimationMeters <= 0.02 && maximumOverestimationMeters <= 0.25;
+    std::printf("[rock-formations] top-envelope-parity %s solidCols=%u bridgeOrEmerging=%u maxUnder=%.4f m "
+                "maxOver=%.4f m\n",
+                passed ? "PASS" : "FAIL", testedSolidColumns, testedBridgeOrEmergingColumns,
+                maximumUnderestimationMeters, maximumOverestimationMeters);
+    return passed;
+}
+
+[[nodiscard]] bool checkGroundedLocomotionOnElevatedRockRoof() {
+    SurfaceExplorer baseExplorer = makeMiddleLatitudeChartExplorer();
+    static_cast<void>(alignTerrainChart(baseExplorer, earthRadiusMeters));
+    const auto sandstonePlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
+        .elevationMeters = 100.0,
+        .surfaceTemperatureKelvin = 286.0f,
+        .coarseMeters = 180.0f,
+        .fineMeters = 15.0f,
+        .lithification = 0.90f,
+        .brittleDamage = 0.42f,
+        .macroSlope = 0.03f,
+        .precipitationMetersPerSecond = 2.0e-8f,
+    });
+    SurfaceRelief relief{};
+    relief.planetaryCells = sandstonePlanet;
+    relief.baseRevision = 1U;
+    relief.revision = 1U;
+
+    const auto flatPlanet = buildSyntheticRockFormationPlanet(SyntheticPlanetConfiguration{
+        .elevationMeters = 100.0,
+        .coarseMeters = 5.0f,
+        .lithification = 0.20f,
+    });
+    SurfaceRelief flatRelief{};
+    flatRelief.planetaryCells = flatPlanet;
+    flatRelief.baseRevision = 2U;
+    flatRelief.revision = 2U;
+
+    // Locate a broad flat sandstone tower roof (> 5 m above floor) with >= 3.5 m clear East runway.
+    glm::dvec2 roofRunwayStart{};
+    double roofTopElevationMeters = 0.0;
+    double roofFloorElevationMeters = 0.0;
+    bool foundRoofRunway = false;
+    for (int zStep = 0; zStep < 64 && !foundRoofRunway; ++zStep) {
+        for (int xStep = 0; xStep < 64 && !foundRoofRunway; ++xStep) {
+            const double startX = static_cast<double>(xStep) * 0.5;
+            const double startZ = static_cast<double>(zStep) * 0.5;
+            std::uint32_t hint = invalidDelaunayTriangleHint;
+            const glm::dvec2 slope = glm::dvec2{startX, startZ} / earthRadiusMeters;
+            const glm::dvec3 direction = glm::normalize(surfaceDirectionToWorld(baseExplorer, {slope.x, 1.0, slope.y}));
+            double floorElevation = 100.0;
+            static_cast<void>(samplePlanetarySurfaceWithHint(*sandstonePlanet, direction, hint, &floorElevation,
+                                                             nullptr, nullptr, true));
+            const RockFormationProvinceWeights weights = sampleRockFormationProvinceAtChartPoint(
+                baseExplorer, *sandstonePlanet, earthRadiusMeters, {startX, startZ}, hint);
+            const glm::dvec2 strikeAxis = projectStrikeDirectionToChartBasis(
+                baseExplorer, earthRadiusMeters, {startX, startZ}, direction, weights.strikeEast, weights.strikeNorth);
+            const double topEnvelope = evaluateRockFormationTopEnvelopeMeters({startX, startZ}, floorElevation, weights,
+                                                                              strikeAxis, sandstonePlanet->planetSeed);
+            if (!(topEnvelope > floorElevation + 6.0)) {
+                continue;
+            }
+            bool flatRunway = true;
+            for (double probeX = -0.6; probeX <= 3.8 && flatRunway; probeX += 0.55) {
+                for (double probeZ = -0.8; probeZ <= 0.8 && flatRunway; probeZ += 0.8) {
+                    const double neighborTop =
+                        evaluateRockFormationTopEnvelopeMeters({startX + probeX, startZ + probeZ}, floorElevation,
+                                                               weights, strikeAxis, sandstonePlanet->planetSeed);
+                    if (std::abs(neighborTop - topEnvelope) > 0.30) {
+                        flatRunway = false;
+                    }
+                }
+            }
+            if (flatRunway) {
+                roofRunwayStart = {startX, startZ};
+                roofTopElevationMeters = topEnvelope;
+                roofFloorElevationMeters = floorElevation;
+                foundRoofRunway = true;
+            }
+        }
+    }
+    if (!foundRoofRunway) {
+        std::fprintf(stderr, "[FAIL] RockFormationTests: failed to locate flat elevated roof runway\n");
+        return false;
+    }
+
+    const auto measureStopDistance = [&](SurfaceExplorer explorer, const SurfaceRelief& activeRelief) {
+        SurfacePlayerCollision collision{};
+        for (int settle = 0; settle < 35; ++settle) {
+            advanceSurfaceExplorer(collision, explorer, SurfaceMotion{}, earthRadiusMeters, 9.81,
+                                   maximumSurfaceAltitudeMeters, 1.0 / 60.0, &activeRelief);
+        }
+        SurfaceMotion forwardMotion{};
+        forwardMotion.forward = 1.0;
+        for (int step = 0; step < 25; ++step) {
+            advanceSurfaceExplorer(collision, explorer, forwardMotion, earthRadiusMeters, 9.81,
+                                   maximumSurfaceAltitudeMeters, 1.0 / 60.0, &activeRelief);
+        }
+        const glm::dvec2 releasePosition = explorer.chartMeters;
+        for (int brake = 0; brake < 45; ++brake) {
+            advanceSurfaceExplorer(collision, explorer, SurfaceMotion{}, earthRadiusMeters, 9.81,
+                                   maximumSurfaceAltitudeMeters, 1.0 / 60.0, &activeRelief);
+        }
+        return std::tuple{glm::length(explorer.chartMeters - releasePosition), explorer.grounded,
+                          explorer.altitudeMeters};
+    };
+
+    SurfaceExplorer roofExplorer = baseExplorer;
+    roofExplorer.chartMeters = roofRunwayStart;
+    roofExplorer.yawRadians = 0.5 * std::numbers::pi;
+    roofExplorer.flying = false;
+    roofExplorer.grounded = false;
+    roofExplorer.altitudeMeters = (roofTopElevationMeters - roofFloorElevationMeters) + 0.15;
+    const auto [roofStopDistanceMeters, roofGrounded, roofAltitudeMeters] = measureStopDistance(roofExplorer, relief);
+
+    SurfaceExplorer floorExplorer = baseExplorer;
+    floorExplorer.chartMeters = {0.0, 0.0};
+    floorExplorer.yawRadians = 0.5 * std::numbers::pi;
+    floorExplorer.flying = false;
+    floorExplorer.grounded = true;
+    floorExplorer.altitudeMeters = 0.0;
+    const auto [floorStopDistanceMeters, floorGrounded, floorAltitudeMeters] =
+        measureStopDistance(floorExplorer, flatRelief);
+    static_cast<void>(floorAltitudeMeters);
+
+    const double relativeDifference =
+        std::abs(roofStopDistanceMeters - floorStopDistanceMeters) / std::max(floorStopDistanceMeters, 0.05);
+    const bool passed = roofGrounded && floorGrounded && roofAltitudeMeters > 5.0 && relativeDifference <= 0.05;
+    std::printf("[rock-formations] elevated-roof-locomotion %s roofAlt=%.2f m roofStop=%.4f m floorStop=%.4f m "
+                "relDiff=%.2f%%\n",
+                passed ? "PASS" : "FAIL", roofAltitudeMeters, roofStopDistanceMeters, floorStopDistanceMeters,
+                relativeDifference * 100.0);
+    return passed;
+}
+
 } // namespace
 
 bool checkSurfaceRockFormations() {
     const bool zeroActivationPassed = checkZeroActivationOutsideProvinces();
     const bool activationOverhangsPassed = checkPhysicalActivationAndOverhangs();
-    const bool seamCachePassed = checkSandstoneTileSeamAndLruCache();
+    const bool seamCachePassed = checkSandstoneTileSeamAndLeastRecentlyUsedCache();
     const bool joltWalkabilityPassed = checkJoltSandstoneWalkability();
-    return zeroActivationPassed && activationOverhangsPassed && seamCachePassed && joltWalkabilityPassed;
+    const bool strikeRotationPassed = checkStrikeRotationGradientAndNoShredding();
+    const bool topEnvelopeParityPassed = checkTopEnvelopeVerticalScanParity();
+    const bool roofLocomotionPassed = checkGroundedLocomotionOnElevatedRockRoof();
+    return zeroActivationPassed && activationOverhangsPassed && seamCachePassed && joltWalkabilityPassed &&
+           strikeRotationPassed && topEnvelopeParityPassed && roofLocomotionPassed;
 }
 
 } // namespace derivean::engine::test

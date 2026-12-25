@@ -181,14 +181,15 @@ RockFormationBasalGeometrySample interpolateRockFormationBasalGeometry(const Roc
     output.provinceWeights.waterSurfaceElevationMeters = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.waterSurfaceElevationMeters;
     });
-    output.strikeAxisChart = canonicalizeStrikeAxisChart({
-        stencil.blend([](const auto& node) noexcept {
-            return node.strikeAxisChart.x;
-        }),
-        stencil.blend([](const auto& node) noexcept {
-            return node.strikeAxisChart.y;
-        }),
-    });
+    const glm::dvec2 baseStrike = stencil.corner00->strikeAxisChart;
+    const auto alignCornerStrike = [baseStrike](glm::dvec2 cornerStrike) noexcept {
+        return glm::dot(cornerStrike, baseStrike) < 0.0 ? -cornerStrike : cornerStrike;
+    };
+    const glm::dvec2 strike10 = alignCornerStrike(stencil.corner10->strikeAxisChart);
+    const glm::dvec2 strike01 = alignCornerStrike(stencil.corner01->strikeAxisChart);
+    const glm::dvec2 strike11 = alignCornerStrike(stencil.corner11->strikeAxisChart);
+    output.strikeAxisChart = canonicalizeStrikeAxisChart(stencil.weight00 * baseStrike + stencil.weight10 * strike10 +
+                                                         stencil.weight01 * strike01 + stencil.weight11 * strike11);
     return output;
 }
 

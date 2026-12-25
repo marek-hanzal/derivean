@@ -1,14 +1,16 @@
-// Cohesive GPU contract verification suite for Milestone 4B sparse 3D dual-contoured rock cities: verifies zero
-// overhead outside active provinces, sunlit Adrspach sandstone 3D towers & overhang shading contrast, Ring 0/1
-// clipmap directional horizon shadows, < 1.0 ms/frame GPU budget, progressive streaming convergence, and submission
-// rollback safety.
+// Cohesive GPU contract verification suite (837 lines) for Milestone 4B sparse 3D dual-contoured rock cities: verifies
+// zero overhead outside active provinces, sunlit Adrspach sandstone 3D towers & overhang shading contrast, Ring 0-only
+// clipmap directional horizon shadows, coastal submerged texel safety, sloped-canyon frustum culling, < 1.0 ms/frame
+// GPU budget, progressive streaming convergence, and submission rollback safety.
 #include "GpuContractTests.hpp"
 #include "OffscreenGpuReadbackTarget.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
+#include "planet-surface/fn/SelectVisibleRockFormationTiles.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -261,29 +263,56 @@ struct SandstoneColumnProbe {
     SurfaceClipmapTrackingState sandstoneTracking{};
     static_cast<void>(updateSurfaceClipmapRings(sandstoneRings, sandstoneTracking, probeFrame,
                                                 rockCityPlanetRadiusMeters, &sandstoneRelief, nullptr, false));
-    double ringZeroMinimumElevation = std::numeric_limits<double>::infinity();
-    double ringZeroMaximumElevation = -std::numeric_limits<double>::infinity();
-    const auto& sandstoneTexels = sandstoneRings[0U].texelsHalfFloat;
-    for (std::size_t offset = 0U; offset < sandstoneTexels.size(); offset += 4U) {
-        const double elevationMeters =
-            sandstoneRings[0U].baseElevationMeters + static_cast<double>(decodeHalfFloatBits(sandstoneTexels[offset]));
-        ringZeroMinimumElevation = std::min(ringZeroMinimumElevation, elevationMeters);
-        ringZeroMaximumElevation = std::max(ringZeroMaximumElevation, elevationMeters);
+    const auto measureRingElevationSpanMeters = [](const SurfaceClipmapRingState& ring) noexcept {
+        double minimumElevation = std::numeric_limits<double>::infinity();
+        double maximumElevation = -std::numeric_limits<double>::infinity();
+        for (std::size_t offset = 0U; offset < ring.texelsHalfFloat.size(); offset += 4U) {
+            const double elevationMeters =
+                ring.baseElevationMeters + static_cast<double>(decodeHalfFloatBits(ring.texelsHalfFloat[offset]));
+            minimumElevation = std::min(minimumElevation, elevationMeters);
+            maximumElevation = std::max(maximumElevation, elevationMeters);
+        }
+        return maximumElevation - minimumElevation;
+    };
+    const double ringZeroSpanMeters = measureRingElevationSpanMeters(sandstoneRings[0U]);
+    double ringOneMaximumDeviationFromBareTerrainMeters = 0.0;
+    {
+        const auto& ringOne = sandstoneRings[1U];
+        const double ringOneSpacingMeters = surfaceClipmapTexelSpacingsMeters[1U];
+        std::uint32_t bareHint = invalidDelaunayTriangleHint;
+        for (std::int64_t offsetY = 0; offsetY < static_cast<std::int64_t>(surfaceClipmapResolution); offsetY += 4) {
+            const std::int64_t gridY = ringOne.originGridY + offsetY;
+            const std::uint32_t texelY = static_cast<std::uint32_t>(gridY) & surfaceClipmapResolutionMask;
+            const double chartSouth = (static_cast<double>(gridY) + 0.5) * ringOneSpacingMeters;
+            for (std::int64_t offsetX = 0; offsetX < static_cast<std::int64_t>(surfaceClipmapResolution);
+                 offsetX += 4) {
+                const std::int64_t gridX = ringOne.originGridX + offsetX;
+                const std::uint32_t texelX = static_cast<std::uint32_t>(gridX) & surfaceClipmapResolutionMask;
+                const double chartEast = (static_cast<double>(gridX) + 0.5) * ringOneSpacingMeters;
+                std::array<std::uint16_t, 4U> bareHalfs{};
+                std::array<std::uint8_t, 4U> bareAlbedo{};
+                sampleSurfaceClipmapTexel(&sandstoneRelief, &sandstonePlanetary, nullptr, false, probeFrame,
+                                          rockCityPlanetRadiusMeters, {chartEast, chartSouth},
+                                          ringOne.baseElevationMeters, bareHint, bareHalfs.data(), bareAlbedo.data(),
+                                          nullptr, nullptr, false, ringOneSpacingMeters, false);
+                const std::size_t texelIndex =
+                    (static_cast<std::size_t>(texelY) * surfaceClipmapResolution + texelX) * 4U;
+                const double ringOneElevation =
+                    ringOne.baseElevationMeters +
+                    static_cast<double>(decodeHalfFloatBits(ringOne.texelsHalfFloat[texelIndex]));
+                const double bareElevation =
+                    ringOne.baseElevationMeters + static_cast<double>(decodeHalfFloatBits(bareHalfs[0U]));
+                ringOneMaximumDeviationFromBareTerrainMeters =
+                    std::max(ringOneMaximumDeviationFromBareTerrainMeters, std::abs(ringOneElevation - bareElevation));
+            }
+        }
     }
 
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> flatRings{};
     SurfaceClipmapTrackingState flatTracking{};
     static_cast<void>(updateSurfaceClipmapRings(flatRings, flatTracking, probeFrame, rockCityPlanetRadiusMeters,
                                                 &flatRelief, nullptr, false));
-    double flatMinimumElevation = std::numeric_limits<double>::infinity();
-    double flatMaximumElevation = -std::numeric_limits<double>::infinity();
-    const auto& flatTexels = flatRings[0U].texelsHalfFloat;
-    for (std::size_t offset = 0U; offset < flatTexels.size(); offset += 4U) {
-        const double elevationMeters =
-            flatRings[0U].baseElevationMeters + static_cast<double>(decodeHalfFloatBits(flatTexels[offset]));
-        flatMinimumElevation = std::min(flatMinimumElevation, elevationMeters);
-        flatMaximumElevation = std::max(flatMaximumElevation, elevationMeters);
-    }
+    const double flatRingZeroSpanMeters = measureRingElevationSpanMeters(flatRings[0U]);
 
     // 2. Locate an open canyon floor corridor with a tall sandstone tower directly to the East (+8..+28 m) and verify
     //    low East sunlight casts a directional Ring 0 horizon shadow across that floor vs overhead sunlight.
@@ -352,17 +381,159 @@ struct SandstoneColumnProbe {
     const double shadowedFloorLuminance =
         computePatchMeanLuminance(shadowedRgb, target.widthPixels(), centerStartX, centerStartY, 64U, 64U);
 
-    const double ringZeroSpanMeters = ringZeroMaximumElevation - ringZeroMinimumElevation;
-    const double flatSpanMeters = flatMaximumElevation - flatMinimumElevation;
-    const bool clipmapPassed = ringZeroSpanMeters > flatSpanMeters + 12.0 && flatSpanMeters < 5.0 &&
-                               sunlitFloorLuminance > 35.0 && shadowedFloorLuminance < sunlitFloorLuminance * 0.65;
-    std::printf("  [rock-formations-gpu] clipmap-shadows ring0Span=%.2f m flatSpan=%.3f m floorLum(sunlit=%.2f "
-                "shadowed=%.2f)\n",
-                ringZeroSpanMeters, flatSpanMeters, sunlitFloorLuminance, shadowedFloorLuminance);
+    const bool ringOneRemainedBareTerrain = ringOneMaximumDeviationFromBareTerrainMeters <= 1.0e-3;
+    const bool clipmapPassed = ringZeroSpanMeters > flatRingZeroSpanMeters + 12.0 && flatRingZeroSpanMeters < 5.0 &&
+                               ringOneRemainedBareTerrain && sunlitFloorLuminance > 35.0 &&
+                               shadowedFloorLuminance < sunlitFloorLuminance * 0.65;
+    std::printf("  [rock-formations-gpu] clipmap-shadows ring0Span=%.2f m flat0Span=%.3f m ring1BareDev=%.4f m "
+                "floorLum(sunlit=%.2f shadowed=%.2f)\n",
+                ringZeroSpanMeters, flatRingZeroSpanMeters, ringOneMaximumDeviationFromBareTerrainMeters,
+                sunlitFloorLuminance, shadowedFloorLuminance);
     if (!clipmapPassed) {
-        std::fprintf(stderr, "[rock-formations-gpu] FAILED Ring 0/1 clipmap shadow casting contract.\n");
+        std::fprintf(stderr, "[rock-formations-gpu] FAILED Ring 0 clipmap shadow casting or Ring 1 isolation.\n");
     }
     return clipmapPassed;
+}
+
+[[nodiscard]] bool verifyCoastalTexelAndSlopedCanyonCulling() {
+    // 1. Submerged coastal water texel (solidBed = -10 m, waterSurface = 0 m) must NOT emit a phantom sea-cliff spike.
+    SurfaceRelief coastalRelief = buildRockCityGpuTestRelief(false, 21U);
+    auto coastalPlanetary = std::make_shared<PlanetarySurfaceRelief>(*coastalRelief.planetaryCells);
+    const std::size_t cellCount = coastalPlanetary->cellElevationsMeters.size();
+    coastalPlanetary->cellElevationsMeters.assign(cellCount, -10.0);
+    coastalPlanetary->cellHorizonElevationsMeters.assign(cellCount, -10.0);
+    coastalPlanetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-10.0));
+    coastalPlanetary->hasAuthoritativeSurfaceWater = true;
+    coastalPlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 10.0f);
+    coastalPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    coastalPlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 2.5f);
+    coastalPlanetary->processFields.cellCarbonateThicknessMeters.assign(cellCount, 120.0f);
+    coastalPlanetary->processFields.cellSedimentLithificationFraction.assign(cellCount, 0.90f);
+    coastalPlanetary->processFields.cellTopographicReliefSlope.assign(cellCount, 0.12f);
+    coastalPlanetary->processFields.deformation.topographicGradientEast.assign(cellCount, 0.12f);
+    refreshPlanetarySurfaceReliefBounds(*coastalPlanetary);
+    coastalRelief.planetaryCells = coastalPlanetary;
+
+    const SurfaceExplorer coastalProbe = makeRockCityExplorer({0.0, 0.0}, 10.0, 0.0, 0.0, true);
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    double maximumCoastalSampledElevationMeters = -1.0e6;
+    for (int sampleZ = -4; sampleZ <= 4; ++sampleZ) {
+        for (int sampleX = -4; sampleX <= 4; ++sampleX) {
+            std::array<std::uint16_t, 4U> halfs{};
+            std::array<std::uint8_t, 4U> albedo{};
+            sampleSurfaceClipmapTexel(&coastalRelief, coastalPlanetary.get(), nullptr, false, coastalProbe,
+                                      rockCityPlanetRadiusMeters,
+                                      {static_cast<double>(sampleX) * 4.0, static_cast<double>(sampleZ) * 4.0}, 0.0,
+                                      hint, halfs.data(), albedo.data(), nullptr, nullptr, false, 4.0, true);
+            maximumCoastalSampledElevationMeters =
+                std::max(maximumCoastalSampledElevationMeters, static_cast<double>(decodeHalfFloatBits(halfs[0U])));
+        }
+    }
+    const bool submergedCoastalSafe = maximumCoastalSampledElevationMeters <= 0.25;
+
+    // 2. Sloped canyon frustum culling: observer at canyon bottom looking up at an elevated rim 140 m East (+85 m high)
+    //    must keep rim tiles inside the frustum both before first build and after cache residency.
+    constexpr double canyonPlanetRadiusMeters = 20'000.0;
+    const auto canyonGrid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, canyonPlanetRadiusMeters);
+    SurfaceRelief canyonRelief = buildRockCityGpuTestRelief(true, 22U);
+    auto canyonPlanetary = std::make_shared<PlanetarySurfaceRelief>(*canyonRelief.planetaryCells);
+    canyonPlanetary->grid = canyonGrid;
+    canyonPlanetary->referenceRadiusMeters = canyonPlanetRadiusMeters;
+    const std::size_t canyonCellCount = canyonGrid->totalCellCount;
+    canyonPlanetary->cellElevationsMeters.resize(canyonCellCount);
+    canyonPlanetary->cellHorizonElevationsMeters.resize(canyonCellCount);
+    canyonPlanetary->cellColumns.resize(canyonCellCount);
+    for (std::size_t index = 0U; index < canyonCellCount; ++index) {
+        const double elevation = 100.0 + 12'000.0 * canyonGrid->cellDirections[index].coordinateX;
+        canyonPlanetary->cellElevationsMeters[index] = elevation;
+        canyonPlanetary->cellHorizonElevationsMeters[index] = elevation;
+        canyonPlanetary->cellColumns[index] = makeSurfaceVoxelColumn(elevation);
+    }
+    auto resizeProcessField = [canyonCellCount](auto& vector, auto value) {
+        vector.assign(canyonCellCount, value);
+    };
+    resizeProcessField(canyonPlanetary->cellSurfaceTemperaturesKelvin, 286.0f);
+    resizeProcessField(canyonPlanetary->cellMatteAlbedoRgb, glm::vec3{0.34f, 0.29f, 0.22f});
+    resizeProcessField(canyonPlanetary->cellPlasticDamages, 0.42f);
+    resizeProcessField(canyonPlanetary->cellLiquidMassFractions, 0.0f);
+    auto& fields = canyonPlanetary->processFields;
+    resizeProcessField(fields.deformation.felsicSilicateFraction, 0.72f);
+    resizeProcessField(fields.deformation.crustalThicknessMeters, 35'000.0f);
+    resizeProcessField(fields.deformation.maximumIncidentEdgeDamage, 0.42f);
+    resizeProcessField(fields.deformation.signedConvergencePerSecond, 0.0f);
+    resizeProcessField(fields.deformation.deviatoricShearRatePerSecond, 0.0f);
+    resizeProcessField(fields.deformation.principalStrikeEast, 1.0f);
+    resizeProcessField(fields.deformation.principalStrikeNorth, 0.0f);
+    resizeProcessField(fields.deformation.scarpPolarityCrossStrike, 0.0f);
+    resizeProcessField(fields.deformation.topographicGradientEast, 0.60f);
+    resizeProcessField(fields.deformation.topographicGradientNorth, 0.0f);
+    resizeProcessField(fields.cellSurfaceIronMassFraction, 0.0f);
+    resizeProcessField(fields.cellBasaltFreshness, 0.0f);
+    resizeProcessField(fields.cellCoarseSiliciclasticThicknessMeters, 180.0f);
+    resizeProcessField(fields.cellFineSiliciclasticThicknessMeters, 15.0f);
+    resizeProcessField(fields.cellCarbonateThicknessMeters, 0.0f);
+    resizeProcessField(fields.cellEvaporiteThicknessMeters, 0.0f);
+    resizeProcessField(fields.cellSedimentLithificationFraction, 0.90f);
+    resizeProcessField(fields.cellMaficVolcanicEdificeThicknessMeters, 0.0f);
+    resizeProcessField(fields.cellFelsicVolcanicEdificeThicknessMeters, 0.0f);
+    resizeProcessField(fields.cellGlacialErosionDepthMeters, 0.0f);
+    resizeProcessField(fields.cellTopographicReliefSlope, 0.60f);
+    resizeProcessField(fields.cellTopographicLaplacianPerMeter, 0.0f);
+    resizeProcessField(fields.cellDrainageAreaRatio, 1.0f);
+    resizeProcessField(fields.drainage.grossPrecipitationMetersPerSecond, 2.0e-8f);
+    resizeProcessField(fields.drainage.budykoAridityIndex, 1.0f);
+    resizeProcessField(fields.drainage.runoffDischargeCubicMetersPerSecond, 0.0f);
+    resizeProcessField(fields.drainage.closedBasinEvaporiteIndex, 0.0f);
+    resizeProcessField(fields.drainage.equilibriumSnowIceFraction, 0.0f);
+    resizeProcessField(fields.drainage.equilibriumGlacierFraction, 0.0f);
+    resizeProcessField(fields.drainage.downhillFlowEast, 1.0f);
+    resizeProcessField(fields.drainage.downhillFlowNorth, 0.0f);
+    resizeProcessField(fields.aeolian.sandAccumulationPotential, 0.0f);
+    resizeProcessField(fields.aeolian.deflationLagPotential, 0.0f);
+    resizeProcessField(fields.aeolian.aerodynamicDragLengthMeters, 0.2f);
+    resizeProcessField(fields.surfaceWind.windSpeedTenMetersPerSecond, 4.0f);
+    resizeProcessField(fields.surfaceWind.windEastMetersPerSecond, 4.0f);
+    resizeProcessField(fields.surfaceWind.windNorthMetersPerSecond, 0.0f);
+    refreshPlanetarySurfaceReliefBounds(*canyonPlanetary);
+    canyonRelief.planetaryCells = canyonPlanetary;
+
+    SurfaceExplorer canyonExplorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
+    canyonExplorer.flying = false;
+    canyonExplorer.altitudeMeters = 0.0;
+    canyonExplorer.yawRadians = 0.5 * std::numbers::pi;
+    canyonExplorer.pitchRadians = 0.52;
+    const SurfaceExplorerView canyonView =
+        readSurfaceExplorerView(canyonExplorer, canyonPlanetRadiusMeters, &canyonRelief);
+    RockFormationMeshCache cullingCache{512U};
+    std::vector<RockFormationTileKey> coldSelectedKeys;
+    const double tangentHalfAngle = std::tan(0.5 * 62.0 * std::numbers::pi / 180.0);
+    selectVisibleRockFormationTileKeys(canyonExplorer, canyonView, canyonPlanetRadiusMeters, 16.0 / 9.0,
+                                       tangentHalfAngle, *canyonPlanetary, 22U, cullingCache, 512U, coldSelectedKeys);
+    bool foundHighRimCold = false;
+    RockFormationTileKey rimTileKey{};
+    for (const RockFormationTileKey& key : coldSelectedKeys) {
+        if (key.tileIndexX >= 7) {
+            foundHighRimCold = true;
+            rimTileKey = key;
+            break;
+        }
+    }
+    bool foundHighRimResident = false;
+    if (foundHighRimCold) {
+        static_cast<void>(cullingCache.acquireTileSynchronously(canyonExplorer, *canyonPlanetary,
+                                                                canyonPlanetRadiusMeters, rimTileKey));
+        std::vector<RockFormationTileKey> warmSelectedKeys;
+        selectVisibleRockFormationTileKeys(canyonExplorer, canyonView, canyonPlanetRadiusMeters, 16.0 / 9.0,
+                                           tangentHalfAngle, *canyonPlanetary, 22U, cullingCache, 512U,
+                                           warmSelectedKeys);
+        foundHighRimResident = std::ranges::find(warmSelectedKeys, rimTileKey) != warmSelectedKeys.end();
+    }
+    const bool passed = submergedCoastalSafe && foundHighRimCold && foundHighRimResident;
+    std::printf("  [rock-formations-gpu] coastal-and-canyon-culling %s submergedMax=%.3f m coldRim=%d warmRim=%d\n",
+                passed ? "PASS" : "FAIL", maximumCoastalSampledElevationMeters, foundHighRimCold ? 1 : 0,
+                foundHighRimResident ? 1 : 0);
+    return passed;
 }
 
 [[nodiscard]] bool verifySubmissionRollbackAndStreaming(render::device::GraphicsDevice& graphicsDevice,
@@ -380,19 +551,19 @@ struct SandstoneColumnProbe {
 
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, viewExplorer.chartMeters, viewExplorer.altitudeMeters);
-    PlanetSurfaceDrawOptions syncOptions{};
-    syncOptions.daylightEnabled = true;
-    syncOptions.allowProgressiveChunkStreaming = false;
-    syncOptions.exposureAdaptationDeltaSeconds = 0.0f;
-    syncOptions.depthTargetWidthPixels = target.widthPixels();
-    syncOptions.depthTargetHeightPixels = target.heightPixels();
+    PlanetSurfaceDrawOptions synchronousOptions{};
+    synchronousOptions.daylightEnabled = true;
+    synchronousOptions.allowProgressiveChunkStreaming = false;
+    synchronousOptions.exposureAdaptationDeltaSeconds = 0.0f;
+    synchronousOptions.depthTargetWidthPixels = target.widthPixels();
+    synchronousOptions.depthTargetHeightPixels = target.heightPixels();
     const float aspectRatio = static_cast<float>(target.widthPixels()) / static_cast<float>(target.heightPixels());
 
     auto* canceledCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (canceledCommands == nullptr ||
         !rollbackRenderer.draw(canceledCommands, target.colorTexture(), target.depthTexture(), skyTextures,
                                viewExplorer, stream, rockCityPlanetRadiusMeters, aspectRatio, skyLayout,
-                               &sandstoneRelief, syncOptions)) {
+                               &sandstoneRelief, synchronousOptions)) {
         if (canceledCommands != nullptr) {
             SDL_CancelGPUCommandBuffer(canceledCommands);
         }
@@ -554,9 +725,10 @@ bool verifyRockFormationsGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    // 3. Ring 0/1 clipmap shadow injection & directional solar floor shadow check.
+    // 3. Ring 0 clipmap shadow injection, Ring 1 isolation, coastal submerged safety, and sloped-canyon culling.
     if (!verifyClipmapRingZeroInjectionAndShadows(graphicsDevice, inspectionTarget, renderer, skyTextures,
-                                                  sandstoneRelief, flatRelief)) {
+                                                  sandstoneRelief, flatRelief) ||
+        !verifyCoastalTexelAndSlopedCanyonCulling()) {
         return false;
     }
 

@@ -1,9 +1,13 @@
+// Cohesive surface aim-teleport verification suite (285 lines): covers open-sky miss, distant hill landing, mountain
+// flight altitude preservation, high-atmosphere straight-down landings, long-range reanchoring, ocean/rock-pillar
+// safety, and 60-degree steep-cliff walking footprint clearance.
 #include "surface-explorer/SurfaceAimTeleportTests.hpp"
 
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
+#include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
@@ -238,11 +242,43 @@ bool checkSurfaceAimTeleport() {
         return false;
     }
 
+    // 7. Steep 60-degree cliff walking aim-teleport must clear the full cylinder footprint by >= 0.35 m.
+    constexpr double steepCliffRadiusMeters = 5'000.0;
+    const SurfaceRelief steepCliffRelief = makeSlopedRelief(steepCliffRadiusMeters, 100.0, 9'000.0);
+    SurfaceExplorer steepWalker = placeSurfaceExplorer(glm::normalize(glm::dvec3{0.08, 0.0, 1.0}));
+    settleSurfaceLanding(steepWalker, steepCliffRadiusMeters, steepCliffRelief);
+    steepWalker.flying = false;
+    steepWalker.yawRadians = 0.5 * std::numbers::pi;
+    steepWalker.pitchRadians = 20.0 * degreesToRadians;
+    const auto steepCliffDestination =
+        resolveSurfaceAimTeleport(steepWalker, &steepCliffRelief, steepCliffRadiusMeters);
+    if (!steepCliffDestination) {
+        std::fprintf(stderr, "[FAIL] SurfaceAimTeleportTests: 60-degree steep cliff ray missed\n");
+        return false;
+    }
+    const SurfaceExplorer steepDestinationExplorer =
+        relocateSurfaceAimExplorer(steepWalker, steepCliffDestination->unitDirection, steepCliffRadiusMeters,
+                                   &steepCliffRelief, steepCliffDestination->requiresLongRangeReanchor);
+    const double steepFootprintMaximumMeters = detail::computeContinuousFootprintMaximumElevationMeters(
+        steepDestinationExplorer, steepCliffRadiusMeters, steepCliffRelief);
+    const double steepCenterGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(steepDestinationExplorer, steepCliffRadiusMeters, &steepCliffRelief);
+    if (!(steepFootprintMaximumMeters > steepCenterGroundMeters + 0.45) ||
+        !(steepCliffDestination->targetFeetElevationMeters >= steepFootprintMaximumMeters + 0.35 - 1.0e-5)) {
+        std::fprintf(stderr,
+                     "[FAIL] SurfaceAimTeleportTests: steep cliff footprint penetration (center=%.3f footprintMax=%.3f "
+                     "targetFeet=%.3f)\n",
+                     steepCenterGroundMeters, steepFootprintMaximumMeters,
+                     steepCliffDestination->targetFeetElevationMeters);
+        return false;
+    }
+
     std::printf("[surface-aim-teleport] PASS skyMiss=ok walkHill=%.1fm(d=%.1fm) mountainFlyAlt=%.1fm "
-                "highAtmoAlt=%.1fm longRangeDist=%.1fm oceanSupport=%.2fm rockPillar=ok\n",
+                "highAtmoAlt=%.1fm longRangeDist=%.1fm oceanSupport=%.2fm steepFootprintDelta=%.2fm rockPillar=ok\n",
                 walkDestination->hitSupportElevationMeters, walkDestination->rayHitDistanceMeters,
                 mountainDestination->targetAltitudeMeters, highAtmosphereHit->targetAltitudeMeters,
-                longRangeDestination->rayHitDistanceMeters, oceanDestination->hitSupportElevationMeters);
+                longRangeDestination->rayHitDistanceMeters, oceanDestination->hitSupportElevationMeters,
+                steepFootprintMaximumMeters - steepCenterGroundMeters);
     return true;
 }
 

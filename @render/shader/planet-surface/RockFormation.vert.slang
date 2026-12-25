@@ -75,7 +75,6 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float3 emissionRadiance = surfaceTemperatureKelvin > kBlackbodyVisibilityStartKelvin
         ? (computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * referenceSilicateThermalEmissivity)
         : float3(0.0, 0.0, 0.0);
-    const float verticalSign = unitNormalChart.y >= 0.0 ? 1.0 : -1.0;
 
     PlanetSurfaceVertexOutput output;
     output.clipPosition =
@@ -83,8 +82,7 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.radialNormal = curvedNormalUnit;
     output.surfaceOffsetFromEyeMeters = projectedPointMeters - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
-    output.materialCoordinatesMeters =
-        float3(chartMeters.x, elevationMeters - verticalSign * (0.5 / float(uniforms.surfaceGrid.z)), chartMeters.y);
+    output.materialCoordinatesMeters = float3(chartMeters.x, elevationMeters, chartMeters.y);
     output.matteAlbedoAndOcclusion = float4(unpackSurfaceMatteAlbedo(packedAlbedoWord), roofOcclusion);
     output.liquidWaterAndGrainScale = float2(0.0, unpackSurfaceMineralGrainScale(packedTemperatureWord));
     output.surfaceOpticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);

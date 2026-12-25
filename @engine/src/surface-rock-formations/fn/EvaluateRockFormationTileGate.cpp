@@ -144,7 +144,18 @@ RockFormationProvinceWeights sampleRockFormationProvinceAtChartPoint(
     if (!triangleMayActivateRockFormations(planetary, located.vertexCellIndices)) {
         return {};
     }
-    return evaluateRockFormationPointContext(planetary, located, surfaceDirectionUnit).provinceWeights;
+    double overrideElevation = -1.0e30;
+    if (planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust) {
+        double sampledElevation = 0.0;
+        const auto elevationSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            planetary, surfaceDirectionUnit, hintTriangleIndexInOut, &sampledElevation, nullptr, nullptr, true,
+            singleTriangleRegion);
+        overrideElevation = elevationSample.oceanSurfaceDecomposition.hasWater
+                                ? elevationSample.oceanSurfaceDecomposition.solidBedElevationMeters
+                                : sampledElevation;
+    }
+    return evaluateRockFormationPointContext(planetary, located, surfaceDirectionUnit, overrideElevation)
+        .provinceWeights;
 }
 
 bool doesRockFormationTileActivate(const surfaceExplorer::SurfaceExplorer& explorer,
@@ -161,12 +172,17 @@ bool doesRockFormationTileActivate(const surfaceExplorer::SurfaceExplorer& explo
     }
     std::uint32_t hint =
         hintTriangleIndexInOut != nullptr ? *hintTriangleIndexInOut : surfaceExplorer::invalidDelaunayTriangleHint;
-    constexpr std::array<glm::dvec2, 5U> probeOffsets{{
-        {0.5 * rockFormationTileSizeMeters, 0.5 * rockFormationTileSizeMeters},
+    constexpr double halfTileSizeMeters = 0.5 * rockFormationTileSizeMeters;
+    constexpr std::array<glm::dvec2, 9U> probeOffsets{{
+        {halfTileSizeMeters, halfTileSizeMeters},
         {0.0, 0.0},
         {rockFormationTileSizeMeters, 0.0},
         {0.0, rockFormationTileSizeMeters},
         {rockFormationTileSizeMeters, rockFormationTileSizeMeters},
+        {halfTileSizeMeters, 0.0},
+        {halfTileSizeMeters, rockFormationTileSizeMeters},
+        {0.0, halfTileSizeMeters},
+        {rockFormationTileSizeMeters, halfTileSizeMeters},
     }};
     bool active = false;
     for (const glm::dvec2& offset : probeOffsets) {

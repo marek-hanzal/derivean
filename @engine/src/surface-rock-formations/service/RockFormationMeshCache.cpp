@@ -3,6 +3,7 @@
 #include "surface-rock-formations/fn/BuildRockFormationTileMesh.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 namespace derivean::engine::surfaceRockFormations {
@@ -70,7 +71,7 @@ std::shared_ptr<const RockFormationTileMesh> RockFormationMeshCache::findResiden
     return iterator != keyLookup_.end() ? iterator->second->mesh : nullptr;
 }
 
-std::shared_ptr<const RockFormationTileMesh> RockFormationMeshCache::acquireTileSync(
+std::shared_ptr<const RockFormationTileMesh> RockFormationMeshCache::acquireTileSynchronously(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, const RockFormationTileKey& tileKey) {
     std::uint64_t observedGeneration = 0U;
@@ -105,6 +106,8 @@ std::vector<std::shared_ptr<const RockFormationTileMesh>> RockFormationMeshCache
     std::vector<RockFormationTileKey> tilesToBuild;
     tilesToBuild.reserve(maximumNewBuildsThisFrame);
 
+    std::unordered_set<RockFormationTileKey, RockFormationTileKeyHash> seenRequestedKeys;
+    seenRequestedKeys.reserve(requestedTiles.size());
     std::uint64_t observedGeneration = 0U;
     std::size_t totalMissingCount = 0U;
     {
@@ -113,6 +116,9 @@ std::vector<std::shared_ptr<const RockFormationTileMesh>> RockFormationMeshCache
         for (const RockFormationTileKey& rawKey : requestedTiles) {
             RockFormationTileKey normalizedKey = rawKey;
             normalizedKey.planetRevision = planetRevision;
+            if (!seenRequestedKeys.insert(normalizedKey).second) {
+                continue;
+            }
             if (const auto iterator = keyLookup_.find(normalizedKey); iterator != keyLookup_.end()) {
                 leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
                                                  iterator->second);
@@ -122,8 +128,7 @@ std::vector<std::shared_ptr<const RockFormationTileMesh>> RockFormationMeshCache
                 continue;
             }
             ++totalMissingCount;
-            if (tilesToBuild.size() < static_cast<std::size_t>(maximumNewBuildsThisFrame) &&
-                std::ranges::find(tilesToBuild, normalizedKey) == tilesToBuild.end()) {
+            if (tilesToBuild.size() < static_cast<std::size_t>(maximumNewBuildsThisFrame)) {
                 tilesToBuild.push_back(normalizedKey);
             }
         }

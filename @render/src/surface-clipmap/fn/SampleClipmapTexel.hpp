@@ -145,14 +145,18 @@ inline void sampleSurfaceClipmapTexel(
         const auto located = locatePlanetaryDelaunayTriangleWithHint(*planetary, direction, hintTriangleIndex, true,
                                                                      singleTriangleRegion);
         if (engine::surfaceRockFormations::triangleMayActivateRockFormations(*planetary, located.vertexCellIndices)) {
+            const double rockFormationFloorElevationMeters = oceanSurfaceDecomposition.hasWater
+                                                                 ? oceanSurfaceDecomposition.solidBedElevationMeters
+                                                                 : elevationMeters;
             const auto pointContext = engine::surfaceRockFormations::evaluateRockFormationPointContext(
-                *planetary, located, direction, elevationMeters);
+                *planetary, located, direction, rockFormationFloorElevationMeters);
             if (pointContext.provinceWeights.hasActiveFormation()) {
                 const glm::dvec2 strikeAxisChart = engine::surfaceRockFormations::projectStrikeDirectionToChartBasis(
                     explorer, radiusMeters, chartMeters, direction, pointContext.provinceWeights.strikeEast,
                     pointContext.provinceWeights.strikeNorth);
                 const double topEnvelopeMeters = engine::surfaceRockFormations::evaluateRockFormationTopEnvelopeMeters(
-                    chartMeters, elevationMeters, pointContext.provinceWeights, strikeAxisChart, planetary->planetSeed);
+                    chartMeters, rockFormationFloorElevationMeters, pointContext.provinceWeights, strikeAxisChart,
+                    planetary->planetSeed);
                 if (std::isfinite(topEnvelopeMeters)) {
                     elevationMeters = std::max(elevationMeters, topEnvelopeMeters);
                 }

@@ -14,19 +14,35 @@ namespace derivean::engine::surfaceRockFormations {
 struct PreparedSandstonePillarColumn {
     double localStrikeMeters = 0.0;
     double localCrossMeters = 0.0;
+    double roofElevationMeters = 0.0;
     double pillarHeightMeters = 0.0;
     double capHalfStrikeMeters = 0.0;
     double capHalfCrossMeters = 0.0;
     double waistHalfStrikeMeters = 0.0;
+    double cornerRadiusMeters = 0.55;
     double horizontalLowerBoundMeters = 100.0;
-    double sinBeddingPhaseOne = 0.0;
-    double cosBeddingPhaseOne = 1.0;
-    double sinBeddingPhaseTwo = 0.0;
-    double cosBeddingPhaseTwo = 1.0;
-    double bridgeLocalCrossMeters = 0.0;
-    double bridgeTopMeters = 0.0;
-    double bridgeArchCrownMeters = 0.0;
-    bool hasBridge = false;
+    double sineBeddingPhaseOne = 0.0;
+    double cosineBeddingPhaseOne = 1.0;
+    double sineBeddingPhaseTwo = 0.0;
+    double cosineBeddingPhaseTwo = 1.0;
+    double lobeAmplitudeTwoMeters = 0.0;
+    double cosineLobePhaseTwo = 1.0;
+    double sineLobePhaseTwo = 0.0;
+    double lobeAmplitudeFourMeters = 0.0;
+    double cosineLobePhaseFour = 1.0;
+    double sineLobePhaseFour = 0.0;
+    double overhangStrength = 0.0;
+};
+
+struct PreparedSandstoneBridgeColumn {
+    double localAlongMeters = 0.0;
+    double localAcrossMeters = 0.0;
+    glm::dvec2 spanAxisChart{1.0, 0.0};
+    double halfLengthMeters = 0.0;
+    double halfWidthMeters = 0.0;
+    double deckElevationMeters = 0.0;
+    double archBaseElevationMeters = 0.0;
+    double horizontalLowerBoundMeters = 100.0;
 };
 
 struct PreparedRockFormationColumn {
@@ -35,11 +51,14 @@ struct PreparedRockFormationColumn {
     RockFormationProvinceWeights provinceWeights{};
     glm::dvec2 strikeAxisChart{1.0, 0.0};
     std::uint64_t planetSeed = 0U;
-    double sandstoneOverhangGate = 0.0;
     bool sandstoneActive = false;
     bool karstActive = false;
     bool seaCliffActive = false;
+    std::uint32_t sandstonePillarCount = 0U;
+    std::uint32_t sandstoneBridgeCount = 0U;
+    double minimumSandstoneHorizontalBoundMeters = 100.0;
     std::array<PreparedSandstonePillarColumn, 4U> sandstonePillars{};
+    std::array<PreparedSandstoneBridgeColumn, 2U> sandstoneBridges{};
 };
 
 [[nodiscard]] PreparedRockFormationColumn prepareRockFormationColumn(
@@ -55,12 +74,6 @@ struct PreparedRockFormationColumn {
                                                                              double floorElevationOffsetMeters,
                                                                              double baseElevationMeters) noexcept;
 
-// Evaluates the outward unit gradient normal directly from a prepared column using optional local basal floor slope.
-[[nodiscard]] glm::dvec3 evaluatePreparedRockFormationColumnUnitNormal(const PreparedRockFormationColumn& column,
-                                                                       double baseElevationMeters,
-                                                                       double floorSlopeEast = 0.0,
-                                                                       double floorSlopeSouth = 0.0) noexcept;
-
 // Evaluates the continuous multi-valued 3D signed distance field (< 0.0 solid rock, > 0.0 air) for sandstone rock
 // cities, humid karst towers/arches, and wave-cut sea-cliff notches/arches seated onto basalFloorElevationMeters.
 [[nodiscard]] double evaluateRockFormationSignedDistanceMeters(glm::dvec3 chartPositionMeters,
@@ -69,14 +82,7 @@ struct PreparedRockFormationColumn {
                                                                glm::dvec2 strikeAxisChart,
                                                                std::uint64_t planetSeed) noexcept;
 
-// Evaluates the outward unit gradient normal via central differences (epsilon = 0.08 m) for Hermite dual contouring.
-[[nodiscard]] glm::dvec3 evaluateRockFormationSignedDistanceNormal(glm::dvec3 chartPositionMeters,
-                                                                   double basalFloorElevationMeters,
-                                                                   const RockFormationProvinceWeights& provinceWeights,
-                                                                   glm::dvec2 strikeAxisChart,
-                                                                   std::uint64_t planetSeed) noexcept;
-
-// Fast maximum solid rock elevation at (chartEast, chartSouth) for SurfaceLightingClipmap Ring 0/1 shadow casting.
+// Conservative maximum solid rock elevation at (chartEast, chartSouth) for SurfaceLightingClipmap Ring 0 shadows.
 [[nodiscard]] double evaluateRockFormationTopEnvelopeMeters(glm::dvec2 chartPositionMeters,
                                                             double basalFloorElevationMeters,
                                                             const RockFormationProvinceWeights& provinceWeights,

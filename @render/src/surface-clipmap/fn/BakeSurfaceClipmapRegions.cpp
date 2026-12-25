@@ -52,15 +52,15 @@ void refreshRingEmissionFlags(std::span<const SurfaceClipmapGridRegionTask> task
     }
 }
 
-// Conservative per-tile rock-formation gate on Ring 0 and Ring 1 only: returns false in ~5 ns outside active provinces
-// via SingleDelaunayTriangleRegion so inactive regions incur zero per-texel SDF evaluation cost.
+// Conservative per-tile rock-formation gate on Ring 0 only (+-256 m matching the 3D mesh range): returns false in ~5 ns
+// outside active provinces via SingleDelaunayTriangleRegion so inactive regions incur zero per-texel SDF cost.
 [[nodiscard]] bool clipmapTileMayHaveRockFormations(
     std::uint32_t ringIndex, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, glm::dvec2 minimumChartMeters,
     glm::dvec2 maximumChartMeters, std::uint32_t& hintTriangleIndex,
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTriangle) noexcept {
     using namespace engine::surfaceRockFormations;
-    if (ringIndex > 1U || planetary == nullptr || !planetary->processFields.valid ||
+    if (ringIndex != 0U || planetary == nullptr || !planetary->processFields.valid ||
         !planetary->processFields.hasActiveMultiscaleLandforms || !(radiusMeters > 0.0)) {
         return false;
     }
@@ -68,35 +68,18 @@ void refreshRingEmissionFlags(std::span<const SurfaceClipmapGridRegionTask> task
         !triangleMayActivateRockFormations(*planetary, activeSingleTriangle->vertexCellIndices)) {
         return false;
     }
-    if (ringIndex == 0U) {
-        const int minimumTileX = static_cast<int>(std::floor(minimumChartMeters.x / rockFormationTileSizeMeters));
-        const int maximumTileX =
-            static_cast<int>(std::floor((maximumChartMeters.x - 1.0e-6) / rockFormationTileSizeMeters));
-        const int minimumTileZ = static_cast<int>(std::floor(minimumChartMeters.y / rockFormationTileSizeMeters));
-        const int maximumTileZ =
-            static_cast<int>(std::floor((maximumChartMeters.y - 1.0e-6) / rockFormationTileSizeMeters));
-        for (int tileZ = minimumTileZ; tileZ <= maximumTileZ; ++tileZ) {
-            for (int tileX = minimumTileX; tileX <= maximumTileX; ++tileX) {
-                const glm::dvec2 tileOrigin{static_cast<double>(tileX) * rockFormationTileSizeMeters,
-                                            static_cast<double>(tileZ) * rockFormationTileSizeMeters};
-                if (doesRockFormationTileActivate(explorer, *planetary, radiusMeters, tileOrigin, &hintTriangleIndex,
-                                                  activeSingleTriangle)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-    for (int sampleZ = 0; sampleZ < 3; ++sampleZ) {
-        const double chartZ =
-            minimumChartMeters.y + 0.5 * static_cast<double>(sampleZ) * (maximumChartMeters.y - minimumChartMeters.y);
-        const double originZ = std::floor(chartZ / rockFormationTileSizeMeters) * rockFormationTileSizeMeters;
-        for (int sampleX = 0; sampleX < 3; ++sampleX) {
-            const double chartX = minimumChartMeters.x +
-                                  0.5 * static_cast<double>(sampleX) * (maximumChartMeters.x - minimumChartMeters.x);
-            const double originX = std::floor(chartX / rockFormationTileSizeMeters) * rockFormationTileSizeMeters;
-            if (doesRockFormationTileActivate(explorer, *planetary, radiusMeters, {originX, originZ},
-                                              &hintTriangleIndex, activeSingleTriangle)) {
+    const int minimumTileX = static_cast<int>(std::floor(minimumChartMeters.x / rockFormationTileSizeMeters));
+    const int maximumTileX =
+        static_cast<int>(std::floor((maximumChartMeters.x - 1.0e-6) / rockFormationTileSizeMeters));
+    const int minimumTileZ = static_cast<int>(std::floor(minimumChartMeters.y / rockFormationTileSizeMeters));
+    const int maximumTileZ =
+        static_cast<int>(std::floor((maximumChartMeters.y - 1.0e-6) / rockFormationTileSizeMeters));
+    for (int tileZ = minimumTileZ; tileZ <= maximumTileZ; ++tileZ) {
+        for (int tileX = minimumTileX; tileX <= maximumTileX; ++tileX) {
+            const glm::dvec2 tileOrigin{static_cast<double>(tileX) * rockFormationTileSizeMeters,
+                                        static_cast<double>(tileZ) * rockFormationTileSizeMeters};
+            if (doesRockFormationTileActivate(explorer, *planetary, radiusMeters, tileOrigin, &hintTriangleIndex,
+                                              activeSingleTriangle)) {
                 return true;
             }
         }

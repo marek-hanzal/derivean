@@ -171,8 +171,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
 
     if (hasSurfaceGeometry) {
-        SDL_BindGPUGraphicsPipeline(renderPass,
-                                    useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
         inputs.surfaceClipmap->bind(renderPass);
         inputs.volumetricCloudNoise->bind(renderPass, 3U);
         inputs.oceanWaveFieldTextures->bind(renderPass, 5U);
@@ -182,6 +180,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 1U, &lookupUniforms, sizeof(lookupUniforms));
         }
         if (hasTerrainGeometry) {
+            SDL_BindGPUGraphicsPipeline(renderPass,
+                                        useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
             const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
             SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
             drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,

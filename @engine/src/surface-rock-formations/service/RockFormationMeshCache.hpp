@@ -36,7 +36,7 @@ class RockFormationMeshCache final {
     [[nodiscard]] std::shared_ptr<const RockFormationTileMesh> findResidentTile(
         const RockFormationTileKey& tileKey) const;
 
-    [[nodiscard]] std::shared_ptr<const RockFormationTileMesh> acquireTileSync(
+    [[nodiscard]] std::shared_ptr<const RockFormationTileMesh> acquireTileSynchronously(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
         double radiusMeters, const RockFormationTileKey& tileKey);
 
@@ -44,7 +44,7 @@ class RockFormationMeshCache final {
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
         double radiusMeters, std::uint64_t planetRevision, std::span<const RockFormationTileKey> requestedTiles,
         core::WorkQueue* workerQueue = nullptr,
-        std::uint32_t maximumNewBuildsThisFrame = rockFormationMaximumAsyncBuildsPerFrame,
+        std::uint32_t maximumNewBuildsThisFrame = rockFormationMaximumAsynchronousBuildsPerFrame,
         std::size_t* remainingUnbuiltCountOut = nullptr);
 
   private:

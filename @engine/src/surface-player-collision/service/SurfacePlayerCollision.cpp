@@ -232,7 +232,8 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
     refreshRockFormationCollisionBody(resources.world, resources.allocator, resources.rockFormationState, explorer,
                                       relief, radiusMeters, feetMeters, wasInvalidated);
     constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
-    const bool wasGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters;
+    const bool wasGrounded = explorer.grounded && (explorer.altitudeMeters <= maximumGroundedAltitudeMeters ||
+                                                   (!explorer.flying && explorer.radialVelocityMetersPerSecond <= 0.0));
     return stepJoltSurfaceCharacter(*resources.character, resources.allocator, explorer.flying, wasGrounded, feetMeters,
                                     horizontalMetersPerSecond, flightPitchMetersPerSecond, verticalMetersPerSecond,
                                     jumping, gravityMetersPerSecondSquared, seconds);

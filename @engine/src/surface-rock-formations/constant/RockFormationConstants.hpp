@@ -12,29 +12,29 @@ namespace derivean::engine::surfaceRockFormations {
 inline constexpr double rockFormationTileSizeMeters = 16.0;
 inline constexpr std::uint32_t rockFormationHorizontalGhostCellMargin = 1U;
 
-inline constexpr double rockFormationLodZeroCellSpacingMeters = 0.5;
-inline constexpr std::uint32_t rockFormationLodZeroInteriorCellsPerSide = 32U;
-inline constexpr double rockFormationLodZeroMaximumDistanceMeters = 96.0;
+inline constexpr double rockFormationLevelOfDetailZeroCellSpacingMeters = 0.5;
+inline constexpr std::uint32_t rockFormationLevelOfDetailZeroInteriorCellsPerSide = 32U;
+inline constexpr double rockFormationLevelOfDetailZeroMaximumDistanceMeters = 96.0;
 
-inline constexpr double rockFormationLodOneCellSpacingMeters = 1.0;
-inline constexpr std::uint32_t rockFormationLodOneInteriorCellsPerSide = 16U;
-inline constexpr double rockFormationLodOneMaximumDistanceMeters = 256.0;
+inline constexpr double rockFormationLevelOfDetailOneCellSpacingMeters = 1.0;
+inline constexpr std::uint32_t rockFormationLevelOfDetailOneInteriorCellsPerSide = 16U;
+inline constexpr double rockFormationLevelOfDetailOneMaximumDistanceMeters = 256.0;
 
 inline constexpr double rockFormationBaseBurialMeters = 1.5;
 inline constexpr double rockFormationMaximumHeightMeters = 30.0;
 inline constexpr double rockFormationVerticalGridMarginMeters = 2.0;
-inline constexpr std::uint32_t rockFormationMaximumVerticalCells = 128U;
+inline constexpr std::uint32_t rockFormationMaximumVerticalCells = 256U;
 
 inline constexpr std::uint32_t rockFormationHermiteBisectionIterations = 3U;
 inline constexpr double rockFormationCreaseSplitAngleDegrees = 38.0;
 inline constexpr double rockFormationNormalFiniteDifferenceStepMeters = 0.08;
 
 inline constexpr std::size_t rockFormationCacheMaximumResidentTiles = 64U;
-inline constexpr std::uint32_t rockFormationMaximumAsyncBuildsPerFrame = 2U;
+inline constexpr std::uint32_t rockFormationMaximumAsynchronousBuildsPerFrame = 2U;
 inline constexpr int rockFormationCollisionNeighborhoodReachTiles = 1;
 
 inline constexpr double rockFormationMinimumActiveProvinceWeight = 0.05;
-inline constexpr double rockFormationMinimumActiveHeightMeters = 0.5;
+inline constexpr double rockFormationMinimumActiveHeightMeters = 0.05;
 inline constexpr double rockFormationMoltenTemperatureCeilingKelvin = 1'100.0;
 inline constexpr double rockFormationMoltenLiquidFractionCeiling = 0.05;
 inline constexpr double rockFormationAbyssalWaterDepthSkipMeters = 510.0;
@@ -93,12 +93,12 @@ inline constexpr double seaCliffExposureLowerWeight = 0.35;
 inline constexpr double seaCliffExposureUpperWeight = 0.75;
 inline constexpr double seaCliffTemperatureLowerKelvin = 265.0;
 inline constexpr double seaCliffTemperatureUpperKelvin = 274.0;
-inline constexpr double seaCliffLittoralLowerStartMeters = -3.0;
+inline constexpr double seaCliffLittoralLowerStartMeters = -2.5;
 inline constexpr double seaCliffLittoralLowerEndMeters = 0.0;
-inline constexpr double seaCliffLittoralUpperStartMeters = 22.0;
-inline constexpr double seaCliffLittoralUpperEndMeters = 28.0;
+inline constexpr double seaCliffLittoralUpperStartMeters = 8.5;
+inline constexpr double seaCliffLittoralUpperEndMeters = 12.0;
 inline constexpr double seaCliffMinimumHeightMeters = 10.0;
-inline constexpr double seaCliffMaximumHeightMeters = 24.0;
+inline constexpr double seaCliffMaximumHeightMeters = 22.0;
 
 // Three-tap upward analytical signed-distance overhang ambient occlusion probe distances and weights.
 inline constexpr std::array<double, 3U> rockFormationOcclusionTapDistancesMeters{1.2, 3.2, 6.8};

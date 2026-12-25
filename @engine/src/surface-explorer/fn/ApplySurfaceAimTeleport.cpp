@@ -3,6 +3,7 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
@@ -47,8 +48,18 @@ constexpr double longRangeTeleportReanchorMeters = 5'000.0;
         destinationExplorer, radiusMeters, destinationExplorer.chartMeters, hitDirectionUnit,
         context.provinceWeights.strikeEast, context.provinceWeights.strikeNorth);
     constexpr double probeMeters = static_cast<double>(surfacePlayerRadiusMeters) + 0.04;
-    constexpr std::array<glm::dvec2, 5U> offsets{
-        {{0.0, 0.0}, {probeMeters, 0.0}, {-probeMeters, 0.0}, {0.0, probeMeters}, {0.0, -probeMeters}}};
+    constexpr double diagonalProbeMeters = probeMeters * 0.70710678118654752440;
+    constexpr std::array<glm::dvec2, 9U> offsets{{
+        {0.0, 0.0},
+        {probeMeters, 0.0},
+        {-probeMeters, 0.0},
+        {0.0, probeMeters},
+        {0.0, -probeMeters},
+        {diagonalProbeMeters, diagonalProbeMeters},
+        {diagonalProbeMeters, -diagonalProbeMeters},
+        {-diagonalProbeMeters, diagonalProbeMeters},
+        {-diagonalProbeMeters, -diagonalProbeMeters},
+    }};
     double maximumTopMeters = solidFloorElevationMeters;
     for (const glm::dvec2& offset : offsets) {
         const double topMeters = surfaceRockFormations::evaluateRockFormationTopEnvelopeMeters(
@@ -97,9 +108,18 @@ SurfaceAimTeleportDestination finalizeSurfaceAimTeleportDestination(const Surfac
                               glm::dot(destinationExplorer.up, explorer.up) < 1.0 - 1.0e-12;
 
     const double groundMeters = readSurfaceExplorerGroundElevationMeters(destinationExplorer, radiusMeters, relief);
+    double footprintMaximumMeters = groundMeters;
+    if (relief != nullptr) {
+        const double sampledFootprintMaximum =
+            detail::computeContinuousFootprintMaximumElevationMeters(destinationExplorer, radiusMeters, *relief);
+        if (std::isfinite(sampledFootprintMaximum)) {
+            footprintMaximumMeters = sampledFootprintMaximum;
+        }
+    }
     const double rockTopMeters = evaluateSurfaceAimRockSupportMeters(
         destinationExplorer, relief, radiusMeters, hitDirectionUnit, solidBedMeters, hintTriangleIndexInOut);
-    const double hitSupportMeters = std::max({groundMeters, sampledSupportMeters, rockTopMeters});
+    const double hitSupportMeters =
+        std::max({groundMeters, footprintMaximumMeters, sampledSupportMeters, rockTopMeters});
 
     double clearanceAboveSupportMeters = walkLandingClearanceMeters;
     if (explorer.flying) {

@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceRockFormations {
 
@@ -40,40 +39,37 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
         !std::isfinite(baseElevationMeters)) {
         return detail::inactiveRockFormationDistanceMeters;
     }
-    const double heightAboveFloorMeters =
-        (baseElevationMeters + chartOffsetMeters.y) - (column.basalFloorElevationMeters + floorElevationOffsetMeters);
+    const double elevationMeters = baseElevationMeters + chartOffsetMeters.y;
+    const double localFloorElevationMeters = column.basalFloorElevationMeters + floorElevationOffsetMeters;
+    const double heightAboveFloorMeters = elevationMeters - localFloorElevationMeters;
     if (heightAboveFloorMeters >
         column.provinceWeights.maximumFormationHeightMeters + rockFormationVerticalGridMarginMeters) {
         return heightAboveFloorMeters - column.provinceWeights.maximumFormationHeightMeters;
     }
 
     const glm::dvec2 horizontalOffset{chartOffsetMeters.x, chartOffsetMeters.z};
-    const double deltaStrike = glm::dot(horizontalOffset, column.strikeAxisChart);
-    const double deltaCross =
-        glm::dot(horizontalOffset, glm::dvec2{-column.strikeAxisChart.y, column.strikeAxisChart.x});
     const glm::dvec2 offsetChart = column.chartPositionMeters + horizontalOffset;
 
     double combinedDistance = detail::inactiveRockFormationDistanceMeters;
     if (column.sandstoneActive) {
         combinedDistance = detail::smoothMinimumMeters(
             combinedDistance,
-            detail::evaluatePreparedSandstoneDistanceMeters(column, heightAboveFloorMeters, deltaStrike, deltaCross),
+            detail::evaluatePreparedSandstoneDistanceMeters(column, elevationMeters, localFloorElevationMeters,
+                                                            horizontalOffset.x, horizontalOffset.y),
             0.35);
     }
     if (column.karstActive) {
         combinedDistance = detail::smoothMinimumMeters(
             combinedDistance,
-            detail::evaluateKarstTowerDistanceMeters(offsetChart, heightAboveFloorMeters, column.provinceWeights,
-                                                     column.strikeAxisChart, column.planetSeed),
+            detail::evaluateKarstTowerDistanceMeters(offsetChart, elevationMeters, localFloorElevationMeters,
+                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed),
             0.35);
     }
     if (column.seaCliffActive) {
-        const double waterAboveFloorMeters = column.provinceWeights.waterSurfaceElevationMeters -
-                                             (column.basalFloorElevationMeters + floorElevationOffsetMeters);
         combinedDistance =
             detail::smoothMinimumMeters(combinedDistance,
                                         detail::evaluateSeaCliffArchDistanceMeters(
-                                            offsetChart, heightAboveFloorMeters, waterAboveFloorMeters,
+                                            offsetChart, elevationMeters, localFloorElevationMeters,
                                             column.provinceWeights, column.strikeAxisChart, column.planetSeed),
                                         0.35);
     }
@@ -86,24 +82,6 @@ double evaluatePreparedRockFormationColumnSignedDistanceMeters(const PreparedRoc
     return evaluatePreparedRockFormationColumnOffsetDistanceMeters(column, {0.0, 0.0, 0.0}, 0.0, elevationMeters);
 }
 
-glm::dvec3 evaluatePreparedRockFormationColumnUnitNormal(const PreparedRockFormationColumn& column,
-                                                         double baseElevationMeters, double floorSlopeEast,
-                                                         double floorSlopeSouth) noexcept {
-    constexpr double step = rockFormationNormalFiniteDifferenceStepMeters;
-    const auto sampleOffset = [&](glm::dvec3 offsetMeters) noexcept {
-        const double floorOffset = offsetMeters.x * floorSlopeEast + offsetMeters.z * floorSlopeSouth;
-        return evaluatePreparedRockFormationColumnOffsetDistanceMeters(column, offsetMeters, floorOffset,
-                                                                       baseElevationMeters);
-    };
-    const glm::dvec3 gradient{
-        sampleOffset({step, 0.0, 0.0}) - sampleOffset({-step, 0.0, 0.0}),
-        sampleOffset({0.0, step, 0.0}) - sampleOffset({0.0, -step, 0.0}),
-        sampleOffset({0.0, 0.0, step}) - sampleOffset({0.0, 0.0, -step}),
-    };
-    const double length = glm::length(gradient);
-    return (std::isfinite(length) && length > 1.0e-10) ? (gradient / length) : glm::dvec3{0.0, 1.0, 0.0};
-}
-
 double evaluateRockFormationSignedDistanceMeters(glm::dvec3 chartPositionMeters, double basalFloorElevationMeters,
                                                  const RockFormationProvinceWeights& provinceWeights,
                                                  glm::dvec2 strikeAxisChart, std::uint64_t planetSeed) noexcept {
@@ -111,15 +89,6 @@ double evaluateRockFormationSignedDistanceMeters(glm::dvec3 chartPositionMeters,
         prepareRockFormationColumn({chartPositionMeters.x, chartPositionMeters.z}, basalFloorElevationMeters,
                                    provinceWeights, strikeAxisChart, planetSeed);
     return evaluatePreparedRockFormationColumnSignedDistanceMeters(column, chartPositionMeters.y);
-}
-
-glm::dvec3 evaluateRockFormationSignedDistanceNormal(glm::dvec3 chartPositionMeters, double basalFloorElevationMeters,
-                                                     const RockFormationProvinceWeights& provinceWeights,
-                                                     glm::dvec2 strikeAxisChart, std::uint64_t planetSeed) noexcept {
-    const PreparedRockFormationColumn column =
-        prepareRockFormationColumn({chartPositionMeters.x, chartPositionMeters.z}, basalFloorElevationMeters,
-                                   provinceWeights, strikeAxisChart, planetSeed);
-    return evaluatePreparedRockFormationColumnUnitNormal(column, chartPositionMeters.y);
 }
 
 double evaluateRockFormationTopEnvelopeMeters(glm::dvec2 chartPositionMeters, double basalFloorElevationMeters,
@@ -130,24 +99,41 @@ double evaluateRockFormationTopEnvelopeMeters(glm::dvec2 chartPositionMeters, do
     }
     const PreparedRockFormationColumn column = prepareRockFormationColumn(
         chartPositionMeters, basalFloorElevationMeters, provinceWeights, strikeAxisChart, planetSeed);
-    constexpr double probeStepMeters = 1.5;
-    const double upperLimit = std::min(provinceWeights.maximumFormationHeightMeters, rockFormationMaximumHeightMeters);
-    for (double heightMeters = upperLimit; heightMeters > 0.25; heightMeters -= probeStepMeters) {
-        if (evaluatePreparedRockFormationColumnSignedDistanceMeters(column, basalFloorElevationMeters + heightMeters) <
-            0.0) {
-            double lowHeight = heightMeters;
-            double highHeight = std::min(upperLimit + probeStepMeters, heightMeters + probeStepMeters);
-            for (int iteration = 0; iteration < 3; ++iteration) {
-                const double midHeight = 0.5 * (lowHeight + highHeight);
+    if (!column.sandstoneActive && !column.karstActive && !column.seaCliffActive) {
+        return basalFloorElevationMeters;
+    }
+    if (!column.karstActive && !column.seaCliffActive && column.minimumSandstoneHorizontalBoundMeters > 0.50) {
+        return basalFloorElevationMeters;
+    }
+
+    const double upperLimitMeters =
+        std::min(provinceWeights.maximumFormationHeightMeters, rockFormationMaximumHeightMeters) + 0.50;
+    double heightMeters = upperLimitMeters;
+    double previousAirHeightMeters = upperLimitMeters;
+    while (heightMeters >= 0.0) {
+        const double signedDistance =
+            evaluatePreparedRockFormationColumnSignedDistanceMeters(column, basalFloorElevationMeters + heightMeters);
+        if (signedDistance < 0.0) {
+            double lowHeightMeters = heightMeters;
+            double highHeightMeters = previousAirHeightMeters;
+            for (int iteration = 0; iteration < 5; ++iteration) {
+                const double middleHeightMeters = 0.5 * (lowHeightMeters + highHeightMeters);
                 if (evaluatePreparedRockFormationColumnSignedDistanceMeters(column, basalFloorElevationMeters +
-                                                                                        midHeight) < 0.0) {
-                    lowHeight = midHeight;
+                                                                                        middleHeightMeters) < 0.0) {
+                    lowHeightMeters = middleHeightMeters;
                 } else {
-                    highHeight = midHeight;
+                    highHeightMeters = middleHeightMeters;
                 }
             }
-            return basalFloorElevationMeters + 0.5 * (lowHeight + highHeight);
+            return basalFloorElevationMeters + highHeightMeters;
         }
+        previousAirHeightMeters = heightMeters;
+        if (heightMeters <= 0.0) {
+            break;
+        }
+        const double maximumSafeStepMeters = heightMeters <= 8.5 ? 0.45 : 1.10;
+        const double stepMeters = std::clamp(signedDistance * 0.50, 0.08, maximumSafeStepMeters);
+        heightMeters = std::max(0.0, heightMeters - stepMeters);
     }
     return basalFloorElevationMeters;
 }

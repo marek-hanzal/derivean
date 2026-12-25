@@ -5,7 +5,8 @@
 
 namespace derivean::render::world {
 
-// Per-tile indexed draw slice inside RockFormationRenderer's packed GPU vertex storage and uint32 index buffers.
+// Per-tile indexed draw slice inside RockFormationRenderer's packed GPU vertex storage and uint16 or uint32 index
+// buffers.
 struct RockFormationTileDrawBatch {
     glm::vec4 geologicalStructure{};
     std::uint32_t baseVertexOffset = 0U;

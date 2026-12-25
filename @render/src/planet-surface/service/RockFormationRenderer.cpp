@@ -130,13 +130,18 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
         return true;
     }
 
-    const std::uint32_t buildBudget = allowProgressiveStreaming ? rockFormationMaximumAsyncBuildsPerFrame
+    const std::uint32_t buildBudget = allowProgressiveStreaming ? rockFormationMaximumAsynchronousBuildsPerFrame
                                                                 : static_cast<std::uint32_t>(requestedTileKeys_.size());
     std::size_t remainingUnbuiltCount = 0U;
     auto visibleMeshes =
         meshCache_.requestVisibleTiles(explorer, planetary, radiusMeters, planetRevision, requestedTileKeys_, workQueue,
                                        buildBudget, &remainingUnbuiltCount);
     pendingProgressiveTileCount_ = remainingUnbuiltCount;
+    const RockFormationFrustumPlanes frustum =
+        buildRockFormationFrustumPlanes(view, tangentHalfAngle, static_cast<double>(aspectRatio));
+    std::erase_if(visibleMeshes, [&](const auto& mesh) noexcept {
+        return !isRockFormationResidentTileInFrustum(frustum, view.eyeMeters, radiusMeters, *mesh);
+    });
     if (visibleMeshes.empty()) {
         clearActiveDraws(false);
         return true;
@@ -160,7 +165,7 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
                                                   vertexStorageBuffer_, vertexTransferBuffer_, vertexCapacityBytes_) ||
         !ensureRockFormationGpuBufferPairCapacity(device_, SDL_GPU_BUFFERUSAGE_INDEX, indexByteCount, indexBuffer_,
                                                   indexTransferBuffer_, indexCapacityBytes_)) {
-        clearActiveDraws();
+        clearActiveDraws(false);
         return false;
     }
 
@@ -171,7 +176,7 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
         if (mappedVertices != nullptr) {
             SDL_UnmapGPUTransferBuffer(device_, vertexTransferBuffer_);
         }
-        clearActiveDraws();
+        clearActiveDraws(false);
         return false;
     }
     const std::uint32_t triangleCount = stageRockFormationTilesToMappedBuffers(
@@ -181,7 +186,7 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
 
     if (!recordRockFormationGpuBufferUpload(commands, vertexTransferBuffer_, vertexStorageBuffer_, vertexByteCount,
                                             indexTransferBuffer_, indexBuffer_, indexByteCount)) {
-        clearActiveDraws();
+        clearActiveDraws(false);
         return false;
     }
 
@@ -207,8 +212,10 @@ void RockFormationRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBu
     const SDL_GPUBufferBinding indexBinding{indexBuffer_, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding,
                            useSixteenBitIndices_ ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT);
-    SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-    SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+    PlanetSurfaceUniforms rockFormationUniforms = uniforms;
+    rockFormationUniforms.surfaceGrid.w |= 0x20U;
+    SDL_PushGPUVertexUniformData(commands, 0U, &rockFormationUniforms, sizeof(rockFormationUniforms));
+    SDL_PushGPUFragmentUniformData(commands, 0U, &rockFormationUniforms, sizeof(rockFormationUniforms));
     for (const RockFormationTileDrawBatch& batch : activeDrawBatches_) {
         const RockFormationBatchUniforms batchUniforms{
             .geologicalStructure = batch.geologicalStructure,

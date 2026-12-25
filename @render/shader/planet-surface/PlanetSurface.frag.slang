@@ -36,7 +36,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float horizontalHalfCellMeters = 0.5 / float(uniforms.surfaceGrid.z);
-    const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
+    const bool isRockFormationSurface = (uniforms.surfaceGrid.w & 0x20u) != 0u;
+    const float horizontalSign = isRockFormationSurface ? 0.0 : (dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0);
     const float surfaceElevationMeters = input.materialCoordinatesMeters.y + horizontalSign * horizontalHalfCellMeters;
     // Keep all screen-space derivatives in strictly uniform control flow before any branch or shadow gating.
     const float horizontalFootprintMeters =
@@ -74,11 +75,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
         uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels,
         baseClipmapRingIndex);
+    const HorizonShadowStartParameters horizonShadowStart = resolveHorizonShadowStartParameters(
+        isRockFormationSurface, chartPositionMeters, shadowOriginElevationMeters, radialUp, solidMacroNormal);
     if (daylightEnabled && directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
         directSolarVisibility *= evaluateSurfaceHorizonShadow(
-            uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp, sunDirection,
-            planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
-            baseClipmapRingIndex);
+            uniforms.surfaceClipmap, horizonShadowStart.chartMeters, horizonShadowStart.elevationMeters, radialUp,
+            sunDirection, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
+            baseClipmapRingIndex, 12, horizonShadowStart.minimumStartDistanceMeters);
         if (atmospherePressureScale > 0.0) {
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -103,8 +106,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         float directMoonVisibility = moonHorizon * (1.0 - 0.86 * roofOcclusion);
         if (directMoonVisibility > 0.0 && (rawMoonFacing > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
             directMoonVisibility *= evaluateSurfaceHorizonShadow(
-                uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp, moonDirectionUnit,
-                planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex);
+                uniforms.surfaceClipmap, horizonShadowStart.chartMeters, horizonShadowStart.elevationMeters, radialUp,
+                moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, 12,
+                horizonShadowStart.minimumStartDistanceMeters);
             if (atmospherePressureScale > 0.0) {
                 directMoonVisibility *= evaluateSurfaceChartCloudShadow(
                     radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
@@ -132,16 +136,10 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    const float atmosphericWhiteFloorScale =
-        daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
-    const float baseAmbientIrradiance =
-        (0.020 + 0.016 * upwardFacing) * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion) *
-        atmosphericWhiteFloorScale;
+    const float atmosphericWhiteFloorScale = daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float baseAmbientIrradiance = (0.020 + 0.016 * upwardFacing) * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion) * atmosphericWhiteFloorScale;
     const float skyDomeOcclusionFactor = effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion);
-    const float daylightSkyDomeIrradiance = daylightEnabled
-        ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
-           skyDomeOcclusionFactor)
-        : 0.0;
+    const float daylightSkyDomeIrradiance = daylightEnabled ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x * skyDomeOcclusionFactor) : 0.0;
     const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);

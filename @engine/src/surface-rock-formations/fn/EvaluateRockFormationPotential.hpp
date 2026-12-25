@@ -56,7 +56,8 @@ struct RockFormationPointLandformContext {
     double radiusMeters, glm::dvec2 chartPointMeters, std::uint32_t& hintTriangleIndexInOut,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) noexcept;
 
-// Fast conservative 5-point (4 corners + center) tile activation gate returning false immediately outside provinces.
+// Fast conservative 3x3 (4 corners + 4 edge midpoints + center) tile activation gate returning false immediately
+// outside provinces.
 [[nodiscard]] bool doesRockFormationTileActivate(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 tileOriginChartMeters, std::uint32_t* hintTriangleIndexInOut = nullptr,

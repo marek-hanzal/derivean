@@ -63,10 +63,10 @@ RockFormationTileMesh buildRockFormationTileMesh(
     }
 
     const bool useLevelOfDetailOne = tileKey.levelOfDetail >= 1U;
-    const double cellSpacingMeters =
-        useLevelOfDetailOne ? rockFormationLodOneCellSpacingMeters : rockFormationLodZeroCellSpacingMeters;
-    const std::uint32_t interiorCellsPerSide =
-        useLevelOfDetailOne ? rockFormationLodOneInteriorCellsPerSide : rockFormationLodZeroInteriorCellsPerSide;
+    const double cellSpacingMeters = useLevelOfDetailOne ? rockFormationLevelOfDetailOneCellSpacingMeters
+                                                         : rockFormationLevelOfDetailZeroCellSpacingMeters;
+    const std::uint32_t interiorCellsPerSide = useLevelOfDetailOne ? rockFormationLevelOfDetailOneInteriorCellsPerSide
+                                                                   : rockFormationLevelOfDetailZeroInteriorCellsPerSide;
     constexpr std::uint32_t margin = rockFormationHorizontalGhostCellMargin;
     const std::uint32_t cellCountHorizontal = interiorCellsPerSide + 2U * margin;
     const glm::dvec2 gridOriginChartMeters =

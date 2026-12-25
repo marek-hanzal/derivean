@@ -75,6 +75,23 @@ using RockFormationFrustumPlanes = std::array<glm::dvec3, 5U>;
     return true;
 }
 
+[[nodiscard]] inline bool isRockFormationResidentTileInFrustum(
+    const RockFormationFrustumPlanes& frustum, const glm::dvec3& eyeMeters, double radiusMeters,
+    const engine::surfaceRockFormations::RockFormationTileMesh& tileMesh) noexcept {
+    using namespace engine::surfaceRockFormations;
+    const glm::dvec2 tileCenterChart = tileMesh.tileOriginChartMeters + glm::dvec2{0.5 * rockFormationTileSizeMeters};
+    const double boxCenterElevationMeters =
+        0.5 * ((tileMesh.minimumElevationMeters - 1.0) + (tileMesh.maximumElevationMeters + 1.0));
+    const double boxVerticalHalfExtentMeters =
+        std::max(1.0, 0.5 * ((tileMesh.maximumElevationMeters + 1.0) - (tileMesh.minimumElevationMeters - 1.0)));
+    const glm::dvec3 boxCenterMeters =
+        engine::surfaceExplorer::projectSurfaceChart(tileCenterChart, radiusMeters) +
+        engine::surfaceExplorer::surfaceChartUp(tileCenterChart, radiusMeters) * boxCenterElevationMeters;
+    return isRockFormationBoxInFrustum(frustum, eyeMeters, boxCenterMeters,
+                                       {0.5 * rockFormationTileSizeMeters + 1.0, boxVerticalHalfExtentMeters,
+                                        0.5 * rockFormationTileSizeMeters + 1.0});
+}
+
 // Selects visible active 16 m rock-formation tile keys sorted nearest-first within 256 m (LOD0 <= 96 m, LOD1 <= 256 m).
 // Rejects inactive provinces across the full 512 m window in O(1) (~50 ns) via geodesic Delaunay triangle convexity.
 inline void selectVisibleRockFormationTileKeys(
@@ -96,12 +113,12 @@ inline void selectVisibleRockFormationTileKeys(
         (explorer.flying && std::isfinite(explorer.altitudeMeters) && explorer.altitudeMeters > 0.0)
             ? explorer.altitudeMeters
             : 0.0;
-    const double maximumDistanceMeters = rockFormationLodOneMaximumDistanceMeters;
+    const double maximumDistanceMeters = rockFormationLevelOfDetailOneMaximumDistanceMeters;
     if (altitudeAboveGroundMeters > maximumDistanceMeters + rockFormationMaximumHeightMeters + 16.0) {
         return;
     }
 
-    const double searchExtentMeters = rockFormationLodOneMaximumDistanceMeters + rockFormationTileSizeMeters;
+    const double searchExtentMeters = rockFormationLevelOfDetailOneMaximumDistanceMeters + rockFormationTileSizeMeters;
     const glm::dvec2 regionMinimumMeters = explorer.chartMeters - glm::dvec2{searchExtentMeters};
     const glm::dvec2 regionMaximumMeters = explorer.chartMeters + glm::dvec2{searchExtentMeters};
 
@@ -150,22 +167,6 @@ inline void selectVisibleRockFormationTileKeys(
 
     const RockFormationFrustumPlanes frustum =
         buildRockFormationFrustumPlanes(view, tangentHalfVerticalFieldOfView, aspectRatio);
-    const glm::dvec3 observerChartSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
-    const glm::dvec3 observerChartUp = surfaceChartUp(explorer.chartMeters, radiusMeters);
-    const double observerEyeElevationMeters = glm::dot(view.eyeMeters - observerChartSurfacePoint, observerChartUp);
-    const double estimatedGroundElevationMeters = observerEyeElevationMeters - altitudeAboveGroundMeters;
-    const auto sampleSingleTriangleMacroElevation = [&](glm::dvec2 chartMeters) noexcept {
-        const glm::dvec2 slope = chartMeters / radiusMeters;
-        const glm::dvec3 direction = glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
-        const auto located = locatePlanetaryDelaunayTriangleWithHint(planetary, direction, hintTriangleIndex, true,
-                                                                     activeSingleTriangle);
-        return located.barycentricWeights[0U] * located.vertexElevations[0U] +
-               located.barycentricWeights[1U] * located.vertexElevations[1U] +
-               located.barycentricWeights[2U] * located.vertexElevations[2U];
-    };
-    const double observerMacroElevationMeters = activeSingleTriangle != nullptr
-                                                    ? sampleSingleTriangleMacroElevation(explorer.chartMeters)
-                                                    : estimatedGroundElevationMeters;
 
     const int centerTileIndexX = static_cast<int>(std::floor(explorer.chartMeters.x / rockFormationTileSizeMeters));
     const int centerTileIndexZ = static_cast<int>(std::floor(explorer.chartMeters.y / rockFormationTileSizeMeters));
@@ -179,6 +180,9 @@ inline void selectVisibleRockFormationTileKeys(
     std::vector<CandidateTile> candidates;
     candidates.reserve(256U);
 
+    const double maximumDistanceSquared = maximumDistanceMeters * maximumDistanceMeters;
+    const double levelOfDetailZeroSquared =
+        rockFormationLevelOfDetailZeroMaximumDistanceMeters * rockFormationLevelOfDetailZeroMaximumDistanceMeters;
     for (int offsetZ = -searchRadiusTiles; offsetZ <= searchRadiusTiles; ++offsetZ) {
         const int tileIndexZ = centerTileIndexZ + offsetZ;
         const double originZ = static_cast<double>(tileIndexZ) * rockFormationTileSizeMeters;
@@ -190,37 +194,38 @@ inline void selectVisibleRockFormationTileKeys(
             const glm::dvec2 deltaHorizontal = glm::dvec2{centerX, centerZ} - explorer.chartMeters;
             const double distanceThreeDimensionalSquared =
                 glm::dot(deltaHorizontal, deltaHorizontal) + altitudeAboveGroundMeters * altitudeAboveGroundMeters;
-            if (distanceThreeDimensionalSquared > maximumDistanceMeters * maximumDistanceMeters) {
+            if (distanceThreeDimensionalSquared > maximumDistanceSquared) {
                 continue;
             }
-            const std::uint32_t levelOfDetail =
-                distanceThreeDimensionalSquared <=
-                        rockFormationLodZeroMaximumDistanceMeters * rockFormationLodZeroMaximumDistanceMeters
-                    ? 0U
-                    : 1U;
-            const RockFormationTileKey tileKey{tileIndexX, tileIndexZ, levelOfDetail, planetRevision};
+            const RockFormationTileKey tileKey{tileIndexX, tileIndexZ,
+                                               distanceThreeDimensionalSquared <= levelOfDetailZeroSquared ? 0U : 1U,
+                                               planetRevision};
             const auto residentTile = meshCache.findResidentTile(tileKey);
             if (residentTile && !residentTile->hasGeometry()) {
                 continue;
             }
-            const glm::dvec2 tileCenterChart{centerX, centerZ};
-            const double baseFloorElevationMeters =
-                activeSingleTriangle != nullptr
-                    ? (estimatedGroundElevationMeters +
-                       (sampleSingleTriangleMacroElevation(tileCenterChart) - observerMacroElevationMeters))
-                    : estimatedGroundElevationMeters;
-            const double boxVerticalHalfExtentMeters = activeSingleTriangle != nullptr ? 36.0 : 48.0;
-            const double boxCenterElevationMeters = baseFloorElevationMeters + 0.5 * rockFormationMaximumHeightMeters;
-            const glm::dvec3 boxCenterMeters = projectSurfaceChart(tileCenterChart, radiusMeters) +
-                                               surfaceChartUp(tileCenterChart, radiusMeters) * boxCenterElevationMeters;
-            const glm::dvec3 boxHalfExtentsMeters{0.5 * rockFormationTileSizeMeters + 1.0, boxVerticalHalfExtentMeters,
-                                                  0.5 * rockFormationTileSizeMeters + 1.0};
-            if (!isRockFormationBoxInFrustum(frustum, view.eyeMeters, boxCenterMeters, boxHalfExtentsMeters)) {
-                continue;
-            }
-            if (!residentTile && !doesRockFormationTileActivate(explorer, planetary, radiusMeters, {originX, originZ},
-                                                                &hintTriangleIndex, activeSingleTriangle)) {
-                continue;
+            if (residentTile) {
+                if (!isRockFormationResidentTileInFrustum(frustum, view.eyeMeters, radiusMeters, *residentTile)) {
+                    continue;
+                }
+            } else {
+                const glm::dvec2 tileCenterChart{centerX, centerZ};
+                const glm::dvec2 slope = tileCenterChart / radiusMeters;
+                double localCenterElevationMeters = 0.0;
+                static_cast<void>(samplePlanetarySurfaceWithHint(
+                    planetary, glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y})),
+                    hintTriangleIndex, &localCenterElevationMeters, nullptr, nullptr, true, activeSingleTriangle));
+                // Conservative [-24 m, +48 m] vertical envelope around local tile-center terrain before first build.
+                const glm::dvec3 boxCenterMeters =
+                    projectSurfaceChart(tileCenterChart, radiusMeters) +
+                    surfaceChartUp(tileCenterChart, radiusMeters) * (localCenterElevationMeters + 12.0);
+                if (!isRockFormationBoxInFrustum(
+                        frustum, view.eyeMeters, boxCenterMeters,
+                        {0.5 * rockFormationTileSizeMeters + 1.0, 36.0, 0.5 * rockFormationTileSizeMeters + 1.0}) ||
+                    !doesRockFormationTileActivate(explorer, planetary, radiusMeters, {originX, originZ},
+                                                   &hintTriangleIndex, activeSingleTriangle)) {
+                    continue;
+                }
             }
             candidates.push_back(CandidateTile{tileKey, distanceThreeDimensionalSquared});
         }
@@ -230,10 +235,8 @@ inline void selectVisibleRockFormationTileKeys(
         if (first.distanceSquaredMeters != second.distanceSquaredMeters) {
             return first.distanceSquaredMeters < second.distanceSquaredMeters;
         }
-        if (first.key.tileIndexZ != second.key.tileIndexZ) {
-            return first.key.tileIndexZ < second.key.tileIndexZ;
-        }
-        return first.key.tileIndexX < second.key.tileIndexX;
+        return first.key.tileIndexZ != second.key.tileIndexZ ? (first.key.tileIndexZ < second.key.tileIndexZ)
+                                                             : (first.key.tileIndexX < second.key.tileIndexX);
     });
 
     const std::size_t emittedCount = std::min(candidates.size(), maximumTileCount);

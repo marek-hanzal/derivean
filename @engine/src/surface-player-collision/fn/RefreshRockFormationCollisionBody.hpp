@@ -17,9 +17,12 @@ struct RockFormationCollisionState {
     glm::ivec2 centerTile{};
     surfaceRockFormations::RockFormationMeshCache cache{};
     std::uint64_t currentBaseRevision = 0U;
+    std::uint64_t currentPlanetSeed = 0U;
+    std::uint64_t currentSourceRunIdentity = 0U;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
+    bool hasRelief = false;
     bool initialized = false;
 };
 
@@ -37,12 +40,19 @@ inline void refreshRockFormationCollisionBody(JPH::PhysicsSystem& world, JPH::Te
                                               const SurfaceRelief* relief, double radiusMeters, glm::dvec3 feetMeters,
                                               bool invalidated) {
     using namespace surfaceRockFormations;
+    const bool hasRelief = relief != nullptr && relief->planetaryCells != nullptr;
     const std::uint64_t baseRevision = relief != nullptr ? relief->baseRevision : 0U;
+    const std::uint64_t planetSeed = hasRelief ? relief->planetaryCells->planetSeed : 0U;
+    const std::uint64_t sourceRunIdentity =
+        hasRelief ? (relief->planetaryCells->sourceRunIdentity != 0U ? relief->planetaryCells->sourceRunIdentity
+                                                                     : relief->sourceRunIdentity)
+                  : 0U;
     const glm::ivec2 currentTile =
         glm::ivec2(glm::floor(glm::dvec2{feetMeters.x, feetMeters.z} / rockFormationTileSizeMeters));
-    const bool sameFrame = !invalidated && state.initialized && state.currentBaseRevision == baseRevision &&
-                           state.chartUp == explorer.up && state.chartEast == explorer.east &&
-                           state.chartRadiusMeters == radiusMeters;
+    const bool sameFrame = !invalidated && state.initialized && state.hasRelief == hasRelief &&
+                           state.currentBaseRevision == baseRevision && state.currentPlanetSeed == planetSeed &&
+                           state.currentSourceRunIdentity == sourceRunIdentity && state.chartUp == explorer.up &&
+                           state.chartEast == explorer.east && state.chartRadiusMeters == radiusMeters;
     if (sameFrame && currentTile == state.centerTile) {
         return;
     }
@@ -68,6 +78,9 @@ inline void refreshRockFormationCollisionBody(JPH::PhysicsSystem& world, JPH::Te
     }
     state.centerTile = currentTile;
     state.currentBaseRevision = baseRevision;
+    state.currentPlanetSeed = planetSeed;
+    state.currentSourceRunIdentity = sourceRunIdentity;
+    state.hasRelief = hasRelief;
     state.chartUp = explorer.up;
     state.chartEast = explorer.east;
     state.chartRadiusMeters = radiusMeters;

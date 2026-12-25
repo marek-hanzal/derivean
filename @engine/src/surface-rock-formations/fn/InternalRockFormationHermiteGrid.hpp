@@ -7,8 +7,10 @@
 #include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationTileGrid.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -16,7 +18,8 @@
 namespace derivean::engine::surfaceRockFormations::detail {
 
 // Column-hoisted Hermite grid sampler reusing PreparedRockFormationColumn across all vertical Y corners and every
-// sign-changing X/Y/Z edge originating at each corner, keeping shared tile-seam crossings bit-identical.
+// sign-changing X/Y/Z edge originating at each corner, falling back to exact interpolated basal evaluation on
+// active-state transitions so province boundaries never produce constant fallback normals.
 [[nodiscard]] inline dualContouring::HermiteSampledGrid sampleRockFormationHermiteGrid(
     const dualContouring::DualContouringGridSpecification& specification, const RockFormationBasalColumnGrid& basalGrid,
     std::uint64_t planetSeed) {
@@ -53,8 +56,24 @@ namespace derivean::engine::surfaceRockFormations::detail {
         }
     }
 
-    const auto sampleEdgeFromStartColumn = [&](std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
-                                               std::uint32_t endX, std::uint32_t endY, std::uint32_t endZ) {
+    const auto evaluateExactInterpolatedPoint = [&](glm::dvec3 pointMeters) noexcept {
+        const auto geometry = interpolateRockFormationBasalGeometry(basalGrid, {pointMeters.x, pointMeters.z});
+        return evaluateRockFormationSignedDistanceMeters(
+            pointMeters, geometry.floorElevationMeters, geometry.provinceWeights, geometry.strikeAxisChart, planetSeed);
+    };
+    const auto computeGradientNormal = [](const auto& evaluator, glm::dvec3 pointMeters) noexcept {
+        constexpr double step = rockFormationNormalFiniteDifferenceStepMeters;
+        const glm::dvec3 gradient{
+            evaluator(pointMeters + glm::dvec3{step, 0.0, 0.0}) - evaluator(pointMeters - glm::dvec3{step, 0.0, 0.0}),
+            evaluator(pointMeters + glm::dvec3{0.0, step, 0.0}) - evaluator(pointMeters - glm::dvec3{0.0, step, 0.0}),
+            evaluator(pointMeters + glm::dvec3{0.0, 0.0, step}) - evaluator(pointMeters - glm::dvec3{0.0, 0.0, step}),
+        };
+        const double length = glm::length(gradient);
+        return (std::isfinite(length) && length > 1.0e-10) ? (gradient / length) : glm::dvec3{0.0, 1.0, 0.0};
+    };
+
+    const auto sampleEdgeCrossing = [&](std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+                                        std::uint32_t endX, std::uint32_t endY, std::uint32_t endZ) {
         const double startDistance =
             grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, startX, startY, startZ)];
         const double endDistance =
@@ -62,39 +81,40 @@ namespace derivean::engine::surfaceRockFormations::detail {
         if (isSignedDistanceSolid(startDistance) == isSignedDistanceSolid(endDistance)) {
             return HermiteEdgeCrossing{};
         }
-        const std::size_t columnSlot = static_cast<std::size_t>(startZ) * cornerCountX + startX;
-        const PreparedRockFormationColumn& startColumn = columns[columnSlot];
-        const glm::dvec2 floorSlope = columnFloorSlopes[columnSlot];
+        const std::size_t startSlot = static_cast<std::size_t>(startZ) * cornerCountX + startX;
+        const std::size_t endSlot = static_cast<std::size_t>(endZ) * cornerCountX + endX;
+        const PreparedRockFormationColumn& startColumn = columns[startSlot];
+        const PreparedRockFormationColumn& endColumn = columns[endSlot];
+        const bool activeStateDisagrees =
+            startColumn.sandstoneActive != endColumn.sandstoneActive ||
+            startColumn.karstActive != endColumn.karstActive ||
+            startColumn.seaCliffActive != endColumn.seaCliffActive ||
+            (!startColumn.sandstoneActive && !startColumn.karstActive && !startColumn.seaCliffActive);
+        if (activeStateDisagrees) {
+            return dualContouring::detail::sampleSingleHermiteEdgeCrossing(
+                computeCornerPositionMeters(specification, startX, startY, startZ),
+                computeCornerPositionMeters(specification, endX, endY, endZ), startDistance, endDistance,
+                specification.cellSpacingMeters, evaluateExactInterpolatedPoint,
+                [&](glm::dvec3 pointMeters) noexcept {
+                    return computeGradientNormal(evaluateExactInterpolatedPoint, pointMeters);
+                },
+                rockFormationHermiteBisectionIterations);
+        }
+
+        const glm::dvec2 floorSlope = columnFloorSlopes[startSlot];
         const auto evaluateOffsetPoint = [&](glm::dvec3 pointMeters) noexcept {
             const double offsetX = pointMeters.x - startColumn.chartPositionMeters.x;
             const double offsetZ = pointMeters.z - startColumn.chartPositionMeters.y;
-            const double floorOffset = offsetX * floorSlope.x + offsetZ * floorSlope.y;
-            return evaluatePreparedRockFormationColumnOffsetDistanceMeters(startColumn, {offsetX, 0.0, offsetZ},
-                                                                           floorOffset, pointMeters.y);
-        };
-        const auto evaluateOffsetNormal = [&](glm::dvec3 pointMeters) noexcept {
-            const double offsetX = pointMeters.x - startColumn.chartPositionMeters.x;
-            const double offsetZ = pointMeters.z - startColumn.chartPositionMeters.y;
-            constexpr double step = rockFormationNormalFiniteDifferenceStepMeters;
-            const auto sampleStencil = [&](double deltaX, double deltaY, double deltaZ) noexcept {
-                const double totalX = offsetX + deltaX;
-                const double totalZ = offsetZ + deltaZ;
-                return evaluatePreparedRockFormationColumnOffsetDistanceMeters(
-                    startColumn, {totalX, deltaY, totalZ}, totalX * floorSlope.x + totalZ * floorSlope.y,
-                    pointMeters.y);
-            };
-            const glm::dvec3 gradient{
-                sampleStencil(step, 0.0, 0.0) - sampleStencil(-step, 0.0, 0.0),
-                sampleStencil(0.0, step, 0.0) - sampleStencil(0.0, -step, 0.0),
-                sampleStencil(0.0, 0.0, step) - sampleStencil(0.0, 0.0, -step),
-            };
-            const double length = glm::length(gradient);
-            return (std::isfinite(length) && length > 1.0e-10) ? (gradient / length) : glm::dvec3{0.0, 1.0, 0.0};
+            return evaluatePreparedRockFormationColumnOffsetDistanceMeters(
+                startColumn, {offsetX, 0.0, offsetZ}, offsetX * floorSlope.x + offsetZ * floorSlope.y, pointMeters.y);
         };
         return dualContouring::detail::sampleSingleHermiteEdgeCrossing(
             computeCornerPositionMeters(specification, startX, startY, startZ),
             computeCornerPositionMeters(specification, endX, endY, endZ), startDistance, endDistance,
-            specification.cellSpacingMeters, evaluateOffsetPoint, evaluateOffsetNormal,
+            specification.cellSpacingMeters, evaluateOffsetPoint,
+            [&](glm::dvec3 pointMeters) noexcept {
+                return computeGradientNormal(evaluateOffsetPoint, pointMeters);
+            },
             rockFormationHermiteBisectionIterations);
     };
 
@@ -103,15 +123,15 @@ namespace derivean::engine::surfaceRockFormations::detail {
             for (std::uint32_t cornerX = 0U; cornerX < cornerCountX; ++cornerX) {
                 if (cornerX < specification.cellCountX) {
                     grid.edgeCrossingsAlongX[computeEdgeAlongXLinearIndex(specification, cornerX, cornerY, cornerZ)] =
-                        sampleEdgeFromStartColumn(cornerX, cornerY, cornerZ, cornerX + 1U, cornerY, cornerZ);
+                        sampleEdgeCrossing(cornerX, cornerY, cornerZ, cornerX + 1U, cornerY, cornerZ);
                 }
                 if (cornerY < specification.cellCountY) {
                     grid.edgeCrossingsAlongY[computeEdgeAlongYLinearIndex(specification, cornerX, cornerY, cornerZ)] =
-                        sampleEdgeFromStartColumn(cornerX, cornerY, cornerZ, cornerX, cornerY + 1U, cornerZ);
+                        sampleEdgeCrossing(cornerX, cornerY, cornerZ, cornerX, cornerY + 1U, cornerZ);
                 }
                 if (cornerZ < specification.cellCountZ) {
                     grid.edgeCrossingsAlongZ[computeEdgeAlongZLinearIndex(specification, cornerX, cornerY, cornerZ)] =
-                        sampleEdgeFromStartColumn(cornerX, cornerY, cornerZ, cornerX, cornerY, cornerZ + 1U);
+                        sampleEdgeCrossing(cornerX, cornerY, cornerZ, cornerX, cornerY, cornerZ + 1U);
                 }
             }
         }
