@@ -11,6 +11,7 @@ struct ImplicitTwoNodeResult {
     double skinTemperatureKelvin = 0.0;
     double radiatedEnergyJoules = 0.0;
     double solarEnergyJoules = 0.0;
+    double lateralHeatEnergyJoules = 0.0;
     double coreHeatExtractedJoules = 0.0;
     double mantleToCrustEnergyJoules = 0.0;
     double endMeltMobility = 0.0;

@@ -8,25 +8,32 @@
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace derivean::simulation::columnHydrosphere {
 
 // Single shared physical surface Bond albedo law across thermal evolution and atmosphere surface coupling
-// (Budyko 1969; Sellers 1969; Perovich 1996, CRREL Monograph 96-1; docs/credits.md):
-// - Dry columns (including dry sub-zero basins with waterDepthMeters == 0.0) return exact bare-rock Bond albedo.
+// (Budyko 1969; Sellers 1969; Perovich 1996, CRREL Monograph 96-1; Hartmann 2016; docs/credits.md):
+// - Dry land columns (waterDepthMeters == 0.0) return exact bare-rock Bond albedo when terrestrialSnowCoverFraction ==
+//   0.0, and smoothly blend linearly toward terrestrialSnowSurfaceBondAlbedo (0.65) with terrestrial snow cover.
 // - Ice-free open water blends smoothly over [0, 0.5] m depth toward openOceanBondAlbedo (0.06).
 // - Sea-ice-covered water blends linearly with surfaceIceFraction toward bare/melting sea ice (0.50) near freezing and
 //   cold consolidated snow-covered pack ice (0.62) below 258.15 K, driving authentic Budyko-Sellers thermal feedback.
 [[nodiscard]] inline double computeColumnSurfaceBondAlbedo(double basaltFraction, double felsicFraction,
                                                            double ironFraction, double waterDepthMeters,
-                                                           double surfaceIceFraction,
-                                                           double surfaceTemperatureKelvin) noexcept {
+                                                           double surfaceIceFraction, double surfaceTemperatureKelvin,
+                                                           double terrestrialSnowCoverFraction = 0.0) noexcept {
     const double bareRockAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
                                   felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
                                   ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
     if (!(waterDepthMeters > 0.0)) {
-        return bareRockAlbedo;
+        const double clampedSnowCover =
+            std::isfinite(terrestrialSnowCoverFraction) ? std::clamp(terrestrialSnowCoverFraction, 0.0, 1.0) : 0.0;
+        if (!(clampedSnowCover > 0.0)) {
+            return bareRockAlbedo;
+        }
+        return bareRockAlbedo + clampedSnowCover * (terrestrialSnowSurfaceBondAlbedo - bareRockAlbedo);
     }
     const double waterOpticalCoverage =
         math::evaluateSmoothStep(0.0, waterSurfaceAlbedoOpticalDepthMeters, waterDepthMeters);
@@ -41,7 +48,8 @@ namespace derivean::simulation::columnHydrosphere {
 }
 
 [[nodiscard]] inline double computeColumnSurfaceBondAlbedoAtIndex(const planetColumns::PlanetColumns& columns,
-                                                                  std::size_t columnIndex) noexcept {
+                                                                  std::size_t columnIndex,
+                                                                  double terrestrialSnowCoverFraction = 0.0) noexcept {
     const double basaltMass = columns.basaltMassKilograms[columnIndex];
     const double felsicMass = columns.felsicMassKilograms[columnIndex];
     const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
@@ -56,7 +64,7 @@ namespace derivean::simulation::columnHydrosphere {
                                         : 0.0;
     return computeColumnSurfaceBondAlbedo(basaltFraction, felsicFraction, ironFraction, waterDepthMeters,
                                           columns.surfaceIceFraction[columnIndex],
-                                          columns.surfaceTemperatureKelvin[columnIndex]);
+                                          columns.surfaceTemperatureKelvin[columnIndex], terrestrialSnowCoverFraction);
 }
 
 // Archimedes floating sea-ice freeboard elevation above the local equipotential seawater surface [m]

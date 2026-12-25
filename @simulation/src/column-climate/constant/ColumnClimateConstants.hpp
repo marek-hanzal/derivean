@@ -62,8 +62,36 @@ inline constexpr double minimumReferenceTemperatureForLapseKelvin = 50.0;
 inline constexpr double referenceDryAirSpecificHeatJoulesPerKilogramKelvin = 1004.0;
 
 // Lateral climate thermal transport, terrestrial snow albedo, and atmospheric moisture transport constants (North 1975;
-// Williams & Kasting 1997; Trenberth 1998; Smith & Barstad 2004 JAS 61; Roe 2005; Hartmann 2016; docs/credits.md).
+// Sellers 1969; Williams & Kasting 1997; Trenberth 1998; Smith & Barstad 2004 JAS 61; Roe 2005; Frierson et al. 2006;
+// Pierrehumbert 2010; Hartmann 2016; Vallis 2017; docs/credits.md).
 inline constexpr double northReferenceMeridionalDiffusivityWattsPerSquareMeterKelvin = 0.44;
+inline constexpr double atmosphericEddyThermalDiffusivitySquareMetersPerSecond = 1.5e6;
+// Lower-troposphere baroclinic eddy active column mass fraction (~400 hPa / 1000 hPa; Peixoto & Oort 1992;
+// Hartmann 2016; Vallis 2017) and water-vapor to dry-air scale-height ratio H_q / H_p (~2.5 km / 8.4 km; Trenberth
+// 1998; Pierrehumbert 2010) keeping 1-bar Earth dry+moist+ocean total diffusivity aligned with North (1975) 0.44
+// W/(m^2*K) without over-flattening tropics or smearing regional coastal anomalies.
+inline constexpr double atmosphericBaroclinicEddyColumnMassFraction = 0.40;
+inline constexpr double atmosphericWaterVaporScaleHeightRatio = 0.30;
+inline constexpr double atmosphericMoistLatentHeatEnhancementCap = 3.5;
+inline constexpr double atmosphericHighPressureDiffusivityTransitionBars = 100.0;
+inline constexpr double atmosphericHighPressureDiffusivityScaleBars = 150.0;
+inline constexpr double atmosphericBoundaryLayerThermalAdvectionFraction = 0.20;
+inline constexpr double atmosphericMoistHumidityOverOcean = 0.80;
+inline constexpr double atmosphericMoistHumidityOverCoast = 0.65;
+inline constexpr double atmosphericMoistHumidityOverLand = 0.45;
+inline constexpr double oceanEddyThermalDiffusivitySquareMetersPerSecond = 1500.0;
+inline constexpr double oceanThermoclineHeatTransportFraction = 0.42;
+inline constexpr double ekmanUpwellingThermalCouplingFraction = 0.25;
+inline constexpr double ekmanThermoclineMaximumTemperatureDropKelvin = 10.0;
+inline constexpr double ekmanThermoclineSpanTemperatureFraction = 0.35;
+inline constexpr double climateBalanceMaximumGeothermalConductanceWattsPerSquareMeterKelvin = 0.5;
+inline constexpr double climateBalanceMoltenOrHotSurfaceThresholdKelvin = 900.0;
+inline constexpr double oceanBasalHeatFluxConvergenceWeight = 0.4;
+inline constexpr double oceanBasalHeatFluxMinimumWattsPerSquareMeter = 2.0;
+inline constexpr double oceanBasalHeatFluxMaximumWattsPerSquareMeter = 60.0;
+inline constexpr std::uint32_t lateralClimateMaximumNewtonIterations = 12U;
+inline constexpr double lateralClimateNewtonStepToleranceKelvin = 1.0e-6;
+inline constexpr double lateralClimateMaximumRelativeCoolingStepFraction = 0.5;
 inline constexpr double terrestrialSnowBondAlbedo = 0.68;
 inline constexpr double terrestrialGlacierBondAlbedo = 0.72;
 inline constexpr double orographicPrecipitationCondensationTimeSeconds = 1000.0;

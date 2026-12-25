@@ -2,6 +2,9 @@
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
+#include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
+#include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
@@ -124,8 +127,37 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     }
     summary = routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, true, workQueue);
 
-    // 4. Update authoritative per-column sea ice strictly on wet sub-freezing columns and close fusion latent heat.
-    const ColumnSeaIceEvaluationResult seaIce = evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue);
+    // 4. Update authoritative per-column sea ice strictly on wet sub-freezing columns and close fusion latent heat,
+    //    modulating polar ocean basal heat flux by Stommel-Ekman ocean heat convergence when sea ice can form.
+    std::vector<double> oceanBasalHeatFluxWattsPerSquareMeter;
+    bool hasSubFreezingOceanColumn = false;
+    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0 &&
+        !columns.parameters.uniformInsolationControl) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (columns.waterMassKilograms[cellIndex] > 0.0 &&
+                columns.surfaceTemperatureKelvin[cellIndex] < seaIceFreezingOnsetTemperatureKelvin) {
+                hasSubFreezingOceanColumn = true;
+                break;
+            }
+        }
+    }
+    if (hasSubFreezingOceanColumn) {
+        const auto oceanCirculation = columnClimate::evaluatePlanetaryOceanCirculation(
+            columns, interval.beginSeconds.toDouble() + 0.5 * durationSeconds, workQueue);
+        if (oceanCirculation.hasActiveOceanCirculation &&
+            oceanCirculation.oceanHeatConvergenceWattsPerSquareMeter.size() == cellCount) {
+            oceanBasalHeatFluxWattsPerSquareMeter.assign(cellCount, temperatePolarOceanHeatFluxWattsPerSquareMeter);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (oceanCirculation.activeOceanMask[cellIndex] != 0U) {
+                    oceanBasalHeatFluxWattsPerSquareMeter[cellIndex] =
+                        columnClimate::computeOceanBasalHeatFluxWattsPerSquareMeter(
+                            oceanCirculation.oceanHeatConvergenceWattsPerSquareMeter[cellIndex]);
+                }
+            }
+        }
+    }
+    const ColumnSeaIceEvaluationResult seaIce =
+        evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue, oceanBasalHeatFluxWattsPerSquareMeter);
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
         const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
         columnAtmosphere::refreshRadiativeAtmosphereState(

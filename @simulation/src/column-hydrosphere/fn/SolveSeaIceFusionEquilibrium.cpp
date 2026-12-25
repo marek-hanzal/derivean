@@ -32,7 +32,8 @@ struct SeaIcePrepassTotals {
 ColumnSeaIceSample evaluateColumnSeaIceAtTemperature(double waterMassKilograms, double cellAreaSquareMeters,
                                                      bool molten, double surfaceTemperatureKelvin,
                                                      double basalHeatFluxWattsPerSquareMeter,
-                                                     double temperateOceanCirculation) noexcept {
+                                                     double temperateOceanCirculation,
+                                                     double oceanBasalHeatFluxWattsPerSquareMeter) noexcept {
     if (!(waterMassKilograms > 0.0) || !(cellAreaSquareMeters > 0.0) || molten ||
         surfaceTemperatureKelvin >= seaIceFreezingOnsetTemperatureKelvin) {
         return {};
@@ -43,8 +44,10 @@ ColumnSeaIceSample evaluateColumnSeaIceAtTemperature(double waterMassKilograms, 
     const double freezingDeltaKelvin = std::max(0.0, seaIceFreezingOnsetTemperatureKelvin - surfaceTemperatureKelvin);
     const double basalHeatFlux =
         std::max(basalHeatFluxWattsPerSquareMeter, minimumGeothermalIceBaseHeatFluxWattsPerSquareMeter);
-    const double effectiveBaseHeatFlux =
-        basalHeatFlux + temperatePolarOceanHeatFluxWattsPerSquareMeter * temperateOceanCirculation;
+    const double localOceanHeatFlux = std::isfinite(oceanBasalHeatFluxWattsPerSquareMeter)
+                                          ? std::max(0.0, oceanBasalHeatFluxWattsPerSquareMeter)
+                                          : temperatePolarOceanHeatFluxWattsPerSquareMeter;
+    const double effectiveBaseHeatFlux = basalHeatFlux + localOceanHeatFlux * temperateOceanCirculation;
     const double equilibriumThicknessMeters =
         (seaIceThermalConductivityWattsPerMeterKelvin * freezingDeltaKelvin) / effectiveBaseHeatFlux;
     const double targetIceMass =
@@ -58,9 +61,11 @@ ColumnSeaIceSample evaluateColumnSeaIceAtTemperature(double waterMassKilograms, 
 
 double solveCoupledSeaIceFusionEnergyIntoCrust(const planetColumns::PlanetColumns& columns,
                                                double previousTotalSurfaceIceMassKilograms, std::size_t chunkSize,
-                                               std::size_t chunkCount, core::WorkQueue* workQueue) {
+                                               std::size_t chunkCount, core::WorkQueue* workQueue,
+                                               std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    const bool hasPerColumnOceanBasalHeatFlux = oceanBasalHeatFluxWattsPerSquareMeter.size() == cellCount;
     const double initialMeanTemperature = planetColumns::computeSolidAngleWeightedMean(
         grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
     const double initialOceanCirculation = math::evaluateSmoothStep(245.0, 275.0, initialMeanTemperature);
@@ -88,10 +93,13 @@ double solveCoupledSeaIceFusionEnergyIntoCrust(const planetColumns::PlanetColumn
                                                      columns, columnIndex, capacity));
                 const bool molten =
                     columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+                const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
+                                                      ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
+                                                      : temperatePolarOceanHeatFluxWattsPerSquareMeter;
                 const auto sample = evaluateColumnSeaIceAtTemperature(
                     std::max(0.0, columns.waterMassKilograms[columnIndex]),
                     std::max(grid.cellAreasSquareMeters[columnIndex], 0.0), molten, surfaceTemperature,
-                    columns.basalHeatFluxWattsPerSquareMeter[columnIndex], initialOceanCirculation);
+                    columns.basalHeatFluxWattsPerSquareMeter[columnIndex], initialOceanCirculation, localOceanHeatFlux);
                 world::accumulate(iceMassSum, sample.iceMassKilograms);
             }
             chunkTotals[chunkIndex] = SeaIcePrepassTotals{
@@ -172,9 +180,13 @@ double solveCoupledSeaIceFusionEnergyIntoCrust(const planetColumns::PlanetColumn
             const double shiftedTemperature =
                 std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
                          columns.surfaceTemperatureKelvin[cellIndex] + deltaTemperatureKelvin);
+            const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
+                                                  ? oceanBasalHeatFluxWattsPerSquareMeter[cellIndex]
+                                                  : temperatePolarOceanHeatFluxWattsPerSquareMeter;
             const auto sample = evaluateColumnSeaIceAtTemperature(
                 columns.waterMassKilograms[cellIndex], std::max(grid.cellAreasSquareMeters[cellIndex], 0.0), false,
-                shiftedTemperature, columns.basalHeatFluxWattsPerSquareMeter[cellIndex], oceanCirculation);
+                shiftedTemperature, columns.basalHeatFluxWattsPerSquareMeter[cellIndex], oceanCirculation,
+                localOceanHeatFlux);
             world::accumulate(iceMassSum, sample.iceMassKilograms);
         }
         const double rawEnergy =

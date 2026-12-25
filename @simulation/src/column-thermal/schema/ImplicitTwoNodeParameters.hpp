@@ -21,6 +21,7 @@ struct ImplicitTwoNodeParameters {
     // vacuum when enableAtmosphere == false or tau_IR == 0).
     double effectiveRadiativeEmissivity = 0.0;
     double absorbedSolarFluxWattsPerSquareMeter = 0.0;
+    double lateralHeatFluxWattsPerSquareMeter = 0.0;
     double coreTemperatureKelvin = 0.0;
     double surfaceGravityMetersPerSecondSquared = 9.81;
     double mantleDepthMeters = 2.89e6;
