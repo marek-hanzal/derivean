@@ -87,8 +87,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 const std::size_t ownerOffset = preparedOwners.ownerOverlayOffsets[gatherCell.ownerSlotIndex];
                 SampledCellOverlay sampled{};
                 if (gatherCell.validOwnerProjection != 0U && ownerOffset != std::numeric_limits<std::size_t>::max()) {
-                    sampled =
-                        gatherOverlayFromPrecomputedOwner(table.ownerOverlayScratch.data() + ownerOffset, gatherCell);
+                    sampled = gatherOverlayFromPrecomputedOwner(table.ownerOverlayScratch.data() + ownerOffset,
+                                                                gatherCell, isWaterSnapshot);
                 } else if (hasBaseOverlay) {
                     const auto& base = activePatch.neighborhoodBaseOverlay;
                     const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
@@ -122,8 +122,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                     double verticalFraction = 0.0;
                     if (projectDirectionOntoWorldSurfaceFlowTile(activePatch.tileKey, direction, radiusMeters,
                                                                  horizontalFraction, verticalFraction)) {
-                        sampled =
-                            sampleOwnerTileBilinear({&activePatch, nullptr}, horizontalFraction, verticalFraction);
+                        sampled = sampleOwnerTileBilinear({&activePatch, nullptr}, horizontalFraction, verticalFraction,
+                                                          isWaterSnapshot);
                     }
                 }
                 snapshot->surfaceElevationMeters[index] = sampled.surfaceElevationMeters;

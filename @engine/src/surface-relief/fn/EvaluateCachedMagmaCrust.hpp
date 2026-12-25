@@ -52,6 +52,16 @@ struct MagmaCrustActivationFactors {
     };
 }
 
+[[nodiscard]] inline MagmaCrustVoronoiPlateHit resolveCachedOrEvaluatedMagmaVoronoiHit(
+    const CachedMagmaCrustVoronoiHits& cachedHits, std::size_t scaleIndex,
+    const MagmaCrustScaleDescriptor& descriptor) noexcept {
+    if ((cachedHits.validScaleMask & static_cast<std::uint8_t>(1U << scaleIndex)) != 0U) {
+        return cachedHits.scaleHits[scaleIndex];
+    }
+    return evaluateVoronoiPlate3d(cachedHits.worldMeters, descriptor.cellSizeMeters,
+                                  cachedHits.baseSeed ^ descriptor.seedSalt);
+}
+
 } // namespace detail
 
 [[nodiscard]] inline double evaluateCachedMagmaCrustElevationDelta(
@@ -59,7 +69,7 @@ struct MagmaCrustActivationFactors {
     double liquidusTemperatureKelvin, double mobileDepthMeters, double liquidMassFraction,
     double meltPercolationThreshold, double elapsedSeconds, double filterWidthMeters,
     bool hasNearbyMoltenFluid) noexcept {
-    if (cachedHits.validScaleMask == 0U ||
+    if (cachedHits.baseSeed == 0U ||
         !canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
                                     mobileDepthMeters, hasNearbyMoltenFluid)) {
         return 0.0;
@@ -70,20 +80,19 @@ struct MagmaCrustActivationFactors {
     if (!(activation.crustWeight > 1.0e-5) || !(activation.persistenceWeight > 1.0e-5)) {
         return 0.0;
     }
-    const double clampedFilter = std::max(0.25, filterWidthMeters);
+    static_cast<void>(filterWidthMeters);
     double elevationSum = 0.0;
     for (std::size_t scaleIndex = 0U; scaleIndex < detail::magmaCrustScaleCascade.size(); ++scaleIndex) {
-        if ((cachedHits.validScaleMask & static_cast<std::uint8_t>(1U << scaleIndex)) == 0U) {
-            continue;
-        }
         const auto& descriptor = detail::magmaCrustScaleCascade[scaleIndex];
-        const double visibility = detail::computeScaleDetailVisibility(descriptor, clampedFilter);
-        if (!(visibility > 1.0e-4)) {
+        const double elevationVisibility =
+            detail::computeScaleDetailVisibility(descriptor, detail::canonicalMagmaElevationFilterWidthMeters);
+        if (!(elevationVisibility > 1.0e-4)) {
             continue;
         }
+        const auto hit = detail::resolveCachedOrEvaluatedMagmaVoronoiHit(cachedHits, scaleIndex, descriptor);
         const auto evaluated =
-            detail::evaluateSingleCrustScaleFromHit(cachedHits.scaleHits[scaleIndex], descriptor, visibility,
-                                                    activation.superheatFraction, elapsedSeconds, clampedFilter, true);
+            detail::evaluateSingleCrustScaleFromHit(hit, descriptor, 0.0, activation.superheatFraction, elapsedSeconds,
+                                                    detail::canonicalMagmaElevationFilterWidthMeters, true);
         elevationSum += descriptor.reliefCombineWeight * evaluated.elevationDeltaMeters;
     }
     return activation.crustWeight * activation.persistenceWeight * elevationSum;
@@ -129,19 +138,18 @@ struct MagmaCrustActivationFactors {
     double ageNumerator = 0.0;
     double weightDenominator = 0.0;
     double elevationSum = 0.0;
-    if (activation.persistenceWeight > 1.0e-5) {
+    if (cachedHits.baseSeed != 0U && activation.persistenceWeight > 1.0e-5) {
         for (std::size_t scaleIndex = 0U; scaleIndex < detail::magmaCrustScaleCascade.size(); ++scaleIndex) {
-            if ((cachedHits.validScaleMask & static_cast<std::uint8_t>(1U << scaleIndex)) == 0U) {
-                continue;
-            }
             const auto& descriptor = detail::magmaCrustScaleCascade[scaleIndex];
             const double visibility = detail::computeScaleDetailVisibility(descriptor, clampedFilter);
-            if (!(visibility > 1.0e-4)) {
+            const double elevationVisibility =
+                detail::computeScaleDetailVisibility(descriptor, detail::canonicalMagmaElevationFilterWidthMeters);
+            if (!(visibility > 1.0e-4) && !(elevationVisibility > 1.0e-4)) {
                 continue;
             }
+            const auto hit = detail::resolveCachedOrEvaluatedMagmaVoronoiHit(cachedHits, scaleIndex, descriptor);
             const auto scaleResult = detail::evaluateSingleCrustScaleFromHit(
-                cachedHits.scaleHits[scaleIndex], descriptor, visibility, activation.superheatFraction, elapsedSeconds,
-                clampedFilter, false);
+                hit, descriptor, visibility, activation.superheatFraction, elapsedSeconds, clampedFilter, false);
             totalVisibility += scaleResult.detailVisibility;
             peakRift = std::max(peakRift, descriptor.riftCombineWeight * scaleResult.riftFactor);
             const double sampleWeight = descriptor.founderingAndAgeWeight * scaleResult.detailVisibility;
@@ -152,8 +160,8 @@ struct MagmaCrustActivationFactors {
         }
     }
 
-    if (activation.persistenceWeight <= 1.0e-5 || totalVisibility < 1.0) {
-        const ScopedMagmaCrustVoronoiCache voronoiScope(&cachedHits);
+    if (cachedHits.baseSeed == 0U || activation.persistenceWeight <= 1.0e-5 || totalVisibility < 1.0) {
+        const ScopedMagmaCrustVoronoiCache voronoiScope(cachedHits.baseSeed != 0U ? &cachedHits : nullptr);
         const MagmaOceanCrustSample fallback = evaluateMagmaOceanCrust(
             MagmaOceanCrustQuery{
                 .surfaceDirectionUnit = surfaceDirectionUnit,

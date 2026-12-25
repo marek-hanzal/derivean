@@ -1,7 +1,9 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceGeometryDrawCounts.hpp"
+#include "planet-surface/schema/SurfaceUploadedChunkSignature.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world {
@@ -33,6 +36,30 @@ namespace derivean::render::world {
     return false;
 }
 
+inline void collectActiveDynamicCutKeys(
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicStaticOpaqueEntries,
+    std::vector<SurfaceChunkCacheKey>& activeKeysOut) {
+    activeKeysOut.clear();
+    const std::size_t maximumEntryCount = resolvedDynamicEntries.size() + resolvedDynamicStaticOpaqueEntries.size();
+    activeKeysOut.reserve(maximumEntryCount);
+    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> seenKeys;
+    seenKeys.reserve(maximumEntryCount);
+    const auto appendEntryKeys = [&](std::span<const CachedSurfaceChunkGeometry* const> entries) {
+        for (const CachedSurfaceChunkGeometry* entry : entries) {
+            glm::vec4 chunk{};
+            if (entry != nullptr && readCachedSurfaceEntryChunkHeader(*entry, chunk)) {
+                const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+                if (seenKeys.insert(key).second) {
+                    activeKeysOut.push_back(key);
+                }
+            }
+        }
+    };
+    appendEntryKeys(resolvedDynamicEntries);
+    appendEntryKeys(resolvedDynamicStaticOpaqueEntries);
+}
+
 inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurfaceChunkGeometry*>& entriesInOut,
                                                  std::span<const SurfaceChunkCacheKey> fallbackAncestors) noexcept {
     if (fallbackAncestors.empty() || entriesInOut.empty()) {
@@ -45,47 +72,55 @@ inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurface
     });
 }
 
-[[nodiscard]] inline bool cachedSurfaceEntryRevisionsMatch(std::span<const CachedSurfaceChunkGeometry* const> entries,
-                                                           std::span<const std::uint64_t> previousRevisions) noexcept {
-    if (entries.size() != previousRevisions.size()) {
+[[nodiscard]] inline bool cachedSurfaceEntrySignaturesMatch(
+    std::span<const CachedSurfaceChunkGeometry* const> entries,
+    std::span<const SurfaceUploadedChunkSignature> previousSignatures) noexcept {
+    if (entries.size() != previousSignatures.size()) {
         return false;
     }
     for (std::size_t index = 0U; index < entries.size(); ++index) {
-        if (entries[index]->geometryRevision != previousRevisions[index]) {
+        const SurfaceUploadedChunkSignature current{
+            .geometryRevision = entries[index]->geometryRevision,
+            .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*entries[index]),
+        };
+        if (!(current == previousSignatures[index])) {
             return false;
         }
     }
     return true;
 }
 
-inline void captureCachedSurfaceEntryRevisions(std::span<const CachedSurfaceChunkGeometry* const> entries,
-                                               std::vector<std::uint64_t>& revisionsOut) {
-    revisionsOut.resize(entries.size());
+inline void captureCachedSurfaceEntrySignatures(std::span<const CachedSurfaceChunkGeometry* const> entries,
+                                                std::vector<SurfaceUploadedChunkSignature>& signaturesOut) {
+    signaturesOut.resize(entries.size());
     for (std::size_t index = 0U; index < entries.size(); ++index) {
-        revisionsOut[index] = entries[index]->geometryRevision;
+        signaturesOut[index] = SurfaceUploadedChunkSignature{
+            .geometryRevision = entries[index]->geometryRevision,
+            .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*entries[index]),
+        };
     }
 }
 
 inline void finalizePendingSurfaceUploadState(
     bool wasSubmitted, bool& hasPendingStaticUpload, bool& hasPendingDynamicUpload, bool& hasUploadedStaticBuffer,
     bool& hasUploadedDynamicBuffer, std::uint64_t& lastUploadedStaticEpoch, std::uint64_t& pendingUploadedStaticEpoch,
-    std::vector<std::uint64_t>& lastUploadedStaticEntryRevisions,
-    std::vector<std::uint64_t>& pendingUploadedStaticEntryRevisions,
-    std::vector<std::uint64_t>& lastUploadedDynamicEntryRevisions,
-    std::vector<std::uint64_t>& pendingUploadedDynamicEntryRevisions) noexcept {
+    std::vector<SurfaceUploadedChunkSignature>& lastUploadedStaticEntrySignatures,
+    std::vector<SurfaceUploadedChunkSignature>& pendingUploadedStaticEntrySignatures,
+    std::vector<SurfaceUploadedChunkSignature>& lastUploadedDynamicEntrySignatures,
+    std::vector<SurfaceUploadedChunkSignature>& pendingUploadedDynamicEntrySignatures) noexcept {
     if (wasSubmitted) {
         if (hasPendingStaticUpload) {
-            lastUploadedStaticEntryRevisions = std::move(pendingUploadedStaticEntryRevisions);
+            lastUploadedStaticEntrySignatures = std::move(pendingUploadedStaticEntrySignatures);
             lastUploadedStaticEpoch = pendingUploadedStaticEpoch;
             hasUploadedStaticBuffer = true;
         }
         if (hasPendingDynamicUpload) {
-            lastUploadedDynamicEntryRevisions = std::move(pendingUploadedDynamicEntryRevisions);
+            lastUploadedDynamicEntrySignatures = std::move(pendingUploadedDynamicEntrySignatures);
             hasUploadedDynamicBuffer = true;
         }
     }
-    pendingUploadedStaticEntryRevisions.clear();
-    pendingUploadedDynamicEntryRevisions.clear();
+    pendingUploadedStaticEntrySignatures.clear();
+    pendingUploadedDynamicEntrySignatures.clear();
     pendingUploadedStaticEpoch = 0U;
     hasPendingStaticUpload = hasPendingDynamicUpload = false;
 }
@@ -95,24 +130,25 @@ inline void evaluateSurfaceGeometryUploadRequirements(
     std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries, bool staticTransitionsUpdated,
     bool dynamicChanged, std::uint64_t currentStaticEpoch, std::uint64_t lastUploadedStaticEpoch,
     bool hasUploadedStaticBuffer, bool& hasUploadedDynamicBuffer, bool& hasPendingDynamicUpload,
-    SurfaceGeometryDrawCounts& dynamicDrawCounts, std::span<const std::uint64_t> lastUploadedStaticEntryRevisions,
-    std::vector<std::uint64_t>& lastUploadedDynamicEntryRevisions, bool& staticUploadRequiredOut,
+    SurfaceGeometryDrawCounts& dynamicDrawCounts,
+    std::span<const SurfaceUploadedChunkSignature> lastUploadedStaticEntrySignatures,
+    std::vector<SurfaceUploadedChunkSignature>& lastUploadedDynamicEntrySignatures, bool& staticUploadRequiredOut,
     bool& dynamicUploadRequiredOut) noexcept {
     if (resolvedDynamicEntries.empty()) {
         dynamicDrawCounts = {};
         hasUploadedDynamicBuffer = false;
         hasPendingDynamicUpload = false;
-        lastUploadedDynamicEntryRevisions.clear();
+        lastUploadedDynamicEntrySignatures.clear();
         dynamicUploadRequiredOut = false;
     } else {
         const bool dynamicUnchanged =
             hasUploadedDynamicBuffer && !dynamicChanged &&
-            cachedSurfaceEntryRevisionsMatch(resolvedDynamicEntries, lastUploadedDynamicEntryRevisions);
+            cachedSurfaceEntrySignaturesMatch(resolvedDynamicEntries, lastUploadedDynamicEntrySignatures);
         dynamicUploadRequiredOut = !dynamicUnchanged;
     }
     const bool staticUnchanged =
         hasUploadedStaticBuffer && !staticTransitionsUpdated && lastUploadedStaticEpoch == currentStaticEpoch &&
-        cachedSurfaceEntryRevisionsMatch(resolvedStaticEntries, lastUploadedStaticEntryRevisions);
+        cachedSurfaceEntrySignaturesMatch(resolvedStaticEntries, lastUploadedStaticEntrySignatures);
     staticUploadRequiredOut = !staticUnchanged;
 }
 

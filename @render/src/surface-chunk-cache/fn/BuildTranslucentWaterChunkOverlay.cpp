@@ -182,10 +182,15 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
                                                                 : minimumWetNeighborExposure);
                 }
             }
-            packedAttributes[vertexIndex] = packWaterSurfaceAttributesToSafeFloat(
-                vertexIsWet ? waterGrid.breakingFoamFractions[vertexIndex] : 0.0f, waterPresenceWeight,
-                shorelineContactOcclusion, localWaveExposure,
-                vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f);
+            const float opticalDepthMeters = vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f;
+            const float normalizedShoalDepth = std::clamp(opticalDepthMeters / 0.18f, 0.0f, 1.0f);
+            const float shoalFoamTaper =
+                normalizedShoalDepth * normalizedShoalDepth * (3.0f - 2.0f * normalizedShoalDepth);
+            const float taperedBreakingFoam =
+                vertexIsWet ? (waterGrid.breakingFoamFractions[vertexIndex] * shoalFoamTaper) : 0.0f;
+            packedAttributes[vertexIndex] =
+                packWaterSurfaceAttributesToSafeFloat(taperedBreakingFoam, waterPresenceWeight,
+                                                      shorelineContactOcclusion, localWaveExposure, opticalDepthMeters);
         }
     }
     std::array<float, waterSurfaceVelocityWords * 4U> packedVelocityPairs{};

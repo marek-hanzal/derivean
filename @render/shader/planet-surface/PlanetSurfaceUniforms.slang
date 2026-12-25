@@ -27,7 +27,7 @@ struct PlanetSurfaceUniforms {
     float4 flashlightConeAndReferenceDistance;
     float cameraExposureScale;
     float linearHdrOutput; // > 0.5 selects linear HDR radiance output.
-    float reservedOutputPaddingZero;
+    float reservedOutputPaddingZero; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
     float reservedOutputPaddingOne;
     // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
     // z: skin cooling gate start (K), w: skin cooling gate end (K).
@@ -40,6 +40,7 @@ struct PlanetSurfaceUniforms {
     float4 cascadeAnchorSurfacePointAndReserved;
     AtmosphericOpticalUniforms atmosphericOptics;
     // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
+    // w lanes pack observer (chartMeters.x, altitudeMeters, chartMeters.y) matching UpdateSurfaceChunkStream's 3D metric.
     float4 chartEastWorldAndReserved;
     float4 chartUpWorldAndReserved;
     float4 chartSouthWorldAndReserved;

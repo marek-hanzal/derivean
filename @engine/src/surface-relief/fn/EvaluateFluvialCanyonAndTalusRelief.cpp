@@ -233,6 +233,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
     const DualScalar finalDelta = aggradationDelta + solidMask * (benchDelta - clampedIncision);
     return {.elevationDeltaMeters = finalDelta.value,
             .analyticalGradientEastNorth = finalDelta.gradientEastNorth,
+            .stratigraphicBenchGradientEastNorth = solidMask * benchDelta.gradientEastNorth,
             .valleyFloorFlattening = valleyFloorFlattening.value,
             .valleyFloorFlatteningGradientEastNorth = valleyFloorFlattening.gradientEastNorth,
             .appliedAggradationWeight = appliedAggradationWeight,

@@ -33,8 +33,7 @@ using namespace engine::surfaceFlowPatch;
     if (!recentHorizontalMotion) {
         return {0.0, 0.0, 0.0};
     }
-    const glm::dvec2 chartVelocity = explorer.flying ? explorer.lastObservedFlightVelocityMetersPerSecond
-                                                     : explorer.horizontalVelocityMetersPerSecond;
+    const glm::dvec2 chartVelocity = explorer.horizontalVelocityMetersPerSecond;
     const double speed = glm::length(chartVelocity);
     if (!std::isfinite(speed) || !(speed > 0.25)) {
         return {0.0, 0.0, 0.0};
@@ -82,20 +81,9 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
         surfaceSession_.hasHorizontalMotionTimestamp &&
         std::chrono::duration<double>(std::chrono::steady_clock::now() - surfaceSession_.lastHorizontalMotionTimestamp)
                 .count() <= horizontalMotionDecaySeconds;
-    const glm::dvec2 observedChartVelocity = surface.explorer.flying
-                                                 ? surface.explorer.lastObservedFlightVelocityMetersPerSecond
-                                                 : surface.explorer.horizontalVelocityMetersPerSecond;
-    const double instantaneousHorizontalSpeedMetersPerSecond =
-        std::isfinite(observedChartVelocity.x) && std::isfinite(observedChartVelocity.y)
-            ? glm::length(observedChartVelocity)
-            : 0.0;
-    const double effectiveDetachHorizontalSpeedMetersPerSecond =
-        recentHorizontalMotion
-            ? std::min(surfaceSession_.lastHorizontalSpeedMetersPerSecond, instantaneousHorizontalSpeedMetersPerSecond)
-            : 0.0;
-    const bool shouldDetachFlow = shouldDetachLocalSurfaceFlow(
-        activePersistentSurfaceFlowTile(*surfaceFlow_.store) != nullptr, surface.explorer.flying,
-        surface.explorer.altitudeMeters, effectiveDetachHorizontalSpeedMetersPerSecond, recentHorizontalMotion);
+    const bool shouldDetachFlow =
+        shouldDetachLocalSurfaceFlow(activePersistentSurfaceFlowTile(*surfaceFlow_.store) != nullptr,
+                                     surface.explorer.flying, surface.explorer.altitudeMeters);
     if (!forceReinitialize && shouldDetachFlow) {
         cancelAsynchronousSurfaceFlowCatchUp();
         surfaceFlow_.store->activeTileKey.reset();

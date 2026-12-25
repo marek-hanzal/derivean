@@ -39,8 +39,20 @@ double basisChangeRadians(glm::dvec3 fromEast, glm::dvec3 toEast, glm::dvec3 dir
     return std::atan2(glm::dot(fromEast, south), glm::dot(fromEast, glm::cross(direction, south)));
 }
 
-bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMeters) noexcept {
-    const std::uint32_t chartPanelWidth = computeChartPanelWidth(radiusMeters);
+bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMeters, bool allowHysteresis) noexcept {
+    const double safeRadiusMeters =
+        (std::isfinite(radiusMeters) && radiusMeters > 1'000.0) ? radiusMeters : defaultPlanetReferenceRadiusMeters;
+    const std::uint32_t chartPanelWidth = computeChartPanelWidth(safeRadiusMeters);
+    if (allowHysteresis && explorer.terrainChartYawOffsetRadians && glm::dot(direction, explorer.up) > 0.5) {
+        const double panelWidthMeters =
+            (std::numbers::pi * safeRadiusMeters / 2.0) / static_cast<double>(chartPanelWidth);
+        const double retentionHalfExtentMeters = (0.5 + 0.5 * chartReanchorHysteresisRatio) * panelWidthMeters;
+        const double maximumChartOffsetMeters =
+            std::max(std::abs(explorer.chartMeters.x), std::abs(explorer.chartMeters.y));
+        if (maximumChartOffsetMeters <= retentionHalfExtentMeters) {
+            return false;
+        }
+    }
     const core::Vector3Double point{direction.x, direction.y, direction.z};
     const auto panel = dominantEquiangularPanel(point);
     const auto axes = equiangularPanelAxes(panel);
@@ -76,7 +88,7 @@ bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMete
 } // namespace
 
 bool alignTerrainChart(SurfaceExplorer& explorer, double radiusMeters) noexcept {
-    return anchorAt(explorer, surfaceExplorerDirection(explorer, radiusMeters), radiusMeters);
+    return anchorAt(explorer, surfaceExplorerDirection(explorer, radiusMeters), radiusMeters, true);
 }
 
 SurfaceExplorer relocateOnTerrainChart(const SurfaceExplorer& current, glm::dvec3 unitDirection,
@@ -89,7 +101,7 @@ SurfaceExplorer relocateOnTerrainChart(const SurfaceExplorer& current, glm::dvec
     destination.yawRadians = current.yawRadians;
     destination.pitchRadians = current.pitchRadians;
     destination.flying = current.flying;
-    anchorAt(destination, destination.up, radiusMeters);
+    anchorAt(destination, destination.up, radiusMeters, false);
     destination.terrainChartYawOffsetRadians = std::remainder(
         *destination.terrainChartYawOffsetRadians + current.terrainChartYawOffsetRadians.value_or(0.0) + rotation,
         2.0 * std::numbers::pi);

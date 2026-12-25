@@ -25,6 +25,11 @@ struct CachedMagmaCrustVoronoiHits {
 
 namespace detail {
 
+// Canonical resolution-independent elevation filter width matching EvaluateSolidifiedBasaltCrust.cpp so molten
+// magma-crust elevationDeltaMeters agrees bit-for-bit across all heightfield LOD seams while optical rifts and
+// temperatures stay band-limited by filterWidthMeters.
+inline constexpr double canonicalMagmaElevationFilterWidthMeters = 0.25;
+
 [[nodiscard]] inline double computeScaleDetailVisibility(const MagmaCrustScaleDescriptor& descriptor,
                                                          double filterWidthMeters) noexcept {
     const double fadeIn = descriptor.minimumVisibleFilterMeters > 0.0
@@ -60,13 +65,15 @@ namespace detail {
     const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
     const double riftHalfWidth =
         descriptor.baseRiftHalfWidthMeters * (0.86 + 0.44 * superheatFraction) * hit.widthModulation;
-    const double elevationFilterWidthMeters = filterWidthMeters <= 0.55 ? 0.50 : filterWidthMeters;
-    const double resolvedRift =
-        elevationOnly ? 0.0 : computeResolvedScaleRift(hit.edgeDistanceMeters, riftHalfWidth, filterWidthMeters);
+    const double canonicalElevationVisibility =
+        computeScaleDetailVisibility(descriptor, canonicalMagmaElevationFilterWidthMeters);
+    const double resolvedRift = (!elevationOnly && detailVisibility > 1.0e-4)
+                                    ? computeResolvedScaleRift(hit.edgeDistanceMeters, riftHalfWidth, filterWidthMeters)
+                                    : 0.0;
     const double elevationResolvedRift =
-        (!elevationOnly && elevationFilterWidthMeters == filterWidthMeters)
-            ? resolvedRift
-            : computeResolvedScaleRift(hit.edgeDistanceMeters, riftHalfWidth, elevationFilterWidthMeters);
+        canonicalElevationVisibility > 1.0e-4
+            ? computeResolvedScaleRift(hit.edgeDistanceMeters, riftHalfWidth, canonicalMagmaElevationFilterWidthMeters)
+            : 0.0;
 
     const double effectivePeriod =
         std::max(20.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
@@ -97,8 +104,9 @@ namespace detail {
         (0.44 * interiorWeight + 0.48 * buckledRim + 0.18 * interiorWeight * hit.surfaceRoughness) *
         descriptor.reliefAmplitudeMeters * (0.45 + 0.55 * resolvedAge) * (1.0 - 0.80 * resolvedFoundering);
     const double reliefVisibility =
-        detailVisibility * (1.0 - magmaCrustSmoothRamp(elevationFilterWidthMeters, 0.06 * descriptor.cellSizeMeters,
-                                                       0.22 * descriptor.cellSizeMeters));
+        canonicalElevationVisibility *
+        (1.0 - magmaCrustSmoothRamp(canonicalMagmaElevationFilterWidthMeters, 0.06 * descriptor.cellSizeMeters,
+                                    0.22 * descriptor.cellSizeMeters));
     return {detailVisibility * resolvedRift, detailVisibility * resolvedFoundering,
             meanAgeUnit + detailVisibility * (resolvedAge - meanAgeUnit),
             reliefVisibility * (raftRelief - 0.36 * descriptor.reliefAmplitudeMeters * elevationResolvedRift),
@@ -144,7 +152,9 @@ namespace detail {
     const std::uint64_t seed = worldCrustSeed != 0U ? worldCrustSeed : 0x4D41474D413031ULL;
     for (std::size_t scaleIndex = 0U; scaleIndex < detail::magmaCrustScaleCascade.size(); ++scaleIndex) {
         const auto& descriptor = detail::magmaCrustScaleCascade[scaleIndex];
-        if (detail::computeScaleDetailVisibility(descriptor, clampedFilterWidth) > 1.0e-4) {
+        if (detail::computeScaleDetailVisibility(descriptor, clampedFilterWidth) > 1.0e-4 ||
+            detail::computeScaleDetailVisibility(descriptor, detail::canonicalMagmaElevationFilterWidthMeters) >
+                1.0e-4) {
             cached.scaleHits[scaleIndex] =
                 detail::evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seed ^ descriptor.seedSalt);
             cached.validScaleMask |= static_cast<std::uint8_t>(1U << scaleIndex);

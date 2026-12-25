@@ -35,6 +35,15 @@ inline constexpr int outerSurfaceChartExtentMeters = static_cast<int>(1U << 22U)
 inline constexpr int surfaceRefinementRangeInChunks = 4;
 // Keeps full fine surface resolution within a generous radius around the observer on the ground.
 inline constexpr int surfaceDetailClearanceMeters = 32;
+// 25% radial merge hysteresis prevents split/merge oscillation during hover and flight over terrain relief.
+inline constexpr double surfaceChunkMergeHysteresisScale = 1.25;
+// Capping outer chunks at 262,144 m (16.4 km/cell) keeps high-altitude curved horizons smooth without coarse facets.
+inline constexpr int maximumSurfaceChunkEdgeMeters = static_cast<int>(1U << 18U);
+
+[[nodiscard]] constexpr double computeSurfaceChunkSplitRadiusMeters(int edgeMeters) noexcept {
+    return static_cast<double>(surfaceDetailClearanceMeters) +
+           static_cast<double>(surfaceRefinementRangeInChunks) * static_cast<double>(edgeMeters);
+}
 
 inline constexpr std::uint8_t westCoarseEdge = 1U;
 inline constexpr std::uint8_t eastCoarseEdge = 2U;

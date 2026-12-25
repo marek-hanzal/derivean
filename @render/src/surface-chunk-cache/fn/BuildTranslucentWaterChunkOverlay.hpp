@@ -23,13 +23,17 @@ namespace derivean::render::world {
 inline constexpr double maximumOpaqueSeabedDepthBelowWaterMeters = 64.0;
 inline constexpr double abyssalSeabedAlbedoBlendStartDepthMeters = 40.0;
 inline constexpr float floatingSeaIceOpaquePassThreshold = 0.5f;
+inline constexpr float consolidatedSeaIceOpaquePassConcentrationThreshold = 0.12f;
+inline constexpr float consolidatedSeaIceOpaquePassBlendThreshold = 0.15f;
 inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f};
 
-// Continuous 4..32 m heightfield chunks carrying floating sea ice stay on the combined Pass 1 water+ice path so
-// sea-ice floes and adjacent leads share one seamless heightfield with zero seabed plunge curtains.
+// Continuous 4..32 m heightfield chunks carrying consolidated floating sea ice stay on the combined Pass 1 water+ice
+// path so dense floes and leads share one flat waterline without seabed plunge curtains, while marginal trace ice tails
+// (< 0.12 concentration and < 0.15 floe blend) stay on Pass 2 instead of flipping an entire chunk across a 64 m step.
 [[nodiscard]] inline bool isFloatingSeaIceHeightfieldSample(
     const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& ocean) noexcept {
-    return ocean.hasWater && (ocean.seaIceConcentrationFraction > 1.0e-4f || ocean.seaIceBlendWeight > 1.0e-4f);
+    return ocean.hasWater && (ocean.seaIceBlendWeight >= consolidatedSeaIceOpaquePassBlendThreshold ||
+                              ocean.seaIceConcentrationFraction >= consolidatedSeaIceOpaquePassConcentrationThreshold);
 }
 
 [[nodiscard]] inline bool scanHeightfieldTemplatesForFloatingSeaIce(

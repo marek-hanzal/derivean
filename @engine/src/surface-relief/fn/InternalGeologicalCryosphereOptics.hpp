@@ -6,6 +6,7 @@
 #include "surface-relief/schema/GeologicalSurfaceOpticsQuery.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
 
@@ -50,9 +51,11 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         return;
     }
 
+    const double elevationAboveReferenceMeters =
+        std::max(0.0, query.localElevationMeters - query.macroBaseElevationMeters);
     const double baseLocalTemperatureKelvin =
-        query.surfaceTemperatureKelvin - std::max(0.0, query.environmentalLapseRateKelvinPerMeter) *
-                                             (query.localElevationMeters - query.macroBaseElevationMeters);
+        query.surfaceTemperatureKelvin -
+        std::max(0.0, query.environmentalLapseRateKelvinPerMeter) * elevationAboveReferenceMeters;
     const double patchTemperatureKelvin = baseLocalTemperatureKelvin - 2.2 * snowPatchNoise * snowPatchVisibility;
     const double warmValleyRetention = 1.0 - simulation::math::evaluateSmoothStep(273.5, 277.5, patchTemperatureKelvin);
     const double coldAltitudeSnow =
@@ -62,9 +65,21 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     const double rawSnowCover = std::max(
         std::clamp(static_cast<double>(query.process.equilibriumSnowIceFraction), 0.0, 1.0) * warmValleyRetention,
         coldAltitudeSnow);
+    // Anti-alias sub-Nyquist ~10 m stratigraphic caprock bench risers strictly for optical snow shedding on coarse
+    // chunks (filterWidthMeters > 1.5 m) while keeping fine <= 16 m snow ledges and real steep alpine cliffs sharp.
+    double snowSheddingSlope = effectiveSlope;
+    if (query.landform.applied && query.landform.preBenchSlopeMagnitude >= 0.0 &&
+        std::isfinite(query.landform.preBenchSlopeMagnitude)) {
+        const double benchSlopeResolveWeight =
+            1.0 - simulation::math::evaluateSmoothStep(1.5, 4.5, query.filterWidthMeters);
+        if (benchSlopeResolveWeight < 1.0) {
+            snowSheddingSlope =
+                mixDouble(query.landform.preBenchSlopeMagnitude, effectiveSlope, benchSlopeResolveWeight);
+        }
+    }
     const double slopeSnowRetention =
         1.0 - simulation::math::evaluateSmoothStep(snowSheddingSlopeLowerGradient, snowSheddingSlopeUpperGradient,
-                                                   effectiveSlope);
+                                                   snowSheddingSlope);
     const double warmShoreWaterlineGate =
         simulation::math::evaluateSmoothStep(266.0, 273.5, baseLocalTemperatureKelvin);
     const double rawWaterlineSnowTaper =
@@ -77,7 +92,11 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         return;
     }
 
-    const double glacierFraction = std::clamp(static_cast<double>(query.process.equilibriumGlacierFraction), 0.0, 1.0);
+    const double alpineGlacierFraction =
+        (1.0 - simulation::math::evaluateSmoothStep(254.0, 266.0, baseLocalTemperatureKelvin)) * precipitationSupply *
+        simulation::math::evaluateSmoothStep(1'000.0, 2'500.0, elevationAboveReferenceMeters);
+    const double glacierFraction = std::clamp(
+        std::max(static_cast<double>(query.process.equilibriumGlacierFraction), alpineGlacierFraction), 0.0, 1.0);
     double snowIceCover = baseSnowCover;
     if (snowPatchVisibility > 1.0e-4) {
         const double windSpeed = std::max(0.0, static_cast<double>(query.process.windSpeedTenMetersPerSecond));
@@ -97,7 +116,7 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     }
 
     const double blueIceShare = std::clamp(
-        glacierFraction * (0.08 + 0.70 * simulation::math::evaluateSmoothStep(0.15, 0.60, effectiveSlope)), 0.0, 0.78);
+        glacierFraction * (0.22 + 0.56 * simulation::math::evaluateSmoothStep(0.15, 0.60, effectiveSlope)), 0.0, 0.78);
     const glm::vec3 cryosphereAlbedo =
         glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb, static_cast<float>(blueIceShare));
     const double cryosphereRoughness =

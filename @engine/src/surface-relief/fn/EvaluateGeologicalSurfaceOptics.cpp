@@ -49,7 +49,7 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     // Nonlinear mafic absorption dominance keeps mixed basalt-rich rock genuinely dark volcanic while felsic-rich
     // provinces expose bright granite, sandstone, and quartz sand (USGS Spectral Library v7, Kokaly et al. 2017).
     const double felsicOpticalWeight = std::pow(felsicFraction, 1.35);
-    const double felsicSedimentFraction = simulation::math::evaluateSmoothStep(0.35, 0.85, felsicFraction);
+    const double felsicSedimentFraction = simulation::math::evaluateSmoothStep(0.15, 0.70, felsicFraction);
     const double ironFraction = std::clamp(static_cast<double>(process.surfaceIronMassFraction), 0.0, 1.0);
 
     const detail::BandLimitedMineralNoiseSample mineralNoiseSample = detail::evaluateBandLimitedMineralNoise(query);
@@ -142,8 +142,10 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
                              0.85 * landformShorePlatform, 0.80 * landformYardangScour}),
                    0.0, 1.0);
 
+    const double basaltFreshness = std::clamp(static_cast<double>(process.basaltFreshness), 0.0, 1.0);
     const double weatheringIntensity =
-        query.hasAtmosphere ? std::clamp(0.40 + 0.45 * humidFactor + 0.35 * aridFactor, 0.0, 0.90) : 0.25;
+        (query.hasAtmosphere ? std::clamp(0.40 + 0.45 * humidFactor + 0.35 * aridFactor, 0.0, 0.90) : 0.25) *
+        (1.0 - 0.85 * basaltFreshness);
     const glm::vec3 maficMantleAlbedo =
         glm::mix(freshMaficBasaltAlbedoRgb, weatheredMaficRegolithAlbedoRgb, static_cast<float>(weatheringIntensity));
     glm::vec3 mantleAlbedo =
@@ -177,7 +179,8 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     mantleGrainScale = mixDouble(mantleGrainScale, waveSortedSandGrainScale, aeolianSandWeight);
 
     const double deflationLagWeight =
-        std::clamp(0.75 * deflationPotential + 0.55 * ironFraction * (0.35 + 0.65 * deflationPotential), 0.0, 0.85);
+        std::clamp(0.75 * deflationPotential + 0.55 * ironFraction * (0.35 + 0.65 * deflationPotential), 0.0, 0.85) *
+        (1.0 - 0.85 * aeolianSandWeight);
     mantleAlbedo =
         glm::mix(mantleAlbedo, deflationIronLagAlbedoRgb * mineralTintRgb, static_cast<float>(deflationLagWeight));
     mantleRoughness = mixDouble(mantleRoughness, deflationIronLagRoughness, deflationLagWeight);

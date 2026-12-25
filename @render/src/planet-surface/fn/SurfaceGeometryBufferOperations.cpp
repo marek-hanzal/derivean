@@ -1,5 +1,6 @@
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 
+#include "planet-surface/fn/BuildSurfaceIndexGrid.hpp"
 #include "planet-surface/fn/SurfaceGeometryStagingHelpers.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
@@ -12,8 +13,9 @@ namespace derivean::render::world {
 namespace {
 
 using engine::surfaceExplorer::cellsPerSurfaceChunkSide;
-constexpr std::uint32_t surfaceIndicesCount = cellsPerSurfaceChunkSide * cellsPerSurfaceChunkSide * 6U;
+constexpr std::uint32_t surfaceIndicesCount = surfaceGridIndicesCount;
 constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cellsPerSurfaceChunkSide * 3U;
+constexpr std::uint32_t transitionHeightfieldWithSkirtVertexCount = transitionVertexCount + surfaceSkirtIndicesCount;
 constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
 
 [[nodiscard]] SurfaceGeometryDrawCounts computeDirectDrawCounts(
@@ -148,7 +150,7 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
     if (chunks.empty()) {
         buffer.drawCounts = {};
         buffer.arenaState.hasLastUploadRecord = false;
-        buffer.arenaState.lastUploadChunkRevisions.clear();
+        buffer.arenaState.lastUploadChunkSignatures.clear();
         buffer.arenaState.lastUploadDirtyChunkIndices.clear();
         buffer.arenaState.lastUploadWasFullRebuild = false;
         return true;
@@ -198,13 +200,15 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
         uniforms.regionalGeometry.z = counts.regularHeightfieldOffsetWords;
         uniforms.surfaceGrid.w = 6U | indirectionFlag;
         pushUniforms();
-        SDL_DrawGPUIndexedPrimitives(renderPass, surfaceIndicesCount, counts.regularHeightfieldChunkCount, 0U, 0, 0U);
+        SDL_DrawGPUIndexedPrimitives(renderPass, surfaceHeightfieldWithSkirtIndicesCount,
+                                     counts.regularHeightfieldChunkCount, 0U, 0, 0U);
     }
     if (counts.transitionHeightfieldChunkCount != 0U) {
         uniforms.regionalGeometry.z = counts.transitionHeightfieldOffsetWords;
         uniforms.surfaceGrid.w = 5U | indirectionFlag;
         pushUniforms();
-        SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.transitionHeightfieldChunkCount, 0U, 0U);
+        SDL_DrawGPUPrimitives(renderPass, transitionHeightfieldWithSkirtVertexCount,
+                              counts.transitionHeightfieldChunkCount, 0U, 0U);
     }
 }
 

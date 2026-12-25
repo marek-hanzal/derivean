@@ -5,6 +5,7 @@
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-aeolian/fn/EvaluateColumnAeolianBedformPotentials.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -123,8 +124,23 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
                     continue;
                 }
 
+                // Dry convective desert boundary layers generate mesoscale gust/thermal friction velocity driven by
+                // surface sensible heating and aridity even where climatological mean subtropical trade winds slacken
+                // (Rennó & Ingersoll 1996; Kok et al. 2012; Shao & Lu 2000; docs/credits.md). Strictly zero on wet,
+                // frozen, vacuum, or non-arid columns.
+                const double aridConvectiveWeight =
+                    math::evaluateSmoothStep(dryConvectiveGustLowerAridityIndex, dryConvectiveGustUpperAridityIndex,
+                                             localAridity) *
+                    math::evaluateSmoothStep(dryConvectiveGustLowerTemperatureKelvin,
+                                             dryConvectiveGustUpperTemperatureKelvin, localTemperature);
+                const double dryConvectiveGustFrictionVelocity =
+                    aridConvectiveWeight * exposedSurfaceFactor * dryConvectiveGustCharacteristicVelocityRatio *
+                    snapshot.globalRegime.characteristicWindFrictionVelocityMetersPerSecond;
+                const double effectiveFrictionVelocity =
+                    std::hypot(localFrictionVelocity, dryConvectiveGustFrictionVelocity);
+
                 const double rawSaltationFlux = computeMoistureInhibitedKokSaltationMassFluxKilogramsPerMeterSecond(
-                    localAirDensity, gravity, localFrictionVelocity, dryImpactThreshold, moistureMultiplier);
+                    localAirDensity, gravity, effectiveFrictionVelocity, dryImpactThreshold, moistureMultiplier);
                 const double localSaltationFlux = rawSaltationFlux * exposedSurfaceFactor;
                 snapshot.localSaltationMassFluxKilogramsPerMeterSecond[columnIndex] =
                     static_cast<float>(localSaltationFlux);
@@ -133,7 +149,7 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
                 }
 
                 detail::evaluateColumnAeolianBedformPotentials(
-                    grid, columns, drainageSnapshot, columnIndex, exposedSurfaceFactor, localFrictionVelocity,
+                    grid, columns, drainageSnapshot, columnIndex, exposedSurfaceFactor, effectiveFrictionVelocity,
                     wetImpactThreshold, localSaltationFlux, referenceFluxScale, hasImpactFluence, hasPrecipitationField,
                     localPrecipitation, localAridity, snapshot.sandAccumulationPotential[columnIndex],
                     snapshot.deflationLagPotential[columnIndex]);

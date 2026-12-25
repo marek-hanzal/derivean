@@ -7,6 +7,7 @@ struct HeightfieldStageLayout {
     uint temperatureBase;
     uint albedoBase;
     float2 chunkOrigin;
+    float chunkEdgeMeters;
     float spacing;
     float radius;
 };
@@ -60,7 +61,7 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     return output;
 }
 
-HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLayout layout) {
+HeightfieldCornerSample sampleHeightfieldCornerAttributes(int2 corner, HeightfieldStageLayout layout) {
     const float2 chart = layout.chunkOrigin + float2(corner) * layout.spacing;
     const uint vertexIndex = uint(corner.y * layout.verticesPerSide + corner.x);
     HeightfieldCornerSample sample;
@@ -73,6 +74,12 @@ HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLay
     sample.surfaceOpticalChannels = unpackSurfaceOpticalChannels(temperatureWord, albedoWord);
     sample.mineralGrainScale = unpackSurfaceMineralGrainScale(temperatureWord);
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
+    sample.radialNormal = float3(0.0, 1.0, 0.0);
+    return sample;
+}
+
+HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLayout layout) {
+    HeightfieldCornerSample sample = sampleHeightfieldCornerAttributes(corner, layout);
     sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout);
     return sample;
 }
@@ -89,77 +96,84 @@ HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, in
     layout.temperatureBase = layout.elevationBase + paddedElevationWords;
     layout.albedoBase = layout.temperatureBase + vertexAttributeWords;
     layout.chunkOrigin = chunk.xy;
+    layout.chunkEdgeMeters = chunk.z;
     layout.spacing = chunk.z / float(cellsPerChunkSide);
     layout.radius = radius;
     return layout;
 }
 
-PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner, int2 secondCorner, float2 chart,
-    HeightfieldStageLayout layout) {
-    const HeightfieldCornerSample firstSample = sampleHeightfieldCorner(firstCorner, layout);
-    const HeightfieldCornerSample secondSample = sampleHeightfieldCorner(secondCorner, layout);
-    return buildHeightfieldVertexOutput(
-        0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
-        normalize(firstSample.radialNormal + secondSample.radialNormal),
-        0.5 * (firstSample.point + secondSample.point), chart,
-        0.5 * (firstSample.elevation + secondSample.elevation),
-        0.5 * (firstSample.matteAlbedo + secondSample.matteAlbedo),
-        0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), layout.radius,
-        0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction),
-        0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels),
-        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale));
-}
+#include "planet-surface/SurfaceHeightfieldGeomorph.slang"
 
-uint resolveHeightfieldRecordWord(uint instanceIdentifier, int cellsPerChunkSide, bool useIndirectionTable) {
+void resolveHeightfieldRecordAndEdgeFlags(uint instanceIdentifier, int cellsPerChunkSide, bool useIndirectionTable,
+                                          out uint recordWordOut, out uint overrideEdgeFlagsOut,
+                                          out bool hasOverrideEdgeFlagsOut) {
     const int verticesPerSide = cellsPerChunkSide + 1;
     const int paddedVerticesPerSide = verticesPerSide + 2;
     const uint paddedElevationWords = uint((paddedVerticesPerSide * paddedVerticesPerSide + 3) / 4);
     const uint vertexAttributeWords = uint((verticesPerSide * verticesPerSide + 3) / 4);
     const uint heightfieldWords = 2u + paddedElevationWords + 2u * vertexAttributeWords;
-    return resolveSurfaceRecordWord(uniforms.regionalGeometry.z, instanceIdentifier, heightfieldWords,
-                                    useIndirectionTable);
+    resolveSurfaceRecordAndEdgeFlags(uniforms.regionalGeometry.z, instanceIdentifier, heightfieldWords,
+                                     useIndirectionTable, recordWordOut, overrideEdgeFlagsOut, hasOverrideEdgeFlagsOut);
 }
 
 PlanetSurfaceVertexOutput drawIndexedRegularHeightfield(uint vertexIdentifier, uint instanceIdentifier,
     int cellsPerChunkSide, float radius, bool useIndirectionTable) {
-    const uint record = resolveHeightfieldRecordWord(instanceIdentifier, cellsPerChunkSide, useIndirectionTable);
+    uint record;
+    uint overrideEdgeFlags;
+    bool hasOverrideEdgeFlags;
+    resolveHeightfieldRecordAndEdgeFlags(instanceIdentifier, cellsPerChunkSide, useIndirectionTable, record,
+                                         overrideEdgeFlags, hasOverrideEdgeFlags);
     const float4 chunk = loadSurfaceGeometryWord(record);
-    const uint coarseEdges = uint(chunk.w);
+    const uint coarseEdges = hasOverrideEdgeFlags ? overrideEdgeFlags : uint(chunk.w);
     const HeightfieldStageLayout layout = buildHeightfieldStageLayout(record, chunk, cellsPerChunkSide, radius);
-    const int2 gridCorner = int2(int(vertexIdentifier) % layout.verticesPerSide,
-                                 int(vertexIdentifier) / layout.verticesPerSide);
-    const float2 chart = chunk.xy + float2(gridCorner) * layout.spacing;
-    const bool stitchSouth = (gridCorner.y & 1) != 0 &&
-        ((gridCorner.x == 0 && (coarseEdges & 1u) != 0u) ||
-         (gridCorner.x == cellsPerChunkSide && (coarseEdges & 2u) != 0u));
-    const bool stitchEast = (gridCorner.x & 1) != 0 &&
-        ((gridCorner.y == 0 && (coarseEdges & 4u) != 0u) ||
-         (gridCorner.y == cellsPerChunkSide && (coarseEdges & 8u) != 0u));
-    if (stitchSouth || stitchEast) {
-        const int2 delta = int2(stitchEast ? 1 : 0, stitchSouth ? 1 : 0);
-        return buildStitchedHeightfieldVertexOutput(gridCorner - delta, gridCorner + delta, chart, layout);
+    const uint roofVertexCount = uint(layout.verticesPerSide * layout.verticesPerSide);
+    const bool isSkirtVertex = vertexIdentifier >= roofVertexCount;
+    uint skirtSide = 0u;
+    const int2 gridCorner = isSkirtVertex
+        ? resolveIndexedSkirtGridCorner(vertexIdentifier - roofVertexCount, layout.verticesPerSide, cellsPerChunkSide,
+                                        skirtSide)
+        : int2(int(vertexIdentifier) % layout.verticesPerSide, int(vertexIdentifier) / layout.verticesPerSide);
+    PlanetSurfaceVertexOutput output =
+        evaluateMorphedHeightfieldGridVertex(gridCorner, coarseEdges, cellsPerChunkSide, layout);
+    if (isSkirtVertex) {
+        applyHeightfieldSkirtVertex(output, chunk.xy + float2(gridCorner) * layout.spacing, chunk.z, radius,
+                                    coarseEdges, skirtSide, true);
     }
-    const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(gridCorner, layout);
-    return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
-        cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
-        radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels, cornerSample.mineralGrainScale);
+    return output;
 }
 
 PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint instanceIdentifier,
     int cellsPerChunkSide, float radius, bool useIndirectionTable) {
-    const uint record = resolveHeightfieldRecordWord(instanceIdentifier, cellsPerChunkSide, useIndirectionTable);
+    uint record;
+    uint overrideEdgeFlags;
+    bool hasOverrideEdgeFlags;
+    resolveHeightfieldRecordAndEdgeFlags(instanceIdentifier, cellsPerChunkSide, useIndirectionTable, record,
+                                         overrideEdgeFlags, hasOverrideEdgeFlags);
     const float4 chunk = loadSurfaceGeometryWord(record);
-    const uint coarseEdges = uint(chunk.w);
-    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
+    const uint coarseEdges = hasOverrideEdgeFlags ? overrideEdgeFlags : uint(chunk.w);
     const HeightfieldStageLayout layout = buildHeightfieldStageLayout(record, chunk, cellsPerChunkSide, radius);
+    const uint transitionRoofVertexCount =
+        uint(cellsPerChunkSide * cellsPerChunkSide * 6 + 4 * cellsPerChunkSide * 3);
+    if (vertexIdentifier >= transitionRoofVertexCount) {
+        int2 skirtGridCorner;
+        bool isSkirtBottom;
+        uint skirtSide;
+        resolveTransitionSkirtVertex(vertexIdentifier - transitionRoofVertexCount, cellsPerChunkSide, skirtGridCorner,
+                                     isSkirtBottom, skirtSide);
+        PlanetSurfaceVertexOutput output =
+            evaluateMorphedHeightfieldGridVertex(skirtGridCorner, coarseEdges, cellsPerChunkSide, layout);
+        applyHeightfieldSkirtVertex(output, chunk.xy + float2(skirtGridCorner) * layout.spacing, chunk.z, radius,
+                                    coarseEdges, skirtSide, isSkirtBottom);
+        return output;
+    }
+    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
     const float2 chart = chunk.xy + roofVertex.grid * layout.spacing;
     int2 firstCorner;
     int2 secondCorner;
     if (resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner)) {
-        return buildStitchedHeightfieldVertexOutput(firstCorner, secondCorner, chart, layout);
+        const bool regularCorner = all(float2(int2(roofVertex.grid)) == roofVertex.grid);
+        return buildStitchedHeightfieldVertexOutput(firstCorner, secondCorner, chart, layout,
+                                                    regularCorner ? 1.0 : 0.0);
     }
-    const HeightfieldCornerSample cornerSample = sampleHeightfieldCorner(firstCorner, layout);
-    return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
-        cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
-        radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels, cornerSample.mineralGrainScale);
+    return evaluateMorphedHeightfieldGridVertex(firstCorner, coarseEdges, cellsPerChunkSide, layout);
 }

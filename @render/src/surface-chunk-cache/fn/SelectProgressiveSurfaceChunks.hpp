@@ -1,10 +1,12 @@
 #pragma once
 
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheIdentity.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheMaps.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,16 +21,16 @@
 
 namespace derivean::render::world {
 
-inline constexpr std::size_t staticProgressiveChunkBudgetPerFrame = 96U;
+inline constexpr std::size_t staticProgressiveChunkBudgetPerFrame = 72U;
 inline constexpr std::size_t dynamicBaseProgressiveBudgetPerFrame = 64U;
-inline constexpr double staticProgressiveWallBudgetMilliseconds = 5.0;
+inline constexpr double staticProgressiveWallBudgetMilliseconds = 3.8;
 inline constexpr int maximumCoarseCoverEdgeMeters = 524'288;
 inline constexpr int coarseCoverMinimumEdgeMeters = 4096;
 inline constexpr int nearCoarseCoverMinimumEdgeMeters = 128;
 inline constexpr double nearCoarseCoverRadiusMeters = 512.0;
 inline constexpr float immediateForegroundMaximumEdgeMeters = 16.0f;
 inline constexpr double immediateForegroundRadiusMeters = 64.0;
-inline constexpr double maximumChartReanchorShiftMeters = 16'384.0;
+inline constexpr double maximumChartReanchorShiftMeters = 2.5 * engine::surfaceExplorer::reanchorDistanceMeters;
 
 [[nodiscard]] inline bool isChartReanchorIdentityTransition(const SurfaceChunkCacheIdentity& previous,
                                                             const SurfaceChunkCacheIdentity& current) noexcept {
@@ -104,26 +106,57 @@ inline constexpr double maximumChartReanchorShiftMeters = 16'384.0;
 }
 
 // Collects the minimal set of missing graded coarse cover ancestors needed so every unbaked static chunk has a ready
-// covering chunk on frame 0 with zero black holes and crisp <= 128 m near-observer cover.
+// covering chunk on frame 0 with zero black holes. Deferred dynamic water chunks and any non-deferred sibling sharing a
+// 128 m tile with active or deferred dynamic flow cap cover <= 32 m so active Pass-2 water never collapses to Pass-1.
 inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingChunks,
                                             const SurfaceChunkGeometryMap& staticEntries,
                                             glm::dvec2 observerChartMeters, std::vector<glm::vec4>& coarseChunksOut,
-                                            std::vector<SurfaceChunkCacheKey>& coarseKeysOut) {
+                                            std::vector<SurfaceChunkCacheKey>& coarseKeysOut,
+                                            const SurfaceChunkKeySet* deferredDynamicKeys = nullptr,
+                                            std::span<const SurfaceChunkCacheKey> activeDynamicKeys = {}) {
     coarseChunksOut.clear();
     coarseKeysOut.clear();
     constexpr int maximumAncestorEdgeMeters = engine::surfaceExplorer::outerSurfaceChartExtentMeters;
+    const int maximumTranslucentEdgeMeters = static_cast<int>(maximumTranslucentWaterChunkMeters);
+    SurfaceChunkKeySet dynamicFlowTileAncestors;
+    SurfaceChunkKeySet protectedActiveDynamicAncestors;
+    if (deferredDynamicKeys != nullptr) {
+        for (const SurfaceChunkCacheKey& key : *deferredDynamicKeys) {
+            dynamicFlowTileAncestors.insert(
+                makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, nearCoarseCoverMinimumEdgeMeters));
+        }
+    }
+    for (const SurfaceChunkCacheKey& key : activeDynamicKeys) {
+        dynamicFlowTileAncestors.insert(
+            makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, nearCoarseCoverMinimumEdgeMeters));
+        for (int ancestorEdge = key.edgeMeters; ancestorEdge <= nearCoarseCoverMinimumEdgeMeters; ancestorEdge *= 2) {
+            protectedActiveDynamicAncestors.insert(
+                makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, ancestorEdge));
+        }
+    }
     std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> seenCoverKeys;
     for (const glm::vec4 chunk : missingChunks) {
-        if (staticEntries.contains(makeSurfaceChunkCacheKey(chunk))) {
+        const SurfaceChunkCacheKey chunkKey = makeSurfaceChunkCacheKey(chunk);
+        if (staticEntries.contains(chunkKey)) {
             continue;
         }
         const int westMeters = static_cast<int>(std::lround(chunk.x));
         const int northMeters = static_cast<int>(std::lround(chunk.y));
         const int edgeMeters = static_cast<int>(std::lround(chunk.z));
+        const bool isDeferredTranslucentDynamic = deferredDynamicKeys != nullptr &&
+                                                  deferredDynamicKeys->contains(chunkKey) &&
+                                                  edgeMeters <= maximumTranslucentEdgeMeters;
+        const bool overlapsDynamicFlowTile =
+            !dynamicFlowTileAncestors.empty() && dynamicFlowTileAncestors.contains(makeCoarseAncestorChunkKey(
+                                                     westMeters, northMeters, nearCoarseCoverMinimumEdgeMeters));
+        const int maximumAllowedAncestorEdge =
+            isDeferredTranslucentDynamic ? maximumTranslucentEdgeMeters
+                                         : (overlapsDynamicFlowTile ? std::max(edgeMeters, maximumTranslucentEdgeMeters)
+                                                                    : maximumAncestorEdgeMeters);
         bool coveredByReadyAncestor = false;
-        for (int parentEdge = edgeMeters * 2; parentEdge <= maximumAncestorEdgeMeters; parentEdge *= 2) {
+        for (int parentEdge = edgeMeters * 2; parentEdge <= maximumAllowedAncestorEdge; parentEdge *= 2) {
             const SurfaceChunkCacheKey parentKey = makeCoarseAncestorChunkKey(westMeters, northMeters, parentEdge);
-            if (staticEntries.contains(parentKey)) {
+            if (!protectedActiveDynamicAncestors.contains(parentKey) && staticEntries.contains(parentKey)) {
                 coveredByReadyAncestor = true;
                 break;
             }
@@ -131,8 +164,16 @@ inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingCh
         if (coveredByReadyAncestor) {
             continue;
         }
-        const int coverEdge =
-            resolveGradedCoarseCoverEdgeMeters(westMeters, northMeters, edgeMeters, observerChartMeters);
+        int coverEdge = resolveGradedCoarseCoverEdgeMeters(westMeters, northMeters, edgeMeters, observerChartMeters);
+        if (isDeferredTranslucentDynamic || overlapsDynamicFlowTile) {
+            coverEdge = (edgeMeters <= maximumTranslucentEdgeMeters)
+                            ? std::min(edgeMeters * 2, maximumTranslucentEdgeMeters)
+                            : edgeMeters;
+            while (coverEdge > edgeMeters && protectedActiveDynamicAncestors.contains(
+                                                 makeCoarseAncestorChunkKey(westMeters, northMeters, coverEdge))) {
+                coverEdge /= 2;
+            }
+        }
         const SurfaceChunkCacheKey coverKey = makeCoarseAncestorChunkKey(westMeters, northMeters, coverEdge);
         if (staticEntries.contains(coverKey) || !seenCoverKeys.insert(coverKey).second) {
             continue;
@@ -149,8 +190,8 @@ inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingCh
     return chunk.z <= immediateForegroundMaximumEdgeMeters && squaredDistanceMeters <= immediateRadiusSquaredMeters;
 }
 
-// Prioritizes immediate foreground chunks (edge <= 16 m within 64 m, nearest first), then remaining chunks top-down
-// (coarsest first, then nearest to observer) and caps to budgetCount.
+// Prioritizes nearest-to-camera chunks first (foreground first, then strictly outward by distance with
+// parent-before-child tie-breaking) so near terrain is never starved behind distant horizon tiles.
 inline void selectBudgetedMissingStaticChunks(std::vector<glm::vec4>& missingChunksInOut,
                                               std::vector<SurfaceChunkCacheKey>& missingKeysInOut,
                                               glm::dvec2 observerChartMeters, std::size_t budgetCount) {
@@ -173,16 +214,10 @@ inline void selectBudgetedMissingStaticChunks(std::vector<glm::vec4>& missingChu
                          if (firstForeground != secondForeground) {
                              return firstForeground;
                          }
-                         if (firstForeground) {
-                             if (firstDistanceSquared != secondDistanceSquared) {
-                                 return firstDistanceSquared < secondDistanceSquared;
-                             }
-                             return first.z < second.z;
+                         if (firstDistanceSquared != secondDistanceSquared) {
+                             return firstDistanceSquared < secondDistanceSquared;
                          }
-                         if (first.z != second.z) {
-                             return first.z > second.z;
-                         }
-                         return firstDistanceSquared < secondDistanceSquared;
+                         return first.z > second.z;
                      });
     std::vector<glm::vec4> selectedChunks;
     std::vector<SurfaceChunkCacheKey> selectedKeys;

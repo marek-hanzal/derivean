@@ -8,6 +8,7 @@
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <glm/common.hpp>
 
@@ -86,12 +87,17 @@ void applyGeologicalSurfaceOpticsOverlay(
         }
     }
 
+    const double resolvedLapseBaseElevationMeters =
+        std::isfinite(macroBaseElevationMeters)
+            ? macroBaseElevationMeters
+            : (std::isfinite(processFields.referenceBaseElevationMeters) ? processFields.referenceBaseElevationMeters
+                                                                         : localElevationMeters);
     const GeologicalSurfaceOpticsSample evaluated = evaluateGeologicalSurfaceOptics(GeologicalSurfaceOpticsQuery{
         .surfaceDirectionUnit = surfaceDirectionUnit,
         .planetRadiusMeters = planetRadiusMeters,
         .planetSeed = planetSeed,
         .localElevationMeters = localElevationMeters,
-        .macroBaseElevationMeters = macroBaseElevationMeters,
+        .macroBaseElevationMeters = resolvedLapseBaseElevationMeters,
         .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
         .liquidMassFraction = liquidMassFraction,
         .filterWidthMeters = filterWidthMeters,

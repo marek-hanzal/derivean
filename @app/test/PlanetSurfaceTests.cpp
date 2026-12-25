@@ -2,6 +2,7 @@
 // batch determinism, 5-pipeline water/sea-ice/coastal-surf render parity, Pass 2 translucent water geometry and 3D
 // water voxel shoreline/pool contracts, landing daylight contrast, elevated chart-switch flight, flashlight, and map.
 #include "GpuContractTests.hpp"
+#include "SurfaceStreamingAndSeamRegressionTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
@@ -1177,13 +1178,13 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
             passed = false;
         }
 
-        // 2. Fly >30 km laterally at elevated level flight (triggering multiple chart switches & chunk loads).
+        // 2. Climb above 500 m AGL while flying laterally at bounded 120 m/s cruise.
         passed &= scene.planet.setSurfaceOrientation(0.45, 0.0).has_value();
         engine::surfaceExplorer::SurfaceMotion flight{};
         flight.forward = 1.0;
-        flight.vertical = 0.5;
+        flight.vertical = 1.0;
         flight.accelerated = true;
-        passed &= scene.planet.setSurfaceCruiseSpeed(800.0).has_value();
+        passed &= scene.planet.setSurfaceCruiseSpeed(120.0).has_value();
         const auto flightStart = std::chrono::steady_clock::now();
         passed &= scene.planet.stepSurfaceMotion(flight, 6.0).has_value();
         const double flightMs =
@@ -1243,6 +1244,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
 
         scene.releaseRenderResources();
     }
+    passed &= verifySurfaceStreamingStabilityAndZeroArenaChurn(headless);
     headless.shutdown();
     return passed;
 }

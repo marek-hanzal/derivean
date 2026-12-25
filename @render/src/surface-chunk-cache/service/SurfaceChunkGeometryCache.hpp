@@ -53,7 +53,8 @@ class SurfaceChunkGeometryCache {
                              const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                              const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
                              std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut,
-                             std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut = nullptr);
+                             std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut = nullptr,
+                             std::span<const SurfaceChunkCacheKey> activeExternalCutKeys = {});
 
     void resolveDynamicChunks(std::span<const glm::vec4> dynamicCandidates,
                               const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,

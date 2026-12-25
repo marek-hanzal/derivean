@@ -9,10 +9,8 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-inline constexpr double detachLocalFlowAltitudeMeters = 200.0;
-inline constexpr double reattachLocalFlowAltitudeMeters = 160.0;
-inline constexpr double detachLocalFlowHorizontalSpeedMetersPerSecond = 100.0;
-inline constexpr double reattachLocalFlowHorizontalSpeedMetersPerSecond = 60.0;
+inline constexpr double detachLocalFlowAltitudeMeters = 180.0;
+inline constexpr double reattachLocalFlowAltitudeMeters = 140.0;
 inline constexpr double synchronousCatchUpThresholdSeconds = 0.25;
 inline constexpr double maximumPollSynchronousTopUpSeconds = 0.10;
 inline constexpr double horizontalMotionDecaySeconds = 0.12;
@@ -52,18 +50,15 @@ inline constexpr double horizontalSpeedSmoothingTimeConstantSeconds = 0.10;
            smoothingAlpha * (instantaneousSpeedMetersPerSecond - previousSmoothedSpeedMetersPerSecond);
 }
 
-// Evaluates hysteresis-protected detachment of the 128 m local wave patch during high-altitude or fast flight.
-// Walking on foot (flying == false) can never trigger high-speed flight detachment.
-[[nodiscard]] inline bool shouldDetachLocalSurfaceFlow(bool currentlyAttached, bool flying, double altitudeMeters,
-                                                       double smoothedHorizontalSpeedMetersPerSecond,
-                                                       bool recentHorizontalMotion) noexcept {
-    const double altitudeLimitMeters =
-        currentlyAttached ? detachLocalFlowAltitudeMeters : reattachLocalFlowAltitudeMeters;
-    const double speedLimitMetersPerSecond = currentlyAttached ? detachLocalFlowHorizontalSpeedMetersPerSecond
-                                                               : reattachLocalFlowHorizontalSpeedMetersPerSecond;
-    const bool highSpeedFlight =
-        flying && recentHorizontalMotion && smoothedHorizontalSpeedMetersPerSecond > speedLimitMetersPerSecond;
-    return altitudeMeters > altitudeLimitMeters || highSpeedFlight;
+// Evaluates pure altitude hysteresis for the 128 m local SWE wave patch:
+// WALK (flying == false) stays unconditionally attached; FLY detaches above 180 m AGL and reattaches below 140 m.
+[[nodiscard]] inline bool shouldDetachLocalSurfaceFlow(bool currentlyAttached, bool flying,
+                                                       double altitudeMeters) noexcept {
+    if (!flying) {
+        return false;
+    }
+    return currentlyAttached ? (altitudeMeters > detachLocalFlowAltitudeMeters)
+                             : (altitudeMeters >= reattachLocalFlowAltitudeMeters);
 }
 
 // Returns true iff a completed async prepared domain still lags behind sessionElapsedSeconds by more than

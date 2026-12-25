@@ -61,16 +61,15 @@ struct WindTangentBasis {
     return envelope * warpedUnit.x + TangentJet{0.0, gradient} * (-warpedUnit.y * (1.0 + band.skewness * phaseUnit.y));
 }
 
-// Wind-aligned 14 km erg patch envelope separating discrete dune ergs from flat gravel reg, smoothly saturating to a
-// continuous sand sea as sand accumulation potential approaches full supply (Bagnold 1941; docs/credits.md).
+// Wind-aligned 14 km erg patch envelope separating discrete dune ergs from flat gravel reg, capped below 1.0 even at
+// high sand supply so large ergs retain natural macro-patchiness and interdune corridors (Bagnold 1941;
+// docs/credits.md).
 [[nodiscard]] inline TangentJet evaluateAeolianErgPatchEnvelope(const glm::dvec3& worldMeters,
                                                                 const SphericalTangentFrame& frame,
                                                                 const WindTangentBasis& wind, double sandPotential,
                                                                 std::uint64_t seed) noexcept {
-    const double sandSeaSaturation = quinticStep(aeolianSandSeaSaturationRamp, sandPotential);
-    if (sandSeaSaturation >= 1.0) {
-        return {1.0, {0.0, 0.0}};
-    }
+    const double sandSeaSaturation =
+        aeolianSandSeaMaximumSaturationBlend * quinticStep(aeolianSandSeaSaturationRamp, sandPotential);
     const double offset = aeolianErgAlongWindOffsetMeters;
     const TangentJet positive =
         sampleProjectedNoise(worldMeters + offset * wind.directionUnit, aeolianErgEnvelopeWavelengthMeters,

@@ -180,10 +180,13 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
         return {};
     }
 
+    const double preBenchSlopeMagnitude =
+        glm::length(finalGradientEastNorth - fluvial.stratigraphicBenchGradientEastNorth);
     elevationMetersInOut = finalElevationMeters;
     return MultiscaleLandformEvaluation{
         .elevationDeltaMeters = finalElevationMeters - macroElevationMeters,
         .combinedSlopeMagnitude = glm::length(finalGradientEastNorth),
+        .preBenchSlopeMagnitude = preBenchSlopeMagnitude,
         .exposedBedrockBoost = exposedBedrockBoost,
         .canyonWallExposure = fluvial.canyonWallExposure,
         .seaCliffExposureWeight = coastalAeolian.seaCliffExposureWeight,

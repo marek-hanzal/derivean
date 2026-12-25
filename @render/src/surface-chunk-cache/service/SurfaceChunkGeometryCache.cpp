@@ -25,23 +25,13 @@ void SurfaceChunkGeometryCache::clear() noexcept {
     lastDynamicKeys_.clear();
     lastStaticFallbackAncestors_.clear();
     lastDeferredDynamicKeys_.clear();
-    totalStaticEstimatedBytes_ = 0U;
-    lastFrameTransitionUpdatedCount_ = 0U;
-    hasBaseIdentity_ = false;
-    hasFlowAnchorIdentity_ = false;
-    hasDynamicBaked_ = false;
-    progressiveStreamingArmed_ = false;
-    lastFrameHadDeferredStaticChunks_ = false;
-    lastDynamicPatchRevision_ = 0U;
-    lastLiveBolideLedgerRevision_ = 0U;
-    lastLiveBolideThermalRevision_ = 0U;
-    lastLiveSeismicLedgerRevision_ = 0U;
-    lastLiveSeismicThermalRevision_ = 0U;
-    flowAnchorGeneration_ = 0U;
+    totalStaticEstimatedBytes_ = lastFrameTransitionUpdatedCount_ = 0U;
+    hasBaseIdentity_ = hasFlowAnchorIdentity_ = hasDynamicBaked_ = progressiveStreamingArmed_ =
+        lastFrameHadDeferredStaticChunks_ = false;
+    lastDynamicPatchRevision_ = lastLiveBolideLedgerRevision_ = lastLiveBolideThermalRevision_ =
+        lastLiveSeismicLedgerRevision_ = lastLiveSeismicThermalRevision_ = flowAnchorGeneration_ = 0U;
     lastFlowFluidKind_ = engine::surfaceExplorer::SurfaceFlowFluidKind::Magma;
-    lastFlowAmbientSolidusKelvin_ = 0.0;
-    lastFlowAmbientLiquidusKelvin_ = 0.0;
-    lastFlowAmbientPercolation_ = 0.0;
+    lastFlowAmbientSolidusKelvin_ = lastFlowAmbientLiquidusKelvin_ = lastFlowAmbientPercolation_ = 0.0;
     ++cacheEpoch_;
 }
 
@@ -78,13 +68,11 @@ void SurfaceChunkGeometryCache::synchronizeLiveSeismicEdits(
                                        radiusMeters, relief);
 }
 
-void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> staticChunks,
-                                                    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                    double radiusMeters,
-                                                    const engine::surfaceExplorer::SurfaceRelief* relief,
-                                                    core::WorkQueue* workQueue,
-                                                    std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut,
-                                                    std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut) {
+void SurfaceChunkGeometryCache::resolveStaticChunks(
+    std::span<const glm::vec4> staticChunks, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
+    std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut, std::size_t& remeshedCountOut,
+    bool* anyTransitionUpdatedOut, std::span<const SurfaceChunkCacheKey> activeExternalCutKeys) {
     synchronizeBaseIdentity(explorer, radiusMeters, relief);
     synchronizeLiveBolideCraters(explorer, radiusMeters, relief);
     synchronizeLiveSeismicEdits(explorer, radiusMeters, relief);
@@ -120,18 +108,16 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                                                       batchKeys, builtChunks, explorer, radiusMeters);
     };
 
-    const bool useProgressiveBudget =
-        allowProgressiveStreaming_ && progressiveStreamingArmed_ && !context.uniformPlanet &&
-        (missingChunks.size() > staticProgressiveChunkBudgetPerFrame || !lastDeferredDynamicKeys_.empty());
+    const bool useProgressiveBudget = allowProgressiveStreaming_ && progressiveStreamingArmed_ &&
+                                      !context.uniformPlanet &&
+                                      missingChunks.size() > staticProgressiveChunkBudgetPerFrame;
     if (!missingChunks.empty()) {
         if (useProgressiveBudget) {
             bakeMissingStaticChunksProgressively(missingChunks, missingKeys, staticEntries_, lastDeferredDynamicKeys_,
-                                                 explorer.chartMeters, remeshedCountOut, bakeAndCommitBatch);
+                                                 explorer.chartMeters, bakeAndCommitBatch, activeExternalCutKeys);
         } else {
             bakeAndCommitBatch(missingChunks, missingKeys);
         }
-        evictStaticSurfaceChunkEntriesIfNeeded(staticEntries_, activeTransitionKeys_, totalStaticEstimatedBytes_,
-                                               frameCounter_);
         const auto emitResolvedEntry = [&](const SurfaceChunkCacheKey& key, CachedSurfaceChunkGeometry& entry,
                                            glm::vec4 chunk) {
             entry.lastUsedFrame = frameCounter_;
@@ -141,8 +127,20 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                                                       lastFrameTransitionUpdatedCount_);
             resolvedEntriesOut.push_back(&entry);
         };
+        // Resolve the active render cut and pin every rendered chunk (+ cached ancestor chains whenever LRU eviction
+        // is about to run) strictly BEFORE eviction so warm visible chunks or fallback ancestors are never deleted.
+        const std::uint64_t evictionPinFrameCounter =
+            needsStaticSurfaceChunkEviction(staticEntries_.size(), totalStaticEstimatedBytes_) ? frameCounter_ : 0U;
+        SurfaceChunkKeySet combinedCutSet;
+        std::uint32_t combinedEdgeMask = 0U;
         resolveStaticChunksWithProgressiveFallback(staticChunks, staticEntries_, emitResolvedEntry,
-                                                   &lastStaticFallbackAncestors_);
+                                                   &lastStaticFallbackAncestors_, evictionPinFrameCounter,
+                                                   activeExternalCutKeys, &combinedCutSet, &combinedEdgeMask);
+        synchronizeSurvivingDynamicEdgeFlagsWithFallbackCut(activeExternalCutKeys, lastStaticFallbackAncestors_,
+                                                            combinedCutSet, combinedEdgeMask, dynamicBases_,
+                                                            dynamicBakedEntries_);
+        evictStaticSurfaceChunkEntriesIfNeeded(staticEntries_, activeTransitionKeys_, totalStaticEstimatedBytes_,
+                                               frameCounter_);
         if (useProgressiveBudget && hasUnbakedStaticSurfaceChunkKey(missingKeys, staticEntries_)) {
             lastFrameHadDeferredStaticChunks_ = true;
         }

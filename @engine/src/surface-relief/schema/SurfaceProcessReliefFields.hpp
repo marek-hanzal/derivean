@@ -6,6 +6,7 @@
 #include "column-tectonics/schema/ColumnDeformationFieldSnapshot.hpp"
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace derivean::engine::surfaceExplorer {
@@ -18,12 +19,13 @@ struct SurfaceProcessReliefFields {
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
     double environmentalLapseRateKelvinPerMeter = 0.0;
-    double referenceBaseElevationMeters = 0.0;
+    double referenceBaseElevationMeters = std::numeric_limits<double>::quiet_NaN();
     simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};
     simulation::columnHydrosphere::PlanetarySurfaceWindField surfaceWind{};
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::vector<float> cellSurfaceIronMassFraction;
+    std::vector<float> cellBasaltFreshness;
     std::vector<float> cellTopographicReliefSlope;
     std::vector<float> cellTopographicLaplacianPerMeter;
     std::vector<float> cellDrainageAreaRatio;

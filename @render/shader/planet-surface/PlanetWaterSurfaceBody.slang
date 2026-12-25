@@ -78,18 +78,26 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
             uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
             uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, localWaveExposure);
     }
+    const float2 observerDeltaChartMeters = input.surfaceCoordinatesMeters.xz -
+        float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
+    const float radialHandoffDistanceMeters = uniforms.reservedOutputPaddingZero > 0.5
+        ? length(float3(observerDeltaChartMeters.x, max(uniforms.chartUpWorldAndReserved.w, 0.0),
+                        observerDeltaChartMeters.y))
+        : eyeDistanceMeters;
+    const float passTwoToPassOneHandoff = smoothstep(180.0, 276.0, radialHandoffDistanceMeters);
+    const float effectiveShorelineContactOcclusion = shorelineContactOcclusion * (1.0 - passTwoToPassOneHandoff);
+    const float contactAmbientVisibility = 1.0 - 0.65 * effectiveShorelineContactOcclusion;
+    const float effectiveSkyDomeOcclusionFactor = lighting.skyDomeOcclusionFactor * contactAmbientVisibility;
+
     const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
     applySubVoxelAtmosphericMicroCapillaryWavelets(
         uniforms.surfaceGrid.xy, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
         uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x, eyeDistanceMeters,
-        atmospherePressureScale, shorelineContactOcclusion, localWaveExposure, significantWaveHeightMeters,
+        atmospherePressureScale, effectiveShorelineContactOcclusion, localWaveExposure, significantWaveHeightMeters,
         dominantWindChartUnit, waterVelocityChartMetersPerSecond, radialUpUnit, viewDirectionUnit, waterNormalUnit,
         unresolvedWaveSlopeVariance);
     const float waterEffectiveRoughness =
         evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
-
-    const float contactAmbientVisibility = 1.0 - 0.65 * shorelineContactOcclusion;
-    const float effectiveSkyDomeOcclusionFactor = lighting.skyDomeOcclusionFactor * contactAmbientVisibility;
 
     const float3 lunarLightTintRgb = evaluateSurfaceLunarLightTintRgb(
         uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
@@ -130,7 +138,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         input.clipPosition.xy, input.surfaceOffsetFromEyeMeters, waterNormalUnit, radialUpUnit, viewDirectionUnit,
         opticalDepthHintMeters, waterPresenceWeight, airTransmittance, airInscatter, uniforms.cameraExposureScale,
         columnLighting.totalSubsurfaceIrradianceRgb, columnLighting.surfaceEntryTransmission,
-        columnLighting.effectiveRefractedLightCosine, columnLighting.flashlightDominanceWeight);
+        columnLighting.effectiveRefractedLightCosine, columnLighting.flashlightDominanceWeight, passTwoToPassOneHandoff);
 
     const float fresnelView =
         evaluateWaterRoughFresnelReflectance(dot(waterNormalUnit, viewDirectionUnit), waterEffectiveRoughness);

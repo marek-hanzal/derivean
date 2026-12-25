@@ -134,3 +134,73 @@ bool resolveHeightfieldStitchCorners(SurfaceRoofVertex roofVertex, int cellsPerC
     secondCorner = gridCorner;
     return false;
 }
+
+// Radial 3D CDLOD vertex geomorphing weight in [0, 1] (Strugar 2009; docs/credits.md) matching UpdateSurfaceChunkStream's
+// split radius R_split(2 * edge) = 32 + 8 * edge. Every vertex touching a coarser 2 * edge neighbor has distance >=
+// R_split(2 * edge), guaranteeing morphFactor == 1.0 continuously along all LOD boundaries with zero creases or popping.
+float evaluateSurfaceChunkMorphFactor(float2 vertexChartMeters, float chunkEdgeMeters,
+                                      float2 observerChartMeters, float observerAltitudeMeters, bool morphEnabled) {
+    if (!morphEnabled || chunkEdgeMeters >= 262144.0) {
+        return 0.0;
+    }
+    const float2 deltaChartMeters = vertexChartMeters - observerChartMeters;
+    const float distanceThreeDimensionalMeters =
+        length(float3(deltaChartMeters.x, max(observerAltitudeMeters, 0.0), deltaChartMeters.y));
+    const float morphEndMeters = 32.0 + 8.0 * chunkEdgeMeters;
+    const float morphStartMeters = 0.68 * morphEndMeters;
+    return smoothstep(morphStartMeters, morphEndMeters, distanceThreeDimensionalMeters);
+}
+
+// Maps any odd interior/border grid corner to its exact coarse parent edge endpoints matching buildSurfaceIndexGrid()'s
+// SW-NE diagonal triangulation: (odd, odd) -> NE (x+1, y-1) and SW (x-1, y+1).
+bool resolveOddGridMorphCorners(int2 gridCorner, out int2 firstCorner, out int2 secondCorner) {
+    const bool oddEast = (gridCorner.x & 1) != 0;
+    const bool oddSouth = (gridCorner.y & 1) != 0;
+    if (oddEast && oddSouth) {
+        firstCorner = int2(gridCorner.x + 1, gridCorner.y - 1);
+        secondCorner = int2(gridCorner.x - 1, gridCorner.y + 1);
+        return true;
+    }
+    if (oddEast) {
+        firstCorner = int2(gridCorner.x - 1, gridCorner.y);
+        secondCorner = int2(gridCorner.x + 1, gridCorner.y);
+        return true;
+    }
+    if (oddSouth) {
+        firstCorner = int2(gridCorner.x, gridCorner.y - 1);
+        secondCorner = int2(gridCorner.x, gridCorner.y + 1);
+        return true;
+    }
+    firstCorner = gridCorner;
+    secondCorner = gridCorner;
+    return false;
+}
+
+int2 resolveIndexedSkirtGridCorner(uint skirtVertexIndex, int verticesPerSide, int cellsPerChunkSide,
+                                   out uint skirtSideOut) {
+    skirtSideOut = skirtVertexIndex / uint(verticesPerSide);
+    const int along = int(skirtVertexIndex % uint(verticesPerSide));
+    if (skirtSideOut == 0u) return int2(0, along);
+    if (skirtSideOut == 1u) return int2(cellsPerChunkSide, along);
+    if (skirtSideOut == 2u) return int2(along, 0);
+    return int2(along, cellsPerChunkSide);
+}
+
+void resolveTransitionSkirtVertex(uint skirtVertexIndex, int cellsPerChunkSide, out int2 gridCornerOut,
+                                  out bool isSkirtBottomOut, out uint skirtSideOut) {
+    const uint quadIndex = skirtVertexIndex / 6u;
+    const uint cornerInQuad = skirtVertexIndex % 6u;
+    const bool isSecond = cornerInQuad == 2u || cornerInQuad == 3u || cornerInQuad == 5u;
+    isSkirtBottomOut = cornerInQuad == 1u || cornerInQuad == 4u || cornerInQuad == 5u;
+    skirtSideOut = quadIndex / uint(cellsPerChunkSide);
+    const int segment = int(quadIndex % uint(cellsPerChunkSide));
+    if (skirtSideOut == 0u) {
+        gridCornerOut = int2(0, isSecond ? (segment + 1) : segment);
+    } else if (skirtSideOut == 1u) {
+        gridCornerOut = int2(cellsPerChunkSide, isSecond ? segment : (segment + 1));
+    } else if (skirtSideOut == 2u) {
+        gridCornerOut = int2(isSecond ? segment : (segment + 1), 0);
+    } else {
+        gridCornerOut = int2(isSecond ? (segment + 1) : segment, cellsPerChunkSide);
+    }
+}

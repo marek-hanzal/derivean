@@ -270,6 +270,8 @@ def verify_precision(binary):
         assert set(schemas["game_advance"]["required"]) == {"runIdentity", "revision", "steps"}
         assert set(schemas["game_advance_day_time"]["required"]) == {
             "runIdentity", "revision", "numerator", "denominator"}
+        cruise_speed = schemas["game_move_surface"]["properties"]["cruiseMetersPerSecond"]
+        assert (cruise_speed["type"], cruise_speed["minimum"], cruise_speed["maximum"]) == ("number", 4, 120)
         original = client.call("game_get_state")
         invalid_restarts(client, original)
         assert original["worldAvailable"] is False, original

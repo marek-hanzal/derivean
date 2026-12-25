@@ -2138,6 +2138,164 @@ namespace derivean::engine::test {
         }
     }
 
+    // 7. Nyquist anti-aliased optical snow shedding across 55 m stratigraphic caprock benches:
+    //    (a) Elevation and analytical terrain gradient remain 100% LOD-invariant across filterWidthMeters = 0.25 vs 8.0
+    //    m. (b) Moderate 0.48-slope snow-covered alpine wall with a 55 m stratigraphic bench sheds snow cleanly on
+    //    bench
+    //        risers at 0.25 m while staying free of sub-Nyquist zipper oscillations at 8.0 m; a genuinely
+    //        steep 1.6-slope alpine cliff sheds snow completely (snowCover == 0.0) at BOTH 0.25 m and 8.0 m.
+    {
+        const glm::dvec3 alpineSite = glm::normalize(glm::dvec3{0.28, 0.72, 0.63});
+        const auto alpineFrame = surfaceExplorer::detail::buildSharedSphericalTangentFrame(alpineSite, radiusMeters);
+        const auto sampleAlpineElevationAtFilter = [&](double eastMeters, double northMeters,
+                                                       double filterWidthMeters) -> double {
+            const glm::dvec3 direction =
+                glm::normalize(alpineFrame.normalUnit + (eastMeters / radiusMeters) * alpineFrame.eastUnit +
+                               (northMeters / radiusMeters) * alpineFrame.northUnit);
+            std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+            double elevationMeters = 0.0;
+            static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*earthRelief->planetaryCells, direction,
+                                                                              hint, &elevationMeters, nullptr, nullptr,
+                                                                              false, nullptr, filterWidthMeters));
+            return elevationMeters;
+        };
+        const double elevationFineMeters = sampleAlpineElevationAtFilter(0.0, 0.0, 0.25);
+        const double elevationCoarseMeters = sampleAlpineElevationAtFilter(0.0, 0.0, 8.0);
+        const glm::dvec2 gradientFine{
+            (sampleAlpineElevationAtFilter(0.25, 0.0, 0.25) - sampleAlpineElevationAtFilter(-0.25, 0.0, 0.25)) / 0.5,
+            (sampleAlpineElevationAtFilter(0.0, 0.25, 0.25) - sampleAlpineElevationAtFilter(0.0, -0.25, 0.25)) / 0.5};
+        const glm::dvec2 gradientCoarse{
+            (sampleAlpineElevationAtFilter(0.25, 0.0, 8.0) - sampleAlpineElevationAtFilter(-0.25, 0.0, 8.0)) / 0.5,
+            (sampleAlpineElevationAtFilter(0.0, 0.25, 8.0) - sampleAlpineElevationAtFilter(0.0, -0.25, 8.0)) / 0.5};
+        const bool elevationAndGradientInvariant =
+            elevationFineMeters == elevationCoarseMeters && gradientFine == gradientCoarse;
+
+        // Verify full applyMultiscaleLandformRelief exports preBenchSlopeMagnitude cleanly distinct from
+        // combinedSlopeMagnitude on an active 55 m stratigraphic caprock bench riser.
+        surfaceExplorer::SurfaceProcessReliefFields benchWallFields{};
+        benchWallFields.valid = true;
+        benchWallFields.hasAtmosphere = true;
+        benchWallFields.hasSurfaceHydrosphere = false;
+        benchWallFields.referenceBaseElevationMeters = 0.0;
+        benchWallFields.deformation.felsicSilicateFraction = {0.85f, 0.85f, 0.85f};
+        benchWallFields.deformation.crustalThicknessMeters = {35'000.0f, 35'000.0f, 35'000.0f};
+        benchWallFields.deformation.signedConvergencePerSecond = {0.0f, 0.0f, 0.0f};
+        benchWallFields.deformation.maximumIncidentEdgeDamage = {0.0f, 0.0f, 0.0f};
+        benchWallFields.deformation.deviatoricShearRatePerSecond = {0.0f, 0.0f, 0.0f};
+        benchWallFields.deformation.topographicGradientEast = {0.62f, 0.62f, 0.62f};
+        benchWallFields.deformation.topographicGradientNorth = {0.0f, 0.0f, 0.0f};
+        benchWallFields.deformation.principalStrikeEast = {1.0f, 1.0f, 1.0f};
+        benchWallFields.deformation.principalStrikeNorth = {0.0f, 0.0f, 0.0f};
+        benchWallFields.deformation.scarpPolarityCrossStrike = {0.0f, 0.0f, 0.0f};
+        const std::array<float, 3U> benchWallZeroField{0.0f, 0.0f, 0.0f};
+        double maximumRiserSlopeSpread = 0.0;
+        for (int step = 0; step <= 55; ++step) {
+            double benchWallElevationMeters = 2'000.0 + static_cast<double>(step);
+            const auto benchWallEvaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+                surfaceExplorer::MultiscaleLandformReliefInputs{
+                    .processFields = &benchWallFields,
+                    .cellPlasticDamages = benchWallZeroField,
+                    .cellLiquidMassFractions = benchWallZeroField,
+                    .hydrosphere = nullptr,
+                    .hasAuthoritativeSurfaceWater = false,
+                    .vertexCellIndices = {0U, 1U, 2U},
+                    .barycentricWeights = {0.34, 0.33, 0.33},
+                    .surfaceDirectionUnit = alpineSite,
+                    .planetRadiusMeters = radiusMeters,
+                    .planetSeed = 42U,
+                    .surfaceTemperatureKelvin = 260.0,
+                },
+                benchWallElevationMeters);
+            if (benchWallEvaluation.applied && benchWallEvaluation.preBenchSlopeMagnitude >= 0.0) {
+                maximumRiserSlopeSpread =
+                    std::max(maximumRiserSlopeSpread,
+                             benchWallEvaluation.combinedSlopeMagnitude - benchWallEvaluation.preBenchSlopeMagnitude);
+            }
+        }
+
+        surfaceExplorer::GeologicalSurfaceOpticsQuery benchSnowQuery{};
+        benchSnowQuery.surfaceDirectionUnit = alpineSite;
+        benchSnowQuery.planetRadiusMeters = radiusMeters;
+        benchSnowQuery.planetSeed = 42U;
+        benchSnowQuery.surfaceTemperatureKelvin = 260.0;
+        benchSnowQuery.environmentalLapseRateKelvinPerMeter = 0.0;
+        benchSnowQuery.hasAtmosphere = true;
+        benchSnowQuery.hasSurfaceHydrosphere = true;
+        benchSnowQuery.process.felsicSilicateFraction = 0.85f;
+        benchSnowQuery.process.grossPrecipitationMetersPerSecond = 5.0e-9f;
+        benchSnowQuery.process.budykoAridityIndex = 0.8f;
+        benchSnowQuery.process.equilibriumSnowIceFraction = 0.65f;
+        benchSnowQuery.landform.applied = true;
+
+        float minimumFineBenchSnow = 1.0f;
+        float maximumFineBenchSnow = 0.0f;
+        float minimumCoarseBenchSnow = 1.0f;
+        float maximumCoarseBenchSnow = 0.0f;
+        double maximumBenchSlope = 0.0;
+        for (int step = 0; step <= 55; ++step) {
+            const double wallElevationMeters = 2'000.0 + static_cast<double>(step);
+            const surfaceExplorer::detail::fluvial::DualScalar benchDelta =
+                surfaceExplorer::detail::fluvial::evaluateStratigraphicCaprockBenchDelta(
+                    {1.0, {0.0, 0.0}}, {wallElevationMeters, {0.48, 0.0}}, {0.0, {0.0, 0.0}}, 0.0, false);
+            const double combinedBenchSlope = glm::length(glm::dvec2{0.48, 0.0} + benchDelta.gradientEastNorth);
+            maximumBenchSlope = std::max(maximumBenchSlope, combinedBenchSlope);
+
+            auto fineQuery = benchSnowQuery;
+            fineQuery.localElevationMeters = wallElevationMeters + benchDelta.value;
+            fineQuery.filterWidthMeters = 0.25;
+            fineQuery.localSlopeMagnitudeOverride = combinedBenchSlope;
+            fineQuery.landform.combinedSlopeMagnitude = combinedBenchSlope;
+            fineQuery.landform.preBenchSlopeMagnitude = 0.48;
+            const auto fineSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(fineQuery);
+            minimumFineBenchSnow = std::min(minimumFineBenchSnow, fineSample.opticalProperties.snowIceCover);
+            maximumFineBenchSnow = std::max(maximumFineBenchSnow, fineSample.opticalProperties.snowIceCover);
+
+            auto coarseQuery = fineQuery;
+            coarseQuery.filterWidthMeters = 8.0;
+            const auto coarseSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(coarseQuery);
+            minimumCoarseBenchSnow = std::min(minimumCoarseBenchSnow, coarseSample.opticalProperties.snowIceCover);
+            maximumCoarseBenchSnow = std::max(maximumCoarseBenchSnow, coarseSample.opticalProperties.snowIceCover);
+        }
+
+        auto steepCliffFineQuery = benchSnowQuery;
+        steepCliffFineQuery.localElevationMeters = 2'020.0;
+        steepCliffFineQuery.filterWidthMeters = 0.25;
+        steepCliffFineQuery.localSlopeMagnitudeOverride = 1.6;
+        steepCliffFineQuery.landform.combinedSlopeMagnitude = 1.6;
+        steepCliffFineQuery.landform.preBenchSlopeMagnitude = 1.6;
+        const auto steepCliffFineSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(steepCliffFineQuery);
+        auto steepCliffCoarseQuery = steepCliffFineQuery;
+        steepCliffCoarseQuery.filterWidthMeters = 8.0;
+        const auto steepCliffCoarseSample = surfaceExplorer::evaluateGeologicalSurfaceOptics(steepCliffCoarseQuery);
+
+        const float fineBenchSnowSpan = maximumFineBenchSnow - minimumFineBenchSnow;
+        const float coarseBenchSnowSpan = maximumCoarseBenchSnow - minimumCoarseBenchSnow;
+        std::printf("[multiscale-landform-m1f3] benchSnowAA elevGradInvariant=%d riserSpread=%.3f peakSlope=%.3f "
+                    "fineSnow=[%.3f..%.3f](span=%.3f) coarseSnow=[%.3f..%.3f](span=%.4f) "
+                    "steepCliffSnow=(%.3f,%.3f)\n",
+                    elevationAndGradientInvariant ? 1 : 0, maximumRiserSlopeSpread, maximumBenchSlope,
+                    static_cast<double>(minimumFineBenchSnow), static_cast<double>(maximumFineBenchSnow),
+                    static_cast<double>(fineBenchSnowSpan), static_cast<double>(minimumCoarseBenchSnow),
+                    static_cast<double>(maximumCoarseBenchSnow), static_cast<double>(coarseBenchSnowSpan),
+                    static_cast<double>(steepCliffFineSample.opticalProperties.snowIceCover),
+                    static_cast<double>(steepCliffCoarseSample.opticalProperties.snowIceCover));
+        if (!elevationAndGradientInvariant || !(maximumRiserSlopeSpread > 0.10) || !(maximumBenchSlope > 0.74) ||
+            !(fineBenchSnowSpan > 0.02f) || !(coarseBenchSnowSpan < 1.0e-5f) || !(minimumCoarseBenchSnow > 0.60f) ||
+            steepCliffFineSample.opticalProperties.snowIceCover != 0.0f ||
+            steepCliffCoarseSample.opticalProperties.snowIceCover != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] MultiscaleLandformIntegrationTests: Nyquist bench snow-shedding AA check failed "
+                         "(invariant=%d riserSpread=%.3f peakSlope=%.3f fineSpan=%.3f coarseSpan=%.5f coarseMin=%.3f "
+                         "steepCliff=(%.3f,%.3f))\n",
+                         elevationAndGradientInvariant ? 1 : 0, maximumRiserSlopeSpread, maximumBenchSlope,
+                         static_cast<double>(fineBenchSnowSpan), static_cast<double>(coarseBenchSnowSpan),
+                         static_cast<double>(minimumCoarseBenchSnow),
+                         static_cast<double>(steepCliffFineSample.opticalProperties.snowIceCover),
+                         static_cast<double>(steepCliffCoarseSample.opticalProperties.snowIceCover));
+            return false;
+        }
+    }
+
     return true;
 }
 

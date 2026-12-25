@@ -34,19 +34,17 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
     float3 cameraLookChartUnit, float2 clipPositionPixels, float3 surfaceOffsetFromEyeMeters, float3 waterNormalUnit,
     float3 radialUpUnit, float3 viewDirectionUnit, float opticalDepthHintMeters, float waterPresenceWeight,
     float3 airTransmittance, float3 airInscatter, float requestedExposure, float3 transmittedSubsurfaceIrradianceRgb,
-    float surfaceEntryTransmission, float effectiveRefractedLightCosine, float flashlightDominanceWeight
+    float surfaceEntryTransmission, float effectiveRefractedLightCosine, float flashlightDominanceWeight,
+    float passTwoToPassOneHandoff = 0.0
 ) {
     const float3 refractedRayRaw = refract(-viewDirectionUnit, waterNormalUnit, airToWaterRefractiveIndexRatio);
-    const float3 refractedRayUnit =
-        dot(refractedRayRaw, refractedRayRaw) > 1.0e-6 ? normalize(refractedRayRaw) : -viewDirectionUnit;
+    const float3 refractedRayUnit = dot(refractedRayRaw, refractedRayRaw) > 1.0e-6 ? normalize(refractedRayRaw) : -viewDirectionUnit;
     const float refractedDownwardCosine = max(-dot(refractedRayUnit, radialUpUnit), 0.35);
     const bool useLinearHdrPipeline = projectionNearFarAndOutputFlags.z > 0.5;
     const bool hasOpaqueSceneCopies = projectionNearFarAndOutputFlags.w > 0.5;
-
-    float underwaterViewPathMeters = 0.0;
-    float submergedDepthMeters = 0.0;
-    float3 seabedLinearRadianceRgb = float3(0.0, 0.0, 0.0);
-    float3 unrefractedSeabedLinearRadianceRgb = float3(0.0, 0.0, 0.0);
+    float underwaterViewPathMeters = 0.0, submergedDepthMeters = 0.0;
+    bool hasUnrefractedSolidSeabedSample = false;
+    float3 seabedLinearRadianceRgb = float3(0.0, 0.0, 0.0), unrefractedSeabedLinearRadianceRgb = float3(0.0, 0.0, 0.0);
 
     if (hasOpaqueSceneCopies) {
         const float nearPlaneMeters = max(projectionNearFarAndOutputFlags.x, 0.01);
@@ -109,7 +107,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         const float edgeClearance = min(min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
                                         min(currentViewportFraction.y, 1.0 - currentViewportFraction.y));
         const float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
-                                      smoothstep(0.0, 0.04, edgeClearance);
+                                      smoothstep(0.0, 0.04, edgeClearance) * (1.0 - passTwoToPassOneHandoff);
         const float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMeters;
         const float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMeters, 1.0));
         const float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
@@ -189,6 +187,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             const float3 recoveredSeabedRadianceRgb = recoverPreAerialPerspectiveSeabedRadianceRgb(
                 sampledOpaqueRgb, seabedAirTransmittance, seabedAirInscatter, requestedExposure, useLinearHdrPipeline);
             seabedLinearRadianceRgb = recoveredSeabedRadianceRgb * surfaceEntryTransmission;
+            hasUnrefractedSolidSeabedSample = rawSampleHitSolid;
 
             if (waterPresenceWeight < 1.0 && refractedDepthSafe && rawSampleHitSolid) {
                 float3 rawAirTransmittance = airTransmittance;
@@ -210,22 +209,37 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         unrefractedSeabedLinearRadianceRgb = seabedLinearRadianceRgb;
     }
 
-    const float celestialDownwardPathMeters = submergedDepthMeters / max(effectiveRefractedLightCosine, 0.66);
+    const float abyssalClampDepthWeight = smoothstep(48.0, 62.0, opticalDepthHintMeters);
+    const float resolvedOpticalDepthMeters =
+        lerp(submergedDepthMeters, max(submergedDepthMeters, opticalDepthHintMeters), abyssalClampDepthWeight);
+    const float resolvedViewPathMeters = lerp(underwaterViewPathMeters,
+        max(underwaterViewPathMeters, resolvedOpticalDepthMeters / refractedDownwardCosine), abyssalClampDepthWeight);
+    const float celestialDownwardPathMeters = resolvedOpticalDepthMeters / max(effectiveRefractedLightCosine, 0.66);
     const float downwardLightPathMeters =
-        lerp(celestialDownwardPathMeters, underwaterViewPathMeters, saturate(flashlightDominanceWeight));
-    const float totalOpticalPathMeters = min(underwaterViewPathMeters + downwardLightPathMeters, 2.0e4);
+        lerp(celestialDownwardPathMeters, resolvedViewPathMeters, saturate(flashlightDominanceWeight));
+    const float totalOpticalPathMeters = min(resolvedViewPathMeters + downwardLightPathMeters, 2.0e4);
     const float3 twoWayTransmittance = exp(-popeFryAbsorptionPerMeter * totalOpticalPathMeters);
 
-    const float volumeScatterDepthMeters = max(submergedDepthMeters, max(opticalDepthHintMeters, 0.0));
+    const float volumeScatterDepthMeters = max(resolvedOpticalDepthMeters, max(opticalDepthHintMeters, 0.0));
     const float depthTransition = 1.0 - exp(-volumeScatterDepthMeters / 35.0);
     const float3 volumeScatterAlbedoRgb =
         lerp(shallowShelfVolumeScatterAlbedoRgb, deepOceanVolumeScatterAlbedoRgb, depthTransition);
     const float3 volumeScatterRadianceRgb = volumeScatterAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
 
+    float3 underwaterRadianceRgb = twoWayTransmittance * seabedLinearRadianceRgb +
+                                   (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
+    if (passTwoToPassOneHandoff > 1.0e-4) {
+        const float3 analyticTransmittance = exp(-popeFryAbsorptionPerMeter * min(2.0 * volumeScatterDepthMeters, 2.0e4));
+        const float3 analyticSeabedRgb = hasUnrefractedSolidSeabedSample
+            ? (unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission)
+            : (fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb);
+        const float3 analyticRadianceRgb =
+            analyticTransmittance * analyticSeabedRgb + (float3(1.0, 1.0, 1.0) - analyticTransmittance) * volumeScatterRadianceRgb;
+        underwaterRadianceRgb = lerp(underwaterRadianceRgb, analyticRadianceRgb, passTwoToPassOneHandoff);
+    }
+
     WaterRefractionResult result;
-    result.underwaterWaterLeavingRadianceRgb =
-        twoWayTransmittance * seabedLinearRadianceRgb +
-        (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
+    result.underwaterWaterLeavingRadianceRgb = underwaterRadianceRgb;
     result.unrefractedSeabedLinearRadianceRgb = unrefractedSeabedLinearRadianceRgb;
     result.submergedDepthMeters = submergedDepthMeters;
     return result;

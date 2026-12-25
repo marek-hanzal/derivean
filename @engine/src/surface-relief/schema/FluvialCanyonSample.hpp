@@ -8,6 +8,7 @@ namespace derivean::engine::surfaceExplorer {
 struct FluvialCanyonSample {
     double elevationDeltaMeters = 0.0;
     glm::dvec2 analyticalGradientEastNorth{0.0, 0.0};
+    glm::dvec2 stratigraphicBenchGradientEastNorth{0.0, 0.0};
     double valleyFloorFlattening = 0.0;
     glm::dvec2 valleyFloorFlatteningGradientEastNorth{0.0, 0.0};
     double appliedAggradationWeight = 0.0;

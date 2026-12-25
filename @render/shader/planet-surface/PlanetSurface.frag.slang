@@ -42,8 +42,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float horizontalFootprintMeters =
         max(length(ddx(input.materialCoordinatesMeters)), length(ddy(input.materialCoordinatesMeters)));
     const float verticalFootprintMeters = max(abs(ddx(surfaceElevationMeters)), abs(ddy(surfaceElevationMeters)));
-    const float3 surfacePositionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
-    const float3 surfacePositionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
 
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     const float flatWaterMask = smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
@@ -51,10 +49,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
-    const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(
-        surfaceNormal, surfacePositionDerivativeX, surfacePositionDerivativeY, viewDirectionUnit, eyeDistanceMeters,
-        input.surfaceOpticalChannels, mineralGrainScale, waterWeight);
-    const float3 solidMacroNormal = normalize(lerp(resolvedMacroNormal, surfaceNormal, waterWeight));
+    const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(surfaceNormal);
+    const float3 solidMacroNormal = resolvedMacroNormal;
 
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -77,9 +73,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
+    const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
+        uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels,
+        baseClipmapRingIndex);
     if (daylightEnabled && directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
         directSolarVisibility *= evaluateSurfaceHorizonShadow(
-            uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, sunDirection,
+            uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp, sunDirection,
             planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
             baseClipmapRingIndex);
         if (atmospherePressureScale > 0.0) {
@@ -106,7 +105,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         float directMoonVisibility = moonHorizon * (1.0 - 0.86 * roofOcclusion);
         if (directMoonVisibility > 0.0 && (rawMoonFacing > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
             directMoonVisibility *= evaluateSurfaceHorizonShadow(
-                uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, moonDirectionUnit,
+                uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp, moonDirectionUnit,
                 planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex);
             if (atmospherePressureScale > 0.0) {
                 directMoonVisibility *= evaluateSurfaceChartCloudShadow(
@@ -171,6 +170,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     if (waterWeight < 0.995) {
         float4 resolvedOpticalChannels = input.surfaceOpticalChannels;
+        resolvedOpticalChannels.y *= 1.0 - smoothstep(0.15, 0.35, shadowOriginElevationMeters - surfaceElevationMeters);
         const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
             verticalFootprintMeters, resolvedMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
@@ -186,15 +186,20 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     if (waterWeight > 0.0) {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);
+        const float baseLocalWaveExposure =
+            smoothstep(0.02, 0.25, uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y);
         const float farFieldWaveExposure = resolveClipmapShelteredWaterWaveExposure(
-            uniforms, waterChartPointMeters, chartPositionMeters, surfaceElevationMeters, planetRadiusMeters, 1.0,
-            unusedDominantWindChartUnit);
+            uniforms, waterChartPointMeters, chartPositionMeters, surfaceElevationMeters, planetRadiusMeters,
+            baseLocalWaveExposure, unusedDominantWindChartUnit, true);
         float unresolvedWaveSlopeVariance = 0.0015;
         const float3 waterNormal = evaluateOceanWaveSurfaceNormalAndVariance(
             oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, surfaceNormal, radialUp,
             viewDirectionUnit, waterChartPointMeters, eyeDistanceMeters, planetRadiusMeters,
             uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
             uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, farFieldWaveExposure);
+        const float windCapillaryDrive =
+            farFieldWaveExposure * smoothstep(0.0, 0.15, atmospherePressureScale) * baseLocalWaveExposure;
+        unresolvedWaveSlopeVariance += 0.002116 * windCapillaryDrive * windCapillaryDrive;
         const float waterEffectiveRoughness =
             evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
         WaterEnvironmentDome waterEnvironmentDome;
@@ -241,6 +246,5 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         uniforms.cascadeAnchorSurfacePointAndReserved.w);
-    return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale,
-                                       uniforms.linearHdrOutput > 0.5);
+    return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
 }

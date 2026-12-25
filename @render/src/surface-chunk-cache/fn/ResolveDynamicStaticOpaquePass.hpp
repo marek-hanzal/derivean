@@ -6,6 +6,7 @@
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
+#include "surface-chunk-cache/fn/SelectProgressiveSteppingStones.hpp"
 #include "surface-chunk-cache/schema/CachedDynamicChunkBase.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
@@ -53,45 +54,6 @@ struct ResolvedStaticSurfaceContext {
     return context;
 }
 
-template <typename BakeBatch>
-inline void bakeMissingStaticChunksProgressively(std::span<const glm::vec4> missingChunks,
-                                                 std::span<const SurfaceChunkCacheKey> missingKeys,
-                                                 const SurfaceChunkGeometryMap& staticEntries,
-                                                 const SurfaceChunkKeySet& deferredDynamicKeys,
-                                                 glm::dvec2 observerChartMeters, std::size_t& remeshedCountInOut,
-                                                 const BakeBatch& bakeAndCommitBatch) {
-    const auto bakeStart = std::chrono::steady_clock::now();
-    std::vector<glm::vec4> coarseCoverChunks;
-    std::vector<SurfaceChunkCacheKey> coarseCoverKeys;
-    collectMissingCoarseCoverChunks(missingChunks, staticEntries, observerChartMeters, coarseCoverChunks,
-                                    coarseCoverKeys);
-    bakeAndCommitBatch(coarseCoverChunks, coarseCoverKeys);
-    const double elapsedMilliseconds =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStart).count();
-    if (remeshedCountInOut >= staticProgressiveChunkBudgetPerFrame ||
-        elapsedMilliseconds >= staticProgressiveWallBudgetMilliseconds) {
-        return;
-    }
-    SurfaceChunkKeySet bakedCoarseKeys;
-    bakedCoarseKeys.reserve(coarseCoverKeys.size());
-    for (const SurfaceChunkCacheKey& coarseKey : coarseCoverKeys) {
-        bakedCoarseKeys.insert(coarseKey);
-    }
-    std::vector<glm::vec4> remainingChunks;
-    std::vector<SurfaceChunkCacheKey> remainingKeys;
-    remainingChunks.reserve(missingChunks.size());
-    remainingKeys.reserve(missingKeys.size());
-    for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-        if (!bakedCoarseKeys.contains(missingKeys[index]) && !deferredDynamicKeys.contains(missingKeys[index])) {
-            remainingChunks.push_back(missingChunks[index]);
-            remainingKeys.push_back(missingKeys[index]);
-        }
-    }
-    selectBudgetedMissingStaticChunks(remainingChunks, remainingKeys, observerChartMeters,
-                                      staticProgressiveChunkBudgetPerFrame - remeshedCountInOut);
-    bakeAndCommitBatch(remainingChunks, remainingKeys);
-}
-
 inline void emitWarmResolvedStaticSurfaceEntries(
     std::span<const glm::vec4> staticChunks, std::span<CachedSurfaceChunkGeometry* const> warmResolvedEntries,
     std::uint64_t frameCounter, bool displayTimeEnabled, double currentDisplayTimeSeconds,
@@ -102,12 +64,13 @@ inline void emitWarmResolvedStaticSurfaceEntries(
         if (entry == nullptr) {
             continue;
         }
+        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(staticChunks[index]);
         entry->lastUsedFrame = frameCounter;
         static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(*entry, staticChunks[index]));
         if (entry->transitionActive) {
-            advanceStaticChunkTransitionAndAccounting(
-                makeSurfaceChunkCacheKey(staticChunks[index]), *entry, displayTimeEnabled, currentDisplayTimeSeconds,
-                totalStaticEstimatedBytes, activeTransitionKeys, lastFrameTransitionUpdatedCount);
+            advanceStaticChunkTransitionAndAccounting(key, *entry, displayTimeEnabled, currentDisplayTimeSeconds,
+                                                      totalStaticEstimatedBytes, activeTransitionKeys,
+                                                      lastFrameTransitionUpdatedCount);
         }
         resolvedEntriesOut.push_back(entry);
     }
@@ -225,6 +188,36 @@ inline void synchronizeDynamicFlowAnchorState(
     ++flowAnchorGeneration;
     hasDynamicBaked = false;
     lastDynamicPatchRevision = 0U;
+}
+
+inline void synchronizeSurvivingDynamicEdgeFlagsWithFallbackCut(
+    std::span<const SurfaceChunkCacheKey> activeExternalCutKeys,
+    std::span<const SurfaceChunkCacheKey> fallbackAncestors, const SurfaceChunkKeySet& combinedCutSet,
+    std::uint32_t combinedEdgeMask, DynamicChunkBaseMap& dynamicBases,
+    SurfaceChunkGeometryMap& dynamicBakedEntries) noexcept {
+    if (activeExternalCutKeys.empty() || fallbackAncestors.empty()) {
+        return;
+    }
+    for (const SurfaceChunkCacheKey& key : activeExternalCutKeys) {
+        const glm::vec4 baseChunk{static_cast<float>(key.westMeters), static_cast<float>(key.northMeters),
+                                  static_cast<float>(key.edgeMeters), 0.0f};
+        if (surfaceChunkCoveredByFallbackAncestors(baseChunk, fallbackAncestors)) {
+            continue;
+        }
+        const float resolvedEdgeFlags = computePostFallbackEncodedEdgeFlags(key, combinedCutSet, combinedEdgeMask);
+        const glm::vec4 resolvedChunk{baseChunk.x, baseChunk.y, baseChunk.z, resolvedEdgeFlags};
+        if (auto bakedIterator = dynamicBakedEntries.find(key); bakedIterator != dynamicBakedEntries.end()) {
+            static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(bakedIterator->second, resolvedChunk));
+        }
+        if (auto baseIterator = dynamicBases.find(key); baseIterator != dynamicBases.end()) {
+            baseIterator->second.chunk.w = resolvedEdgeFlags;
+            if (baseIterator->second.staticWaterHeightfieldOpaquePass &&
+                baseIterator->second.staticWaterHeightfieldOpaquePass->valid) {
+                static_cast<void>(synchronizeCachedHeightfieldHeaderEdgeFlags(
+                    baseIterator->second.staticWaterHeightfieldOpaquePass->opaqueGeometry, resolvedChunk));
+            }
+        }
+    }
 }
 
 } // namespace derivean::render::world

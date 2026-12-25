@@ -199,14 +199,12 @@ float evaluateSingleClipmapWaveShelterRay(SurfaceClipmapUniforms clipmap, float2
     for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
         const float stepDistanceMeters = stepDistancesMeters[stepIndex];
         bool sampleValid = false;
-        float sampledSpacingMeters = 0.0;
-        const float4 sampleValue = sampleHeightAndEmissionClipmap(
-            surfaceLightingClipmap, clipmap, chartMeters + rayDirectionUnit * stepDistanceMeters, 0, sampleValid,
-            sampledSpacingMeters);
+        const float sampledElevationMeters = sampleRadiallyBlendedClipmapElevation(
+            surfaceLightingClipmap, clipmap, chartMeters + rayDirectionUnit * stepDistanceMeters, 0, sampleValid);
         if (!sampleValid) {
             break;
         }
-        const float obstacleHeightMeters = sampleValue.r - obstacleThresholdElevationMeters;
+        const float obstacleHeightMeters = sampledElevationMeters - obstacleThresholdElevationMeters;
         if (obstacleHeightMeters > 0.0) {
             rayExposure = min(rayExposure, 1.0 - smoothstep(0.0, 0.65, obstacleHeightMeters));
             if (rayExposure <= 1.0e-3) {

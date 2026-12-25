@@ -56,18 +56,60 @@ template <typename CellType, typename MemberPointer>
 }
 
 template <typename CellType>
-[[nodiscard]] inline SampledCellOverlay blendFourCornerCellOverlays(const CellType& northWest,
-                                                                    const CellType& northEast,
-                                                                    const CellType& southWest,
-                                                                    const CellType& southEast, double weightEast,
-                                                                    double weightSouth) noexcept {
+[[nodiscard]] inline SampledCellOverlay blendFourCornerCellOverlays(
+    const CellType& northWest, const CellType& northEast, const CellType& southWest, const CellType& southEast,
+    double weightEast, double weightSouth, bool partitionWetElevationAndFlow = true) noexcept {
+    constexpr float wetCornerDepthThresholdMeters = 1.0e-3f;
     const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
     const double weightSouthWest = (1.0 - weightEast) * weightSouth;
     const double weightSouthEast = weightEast * weightSouth;
+
+    const bool northWestWet = northWest.mobileDepthMeters > wetCornerDepthThresholdMeters;
+    const bool northEastWet = northEast.mobileDepthMeters > wetCornerDepthThresholdMeters;
+    const bool southWestWet = southWest.mobileDepthMeters > wetCornerDepthThresholdMeters;
+    const bool southEastWet = southEast.mobileDepthMeters > wetCornerDepthThresholdMeters;
+    const bool allCornersWet = northWestWet && northEastWet && southWestWet && southEastWet;
+    const double wetWeightSum = (northWestWet ? weightNorthWest : 0.0) + (northEastWet ? weightNorthEast : 0.0) +
+                                (southWestWet ? weightSouthWest : 0.0) + (southEastWet ? weightSouthEast : 0.0);
+    // Partition wet and dry corners on steep water shorelines so dry upland cliff cells never pull wet water surface
+    // height or flow velocities up onto adjacent rock walls, while magma preserves standard bilinear surface elevation
+    // interpolation matching SampleLocalFlowGridAttributes.
+    const bool useWetPartition = partitionWetElevationAndFlow && !allCornersWet && wetWeightSum > 1.0e-6;
+
+    const auto blendWetOnlyNormalized = [&](auto member) noexcept -> double {
+        const double wetWeightedSum = (northWestWet ? weightNorthWest * static_cast<double>(northWest.*member) : 0.0) +
+                                      (northEastWet ? weightNorthEast * static_cast<double>(northEast.*member) : 0.0) +
+                                      (southWestWet ? weightSouthWest * static_cast<double>(southWest.*member) : 0.0) +
+                                      (southEastWet ? weightSouthEast * static_cast<double>(southEast.*member) : 0.0);
+        return wetWeightedSum / wetWeightSum;
+    };
+    const auto blendWetOnlyAttenuated = [&](auto member) noexcept -> double {
+        return (northWestWet ? weightNorthWest * static_cast<double>(northWest.*member) : 0.0) +
+               (northEastWet ? weightNorthEast * static_cast<double>(northEast.*member) : 0.0) +
+               (southWestWet ? weightSouthWest * static_cast<double>(southWest.*member) : 0.0) +
+               (southEastWet ? weightSouthEast * static_cast<double>(southEast.*member) : 0.0);
+    };
+
+    const double surfaceElevationMeters =
+        useWetPartition ? blendWetOnlyNormalized(&CellType::surfaceElevationMeters)
+                        : blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                       weightSouth, &CellType::surfaceElevationMeters);
+    const double breakingFoamFraction =
+        useWetPartition ? blendWetOnlyAttenuated(&CellType::breakingFoamFraction)
+                        : blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                       weightSouth, &CellType::breakingFoamFraction);
+    const double surfaceVelocityEastMetersPerSecond =
+        useWetPartition ? blendWetOnlyNormalized(&CellType::surfaceVelocityEastMetersPerSecond)
+                        : blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                       weightSouth, &CellType::surfaceVelocityEastMetersPerSecond);
+    const double surfaceVelocitySouthMetersPerSecond =
+        useWetPartition ? blendWetOnlyNormalized(&CellType::surfaceVelocitySouthMetersPerSecond)
+                        : blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                       weightSouth, &CellType::surfaceVelocitySouthMetersPerSecond);
+
     return SampledCellOverlay{
-        .surfaceElevationMeters = blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
-                                                               weightSouth, &CellType::surfaceElevationMeters),
+        .surfaceElevationMeters = surfaceElevationMeters,
         .temperatureKelvin = static_cast<float>(blendFourCornerOverlayMember(
             northWest, northEast, southWest, southEast, weightEast, weightSouth, &CellType::temperatureKelvin)),
         .bulkTemperatureKelvin = static_cast<float>(blendFourCornerOverlayMember(
@@ -79,14 +121,9 @@ template <typename CellType>
         .accretedBedThicknessMeters =
             static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
                                                             weightSouth, &CellType::accretedBedThicknessMeters)),
-        .breakingFoamFraction = static_cast<float>(blendFourCornerOverlayMember(
-            northWest, northEast, southWest, southEast, weightEast, weightSouth, &CellType::breakingFoamFraction)),
-        .surfaceVelocityEastMetersPerSecond = static_cast<float>(
-            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
-                                         &CellType::surfaceVelocityEastMetersPerSecond)),
-        .surfaceVelocitySouthMetersPerSecond = static_cast<float>(
-            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
-                                         &CellType::surfaceVelocitySouthMetersPerSecond)),
+        .breakingFoamFraction = static_cast<float>(breakingFoamFraction),
+        .surfaceVelocityEastMetersPerSecond = static_cast<float>(surfaceVelocityEastMetersPerSecond),
+        .surfaceVelocitySouthMetersPerSecond = static_cast<float>(surfaceVelocitySouthMetersPerSecond),
         .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
@@ -97,8 +134,8 @@ template <typename CellType>
 }
 
 [[nodiscard]] inline SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view,
-                                                                double horizontalFraction,
-                                                                double verticalFraction) noexcept {
+                                                                double horizontalFraction, double verticalFraction,
+                                                                bool partitionWetElevationAndFlow = true) noexcept {
     const std::uint32_t side =
         view.hotPatch != nullptr ? view.hotPatch->gridSideCells : view.archivedState->gridSideCells;
     const double sideDouble = static_cast<double>(side);
@@ -119,7 +156,7 @@ template <typename CellType>
     return blendFourCornerCellOverlays(northWest, readOwnerCellOverlay(view, firstRow * stride + secondColumn),
                                        readOwnerCellOverlay(view, secondRow * stride + firstColumn),
                                        readOwnerCellOverlay(view, secondRow * stride + secondColumn), weightEast,
-                                       weightSouth);
+                                       weightSouth, partitionWetElevationAndFlow);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

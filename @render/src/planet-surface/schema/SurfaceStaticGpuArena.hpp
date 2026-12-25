@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-surface/schema/SurfaceUploadedChunkSignature.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -27,7 +29,10 @@ struct SurfaceStaticGpuArenaState {
     std::vector<std::uint32_t> freeWaterSurfaceSlotWords;
     std::uint32_t arenaHighWaterWords = 0U;
     std::uint64_t uploadSequence = 0U;
-    std::vector<std::uint64_t> lastUploadChunkRevisions;
+    std::uint64_t totalFullRebuildCount = 0U;
+    std::uint64_t totalAllocatedSlotCount = 0U;
+    std::uint64_t emergencyReclamationCount = 0U;
+    std::vector<SurfaceUploadedChunkSignature> lastUploadChunkSignatures;
     std::vector<std::size_t> lastUploadDirtyChunkIndices;
     bool lastUploadWasFullRebuild = false;
     bool hasLastUploadRecord = false;

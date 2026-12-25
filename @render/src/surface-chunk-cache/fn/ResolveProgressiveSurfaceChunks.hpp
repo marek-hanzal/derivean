@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-chunk-cache/fn/BalanceProgressiveCutEdgeFlags.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/SelectProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -9,24 +10,29 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <glm/vec4.hpp>
+#include <limits>
 #include <span>
-#include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world {
 
-// Resolves staticChunks via an atomic quadtree cut: every unbaked chunk falls back to its maximal ready ancestor,
-// and siblings inside a fallback ancestor are suppressed so output has zero holes and zero overlapping z-fighting.
+// Resolves staticChunks via a 2:1 balanced atomic resident quadtree cut: every unbaked chunk falls back strictly to
+// its finest resident ancestor (preventing whole-block collapses when a single leaf is missing), enforces 2:1 balance
+// along fallback seams, recomputes post-fallback coarseEdges/fineEdges on the actual emitted cut, and pins every
+// rendered chunk plus its cached ancestor chain before LRU eviction runs.
 template <typename EmitEntry>
 inline void resolveStaticChunksWithProgressiveFallback(
     std::span<const glm::vec4> staticChunks, SurfaceChunkGeometryMap& staticEntries, const EmitEntry& emitEntry,
-    std::vector<SurfaceChunkCacheKey>* emittedFallbackAncestorsOut = nullptr) {
+    std::vector<SurfaceChunkCacheKey>* emittedFallbackAncestorsOut = nullptr, std::uint64_t pinFrameCounter = 0U,
+    std::span<const SurfaceChunkCacheKey> activeExternalCutKeys = {}, SurfaceChunkKeySet* combinedCutSetOut = nullptr,
+    std::uint32_t* combinedEdgeMaskOut = nullptr) {
     if (emittedFallbackAncestorsOut != nullptr) {
         emittedFallbackAncestorsOut->clear();
     }
     constexpr int maximumAncestorEdgeMeters = engine::surfaceExplorer::outerSurfaceChartExtentMeters;
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> blockedAncestors;
+    SurfaceChunkKeySet blockedAncestors;
     int maximumBlockedEdgeMeters = 0;
 
     for (const glm::vec4 chunk : staticChunks) {
@@ -51,58 +57,77 @@ inline void resolveStaticChunksWithProgressiveFallback(
         for (const glm::vec4 chunk : staticChunks) {
             const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
             if (auto iterator = staticEntries.find(key); iterator != staticEntries.end()) {
+                pinResidentStaticChunkAncestorChain(key, staticEntries, pinFrameCounter);
                 emitEntry(key, iterator->second, chunk);
             }
         }
         return;
     }
 
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> maximalFallbackAncestors;
-    maximalFallbackAncestors.reserve(blockedAncestors.size());
-    for (const SurfaceChunkCacheKey& candidate : blockedAncestors) {
-        bool coveredByCoarserBlocked = false;
-        for (int parentEdge = candidate.edgeMeters * 2; parentEdge <= maximumBlockedEdgeMeters; parentEdge *= 2) {
-            if (blockedAncestors.contains(
-                    makeCoarseAncestorChunkKey(candidate.westMeters, candidate.northMeters, parentEdge))) {
-                coveredByCoarserBlocked = true;
-                break;
-            }
-        }
-        if (!coveredByCoarserBlocked) {
-            maximalFallbackAncestors.insert(candidate);
-        }
-    }
+    SurfaceChunkKeySet maximalFallbackAncestors;
+    extractMaximalDisjointAncestors(blockedAncestors, maximumBlockedEdgeMeters, maximalFallbackAncestors);
+    balanceFallbackCutWithResidentAncestors(staticChunks, staticEntries, blockedAncestors, maximumBlockedEdgeMeters,
+                                            maximalFallbackAncestors);
 
     if (emittedFallbackAncestorsOut != nullptr) {
         emittedFallbackAncestorsOut->assign(maximalFallbackAncestors.begin(), maximalFallbackAncestors.end());
     }
+
+    std::vector<SurfaceChunkCacheKey> emittedCutKeys;
+    emittedCutKeys.reserve(maximalFallbackAncestors.size() + staticChunks.size());
+    SurfaceChunkKeySet emittedCutSet;
+    emittedCutSet.reserve(maximalFallbackAncestors.size() + staticChunks.size());
+    std::uint32_t emittedEdgeMask = 0U;
+
+    const auto recordEmittedKey = [&](const SurfaceChunkCacheKey& key) {
+        if (emittedCutSet.insert(key).second) {
+            emittedCutKeys.push_back(key);
+            emittedEdgeMask |= static_cast<std::uint32_t>(key.edgeMeters);
+        }
+    };
     for (const SurfaceChunkCacheKey& ancestorKey : maximalFallbackAncestors) {
-        if (auto iterator = staticEntries.find(ancestorKey); iterator != staticEntries.end()) {
-            const glm::vec4 ancestorChunk{static_cast<float>(ancestorKey.westMeters),
-                                          static_cast<float>(ancestorKey.northMeters),
-                                          static_cast<float>(ancestorKey.edgeMeters), 0.0f};
-            emitEntry(ancestorKey, iterator->second, ancestorChunk);
+        if (staticEntries.contains(ancestorKey)) {
+            recordEmittedKey(ancestorKey);
         }
     }
-
     for (const glm::vec4 chunk : staticChunks) {
         const int westMeters = static_cast<int>(std::lround(chunk.x));
         const int northMeters = static_cast<int>(std::lround(chunk.y));
         const int edgeMeters = static_cast<int>(std::lround(chunk.z));
-        bool suppressedByFallbackAncestor = false;
-        for (int parentEdge = edgeMeters; parentEdge <= maximumBlockedEdgeMeters; parentEdge *= 2) {
-            if (maximalFallbackAncestors.contains(makeCoarseAncestorChunkKey(westMeters, northMeters, parentEdge))) {
-                suppressedByFallbackAncestor = true;
-                break;
-            }
-        }
-        if (suppressedByFallbackAncestor) {
+        if (isChunkCoveredByAncestorSet(westMeters, northMeters, edgeMeters, maximumBlockedEdgeMeters,
+                                        maximalFallbackAncestors)) {
             continue;
         }
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        if (auto iterator = staticEntries.find(key); iterator != staticEntries.end()) {
-            emitEntry(key, iterator->second, chunk);
+        if (staticEntries.contains(key)) {
+            recordEmittedKey(key);
         }
+    }
+
+    for (const SurfaceChunkCacheKey& externalKey : activeExternalCutKeys) {
+        if (!isChunkCoveredByAncestorSet(externalKey.westMeters, externalKey.northMeters, externalKey.edgeMeters,
+                                         maximumBlockedEdgeMeters, maximalFallbackAncestors)) {
+            emittedCutSet.insert(externalKey);
+            emittedEdgeMask |= static_cast<std::uint32_t>(externalKey.edgeMeters);
+        }
+    }
+
+    for (const SurfaceChunkCacheKey& emittedKey : emittedCutKeys) {
+        if (auto iterator = staticEntries.find(emittedKey); iterator != staticEntries.end()) {
+            const float resolvedEdgeFlags =
+                computePostFallbackEncodedEdgeFlags(emittedKey, emittedCutSet, emittedEdgeMask);
+            const glm::vec4 resolvedChunk{static_cast<float>(emittedKey.westMeters),
+                                          static_cast<float>(emittedKey.northMeters),
+                                          static_cast<float>(emittedKey.edgeMeters), resolvedEdgeFlags};
+            pinResidentStaticChunkAncestorChain(emittedKey, staticEntries, pinFrameCounter);
+            emitEntry(emittedKey, iterator->second, resolvedChunk);
+        }
+    }
+    if (combinedCutSetOut != nullptr) {
+        *combinedCutSetOut = std::move(emittedCutSet);
+    }
+    if (combinedEdgeMaskOut != nullptr) {
+        *combinedEdgeMaskOut = emittedEdgeMask;
     }
 }
 

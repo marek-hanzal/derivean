@@ -58,7 +58,8 @@ namespace derivean::application::test {
     const auto buildPlanetaryWaterRelief =
         [&](double seabedElevationMeters, float waterDepthMeters, glm::vec3 drySeabedAlbedoRgb,
             float significantWaveHeightMeters, float peakWavePeriodSeconds, std::uint64_t revision,
-            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max()) {
+            std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max(),
+            double dryCliffElevationMeters = 6.0, glm::vec3 oceanWindDirectionWorld = {1.0f, 0.0f, 0.0f}) {
             auto planetary = std::make_shared<PlanetarySurfaceRelief>();
             planetary->grid = grid;
             planetary->planetSeed = 42U;
@@ -72,12 +73,12 @@ namespace derivean::application::test {
             planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
             planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, significantWaveHeightMeters);
             planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, peakWavePeriodSeconds);
-            planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, 1.0f);
-            planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, 0.0f);
-            planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, 0.0f);
+            planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, oceanWindDirectionWorld.x);
+            planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, oceanWindDirectionWorld.y);
+            planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, oceanWindDirectionWorld.z);
             if (dryCliffNeighborIndex < cellCount) {
-                planetary->cellElevationsMeters[dryCliffNeighborIndex] = 6.0;
-                planetary->cellColumns[dryCliffNeighborIndex] = makeSurfaceVoxelColumn(6.0);
+                planetary->cellElevationsMeters[dryCliffNeighborIndex] = dryCliffElevationMeters;
+                planetary->cellColumns[dryCliffNeighborIndex] = makeSurfaceVoxelColumn(dryCliffElevationMeters);
                 planetary->hydrosphere.cellWaterDepthMeters[dryCliffNeighborIndex] = 0.0f;
                 planetary->hydrosphere.cellOceanSignificantWaveHeightMeters[dryCliffNeighborIndex] = 0.0f;
                 planetary->hydrosphere.cellOceanPeakWavePeriodSeconds[dryCliffNeighborIndex] = 0.0f;
@@ -164,7 +165,7 @@ namespace derivean::application::test {
             std::uint32_t gridSideCells, double sessionElapsedSeconds, float waterDepthMeters, float exposureValue,
             float foamValue, std::uint64_t revision,
             std::size_t dryCliffNeighborIndex = std::numeric_limits<std::size_t>::max(),
-            double waterSurfaceElevationMeters = 0.0) {
+            double waterSurfaceElevationMeters = 0.0, double dryCliffElevationMeters = 6.0) {
             auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
             patch->fluidKind = SurfaceFlowFluidKind::Water;
             patch->centerDirectionUnit = patchCenterExplorer.up;
@@ -213,7 +214,7 @@ namespace derivean::application::test {
                                                                         planetRadiusMeters);
                         if (glm::dot(cellDirection, dryCellDirection) >= glm::dot(cellDirection, wetCellDirection)) {
                             const std::size_t index = static_cast<std::size_t>(row) * gridSideCells + column;
-                            patch->surfaceElevationMeters[index] = 6.0;
+                            patch->surfaceElevationMeters[index] = dryCliffElevationMeters;
                             patch->mobileDepthMeters[index] = 0.0f;
                             patch->initialWaterMask[index] = 0U;
                             patch->breakingFoamFraction[index] = 0.0f;
@@ -224,7 +225,7 @@ namespace derivean::application::test {
             }
             patch->minimumElevationMeters = waterSurfaceElevationMeters;
             patch->maximumElevationMeters = (dryCliffNeighborIndex < cellCount)
-                                                ? std::max(6.0, waterSurfaceElevationMeters)
+                                                ? std::max(dryCliffElevationMeters, waterSurfaceElevationMeters)
                                                 : waterSurfaceElevationMeters;
             baseRelief.localFlow = std::move(patch);
             baseRelief.revision = revision;
@@ -391,15 +392,116 @@ namespace derivean::application::test {
         std::abs(activeWaveCrestFarContrast - unshelteredFarWaveContrast) <= unshelteredFarWaveContrast * 0.15 + 0.5 &&
         activeWaveCrestFarContrast > shelteredFarWaveContrast * 2.0;
 
-    std::printf("[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
-                "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
-                "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
-                "clipmapShelter=(unshelteredContrast=%.2f activeCrestContrast=%.2f shelteredContrast=%.2f)\n",
-                calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
-                calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
-                shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
-                unshelteredFarWaveContrast, activeWaveCrestFarContrast, shelteredFarWaveContrast);
-    return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed;
+    // 4. Seamless Pass-2 (32 m) <-> Pass-1 (64 m) coastal leeward bay continuity: anchor a +35 m dry upwind headland
+    //    strictly West (east <= 0 m) of a deep (-2,000 m) leeward bay with wind blowing East away from the cliff and
+    //    an active calm SWE patch over [0, +128] m. Verify BOTH low-altitude far-bay continuity (Alt 18 m across
+    //    32 m <-> 64 m) AND elevated inside-SWE continuity (Alt 265 m where 64 m Pass-1 chunks sit inside 0..128 m
+    //    and rely on alwaysEvaluateClipmapShelter == true to stay calm instead of jumping to choppy exposure = 1.0).
+    const glm::dvec3 bayAwayFromCliffEast =
+        glm::normalize(wetCellDirection - glm::dot(wetCellDirection, cliffMidpointDirection) * cliffMidpointDirection);
+    SurfaceExplorer leewardBayExplorer{};
+    leewardBayExplorer.up = cliffMidpointDirection;
+    leewardBayExplorer.east = bayAwayFromCliffEast;
+    leewardBayExplorer.south = glm::normalize(glm::cross(leewardBayExplorer.up, leewardBayExplorer.east));
+    leewardBayExplorer.flying = true;
+    leewardBayExplorer.altitudeMeters = 18.0;
+    leewardBayExplorer.yawRadians = 0.5 * std::numbers::pi;
+    leewardBayExplorer.pitchRadians = -0.14;
+    leewardBayExplorer.chartMeters = {15.0, 0.0};
+    const auto leewardBaySunSky =
+        makeDirectionalSunSkyLayout(glm::normalize(leewardBayExplorer.up * 0.34 + leewardBayExplorer.east * 0.94));
+
+    const auto leewardBayPlanetaryBase = buildPlanetaryWaterRelief(
+        -2000.0, 2000.0f, {0.10f, 0.09f, 0.08f}, 2.5f, 8.5f, 9818U, cliffNeighborCellIndex, 35.0,
+        glm::vec3{static_cast<float>(bayAwayFromCliffEast.x), static_cast<float>(bayAwayFromCliffEast.y),
+                  static_cast<float>(bayAwayFromCliffEast.z)});
+    const auto leewardShallowWaterBayRelief =
+        attachShallowWaterFlowPatch(leewardBayPlanetaryBase, leewardBayExplorer, 2.0, 128U, 0.0, 2000.0f, 0.0f, 0.0f,
+                                    9819U, cliffNeighborCellIndex, 0.0, 35.0);
+    const auto leewardShallowWaterBayFrame =
+        renderClearEarthWaterFrame(leewardBayExplorer, leewardShallowWaterBayRelief, leewardBaySunSky);
+
+    SurfaceExplorer elevatedLeewardBayExplorer = leewardBayExplorer;
+    elevatedLeewardBayExplorer.altitudeMeters = 265.0;
+    elevatedLeewardBayExplorer.pitchRadians = -0.95;
+    elevatedLeewardBayExplorer.chartMeters = {36.0, 0.0};
+    const auto elevatedLeewardBayFrame =
+        renderClearEarthWaterFrame(elevatedLeewardBayExplorer, leewardShallowWaterBayRelief, leewardBaySunSky);
+    if (!leewardShallowWaterBayFrame || !elevatedLeewardBayFrame) {
+        return false;
+    }
+    const double leewardPassOneContrast = measureHorizontalContrast(*leewardShallowWaterBayFrame, 80, 108, 160, 64);
+    const auto measureVerticalSeamSpikes = [](const SDL_Surface& frame, int startRow, int endRow,
+                                              double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut,
+                                              int& peakRowOut) {
+        std::vector<double> rowLuminances(static_cast<std::size_t>(endRow - startRow), 0.0);
+        std::vector<double> rowBlues(static_cast<std::size_t>(endRow - startRow), 0.0);
+        for (int row = startRow; row < endRow; ++row) {
+            const auto strip = measureSurfacePatchColor(frame, 60, row, 200, 1);
+            rowLuminances[static_cast<std::size_t>(row - startRow)] = strip.meanLuminance;
+            rowBlues[static_cast<std::size_t>(row - startRow)] = strip.meanBlue;
+        }
+        for (std::size_t index = 2U; index + 2U < rowLuminances.size(); ++index) {
+            const double neighborLuminance = 0.5 * (rowLuminances[index - 2U] + rowLuminances[index + 2U]);
+            const double neighborBlue = 0.5 * (rowBlues[index - 2U] + rowBlues[index + 2U]);
+            const double luminanceSpike = std::abs(rowLuminances[index] - neighborLuminance);
+            if (luminanceSpike > maximumLuminanceSpikeOut) {
+                maximumLuminanceSpikeOut = luminanceSpike;
+                peakRowOut = startRow + static_cast<int>(index);
+            }
+            maximumBlueSpikeOut = std::max(maximumBlueSpikeOut, std::abs(rowBlues[index] - neighborBlue));
+        }
+    };
+    double maximumSeamLuminanceSpike = 0.0;
+    double maximumSeamBlueSpike = 0.0;
+    int lowPeakRow = 0;
+    measureVerticalSeamSpikes(*leewardShallowWaterBayFrame, 104, 180, maximumSeamLuminanceSpike, maximumSeamBlueSpike,
+                              lowPeakRow);
+    double elevatedSeamLuminanceSpike = 0.0;
+    double elevatedSeamBlueSpike = 0.0;
+    int elevatedPeakRow = 0;
+    measureVerticalSeamSpikes(*elevatedLeewardBayFrame, 60, 175, elevatedSeamLuminanceSpike, elevatedSeamBlueSpike,
+                              elevatedPeakRow);
+    const bool leewardPassTwoToPassOneSeamPassed = leewardPassOneContrast < unshelteredFarWaveContrast * 0.45 &&
+                                                   maximumSeamLuminanceSpike < 3.5 && maximumSeamBlueSpike < 4.5 &&
+                                                   elevatedSeamLuminanceSpike < 3.5 && elevatedSeamBlueSpike < 4.5;
+
+    // 5. Sunlit -31.7 m coastal shelf Pass-2 -> Pass-1 handoff (180..276 m) with light breeze (H_s = 0.12 m):
+    //    submerged seabed must NOT self-shadow against the flat 0 m transparent water surface in
+    //    surfaceLightingClipmap, and Pass-2 -> Pass-1 handoff must stay smooth with zero dark bottle-green arc.
+    const auto sunlitShelfRelief = buildPlanetaryWaterRelief(-31.7, 31.7f, {0.22f, 0.20f, 0.16f}, 0.12f, 4.0f, 9820U);
+    const auto sunlitShelfExplorer = makeTestSurfaceExplorer(true, 110.0, 0.5 * std::numbers::pi, -0.45, {0.0, 0.0});
+    const auto sunlitShelfSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.35, 0.90, 0.25}));
+    const auto sunlitShelfFrame = renderClearEarthWaterFrame(sunlitShelfExplorer, sunlitShelfRelief, sunlitShelfSky);
+    if (!sunlitShelfFrame) {
+        return false;
+    }
+    const auto sunlitShelfPatch = measureSurfacePatchColor(*sunlitShelfFrame, 60, 70, 200, 90);
+    double shelfHandoffLuminanceSpike = 0.0;
+    double shelfHandoffBlueSpike = 0.0;
+    int shelfPeakRow = 0;
+    measureVerticalSeamSpikes(*sunlitShelfFrame, 65, 175, shelfHandoffLuminanceSpike, shelfHandoffBlueSpike,
+                              shelfPeakRow);
+    const bool sunlitCoastalShelfHandoffPassed = sunlitShelfPatch.meanBlue > 20.0 &&
+                                                 sunlitShelfPatch.meanLuminance > 15.0 &&
+                                                 shelfHandoffLuminanceSpike < 3.5 && shelfHandoffBlueSpike < 6.0;
+
+    std::printf(
+        "[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
+        "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
+        "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
+        "clipmapShelter=(unshelteredContrast=%.2f activeCrestContrast=%.2f shelteredContrast=%.2f) | "
+        "leewardPass2To1=(pass1Contrast=%.2f lowSeamL=%.2f@r%d lowSeamB=%.2f elevSeamL=%.2f@r%d elevSeamB=%.2f) | "
+        "shelf31mHandoff=(meanRGB=%.1f,%.1f,%.1f L=%.1f spikeL=%.2f@r%d spikeB=%.2f)\n",
+        calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
+        calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
+        shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
+        unshelteredFarWaveContrast, activeWaveCrestFarContrast, shelteredFarWaveContrast, leewardPassOneContrast,
+        maximumSeamLuminanceSpike, lowPeakRow, maximumSeamBlueSpike, elevatedSeamLuminanceSpike, elevatedPeakRow,
+        elevatedSeamBlueSpike, sunlitShelfPatch.meanRed, sunlitShelfPatch.meanGreen, sunlitShelfPatch.meanBlue,
+        sunlitShelfPatch.meanLuminance, shelfHandoffLuminanceSpike, shelfPeakRow, shelfHandoffBlueSpike);
+    return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed &&
+           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed;
 }
 
 } // namespace derivean::application::test

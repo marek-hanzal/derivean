@@ -35,8 +35,9 @@ void evaluateFlowMappedFoamClusterSample(uint2 globalVoxelCell, float2 localVoxe
     const float broadRaft = saturate(0.50 + 0.65 * broadSample);
     const float mediumPatch = saturate(0.50 + 0.65 * mediumSample);
     const float broadPattern = smoothstep(0.18, 0.88, broadRaft * 0.62 + mediumPatch * 0.38);
-    foamClusterDensityOut = lerp(0.45, broadPattern, broadFoamWeight);
-    fineBubbleAlphaOut = 1.0;
+    foamClusterDensityOut = lerp(0.38, broadPattern, broadFoamWeight);
+    const float broadLacingAlpha = lerp(0.84, 0.62 + 0.38 * broadPattern, broadFoamWeight);
+    fineBubbleAlphaOut = 0.73 * broadLacingAlpha;
     if (fineFoamWeight > 1.0e-3) {
         const float fineSample = evaluateAdvectedCellularFoamSample(
             globalVoxelCell, localVoxelFraction, 1u, metersPerVoxelCell, shiftMetersChart, uint3(83u, 313u, 547u));
@@ -45,7 +46,7 @@ void evaluateFlowMappedFoamClusterSample(uint2 globalVoxelCell, float2 localVoxe
         foamClusterDensityOut = lerp(
             foamClusterDensityOut, saturate(broadPattern * (0.62 + 0.56 * porousFroth) + 0.14 * porousFroth),
             fineFoamWeight);
-        fineBubbleAlphaOut = lerp(1.0, 0.56 + 0.44 * porousFroth, fineFoamWeight);
+        fineBubbleAlphaOut = lerp(0.73, 0.46 + 0.54 * porousFroth, fineFoamWeight) * broadLacingAlpha;
     }
 }
 
@@ -57,8 +58,8 @@ float evaluateFlowMappedBreakingFoamCoverage(
     }
     const float broadFoamWeight = 1.0 - smoothstep(140.0, 360.0, eyeDistanceMeters);
     const float fineFoamWeight = 1.0 - smoothstep(28.0, 95.0, eyeDistanceMeters);
-    float foamClusterDensity = 0.45;
-    float fineBubbleAlpha = 1.0;
+    float foamClusterDensity = 0.38;
+    float fineBubbleAlpha = 0.73 * 0.84;
     if (broadFoamWeight > 1.0e-3) {
         const float2 localVoxelCoordinates = surfaceChartMeters * max(float(surfaceGrid.z), 1.0);
         const float2 localVoxelFloor = floor(localVoxelCoordinates);
@@ -76,10 +77,10 @@ float evaluateFlowMappedBreakingFoamCoverage(
             const float phaseBlend = abs(2.0 * phaseZero - 1.0);
             const float2 effectiveFlowVelocity =
                 waterVelocityChartMetersPerSecond * smoothstep(0.08, 0.16, currentSpeedMetersPerSecond);
-            float foamDensityZero = 0.45;
-            float fineAlphaZero = 1.0;
-            float foamDensityOne = 0.45;
-            float fineAlphaOne = 1.0;
+            float foamDensityZero = 0.38;
+            float fineAlphaZero = 0.73 * 0.84;
+            float foamDensityOne = 0.38;
+            float fineAlphaOne = 0.73 * 0.84;
             evaluateFlowMappedFoamClusterSample(
                 globalVoxelCell, localVoxelFraction, metersPerVoxelCell,
                 effectiveFlowVelocity * ((phaseZero - 0.5) * foamFlowPeriodSeconds), broadFoamWeight, fineFoamWeight,
@@ -96,10 +97,11 @@ float evaluateFlowMappedBreakingFoamCoverage(
                                                 fineBubbleAlpha);
         }
     }
-    const float breakingThreshold = lerp(0.76, 0.14, breakingWhitecapFoamFraction);
-    const float thresholdHalfWidth = lerp(0.18, 0.28, breakingWhitecapFoamFraction);
+    const float breakingThreshold = lerp(0.76, 0.28, breakingWhitecapFoamFraction);
+    const float thresholdHalfWidth = lerp(0.18, 0.24, breakingWhitecapFoamFraction);
+    const float farFieldFoamAttenuation = lerp(0.58, 1.0, broadFoamWeight);
     return saturate(pow(breakingWhitecapFoamFraction, 1.05) *
                     smoothstep(breakingThreshold - thresholdHalfWidth, breakingThreshold + thresholdHalfWidth,
                                foamClusterDensity) *
-                    fineBubbleAlpha);
+                    fineBubbleAlpha * farFieldFoamAttenuation);
 }
