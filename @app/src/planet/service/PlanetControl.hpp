@@ -95,6 +95,7 @@ class PlanetControl final {
     [[nodiscard]] Result setSurfaceFlatMap(bool enabled);
     [[nodiscard]] Result toggleSurfaceFlatMap();
     [[nodiscard]] Result teleportSurface(core::Vector3Double unitDirection);
+    [[nodiscard]] Result teleportSurfaceAim();
     [[nodiscard]] Result teleportSurfacePixel(double horizontal, double vertical);
     [[nodiscard]] Result turnSurface(double deltaYawRadians, double deltaPitchRadians);
     [[nodiscard]] Result setSurfaceOrientation(double yawRadians, double pitchRadians);
