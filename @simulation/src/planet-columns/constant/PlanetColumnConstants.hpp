@@ -9,8 +9,8 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 102U for Slice A1 authoritative PlanetColumns::atmosphere volatile & radiative state.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 102U;
+// Bumped to 103U for Milestone 4 rock-cycle lithology, volcanic edifices, and glacial erosion column arrays.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 103U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).
@@ -137,9 +137,12 @@ inline constexpr double maximumIronMassFraction = 0.75;
 inline constexpr double minimumInitialPotentialTemperatureKelvin = 300.0;
 inline constexpr double maximumInitialPotentialTemperatureKelvin = 6000.0;
 
-// Conservation verification tolerances (Neumaier compensated double-precision sums) and canonical damage bound.
+// Conservation verification tolerances (Neumaier compensated double-precision sums) and canonical field bounds.
 inline constexpr double massConservationRelativeTolerance = 1.0e-12;
 inline constexpr double energyConservationRelativeTolerance = 1.0e-11;
 inline constexpr double maximumBrittleDamageValue = 0.999;
+inline constexpr double maximumEvaporiteThicknessMeters = 120.0;
+inline constexpr double maximumVolcanicEdificeThicknessMeters = 12'000.0;
+inline constexpr double maximumGlacialErosionDepthMeters = 6'000.0;
 
 } // namespace derivean::simulation::planetColumns

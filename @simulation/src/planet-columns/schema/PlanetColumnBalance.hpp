@@ -18,6 +18,7 @@ struct PlanetColumnBalance {
     double atmosphericSilicateVaporMassKilograms = 0.0;
     double mantleVolatileMassKilograms = 0.0;
     double crustCarbonateMassKilograms = 0.0;
+    double spatialCrustCarbonateMassKilograms = 0.0;
     double condensedSurfaceWaterMassKilograms = 0.0;
     double totalConservedWaterMassKilograms = 0.0;
     double totalConservedCarbonDioxideMassKilograms = 0.0;

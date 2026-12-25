@@ -29,6 +29,14 @@ struct SurfaceProcessReliefFields {
     std::shared_ptr<const simulation::columnClimate::PlanetaryOceanCirculationField> oceanCirculation;
     std::vector<float> cellSurfaceIronMassFraction;
     std::vector<float> cellBasaltFreshness;
+    std::vector<float> cellCoarseSiliciclasticThicknessMeters;
+    std::vector<float> cellFineSiliciclasticThicknessMeters;
+    std::vector<float> cellCarbonateThicknessMeters;
+    std::vector<float> cellEvaporiteThicknessMeters;
+    std::vector<float> cellSedimentLithificationFraction;
+    std::vector<float> cellMaficVolcanicEdificeThicknessMeters;
+    std::vector<float> cellFelsicVolcanicEdificeThicknessMeters;
+    std::vector<float> cellGlacialErosionDepthMeters;
     std::vector<float> cellTopographicReliefSlope;
     std::vector<float> cellTopographicLaplacianPerMeter;
     std::vector<float> cellDrainageAreaRatio;

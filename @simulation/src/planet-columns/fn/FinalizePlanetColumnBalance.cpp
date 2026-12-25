@@ -15,6 +15,7 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
     world::accumulate(accumulator.surfaceIronMass, chunk.surfaceIronMass);
     world::accumulate(accumulator.waterMass, chunk.waterMass);
     world::accumulate(accumulator.surfaceIceMass, chunk.surfaceIceMass);
+    world::accumulate(accumulator.spatialCrustCarbonateMass, chunk.spatialCrustCarbonateMass);
     world::accumulate(accumulator.weightedSeaIceSolidAngle, chunk.weightedSeaIceSolidAngle);
     world::accumulate(accumulator.mantleEnergy, chunk.mantleEnergy);
     world::accumulate(accumulator.crustEnergy, chunk.crustEnergy);
@@ -38,6 +39,7 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
         .surfaceIronMass = world::combined(accumulator.surfaceIronMass),
         .waterMass = world::combined(accumulator.waterMass),
         .surfaceIceMass = world::combined(accumulator.surfaceIceMass),
+        .spatialCrustCarbonateMass = world::combined(accumulator.spatialCrustCarbonateMass),
         .weightedSeaIceSolidAngle = world::combined(accumulator.weightedSeaIceSolidAngle),
         .mantleEnergy = world::combined(accumulator.mantleEnergy),
         .crustEnergy = world::combined(accumulator.crustEnergy),
@@ -90,6 +92,7 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
                                           atmosphere.mantleCarbonDioxideMassKilograms +
                                           atmosphere.mantleNitrogenMassKilograms;
     balance.crustCarbonateMassKilograms = atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+    balance.spatialCrustCarbonateMassKilograms = world::combined(totals.spatialCrustCarbonateMass);
     balance.condensedSurfaceWaterMassKilograms = atmosphere.condensedSurfaceWaterMassKilograms;
     balance.totalConservedWaterMassKilograms = balance.waterMassKilograms + atmosphere.mantleWaterMassKilograms +
                                                atmosphere.condensedSurfaceWaterMassKilograms +

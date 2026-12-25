@@ -20,6 +20,11 @@ struct MultiscaleLandformEvaluation {
     float shorePlatformWeight = 0.0f;
     float duneSandWeight = 0.0f;
     float yardangScourWeight = 0.0f;
+    float glacialCirqueWallWeight = 0.0f;
+    float glacialMoraineWeight = 0.0f;
+    float volcanicConeWeight = 0.0f;
+    float volcanicCalderaWeight = 0.0f;
+    float sedimentaryBedResistance = 0.5f;
     bool applied = false;
 };
 
