@@ -18,7 +18,7 @@
 namespace derivean::render::world {
 
 // Pins every resident ancestor of emittedKey along the quadtree chain so LRU eviction never deletes warm fallback
-// parents. Stops ascending as soon as an already-pinned ancestor is reached (O(1) amortized per frame).
+// parents. Walks the full chain so freshly baked stepping-stone intermediates never block pinning coarser ancestors.
 inline void pinResidentStaticChunkAncestorChain(const SurfaceChunkCacheKey& emittedKey,
                                                 SurfaceChunkGeometryMap& staticEntries,
                                                 std::uint64_t frameCounter) noexcept {
@@ -28,11 +28,7 @@ inline void pinResidentStaticChunkAncestorChain(const SurfaceChunkCacheKey& emit
     for (int parentEdge = emittedKey.edgeMeters * 2; parentEdge <= maximumCoarseCoverEdgeMeters; parentEdge *= 2) {
         const SurfaceChunkCacheKey parentKey =
             makeCoarseAncestorChunkKey(emittedKey.westMeters, emittedKey.northMeters, parentEdge);
-        auto iterator = staticEntries.find(parentKey);
-        if (iterator != staticEntries.end()) {
-            if (iterator->second.lastUsedFrame == frameCounter) {
-                break;
-            }
+        if (auto iterator = staticEntries.find(parentKey); iterator != staticEntries.end()) {
             iterator->second.lastUsedFrame = frameCounter;
         }
     }
@@ -69,30 +65,23 @@ inline void extractMaximalDisjointAncestors(const SurfaceChunkKeySet& blockedAnc
     return false;
 }
 
-// Enforces 2:1 balance between emitted fallback ancestors and surviving finer chunks whenever a resident intermediate
-// ancestor is available, preventing 4:1..32:1 unstitched jumps along fallback borders.
+// Enforces 2:1 balance between emitted fallback ancestors and both surviving finer chunks and finer fallback ancestors
+// whenever a resident intermediate ancestor is available, preventing 4:1..32:1 unstitched jumps along fallback borders.
 inline void balanceFallbackCutWithResidentAncestors(std::span<const glm::vec4> staticChunks,
                                                     const SurfaceChunkGeometryMap& staticEntries,
                                                     SurfaceChunkKeySet& blockedAncestorsInOut,
                                                     int& maximumBlockedEdgeMetersInOut,
                                                     SurfaceChunkKeySet& maximalAncestorsInOut) {
     constexpr int extentMeters = engine::surfaceExplorer::outerSurfaceChartExtentMeters;
-    for (int passIndex = 0; passIndex < 4; ++passIndex) {
+    for (int passIndex = 0; passIndex < 16; ++passIndex) {
         std::uint32_t maximalEdgeMask = 0U;
         for (const SurfaceChunkCacheKey& ancestor : maximalAncestorsInOut) {
             maximalEdgeMask |= static_cast<std::uint32_t>(ancestor.edgeMeters);
         }
         bool promotedAnyNeighbor = false;
-        for (const glm::vec4 chunk : staticChunks) {
-            const int edgeMeters = static_cast<int>(std::lround(chunk.z));
+        const auto promoteCandidateIfUnbalanced = [&](int westMeters, int northMeters, int edgeMeters) {
             if (maximumBlockedEdgeMetersInOut < edgeMeters * 4) {
-                continue;
-            }
-            const int westMeters = static_cast<int>(std::lround(chunk.x));
-            const int northMeters = static_cast<int>(std::lround(chunk.y));
-            if (isChunkCoveredByAncestorSet(westMeters, northMeters, edgeMeters, maximumBlockedEdgeMetersInOut,
-                                            maximalAncestorsInOut)) {
-                continue;
+                return;
             }
             const int halfEdgeMeters = edgeMeters / 2;
             const std::array<std::pair<int, int>, 4U> neighborProbes{{
@@ -120,7 +109,7 @@ inline void balanceFallbackCutWithResidentAncestors(std::span<const glm::vec4> s
                 }
             }
             if (coarsestAdjacentFallbackEdge < edgeMeters * 4) {
-                continue;
+                return;
             }
             const int minimumBalancedEdgeMeters = coarsestAdjacentFallbackEdge / 2;
             for (int parentEdge = minimumBalancedEdgeMeters; parentEdge <= extentMeters; parentEdge *= 2) {
@@ -133,6 +122,22 @@ inline void balanceFallbackCutWithResidentAncestors(std::span<const glm::vec4> s
                     break;
                 }
             }
+        };
+        for (const glm::vec4 chunk : staticChunks) {
+            const int edgeMeters = static_cast<int>(std::lround(chunk.z));
+            if (maximumBlockedEdgeMetersInOut < edgeMeters * 4) {
+                continue;
+            }
+            const int westMeters = static_cast<int>(std::lround(chunk.x));
+            const int northMeters = static_cast<int>(std::lround(chunk.y));
+            if (isChunkCoveredByAncestorSet(westMeters, northMeters, edgeMeters, maximumBlockedEdgeMetersInOut,
+                                            maximalAncestorsInOut)) {
+                continue;
+            }
+            promoteCandidateIfUnbalanced(westMeters, northMeters, edgeMeters);
+        }
+        for (const SurfaceChunkCacheKey& ancestor : maximalAncestorsInOut) {
+            promoteCandidateIfUnbalanced(ancestor.westMeters, ancestor.northMeters, ancestor.edgeMeters);
         }
         if (!promotedAnyNeighbor) {
             break;

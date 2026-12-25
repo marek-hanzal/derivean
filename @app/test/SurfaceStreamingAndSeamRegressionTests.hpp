@@ -4,6 +4,8 @@
 
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -210,7 +212,7 @@ namespace derivean::application::test {
             renderer.finishSubmission(static_cast<bool>(image));
             return static_cast<bool>(image);
         };
-        const bool firstOk = drawFrameWithStream(gpuStream);
+        const bool firstFrameRendered = drawFrameWithStream(gpuStream);
         slotsAfterWarm = renderer.staticArenaTotalAllocatedSlotCount();
         const std::uint64_t rebuildsAfterWarm = renderer.staticArenaTotalFullRebuildCount();
 
@@ -224,14 +226,14 @@ namespace derivean::application::test {
                 ++flippedCount;
             }
         }
-        const bool secondOk = drawFrameWithStream(flippedEdgeStream);
+        const bool secondFrameRendered = drawFrameWithStream(flippedEdgeStream);
         slotsAfterFlip = renderer.staticArenaTotalAllocatedSlotCount();
         flipUploadedBytes = renderer.lastUploadedGeometryBytes();
-        zeroArenaSlotChurnPassed = firstOk && secondOk && slotsAfterWarm > 20U && slotsAfterFlip == slotsAfterWarm &&
-                                   renderer.staticArenaTotalFullRebuildCount() == rebuildsAfterWarm &&
-                                   renderer.staticArenaEmergencyReclamationCount() == 0U &&
-                                   renderer.lastRemeshedStaticChunkCount() == 0U && flipUploadedBytes > 0U &&
-                                   flipUploadedBytes < 131'072U;
+        zeroArenaSlotChurnPassed =
+            firstFrameRendered && secondFrameRendered && slotsAfterWarm > 20U && slotsAfterFlip == slotsAfterWarm &&
+            renderer.staticArenaTotalFullRebuildCount() == rebuildsAfterWarm &&
+            renderer.staticArenaEmergencyReclamationCount() == 0U && renderer.lastRemeshedStaticChunkCount() == 0U &&
+            flipUploadedBytes > 0U && flipUploadedBytes < 131'072U;
         renderer.release();
         skyTextures.release();
     }
@@ -256,17 +258,299 @@ namespace derivean::application::test {
     const bool traceSeaIceStaysPassTwo = traceIceBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
                                          traceIceBaked.roofKind == SurfaceChunkRoofKind::Heightfield;
 
+    // 5. Analytic CDLOD finerEdges boundary-agreement verification over (F = 4 m, C = 8 m) at (64, 63.5) and
+    //    (64, 63.25) with observer = (0, 0, 0) for BOTH Pass-1 heightfield (van Leer) and Pass-2 water (central).
+    const auto evaluateAnalyticBoundaryHeight = [](glm::vec2 chartMeters) noexcept -> float {
+        const float eastOffset = chartMeters.x - 64.0f;
+        const float southOffset = chartMeters.y - 60.0f;
+        return 0.35f * eastOffset + 1.8f * std::sin(0.9f * southOffset) + 0.25f * southOffset * southOffset;
+    };
+    const auto evaluateSmoothStepScalar = [](float edgeLow, float edgeHigh, float value) noexcept -> float {
+        const float normalized = std::clamp((value - edgeLow) / (edgeHigh - edgeLow), 0.0f, 1.0f);
+        return normalized * normalized * (3.0f - 2.0f * normalized);
+    };
+    const auto evaluateChunkMorphFactor = [&](glm::vec2 chartMeters, float chunkEdgeMeters) noexcept -> float {
+        const float distanceMeters = glm::length(glm::vec3{chartMeters.x, 0.0f, chartMeters.y});
+        const float morphEndMeters = 32.0f + 8.0f * chunkEdgeMeters;
+        return evaluateSmoothStepScalar(0.68f * morphEndMeters, morphEndMeters, distanceMeters);
+    };
+    const auto projectChartPoint = [](glm::vec2 chartMeters, float elevationMeters, float radiusMeters) noexcept {
+        const glm::vec2 scaled = chartMeters / radiusMeters;
+        const float squaredOffset = glm::dot(scaled, scaled);
+        const float lengthValue = std::sqrt(1.0f + squaredOffset);
+        const glm::vec3 basePoint{chartMeters.x / lengthValue,
+                                  -radiusMeters * squaredOffset / (lengthValue * (1.0f + lengthValue)),
+                                  chartMeters.y / lengthValue};
+        const glm::vec3 outward =
+            glm::normalize(glm::vec3{chartMeters.x / radiusMeters, 1.0f, chartMeters.y / radiusMeters});
+        return basePoint + outward * elevationMeters;
+    };
+    const auto evaluateSlopeNormal = [](glm::vec2 chartMeters, float slopeEast, float slopeSouth,
+                                        float radiusMeters) noexcept {
+        const glm::vec3 outward =
+            glm::normalize(glm::vec3{chartMeters.x / radiusMeters, 1.0f, chartMeters.y / radiusMeters});
+        const glm::vec3 eastTangent = glm::normalize(glm::vec3{1.0f, 0.0f, 0.0f} - outward * outward.x);
+        const glm::vec3 southTangent = glm::normalize(glm::cross(eastTangent, outward));
+        return glm::normalize(outward - slopeEast * eastTangent - slopeSouth * southTangent);
+    };
+
+    struct BoundaryVertexResult {
+        float elevationMeters = 0.0f;
+        glm::vec3 pointMeters{0.0f};
+        glm::vec3 normalUnit{0.0f, 1.0f, 0.0f};
+    };
+
+    const auto evaluateBoundaryGridVertex = [&](glm::vec2 chunkOriginMeters, float chunkEdgeMeters,
+                                                unsigned encodedEdgeFlags, glm::vec2 roofGridCoordinates,
+                                                bool useWaterCentralNormal) noexcept -> BoundaryVertexResult {
+        constexpr int cellsPerSide = cellsPerSurfaceChunkSide;
+        constexpr float radiusFloat = static_cast<float>(planetRadiusMeters);
+        const float spacingMeters = chunkEdgeMeters / static_cast<float>(cellsPerSide);
+        const auto sampleElevation = [&](glm::ivec2 corner) noexcept {
+            return evaluateAnalyticBoundaryHeight(chunkOriginMeters + glm::vec2{corner} * spacingMeters);
+        };
+        const auto sampleCornerNormal = [&](glm::ivec2 corner, float normalMorphWeight) noexcept {
+            const float center = sampleElevation(corner);
+            const auto evaluateFineNormal = [&]() noexcept {
+                const float west = sampleElevation({corner.x - 1, corner.y});
+                const float east = sampleElevation({corner.x + 1, corner.y});
+                const float north = sampleElevation({corner.x, corner.y - 1});
+                const float south = sampleElevation({corner.x, corner.y + 1});
+                const float slopeEast = useWaterCentralNormal
+                                            ? ((east - west) / (2.0f * spacingMeters))
+                                            : evaluateEdgePreservingAxisSlope(west, center, east, 1.0f / spacingMeters);
+                const float slopeSouth =
+                    useWaterCentralNormal ? ((south - north) / (2.0f * spacingMeters))
+                                          : evaluateEdgePreservingAxisSlope(north, center, south, 1.0f / spacingMeters);
+                return evaluateSlopeNormal(chunkOriginMeters + glm::vec2{corner} * spacingMeters, slopeEast, slopeSouth,
+                                           radiusFloat);
+            };
+            const auto evaluateCoarseNormal = [&]() noexcept {
+                const float west = corner.x >= 2 ? sampleElevation({corner.x - 2, corner.y})
+                                                 : (2.0f * sampleElevation({corner.x - 1, corner.y}) - center);
+                const float east = corner.x <= cellsPerSide - 2
+                                       ? sampleElevation({corner.x + 2, corner.y})
+                                       : (2.0f * sampleElevation({corner.x + 1, corner.y}) - center);
+                const float north = corner.y >= 2 ? sampleElevation({corner.x, corner.y - 2})
+                                                  : (2.0f * sampleElevation({corner.x, corner.y - 1}) - center);
+                const float south = corner.y <= cellsPerSide - 2
+                                        ? sampleElevation({corner.x, corner.y + 2})
+                                        : (2.0f * sampleElevation({corner.x, corner.y + 1}) - center);
+                const float slopeEast = useWaterCentralNormal
+                                            ? ((east - west) / (4.0f * spacingMeters))
+                                            : evaluateEdgePreservingAxisSlope(west, center, east, 0.5f / spacingMeters);
+                const float slopeSouth =
+                    useWaterCentralNormal ? ((south - north) / (4.0f * spacingMeters))
+                                          : evaluateEdgePreservingAxisSlope(north, center, south, 0.5f / spacingMeters);
+                return evaluateSlopeNormal(chunkOriginMeters + glm::vec2{corner} * spacingMeters, slopeEast, slopeSouth,
+                                           radiusFloat);
+            };
+            if (normalMorphWeight >= 0.9999f) {
+                return evaluateCoarseNormal();
+            }
+            const glm::vec3 fineNormal = evaluateFineNormal();
+            if (normalMorphWeight <= 1.0e-4f) {
+                return fineNormal;
+            }
+            return glm::normalize(glm::mix(fineNormal, evaluateCoarseNormal(), normalMorphWeight));
+        };
+        const glm::ivec2 gridCorner{static_cast<int>(std::floor(roofGridCoordinates.x)),
+                                    static_cast<int>(std::floor(roofGridCoordinates.y))};
+        const bool regularCorner = static_cast<float>(gridCorner.x) == roofGridCoordinates.x &&
+                                   static_cast<float>(gridCorner.y) == roofGridCoordinates.y;
+        const unsigned finerEdges = encodedEdgeFlags >> 4U;
+        const auto evaluateStitched = [&](glm::ivec2 firstCorner, glm::ivec2 secondCorner,
+                                          float normalMorphWeight) noexcept {
+            const float firstElevation = sampleElevation(firstCorner);
+            const float secondElevation = sampleElevation(secondCorner);
+            const glm::vec3 firstPoint = projectChartPoint(chunkOriginMeters + glm::vec2{firstCorner} * spacingMeters,
+                                                           firstElevation, radiusFloat);
+            const glm::vec3 secondPoint = projectChartPoint(chunkOriginMeters + glm::vec2{secondCorner} * spacingMeters,
+                                                            secondElevation, radiusFloat);
+            return BoundaryVertexResult{
+                .elevationMeters = 0.5f * (firstElevation + secondElevation),
+                .pointMeters = 0.5f * (firstPoint + secondPoint),
+                .normalUnit = glm::normalize(sampleCornerNormal(firstCorner, normalMorphWeight) +
+                                             sampleCornerNormal(secondCorner, normalMorphWeight)),
+            };
+        };
+        if (!regularCorner) {
+            const glm::ivec2 firstCorner = gridCorner;
+            const glm::ivec2 secondCorner{gridCorner.x + (roofGridCoordinates.x > gridCorner.x ? 1 : 0),
+                                          gridCorner.y + (roofGridCoordinates.y > gridCorner.y ? 1 : 0)};
+            return evaluateStitched(firstCorner, secondCorner, 0.0f);
+        }
+        const bool stitchSouth =
+            (gridCorner.y & 1) != 0 && ((gridCorner.x == 0 && (encodedEdgeFlags & 1U) != 0U) ||
+                                        (gridCorner.x == cellsPerSide && (encodedEdgeFlags & 2U) != 0U));
+        if (stitchSouth) {
+            return evaluateStitched({gridCorner.x, gridCorner.y - 1}, {gridCorner.x, gridCorner.y + 1}, 1.0f);
+        }
+        const bool onFinerEdgeBorder = (gridCorner.x == 0 && (finerEdges & 1U) != 0U) ||
+                                       (gridCorner.x == cellsPerSide && (finerEdges & 2U) != 0U) ||
+                                       (gridCorner.y == 0 && (finerEdges & 4U) != 0U) ||
+                                       (gridCorner.y == cellsPerSide && (finerEdges & 8U) != 0U);
+        const float morphFactor =
+            onFinerEdgeBorder
+                ? 0.0f
+                : evaluateChunkMorphFactor(chunkOriginMeters + roofGridCoordinates * spacingMeters, chunkEdgeMeters);
+        const float elevation = sampleElevation(gridCorner);
+        return BoundaryVertexResult{
+            .elevationMeters = elevation,
+            .pointMeters =
+                projectChartPoint(chunkOriginMeters + glm::vec2{gridCorner} * spacingMeters, elevation, radiusFloat),
+            .normalUnit = sampleCornerNormal(gridCorner, morphFactor),
+        };
+    };
+    const float unpinnedCoarseMorphFactor = evaluateChunkMorphFactor({64.0f, 63.5f}, 8.0f);
+    const float unpinnedCoarseElevationGap = std::abs(evaluateAnalyticBoundaryHeight({64.0f, 63.5f}) -
+                                                      glm::mix(evaluateAnalyticBoundaryHeight({64.0f, 63.5f}),
+                                                               0.5f * (evaluateAnalyticBoundaryHeight({64.0f, 63.0f}) +
+                                                                       evaluateAnalyticBoundaryHeight({64.0f, 64.0f})),
+                                                               unpinnedCoarseMorphFactor));
+    const auto boundaryPairMatches = [](const BoundaryVertexResult& first,
+                                        const BoundaryVertexResult& second) noexcept {
+        return std::abs(first.elevationMeters - second.elevationMeters) < 1.0e-5f &&
+               glm::length(first.pointMeters - second.pointMeters) < 1.0e-4f &&
+               glm::length(first.normalUnit - second.normalUnit) < 1.0e-5f;
+    };
+    // Fine chunk F = [60, 64] x [60, 64] (edge 4 m, east coarse edge = 2u); Coarse chunk C = [64, 72] x [56, 64]
+    // (edge 8 m, west finer edge = 1u << 4u). v = (64, 63.5) -> F(16, 14) / C(0, 15); v = (64, 63.25) -> F(16, 13) /
+    // C(0, 14.5).
+    const bool passOneBoundaryAgreementPassed =
+        unpinnedCoarseMorphFactor > 0.85f && unpinnedCoarseElevationGap > 0.02f &&
+        boundaryPairMatches(
+            evaluateBoundaryGridVertex({60.0f, 60.0f}, 4.0f, eastCoarseEdge, {16.0f, 14.0f}, false),
+            evaluateBoundaryGridVertex({64.0f, 56.0f}, 8.0f, westCoarseEdge << 4U, {0.0f, 15.0f}, false)) &&
+        boundaryPairMatches(
+            evaluateBoundaryGridVertex({60.0f, 60.0f}, 4.0f, eastCoarseEdge, {16.0f, 13.0f}, false),
+            evaluateBoundaryGridVertex({64.0f, 56.0f}, 8.0f, westCoarseEdge << 4U, {0.0f, 14.5f}, false));
+    const bool passTwoBoundaryAgreementPassed =
+        boundaryPairMatches(
+            evaluateBoundaryGridVertex({60.0f, 60.0f}, 4.0f, eastCoarseEdge, {16.0f, 14.0f}, true),
+            evaluateBoundaryGridVertex({64.0f, 56.0f}, 8.0f, westCoarseEdge << 4U, {0.0f, 15.0f}, true)) &&
+        boundaryPairMatches(
+            evaluateBoundaryGridVertex({60.0f, 60.0f}, 4.0f, eastCoarseEdge, {16.0f, 13.0f}, true),
+            evaluateBoundaryGridVertex({64.0f, 56.0f}, 8.0f, westCoarseEdge << 4U, {0.0f, 14.5f}, true));
+    const bool continuousGeomorphFinerBorderAgreementPassed =
+        passOneBoundaryAgreementPassed && passTwoBoundaryAgreementPassed;
+
+    // 6a. Fallback-vs-fallback 2:1 balance: (0, 0, 128) + (128, 0, 32) fallback with resident (128, 0, 64) promotes
+    //     (128, 0, 32) -> (128, 0, 64) with exact 2:1 edge stitching.
+    SurfaceChunkGeometryMap fallbackBalanceMap{};
+    fallbackBalanceMap[SurfaceChunkCacheKey{0, 0, 128, 0U}] = CachedSurfaceChunkGeometry{};
+    fallbackBalanceMap[SurfaceChunkCacheKey{128, 0, 64, 0U}] = CachedSurfaceChunkGeometry{};
+    fallbackBalanceMap[SurfaceChunkCacheKey{128, 0, 32, 0U}] = CachedSurfaceChunkGeometry{};
+    const std::array<glm::vec4, 2U> fallbackBalanceLeaves{{{0.0f, 0.0f, 16.0f, 0.0f}, {128.0f, 0.0f, 16.0f, 0.0f}}};
+    std::vector<SurfaceChunkCacheKey> promotedBalanceAncestors;
+    std::vector<glm::vec4> balancedFallbackCut;
+    resolveStaticChunksWithProgressiveFallback(
+        fallbackBalanceLeaves, fallbackBalanceMap,
+        [&](const SurfaceChunkCacheKey&, CachedSurfaceChunkGeometry&, glm::vec4 resolvedChunk) {
+            balancedFallbackCut.push_back(resolvedChunk);
+        },
+        &promotedBalanceAncestors, 0U);
+    bool fallbackOneTwentyEightStitched = false;
+    bool promotedSixtyFourStitched = false;
+    bool staleThirtyTwoEmitted = false;
+    for (const glm::vec4 emitted : balancedFallbackCut) {
+        const unsigned flags = static_cast<unsigned>(std::lround(emitted.w));
+        if (emitted.x == 0.0f && emitted.y == 0.0f && emitted.z == 128.0f) {
+            fallbackOneTwentyEightStitched = ((flags >> 4U) & eastCoarseEdge) != 0U;
+        } else if (emitted.x == 128.0f && emitted.y == 0.0f && emitted.z == 64.0f) {
+            promotedSixtyFourStitched = (flags & westCoarseEdge) != 0U;
+        } else if (emitted.z == 32.0f) {
+            staleThirtyTwoEmitted = true;
+        }
+    }
+    const bool fallbackVsFallbackBalancePassed = promotedBalanceAncestors.size() == 2U &&
+                                                 fallbackOneTwentyEightStitched && promotedSixtyFourStitched &&
+                                                 !staleThirtyTwoEmitted;
+
+    // 6b. Static 8 m chunk bordering an active dynamic 16 m chunk preserves coarseEdges when an unrelated distant chunk
+    //     falls back, and cover selection inside a 128 m tile overlapping active dynamic flow caps cover <= 32 m.
+    SurfaceChunkGeometryMap borderPreservationMap{};
+    borderPreservationMap[SurfaceChunkCacheKey{8, 0, 8, 0U}] = CachedSurfaceChunkGeometry{};
+    borderPreservationMap[SurfaceChunkCacheKey{256, 0, 16, 0U}] = CachedSurfaceChunkGeometry{};
+    const std::array<glm::vec4, 2U> staticChunksWithDistantMiss{
+        {{8.0f, 0.0f, 8.0f, static_cast<float>(eastCoarseEdge)}, {256.0f, 0.0f, 8.0f, 0.0f}}};
+    const std::array<SurfaceChunkCacheKey, 1U> activeDynamicNeighbors{{SurfaceChunkCacheKey{16, 0, 16, 0U}}};
+    std::vector<glm::vec4> borderPreservedCut;
+    resolveStaticChunksWithProgressiveFallback(
+        staticChunksWithDistantMiss, borderPreservationMap,
+        [&](const SurfaceChunkCacheKey&, CachedSurfaceChunkGeometry&, glm::vec4 resolvedChunk) {
+            borderPreservedCut.push_back(resolvedChunk);
+        },
+        nullptr, 0U, activeDynamicNeighbors);
+    bool staticDynamicBorderPreserved = false;
+    for (const glm::vec4 emitted : borderPreservedCut) {
+        if (emitted.x == 8.0f && emitted.y == 0.0f && emitted.z == 8.0f) {
+            const unsigned flags = static_cast<unsigned>(std::lround(emitted.w));
+            staticDynamicBorderPreserved = (flags & eastCoarseEdge) != 0U;
+        }
+    }
+    SurfaceChunkGeometryMap emptyCoverEntries{};
+    const std::array<glm::vec4, 1U> missingDynamicTileSibling{{{64.0f, 0.0f, 16.0f, 0.0f}}};
+    const std::array<SurfaceChunkCacheKey, 1U> activeTileDynamicChunk{{SurfaceChunkCacheKey{0, 0, 16, 0U}}};
+    std::vector<glm::vec4> dynamicTileCoverChunks;
+    std::vector<SurfaceChunkCacheKey> dynamicTileCoverKeys;
+    collectMissingCoarseCoverChunks(missingDynamicTileSibling, emptyCoverEntries, {0.0, 0.0}, dynamicTileCoverChunks,
+                                    dynamicTileCoverKeys, nullptr, activeTileDynamicChunk);
+    const bool dynamicTileCoverCappedPassed =
+        dynamicTileCoverKeys.size() == 1U && dynamicTileCoverKeys.front().edgeMeters <= 32;
+
+    // 7. Real alignTerrainChart diagonal panel jump (chartMeters = (9500, 10300) on Earth R = 6,371,000 m) keeps
+    //    isChartReanchorIdentityTransition == true.
+    SurfaceExplorer diagonalReanchorExplorer = makeTestSurfaceExplorer(true, 18.0, 0.0, -0.35, {0.0, 0.0});
+    static_cast<void>(alignTerrainChart(diagonalReanchorExplorer, planetRadiusMeters));
+    const SurfaceChunkCacheIdentity beforeDiagonalIdentity =
+        makeSurfaceChunkCacheIdentity(diagonalReanchorExplorer, planetRadiusMeters, &hillRelief, 1U);
+    diagonalReanchorExplorer.chartMeters = {9500.0, 10300.0};
+    const bool reanchoredDiagonally = alignTerrainChart(diagonalReanchorExplorer, planetRadiusMeters);
+    const SurfaceChunkCacheIdentity afterDiagonalIdentity =
+        makeSurfaceChunkCacheIdentity(diagonalReanchorExplorer, planetRadiusMeters, &hillRelief, 1U);
+    const double diagonalShiftMeters =
+        std::acos(
+            std::clamp(glm::dot(beforeDiagonalIdentity.explorerUp, afterDiagonalIdentity.explorerUp), -1.0, 1.0)) *
+        planetRadiusMeters;
+    const bool diagonalChartReanchorPassed =
+        reanchoredDiagonally && diagonalShiftMeters > 20'000.0 &&
+        isChartReanchorIdentityTransition(beforeDiagonalIdentity, afterDiagonalIdentity);
+
+    // 8. Full ancestor pinning: an already-fresh 128 m intermediate (lastUsedFrame == frameCounter) never prevents
+    //    emitting its 64 m child from pinning the older 256 m ancestor (lastUsedFrame == 1) to frameCounter.
+    SurfaceChunkGeometryMap ancestorPinMap{};
+    ancestorPinMap[SurfaceChunkCacheKey{0, 0, 256, 0U}].lastUsedFrame = 1U;
+    ancestorPinMap[SurfaceChunkCacheKey{0, 0, 128, 0U}].lastUsedFrame = 99U;
+    ancestorPinMap[SurfaceChunkCacheKey{0, 0, 64, 0U}].lastUsedFrame = 1U;
+    const std::array<glm::vec4, 1U> childSixtyFourChunk{{{0.0f, 0.0f, 64.0f, 0.0f}}};
+    resolveStaticChunksWithProgressiveFallback(
+        childSixtyFourChunk, ancestorPinMap,
+        [](const SurfaceChunkCacheKey&, CachedSurfaceChunkGeometry& entry, glm::vec4) {
+            entry.lastUsedFrame = 99U;
+        },
+        nullptr, 99U);
+    const bool fullAncestorChainPinnedPassed =
+        ancestorPinMap.at(SurfaceChunkCacheKey{0, 0, 256, 0U}).lastUsedFrame == 99U;
+
     std::printf("[planet-surface-test] streaming-stability radialHysteresis=%d(4m:%zu->%zu->%zu) "
                 "topDownFallback=%d(anc=%zu,cut=%zu,stitch=%d/%d,pin=%d) "
-                "zeroArenaChurn=%d(slots=%llu->%llu,upload=%zuB) traceIcePass2=%d\n",
+                "zeroArenaChurn=%d(slots=%llu->%llu,upload=%zuB) traceIcePass2=%d "
+                "cdlodBorder=%d fallbackBalance=%d staticDynamicBorder=%d dynamicCoverCap=%d "
+                "diagReanchor=%d(shift=%.0fm) fullAncestorPin=%d\n",
                 radialQuadtreeHysteresisPassed ? 1 : 0, fourMeterCountAtFiftyMeters, fourMeterCountInDeadband,
                 fourMeterCountAboveMerge, topDownFallbackIsolationPassed ? 1 : 0, emittedFallbackAncestors.size(),
                 emittedCutChunks.size(), eightMeterFallbackHasFineEdges ? 1 : 0,
                 adjacentFourMeterHasCoarseEdges ? 1 : 0, ancestorsPinnedBeforeEviction ? 1 : 0,
                 zeroArenaSlotChurnPassed ? 1 : 0, static_cast<unsigned long long>(slotsAfterWarm),
-                static_cast<unsigned long long>(slotsAfterFlip), flipUploadedBytes, traceSeaIceStaysPassTwo ? 1 : 0);
+                static_cast<unsigned long long>(slotsAfterFlip), flipUploadedBytes, traceSeaIceStaysPassTwo ? 1 : 0,
+                continuousGeomorphFinerBorderAgreementPassed ? 1 : 0, fallbackVsFallbackBalancePassed ? 1 : 0,
+                staticDynamicBorderPreserved ? 1 : 0, dynamicTileCoverCappedPassed ? 1 : 0,
+                diagonalChartReanchorPassed ? 1 : 0, diagonalShiftMeters, fullAncestorChainPinnedPassed ? 1 : 0);
     return radialQuadtreeHysteresisPassed && topDownFallbackIsolationPassed && zeroArenaSlotChurnPassed &&
-           traceSeaIceStaysPassTwo;
+           traceSeaIceStaysPassTwo && continuousGeomorphFinerBorderAgreementPassed && fallbackVsFallbackBalancePassed &&
+           staticDynamicBorderPreserved && dynamicTileCoverCappedPassed && diagonalChartReanchorPassed &&
+           fullAncestorChainPinnedPassed;
 }
 
 } // namespace derivean::application::test

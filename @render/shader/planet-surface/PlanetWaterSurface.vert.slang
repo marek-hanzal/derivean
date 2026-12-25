@@ -179,21 +179,29 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
     layout.spacingMeters = chunkHeader.z / float(cellsPerChunkSide);
     layout.planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
 
-    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);
+    const uint finerEdges = coarseEdges >> 4u;
+    const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, finerEdges);
     const float2 chartMeters = layout.chunkOriginMeters + roofVertex.grid * layout.spacingMeters;
+    const int2 gridCorner = int2(roofVertex.grid);
+    const bool regularCorner = all(float2(gridCorner) == roofVertex.grid);
+    const bool onFinerEdgeBorder = regularCorner &&
+        ((gridCorner.x == 0 && (finerEdges & 1u) != 0u) ||
+         (gridCorner.x == cellsPerChunkSide && (finerEdges & 2u) != 0u) ||
+         (gridCorner.y == 0 && (finerEdges & 4u) != 0u) ||
+         (gridCorner.y == cellsPerChunkSide && (finerEdges & 8u) != 0u));
     const float2 observerChartMeters =
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
-    const float morphFactor = evaluateSurfaceChunkMorphFactor(
-        chartMeters, chunkHeader.z, observerChartMeters, uniforms.chartUpWorldAndReserved.w,
-        uniforms.reservedOutputPaddingZero > 0.5);
+    const float morphFactor = onFinerEdgeBorder
+        ? 0.0
+        : evaluateSurfaceChunkMorphFactor(
+              chartMeters, chunkHeader.z, observerChartMeters, uniforms.chartUpWorldAndReserved.w,
+              uniforms.reservedOutputPaddingZero > 0.5);
     int2 firstCorner;
     int2 secondCorner;
     const bool stitchRequired =
         resolveHeightfieldStitchCorners(roofVertex, cellsPerChunkSide, coarseEdges, firstCorner, secondCorner);
-    const int2 gridCorner = int2(roofVertex.grid);
-    const bool regularCorner = all(float2(gridCorner) == roofVertex.grid);
     if (stitchRequired) {
-        const float normalWeight = regularCorner ? 1.0 : morphFactor;
+        const float normalWeight = regularCorner ? 1.0 : 0.0;
         const WaterSurfaceCornerSample firstSample = sampleWaterCorner(firstCorner, layout, normalWeight);
         const WaterSurfaceCornerSample secondSample = sampleWaterCorner(secondCorner, layout, normalWeight);
         return buildWaterVertexOutput(

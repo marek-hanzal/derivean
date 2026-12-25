@@ -11,46 +11,10 @@ struct RockCleavageReliefSample {
     float unresolvedCleavageVariance;
 };
 
-// Stage B: sharpens geometric rock creases (> ~20 deg) on exposed dry bedrock while leaving sand, snow, soil, water,
-// smooth hills, and silhouette-straddling 2x2 quads strictly untouched.
-float3 resolveEdgePreservingRockMacroNormal(float3 interpolatedVertexNormalUnit, float3 surfacePositionDerivativeX,
-    float3 surfacePositionDerivativeY, float3 viewDirectionUnit, float eyeDistanceMeters,
-    float4 surfaceOpticalChannels, float mineralGrainScale, float waterWeight) {
-    const float rockCreaseEligibility = smoothstep(0.28, 0.68, saturate(surfaceOpticalChannels.z)) *
-                                        smoothstep(0.15, 0.30, saturate(mineralGrainScale)) *
-                                        (1.0 - smoothstep(0.08, 0.38, saturate(surfaceOpticalChannels.w))) *
-                                        (1.0 - saturate(waterWeight));
-    if (rockCreaseEligibility <= 1.0e-3) return interpolatedVertexNormalUnit;
-
-    const float3 rawFaceCross = cross(surfacePositionDerivativeX, surfacePositionDerivativeY);
-    const float crossLengthSquared = dot(rawFaceCross, rawFaceCross);
-    if (crossLengthSquared <= 1.0e-12) return interpolatedVertexNormalUnit;
-    const float inverseCrossLength = rsqrt(crossLengthSquared);
-    const float hemisphereSign = dot(rawFaceCross, interpolatedVertexNormalUnit) < 0.0 ? -1.0 : 1.0;
-    const float3 geometricFaceNormalUnit = rawFaceCross * (hemisphereSign * inverseCrossLength);
-
-    const float derivativeLengthX = length(surfacePositionDerivativeX);
-    const float derivativeLengthY = length(surfacePositionDerivativeY);
-    const float orthogonalityCoherence = smoothstep(
-        0.15, 0.45, (crossLengthSquared * inverseCrossLength) / max(derivativeLengthX * derivativeLengthY, 1.0e-12));
-    const float stretchCoherence = 1.0 - smoothstep(
-        4.5, 10.0, max(derivativeLengthX, derivativeLengthY) / max(min(derivativeLengthX, derivativeLengthY), 1.0e-6));
-    const float depthJumpRatio = max(abs(dot(surfacePositionDerivativeX, viewDirectionUnit)),
-                                     abs(dot(surfacePositionDerivativeY, viewDirectionUnit))) /
-                                 max(eyeDistanceMeters, 1.0);
-    const float silhouetteCoherence = smoothstep(
-        0.06, 0.24,
-        min(dot(interpolatedVertexNormalUnit, viewDirectionUnit), dot(geometricFaceNormalUnit, viewDirectionUnit)));
-    const float quadCoherence =
-        orthogonalityCoherence * stretchCoherence * (1.0 - smoothstep(0.035, 0.12, depthJumpRatio)) * silhouetteCoherence;
-    const float creaseWeight = smoothstep(0.06, 0.22, saturate(1.0 - dot(interpolatedVertexNormalUnit, geometricFaceNormalUnit)));
-    // Fade geometric face-normal creases before the 64 m LOD boundary so triangle-size steps never outline squares.
-    const float lodCreaseFade = (1.0 - smoothstep(26.0, 56.0, eyeDistanceMeters)) *
-                                (1.0 - smoothstep(0.08, 0.24, max(derivativeLengthX, derivativeLengthY)));
-    const float blendWeight = 0.72 * rockCreaseEligibility * creaseWeight * quadCoherence * lodCreaseFade;
-    return blendWeight > 1.0e-4
-        ? normalize(lerp(interpolatedVertexNormalUnit, geometricFaceNormalUnit, blendWeight))
-        : interpolatedVertexNormalUnit;
+// Continuous heightfield terrain relies on angular-kink-gated analytical vertex normals plus domain-warped
+// conjugate fracture planes rather than flat-triangle ddx/ddy face normals (which expose SW-NE mesh diagonals).
+float3 resolveEdgePreservingRockMacroNormal(float3 interpolatedVertexNormalUnit) {
+    return interpolatedVertexNormalUnit;
 }
 
 // Smooth sedimentary bedding emphasis factor (zero coordinate branching, C1 continuous across quantized attributes).
@@ -163,11 +127,11 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
     const float patchModulationColumnar =
         0.35 + 0.65 * smoothstep(-0.55, 0.55, 0.55 * coarseNoiseGradient.x - 0.40 * coarseNoiseGradient.z + 0.35 * macroNoiseGradient.y);
 
-    // Monotonicity-preserving Perlin domain warps (|grad warp| <= 0.35 |k|): undulating fracture lines with ZERO closed caustic loops.
-    const float phaseWarpPrimaryA = 0.32 * coarseNoiseValue + 0.14 * dot(coarseNoiseGradient, float3(0.74, -0.38, 0.55)) +
-                                    0.028 * dot(mediumNoiseGradient, float3(-0.52, 0.64, 0.56)) + 0.42 * macroNoiseGradient.y;
-    const float phaseWarpPrimaryB = -0.28 * coarseNoiseValue + 0.13 * dot(coarseNoiseGradient, float3(-0.48, 0.68, 0.55)) +
-                                    0.026 * dot(mediumNoiseGradient, float3(0.68, 0.32, -0.66)) - 0.38 * macroNoiseGradient.x;
+    // Organic Perlin domain warps (~0.55 cycles on Plane Sets A & B): irregular fractured rock without diagonal stripes.
+    const float phaseWarpPrimaryA = 0.50 * coarseNoiseValue + 0.22 * dot(coarseNoiseGradient, float3(0.74, -0.38, 0.55)) +
+                                    0.044 * dot(mediumNoiseGradient, float3(-0.52, 0.64, 0.56)) + 0.66 * macroNoiseGradient.y;
+    const float phaseWarpPrimaryB = -0.44 * coarseNoiseValue + 0.20 * dot(coarseNoiseGradient, float3(-0.48, 0.68, 0.55)) +
+                                    0.040 * dot(mediumNoiseGradient, float3(0.68, 0.32, -0.66)) - 0.60 * macroNoiseGradient.x;
     const float phaseWarpColumnarA = 0.24 * coarseNoiseValue + 0.12 * dot(coarseNoiseGradient, float3(0.32, 0.78, -0.54)) +
                                      0.024 * dot(mediumNoiseGradient, float3(-0.62, -0.45, 0.64)) + 0.32 * macroNoiseGradient.z;
     const float phaseWarpColumnarB = -0.24 * coarseNoiseValue + 0.12 * dot(coarseNoiseGradient, float3(-0.70, 0.42, 0.58)) +

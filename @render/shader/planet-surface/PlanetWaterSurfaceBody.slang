@@ -78,16 +78,6 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
             uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
             uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, localWaveExposure);
     }
-    const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
-    applySubVoxelAtmosphericMicroCapillaryWavelets(
-        uniforms.surfaceGrid.xy, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
-        uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x, eyeDistanceMeters,
-        atmospherePressureScale, shorelineContactOcclusion, localWaveExposure, significantWaveHeightMeters,
-        dominantWindChartUnit, waterVelocityChartMetersPerSecond, radialUpUnit, viewDirectionUnit, waterNormalUnit,
-        unresolvedWaveSlopeVariance);
-    const float waterEffectiveRoughness =
-        evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
-
     const float2 observerDeltaChartMeters = input.surfaceCoordinatesMeters.xz -
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
     const float radialHandoffDistanceMeters = uniforms.reservedOutputPaddingZero > 0.5
@@ -98,6 +88,16 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
     const float effectiveShorelineContactOcclusion = shorelineContactOcclusion * (1.0 - passTwoToPassOneHandoff);
     const float contactAmbientVisibility = 1.0 - 0.65 * effectiveShorelineContactOcclusion;
     const float effectiveSkyDomeOcclusionFactor = lighting.skyDomeOcclusionFactor * contactAmbientVisibility;
+
+    const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
+    applySubVoxelAtmosphericMicroCapillaryWavelets(
+        uniforms.surfaceGrid.xy, input.surfaceCoordinatesMeters.xz, metersPerVoxelCell,
+        uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x, eyeDistanceMeters,
+        atmospherePressureScale, effectiveShorelineContactOcclusion, localWaveExposure, significantWaveHeightMeters,
+        dominantWindChartUnit, waterVelocityChartMetersPerSecond, radialUpUnit, viewDirectionUnit, waterNormalUnit,
+        unresolvedWaveSlopeVariance);
+    const float waterEffectiveRoughness =
+        evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
 
     const float3 lunarLightTintRgb = evaluateSurfaceLunarLightTintRgb(
         uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);

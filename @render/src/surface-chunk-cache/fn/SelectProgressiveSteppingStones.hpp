@@ -97,11 +97,12 @@ inline void bakeMissingStaticChunksProgressively(std::span<const glm::vec4> miss
                                                  std::span<const SurfaceChunkCacheKey> missingKeys,
                                                  const SurfaceChunkGeometryMap& staticEntries,
                                                  const SurfaceChunkKeySet& deferredDynamicKeys,
-                                                 glm::dvec2 observerChartMeters, const BakeBatch& bakeAndCommitBatch) {
+                                                 glm::dvec2 observerChartMeters, const BakeBatch& bakeAndCommitBatch,
+                                                 std::span<const SurfaceChunkCacheKey> activeDynamicKeys = {}) {
     std::vector<glm::vec4> combinedBatchChunks;
     std::vector<SurfaceChunkCacheKey> combinedBatchKeys;
     collectMissingCoarseCoverChunks(missingChunks, staticEntries, observerChartMeters, combinedBatchChunks,
-                                    combinedBatchKeys, &deferredDynamicKeys);
+                                    combinedBatchKeys, &deferredDynamicKeys, activeDynamicKeys);
     if (combinedBatchChunks.size() >= staticProgressiveChunkBudgetPerFrame) {
         bakeAndCommitBatch(combinedBatchChunks, combinedBatchKeys);
         return;

@@ -135,9 +135,9 @@ bool resolveHeightfieldStitchCorners(SurfaceRoofVertex roofVertex, int cellsPerC
     return false;
 }
 
-// Radial 3D CDLOD vertex geomorphing weight in [0, 1] matching UpdateSurfaceChunkStream's split radius
-// R_split(2 * edge) = 32 + 8 * edge. Every vertex touching a coarser 2 * edge neighbor has distance >= R_split(2 * edge),
-// guaranteeing morphFactor == 1.0 continuously along all LOD boundaries with zero corner creases or popping.
+// Radial 3D CDLOD vertex geomorphing weight in [0, 1] (Strugar 2009; docs/credits.md) matching UpdateSurfaceChunkStream's
+// split radius R_split(2 * edge) = 32 + 8 * edge. Every vertex touching a coarser 2 * edge neighbor has distance >=
+// R_split(2 * edge), guaranteeing morphFactor == 1.0 continuously along all LOD boundaries with zero creases or popping.
 float evaluateSurfaceChunkMorphFactor(float2 vertexChartMeters, float chunkEdgeMeters,
                                       float2 observerChartMeters, float observerAltitudeMeters, bool morphEnabled) {
     if (!morphEnabled || chunkEdgeMeters >= 262144.0) {

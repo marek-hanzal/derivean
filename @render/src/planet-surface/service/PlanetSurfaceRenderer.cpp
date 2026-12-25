@@ -88,9 +88,14 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
         staticChunks_.insert(staticChunks_.end(), staticFallbackChunks_.begin(), staticFallbackChunks_.end());
     }
 
+    std::vector<SurfaceChunkCacheKey> activeDynamicCutKeys;
+    if (activeFlow != nullptr) {
+        collectActiveDynamicCutKeys(resolvedDynamicEntries_, resolvedDynamicStaticOpaqueEntries_, activeDynamicCutKeys);
+    }
     bool staticTransitionsUpdated = false;
     chunkCache_.resolveStaticChunks(staticChunks_, explorer, radiusMeters, relief, workQueue_.get(),
-                                    resolvedStaticEntries_, lastRemeshedStaticChunkCount_, &staticTransitionsUpdated);
+                                    resolvedStaticEntries_, lastRemeshedStaticChunkCount_, &staticTransitionsUpdated,
+                                    activeDynamicCutKeys);
     if (const auto& fallbackAncestors = chunkCache_.lastStaticFallbackAncestors(); !fallbackAncestors.empty()) {
         filterEntriesCoveredByStaticFallback(resolvedDynamicEntries_, fallbackAncestors);
         filterEntriesCoveredByStaticFallback(resolvedDynamicStaticOpaqueEntries_, fallbackAncestors);

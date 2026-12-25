@@ -6,6 +6,7 @@
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheMaps.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,7 @@ inline constexpr int nearCoarseCoverMinimumEdgeMeters = 128;
 inline constexpr double nearCoarseCoverRadiusMeters = 512.0;
 inline constexpr float immediateForegroundMaximumEdgeMeters = 16.0f;
 inline constexpr double immediateForegroundRadiusMeters = 64.0;
-inline constexpr double maximumChartReanchorShiftMeters = 16'384.0;
+inline constexpr double maximumChartReanchorShiftMeters = 2.5 * engine::surfaceExplorer::reanchorDistanceMeters;
 
 [[nodiscard]] inline bool isChartReanchorIdentityTransition(const SurfaceChunkCacheIdentity& previous,
                                                             const SurfaceChunkCacheIdentity& current) noexcept {
@@ -105,17 +106,34 @@ inline constexpr double maximumChartReanchorShiftMeters = 16'384.0;
 }
 
 // Collects the minimal set of missing graded coarse cover ancestors needed so every unbaked static chunk has a ready
-// covering chunk on frame 0 with zero black holes. Deferred dynamic water chunks cap cover <= 32 m so they stay on the
-// Pass-2 translucent water path instead of triggering a 128 m Pass-1 opaque fallback over active dynamic water.
+// covering chunk on frame 0 with zero black holes. Deferred dynamic water chunks and any non-deferred sibling sharing a
+// 128 m tile with active or deferred dynamic flow cap cover <= 32 m so active Pass-2 water never collapses to Pass-1.
 inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingChunks,
                                             const SurfaceChunkGeometryMap& staticEntries,
                                             glm::dvec2 observerChartMeters, std::vector<glm::vec4>& coarseChunksOut,
                                             std::vector<SurfaceChunkCacheKey>& coarseKeysOut,
-                                            const SurfaceChunkKeySet* deferredDynamicKeys = nullptr) {
+                                            const SurfaceChunkKeySet* deferredDynamicKeys = nullptr,
+                                            std::span<const SurfaceChunkCacheKey> activeDynamicKeys = {}) {
     coarseChunksOut.clear();
     coarseKeysOut.clear();
     constexpr int maximumAncestorEdgeMeters = engine::surfaceExplorer::outerSurfaceChartExtentMeters;
     const int maximumTranslucentEdgeMeters = static_cast<int>(maximumTranslucentWaterChunkMeters);
+    SurfaceChunkKeySet dynamicFlowTileAncestors;
+    SurfaceChunkKeySet protectedActiveDynamicAncestors;
+    if (deferredDynamicKeys != nullptr) {
+        for (const SurfaceChunkCacheKey& key : *deferredDynamicKeys) {
+            dynamicFlowTileAncestors.insert(
+                makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, nearCoarseCoverMinimumEdgeMeters));
+        }
+    }
+    for (const SurfaceChunkCacheKey& key : activeDynamicKeys) {
+        dynamicFlowTileAncestors.insert(
+            makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, nearCoarseCoverMinimumEdgeMeters));
+        for (int ancestorEdge = key.edgeMeters; ancestorEdge <= nearCoarseCoverMinimumEdgeMeters; ancestorEdge *= 2) {
+            protectedActiveDynamicAncestors.insert(
+                makeCoarseAncestorChunkKey(key.westMeters, key.northMeters, ancestorEdge));
+        }
+    }
     std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> seenCoverKeys;
     for (const glm::vec4 chunk : missingChunks) {
         const SurfaceChunkCacheKey chunkKey = makeSurfaceChunkCacheKey(chunk);
@@ -128,12 +146,17 @@ inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingCh
         const bool isDeferredTranslucentDynamic = deferredDynamicKeys != nullptr &&
                                                   deferredDynamicKeys->contains(chunkKey) &&
                                                   edgeMeters <= maximumTranslucentEdgeMeters;
+        const bool overlapsDynamicFlowTile =
+            !dynamicFlowTileAncestors.empty() && dynamicFlowTileAncestors.contains(makeCoarseAncestorChunkKey(
+                                                     westMeters, northMeters, nearCoarseCoverMinimumEdgeMeters));
         const int maximumAllowedAncestorEdge =
-            isDeferredTranslucentDynamic ? maximumTranslucentEdgeMeters : maximumAncestorEdgeMeters;
+            isDeferredTranslucentDynamic ? maximumTranslucentEdgeMeters
+                                         : (overlapsDynamicFlowTile ? std::max(edgeMeters, maximumTranslucentEdgeMeters)
+                                                                    : maximumAncestorEdgeMeters);
         bool coveredByReadyAncestor = false;
         for (int parentEdge = edgeMeters * 2; parentEdge <= maximumAllowedAncestorEdge; parentEdge *= 2) {
             const SurfaceChunkCacheKey parentKey = makeCoarseAncestorChunkKey(westMeters, northMeters, parentEdge);
-            if (staticEntries.contains(parentKey)) {
+            if (!protectedActiveDynamicAncestors.contains(parentKey) && staticEntries.contains(parentKey)) {
                 coveredByReadyAncestor = true;
                 break;
             }
@@ -142,8 +165,14 @@ inline void collectMissingCoarseCoverChunks(std::span<const glm::vec4> missingCh
             continue;
         }
         int coverEdge = resolveGradedCoarseCoverEdgeMeters(westMeters, northMeters, edgeMeters, observerChartMeters);
-        if (isDeferredTranslucentDynamic) {
-            coverEdge = std::min(edgeMeters * 2, maximumTranslucentEdgeMeters);
+        if (isDeferredTranslucentDynamic || overlapsDynamicFlowTile) {
+            coverEdge = (edgeMeters <= maximumTranslucentEdgeMeters)
+                            ? std::min(edgeMeters * 2, maximumTranslucentEdgeMeters)
+                            : edgeMeters;
+            while (coverEdge > edgeMeters && protectedActiveDynamicAncestors.contains(
+                                                 makeCoarseAncestorChunkKey(westMeters, northMeters, coverEdge))) {
+                coverEdge /= 2;
+            }
         }
         const SurfaceChunkCacheKey coverKey = makeCoarseAncestorChunkKey(westMeters, northMeters, coverEdge);
         if (staticEntries.contains(coverKey) || !seenCoverKeys.insert(coverKey).second) {
