@@ -1,12 +1,16 @@
 #pragma once
 
 #include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::columnThermal {
+
+// Minimum physical radiative target temperature guard [K] when signed downwelling + conductive forcing is non-positive.
+inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
 
 // Gough (1981) standard solar model luminosity evolution S(t) = S_0 / [1 + 0.4 * (1 - t / t_present)].
 [[nodiscard]] inline double solarConstantAtElapsedSeconds(double presentSolarConstantWattsPerSquareMeter,
@@ -24,26 +28,61 @@ namespace derivean::simulation::columnThermal {
     return std::max(0.05, 1.0 + secondLegendreCoefficient * secondLegendrePolynomial);
 }
 
+// Effective outgoing longwave emissivity after photosphere optical-depth blending and local greenhouse blanketing.
+[[nodiscard]] inline double computeColumnEffectiveRadiativeEmissivity(double bareEmissivity,
+                                                                      double atmosphericInfraredOpticalDepth,
+                                                                      double localGreenhouseBlanketingFactor,
+                                                                      bool atmosphereActive) noexcept {
+    if (!atmosphereActive) {
+        return bareEmissivity;
+    }
+    const double surfaceInfraredTransmission =
+        std::exp(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0));
+    const double radiatingEmissivity =
+        bareEmissivity * surfaceInfraredTransmission +
+        columnAtmosphere::atmosphericPhotosphereReferenceEmissivity * (1.0 - surfaceInfraredTransmission);
+    return std::max(1.0e-5, radiatingEmissivity / std::max(localGreenhouseBlanketingFactor, 1.0));
+}
+
+// Local absorbed solar flux [W/m^2] preserving exact global absorbed solar power even when the global albedo cap binds.
+[[nodiscard]] inline double computeColumnAbsorbedSolarFluxWattsPerSquareMeter(
+    double solarConstantWattsPerSquareMeter, double rawLatitudeFactor, double bareBondAlbedo,
+    double atmosphericShortwaveAlbedo, double meanBareBondAlbedo, double globalEffectiveBondAlbedo,
+    bool atmosphereActive) noexcept {
+    const double localShortwaveAbsorption =
+        atmosphereActive ? ((1.0 - bareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo)) : (1.0 - bareBondAlbedo);
+    const double globalUnclampedAbsorption = atmosphereActive
+                                                 ? ((1.0 - meanBareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo))
+                                                 : (1.0 - meanBareBondAlbedo);
+    const double meanAbsorbedFraction =
+        atmosphereActive ? std::max(0.0, 1.0 - globalEffectiveBondAlbedo) : std::max(0.0, 1.0 - meanBareBondAlbedo);
+    const double globalClampScale = (atmosphereActive && globalUnclampedAbsorption > 1.0e-12)
+                                        ? (meanAbsorbedFraction / globalUnclampedAbsorption)
+                                        : 1.0;
+    return 0.25 * solarConstantWattsPerSquareMeter * localShortwaveAbsorption * globalClampScale * rawLatitudeFactor;
+}
+
 // Exact positive root of surface radiative-conductive balance:
-//   emissivity * sigma * T^4 + conductance * T = absorbedSolarFlux + conductance * interiorTemperature
-// Strictly monotonic in T > 0; converges to < 1e-14 relative accuracy in <= 12 Newton iterations.
+//   emissivity * sigma * T^4 + conductance * T = signedDownwellingFlux + conductance * interiorTemperature
+// Preserves negative lateral export fluxes (downwellingFlux = solar + lateral + space) before combining with crust
+// conduction; strictly monotonic in T > 0 and converges to < 1e-13 relative accuracy in <= 16 Newton iterations.
 [[nodiscard]] inline double solveSurfaceSkinTemperatureKelvin(double interiorTemperatureKelvin,
                                                               double thermalConductanceWattsPerSquareMeterKelvin,
-                                                              double absorbedSolarFluxWattsPerSquareMeter,
+                                                              double signedDownwellingFluxWattsPerSquareMeter,
                                                               double emissivity) noexcept {
     constexpr double sigma = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     const double radiationFactor = std::max(emissivity, 1.0e-6) * sigma;
     const double conductance = std::max(thermalConductanceWattsPerSquareMeterKelvin, 0.0);
     const double rightHandSide =
-        std::max(0.0, absorbedSolarFluxWattsPerSquareMeter) + conductance * std::max(interiorTemperatureKelvin, 0.0);
+        signedDownwellingFluxWattsPerSquareMeter + conductance * std::max(interiorTemperatureKelvin, 0.0);
     if (!(rightHandSide > 0.0)) {
-        return 0.0;
+        return minimumRadiativeSkinTemperatureKelvin;
     }
 
     const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
     double temperatureKelvin =
         conductance > 0.0 ? std::min(radiativeUpperBound, rightHandSide / conductance) : radiativeUpperBound;
-    temperatureKelvin = std::max(temperatureKelvin, 1.0);
+    temperatureKelvin = std::max(temperatureKelvin, minimumRadiativeSkinTemperatureKelvin);
 
     for (int iteration = 0; iteration < 16; ++iteration) {
         const double temperatureSquared = temperatureKelvin * temperatureKelvin;
@@ -55,7 +94,8 @@ namespace derivean::simulation::columnThermal {
             break;
         }
         const double step = functionValue / derivativeValue;
-        const double nextTemperature = std::max(0.5 * temperatureKelvin, temperatureKelvin - step);
+        const double nextTemperature =
+            std::max({minimumRadiativeSkinTemperatureKelvin, 0.5 * temperatureKelvin, temperatureKelvin - step});
         if (std::abs(nextTemperature - temperatureKelvin) <= 1.0e-13 * std::max(1.0, nextTemperature)) {
             return nextTemperature;
         }

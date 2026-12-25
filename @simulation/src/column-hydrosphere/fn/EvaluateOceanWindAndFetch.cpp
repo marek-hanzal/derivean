@@ -1,13 +1,12 @@
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
-#include "column-hydrosphere/fn/EvaluatePlanetaryOceanSurfaceWind.hpp"
 #include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
 #include "column-hydrosphere/fn/TraceUpwindOceanFetch.hpp"
 #include "math/fn/Smoothstep.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -42,14 +41,10 @@ namespace {
     }
 
     const auto& grid = *columns.grid;
-    world::CompensatedSum temperatureAreaSum{};
-    world::CompensatedSum totalAreaSum{};
     std::vector<std::uint8_t> openWaterMask(cellCount, 0U);
     bool anyOpenWater = false;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
-        world::accumulate(temperatureAreaSum, area * columns.surfaceTemperatureKelvin[cellIndex]);
-        world::accumulate(totalAreaSum, area);
         const double waterDepthMeters = (area > 0.0 && columns.waterMassKilograms[cellIndex] > 0.0)
                                             ? (columns.waterMassKilograms[cellIndex] /
                                                (area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
@@ -92,19 +87,16 @@ namespace {
         field.columnSamples.resize(cellCount);
     }
 
-    const double meanTemperatureKelvin =
-        std::max(world::combined(temperatureAreaSum) / std::max(world::combined(totalAreaSum), 1.0), 10.0);
-    const auto aeolianRegime =
-        columnAeolian::evaluatePlanetaryAeolianRegime(columns, elapsedSeconds, meanTemperatureKelvin);
-    const double referenceOceanWindSpeed = solveLargePondOpenOceanWindSpeedMetersPerSecond(
-        aeolianRegime.characteristicWindFrictionVelocityMetersPerSecond);
-    if (!(aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter > 0.0) || !(referenceOceanWindSpeed > 1.0e-4)) {
+    const auto surfaceWindField =
+        columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false);
+    if (!(surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter > 0.0) ||
+        !(surfaceWindField.referenceOceanWindSpeedMetersPerSecond > 1.0e-4)) {
         return field;
     }
 
-    field.airDensityKilogramsPerCubicMeter = aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter;
+    field.airDensityKilogramsPerCubicMeter = surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter;
     field.airToWaterDensityRatio =
-        aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter / earthReferenceSeawaterDensityKilogramsPerCubicMeter;
+        surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter / earthReferenceSeawaterDensityKilogramsPerCubicMeter;
     const double characteristicSpacingMeters =
         std::max(grid.planetRadiusMeters, 1.0) * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -120,12 +112,15 @@ namespace {
                     continue;
                 }
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(index);
-                const core::Vector3Double windVector =
-                    computeSurfaceWindVectorMetersPerSecond(grid, columns, columnIndex, referenceOceanWindSpeed);
-                const double windSpeed = core::computeVectorLength(windVector);
+                const double windSpeed = surfaceWindField.windSpeedTenMetersPerSecond[columnIndex];
                 if (!(windSpeed > 1.0e-4)) {
                     continue;
                 }
+                const core::Vector3Double windVector =
+                    core::addVectors(core::scaleVector(grid.cellEastTangents[columnIndex],
+                                                       surfaceWindField.windEastMetersPerSecond[columnIndex]),
+                                     core::scaleVector(grid.cellNorthTangents[columnIndex],
+                                                       surfaceWindField.windNorthMetersPerSecond[columnIndex]));
                 const core::Vector3Double downwindUnit = core::scaleVector(windVector, 1.0 / windSpeed);
                 const double fetchMeters = detail::traceUpwindOceanFetchMeters(grid, openWaterMask, columnIndex,
                                                                                core::scaleVector(downwindUnit, -1.0),

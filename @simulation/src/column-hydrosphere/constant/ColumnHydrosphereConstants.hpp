@@ -80,6 +80,8 @@ inline constexpr double minimumGeothermalIceBaseHeatFluxWattsPerSquareMeter = 0.
 inline constexpr double openOceanBondAlbedo = 0.06;
 inline constexpr double bareSeaIceBondAlbedo = 0.50;
 inline constexpr double coldSnowCoveredSeaIceBondAlbedo = 0.62;
+// Terrestrial snowpack broadband surface Bond albedo (Sellers 1969; Hartmann 2016; docs/credits.md).
+inline constexpr double terrestrialSnowSurfaceBondAlbedo = 0.65;
 inline constexpr double waterSurfaceAlbedoOpticalDepthMeters = 0.5;
 inline constexpr double archimedesSeaIceDraftRatio =
     seaIceDensityKilogramsPerCubicMeter / referenceSeawaterDensityKilogramsPerCubicMeter;

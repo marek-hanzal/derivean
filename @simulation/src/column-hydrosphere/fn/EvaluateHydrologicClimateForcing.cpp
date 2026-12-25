@@ -1,10 +1,12 @@
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <algorithm>
@@ -14,13 +16,12 @@
 
 namespace derivean::simulation::columnHydrosphere {
 
-HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::PlanetColumns& columns,
-                                                                std::span<const double> unloadedBedrockElevationMeters,
-                                                                double durationSeconds, bool applyClimateWeatherCycle,
-                                                                std::vector<double>& routedColumnWaterMassOut,
-                                                                std::vector<std::uint8_t>& subBoilingMaskOut,
-                                                                core::WorkQueue* workQueue,
-                                                                HydrosphereErosionClimateContext* erosionClimateOut) {
+HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
+    planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
+    double durationSeconds, bool applyClimateWeatherCycle, std::vector<double>& routedColumnWaterMassOut,
+    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue,
+    HydrosphereErosionClimateContext* erosionClimateOut,
+    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut) {
     HydrologicClimateForcingResult result{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -37,17 +38,27 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
 
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    if (!atmosphereActive && !(boiling.drainedBufferMassKilograms > 0.0) &&
-        !(boiling.localFlashBoiledMassKilograms > 0.0)) {
+    const bool hasPendingCondensate =
+        (boiling.drainedBufferMassKilograms > 0.0) || (boiling.localFlashBoiledMassKilograms > 0.0);
+    if ((!atmosphereActive && !hasPendingCondensate) || (!applyClimateWeatherCycle && !hasPendingCondensate)) {
         return result;
     }
 
-    // 2. Physical Clausius-Clapeyron evaporation strictly from wet sub-boiling columns (0.0 on dry cells).
+    // 2. Physical Clausius-Clapeyron evaporation strictly from wet sub-boiling columns (0.0 on dry cells), coupled to
+    //    local 2D surface wind speed when not in uniformInsolationControl.
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     const double referenceSaturationPressure =
         columnAtmosphere::computeWaterSaturationVaporPressurePascals(referenceEvaporationTemperatureKelvin);
-    const double aerodynamicWindFactor =
+    const double baseAerodynamicWindFactor =
         detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
+    columnClimate::TwoDimensionalSurfaceWindField surfaceWindField =
+        atmosphereActive
+            ? columnClimate::evaluateTwoDimensionalSurfaceWind(
+                  columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), workQueue, false)
+            : columnClimate::TwoDimensionalSurfaceWindField{};
+    if (surfaceWindFieldOut != nullptr) {
+        *surfaceWindFieldOut = surfaceWindField;
+    }
 
     std::vector<double> potentialEvaporationMetersPerSecond(cellCount, 0.0);
     std::vector<double> evaporativeFluxKilogramsPerSquareMeter(cellCount, 0.0);
@@ -60,9 +71,12 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
             continue;
         }
         const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+        const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
+            baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
+            columns.parameters.uniformInsolationControl);
         const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
-            columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceIceFraction[cellIndex], aerodynamicWindFactor,
-            referenceSaturationPressure);
+            columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceIceFraction[cellIndex],
+            localAerodynamicWindFactor, referenceSaturationPressure);
         potentialEvaporationMetersPerSecond[cellIndex] = potentialRate;
         world::accumulate(weightedPotentialEvaporationSum, area * potentialRate);
         world::accumulate(potentialEvaporationAreaSum, area);
@@ -114,10 +128,11 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
             ? erosionClimateOut
             : nullptr;
     detail::distributeAtmosphericPrecipitationMass(
-        columns, unloadedBedrockElevationMeters, subBoilingMaskOut, evaporativeFluxKilogramsPerSquareMeter,
-        potentialEvaporationMetersPerSecond, meanPotentialRate, boiling.totalSubBoilingAreaSquareMeters,
-        totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass, routedColumnWaterMassOut, workQueue,
-        steadyPrecipitationVolumeRateCubicMetersPerSecond, activeErosionClimateOut);
+        columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMaskOut,
+        evaporativeFluxKilogramsPerSquareMeter, potentialEvaporationMetersPerSecond, meanPotentialRate,
+        boiling.totalSubBoilingAreaSquareMeters, totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass,
+        routedColumnWaterMassOut, workQueue, steadyPrecipitationVolumeRateCubicMetersPerSecond,
+        activeErosionClimateOut);
     result.precipitatedWaterMassKilograms = totalPrecipitableWaterMass;
     return result;
 }

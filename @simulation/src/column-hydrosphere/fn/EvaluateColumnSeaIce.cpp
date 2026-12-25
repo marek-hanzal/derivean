@@ -28,7 +28,8 @@ struct SeaIceCommitTotals {
 
 ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& columns,
                                                   double previousTotalSurfaceIceMassKilograms,
-                                                  core::WorkQueue* workQueue) {
+                                                  core::WorkQueue* workQueue,
+                                                  std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter) {
     ColumnSeaIceEvaluationResult result{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return result;
@@ -42,7 +43,8 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     //    ice so committed ice fields always agree strictly with the post-transfer surfaceTemperatureKelvin.
     if (columns.parameters.enableAtmosphere) {
         const double desiredEnergyIntoCrust = detail::solveCoupledSeaIceFusionEnergyIntoCrust(
-            columns, previousTotalSurfaceIceMassKilograms, chunkSize, chunkCount, workQueue);
+            columns, previousTotalSurfaceIceMassKilograms, chunkSize, chunkCount, workQueue,
+            oceanBasalHeatFluxWattsPerSquareMeter);
         if (std::abs(desiredEnergyIntoCrust) > 1.0) {
             const double actualEnergyIntoCrust =
                 columnAtmosphere::transferGlobalCrustThermalEnergy(columns, desiredEnergyIntoCrust, workQueue);
@@ -55,6 +57,8 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
         grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
     const double temperateOceanCirculation = math::evaluateSmoothStep(245.0, 275.0, meanSurfaceTemperature);
+
+    const bool hasPerColumnOceanBasalHeatFlux = oceanBasalHeatFluxWattsPerSquareMeter.size() == cellCount;
 
     planetColumns::DeterministicChunkBuffer<SeaIceCommitTotals> chunkTotalsBuffer(chunkCount);
     SeaIceCommitTotals* chunkTotals = chunkTotalsBuffer.data();
@@ -71,10 +75,14 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
                 world::accumulate(localTotalArea, area);
                 const bool molten =
                     columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+                const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
+                                                      ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
+                                                      : temperatePolarOceanHeatFluxWattsPerSquareMeter;
                 const auto sample = detail::evaluateColumnSeaIceAtTemperature(
                     std::max(0.0, columns.waterMassKilograms[columnIndex]), area, molten,
                     columns.surfaceTemperatureKelvin[columnIndex],
-                    columns.basalHeatFluxWattsPerSquareMeter[columnIndex], temperateOceanCirculation);
+                    columns.basalHeatFluxWattsPerSquareMeter[columnIndex], temperateOceanCirculation,
+                    localOceanHeatFlux);
                 columns.surfaceIceMassKilograms[columnIndex] = sample.iceMassKilograms;
                 columns.surfaceIceFraction[columnIndex] = sample.iceFraction;
                 if (sample.iceMassKilograms > 0.0) {

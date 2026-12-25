@@ -1,0 +1,203 @@
+#pragma once
+
+#include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::columnClimate::detail {
+
+inline constexpr double jacobiFallbackDampingFactor = 0.8;
+inline constexpr double relativeBreakdownTolerance = 1.0e-30;
+inline constexpr double minimumDiagonalMagnitude = 1.0e-300;
+// Thread-count-independent cell threshold below which deterministic chunks execute inline to avoid WorkQueue barrier
+// overhead on L2-L4 grids (<= 2,562 cells) while preserving exact 1T == NT bitwise chunk reduction parity.
+inline constexpr std::size_t sparseVoronoiParallelDispatchMinimumCells = 4096U;
+
+[[nodiscard]] inline double evaluateSparseRowAction(const SparseVoronoiMatrixRow& row, std::size_t cellIndex,
+                                                    const double* inputVector) noexcept {
+    double sum = row.diagonalWeight * inputVector[cellIndex];
+    for (std::uint8_t slot = 0U; slot < row.neighborCount; ++slot) {
+        sum += row.offDiagonalWeights[slot] * inputVector[row.neighborCellIndices[slot]];
+    }
+    return sum;
+}
+
+inline void resizeSolverWorkspace(SparseVoronoiSolverWorkspace& workspace, std::size_t cellCount,
+                                  std::size_t chunkCount) {
+    workspace.inverseDiagonal.resize(cellCount);
+    workspace.residual.resize(cellCount);
+    workspace.shadowResidual.resize(cellCount);
+    workspace.searchDirection.resize(cellCount);
+    workspace.preconditionedDirection.resize(cellCount);
+    workspace.matrixTimesDirection.resize(cellCount);
+    workspace.intermediateResidual.resize(cellCount);
+    workspace.preconditionedIntermediate.resize(cellCount);
+    workspace.matrixTimesIntermediate.resize(cellCount);
+    workspace.jacobiScratch.resize(cellCount);
+    workspace.chunkPrimarySums.resize(chunkCount);
+    workspace.chunkSecondarySums.resize(chunkCount);
+}
+
+[[nodiscard]] inline double prepareDiagonalAndRightHandSideNormSquared(const SparseVoronoiLinearSystem& linearSystem,
+                                                                       SparseVoronoiSolverWorkspace& workspace,
+                                                                       std::size_t chunkSize,
+                                                                       core::WorkQueue* workQueue) {
+    const std::size_t cellCount = linearSystem.rows.size();
+    const auto* rows = linearSystem.rows.data();
+    const double* rightHandSide = linearSystem.rightHandSide.data();
+    double* inverseDiagonal = workspace.inverseDiagonal.data();
+    double* chunkPrimary = workspace.chunkPrimarySums.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localNormSquared{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double diagonal = rows[cellIndex].diagonalWeight;
+                inverseDiagonal[cellIndex] = (std::abs(diagonal) > minimumDiagonalMagnitude) ? (1.0 / diagonal) : 0.0;
+                const double value = rightHandSide[cellIndex];
+                world::accumulate(localNormSquared, value * value);
+            }
+            chunkPrimary[chunkIndex] = world::combined(localNormSquared);
+        });
+    return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
+}
+
+[[nodiscard]] inline double computeExactResidualNormSquared(const SparseVoronoiLinearSystem& linearSystem,
+                                                            const std::vector<double>& solution,
+                                                            SparseVoronoiSolverWorkspace& workspace,
+                                                            std::size_t chunkSize, core::WorkQueue* workQueue) {
+    const std::size_t cellCount = linearSystem.rows.size();
+    const auto* rows = linearSystem.rows.data();
+    const double* rightHandSide = linearSystem.rightHandSide.data();
+    const double* solutionData = solution.data();
+    double* residualData = workspace.residual.data();
+    double* chunkPrimary = workspace.chunkPrimarySums.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localNormSquared{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double value =
+                    rightHandSide[cellIndex] - evaluateSparseRowAction(rows[cellIndex], cellIndex, solutionData);
+                residualData[cellIndex] = value;
+                world::accumulate(localNormSquared, value * value);
+            }
+            chunkPrimary[chunkIndex] = world::combined(localNormSquared);
+        });
+    return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
+}
+
+inline void applyDampedJacobiSweep(const SparseVoronoiLinearSystem& linearSystem, std::vector<double>& solution,
+                                   SparseVoronoiSolverWorkspace& workspace, std::size_t chunkSize,
+                                   core::WorkQueue* workQueue) {
+    const std::size_t cellCount = linearSystem.rows.size();
+    const auto* rows = linearSystem.rows.data();
+    const double* rightHandSide = linearSystem.rightHandSide.data();
+    const double* inverseDiagonal = workspace.inverseDiagonal.data();
+    const double* sourceData = solution.data();
+    double* scratchData = workspace.jacobiScratch.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double residualValue =
+                    rightHandSide[cellIndex] - evaluateSparseRowAction(rows[cellIndex], cellIndex, sourceData);
+                scratchData[cellIndex] =
+                    sourceData[cellIndex] + jacobiFallbackDampingFactor * inverseDiagonal[cellIndex] * residualValue;
+            }
+        });
+    solution.swap(workspace.jacobiScratch);
+}
+
+[[nodiscard]] inline double initializeBiConjugateRestart(SparseVoronoiSolverWorkspace& workspace, std::size_t cellCount,
+                                                         std::size_t chunkSize, core::WorkQueue* workQueue) {
+    const double* residualData = workspace.residual.data();
+    double* shadowData = workspace.shadowResidual.data();
+    double* searchData = workspace.searchDirection.data();
+    double* chunkPrimary = workspace.chunkPrimarySums.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localDot{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double value = residualData[cellIndex];
+                shadowData[cellIndex] = value;
+                searchData[cellIndex] = value;
+                world::accumulate(localDot, value * value);
+            }
+            chunkPrimary[chunkIndex] = world::combined(localDot);
+        });
+    return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
+}
+
+[[nodiscard]] inline double applyPreconditionedActionAndShadowDot(const SparseVoronoiLinearSystem& linearSystem,
+                                                                  SparseVoronoiSolverWorkspace& workspace,
+                                                                  std::size_t chunkSize, core::WorkQueue* workQueue) {
+    const std::size_t cellCount = linearSystem.rows.size();
+    const auto* rows = linearSystem.rows.data();
+    const double* inverseDiagonal = workspace.inverseDiagonal.data();
+    const double* searchData = workspace.searchDirection.data();
+    const double* shadowData = workspace.shadowResidual.data();
+    double* preconditionedDirection = workspace.preconditionedDirection.data();
+    double* matrixTimesDirection = workspace.matrixTimesDirection.data();
+    double* chunkPrimary = workspace.chunkPrimarySums.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * searchData[cellIndex];
+            }
+        });
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localSigma{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double product = evaluateSparseRowAction(rows[cellIndex], cellIndex, preconditionedDirection);
+                matrixTimesDirection[cellIndex] = product;
+                world::accumulate(localSigma, shadowData[cellIndex] * product);
+            }
+            chunkPrimary[chunkIndex] = world::combined(localSigma);
+        });
+    return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
+}
+
+inline void applyPreconditionedActionAndOmegaDots(const SparseVoronoiLinearSystem& linearSystem,
+                                                  SparseVoronoiSolverWorkspace& workspace, std::size_t chunkSize,
+                                                  core::WorkQueue* workQueue, double& omegaNumeratorOut,
+                                                  double& omegaDenominatorOut) {
+    const std::size_t cellCount = linearSystem.rows.size();
+    const auto* rows = linearSystem.rows.data();
+    const double* preconditionedIntermediate = workspace.preconditionedIntermediate.data();
+    const double* intermediateResidual = workspace.intermediateResidual.data();
+    double* matrixTimesIntermediate = workspace.matrixTimesIntermediate.data();
+    double* chunkPrimary = workspace.chunkPrimarySums.data();
+    double* chunkSecondary = workspace.chunkSecondarySums.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localNumerator{};
+            world::CompensatedSum localDenominator{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double product = evaluateSparseRowAction(rows[cellIndex], cellIndex, preconditionedIntermediate);
+                matrixTimesIntermediate[cellIndex] = product;
+                world::accumulate(localNumerator, product * intermediateResidual[cellIndex]);
+                world::accumulate(localDenominator, product * product);
+            }
+            chunkPrimary[chunkIndex] = world::combined(localNumerator);
+            chunkSecondary[chunkIndex] = world::combined(localDenominator);
+        });
+    omegaNumeratorOut = planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
+    omegaDenominatorOut = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+}
+
+} // namespace derivean::simulation::columnClimate::detail

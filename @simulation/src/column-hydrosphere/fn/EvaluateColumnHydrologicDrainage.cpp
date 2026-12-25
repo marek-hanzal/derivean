@@ -1,13 +1,16 @@
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
+#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
+#include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "column-hydrosphere/fn/RouteSteadyStateCatchmentDrainage.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
-#include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -31,51 +34,6 @@ void resizeDrainageSnapshot(ColumnHydrologicDrainageSnapshot& snapshot, std::uin
     snapshot.closedBasinEvaporiteIndex.assign(cellCount, 0.0f);
     snapshot.equilibriumSnowIceFraction.assign(cellCount, 0.0f);
     snapshot.equilibriumGlacierFraction.assign(cellCount, 0.0f);
-}
-
-void evaluateTerrestrialCryosphereEquilibrium(double surfaceTemperatureKelvin, double grossPrecipitationMetersPerSecond,
-                                              double potentialEvaporationMetersPerSecond,
-                                              float& equilibriumSnowIceFractionOut,
-                                              float& equilibriumGlacierFractionOut) noexcept {
-    if (!(grossPrecipitationMetersPerSecond > 0.0) ||
-        surfaceTemperatureKelvin >= cryosphereSnowfallTransitionUpperKelvin) {
-        equilibriumSnowIceFractionOut = 0.0f;
-        equilibriumGlacierFractionOut = 0.0f;
-        return;
-    }
-    const double snowfallFraction =
-        1.0 - math::evaluateSmoothStep(cryosphereSnowfallTransitionLowerKelvin, cryosphereSnowfallTransitionUpperKelvin,
-                                       surfaceTemperatureKelvin);
-    const double snowfallRate = grossPrecipitationMetersPerSecond * snowfallFraction;
-    if (!(snowfallRate > 0.0)) {
-        equilibriumSnowIceFractionOut = 0.0f;
-        equilibriumGlacierFractionOut = 0.0f;
-        return;
-    }
-
-    // Annual radiative/degree-day ablation (Hock 2003) + Clausius-Clapeyron sublimation + wind-scour floor.
-    const double meltExcessKelvin = std::max(0.0, surfaceTemperatureKelvin - cryosphereAnnualMeltOnsetKelvin);
-    const double meltRate = cryosphereDegreeDayMeltRateMetersPerSecondKelvin * meltExcessKelvin *
-                            math::evaluateSmoothStep(cryosphereAnnualMeltRampLowerKelvin,
-                                                     cryosphereAnnualMeltRampUpperKelvin, surfaceTemperatureKelvin);
-    const double totalAblationRate = std::max(0.0, potentialEvaporationMetersPerSecond) + meltRate +
-                                     cryosphereMechanicalAblationFloorMetersPerSecond;
-    const double massBalanceRatio = snowfallRate / totalAblationRate;
-
-    const double warmSnowCutoff =
-        1.0 - math::evaluateSmoothStep(seaIceFreezingOnsetTemperatureKelvin, cryosphereSnowfallTransitionUpperKelvin,
-                                       surfaceTemperatureKelvin);
-    const double snowFraction = std::clamp((massBalanceRatio / (massBalanceRatio + 0.50)) * warmSnowCutoff, 0.0, 1.0);
-    const double coldGlacierFactor =
-        1.0 - math::evaluateSmoothStep(cryosphereGlacierFullCoverTemperatureKelvin,
-                                       seaIceFreezingOnsetTemperatureKelvin, surfaceTemperatureKelvin);
-    const double firnSupplyFactor = snowfallRate / (snowfallRate + cryosphereFirnSupplyScaleMetersPerSecond);
-    const double rawGlacierFraction =
-        math::evaluateSmoothStep(0.80, 3.50, massBalanceRatio) * coldGlacierFactor * firnSupplyFactor;
-    const double glacierFraction = std::clamp(std::min(rawGlacierFraction, snowFraction), 0.0, 1.0);
-
-    equilibriumSnowIceFractionOut = static_cast<float>(snowFraction);
-    equilibriumGlacierFractionOut = static_cast<float>(glacierFraction);
 }
 
 } // namespace
@@ -130,8 +88,10 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
 
         const double referenceSaturationPressure =
             columnAtmosphere::computeWaterSaturationVaporPressurePascals(referenceEvaporationTemperatureKelvin);
-        const double aerodynamicWindFactor =
+        const double baseAerodynamicWindFactor =
             detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
+        const auto surfaceWindField = columnClimate::evaluateTwoDimensionalSurfaceWind(
+            columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), workQueue, false);
 
         std::vector<double> wetEvaporationFlux(cellCount, 0.0);
         world::CompensatedSum subBoilingAreaSum{};
@@ -149,8 +109,11 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
             const double seaIceCover = cellIndex < columns.surfaceIceFraction.size()
                                            ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
                                            : 0.0;
+            const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
+                baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
+                columns.parameters.uniformInsolationControl);
             const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
-                columns.surfaceTemperatureKelvin[cellIndex], seaIceCover, aerodynamicWindFactor,
+                columns.surfaceTemperatureKelvin[cellIndex], seaIceCover, localAerodynamicWindFactor,
                 referenceSaturationPressure);
             potentialEvaporation[cellIndex] = potentialRate;
             world::accumulate(subBoilingAreaSum, area);
@@ -179,18 +142,22 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
                 totalWetEvaporationVolumeRate + totalSubBoilingArea * globalVaporSupplyFlux;
             if (totalSteadyVolumeRate > 0.0) {
                 hasActiveHydrology = true;
-                std::vector<double> grossWeights;
-                const double totalGrossWeight = detail::computeGrossPrecipitationWeights(
-                    columns, columns.elevationMeters, subBoilingMask, wetEvaporationFlux,
-                    totalWetEvaporationVolumeRate > 0.0, globalVaporSupplyFlux, grossWeights, workQueue);
+                std::vector<double> evaporativeMassFlux(cellCount, 0.0);
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    if (subBoilingMask[cellIndex] != 0U) {
+                        evaporativeMassFlux[cellIndex] =
+                            (wetEvaporationFlux[cellIndex] + globalVaporSupplyFlux) * waterDensity;
+                    }
+                }
+                const auto moistureTransport = columnClimate::evaluateAdvectiveMoistureTransport(
+                    columns, surfaceWindField, columns.elevationMeters, subBoilingMask, evaporativeMassFlux, workQueue);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     if (subBoilingMask[cellIndex] == 0U) {
                         continue;
                     }
-                    const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-                    const double share = totalGrossWeight > 0.0 ? (grossWeights[cellIndex] / totalGrossWeight)
-                                                                : (area / totalSubBoilingArea);
-                    grossPrecipitation[cellIndex] = (totalSteadyVolumeRate * share) / area;
+                    grossPrecipitation[cellIndex] =
+                        moistureTransport.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex] /
+                        waterDensity;
                 }
             }
         }
@@ -219,9 +186,10 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
                 !(columns.waterMassKilograms[cellIndex] > 0.0) &&
                 columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
             if (hasActiveHydrology && subaerialSolidLand) {
-                evaluateTerrestrialCryosphereEquilibrium(columns.surfaceTemperatureKelvin[cellIndex], grossRate,
-                                                         potentialRate, snapshot.equilibriumSnowIceFraction[cellIndex],
-                                                         snapshot.equilibriumGlacierFraction[cellIndex]);
+                const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
+                    columns.surfaceTemperatureKelvin[cellIndex], grossRate, potentialRate);
+                snapshot.equilibriumSnowIceFraction[cellIndex] = cryosphere.equilibriumSnowIceFraction;
+                snapshot.equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
             }
         }
     }

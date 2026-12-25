@@ -41,13 +41,15 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEner
     const double effectiveEmissivity =
         parameters.effectiveRadiativeEmissivity > 0.0 ? parameters.effectiveRadiativeEmissivity : parameters.emissivity;
     const double spaceFlux = effectiveEmissivity * stefanBoltzmann * cosmicBackgroundFourthPower;
-    const double totalDownwellingFlux = parameters.absorbedSolarFluxWattsPerSquareMeter + spaceFlux;
+    const double totalDownwellingFlux =
+        parameters.absorbedSolarFluxWattsPerSquareMeter + parameters.lateralHeatFluxWattsPerSquareMeter + spaceFlux;
     const double solarEnergyJoules = parameters.absorbedSolarFluxWattsPerSquareMeter * area * duration;
+    const double lateralHeatEnergyJoules = parameters.lateralHeatFluxWattsPerSquareMeter * area * duration;
 
     const CoupledColumnConductances conductances = evaluateCoupledColumnThermalConductances(
         parameters, crustMeltMobility, mantleMeltMobility, referenceCrustTemperatureKelvin,
         referenceMantleTemperatureKelvin, phase.specificHeatJoulesPerKilogramKelvin,
-        mantlePhase.specificHeatJoulesPerKilogramKelvin, effectiveEmissivity, totalDownwellingFlux);
+        mantlePhase.specificHeatJoulesPerKilogramKelvin, effectiveEmissivity, std::max(0.0, totalDownwellingFlux));
     const double surfaceConductance = conductances.surfaceConductanceWattsPerSquareMeterKelvin;
     const double mantleCrustConductancePerArea = conductances.mantleCrustConductanceWattsPerSquareMeterKelvin;
 
@@ -123,7 +125,7 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEner
 
         derivativeOutput = crustCapacityAtTemperature + emittedDerivative - mantleToCrustDerivative;
         return (trialCrustEnergy - initialCrustEnergyJoules) - parameters.crustRadiogenicEnergyJoules -
-               solarEnergyJoules + emittedEnergyOutput - mantleToCrustEnergy;
+               solarEnergyJoules - lateralHeatEnergyJoules + emittedEnergyOutput - mantleToCrustEnergy;
     };
 
     const double initialMantleTemperature =
@@ -201,7 +203,8 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEner
     const double finalCrustEnergy =
         crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyWithProperties(crustTemperature, phase) : 0.0;
     const double mantleToCrustEnergy = (finalCrustEnergy - initialCrustEnergyJoules) -
-                                       parameters.crustRadiogenicEnergyJoules - solarEnergyJoules + emittedEnergy;
+                                       parameters.crustRadiogenicEnergyJoules - solarEnergyJoules -
+                                       lateralHeatEnergyJoules + emittedEnergy;
     const double finalMantleEnergy =
         initialMantleEnergyJoules + parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
     const auto finalCrustState =
@@ -220,6 +223,7 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEner
         .skinTemperatureKelvin = skinTemperature,
         .radiatedEnergyJoules = emittedEnergy,
         .solarEnergyJoules = solarEnergyJoules,
+        .lateralHeatEnergyJoules = lateralHeatEnergyJoules,
         .coreHeatExtractedJoules = coreHeatExtracted,
         .mantleToCrustEnergyJoules = mantleToCrustEnergy,
         .endMantleLiquidFraction = finalMantleState.liquidFraction,

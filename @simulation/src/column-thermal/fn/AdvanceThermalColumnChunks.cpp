@@ -1,6 +1,11 @@
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
+#include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
+#include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
+#include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
+#include "column-climate/schema/LateralClimateThermalForcing.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -8,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace derivean::simulation::columnThermal::detail {
 namespace {
@@ -24,6 +30,18 @@ void accumulateCompensatedEnergy(double& totalJoules, double& compensationJoules
 
 } // namespace
 
+void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns& columns, double evaluationSeconds,
+                                             ThermalEvolutionContext& context, core::WorkQueue* workQueue) {
+    context.surfaceWindField =
+        columnClimate::evaluateTwoDimensionalSurfaceWind(columns, evaluationSeconds, workQueue, true);
+    if (context.totalSpatialSurfaceWaterMassKilograms > 0.0) {
+        context.oceanCirculationField =
+            columnClimate::evaluatePlanetaryOceanCirculation(columns, context.surfaceWindField, workQueue);
+    } else {
+        context.oceanCirculationField = {};
+    }
+}
+
 std::expected<double, std::string> advanceThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context, const ThermalSubstepForcing& substep,
     std::vector<double>& latitudeFactors, std::size_t chunkSize, std::span<ColumnThermalTotals> chunkTotals,
@@ -32,14 +50,21 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         return std::unexpected("Column thermal evolution cancelled");
     }
 
-    const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
     const double coreTemperatureSubstepStart = columns.core.temperatureKelvin;
+    std::vector<double> terrestrialSnowCoverFraction;
+    if (context.atmosphereActive && !columns.parameters.uniformInsolationControl &&
+        (context.totalSpatialSurfaceWaterMassKilograms > 0.0 ||
+         columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0)) {
+        context.meanBareBondAlbedo = columnClimate::evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
+            columns, latitudeFactors, context.atmosphereActive, context.totalSpatialSurfaceWaterMassKilograms,
+            terrestrialSnowCoverFraction, workQueue);
+    }
+
     double substepGreenhouseBlanketing = 1.0;
     double substepInfraredOpticalDepth = 0.0;
     double substepAtmosphericShortwaveAlbedo = 0.0;
     double substepGlobalEffectiveBondAlbedo = context.meanBareBondAlbedo;
-    double substepMeridionalHeatTransportFactor = 0.0;
     if (context.atmosphereActive) {
         const auto radiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
             columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
@@ -49,10 +74,66 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         substepInfraredOpticalDepth = radiative.infraredOpticalDepth;
         substepAtmosphericShortwaveAlbedo = radiative.atmosphericShortwaveAlbedo;
         substepGlobalEffectiveBondAlbedo = radiative.effectiveBondAlbedo;
-        substepMeridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
-        context.currentMeridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
     }
+
+    const bool hasLateralClimateTransport =
+        !context.hasHotAtmosphericMagmaSkin && !context.hasActiveFluidLidMelt &&
+        (context.atmosphereActive || context.oceanCirculationField.hasActiveOceanCirculation);
+    const columnClimate::LateralClimateThermalForcing* activeLateralForcing = nullptr;
+    if (hasLateralClimateTransport) {
+        const bool needsLateralRefresh =
+            !context.hasCachedLateralForcing || context.substepsSinceLateralForcingRefresh >= 10U ||
+            std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedLateralMeanTemperatureKelvin) >= 0.5 ||
+            std::abs(substepGreenhouseBlanketing - context.cachedLateralGreenhouseFactor) >=
+                0.005 * std::max(context.cachedLateralGreenhouseFactor, 1.0) ||
+            std::abs(substep.solarConstantWattsPerSquareMeter -
+                     context.cachedLateralSolarConstantWattsPerSquareMeter) >=
+                0.005 * std::max(context.cachedLateralSolarConstantWattsPerSquareMeter, 1.0) ||
+            std::abs(context.meanBareBondAlbedo - context.cachedLateralBareBondAlbedo) >= 0.002;
+        if (needsLateralRefresh) {
+            const columnClimate::LateralClimateHeatTransportInputs heatInputs{
+                .solarConstantWattsPerSquareMeter = substep.solarConstantWattsPerSquareMeter,
+                .baseGreenhouseBlanketingFactor = substepGreenhouseBlanketing,
+                .atmosphericInfraredOpticalDepth = substepInfraredOpticalDepth,
+                .atmosphericShortwaveAlbedo = substepAtmosphericShortwaveAlbedo,
+                .meanBareBondAlbedo = context.meanBareBondAlbedo,
+                .globalEffectiveBondAlbedo = substepGlobalEffectiveBondAlbedo,
+                .meanSurfaceTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin,
+                .totalSpatialSurfaceWaterMassKilograms = context.totalSpatialSurfaceWaterMassKilograms,
+                .latitudeInsolationFactors = latitudeFactors,
+                .precomputedTerrestrialSnowCoverFraction = terrestrialSnowCoverFraction,
+                .atmosphereActive = context.atmosphereActive,
+            };
+            context.cachedLateralForcing = columnClimate::evaluateLateralClimateHeatTransport(
+                columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, workQueue,
+                &context.lateralClimateWorkspace);
+            context.hasCachedLateralForcing = true;
+            context.cachedLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
+            context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
+            context.cachedLateralSolarConstantWattsPerSquareMeter = substep.solarConstantWattsPerSquareMeter;
+            context.cachedLateralBareBondAlbedo = context.meanBareBondAlbedo;
+            context.substepsSinceLateralForcingRefresh = 0U;
+        } else {
+            ++context.substepsSinceLateralForcingRefresh;
+        }
+        activeLateralForcing = &context.cachedLateralForcing;
+    }
+
     const double* latitudeFactorData = latitudeFactors.empty() ? nullptr : latitudeFactors.data();
+    const double* localGreenhouseData =
+        (activeLateralForcing != nullptr && activeLateralForcing->localGreenhouseFactor.size() == count)
+            ? activeLateralForcing->localGreenhouseFactor.data()
+            : nullptr;
+    const double* lateralHeatFluxData =
+        (activeLateralForcing != nullptr && activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.size() == count)
+            ? activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.data()
+            : nullptr;
+    const double* snowCoverData =
+        terrestrialSnowCoverFraction.size() == count
+            ? terrestrialSnowCoverFraction.data()
+            : ((activeLateralForcing != nullptr && activeLateralForcing->terrestrialSnowCoverFraction.size() == count)
+                   ? activeLateralForcing->terrestrialSnowCoverFraction.data()
+                   : nullptr);
 
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
@@ -68,13 +149,16 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
                     return;
                 }
                 const double rawLatitudeFactor = latitudeFactorData != nullptr ? latitudeFactorData[columnIndex] : 1.0;
+                const double localGreenhouse =
+                    localGreenhouseData != nullptr ? localGreenhouseData[columnIndex] : substepGreenhouseBlanketing;
+                const double lateralHeatFlux = lateralHeatFluxData != nullptr ? lateralHeatFluxData[columnIndex] : 0.0;
+                const double snowCover = snowCoverData != nullptr ? snowCoverData[columnIndex] : 0.0;
                 const ColumnThermalTotals columnTotals = evolveSingleThermalColumnSubstep(
                     columns, static_cast<std::uint32_t>(columnIndex), context.totalSolidAngle,
                     context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters, context.mantleDepthMeters,
-                    coreTemperatureSubstepStart, rawLatitudeFactor, substepGreenhouseBlanketing,
-                    substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo,
-                    substepGlobalEffectiveBondAlbedo, substepMeridionalHeatTransportFactor, context.atmosphereActive,
-                    substep);
+                    coreTemperatureSubstepStart, rawLatitudeFactor, localGreenhouse, substepInfraredOpticalDepth,
+                    substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo,
+                    lateralHeatFlux, snowCover, context.atmosphereActive, substep);
                 world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
                 world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
                 world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);
@@ -121,6 +205,11 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     context.currentMeanSurfaceTemperatureKelvin = world::combined(weightedTemperatureSum) / context.totalSolidAngle;
     context.meanBareBondAlbedo =
         std::clamp(world::combined(weightedBareAlbedoSum) / context.totalSolidAngle, 0.0, 0.95);
+    if (context.needsCirculationContrastRefresh) {
+        context.needsCirculationContrastRefresh = false;
+        context.hasCachedLateralForcing = false;
+        populateThermalClimateCirculationFields(columns, substep.endSeconds, context, workQueue);
+    }
     return substepGreenhouseBlanketing;
 }
 

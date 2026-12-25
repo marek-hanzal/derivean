@@ -17,6 +17,7 @@ int runColumnAeolianAndEntryIntegrationTests();
 int runColumnAtmosphereCoreTests();
 int runColumnAtmosphereIntegrationTests();
 int runColumnAtmosphereSecularTests();
+int runColumnClimateCoreTests();
 int runColumnErosionCoreTests();
 int runColumnErosionIntegrationTests();
 int runColumnErosionSecularTests();
@@ -73,6 +74,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .core = runColumnAtmosphereCoreTests,
      .integration = runColumnAtmosphereIntegrationTests},
     {.name = "columnAtmosphereSecular", .integration = runColumnAtmosphereSecularTests, .explicitOnly = true},
+    {.name = "columnClimate", .core = runColumnClimateCoreTests},
     {.name = "columnErosion", .core = runColumnErosionCoreTests, .integration = runColumnErosionIntegrationTests},
     {.name = "columnErosionSecular", .integration = runColumnErosionSecularTests, .explicitOnly = true},
     {.name = "columnGeodynamicsAudit", .core = runColumnGeodynamicsAuditTests},

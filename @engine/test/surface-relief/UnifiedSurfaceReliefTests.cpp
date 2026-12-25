@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (2,287 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,354 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
@@ -5400,6 +5400,7 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
         cooledColumns->atmosphere.surfacePressurePascals = 101'325.0;
         cooledColumns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
         cooledColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.028;
+        cooledColumns->atmosphere.infraredOpticalDepth = 1.0;
         const auto& grid = *cooledColumns->grid;
         for (std::uint32_t cellIndex = 0U; cellIndex < cooledColumns->columnCount(); ++cellIndex) {
             const double latitudeSine = grid.cellDirections[cellIndex].coordinateY;
@@ -5756,12 +5757,17 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                         break;
                     }
                 }
-                const bool equatorialHumidBelt = std::abs(diversityGrid.cellDirections[cellIndex].coordinateY) < 0.25;
-                if (bordersOcean && !foundCoastal && equatorialHumidBelt) {
+                const double sineLatitude = diversityGrid.cellDirections[cellIndex].coordinateY;
+                const bool equatorialHumidBelt = std::abs(sineLatitude) < 0.25;
+                // Place the humid coastal beach on the Northern Hemisphere windward eastern coast (onshore NE trades)
+                // and the 5,200 m alpine massif in the Southern Hemisphere mid-latitudes so its Foehn rain shadow does
+                // not overlap the equatorial beach control cell.
+                if (bordersOcean && !foundCoastal && equatorialHumidBelt && sineLatitude > 0.0 &&
+                    diversityGrid.cellDirections[cellIndex].coordinateZ < 0.0) {
                     coastalBeachCell = cellIndex;
                     foundCoastal = true;
                 } else if (!bordersOcean) {
-                    if (!foundAlpine && equatorialHumidBelt) {
+                    if (!foundAlpine && sineLatitude <= -0.55 && sineLatitude >= -0.82) {
                         alpineMountainCell = cellIndex;
                         foundAlpine = true;
                     } else if (!foundInland && equatorialHumidBelt) {
@@ -5787,7 +5793,12 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to assign Kolo A test cells\n");
                 return false;
             }
+            // Supply authoritative macro elevation lapse cooling directly in surfaceTemperatureKelvin on the 5,200 m
+            // alpine massif (~6.45 K/km below 289 K lowland -> ~256.8 K) so engine optics applies sub-cell lapse only.
+            constexpr double alpineLapsedTemperatureKelvin = 289.0 - 0.00645 * 5'000.0;
             diversityColumns->elevationMeters[alpineMountainCell] = 5'200.0;
+            diversityColumns->surfaceTemperatureKelvin[alpineMountainCell] = alpineLapsedTemperatureKelvin;
+            diversityColumns->crustTemperatureKelvin[alpineMountainCell] = alpineLapsedTemperatureKelvin;
             const std::uint8_t alpineNeighborCount = diversityGrid.cellPolygonVertexCounts[alpineMountainCell];
             for (std::uint8_t slot = 0U; slot < alpineNeighborCount; ++slot) {
                 const std::uint32_t neighbor = diversityGrid.cellNeighborIndices[alpineMountainCell][slot];
@@ -5796,6 +5807,8 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                     neighbor != coastalBeachCell && neighbor != inlandControlCell &&
                     diversityColumns->waterMassKilograms[neighbor] == 0.0) {
                     diversityColumns->elevationMeters[neighbor] = 5'200.0;
+                    diversityColumns->surfaceTemperatureKelvin[neighbor] = alpineLapsedTemperatureKelvin;
+                    diversityColumns->crustTemperatureKelvin[neighbor] = alpineLapsedTemperatureKelvin;
                 }
             }
             diversityColumns->elevationMeters[subDatumBasinCell] = -180.0;
@@ -5818,6 +5831,12 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Kolo A relief preparation failed\n");
                 return false;
             }
+            if (!diversityData->processFields.oceanCirculation ||
+                !diversityData->processFields.oceanCirculation->hasActiveOceanCirculation) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: oceanCirculation was not populated on ocean world\n");
+                return false;
+            }
 
             const auto& mountainDirection = diversityGrid.cellDirections[alpineMountainCell];
             const glm::dvec3 mountainUnit{mountainDirection.coordinateX, mountainDirection.coordinateY,
@@ -5836,6 +5855,79 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                              orbitalMountainSnow, mountainSample3d.opticalProperties.snowIceCover, orbitalLowlandSnow,
                              orbitalSubDatumSnow);
                 return false;
+            }
+
+            // No-double-lapse regression test: a 3,000 m plateau whose authoritative surfaceTemperatureKelvin is 276 K
+            // (already lapsed in simulation) must remain snow-free (< 0.10) when macroBaseElevationMeters == 3,000 m,
+            // while a +1,200 m sub-cell summit peak at 4,200 m above that plateau cools by ~7.7 K and develops alpine
+            // snow (> 0.55). Also verify seaLevelElevationMeters gates alpine glacier blue tint on cold high plateaus.
+            {
+                surfaceExplorer::GeologicalSurfaceOpticsQuery plateauQuery{};
+                plateauQuery.surfaceDirectionUnit = glm::normalize(glm::dvec3{0.42, 0.55, 0.72});
+                plateauQuery.planetSeed = 42U;
+                plateauQuery.localElevationMeters = 3'000.0;
+                plateauQuery.macroBaseElevationMeters = 3'000.0;
+                plateauQuery.seaLevelElevationMeters = 0.0;
+                plateauQuery.surfaceTemperatureKelvin = 276.0;
+                plateauQuery.hasAtmosphere = true;
+                plateauQuery.hasSurfaceHydrosphere = true;
+                plateauQuery.environmentalLapseRateKelvinPerMeter = 0.00645;
+                plateauQuery.localSlopeMagnitudeOverride = 0.08;
+                plateauQuery.process.felsicSilicateFraction = 0.70f;
+                plateauQuery.process.grossPrecipitationMetersPerSecond = 2.0e-8f;
+                plateauQuery.process.budykoAridityIndex = 0.8f;
+                plateauQuery.process.equilibriumSnowIceFraction = 0.0f;
+                plateauQuery.process.equilibriumGlacierFraction = 0.0f;
+
+                auto subCellSummitQuery = plateauQuery;
+                subCellSummitQuery.localElevationMeters = 4'200.0;
+
+                auto coldHighPlateauQuery = plateauQuery;
+                coldHighPlateauQuery.surfaceTemperatureKelvin = 252.0;
+                coldHighPlateauQuery.process.equilibriumSnowIceFraction = 1.0f;
+                coldHighPlateauQuery.localSlopeMagnitudeOverride = 0.25;
+                auto coldLowlandQuery = coldHighPlateauQuery;
+                coldLowlandQuery.localElevationMeters = 200.0;
+                coldLowlandQuery.macroBaseElevationMeters = 200.0;
+
+                const auto plateauOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(plateauQuery);
+                const auto subCellSummitOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(subCellSummitQuery);
+                const auto coldHighPlateauOptics =
+                    surfaceExplorer::evaluateGeologicalSurfaceOptics(coldHighPlateauQuery);
+                const auto coldLowlandOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(coldLowlandQuery);
+                const float highPlateauBlueShift =
+                    coldHighPlateauOptics.matteAlbedoRgb.b - coldHighPlateauOptics.matteAlbedoRgb.r;
+                const float lowlandBlueShift = coldLowlandOptics.matteAlbedoRgb.b - coldLowlandOptics.matteAlbedoRgb.r;
+
+                // End-to-end column check: raising warmLowlandCell to a 3,000 m plateau at 276 K must keep orbital cell
+                // snow < 0.10 (zero double-lapse against sea-level referenceBaseElevationMeters).
+                auto plateauColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*diversityColumns);
+                plateauColumns->revision += 1U;
+                plateauColumns->elevationMeters[warmLowlandCell] = 3'000.0;
+                plateauColumns->surfaceTemperatureKelvin[warmLowlandCell] = 276.0;
+                plateauColumns->crustTemperatureKelvin[warmLowlandCell] = 276.0;
+                auto plateauSample =
+                    std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+                plateauSample->columns = plateauColumns;
+                planetRun::Snapshot plateauSnapshot = baseSnapshot;
+                plateauSnapshot.sample = plateauSample;
+                const auto plateauData = surfaceExplorer::acquireAuthoritativeCrustalReliefData(plateauSnapshot);
+                const float orbitalPlateauSnow =
+                    plateauData ? plateauData->cellOpticalProperties[warmLowlandCell].snowIceCover : 1.0f;
+
+                if (!plateauOptics.applied || !subCellSummitOptics.applied || !coldHighPlateauOptics.applied ||
+                    !coldLowlandOptics.applied || !(plateauOptics.opticalProperties.snowIceCover < 0.10f) ||
+                    !(subCellSummitOptics.opticalProperties.snowIceCover > 0.55f) || !(orbitalPlateauSnow < 0.10f) ||
+                    !(highPlateauBlueShift > lowlandBlueShift + 0.03f)) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: no-double-lapse or sea-level glacier gate failed "
+                                 "(plateauSnow=%.3f summitSnow=%.3f orbPlateauSnow=%.3f highBlueShift=%.3f "
+                                 "lowBlueShift=%.3f)\n",
+                                 plateauOptics.opticalProperties.snowIceCover,
+                                 subCellSummitOptics.opticalProperties.snowIceCover, orbitalPlateauSnow,
+                                 highPlateauBlueShift, lowlandBlueShift);
+                    return false;
+                }
             }
 
             const float youngFreshness = diversityData->processFields.cellBasaltFreshness[youngBasaltCell];

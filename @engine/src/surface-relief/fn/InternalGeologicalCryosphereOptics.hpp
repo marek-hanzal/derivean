@@ -51,11 +51,11 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         return;
     }
 
-    const double elevationAboveReferenceMeters =
+    const double subCellReliefAboveMacroMeters =
         std::max(0.0, query.localElevationMeters - query.macroBaseElevationMeters);
     const double baseLocalTemperatureKelvin =
         query.surfaceTemperatureKelvin -
-        std::max(0.0, query.environmentalLapseRateKelvinPerMeter) * elevationAboveReferenceMeters;
+        std::max(0.0, query.environmentalLapseRateKelvinPerMeter) * subCellReliefAboveMacroMeters;
     const double patchTemperatureKelvin = baseLocalTemperatureKelvin - 2.2 * snowPatchNoise * snowPatchVisibility;
     const double warmValleyRetention = 1.0 - simulation::math::evaluateSmoothStep(273.5, 277.5, patchTemperatureKelvin);
     const double coldAltitudeSnow =
@@ -92,9 +92,13 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         return;
     }
 
+    const double elevationAboveSeaLevelMeters =
+        std::isfinite(query.seaLevelElevationMeters)
+            ? std::max(0.0, query.localElevationMeters - query.seaLevelElevationMeters)
+            : std::max(0.0, query.localElevationMeters);
     const double alpineGlacierFraction =
         (1.0 - simulation::math::evaluateSmoothStep(254.0, 266.0, baseLocalTemperatureKelvin)) * precipitationSupply *
-        simulation::math::evaluateSmoothStep(1'000.0, 2'500.0, elevationAboveReferenceMeters);
+        simulation::math::evaluateSmoothStep(1'000.0, 2'500.0, elevationAboveSeaLevelMeters);
     const double glacierFraction = std::clamp(
         std::max(static_cast<double>(query.process.equilibriumGlacierFraction), alpineGlacierFraction), 0.0, 1.0);
     double snowIceCover = baseSnowCover;

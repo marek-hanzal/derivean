@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::planetEvolution {
 
@@ -134,9 +135,10 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so
         // condensed oceans/lakes populate authoritative columns.waterMassKilograms BEFORE surface erosion & aeolian.
         columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
+        std::vector<double> substepOceanBasalHeatFlux;
         auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
             result.columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
-            inputs.enableSurfaceErosion ? &erosionClimateContext : nullptr);
+            inputs.enableSurfaceErosion ? &erosionClimateContext : nullptr, &substepOceanBasalHeatFlux);
         if (!preAeolianHydrosphere) {
             return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
         }
@@ -206,8 +208,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         // Drain any incremental condensate from the second thermal half and re-level basins exactly over the newly
         // flexed trenches/forebulges without re-applying climate P-E duration.
-        auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
-            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false);
+        auto postFlexureHydrosphere =
+            columnHydrosphere::evolveColumnHydrosphere(result.columns, substepInterval, inputs.cancellation,
+                                                       inputs.workQueue, false, nullptr, &substepOceanBasalHeatFlux);
         if (!postFlexureHydrosphere) {
             return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
         }

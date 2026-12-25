@@ -177,7 +177,9 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         std::size_t bestIndex = 0U;
         for (std::size_t index = 0U; index < clusters.size(); ++index) {
             if (clusters[index].screenHorizontalPixels <= 300.0 ||
-                clusters[index].screenHorizontalPixels >= static_cast<double>(viewport.w) - 40.0) {
+                clusters[index].screenHorizontalPixels >= static_cast<double>(viewport.w) - 40.0 ||
+                clusters[index].screenVerticalPixels <= 48.0 ||
+                clusters[index].screenVerticalPixels >= static_cast<double>(viewport.h) - 64.0) {
                 continue;
             }
             std::vector<std::uint32_t> uniqueColumns;

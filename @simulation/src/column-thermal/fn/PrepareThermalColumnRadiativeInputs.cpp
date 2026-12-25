@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::columnThermal::detail {
@@ -130,13 +132,12 @@ void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::Voro
 
 ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
                                                             double beginSeconds, double durationSeconds,
-                                                            std::vector<double>& latitudeFactorsOutput) {
+                                                            std::vector<double>& latitudeFactorsOutput,
+                                                            core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    const double initialMeridionalHeatTransport =
-        atmosphereActive ? columns.atmosphere.meridionalHeatTransportFactor : 0.0;
     computeNormalizedLatitudeInsolationFactors(grid, columns.parameters.uniformInsolationControl,
                                                latitudeFactorsOutput);
 
@@ -144,6 +145,8 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     // composition-weighted bare Bond albedo.
     std::uint32_t thinLidColumnCount = 0U;
     std::uint32_t activeFluidLidColumnCount = 0U;
+    double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
+    double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
     world::CompensatedSum totalSolidAngleSum{};
     world::CompensatedSum totalInsolationSolidAngleSum{};
     world::CompensatedSum spatialSurfaceWaterMassSum{};
@@ -153,6 +156,8 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
         const double lithosphereMeters = columns.lithosphereThicknessMeters[columnIndex];
         const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+        minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, surfaceTemperature);
+        maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
         if (liquidFraction > planetColumns::crustMeltPercolationThreshold || lithosphereMeters < 2000.0) {
             ++thinLidColumnCount;
         }
@@ -203,21 +208,28 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         atmosphereActive && initialMeanSurfaceTemperature > postSolidificationSteamResolutionTemperatureKelvin &&
         durationSeconds > initialThinSolidLidThermalSubstepSeconds && std::abs(initialNetRadiativeFlux) > 15.0;
 
-    return ThermalEvolutionContext{
+    const bool hasHotAtmosphericMagmaSkin =
+        atmosphereActive &&
+        (columns.atmosphere.silicateVaporPartialPressurePascals > hotAtmosphericSilicateVaporPressureThresholdPascals ||
+         (initialMeanSurfaceTemperature > hotAtmosphericSkinThresholdTemperatureKelvin &&
+          initialNetRadiativeFlux > 1.0e4));
+    const bool climateCirculationEligible =
+        atmosphereActive && !columns.parameters.uniformInsolationControl && !hasActiveFluidLidMelt &&
+        !hasHotAtmosphericMagmaSkin &&
+        initialMeanSurfaceTemperature <= columnClimate::climateBalanceMoltenOrHotSurfaceThresholdKelvin;
+
+    ThermalEvolutionContext context{
         .atmosphereActive = atmosphereActive,
         .totalSolidAngle = totalSolidAngle,
         .totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass,
         .meanBareBondAlbedo = meanBareBondAlbedo,
         .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,
-        .currentMeridionalHeatTransportFactor = initialMeridionalHeatTransport,
         .initialGreenhouseBlanketingFactor = initialGreenhouseBlanketing,
         .hasActiveFluidLidMelt = hasActiveFluidLidMelt,
         .needsThinLidResolution = (thinLidColumnCount * 100U >= count) || needsSteamCondensationResolution,
-        .hasHotAtmosphericMagmaSkin =
-            atmosphereActive && (columns.atmosphere.silicateVaporPartialPressurePascals >
-                                     hotAtmosphericSilicateVaporPressureThresholdPascals ||
-                                 (initialMeanSurfaceTemperature > hotAtmosphericSkinThresholdTemperatureKelvin &&
-                                  initialNetRadiativeFlux > 1.0e4)),
+        .hasHotAtmosphericMagmaSkin = hasHotAtmosphericMagmaSkin,
+        .needsCirculationContrastRefresh =
+            climateCirculationEligible && ((maximumSurfaceTemperature - minimumSurfaceTemperature) < 2.0),
         .coreAreaSquareMeters = 4.0 * std::numbers::pi * columns.core.radiusMeters * columns.core.radiusMeters,
         .coreBoundaryLayerThicknessMeters = std::min(referenceCoreMantleBoundaryLayerThicknessMeters,
                                                      std::max(1000.0, 0.5 * columns.core.radiusMeters)),
@@ -225,6 +237,10 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         .coreHeatCapacityJoulesPerKelvin =
             columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin,
     };
+    if (climateCirculationEligible) {
+        populateThermalClimateCirculationFields(columns, beginSeconds + 0.5 * durationSeconds, context, workQueue);
+    }
+    return context;
 }
 
 } // namespace derivean::simulation::columnThermal::detail

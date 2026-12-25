@@ -73,11 +73,7 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
-        const double macroBaseElevationMeters =
-            (cachedRelief->processFields.valid &&
-             std::isfinite(cachedRelief->processFields.referenceBaseElevationMeters))
-                ? cachedRelief->processFields.referenceBaseElevationMeters
-                : elevationMeters;
+        const double macroBaseElevationMeters = elevationMeters;
         SurfaceProcessPointSample resolvedProcessSample{};
         bool hasResolvedProcessSample = false;
         const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(

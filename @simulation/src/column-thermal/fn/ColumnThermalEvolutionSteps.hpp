@@ -31,17 +31,21 @@ inline constexpr double maximumSolidThermalSubstepSeconds = 0.5e6 * chronology::
 void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                 bool uniformInsolationControl, std::vector<double>& factorsOutput);
 
+void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns& columns, double evaluationSeconds,
+                                             ThermalEvolutionContext& context, core::WorkQueue* workQueue);
+
 [[nodiscard]] ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
                                                                           double beginSeconds, double durationSeconds,
-                                                                          std::vector<double>& latitudeFactorsOutput);
+                                                                          std::vector<double>& latitudeFactorsOutput,
+                                                                          core::WorkQueue* workQueue);
 
 [[nodiscard]] ColumnThermalTotals evolveSingleThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
     double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
-    double coreTemperatureKelvin, double rawLatitudeFactor, double greenhouseBlanketingFactor,
+    double coreTemperatureKelvin, double rawLatitudeFactor, double localGreenhouseBlanketingFactor,
     double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, double meanBareBondAlbedo,
-    double globalEffectiveBondAlbedo, double meridionalHeatTransportFactor, bool atmosphereActive,
-    const ThermalSubstepForcing& substep) noexcept;
+    double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter, double terrestrialSnowCoverFraction,
+    bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept;
 
 [[nodiscard]] std::expected<double, std::string> advanceThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context, const ThermalSubstepForcing& substep,
