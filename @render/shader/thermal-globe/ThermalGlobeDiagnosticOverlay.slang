@@ -14,27 +14,28 @@
 #include "thermal-globe/ThermalGlobeVectorOverlay.slang"
 #include "world/CameraDisplayTransform.slang"
 
-// Evaluates exact physical Bruneton & Neyret nadir atmospheric transmittance + Rayleigh/Mie inscatter over
-// sunlit flat-map terrain and deep ocean so flat-map ocean reflectance matches 3D orbital nadir appearance.
-float3 applyFlatMapNadirAtmosphere(float3 surfaceRadiance, float3 surfaceNormalUnit) {
-    const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
-    if (atmospherePressureScale <= 0.0 || uniforms.mapScaleAndVisibility.w <= 0.5) {
-        return surfaceRadiance;
+// Evaluates analytical single-scatter Chandrasekhar/Rayleigh nadir atmospheric column airlight over sunlit liquid
+// ocean in 2:1 flat-map mode (zero raymarch loops, matching 3D orbital nadir sapphire ocean without adding backscatter
+// haze over dry continental topography or optically thick CO2 test plates).
+float3 evaluateFlatMapNadirOceanRayleighAirlight(float3 surfaceNormalUnit, float liquidWaterMask) {
+    if (liquidWaterMask <= 0.0 || uniforms.atmosphericShellParameters.x <= 0.0 ||
+        uniforms.mapScaleAndVisibility.w <= 0.5) {
+        return float3(0.0, 0.0, 0.0);
     }
-    const float planetRadiusMeters = max(uniforms.atmosphericShellParameters.z, 1.0);
-    const float scaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
-    const float atmosphereHeightMeters = atmosphereTopInScaleHeights * scaleHeightMeters;
     const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
-    const float solarLuminosity = uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
-    float3 atmosphereTransmittance = float3(1.0, 1.0, 1.0);
-    const float3 atmosphereInscatter = evaluateAtmosphericShellRadiance(
-        -surfaceNormalUnit, sunDirection, solarLuminosity,
-        surfaceNormalUnit * (planetRadiusMeters + atmosphereHeightMeters), planetRadiusMeters, scaleHeightMeters,
-        atmospherePressureScale, asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)),
-        uniforms.atmosphericOptics, atmosphereTransmittance, atmosphereHeightMeters,
-        uniforms.spaceSky.eclipseGeometry, uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5, false
-    );
-    return surfaceRadiance * atmosphereTransmittance + atmosphereInscatter;
+    const float solarCosine = dot(surfaceNormalUnit, sunDirection);
+    const float daylightMask = smoothstep(-0.08, 0.12, solarCosine);
+    if (daylightMask <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(uniforms.atmosphericOptics);
+    const float3 rayleighOpticalDepth = unpackedOptics.rayleighOpticalDepth550 * float3(0.427, 1.0, 2.444);
+    const float rayleighPhase = 0.75 * (1.0 + solarCosine * solarCosine);
+    const float scaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
+    const float3 columnAttenuation = exp(-unpackedOptics.physicalMieAndAbsorption * scaleHeightMeters);
+    return (0.25 * referenceSolarIrradianceOverPi * rayleighPhase * daylightMask *
+            uniforms.spaceSky.sunDirectionAndIrradianceScale.w * liquidWaterMask) *
+           (1.0 - exp(-min(rayleighOpticalDepth, float3(0.6)))) * columnAttenuation;
 }
 
 float4 evaluateThermalGlobeFlatMapOutput(
@@ -85,12 +86,11 @@ float4 evaluateThermalGlobeFlatMapOutput(
             } else {
                 const float3 reflectedIrradiance =
                     evaluateSolarReflectedIrradiance(direction, tileSample.hillshadedNormal, false);
-                const float3 radiance = applyFlatMapNadirAtmosphere(
+                const float3 radiance =
                     evaluateTileAtlasNaturalRadiance(
                         tileSample, rightDirectionStep, downDirectionStep, reflectedIrradiance
-                    ),
-                    direction
-                );
+                    ) +
+                    evaluateFlatMapNadirOceanRayleighAirlight(direction, tileSample.liquidWaterMask);
                 const float3 linearColor = applyAgxToneMapping(radiance, exposure);
                 const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
                 displayColor = encodeLinearToDitheredSrgb(
@@ -103,10 +103,9 @@ float4 evaluateThermalGlobeFlatMapOutput(
         } else {
             const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(direction, sample) : direction;
             const float3 reflectedIrradiance = evaluateSolarReflectedIrradiance(direction, shadingNormal, false);
-            const float3 baseRadiance = regionalMap
+            const float3 radiance = regionalMap
                 ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
-            const float3 radiance = regionalMap ? applyFlatMapNadirAtmosphere(baseRadiance, direction) : baseRadiance;
             const float3 linearColor = applyAgxToneMapping(radiance, exposure);
             const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
             displayColor = encodeLinearToDitheredSrgb(
