@@ -46,12 +46,12 @@ float evaluateAdaptiveTopographicContourAlpha(
     }
     const float lowerInterval = contourIntervalsMeters[bracketIndex];
     const float upperInterval = contourIntervalsMeters[min(bracketIndex + 1u, 5u)];
-    const float logFraction = upperInterval > lowerInterval
+    const float logarithmicFraction = upperInterval > lowerInterval
         ? saturate((log2(targetIntervalMeters) - log2(lowerInterval)) / log2(upperInterval / lowerInterval))
         : 0.0;
 
     float combinedAlpha = 0.0;
-    const float fineOpacity = 0.26 * (1.0 - logFraction);
+    const float fineOpacity = 0.26 * (1.0 - logarithmicFraction);
     if (fineOpacity > 1.0e-4) {
         combinedAlpha = max(
             combinedAlpha,
@@ -59,8 +59,8 @@ float evaluateAdaptiveTopographicContourAlpha(
         );
     }
 
-    const float mediumHalfWidth = lerp(0.75, 0.50, logFraction);
-    const float mediumOpacity = lerp(0.42, 0.26, logFraction);
+    const float mediumHalfWidth = lerp(0.75, 0.50, logarithmicFraction);
+    const float mediumOpacity = lerp(0.42, 0.26, logarithmicFraction);
     combinedAlpha = max(
         combinedAlpha,
         mediumOpacity * evaluateSingleContourTierCoverage(contourElevationMeters, upperInterval, elevationDeltaPerPixel, mediumHalfWidth)
@@ -68,16 +68,16 @@ float evaluateAdaptiveTopographicContourAlpha(
 
     if (bracketIndex + 2u < 6u) {
         const float indexInterval = contourIntervalsMeters[bracketIndex + 2u];
-        const float indexHalfWidth = lerp(0.95, 0.75, logFraction);
-        const float indexOpacity = lerp(0.52, 0.42, logFraction);
+        const float indexHalfWidth = lerp(0.95, 0.75, logarithmicFraction);
+        const float indexOpacity = lerp(0.52, 0.42, logarithmicFraction);
         combinedAlpha = max(
             combinedAlpha,
             indexOpacity * evaluateSingleContourTierCoverage(contourElevationMeters, indexInterval, elevationDeltaPerPixel, indexHalfWidth)
         );
     }
-    if (bracketIndex + 3u < 6u && logFraction > 1.0e-4) {
+    if (bracketIndex + 3u < 6u && logarithmicFraction > 1.0e-4) {
         const float nextIndexInterval = contourIntervalsMeters[bracketIndex + 3u];
-        const float nextIndexOpacity = 0.52 * logFraction;
+        const float nextIndexOpacity = 0.52 * logarithmicFraction;
         combinedAlpha = max(
             combinedAlpha,
             nextIndexOpacity * evaluateSingleContourTierCoverage(contourElevationMeters, nextIndexInterval, elevationDeltaPerPixel, 0.95)

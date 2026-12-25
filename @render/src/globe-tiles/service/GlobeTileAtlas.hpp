@@ -4,6 +4,7 @@
 #include "globe-tiles/constant/GlobeTileSettings.hpp"
 #include "globe-tiles/fn/BuildGlobeTileQuadtree.hpp"
 #include "globe-tiles/fn/GlobeTileAtlasGpuResources.hpp"
+#include "globe-tiles/fn/GlobeTileAtlasTransaction.hpp"
 #include "globe-tiles/schema/BakedGlobeTileData.hpp"
 #include "globe-tiles/schema/GlobeTileKey.hpp"
 #include "globe-tiles/schema/GlobeTileNodeRecord.hpp"
@@ -43,6 +44,9 @@ class GlobeTileAtlas final {
     // Records staged tile slice and quadtree node uploads into an active SDL_GPUCopyPass (<= 8 tiles/frame).
     void uploadReadyTiles(SDL_GPUCopyPass* copyPass) noexcept;
 
+    // Commits or rolls back the last staged frame transaction once command-buffer submission succeeds or fails.
+    void finishSubmission(bool wasSubmitted) noexcept;
+
     // Binds albedo (slot 3) and elevation/thermal/water (slot 4) Texture2DArray samplers to the fragment pass.
     void bindSamplers(SDL_GPURenderPass* renderPass) const noexcept;
 
@@ -51,7 +55,8 @@ class GlobeTileAtlas final {
     }
 
     [[nodiscard]] bool isReady() const noexcept {
-        return activeAtlasAvailable_ && allRootTilesResident_;
+        return activeAtlasAvailable_ && allRootTilesResident_ &&
+               (hasValidQuadtreeOnGpu_ || pendingTransaction_.quadtreeUploadPending);
     }
 
     [[nodiscard]] bool hasPendingTiles() const noexcept;
@@ -60,7 +65,7 @@ class GlobeTileAtlas final {
   private:
     void clearResidentState() noexcept;
     void installResidentTile(const BakedGlobeTileData& tile, std::uint32_t sliceIndex);
-    void stageQuadtreeNodesIfDirty() noexcept;
+    [[nodiscard]] bool stageQuadtreeNodesIfDirty() noexcept;
 
     SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
     GlobeTileAtlasGpuHandles gpuHandles_{};
@@ -72,6 +77,7 @@ class GlobeTileAtlas final {
     std::uint64_t frameCounter_ = 0U;
     bool activeAtlasAvailable_ = false;
     bool allRootTilesResident_ = false;
+    bool hasValidQuadtreeOnGpu_ = false;
     bool quadtreeDirty_ = false;
 
     std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity> sliceSlots_{};
@@ -79,6 +85,7 @@ class GlobeTileAtlas final {
     std::deque<BakedGlobeTileData> readyToUploadQueue_;
     std::vector<GlobeTileNodeRecord> cpuQuadtreeNodes_;
     std::vector<StagedGlobeTileSliceUpload> stagedTileUploads_;
+    GlobeTileAtlasPendingTransaction pendingTransaction_{};
     std::uint32_t pendingNodeUploadBytes_ = 0U;
 };
 

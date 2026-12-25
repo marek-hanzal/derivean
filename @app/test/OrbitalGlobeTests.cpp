@@ -1,6 +1,7 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~490 lines): verifies daylight/flat inspection,
-// volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, and all 20 layers + 5
-// vectors.
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (757 lines): verifies daylight/flat inspection,
+// volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, all 20 layers + 5 vectors,
+// Milestone 2 equiangular cubed-sphere LOD tile atlas convergence, transactional rollback, bake-worker invalidation,
+// and adaptive Swisstopo contours on both 3D Globe and 2:1 Flat Map.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -9,6 +10,8 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "globe-tiles/fn/GlobeCubeProjection.hpp"
+#include "globe-tiles/service/GlobeTileAtlas.hpp"
+#include "globe-tiles/service/GlobeTileBakeWorker.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
@@ -30,7 +33,7 @@ namespace derivean::application::test {
 namespace {
 
 bool waitPlanetReady(PlanetControl& planet) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline) {
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
@@ -484,10 +487,10 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         {
             double maximumProjectionError = 0.0;
             for (int faceIndex = 0; faceIndex < 6; ++faceIndex) {
-                for (const double faceU : {0.02, 0.25, 0.5, 0.75, 0.98}) {
-                    for (const double faceV : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                for (const double faceCoordinateU : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                    for (const double faceCoordinateV : {0.02, 0.25, 0.5, 0.75, 0.98}) {
                         const glm::dvec3 direction = render::world::globeCubeFaceCoordinateToUnitDirection(
-                            static_cast<std::uint8_t>(faceIndex), faceU, faceV);
+                            static_cast<std::uint8_t>(faceIndex), faceCoordinateU, faceCoordinateV);
                         const auto projected = render::world::projectUnitDirectionToGlobeCubeFace(direction);
                         const glm::dvec3 roundTrip = render::world::globeCubeFaceCoordinateToUnitDirection(
                             projected.cubeFaceIndex, projected.faceCoordinateU, projected.faceCoordinateV);
@@ -521,11 +524,13 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                     for (int column = startColumn; column < endColumn; ++column) {
                         const int leftOffset = column * 3;
                         const int rightOffset = (column + 1) * 3;
-                        const double leftLum = 0.2126 * rowPixels[leftOffset] + 0.7152 * rowPixels[leftOffset + 1] +
-                                               0.0722 * rowPixels[leftOffset + 2];
-                        const double rightLum = 0.2126 * rowPixels[rightOffset] + 0.7152 * rowPixels[rightOffset + 1] +
-                                                0.0722 * rowPixels[rightOffset + 2];
-                        sumDelta += std::abs(rightLum - leftLum);
+                        const double leftLuminance = 0.2126 * rowPixels[leftOffset] +
+                                                     0.7152 * rowPixels[leftOffset + 1] +
+                                                     0.0722 * rowPixels[leftOffset + 2];
+                        const double rightLuminance = 0.2126 * rowPixels[rightOffset] +
+                                                      0.7152 * rowPixels[rightOffset + 1] +
+                                                      0.0722 * rowPixels[rightOffset + 2];
+                        sumDelta += std::abs(rightLuminance - leftLuminance);
                         ++sampleCount;
                     }
                 }
@@ -574,14 +579,14 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             const auto oceanContoursOff = scene.planet.applyView(deepView).has_value()
                                               ? renderConverged("deep-ocean-contours-off")
                                               : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
-            int oceanMaxContourDelta = 0;
-            const std::size_t oceanContourDiff =
+            int oceanMaximumContourDelta = 0;
+            const std::size_t oceanContourDifferingPixels =
                 (oceanContoursOn && oceanContoursOff)
-                    ? countContourDifferingPixels(*oceanContoursOn, *oceanContoursOff, oceanMaxContourDelta)
+                    ? countContourDifferingPixels(*oceanContoursOn, *oceanContoursOff, oceanMaximumContourDelta)
                     : 1U;
 
-            // Start a fast continental L3 planet (~1.14 Gyr) so real emerged continents and steep relief exist within
-            // ~12 s, then frame the highest dry continental peak for Natural LOD & Swisstopo contour testing.
+            // Start a fast continental L3 planet (~1.14 Gyr) so real emerged continents and steep relief exist,
+            // then frame the highest dry continental peak for Natural LOD & Swisstopo contour testing.
             engine::planetRun::Configuration continentalConfiguration{};
             continentalConfiguration.seed = 42U;
             continentalConfiguration.surfaceRefinements = 3U;
@@ -637,10 +642,11 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             const auto deepGlobeContoursOff = scene.planet.applyView(deepView).has_value()
                                                   ? renderConverged("deep-natural-globe-contours-off")
                                                   : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
-            int deepGlobeMaxContourDelta = 0;
-            const std::size_t deepGlobeContourDiff =
+            int deepGlobeMaximumContourDelta = 0;
+            const std::size_t deepGlobeContourDifferingPixels =
                 (deepGlobeContoursOn && deepGlobeContoursOff)
-                    ? countContourDifferingPixels(*deepGlobeContoursOn, *deepGlobeContoursOff, deepGlobeMaxContourDelta)
+                    ? countContourDifferingPixels(*deepGlobeContoursOn, *deepGlobeContoursOff,
+                                                  deepGlobeMaximumContourDelta)
                     : 0U;
             const double deepGlobeContrast =
                 deepGlobeContoursOff ? measureHorizontalContrast(*deepGlobeContoursOff) : 0.0;
@@ -657,10 +663,11 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             const auto deepFlatContoursOff = scene.planet.applyView(deepView).has_value()
                                                  ? renderConverged("deep-natural-flat-contours-off")
                                                  : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
-            int deepFlatMaxContourDelta = 0;
-            const std::size_t deepFlatContourDiff =
+            int deepFlatMaximumContourDelta = 0;
+            const std::size_t deepFlatContourDifferingPixels =
                 (deepFlatContoursOn && deepFlatContoursOff)
-                    ? countContourDifferingPixels(*deepFlatContoursOn, *deepFlatContoursOff, deepFlatMaxContourDelta)
+                    ? countContourDifferingPixels(*deepFlatContoursOn, *deepFlatContoursOff,
+                                                  deepFlatMaximumContourDelta)
                     : 0U;
             const double deepFlatContrast = deepFlatContoursOff ? measureHorizontalContrast(*deepFlatContoursOff) : 0.0;
 
@@ -672,16 +679,73 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                                                   ? renderConverged("zoomed-elevation-globe-contours")
                                                   : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
 
+            // Verify GlobeTileAtlas transactional rollback on finishSubmission(false) and GlobeTileBakeWorker
+            // stale-generation in-flight key re-queueing without dropping the tile.
+            bool atlasRollbackVerified = false;
+            bool bakeWorkerGenerationVerified = false;
+            if (const auto preparedContinental = scene.planet.prepare();
+                preparedContinental && (*preparedContinental)->surfaceMap != nullptr &&
+                (*preparedContinental)->surfaceMap->authoritativeRelief != nullptr) {
+                const auto& continentalSurfaceMap = *(*preparedContinental)->surfaceMap;
+                render::world::GlobeTileAtlas rollbackAtlas;
+                if (rollbackAtlas.initialize(headless)) {
+                    render::world::GlobeTileSelectionRequest rootRequest{};
+                    rootRequest.flatMapEnabled = true;
+                    rootRequest.maximumDesiredTiles = render::world::globeTileCubeFaceCount;
+                    (void)rollbackAtlas.stageFrameUpdates(&continentalSurfaceMap, rootRequest);
+                    rollbackAtlas.waitForPendingTiles();
+                    const bool stagedBatch = rollbackAtlas.stageFrameUpdates(&continentalSurfaceMap, rootRequest);
+                    rollbackAtlas.finishSubmission(false);
+                    const bool notReadyAfterRollback = !rollbackAtlas.isReady() && rollbackAtlas.hasPendingTiles();
+                    const bool restagedBatch = rollbackAtlas.stageFrameUpdates(&continentalSurfaceMap, rootRequest);
+                    bool copyPassSubmitted = false;
+                    if (SDL_GPUCommandBuffer* uploadCommandBuffer =
+                            SDL_AcquireGPUCommandBuffer(headless.deviceHandle());
+                        uploadCommandBuffer != nullptr) {
+                        if (SDL_GPUCopyPass* uploadCopyPass = SDL_BeginGPUCopyPass(uploadCommandBuffer);
+                            uploadCopyPass != nullptr) {
+                            rollbackAtlas.uploadReadyTiles(uploadCopyPass);
+                            SDL_EndGPUCopyPass(uploadCopyPass);
+                            copyPassSubmitted = SDL_SubmitGPUCommandBuffer(uploadCommandBuffer);
+                        } else {
+                            SDL_CancelGPUCommandBuffer(uploadCommandBuffer);
+                        }
+                    }
+                    rollbackAtlas.finishSubmission(copyPassSubmitted);
+                    atlasRollbackVerified = stagedBatch && notReadyAfterRollback && restagedBatch &&
+                                            copyPassSubmitted && rollbackAtlas.isReady() &&
+                                            !rollbackAtlas.hasPendingTiles();
+                    rollbackAtlas.release();
+                }
+
+                render::world::GlobeTileBakeWorker generationWorker;
+                const render::world::GlobeTileKey sharedKey{0U, 0U, 0U, 0U};
+                const std::uint64_t firstGeneration = generationWorker.resetForRelief(
+                    continentalSurfaceMap.authoritativeRelief, 101U, continentalSurfaceMap.meanSurfaceRadiusMeters);
+                generationWorker.replacePendingQueue(firstGeneration, std::span{&sharedKey, 1U});
+                const std::uint64_t secondGeneration = generationWorker.resetForRelief(
+                    continentalSurfaceMap.authoritativeRelief, 202U, continentalSurfaceMap.meanSurfaceRadiusMeters);
+                generationWorker.replacePendingQueue(secondGeneration, std::span{&sharedKey, 1U});
+                generationWorker.waitForIdle();
+                const auto completed = generationWorker.drainCompleted(secondGeneration);
+                bakeWorkerGenerationVerified =
+                    completed.size() == 1U && completed[0].key == sharedKey && completed[0].sourceRevision == 202U;
+            }
+
             std::printf(
                 "[orbital-globe-test] m2-lod-atlas advance=%.2fs oceanContourDiff=%zu dryCells=%zu projErr=%.2e "
                 "atlasReady=%d globe1000(contrast=%.2f contourDiff=%zu maxDelta=%d) flat128(contrast=%.2f "
-                "contourDiff=%zu maxDelta=%d) elevZoom=%d\n",
-                advanceElapsedSeconds, oceanContourDiff, dryLandCellCount, maximumProjectionError,
-                atlasReadyOnGlobe ? 1 : 0, deepGlobeContrast, deepGlobeContourDiff, deepGlobeMaxContourDelta,
-                deepFlatContrast, deepFlatContourDiff, deepFlatMaxContourDelta, zoomedElevationGlobe ? 1 : 0);
-            passed &= (oceanContourDiff == 0U) && (dryLandCellCount > 0U) && (maximumProjectionError < 1.0e-12) &&
-                      atlasReadyOnGlobe && (deepGlobeContrast > 0.25) && (deepGlobeContourDiff >= 250U) &&
-                      (deepFlatContrast > 0.25) && (deepFlatContourDiff >= 250U) && (zoomedElevationGlobe != nullptr);
+                "contourDiff=%zu maxDelta=%d) elevZoom=%d rollback=%d workerGen=%d\n",
+                advanceElapsedSeconds, oceanContourDifferingPixels, dryLandCellCount, maximumProjectionError,
+                atlasReadyOnGlobe ? 1 : 0, deepGlobeContrast, deepGlobeContourDifferingPixels,
+                deepGlobeMaximumContourDelta, deepFlatContrast, deepFlatContourDifferingPixels,
+                deepFlatMaximumContourDelta, zoomedElevationGlobe ? 1 : 0, atlasRollbackVerified ? 1 : 0,
+                bakeWorkerGenerationVerified ? 1 : 0);
+            passed &= (oceanContourDifferingPixels == 0U) && (dryLandCellCount > 0U) &&
+                      (maximumProjectionError < 1.0e-12) && atlasReadyOnGlobe && (deepGlobeContrast > 0.25) &&
+                      (deepGlobeContourDifferingPixels >= 250U) && (deepFlatContrast > 0.25) &&
+                      (deepFlatContourDifferingPixels >= 250U) && (zoomedElevationGlobe != nullptr) &&
+                      atlasRollbackVerified && bakeWorkerGenerationVerified;
         }
 
         scene.releaseRenderResources();

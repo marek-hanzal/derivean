@@ -52,8 +52,10 @@ void GlobeTileAtlas::clearResidentState() noexcept {
     residentSliceByKey_.clear();
     readyToUploadQueue_.clear();
     stagedTileUploads_.clear();
+    pendingTransaction_.clear();
     pendingNodeUploadBytes_ = 0U;
     allRootTilesResident_ = false;
+    hasValidQuadtreeOnGpu_ = false;
     quadtreeDirty_ = false;
 }
 
@@ -72,9 +74,9 @@ void GlobeTileAtlas::installResidentTile(const BakedGlobeTileData& tile, std::ui
     quadtreeDirty_ = true;
 }
 
-void GlobeTileAtlas::stageQuadtreeNodesIfDirty() noexcept {
+bool GlobeTileAtlas::stageQuadtreeNodesIfDirty() noexcept {
     if (!quadtreeDirty_) {
-        return;
+        return true;
     }
     std::vector<ResidentGlobeTileMetadata> residentMetadata;
     residentMetadata.reserve(residentSliceByKey_.size());
@@ -88,16 +90,21 @@ void GlobeTileAtlas::stageQuadtreeNodesIfDirty() noexcept {
     rebuildGlobeTileQuadtreeNodes(residentMetadata, cpuQuadtreeNodes_);
     const std::uint32_t nodeBytes = static_cast<std::uint32_t>(cpuQuadtreeNodes_.size() * sizeof(GlobeTileNodeRecord));
     void* mappedNodes = SDL_MapGPUTransferBuffer(graphicsDeviceHandle_, gpuHandles_.nodeTransferBuffer, true);
-    if (mappedNodes != nullptr) {
-        std::memcpy(mappedNodes, cpuQuadtreeNodes_.data(), nodeBytes);
-        SDL_UnmapGPUTransferBuffer(graphicsDeviceHandle_, gpuHandles_.nodeTransferBuffer);
-        pendingNodeUploadBytes_ = nodeBytes;
-        quadtreeDirty_ = false;
+    if (mappedNodes == nullptr) {
+        return false;
     }
+    std::memcpy(mappedNodes, cpuQuadtreeNodes_.data(), nodeBytes);
+    SDL_UnmapGPUTransferBuffer(graphicsDeviceHandle_, gpuHandles_.nodeTransferBuffer);
+    pendingNodeUploadBytes_ = nodeBytes;
+    quadtreeDirty_ = false;
+    return true;
 }
 
 bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
                                        const GlobeTileSelectionRequest& selectionRequest) {
+    if (pendingTransaction_.hasChanges()) {
+        finishSubmission(false);
+    }
     stagedTileUploads_.clear();
     pendingNodeUploadBytes_ = 0U;
     if (graphicsDeviceHandle_ == nullptr || !bakeWorker_) {
@@ -127,38 +134,15 @@ bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
 
     ++frameCounter_;
     const std::vector<SelectedGlobeTile> selectedTiles = selectVisibleGlobeTiles(selectionRequest);
-    for (const SelectedGlobeTile& selected : selectedTiles) {
-        for (GlobeTileKey cursor = selected.key;;) {
-            if (const auto found = residentSliceByKey_.find(cursor); found != residentSliceByKey_.end()) {
-                sliceSlots_[found->second].lastUsedFrame = frameCounter_;
-            }
-            if (cursor.levelOfDetail == 0U) {
-                break;
-            }
-            cursor = makeParentGlobeTileKey(cursor);
-        }
-    }
-
-    const auto isTileQueued = [&](const GlobeTileKey& key) noexcept {
-        return std::any_of(readyToUploadQueue_.begin(), readyToUploadQueue_.end(),
-                           [&](const BakedGlobeTileData& queued) noexcept {
-                               return queued.key == key;
-                           });
-    };
-    for (BakedGlobeTileData& tile : bakeWorker_->drainCompleted(activeGeneration_)) {
-        if (!residentSliceByKey_.contains(tile.key) && !isTileQueued(tile.key)) {
-            if (tile.key.levelOfDetail == 0U) {
-                readyToUploadQueue_.push_front(std::move(tile));
-            } else {
-                readyToUploadQueue_.push_back(std::move(tile));
-            }
-        }
-    }
+    touchSelectedGlobeTileAncestors(selectedTiles, residentSliceByKey_, sliceSlots_, frameCounter_);
+    enqueueCompletedGlobeTiles(bakeWorker_->drainCompleted(activeGeneration_), residentSliceByKey_,
+                               readyToUploadQueue_);
 
     std::vector<GlobeTileKey> missingKeys;
     missingKeys.reserve(selectedTiles.size());
     for (const SelectedGlobeTile& selected : selectedTiles) {
-        if (!residentSliceByKey_.contains(selected.key) && !isTileQueued(selected.key)) {
+        if (!residentSliceByKey_.contains(selected.key) &&
+            !isGlobeTileQueuedForUpload(readyToUploadQueue_, selected.key)) {
             missingKeys.push_back(selected.key);
         }
     }
@@ -183,12 +167,18 @@ bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
         batchToUpload.push_back(std::move(candidate));
     }
 
+    pendingTransaction_.quadtreeWasDirtyBeforeStage = quadtreeDirty_;
     if (!batchToUpload.empty()) {
         if (stageGlobeTileSlicesIntoTransferBuffer(graphicsDeviceHandle_, gpuHandles_.tileTransferBuffer, batchToUpload,
                                                    candidateUploads)) {
+            pendingTransaction_.replacedSlots.reserve(batchToUpload.size());
             for (std::size_t index = 0U; index < batchToUpload.size(); ++index) {
-                installResidentTile(batchToUpload[index], candidateUploads[index].sliceIndex);
+                const std::uint32_t sliceIndex = candidateUploads[index].sliceIndex;
+                pendingTransaction_.replacedSlots.push_back(
+                    {sliceIndex, sliceSlots_[sliceIndex], batchToUpload[index].key});
+                installResidentTile(batchToUpload[index], sliceIndex);
             }
+            pendingTransaction_.uploadedTiles = std::move(batchToUpload);
             stagedTileUploads_ = std::move(candidateUploads);
         } else {
             for (auto iterator = batchToUpload.rbegin(); iterator != batchToUpload.rend(); ++iterator) {
@@ -197,14 +187,14 @@ bool GlobeTileAtlas::stageFrameUpdates(const PlanetSurfaceMap* regionalMap,
         }
     }
 
-    allRootTilesResident_ = true;
-    for (std::uint8_t cubeFaceIndex = 0U; cubeFaceIndex < globeTileCubeFaceCount; ++cubeFaceIndex) {
-        if (!sliceSlots_[cubeFaceIndex].occupied) {
-            allRootTilesResident_ = false;
-            break;
-        }
+    if (!stageQuadtreeNodesIfDirty()) {
+        rollbackGlobeTileAtlasTransaction(pendingTransaction_, sliceSlots_, residentSliceByKey_, readyToUploadQueue_,
+                                          stagedTileUploads_, pendingNodeUploadBytes_, quadtreeDirty_,
+                                          allRootTilesResident_);
+        return false;
     }
-    stageQuadtreeNodesIfDirty();
+    pendingTransaction_.quadtreeUploadPending = pendingNodeUploadBytes_ > 0U;
+    allRootTilesResident_ = areAllRootGlobeTilesResident(sliceSlots_);
     return !stagedTileUploads_.empty() || pendingNodeUploadBytes_ > 0U;
 }
 
@@ -212,6 +202,18 @@ void GlobeTileAtlas::uploadReadyTiles(SDL_GPUCopyPass* copyPass) noexcept {
     recordGlobeTileAtlasCopyPass(copyPass, gpuHandles_, stagedTileUploads_, pendingNodeUploadBytes_);
     stagedTileUploads_.clear();
     pendingNodeUploadBytes_ = 0U;
+}
+
+void GlobeTileAtlas::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted) {
+        commitGlobeTileAtlasTransaction(pendingTransaction_, hasValidQuadtreeOnGpu_);
+        stagedTileUploads_.clear();
+        pendingNodeUploadBytes_ = 0U;
+    } else {
+        rollbackGlobeTileAtlasTransaction(pendingTransaction_, sliceSlots_, residentSliceByKey_, readyToUploadQueue_,
+                                          stagedTileUploads_, pendingNodeUploadBytes_, quadtreeDirty_,
+                                          allRootTilesResident_);
+    }
 }
 
 void GlobeTileAtlas::bindSamplers(SDL_GPURenderPass* renderPass) const noexcept {
@@ -224,7 +226,8 @@ void GlobeTileAtlas::bindSamplers(SDL_GPURenderPass* renderPass) const noexcept 
 
 bool GlobeTileAtlas::hasPendingTiles() const noexcept {
     return activeAtlasAvailable_ &&
-           (!readyToUploadQueue_.empty() || (bakeWorker_ != nullptr && bakeWorker_->hasPendingWork()));
+           (!readyToUploadQueue_.empty() || quadtreeDirty_ || !stagedTileUploads_.empty() ||
+            pendingNodeUploadBytes_ > 0U || (bakeWorker_ != nullptr && bakeWorker_->hasPendingWork()));
 }
 
 void GlobeTileAtlas::waitForPendingTiles() noexcept {

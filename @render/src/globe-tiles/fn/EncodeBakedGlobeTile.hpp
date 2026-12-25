@@ -22,7 +22,7 @@ struct UnpackedGlobeTexelSample {
     glm::vec3 linearMatteAlbedoRgb{0.14f, 0.125f, 0.105f};
 };
 
-[[nodiscard]] inline std::uint8_t encodeGlobeSqrtAlbedoChannel(float linearValue) noexcept {
+[[nodiscard]] inline std::uint8_t encodeGlobeSquareRootAlbedoChannel(float linearValue) noexcept {
     const float clamped = std::clamp(std::isfinite(linearValue) ? linearValue : 0.0f, 0.0f, 1.0f);
     return static_cast<std::uint8_t>(std::clamp(std::sqrt(clamped) * 255.0f + 0.5f, 0.0f, 255.0f));
 }
@@ -42,11 +42,11 @@ inline void encodeBakedGlobeTileTexels(std::span<const UnpackedGlobeTexelSample>
         const UnpackedGlobeTexelSample& sample = unpackedSamples[texelIndex];
         const std::size_t channelBase = texelIndex * 4U;
         bakedTileOut.albedoAndDryLandMaskRgba8[channelBase + 0U] =
-            encodeGlobeSqrtAlbedoChannel(sample.linearMatteAlbedoRgb.r);
+            encodeGlobeSquareRootAlbedoChannel(sample.linearMatteAlbedoRgb.r);
         bakedTileOut.albedoAndDryLandMaskRgba8[channelBase + 1U] =
-            encodeGlobeSqrtAlbedoChannel(sample.linearMatteAlbedoRgb.g);
+            encodeGlobeSquareRootAlbedoChannel(sample.linearMatteAlbedoRgb.g);
         bakedTileOut.albedoAndDryLandMaskRgba8[channelBase + 2U] =
-            encodeGlobeSqrtAlbedoChannel(sample.linearMatteAlbedoRgb.b);
+            encodeGlobeSquareRootAlbedoChannel(sample.linearMatteAlbedoRgb.b);
         bakedTileOut.albedoAndDryLandMaskRgba8[channelBase + 3U] = encodeGlobeUnitMaskByte(sample.dryLandMask);
 
         bakedTileOut.elevationThermalWaterHalf4[channelBase + 0U] = core::encodeSinglePrecisionToHalfBits(

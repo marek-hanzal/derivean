@@ -10,6 +10,7 @@ PlanetControl::Result PlanetControl::play() {
         viewport_.view = engine::planetView::setViewSphericalAngles(viewport_.view, 0.55, 0.28);
         viewport_.view.zoom = 1.0;
         viewport_.view.layer = engine::planetView::Layer::natural;
+        viewport_.view.showContours = true;
         viewport_.view.daylight = true;
     }
     return started;

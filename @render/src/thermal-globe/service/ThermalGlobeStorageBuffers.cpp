@@ -108,6 +108,11 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return staged;
     };
 
+    const auto abortPreparation = [&]() noexcept {
+        globeTileAtlas_.finishSubmission(false);
+        return false;
+    };
+
     std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
     std::uint32_t cellTopologyBytes = 0U;
     std::uint32_t triangleBytes = 0U;
@@ -117,7 +122,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
                                                      : acquirePackedGlobeVoronoiTopology(regionalMap->grid);
         if (!packedTopology || packedTopology->cells.empty() || packedTopology->triangles.empty() ||
             packedTopology->hierarchyNodes.empty()) {
-            return false;
+            return abortPreparation();
         }
         cellTopologyBytes = static_cast<std::uint32_t>(packedTopology->cells.size() * sizeof(GlobeVoronoiCellRecord));
         triangleBytes =
@@ -127,7 +132,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         if (!stageTrackedUpload(cellTopology_, packedTopology->cells.data(), cellTopologyBytes, true) ||
             !stageTrackedUpload(delaunayTriangles_, packedTopology->triangles.data(), triangleBytes, true) ||
             !stageTrackedUpload(hierarchyNodes_, packedTopology->hierarchyNodes.data(), hierarchyBytes, true)) {
-            return false;
+            return abortPreparation();
         }
     }
 
@@ -140,13 +145,13 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         edgeOverlayBytes = static_cast<std::uint32_t>(scratchEdgeOverlays_.size() * sizeof(GlobeEdgeOverlayRecord));
         if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false) ||
             !stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) {
-            return false;
+            return abortPreparation();
         }
     }
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
-        return false;
+        return abortPreparation();
     }
     if (topologyChanged) {
         recordResizableStorageBufferCopy(copyPass, cellTopology_, cellTopologyBytes, true);
@@ -179,6 +184,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
 }
 
 void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
+    globeTileAtlas_.finishSubmission(wasSubmitted);
     if (wasSubmitted && hasPendingUpload_) {
         if (hasPendingTopologyUpload_) {
             uploadedGrid_ = std::move(pendingGrid_);

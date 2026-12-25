@@ -64,7 +64,7 @@ void GlobeTileBakeWorker::replacePendingQueue(std::uint64_t expectedGeneration,
         pendingQueue_.clear();
         pendingQueue_.reserve(orderedMissingKeys.size());
         for (const GlobeTileKey& key : orderedMissingKeys) {
-            if (inFlightTileKey_.has_value() && *inFlightTileKey_ == key) {
+            if (inFlightTileKey_.has_value() && inFlightGeneration_ == activeGeneration_ && *inFlightTileKey_ == key) {
                 continue;
             }
             const bool alreadyCompleted = std::any_of(completedTiles_.begin(), completedTiles_.end(),
@@ -126,6 +126,7 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
             nextTileKey = pendingQueue_.front();
             pendingQueue_.erase(pendingQueue_.begin());
             inFlightTileKey_ = nextTileKey;
+            inFlightGeneration_ = activeGeneration_;
             jobGeneration = activeGeneration_;
             jobSourceRevision = activeSourceRevision_;
             jobRadiusMeters = activeMeanSurfaceRadiusMeters_;
@@ -138,6 +139,7 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
         {
             const std::lock_guard lock(mutex_);
             inFlightTileKey_.reset();
+            inFlightGeneration_ = 0U;
             if (!stopRequested_ && jobGeneration == activeGeneration_) {
                 completedTiles_.push_back(std::move(bakedTile));
             }

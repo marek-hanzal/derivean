@@ -211,7 +211,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 SDL_PumpEvents();
             } else {
                 const bool backgroundWorkInFlight =
-                    scene.planet.hasMapPreparationInFlight() || hasPendingGlobeTileStreaming();
+                    scene.planet.hasMapPreparationInFlight() || (!windowConcealed && hasPendingGlobeTileStreaming());
                 int waitMilliseconds = connection ? 2 : (backgroundWorkInFlight ? 4 : 16);
                 if (desktop) {
                     waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);

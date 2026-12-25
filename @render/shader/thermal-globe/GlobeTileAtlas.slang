@@ -178,9 +178,12 @@ GlobeTileAtlasSample sampleGlobeTileAtlas(
               (upElevation.y - downElevation.y) * inverseTexelSpacing)
         : rawSurfaceGradient;
 
-    const float reliefExaggeration = 1.0 + clamp(texelSpacingMeters / 1500.0, 0.0, 12.0);
+    // Continuous screen-footprint exaggeration prevents hillshade contrast jumps across LOD boundaries.
+    const float continuousGroundSpacingMeters =
+        pixelAngleRadians * max(uniforms.atmosphericShellParameters.z, 1.0) * 1.15;
+    const float reliefExaggeration = 1.0 + clamp(continuousGroundSpacingMeters / 1500.0, 0.0, 12.0);
     const float liquidWaterMask = saturate(centerElevationThermal.a);
-    const float naturalSlopeWeight = liquidWaterMask > 0.5 ? 0.0 : saturate(1.0 - liquidWaterMask);
+    const float naturalSlopeWeight = 1.0 - smoothstep(0.25, 0.55, liquidWaterMask);
 
     GlobeTileAtlasSample sample;
     sample.linearMatteAlbedoRgb = encodedAlbedoAndLand.rgb * encodedAlbedoAndLand.rgb;

@@ -14,6 +14,29 @@
 #include "thermal-globe/ThermalGlobeVectorOverlay.slang"
 #include "world/CameraDisplayTransform.slang"
 
+// Evaluates exact physical Bruneton & Neyret nadir atmospheric transmittance + Rayleigh/Mie inscatter over
+// sunlit flat-map terrain and deep ocean so flat-map ocean reflectance matches 3D orbital nadir appearance.
+float3 applyFlatMapNadirAtmosphere(float3 surfaceRadiance, float3 surfaceNormalUnit) {
+    const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
+    if (atmospherePressureScale <= 0.0 || uniforms.mapScaleAndVisibility.w <= 0.5) {
+        return surfaceRadiance;
+    }
+    const float planetRadiusMeters = max(uniforms.atmosphericShellParameters.z, 1.0);
+    const float scaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
+    const float atmosphereHeightMeters = atmosphereTopInScaleHeights * scaleHeightMeters;
+    const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+    const float solarLuminosity = uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+    float3 atmosphereTransmittance = float3(1.0, 1.0, 1.0);
+    const float3 atmosphereInscatter = evaluateAtmosphericShellRadiance(
+        -surfaceNormalUnit, sunDirection, solarLuminosity,
+        surfaceNormalUnit * (planetRadiusMeters + atmosphereHeightMeters), planetRadiusMeters, scaleHeightMeters,
+        atmospherePressureScale, asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)),
+        uniforms.atmosphericOptics, atmosphereTransmittance, atmosphereHeightMeters,
+        uniforms.spaceSky.eclipseGeometry, uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5, false
+    );
+    return surfaceRadiance * atmosphereTransmittance + atmosphereInscatter;
+}
+
 float4 evaluateThermalGlobeFlatMapOutput(
     ThermalGlobeVertexOutput input, float exposure, float2 pixelSize, bool regionalMap, bool diagnosticMap,
     bool showGrid, bool showVectorOverlay, bool showEdgeOverlay, bool sampleRegionalDerivatives
@@ -62,8 +85,11 @@ float4 evaluateThermalGlobeFlatMapOutput(
             } else {
                 const float3 reflectedIrradiance =
                     evaluateSolarReflectedIrradiance(direction, tileSample.hillshadedNormal, false);
-                const float3 radiance = evaluateTileAtlasNaturalRadiance(
-                    tileSample, rightDirectionStep, downDirectionStep, reflectedIrradiance
+                const float3 radiance = applyFlatMapNadirAtmosphere(
+                    evaluateTileAtlasNaturalRadiance(
+                        tileSample, rightDirectionStep, downDirectionStep, reflectedIrradiance
+                    ),
+                    direction
                 );
                 const float3 linearColor = applyAgxToneMapping(radiance, exposure);
                 const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
@@ -77,9 +103,10 @@ float4 evaluateThermalGlobeFlatMapOutput(
         } else {
             const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(direction, sample) : direction;
             const float3 reflectedIrradiance = evaluateSolarReflectedIrradiance(direction, shadingNormal, false);
-            const float3 radiance = regionalMap
+            const float3 baseRadiance = regionalMap
                 ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
+            const float3 radiance = regionalMap ? applyFlatMapNadirAtmosphere(baseRadiance, direction) : baseRadiance;
             const float3 linearColor = applyAgxToneMapping(radiance, exposure);
             const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
             displayColor = encodeLinearToDitheredSrgb(
@@ -113,15 +140,16 @@ float4 applyThermalGlobeLinearHdrOverlays(
     float3 sceneRadiance, float2 clipCoordinates, float2 pixelSize, float3 normal, float3 rightDirectionStep,
     float3 downDirectionStep, float planetCoverage, float3 cameraPosition, float radius, bool regionalMap
 ) {
+    const float altitudeUnits = max(uniforms.cameraForwardAndAltitudeUnits.w, 0.0);
     float3 overlayZero = regionalMap
         ? drawGlobeAxis(
               float3(0.0), clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
-              planetCoverage, cameraPosition.y, radius)
+              planetCoverage, cameraPosition.y, radius, altitudeUnits)
         : float3(0.0);
     float3 overlayOne = regionalMap
         ? drawGlobeAxis(
               float3(1.0), clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
-              planetCoverage, cameraPosition.y, radius)
+              planetCoverage, cameraPosition.y, radius, altitudeUnits)
         : float3(1.0);
     overlayZero = drawGlobeSurfaceLocationArrow(
         overlayZero, normal, rightDirectionStep, downDirectionStep, pixelSize.y, planetCoverage,
@@ -156,10 +184,11 @@ float4 applyThermalGlobeSdrOverlays(
             overlaidColor, locatedRegion, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage
         );
     }
+    const float altitudeUnits = max(uniforms.cameraForwardAndAltitudeUnits.w, 0.0);
     const float3 displayColor = regionalMap
         ? drawGlobeAxis(
               overlaidColor, clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
-              planetCoverage, cameraPosition.y, radius)
+              planetCoverage, cameraPosition.y, radius, altitudeUnits)
         : overlaidColor;
     return float4(
         drawGlobeSurfaceLocationArrow(

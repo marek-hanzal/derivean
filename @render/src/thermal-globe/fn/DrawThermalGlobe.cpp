@@ -95,8 +95,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         hasPlanet
             ? std::max(0.0, static_cast<double>(clampedCamera.orbitalDistanceUnits) - static_cast<double>(globeRadius))
             : static_cast<double>(clampedCamera.orbitalDistanceUnits);
-    const float dynamicNearPlaneUnits = std::min(engine::camera::orbitalGlobeNearPlaneDistanceUnits,
-                                                 std::max(1.0e-4f, static_cast<float>(0.25 * altitudeUnits)));
+    const float dynamicNearPlaneUnits =
+        engine::camera::computeOrbitalNearPlaneDistanceUnits(clampedCamera.orbitalDistanceUnits, globeRadius);
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, dynamicNearPlaneUnits,
         engine::camera::orbitalGlobeFarPlaneDistanceUnits);

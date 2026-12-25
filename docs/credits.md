@@ -477,7 +477,7 @@ The [surface inventory estimate and mixture checks](thermal-limits.md) use the f
 - **Imhof, E. (1982).** [Cartographic Relief Presentation](https://doi.org/10.1515/9783110847529), edited by H. J. Steward, Walter de Gruyter, Berlin & New York (reissued ESRI Press, 2007, ISBN 978-1-58948-026-1).
   - **Informs:** Strictly nested multi-tier datum-anchored topographic contour hierarchy (`{1, 5, 20, 100, 500, 2000} m`), index-contour line-weight hierarchy, cliff density de-cluttering, and restrained Swisstopo warm-charcoal ink styling on orbital globe and 2:1 flat-map terrain in `@render/shader/thermal-globe/GlobeTopographicContours.slang`.
 - **Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014).** [Fast Splittable Pseudorandom Number Generators](https://doi.org/10.1145/2660193.2660195), *Proceedings of OOPSLA '14*, ACM SIGPLAN Notices 49(10), 453–472, §4 (SplitMix64 mixing constants `0x9e3779b97f4a7c15`, `0xbf58476d1ce4e5b9`, `0x94d049bb133111eb`).
-  - **Informs:** Deterministic 64-bit hash mixing for persistent per-chunk geometry and culling-bounds cache keys in `@render/src/surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp`, and deterministic cleavage-plane seeding in `@engine/src/dual-contouring/fn/InternalRockCleavagePlanes.hpp`.
+  - **Informs:** Deterministic 64-bit hash mixing for persistent per-chunk geometry and culling-bounds cache keys in `@render/src/surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp`, deterministic cleavage-plane seeding in `@engine/src/dual-contouring/fn/InternalRockCleavagePlanes.hpp`, and cubed-sphere tile-key hashing in `@render/src/globe-tiles/schema/GlobeTileKey.hpp`.
 
 ## Planetary thermal evolution (v6)
 

@@ -16,7 +16,8 @@ PlanetMapMarkerProjectionContext buildPlanetMapMarkerProjectionContext(
     const View& view, double viewportWidthPixels, double viewportHeightPixels, double minimumHemisphereDotProduct,
     double perspectiveLimbMarginDotProduct) noexcept {
     PlanetMapMarkerProjectionContext context{};
-    if (!(viewportWidthPixels > 0.0) || !(viewportHeightPixels > 0.0)) {
+    if (!std::isfinite(viewportWidthPixels) || !std::isfinite(viewportHeightPixels) || !(viewportWidthPixels > 0.0) ||
+        !(viewportHeightPixels > 0.0)) {
         return context;
     }
     context.valid = true;
@@ -86,8 +87,8 @@ std::optional<ProjectedPlanetMapMarker> projectPlanetMapMarkerWithContext(
         normalizedHorizontal = 0.5 * (static_cast<double>(clip.x / clip.w) + 1.0);
         normalizedVertical = 0.5 * (1.0 - static_cast<double>(clip.y / clip.w));
     }
-    if (normalizedHorizontal < 0.0 || normalizedHorizontal > 1.0 || normalizedVertical < 0.0 ||
-        normalizedVertical > 1.0) {
+    if (!(normalizedHorizontal >= 0.0 && normalizedHorizontal <= 1.0 && normalizedVertical >= 0.0 &&
+          normalizedVertical <= 1.0)) {
         return std::nullopt;
     }
     return ProjectedPlanetMapMarker{

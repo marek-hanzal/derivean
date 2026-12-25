@@ -168,7 +168,7 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
 float3 finalizeOrbitalPlanetRadiance(
     float3 surfaceRadiance, float3 normal, float3 ray, float3 sunDirection, float3 atmosphereTransmittance,
     float3 atmosphereInscatter, float3 foregroundSolarVeil, float atmospherePressureScale, float exposure,
-    bool applyOrbitalClouds, bool outputLinearHdr
+    bool applyOrbitalClouds, bool outputLinearHdr, float surfacePixelAngleRadians = 0.003
 ) {
     float3 planetRadiance = surfaceRadiance * atmosphereTransmittance + atmosphereInscatter + foregroundSolarVeil;
     if (applyOrbitalClouds) {
@@ -179,7 +179,8 @@ float3 finalizeOrbitalPlanetRadiance(
         const OrbitalCloudDeckSample orbitalClouds = evaluateOrbitalGlobeCloudDeck(
             normal, sunDirection, uniforms.spaceSky.sunDirectionAndIrradianceScale.w, cloudEclipseVisibility,
             uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
-            asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), uniforms.atmosphericOptics
+            asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), uniforms.atmosphericOptics,
+            surfacePixelAngleRadians
         );
         if (orbitalClouds.opacity > 0.0) {
             planetRadiance = compositeOrbitalCloudsIntoAtmosphere(
@@ -233,8 +234,9 @@ float3 evaluateTileAtlasOrbitalPlanetShadedColor(
         evaluateSolarReflectedIrradiance(normal, tileSample.hillshadedNormal, applyOrbitalClouds);
     const float3 surfaceRadiance =
         evaluateTileAtlasNaturalRadiance(tileSample, rightDirectionStep, downDirectionStep, reflectedIrradiance);
+    const float surfacePixelAngleRadians = max(max(length(rightDirectionStep), length(downDirectionStep)), 1.0e-7);
     return finalizeOrbitalPlanetRadiance(
         surfaceRadiance, normal, ray, sunDirection, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil,
-        atmospherePressureScale, exposure, applyOrbitalClouds, outputLinearHdr
+        atmospherePressureScale, exposure, applyOrbitalClouds, outputLinearHdr, surfacePixelAngleRadians
     );
 }
