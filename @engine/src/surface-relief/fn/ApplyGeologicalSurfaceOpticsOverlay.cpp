@@ -87,6 +87,8 @@ void applyGeologicalSurfaceOpticsOverlay(
         }
     }
 
+    const double resolvedSeaLevelElevationMeters =
+        std::isfinite(processFields.referenceBaseElevationMeters) ? processFields.referenceBaseElevationMeters : 0.0;
     const double resolvedLapseBaseElevationMeters =
         std::isfinite(macroBaseElevationMeters)
             ? macroBaseElevationMeters
@@ -98,6 +100,7 @@ void applyGeologicalSurfaceOpticsOverlay(
         .planetSeed = planetSeed,
         .localElevationMeters = localElevationMeters,
         .macroBaseElevationMeters = resolvedLapseBaseElevationMeters,
+        .seaLevelElevationMeters = resolvedSeaLevelElevationMeters,
         .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
         .liquidMassFraction = liquidMassFraction,
         .filterWidthMeters = filterWidthMeters,

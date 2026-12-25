@@ -59,10 +59,7 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
         matteAlbedoRgb += static_cast<float>(weight) * relief.cellTopMatteAlbedosRgb[cellIndex];
     }
 
-    const double macroBaseElevationMeters =
-        (relief.processFields.valid && std::isfinite(relief.processFields.referenceBaseElevationMeters))
-            ? relief.processFields.referenceBaseElevationMeters
-            : elevationMeters;
+    const double macroBaseElevationMeters = elevationMeters;
     engine::surfaceExplorer::SurfaceProcessPointSample resolvedProcessSample{};
     bool hasResolvedProcessSample = false;
     engine::surfaceExplorer::MultiscaleLandformEvaluation landformEvaluation{};

@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "planet-columns/ColumnClimateMoistureTests.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
@@ -656,6 +657,7 @@ int runColumnClimateCoreTests() {
     checkSparseSolverAndLapseLaws(failures);
     checkTwoDimensionalMatsunoGillSurfaceWind(failures);
     checkStommelOceanGyresAndEkmanUpwelling(failures);
+    verifyColumnClimateMoisture(failures);
     return failures;
 }
 

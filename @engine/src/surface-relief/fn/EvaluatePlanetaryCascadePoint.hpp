@@ -101,10 +101,7 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
     const std::array<std::uint32_t, 3U>* vertexCellIndices, bool elevationOnly, double filterWidthMeters,
     UnifiedCrustalPointEvaluation& evaluationInOut,
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr) noexcept {
-    const double macroBaseElevationMeters =
-        (relief.processFields.valid && std::isfinite(relief.processFields.referenceBaseElevationMeters))
-            ? relief.processFields.referenceBaseElevationMeters
-            : evaluationInOut.elevationMeters;
+    const double macroBaseElevationMeters = evaluationInOut.elevationMeters;
     const glm::dvec3 directionUnit{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     SurfaceProcessPointSample resolvedProcessSample{};
     bool hasResolvedProcessSample = false;
