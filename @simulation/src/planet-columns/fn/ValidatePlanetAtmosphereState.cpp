@@ -1,6 +1,7 @@
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "column-biosphere/fn/EvaluateChapmanOzoneColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,8 +25,13 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         atmosphere.atmosphericCarbonDioxideMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.atmosphericNitrogenMassKilograms) ||
         atmosphere.atmosphericNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.atmosphericOxygenMassKilograms) || atmosphere.atmosphericOxygenMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.atmosphericSilicateVaporMassKilograms) ||
         atmosphere.atmosphericSilicateVaporMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.buriedOrganicCarbonMassKilograms) ||
+        atmosphere.buriedOrganicCarbonMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.crustalOxidizedOxygenMassKilograms) ||
+        atmosphere.crustalOxidizedOxygenMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.volatileAndAtmosphereInternalEnergyJoules) ||
         atmosphere.volatileAndAtmosphereInternalEnergyJoules < 0.0 ||
         !std::isfinite(atmosphere.cumulativeEscapedWaterMassKilograms) ||
@@ -34,6 +40,8 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         atmosphere.cumulativeEscapedCarbonDioxideMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.cumulativeEscapedNitrogenMassKilograms) ||
         atmosphere.cumulativeEscapedNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedOxygenMassKilograms) ||
+        atmosphere.cumulativeEscapedOxygenMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.cumulativeEscapedSilicateVaporMassKilograms) ||
         atmosphere.cumulativeEscapedSilicateVaporMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.cumulativeEscapedAtmosphericEnergyJoules) ||
@@ -50,17 +58,19 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         !std::isfinite(atmosphere.carbonDioxidePartialPressurePascals) ||
         atmosphere.carbonDioxidePartialPressurePascals < 0.0 ||
         !std::isfinite(atmosphere.nitrogenPartialPressurePascals) || atmosphere.nitrogenPartialPressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.oxygenPartialPressurePascals) || atmosphere.oxygenPartialPressurePascals < 0.0 ||
         !std::isfinite(atmosphere.silicateVaporPartialPressurePascals) ||
-        atmosphere.silicateVaporPartialPressurePascals < 0.0 ||
-        !std::isfinite(atmosphere.meanMolarMassKilogramsPerMole) || !(atmosphere.meanMolarMassKilogramsPerMole > 0.0) ||
-        !std::isfinite(atmosphere.scaleHeightMeters) || !(atmosphere.scaleHeightMeters > 0.0) ||
-        !std::isfinite(atmosphere.infraredOpticalDepth) || atmosphere.infraredOpticalDepth < 0.0 ||
-        !std::isfinite(atmosphere.greenhouseBlanketingFactor) || !(atmosphere.greenhouseBlanketingFactor >= 1.0) ||
-        !std::isfinite(atmosphere.effectiveBondAlbedo) || atmosphere.effectiveBondAlbedo < 0.0 ||
-        atmosphere.effectiveBondAlbedo > 1.0 || !std::isfinite(atmosphere.steamSaturationFraction) ||
-        atmosphere.steamSaturationFraction < 0.0 || atmosphere.steamSaturationFraction > 1.0 ||
-        !std::isfinite(atmosphere.silicateCondensateFraction) || atmosphere.silicateCondensateFraction < 0.0 ||
-        atmosphere.silicateCondensateFraction > 1.0 || !std::isfinite(atmosphere.minimumObservedMagmaOceanFraction) ||
+        atmosphere.silicateVaporPartialPressurePascals < 0.0 || !std::isfinite(atmosphere.ozoneColumnDobsonUnits) ||
+        atmosphere.ozoneColumnDobsonUnits < 0.0 || !std::isfinite(atmosphere.meanMolarMassKilogramsPerMole) ||
+        !(atmosphere.meanMolarMassKilogramsPerMole > 0.0) || !std::isfinite(atmosphere.scaleHeightMeters) ||
+        !(atmosphere.scaleHeightMeters > 0.0) || !std::isfinite(atmosphere.infraredOpticalDepth) ||
+        atmosphere.infraredOpticalDepth < 0.0 || !std::isfinite(atmosphere.greenhouseBlanketingFactor) ||
+        !(atmosphere.greenhouseBlanketingFactor >= 1.0) || !std::isfinite(atmosphere.effectiveBondAlbedo) ||
+        atmosphere.effectiveBondAlbedo < 0.0 || atmosphere.effectiveBondAlbedo > 1.0 ||
+        !std::isfinite(atmosphere.steamSaturationFraction) || atmosphere.steamSaturationFraction < 0.0 ||
+        atmosphere.steamSaturationFraction > 1.0 || !std::isfinite(atmosphere.silicateCondensateFraction) ||
+        atmosphere.silicateCondensateFraction < 0.0 || atmosphere.silicateCondensateFraction > 1.0 ||
+        !std::isfinite(atmosphere.minimumObservedMagmaOceanFraction) ||
         atmosphere.minimumObservedMagmaOceanFraction < 0.0 || atmosphere.minimumObservedMagmaOceanFraction > 1.0 ||
         !std::isfinite(atmosphere.lastEquilibratedMantleTemperatureKelvin) ||
         atmosphere.lastEquilibratedMantleTemperatureKelvin < 0.0) {
@@ -71,7 +81,8 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
     if (!columns.parameters.enableAtmosphere) {
         if (totalGasMassKilograms > 0.0 || atmosphere.surfacePressurePascals > 0.0 ||
             atmosphere.waterVaporPartialPressurePascals > 0.0 || atmosphere.carbonDioxidePartialPressurePascals > 0.0 ||
-            atmosphere.nitrogenPartialPressurePascals > 0.0 || atmosphere.silicateVaporPartialPressurePascals > 0.0) {
+            atmosphere.nitrogenPartialPressurePascals > 0.0 || atmosphere.oxygenPartialPressurePascals > 0.0 ||
+            atmosphere.silicateVaporPartialPressurePascals > 0.0 || atmosphere.ozoneColumnDobsonUnits > 0.0) {
             return std::unexpected("Airless PlanetColumns carries non-zero atmospheric gas or pressure");
         }
         return {};
@@ -88,8 +99,8 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
     if (!(totalGasMassKilograms > 0.0)) {
         if (atmosphere.waterVaporPartialPressurePascals > 1.0e-6 ||
             atmosphere.carbonDioxidePartialPressurePascals > 1.0e-6 ||
-            atmosphere.nitrogenPartialPressurePascals > 1.0e-6 ||
-            atmosphere.silicateVaporPartialPressurePascals > 1.0e-6) {
+            atmosphere.nitrogenPartialPressurePascals > 1.0e-6 || atmosphere.oxygenPartialPressurePascals > 1.0e-6 ||
+            atmosphere.silicateVaporPartialPressurePascals > 1.0e-6 || atmosphere.ozoneColumnDobsonUnits > 1.0e-6) {
             return std::unexpected("Empty PlanetColumns atmosphere carries non-zero species partial pressure");
         }
         return {};
@@ -101,9 +112,11 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         atmosphere.atmosphericCarbonDioxideMassKilograms / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
     const double nitrogenMoles =
         atmosphere.atmosphericNitrogenMassKilograms / atmosphereState::nitrogenMolarMassKilogramsPerMole;
+    const double oxygenMoles =
+        atmosphere.atmosphericOxygenMassKilograms / atmosphereState::oxygenMolarMassKilogramsPerMole;
     const double silicateMoles =
         atmosphere.atmosphericSilicateVaporMassKilograms / atmosphereState::silicateVaporMolarMassKilogramsPerMole;
-    const double totalMoles = waterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles;
+    const double totalMoles = waterMoles + carbonDioxideMoles + nitrogenMoles + oxygenMoles + silicateMoles;
     const double expectedMeanMolarMass = totalMoles > 0.0 ? std::clamp(totalGasMassKilograms / totalMoles, 0.002, 0.10)
                                                           : atmosphereState::earthReferenceAirMolarMassKilogramsPerMole;
     if (std::abs(atmosphere.meanMolarMassKilogramsPerMole - expectedMeanMolarMass) >
@@ -115,12 +128,18 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         totalMoles > 0.0 ? ((carbonDioxideMoles / totalMoles) * expectedSurfacePressure) : 0.0;
     const double expectedNitrogenPressure =
         totalMoles > 0.0 ? ((nitrogenMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+    const double expectedOxygenPressure =
+        totalMoles > 0.0 ? ((oxygenMoles / totalMoles) * expectedSurfacePressure) : 0.0;
     const double expectedSilicatePressure =
         totalMoles > 0.0 ? ((silicateMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+    const double expectedOzoneColumn = columnBiosphere::evaluateChapmanOzoneColumnDobsonUnits(expectedOxygenPressure);
     if (std::abs(atmosphere.waterVaporPartialPressurePascals - expectedWaterPressure) > pressureTolerance ||
         std::abs(atmosphere.carbonDioxidePartialPressurePascals - expectedCarbonDioxidePressure) > pressureTolerance ||
         std::abs(atmosphere.nitrogenPartialPressurePascals - expectedNitrogenPressure) > pressureTolerance ||
-        std::abs(atmosphere.silicateVaporPartialPressurePascals - expectedSilicatePressure) > pressureTolerance) {
+        std::abs(atmosphere.oxygenPartialPressurePascals - expectedOxygenPressure) > pressureTolerance ||
+        std::abs(atmosphere.silicateVaporPartialPressurePascals - expectedSilicatePressure) > pressureTolerance ||
+        std::abs(atmosphere.ozoneColumnDobsonUnits - expectedOzoneColumn) >
+            1.0e-6 * std::max(expectedOzoneColumn, 1.0) + 1.0e-6) {
         return std::unexpected("PlanetColumns species partial pressures disagree with Dalton mole fractions");
     }
     return {};

@@ -25,7 +25,12 @@ inline constexpr glm::vec3 aridLimestoneBuffStrataAlbedoRgb{0.46f, 0.39f, 0.29f}
 inline constexpr float aridSandstoneOchreRoughness = 0.86f;
 inline constexpr float aridSandstoneOchreGrainScale = 0.25f;
 
-// Additional USGS Spectral Library v7 (Kokaly et al. 2017) rock-cycle sedimentary, volcanic, and alpine anchors.
+// Additional USGS Spectral Library v7 (Kokaly et al. 2017) rock-cycle sedimentary, volcanic, and alpine anchors, plus
+// pre-GOE anoxic drab gray-olive sandstone & regolith anchors (Rye & Holland 1998, Am. J. Sci. 298; docs/credits.md).
+inline constexpr glm::vec3 anoxicDrabSandstoneAlbedoRgb{0.31f, 0.315f, 0.28f};
+inline constexpr glm::vec3 anoxicAridLateriteDrabAlbedoRgb{0.27f, 0.275f, 0.25f};
+inline constexpr double redbedOxygenationLowerPascals = 50.0;
+inline constexpr double redbedOxygenationUpperPascals = 2'000.0;
 inline constexpr glm::vec3 redbedSandstoneAlbedoRgb{0.48f, 0.20f, 0.11f};
 inline constexpr glm::vec3 buffQuartzSandstoneAlbedoRgb{0.54f, 0.45f, 0.31f};
 inline constexpr glm::vec3 aridVariegatedShaleAlbedoRgb{0.31f, 0.22f, 0.19f};

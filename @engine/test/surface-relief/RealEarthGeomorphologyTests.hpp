@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral optics regression suite (875 lines).
+// volcanic morphology, continuity/taper, and USGS mineral optics regression suite (883 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -738,15 +738,20 @@ template <typename Evaluator>
     carbonateCliffQuery.landform.sedimentaryBedResistance = 0.85f;
     const auto carbonateCliff = surfaceExplorer::evaluateGeologicalSurfaceOptics(carbonateCliffQuery);
 
-    // 2. Arid oxidized redbed sandstone sea cliff (Algarve): warm ochre-red.
+    // 2. Arid oxidized redbed sandstone sea cliff (Algarve, post-GOE 1 PAL O2): warm ochre-red vs pre-GOE anoxic drab.
     auto redSandstoneCliffQuery = baseCliffQuery;
     redSandstoneCliffQuery.process.felsicSilicateFraction = 0.72f;
     redSandstoneCliffQuery.process.coarseSiliciclasticThicknessMeters = 420.0f;
     redSandstoneCliffQuery.process.sedimentLithificationFraction = 0.90f;
     redSandstoneCliffQuery.process.budykoAridityIndex = 3.8f;
     redSandstoneCliffQuery.process.surfaceIronMassFraction = 0.08f;
+    redSandstoneCliffQuery.process.oxygenPartialPressurePascals = 21'223.0f;
     redSandstoneCliffQuery.landform.sedimentaryBedResistance = 0.85f;
     const auto redSandstoneCliff = surfaceExplorer::evaluateGeologicalSurfaceOptics(redSandstoneCliffQuery);
+
+    auto anoxicSandstoneCliffQuery = redSandstoneCliffQuery;
+    anoxicSandstoneCliffQuery.process.oxygenPartialPressurePascals = 0.0f;
+    const auto anoxicSandstoneCliff = surfaceExplorer::evaluateGeologicalSurfaceOptics(anoxicSandstoneCliffQuery);
 
     // 3. Basalt sea cliff (Iceland / Hawaii): stays dark volcanic charcoal (< 0.12).
     auto basaltCliffQuery = baseCliffQuery;
@@ -802,6 +807,9 @@ template <typename Evaluator>
           carbonateCliff.matteAlbedoRgb.b > 0.45f) ||
         !(redSandstoneCliff.matteAlbedoRgb.r > 0.25f &&
           redSandstoneCliff.matteAlbedoRgb.r > redSandstoneCliff.matteAlbedoRgb.b * 1.4f) ||
+        !(anoxicSandstoneCliff.matteAlbedoRgb.r < anoxicSandstoneCliff.matteAlbedoRgb.b * 1.25f &&
+          redSandstoneCliff.matteAlbedoRgb.r - redSandstoneCliff.matteAlbedoRgb.b >
+              anoxicSandstoneCliff.matteAlbedoRgb.r - anoxicSandstoneCliff.matteAlbedoRgb.b + 0.12f) ||
         !(basaltCliff.matteAlbedoRgb.r < 0.12f && basaltCliff.matteAlbedoRgb.g < 0.12f &&
           basaltCliff.matteAlbedoRgb.b < 0.12f) ||
         !(evaporitePlaya.matteAlbedoRgb.r > 0.65f && evaporitePlaya.matteAlbedoRgb.g > 0.65f &&

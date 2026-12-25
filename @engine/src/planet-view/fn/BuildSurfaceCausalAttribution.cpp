@@ -190,6 +190,15 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .sandAccumulationPotential =
             std::clamp(sanitizeFiniteDouble(processSample.sandAccumulationPotential), 0.0, 1.0),
         .deflationLagPotential = std::clamp(sanitizeFiniteDouble(processSample.deflationLagPotential), 0.0, 1.0),
+        .oxygenPartialPressurePascals = columns->parameters.enableAtmosphere
+                                            ? sanitizeFiniteDouble(columns->atmosphere.oxygenPartialPressurePascals)
+                                            : 0.0,
+        .ozoneColumnDobsonUnits = columns->parameters.enableAtmosphere
+                                      ? sanitizeFiniteDouble(columns->atmosphere.ozoneColumnDobsonUnits)
+                                      : 0.0,
+        .buriedOrganicCarbonMassKilograms = sanitizeFiniteDouble(columns->atmosphere.buriedOrganicCarbonMassKilograms),
+        .crustalOxidizedOxygenMassKilograms =
+            sanitizeFiniteDouble(columns->atmosphere.crustalOxidizedOxygenMassKilograms),
         .canyonWallExposure = sanitizeFiniteDouble(landformEvaluation.canyonWallExposure),
         .seaCliffExposureWeight = sanitizeFiniteDouble(landformEvaluation.seaCliffExposureWeight),
         .duneSandWeight = sanitizeFiniteDouble(landformEvaluation.duneSandWeight),

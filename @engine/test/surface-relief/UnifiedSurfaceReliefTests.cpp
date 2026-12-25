@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (6,370 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,371 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
@@ -6019,6 +6019,7 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
             mixedAridQuery.process.felsicSilicateFraction = 0.45f;
             mixedAridQuery.process.grossPrecipitationMetersPerSecond = 2.0e-9f;
             mixedAridQuery.process.budykoAridityIndex = 5.0f;
+            mixedAridQuery.process.oxygenPartialPressurePascals = 21'223.0f;
             const auto mixedAridOchre = surfaceExplorer::evaluateGeologicalSurfaceOptics(mixedAridQuery);
 
             auto quartzErgQuery = mixedAridQuery;

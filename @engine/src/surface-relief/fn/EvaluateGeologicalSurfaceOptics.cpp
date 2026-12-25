@@ -132,8 +132,14 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
 
     const double aridOchreWeight =
         aridFactor * felsicSedimentFraction * flatness * 0.78 * (1.0 - 0.65 * lithology.sedimentaryCoverWeight);
-    mantleAlbedo = glm::mix(mantleAlbedo, aridSandstoneOchreAlbedoRgb * lithology.mineralTintRgb,
-                            static_cast<float>(aridOchreWeight));
+    const double aridLateriteOxidation =
+        simulation::math::evaluateSmoothStep(redbedOxygenationLowerPascals, redbedOxygenationUpperPascals,
+                                             std::max(0.0, static_cast<double>(process.oxygenPartialPressurePascals)));
+    const glm::vec3 aridMantleOchreTarget =
+        glm::mix(anoxicAridLateriteDrabAlbedoRgb, aridSandstoneOchreAlbedoRgb,
+                 static_cast<float>(aridLateriteOxidation * (1.0 - 0.85 * basaltFreshness)));
+    mantleAlbedo =
+        glm::mix(mantleAlbedo, aridMantleOchreTarget * lithology.mineralTintRgb, static_cast<float>(aridOchreWeight));
     mantleRoughness = mixDouble(mantleRoughness, aridSandstoneOchreRoughness, aridOchreWeight);
     mantleGrainScale = mixDouble(mantleGrainScale, aridSandstoneOchreGrainScale, aridOchreWeight);
 

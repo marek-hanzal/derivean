@@ -221,10 +221,17 @@ namespace derivean::simulation::columnAtmosphere {
                                        carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double nitrogenEnergy =
         state.atmosphericNitrogenMassKilograms * nitrogenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double oxygenEnergy =
+        state.atmosphericOxygenMassKilograms * oxygenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double crustalOxidizedOxygenEnergy = state.crustalOxidizedOxygenMassKilograms *
+                                               crustalOxidizedOxygenSpecificHeatJoulesPerKilogramKelvin *
+                                               clampedSurface;
+    const double buriedOrganicCarbonEnergy =
+        state.buriedOrganicCarbonMassKilograms * organicCarbonSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double silicateVaporEnergy = state.atmosphericSilicateVaporMassKilograms *
                                        computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
     return carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy + nitrogenEnergy +
-           silicateVaporEnergy;
+           oxygenEnergy + crustalOxidizedOxygenEnergy + buriedOrganicCarbonEnergy + silicateVaporEnergy;
 }
 
 // Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,

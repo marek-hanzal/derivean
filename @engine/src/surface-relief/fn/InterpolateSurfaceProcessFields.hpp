@@ -88,6 +88,7 @@ namespace derivean::engine::surfaceExplorer {
         .windEastMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windEastMetersPerSecond, cellIndex, 0.0f),
         .windNorthMetersPerSecond = readSafeProcessVectorValue(surfaceWind.windNorthMetersPerSecond, cellIndex, 0.0f),
         .aerodynamicDragLengthMeters = nonNegative(aeolian.aerodynamicDragLengthMeters, 0.5f),
+        .oxygenPartialPressurePascals = std::max(0.0f, processFields.oxygenPartialPressurePascals),
     };
 }
 
@@ -142,6 +143,7 @@ namespace derivean::engine::surfaceExplorer {
         .windEastMetersPerSecond = blend(&SurfaceProcessPointSample::windEastMetersPerSecond),
         .windNorthMetersPerSecond = blend(&SurfaceProcessPointSample::windNorthMetersPerSecond),
         .aerodynamicDragLengthMeters = blend(&SurfaceProcessPointSample::aerodynamicDragLengthMeters),
+        .oxygenPartialPressurePascals = blend(&SurfaceProcessPointSample::oxygenPartialPressurePascals),
     };
     const bool useSphericalTransport = cornerDirections != nullptr && targetDirectionUnit != nullptr &&
                                        glm::dot(*targetDirectionUnit, *targetDirectionUnit) > 1.0e-12;

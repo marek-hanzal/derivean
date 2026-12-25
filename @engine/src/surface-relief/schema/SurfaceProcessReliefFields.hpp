@@ -20,6 +20,7 @@ struct SurfaceProcessReliefFields {
     bool hasActiveMultiscaleLandforms = false;
     bool hasAtmosphere = false;
     bool hasSurfaceHydrosphere = false;
+    float oxygenPartialPressurePascals = 0.0f;
     double environmentalLapseRateKelvinPerMeter = 0.0;
     double referenceBaseElevationMeters = std::numeric_limits<double>::quiet_NaN();
     simulation::columnTectonics::ColumnDeformationFieldSnapshot deformation{};

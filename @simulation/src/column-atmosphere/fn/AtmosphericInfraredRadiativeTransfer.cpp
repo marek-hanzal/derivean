@@ -77,6 +77,7 @@ InfraredGreenhouseEvaluation evaluateInfraredGreenhouseBlanketing(const Atmosphe
         (columnState.effectiveWaterVaporMassKilograms * waterVaporSpecificHeatJoulesPerKilogramKelvin +
          columnState.carbonDioxideMassKilograms * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin +
          columnState.nitrogenMassKilograms * nitrogenGasSpecificHeatJoulesPerKilogramKelvin +
+         columnState.oxygenMassKilograms * oxygenGasSpecificHeatJoulesPerKilogramKelvin +
          columnState.silicateVaporMassKilograms * silicateVaporSpecificHeatJoulesPerKilogramKelvin) /
         columnState.effectiveTotalMassKilograms;
     const double adiabaticExponent =

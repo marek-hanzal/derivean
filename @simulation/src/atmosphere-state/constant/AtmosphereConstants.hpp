@@ -15,6 +15,14 @@ inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
 inline constexpr double waterMolarMassKilogramsPerMole = 0.01801528;
 inline constexpr double carbonDioxideMolarMassKilogramsPerMole = 0.0440095;
 inline constexpr double nitrogenMolarMassKilogramsPerMole = 0.0280134;
+inline constexpr double oxygenMolarMassKilogramsPerMole = 0.0319988;
+inline constexpr double elementalCarbonMolarMassKilogramsPerMole =
+    carbonDioxideMolarMassKilogramsPerMole - oxygenMolarMassKilogramsPerMole;
+inline constexpr double carbonMassFractionOfCarbonDioxide =
+    elementalCarbonMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
+inline constexpr double oxygenMassFractionOfCarbonDioxide =
+    oxygenMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
+inline constexpr double earthReferenceOxygenPartialPressurePascals = 21'223.0;
 // Congruent SiO2 vapor equivalent (60.0843 g/mol) paired with the Stewart et al. (2019) M-ANEOS forsterite Kirchhoff
 // saturation curve below; partially dissociated magma-ocean rock vapors (SiO + Mg + O2) have a lower mean molar mass
 // (~38-44 g/mol, Fegley & Schaefer 2012), which shifts scale height by ~1.4x while preserving the exact M-ANEOS
@@ -26,6 +34,9 @@ inline constexpr double earthReferenceAirMolarMassKilogramsPerMole = 0.0289647;
 inline constexpr double waterVaporSpecificHeatJoulesPerKilogramKelvin = 1996.0;
 inline constexpr double carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin = 846.0;
 inline constexpr double nitrogenGasSpecificHeatJoulesPerKilogramKelvin = 1040.0;
+inline constexpr double oxygenGasSpecificHeatJoulesPerKilogramKelvin = 918.0;
+inline constexpr double crustalOxidizedOxygenSpecificHeatJoulesPerKilogramKelvin = 900.0;
+inline constexpr double organicCarbonSpecificHeatJoulesPerKilogramKelvin = 1200.0;
 inline constexpr double silicateVaporSpecificHeatJoulesPerKilogramKelvin = 1150.0;
 inline constexpr double crustalCarbonateSpecificHeatJoulesPerKilogramKelvin = 900.0;
 inline constexpr double mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin = 1260.0;
@@ -166,12 +177,14 @@ inline constexpr double nominalAtmosphericCollisionCrossSectionSquareMeters = 3.
 inline constexpr double coldTrapReferenceTemperatureKelvin = 330.0;
 
 // Molecular Rayleigh scattering cross-section ratios relative to N2 at 532 nm:
-// - N2 (1.00) and CO2 (2.50): measured directly in Sneep & Ubachs (2005) JQSRT 92 Table 2 (docs/credits.md).
+// - N2 (1.00), O2 (0.85), and CO2 (2.50): measured directly in Sneep & Ubachs (2005) JQSRT 92 Table 2
+// (docs/credits.md).
 // - H2O (0.72): derived from refractive-index scaling ((n_H2O - 1)/(n_N2 - 1))^2 using IAPWS steam refractivity
 //   (Harvey, Gallagher & Levelt Sengers 1998 J. Phys. Chem. Ref. Data 27; King factor ~1.001).
 // - Silicate vapor (3.20): high-temperature SiO/MgO polarizability estimate (~+/-50% uncertainty; no direct visible
 //   laboratory Rayleigh cross-section measurements exist at 2500..4500 K).
 inline constexpr double nitrogenRelativeRayleighCrossSection = 1.00;
+inline constexpr double oxygenRelativeRayleighCrossSection = 0.85;
 inline constexpr double carbonDioxideRelativeRayleighCrossSection = 2.50;
 inline constexpr double waterVaporRelativeRayleighCrossSection = 0.72;
 inline constexpr double silicateVaporRelativeRayleighCrossSection = 3.20;

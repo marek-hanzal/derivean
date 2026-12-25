@@ -132,4 +132,14 @@ inline void computePlanckBlackbodySpectralBands(double temperatureKelvin, double
     longWavelengthBandsOut = glm::vec4{bandValues[3U], bandValues[4U], bandValues[5U], 0.0f};
 }
 
+// Chappuis visible ozone absorption optical depth RGB scaled to 300 DU Earth reference (Brasseur & Solomon 2005;
+// Bruneton & Neyret 2008; docs/credits.md). Strictly zero when ozoneColumnDobsonUnits <= 0.
+[[nodiscard]] inline glm::vec3 computeChappuisOzoneAbsorptionOpticalDepthRgb(double ozoneColumnDobsonUnits) noexcept {
+    if (!std::isfinite(ozoneColumnDobsonUnits) || !(ozoneColumnDobsonUnits > 0.0)) {
+        return glm::vec3{0.0f, 0.0f, 0.0f};
+    }
+    const float ozoneScale = static_cast<float>(ozoneColumnDobsonUnits / 300.0);
+    return glm::vec3{0.024f, 0.022f, 0.0014f} * ozoneScale;
+}
+
 } // namespace derivean::render::world

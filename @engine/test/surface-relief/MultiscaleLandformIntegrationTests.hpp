@@ -1,3 +1,5 @@
+// Cohesive multiscale landform integration, glacial/fluvial/coastal/aeolian synthesis, and landform optics test suite
+// (2,303 lines).
 #pragma once
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -447,6 +449,7 @@ namespace derivean::engine::test {
         opticsQuery.process.felsicSilicateFraction = 0.85f;
         opticsQuery.process.grossPrecipitationMetersPerSecond = 2.0e-8f;
         opticsQuery.process.budykoAridityIndex = 0.9f;
+        opticsQuery.process.oxygenPartialPressurePascals = 21'223.0f;
         opticsQuery.landform.applied = true;
 
         auto talusQuery = opticsQuery;

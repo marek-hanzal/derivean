@@ -1,0 +1,216 @@
+#pragma once
+
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "atmosphere-state/schema/PlanetAtmosphereState.hpp"
+#include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
+#include "column-biosphere/schema/ColumnBiosphereStepResult.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::simulation::columnBiosphere::detail {
+
+struct BiosphereRedoxIntegrationInputs {
+    double durationYears = 0.0;
+    double areaScale = 1.0;
+    double pressurePerKilogram = 0.0;
+    double habitableSunlitOceanFraction = 0.0;
+    double subaerialLandFraction = 0.0;
+    double nutrientSupplyFactor = 1.0;
+    double volcanicOxygenDemandRateKilogramsPerYear = 0.0;
+    double totalSubductionDecayRate = 0.0;
+    double weatheredCarbonDioxideMassKilograms = 0.0;
+};
+
+struct DaltonCarbonOxygenPressures {
+    double carbonDioxidePascals = 0.0;
+    double oxygenPascals = 0.0;
+};
+
+[[nodiscard]] inline DaltonCarbonOxygenPressures evaluateCarbonDioxideAndOxygenPartialPressures(
+    double carbonDioxideMassKilograms, double oxygenMassKilograms, double fixedOtherGasMassKilograms,
+    double fixedOtherGasMoles, double pressurePerKilogram) noexcept {
+    const double totalMass = carbonDioxideMassKilograms + oxygenMassKilograms + fixedOtherGasMassKilograms;
+    if (!(totalMass > 0.0)) {
+        return {};
+    }
+    const double carbonDioxideMoles =
+        carbonDioxideMassKilograms / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
+    const double oxygenMoles = oxygenMassKilograms / atmosphereState::oxygenMolarMassKilogramsPerMole;
+    const double totalMoles = carbonDioxideMoles + oxygenMoles + fixedOtherGasMoles;
+    if (!(totalMoles > 0.0)) {
+        return {};
+    }
+    const double totalPressure = totalMass * pressurePerKilogram;
+    return DaltonCarbonOxygenPressures{
+        .carbonDioxidePascals = (carbonDioxideMoles / totalMoles) * totalPressure,
+        .oxygenPascals = (oxygenMoles / totalMoles) * totalPressure,
+    };
+}
+
+// Integrates the coupled global O2-C_org-CO2 redox ODE over substeps <= 0.25 Myr, returning exact diverted weathered
+// carbonate mass [kg CO2] so callers keep spatial crust carbonate synchronized to machine precision.
+[[nodiscard]] inline double integrateGlobalBiosphereRedox(atmosphereState::PlanetAtmosphereState& atmosphere,
+                                                          const BiosphereRedoxIntegrationInputs& inputs,
+                                                          ColumnBiosphereStepSummary& summary) noexcept {
+    const double fixedOtherGasMass = std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms) +
+                                     std::max(0.0, atmosphere.atmosphericNitrogenMassKilograms) +
+                                     std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms);
+    const double fixedOtherGasMoles = (std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms) /
+                                       atmosphereState::waterMolarMassKilogramsPerMole) +
+                                      (std::max(0.0, atmosphere.atmosphericNitrogenMassKilograms) /
+                                       atmosphereState::nitrogenMolarMassKilogramsPerMole) +
+                                      (std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms) /
+                                       atmosphereState::silicateVaporMolarMassKilogramsPerMole);
+
+    const std::uint32_t substepCount =
+        std::clamp(static_cast<std::uint32_t>(std::ceil(inputs.durationYears / maximumBiosphereRedoxSubstepYears)), 1U,
+                   maximumBiosphereRedoxSubsteps);
+    const double substepYears = inputs.durationYears / static_cast<double>(substepCount);
+    const double substepSubductionFraction =
+        inputs.totalSubductionDecayRate > 0.0
+            ? (1.0 - std::exp(-inputs.totalSubductionDecayRate / static_cast<double>(substepCount)))
+            : 0.0;
+    const double initialEquilibriumAtmosphericCarbonDioxide =
+        std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
+    double divertedCarbonateTotal = 0.0;
+
+    constexpr double carbonFraction = atmosphereState::carbonMassFractionOfCarbonDioxide;
+    constexpr double oxygenFraction = atmosphereState::oxygenMassFractionOfCarbonDioxide;
+    constexpr double carbonToOxygenRatio =
+        atmosphereState::elementalCarbonMolarMassKilogramsPerMole / atmosphereState::oxygenMolarMassKilogramsPerMole;
+
+    for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
+        const DaltonCarbonOxygenPressures preBurialPressures = evaluateCarbonDioxideAndOxygenPartialPressures(
+            atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericOxygenMassKilograms,
+            fixedOtherGasMass, fixedOtherGasMoles, inputs.pressurePerKilogram);
+
+        // 1. Marine oxygenic organic carbon burial (CO2 -> C_org + O2).
+        if (inputs.habitableSunlitOceanFraction > 0.0 && preBurialPressures.carbonDioxidePascals > 0.0) {
+            const double carbonDioxideSubstrateFactor =
+                preBurialPressures.carbonDioxidePascals /
+                (preBurialPressures.carbonDioxidePascals + carbonDioxidePhotosynthesisHalfSaturationPascals);
+            const double ironScavengingFactor =
+                1.0 / (1.0 + preBurialPressures.oxygenPascals / anoxicIronPhosphateScavengingTransitionPascals);
+            const double phosphorusAvailabilityFactor =
+                1.0 - anoxicIronPhosphateScavengingReduction * ironScavengingFactor;
+            const double oxicRemineralizationFactor =
+                1.0 / (1.0 + oxicMarineRemineralizationSensitivity *
+                                 (preBurialPressures.oxygenPascals / oxidativeWeatheringHalfSaturationOxygenPascals));
+            const double marineBurialRateCarbonKilogramsPerYear =
+                referenceMarineOrganicCarbonBurialRateKilogramsPerYear * inputs.areaScale *
+                (inputs.habitableSunlitOceanFraction / referenceHabitableSunlitOceanFraction) *
+                carbonDioxideSubstrateFactor * inputs.nutrientSupplyFactor * phosphorusAvailabilityFactor *
+                oxicRemineralizationFactor;
+            const double desiredCarbonDioxideDrawdown =
+                (marineBurialRateCarbonKilogramsPerYear / carbonFraction) * substepYears;
+            // Ocean dissolved inorganic carbon is buffered by intra-step oxidative kerogen CO2 return and crustal
+            // carbonate dissolution (Berner 2004; Lenton et al. 2018), keeping the Walker-Hays-Kasting atmospheric CO2
+            // thermostat strictly intact while conserving elemental carbon and redox oxygen to machine precision.
+            const double availableCarbonate = std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms);
+            const double atmosphericExcess = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms -
+                                                               initialEquilibriumAtmosphericCarbonDioxide);
+            const double maximumCarbonDioxideDrawdown = availableCarbonate + atmosphericExcess;
+            const double actualCarbonDioxideDrawdown =
+                std::min(desiredCarbonDioxideDrawdown, maximumCarbonDioxideDrawdown);
+            if (actualCarbonDioxideDrawdown > 0.0) {
+                const double takenFromExcessAtmosphere = std::min(actualCarbonDioxideDrawdown, atmosphericExcess);
+                const double takenFromCarbonate =
+                    std::min(actualCarbonDioxideDrawdown - takenFromExcessAtmosphere, availableCarbonate);
+                const double totalCommittedCarbonDioxide = takenFromCarbonate + takenFromExcessAtmosphere;
+                const double buriedCarbon = totalCommittedCarbonDioxide * carbonFraction;
+                const double producedOxygen = totalCommittedCarbonDioxide - buriedCarbon;
+
+                atmosphere.crustCarbonateCarbonDioxideMassKilograms -= takenFromCarbonate;
+                divertedCarbonateTotal += takenFromCarbonate;
+                atmosphere.atmosphericCarbonDioxideMassKilograms -= takenFromExcessAtmosphere;
+                atmosphere.buriedOrganicCarbonMassKilograms += buriedCarbon;
+                atmosphere.atmosphericOxygenMassKilograms += producedOxygen;
+                summary.buriedOrganicCarbonMassKilograms += buriedCarbon;
+                summary.marineOxygenProducedMassKilograms += producedOxygen;
+            }
+        }
+
+        // 2. Volcanic reduced gas + surface crustal Fe2+ reductant titration (atmospheric O2 -> crustal oxidized O2).
+        if (atmosphere.atmosphericOxygenMassKilograms > 0.0) {
+            const double titrationExponent =
+                std::min(atmosphere.crustalOxidizedOxygenMassKilograms /
+                             std::max(crustalFerrousTitrationCapacityKilograms * inputs.areaScale, 1.0),
+                         60.0);
+            const double crustalFerrousRateKilogramsPerYear =
+                initialCrustalFerrousTitrationRateKilogramsPerYear * inputs.areaScale * std::exp(-titrationExponent);
+            const double totalTitrationDemand =
+                (inputs.volcanicOxygenDemandRateKilogramsPerYear + crustalFerrousRateKilogramsPerYear) * substepYears;
+            const double titratedOxygen = std::min(atmosphere.atmosphericOxygenMassKilograms, totalTitrationDemand);
+            if (titratedOxygen > 0.0) {
+                atmosphere.atmosphericOxygenMassKilograms -= titratedOxygen;
+                atmosphere.crustalOxidizedOxygenMassKilograms += titratedOxygen;
+                summary.volcanicAndCrustalOxygenTitratedMassKilograms += titratedOxygen;
+            }
+        }
+
+        // 3. Oxidative kerogen weathering & aerobic shelf sediment oxidation negative feedback (C_org + O2 -> CO2).
+        const bool hasTemperateOxidativeSurface =
+            inputs.subaerialLandFraction > 0.0 || inputs.habitableSunlitOceanFraction > 0.0;
+        if (atmosphere.buriedOrganicCarbonMassKilograms > 0.0 && atmosphere.atmosphericOxygenMassKilograms > 0.0 &&
+            hasTemperateOxidativeSurface) {
+            const DaltonCarbonOxygenPressures postTitrationPressures = evaluateCarbonDioxideAndOxygenPartialPressures(
+                atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericOxygenMassKilograms,
+                fixedOtherGasMass, fixedOtherGasMoles, inputs.pressurePerKilogram);
+            if (postTitrationPressures.oxygenPascals > 0.0) {
+                const double rootOxygenRatio =
+                    std::sqrt(postTitrationPressures.oxygenPascals / oxidativeWeatheringHalfSaturationOxygenPascals);
+                const double oxygenSaturationFactor = rootOxygenRatio / (1.0 + rootOxygenRatio);
+                const double continentalExposureRatio =
+                    std::clamp(inputs.subaerialLandFraction / oxidativeWeatheringReferenceLandFraction, 0.0, 2.5);
+                const double effectiveOxidativeExposure =
+                    marineShelfOxidativeExposureBaseline +
+                    (1.0 - marineShelfOxidativeExposureBaseline) * continentalExposureRatio;
+                const double oxidativeRateCarbonKilogramsPerYear = oxidativeKerogenWeatheringRateConstantPerYear *
+                                                                   atmosphere.buriedOrganicCarbonMassKilograms *
+                                                                   effectiveOxidativeExposure * oxygenSaturationFactor;
+                const double desiredCarbonDioxideReturn =
+                    (oxidativeRateCarbonKilogramsPerYear / carbonFraction) * substepYears;
+                const double maximumFromCarbon = atmosphere.buriedOrganicCarbonMassKilograms / carbonFraction;
+                const double maximumFromOxygen = atmosphere.atmosphericOxygenMassKilograms / oxygenFraction;
+                const double boundedCarbonDioxideReturn =
+                    std::min({desiredCarbonDioxideReturn, maximumFromCarbon, maximumFromOxygen});
+                const double oxidizedCarbon =
+                    std::min(atmosphere.buriedOrganicCarbonMassKilograms, boundedCarbonDioxideReturn * carbonFraction);
+                const double consumedOxygen =
+                    std::min(atmosphere.atmosphericOxygenMassKilograms, boundedCarbonDioxideReturn - oxidizedCarbon);
+                const double returnedCarbonDioxide = oxidizedCarbon + consumedOxygen;
+                if (returnedCarbonDioxide > 0.0) {
+                    atmosphere.buriedOrganicCarbonMassKilograms -= oxidizedCarbon;
+                    atmosphere.atmosphericOxygenMassKilograms -= consumedOxygen;
+                    atmosphere.atmosphericCarbonDioxideMassKilograms += returnedCarbonDioxide;
+                    summary.oxidativeWeatheringCarbonMassKilograms += oxidizedCarbon;
+                }
+            }
+        }
+
+        // 4. Oceanic subduction redox recycling: recombine paired buried C_org + crustal oxidized O2 into mantle CO2.
+        if (substepSubductionFraction > 0.0 && atmosphere.buriedOrganicCarbonMassKilograms > 0.0 &&
+            atmosphere.crustalOxidizedOxygenMassKilograms > 0.0) {
+            const double candidateCarbon = atmosphere.buriedOrganicCarbonMassKilograms * substepSubductionFraction;
+            const double candidateOxygen = atmosphere.crustalOxidizedOxygenMassKilograms * substepSubductionFraction;
+            const double pairedCarbon = std::min(candidateCarbon, candidateOxygen * carbonToOxygenRatio);
+            const double pairedCarbonDioxide = pairedCarbon / carbonFraction;
+            const double subductedCarbon =
+                std::min(atmosphere.buriedOrganicCarbonMassKilograms, pairedCarbonDioxide * carbonFraction);
+            const double subductedOxygen =
+                std::min(atmosphere.crustalOxidizedOxygenMassKilograms, pairedCarbonDioxide - subductedCarbon);
+            const double mantleReturnCarbonDioxide = subductedCarbon + subductedOxygen;
+            if (mantleReturnCarbonDioxide > 0.0) {
+                atmosphere.buriedOrganicCarbonMassKilograms -= subductedCarbon;
+                atmosphere.crustalOxidizedOxygenMassKilograms -= subductedOxygen;
+                atmosphere.mantleCarbonDioxideMassKilograms += mantleReturnCarbonDioxide;
+                summary.subductedRedoxCarbonDioxideMassKilograms += mantleReturnCarbonDioxide;
+            }
+        }
+    }
+    return divertedCarbonateTotal;
+}
+
+} // namespace derivean::simulation::columnBiosphere::detail

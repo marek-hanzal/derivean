@@ -22,6 +22,7 @@ using CommandResult = std::expected<void, std::string>;
         .initialPotentialTemperatureKelvin = configuration.potentialTemperatureKelvin,
         .mixingAmplitude = configuration.mixingAmplitude,
         .enableAtmosphere = configuration.enableAtmosphere,
+        .enableBiosphere = configuration.enableBiosphere,
     };
 }
 

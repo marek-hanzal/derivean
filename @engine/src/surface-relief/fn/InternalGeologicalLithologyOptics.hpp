@@ -86,12 +86,22 @@ struct GeologicalLithologyBedrockAndSand {
         carbonateShare = carbonateMeters * inverseCover;
     }
 
+    // GOE-gated continental redbed hematitic oxidation (Rye & Holland 1998, Am. J. Sci. 298): drab anoxic gray-olive
+    // sandstones below ~50 Pa O2 transition smoothly to warm hematitic redbeds above ~2000 Pa O2.
+    const double oxygenationFactor =
+        simulation::math::evaluateSmoothStep(redbedOxygenationLowerPascals, redbedOxygenationUpperPascals,
+                                             std::max(0.0, static_cast<double>(process.oxygenPartialPressurePascals)));
+    const double basaltFreshness = std::clamp(static_cast<double>(process.basaltFreshness), 0.0, 1.0);
+    const double redbedOxidationGate = oxygenationFactor * (1.0 - 0.85 * basaltFreshness);
     const float sandstoneRedbedBlend =
-        static_cast<float>(std::clamp(aridFactor * (0.55 + 0.45 * graniteWarmth), 0.0, 1.0));
-    const glm::vec3 sandstoneAlbedo =
-        glm::mix(buffQuartzSandstoneAlbedoRgb, redbedSandstoneAlbedoRgb, sandstoneRedbedBlend);
+        static_cast<float>(std::clamp(aridFactor * redbedOxidationGate * (0.55 + 0.45 * graniteWarmth), 0.0, 1.0));
+    const glm::vec3 baseSandstoneAlbedo =
+        glm::mix(anoxicDrabSandstoneAlbedoRgb, buffQuartzSandstoneAlbedoRgb, static_cast<float>(oxygenationFactor));
+    const glm::vec3 sandstoneAlbedo = glm::mix(baseSandstoneAlbedo, redbedSandstoneAlbedoRgb, sandstoneRedbedBlend);
+    const glm::vec3 oxidizedShaleTarget =
+        glm::mix(anoxicAridLateriteDrabAlbedoRgb, aridVariegatedShaleAlbedoRgb, static_cast<float>(oxygenationFactor));
     const glm::vec3 shaleAlbedo =
-        glm::mix(humidDarkShaleAlbedoRgb, aridVariegatedShaleAlbedoRgb, static_cast<float>(aridFactor));
+        glm::mix(humidDarkShaleAlbedoRgb, oxidizedShaleTarget, static_cast<float>(aridFactor));
     const double freshChalkPreference = std::clamp(
         0.10 + 0.90 * std::max(exposedBedrockStrata, static_cast<double>(query.landform.seaCliffExposureWeight)) -
             0.10 * humidFactor * (1.0 - exposedBedrockStrata),
@@ -171,8 +181,10 @@ struct GeologicalLithologyBedrockAndSand {
 
     const double strataBand = 0.5 + 0.5 * std::sin(query.localElevationMeters * (2.0 * std::numbers::pi / 55.0) +
                                                    1.4 * mineralNoiseSample.mineralNoise);
+    const glm::vec3 aridOchreStrataTarget =
+        glm::mix(anoxicAridLateriteDrabAlbedoRgb, aridSandstoneOchreAlbedoRgb, static_cast<float>(oxygenationFactor));
     const glm::vec3 aridCanyonStrataAlbedo =
-        glm::mix(aridSandstoneOchreAlbedoRgb, aridLimestoneBuffStrataAlbedoRgb, static_cast<float>(0.38 * strataBand)) *
+        glm::mix(aridOchreStrataTarget, aridLimestoneBuffStrataAlbedoRgb, static_cast<float>(0.38 * strataBand)) *
         mineralTintRgb;
     const double aridCliffOchreShare =
         std::clamp(aridFactor * felsicSedimentFraction * std::max(0.88 * canyonWallWeight, 0.52 * landformBedrockBoost),

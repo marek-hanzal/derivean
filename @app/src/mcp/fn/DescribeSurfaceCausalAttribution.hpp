@@ -60,6 +60,10 @@ namespace derivean::application {
              {"oceanHeatConvergenceWattsPerSquareMeter", attribution.oceanHeatConvergenceWattsPerSquareMeter},
              {"sandAccumulationPotential", attribution.sandAccumulationPotential},
              {"deflationLagPotential", attribution.deflationLagPotential},
+             {"oxygenPartialPressurePascals", attribution.oxygenPartialPressurePascals},
+             {"ozoneColumnDobsonUnits", attribution.ozoneColumnDobsonUnits},
+             {"buriedOrganicCarbonMassKilograms", attribution.buriedOrganicCarbonMassKilograms},
+             {"crustalOxidizedOxygenMassKilograms", attribution.crustalOxidizedOxygenMassKilograms},
          }},
         {"surfaceReconstructionDrivers",
          {

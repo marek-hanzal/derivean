@@ -16,7 +16,12 @@ struct PlanetAtmosphereState {
     double atmosphericWaterVaporMassKilograms = 0.0;
     double atmosphericCarbonDioxideMassKilograms = 0.0;
     double atmosphericNitrogenMassKilograms = 0.0;
+    double atmosphericOxygenMassKilograms = 0.0;
     double atmosphericSilicateVaporMassKilograms = 0.0;
+
+    // --- Conserved Crustal Biogeochemical Redox Reservoirs [kg] ---
+    double buriedOrganicCarbonMassKilograms = 0.0;
+    double crustalOxidizedOxygenMassKilograms = 0.0;
 
     // --- Conserved Volatile + Atmospheric Sensible & Latent Internal Energy [J] ---
     double volatileAndAtmosphereInternalEnergyJoules = 0.0;
@@ -25,6 +30,7 @@ struct PlanetAtmosphereState {
     double cumulativeEscapedWaterMassKilograms = 0.0;
     double cumulativeEscapedCarbonDioxideMassKilograms = 0.0;
     double cumulativeEscapedNitrogenMassKilograms = 0.0;
+    double cumulativeEscapedOxygenMassKilograms = 0.0;
     double cumulativeEscapedSilicateVaporMassKilograms = 0.0;
     double cumulativeEscapedAtmosphericEnergyJoules = 0.0;
 
@@ -38,7 +44,9 @@ struct PlanetAtmosphereState {
     double waterVaporPartialPressurePascals = 0.0;
     double carbonDioxidePartialPressurePascals = 0.0;
     double nitrogenPartialPressurePascals = 0.0;
+    double oxygenPartialPressurePascals = 0.0;
     double silicateVaporPartialPressurePascals = 0.0;
+    double ozoneColumnDobsonUnits = 0.0;
     double meanMolarMassKilogramsPerMole = 0.0289647;
     double scaleHeightMeters = 8400.0;
     double infraredOpticalDepth = 0.0;
@@ -55,14 +63,16 @@ struct PlanetAtmosphereState {
 
     [[nodiscard]] double totalAtmosphericGasMassKilograms() const noexcept {
         return atmosphericWaterVaporMassKilograms + atmosphericCarbonDioxideMassKilograms +
-               atmosphericNitrogenMassKilograms + atmosphericSilicateVaporMassKilograms;
+               atmosphericNitrogenMassKilograms + atmosphericOxygenMassKilograms +
+               atmosphericSilicateVaporMassKilograms;
     }
 
     [[nodiscard]] double totalPlanetaryVolatileMassKilograms() const noexcept {
         return mantleWaterMassKilograms + mantleCarbonDioxideMassKilograms + mantleNitrogenMassKilograms +
                crustCarbonateCarbonDioxideMassKilograms + condensedSurfaceWaterMassKilograms +
+               buriedOrganicCarbonMassKilograms + crustalOxidizedOxygenMassKilograms +
                atmosphericWaterVaporMassKilograms + atmosphericCarbonDioxideMassKilograms +
-               atmosphericNitrogenMassKilograms;
+               atmosphericNitrogenMassKilograms + atmosphericOxygenMassKilograms;
     }
 
     bool operator==(const PlanetAtmosphereState&) const = default;

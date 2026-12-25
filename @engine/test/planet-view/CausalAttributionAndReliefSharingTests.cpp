@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology
-// diagnostic layer test suite (604 lines).
+// diagnostic layer test suite (617 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -81,6 +81,10 @@ namespace {
         attribution.oceanHeatConvergenceWattsPerSquareMeter,
         attribution.sandAccumulationPotential,
         attribution.deflationLagPotential,
+        attribution.oxygenPartialPressurePascals,
+        attribution.ozoneColumnDobsonUnits,
+        attribution.buriedOrganicCarbonMassKilograms,
+        attribution.crustalOxidizedOxygenMassKilograms,
         attribution.canyonWallExposure,
         attribution.seaCliffExposureWeight,
         attribution.duneSandWeight,
@@ -308,8 +312,13 @@ bool checkCausalAttributionAndReliefSharing() {
     columns->atmosphere.surfacePressurePascals = 101'325.0;
     columns->atmosphere.scaleHeightMeters = 8'400.0;
     columns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+    columns->atmosphere.atmosphericOxygenMassKilograms = 1.15e18;
     columns->atmosphere.atmosphericCarbonDioxideMassKilograms = 2.0e15;
     columns->atmosphere.atmosphericWaterVaporMassKilograms = 1.2e16;
+    columns->atmosphere.oxygenPartialPressurePascals = 21'223.0;
+    columns->atmosphere.ozoneColumnDobsonUnits = 300.0;
+    columns->atmosphere.buriedOrganicCarbonMassKilograms = 1.2e19;
+    columns->atmosphere.crustalOxidizedOxygenMassKilograms = 3.0e19;
 
     const auto& grid = *columns->grid;
     const std::uint32_t cellCount = columns->columnCount();
@@ -503,6 +512,10 @@ bool checkCausalAttributionAndReliefSharing() {
                                      std::abs(land.plateSpeedMetersPerSecond - 5.0e-9) < 1.0e-12 &&
                                      std::abs(land.impactFluencePerSquareKilometer - 1.25) < 1.0e-3 &&
                                      std::abs(land.impactBurialDepthMeters - 12.0) < 1.0e-3 &&
+                                     std::abs(land.oxygenPartialPressurePascals - 21'223.0) < 1.0e-3 &&
+                                     std::abs(land.ozoneColumnDobsonUnits - 300.0) < 1.0e-3 &&
+                                     std::abs(land.buriedOrganicCarbonMassKilograms - 1.2e19) < 1.0e12 &&
+                                     std::abs(land.crustalOxidizedOxygenMassKilograms - 3.0e19) < 1.0e12 &&
                                      land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
                                      std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
                                      land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 &&

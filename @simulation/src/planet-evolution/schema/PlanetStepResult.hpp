@@ -2,6 +2,7 @@
 
 #include "column-aeolian/schema/ColumnAeolianStepSummary.hpp"
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
+#include "column-biosphere/schema/ColumnBiosphereStepResult.hpp"
 #include "column-erosion/schema/ColumnErosionStepSummary.hpp"
 #include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
@@ -22,6 +23,7 @@ struct PlanetStepResult {
     columnTectonics::ColumnTectonicsStepSummary tectonics{};
     columnImpacts::ColumnImpactStepSummary impacts{};
     columnAtmosphere::ColumnAtmosphereStepSummary atmosphere{};
+    columnBiosphere::ColumnBiosphereStepSummary biosphere{};
     columnHydrosphere::ColumnHydrosphereStepSummary hydrosphere{};
     columnErosion::ColumnErosionStepSummary erosion{};
     columnAeolian::ColumnAeolianStepSummary aeolian{};

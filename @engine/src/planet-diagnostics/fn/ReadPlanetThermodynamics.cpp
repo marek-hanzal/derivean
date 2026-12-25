@@ -100,17 +100,19 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
     const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
                                       atmosphere.mantleCarbonDioxideMassKilograms +
                                       atmosphere.mantleNitrogenMassKilograms;
-    const double surfaceVolatileAndGasMass = atmosphere.crustCarbonateCarbonDioxideMassKilograms +
-                                             atmosphere.condensedSurfaceWaterMassKilograms +
-                                             atmosphere.totalAtmosphericGasMassKilograms();
+    const double surfaceVolatileAndGasMass =
+        atmosphere.crustCarbonateCarbonDioxideMassKilograms + atmosphere.buriedOrganicCarbonMassKilograms +
+        atmosphere.crustalOxidizedOxygenMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms +
+        atmosphere.totalAtmosphericGasMassKilograms();
     world::accumulate(weightedTemperature,
                       mantleVolatileMass * meanMantleTemperature + surfaceVolatileAndGasMass * meanSurfaceTemperature);
-    world::accumulate(
-        weightedPressure,
-        mantleVolatileMass * mantleMeanPressurePascals +
-            (atmosphere.crustCarbonateCarbonDioxideMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms) *
-                surfacePressurePascals +
-            atmosphere.totalAtmosphericGasMassKilograms() * (0.5 * surfacePressurePascals));
+    world::accumulate(weightedPressure,
+                      mantleVolatileMass * mantleMeanPressurePascals +
+                          (atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                           atmosphere.buriedOrganicCarbonMassKilograms + atmosphere.crustalOxidizedOxygenMassKilograms +
+                           atmosphere.condensedSurfaceWaterMassKilograms) *
+                              surfacePressurePascals +
+                          atmosphere.totalAtmosphericGasMassKilograms() * (0.5 * surfacePressurePascals));
 
     const double totalLiquidMass = world::combined(liquidMass);
     return PlanetThermodynamics{

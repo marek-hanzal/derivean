@@ -92,9 +92,10 @@ bool checkPlanetEngine() {
         const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
                                           atmosphere.mantleCarbonDioxideMassKilograms +
                                           atmosphere.mantleNitrogenMassKilograms;
-        const double surfaceVolatileAndGasMass = atmosphere.crustCarbonateCarbonDioxideMassKilograms +
-                                                 atmosphere.condensedSurfaceWaterMassKilograms +
-                                                 atmosphere.totalAtmosphericGasMassKilograms();
+        const double surfaceVolatileAndGasMass =
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms + atmosphere.buriedOrganicCarbonMassKilograms +
+            atmosphere.crustalOxidizedOxygenMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms +
+            atmosphere.totalAtmosphericGasMassKilograms();
         weightedTemperature +=
             mantleVolatileMass * meanMantleTemperature + surfaceVolatileAndGasMass * meanSurfaceTemperature;
         return weightedTemperature / totalMassKilograms;
@@ -134,6 +135,7 @@ bool checkPlanetEngine() {
                               (steppedColumns->atmosphere.cumulativeEscapedWaterMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                               steppedColumns->atmosphere.cumulativeEscapedOxygenMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedSilicateVaporMassKilograms))
                            : 0.0);
     if (!steppedInventory.material ||

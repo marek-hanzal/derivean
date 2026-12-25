@@ -74,6 +74,12 @@ void addTotals(json& data, const engine::planetRun::Snapshot& snapshot) {
     data["meanSurfaceTemperatureKelvin"] = snapshot.balance.meanSurfaceTemperatureKelvin;
     data["meanMantleTemperatureKelvin"] = snapshot.balance.meanMantleTemperatureKelvin;
     data["coreTemperatureKelvin"] = columns != nullptr ? columns->core.temperatureKelvin : 0.0;
+    data["oxygenPartialPressurePascals"] = columns != nullptr ? columns->atmosphere.oxygenPartialPressurePascals : 0.0;
+    data["ozoneColumnDobsonUnits"] = columns != nullptr ? columns->atmosphere.ozoneColumnDobsonUnits : 0.0;
+    data["buriedOrganicCarbonMassKilograms"] =
+        columns != nullptr ? columns->atmosphere.buriedOrganicCarbonMassKilograms : 0.0;
+    data["crustalOxidizedOxygenMassKilograms"] =
+        columns != nullptr ? columns->atmosphere.crustalOxidizedOxygenMassKilograms : 0.0;
 }
 
 } // namespace

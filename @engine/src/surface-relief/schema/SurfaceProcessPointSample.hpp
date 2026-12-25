@@ -44,6 +44,7 @@ struct SurfaceProcessPointSample {
     float windEastMetersPerSecond = 0.0f;
     float windNorthMetersPerSecond = 0.0f;
     float aerodynamicDragLengthMeters = 0.5f;
+    float oxygenPartialPressurePascals = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

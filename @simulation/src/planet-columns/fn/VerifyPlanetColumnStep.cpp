@@ -58,7 +58,8 @@ namespace {
     // escaped atmospheric gas) and gravitational mechanical escape work (E_atm == m_atm * g * R_p).
     const double cumulativeEscapedGasConstituents =
         afterBalance.cumulativeEscapedWaterMassKilograms + afterBalance.cumulativeEscapedCarbonDioxideMassKilograms +
-        afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
+        afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedOxygenMassKilograms +
+        afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
     const double cumulativeBolideAtmosphericEscapeMass = afterBolide.totalAtmosphericEscapeMassKilograms();
     if (cumulativeBolideAtmosphericEscapeMass >
             cumulativeEscapedGasConstituents * (1.0 + massConservationRelativeTolerance) + 1.0e-6 ||

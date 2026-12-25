@@ -54,6 +54,12 @@ struct SurfaceCausalAttribution {
     double sandAccumulationPotential = 0.0;
     double deflationLagPotential = 0.0;
 
+    // Planetary atmosphere and biogeochemical redox state.
+    double oxygenPartialPressurePascals = 0.0;
+    double ozoneColumnDobsonUnits = 0.0;
+    double buriedOrganicCarbonMassKilograms = 0.0;
+    double crustalOxidizedOxygenMassKilograms = 0.0;
+
     // 3D surface reconstruction, optics, and rock-formation drivers.
     double canyonWallExposure = 0.0;
     double seaCliffExposureWeight = 0.0;

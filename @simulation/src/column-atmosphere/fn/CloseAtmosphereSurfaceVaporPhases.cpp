@@ -31,7 +31,7 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
     // 1. H2O vapor <-> condensed surface water exact Dalton phase equilibrium (Wagner & Pruss 2002 / Murphy & Koop).
     const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
         atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericNitrogenMassKilograms,
-        atmosphere.atmosphericSilicateVaporMassKilograms);
+        atmosphere.atmosphericSilicateVaporMassKilograms, atmosphere.atmosphericOxygenMassKilograms);
     const double waterSaturation = computeWaterSaturationVaporPressurePascals(equilibriumTemperature);
     const double initialVaporMass = std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms);
     const double initialBufferMass = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms);
@@ -63,8 +63,8 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
     const SilicateVaporEquilibriumResult silicateEquilibrium = computeDaltonSilicateVaporEquilibrium(
         atmosphere.atmosphericSilicateVaporMassKilograms, surface.totalBasaltMassKilograms,
         atmosphere.atmosphericWaterVaporMassKilograms, atmosphere.atmosphericCarbonDioxideMassKilograms,
-        atmosphere.atmosphericNitrogenMassKilograms, equilibriumTemperature, surfaceArea,
-        gravityMetersPerSecondSquared);
+        atmosphere.atmosphericNitrogenMassKilograms, equilibriumTemperature, surfaceArea, gravityMetersPerSecondSquared,
+        atmosphere.atmosphericOxygenMassKilograms);
     if (silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms > 0.0) {
         const double deposited =
             transferGlobalCrustBasaltMass(columns, silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms,

@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (1769 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (2063 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
 // and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, overhead 3D Perlin-Worley cumulus contrast
 // with zero grain spikes, physical Moon-lit nocturnal volumetric clouds, golden-hour sunset terrain reddening & sky
@@ -347,6 +347,16 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 magmaOcean2405KelvinState, earthReferenceSurfaceGravityMetersPerSecondSquared, 2405.0);
             const auto silicateOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
                 silicateVaporState, earthReferenceSurfaceGravityMetersPerSecondSquared, 4000.0);
+            auto presentLevelOzoneState = buildSyntheticAtmosphereState(0.0, 0.0, 0.0, 0.0, 288.0, 0.0);
+            presentLevelOzoneState.atmosphericOxygenMassKilograms =
+                earthReferenceOxygenPartialPressurePascals *
+                (earthReferenceSurfaceAreaSquareMeters / earthReferenceSurfaceGravityMetersPerSecondSquared);
+            refreshDerivedAtmosphereState(presentLevelOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared,
+                                          earthReferenceSurfaceAreaSquareMeters, 288.0, 0.10);
+            const auto presentLevelOzoneOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+                presentLevelOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
+            const auto chappuisZero = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(0.0);
+            const auto chappuisThreeHundred = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(300.0);
 
             const auto vacuumSky = renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer,
                                                                   relief, daySunLayout, vacuumState, vacuumOptics);
@@ -2015,6 +2025,23 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                 offsetPatch.meanGreen, offsetPatch.meanBlue, maximumChannelDelta);
                 }
 
+                const bool chappuisOzoneOpticsActive =
+                    chappuisZero.x == 0.0f && chappuisZero.y == 0.0f && chappuisZero.z == 0.0f &&
+                    std::abs(chappuisThreeHundred.x - 0.024f) < 1.0e-6f &&
+                    std::abs(chappuisThreeHundred.y - 0.022f) < 1.0e-6f &&
+                    std::abs(chappuisThreeHundred.z - 0.0014f) < 1.0e-6f &&
+                    modernOptics.absorptionOpticalDepthAndSkyIrradianceBoost.x == 0.0f &&
+                    modernOptics.absorptionOpticalDepthAndSkyIrradianceBoost.y == 0.0f &&
+                    modernOptics.absorptionOpticalDepthAndSkyIrradianceBoost.z == 0.0f &&
+                    std::abs(presentLevelOzoneState.ozoneColumnDobsonUnits - 300.0) < 1.0e-9 &&
+                    std::abs(presentLevelOzoneOptics.absorptionOpticalDepthAndSkyIrradianceBoost.x - 0.024f) <
+                        1.0e-4f &&
+                    std::abs(presentLevelOzoneOptics.absorptionOpticalDepthAndSkyIrradianceBoost.y - 0.022f) <
+                        1.0e-4f &&
+                    std::abs(presentLevelOzoneOptics.absorptionOpticalDepthAndSkyIrradianceBoost.z - 0.0014f) <
+                        1.0e-4f &&
+                    presentLevelOzoneOptics.rayleighOpticalDepthAndMieAsymmetry.z > 0.0f;
+
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
@@ -2022,7 +2049,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                          shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
                          cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean &&
                          mountainHorizonCloudsSeamless && cloudAntiTilingDecorrelated &&
-                         halfResolutionSkyUpsamplingClean && froxelSubViewportAligned;
+                         halfResolutionSkyUpsamplingClean && froxelSubViewportAligned && chappuisOzoneOpticsActive;
             }
         }
         globeBuffers.release();

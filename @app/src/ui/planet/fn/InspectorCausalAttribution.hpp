@@ -66,6 +66,17 @@ namespace derivean::application::ui {
     }
     climateRows += row("Sand / Deflation", std::format("{} / {}", formatPercent(attribution.sandAccumulationPotential),
                                                        formatPercent(attribution.deflationLagPotential)));
+    climateRows +=
+        row("O₂ / Ozone (O₃)", std::format("{} · {:.1f} DU",
+                                           attribution.oxygenPartialPressurePascals > 0.0
+                                               ? formatAtmosphericPressure(attribution.oxygenPartialPressurePascals)
+                                               : std::string{"0 Pa"},
+                                           attribution.ozoneColumnDobsonUnits));
+    if (attribution.buriedOrganicCarbonMassKilograms > 0.0 || attribution.crustalOxidizedOxygenMassKilograms > 0.0) {
+        climateRows +=
+            row("Buried C / Oxid. O₂", std::format("{:.2e} / {:.2e} kg", attribution.buriedOrganicCarbonMassKilograms,
+                                                   attribution.crustalOxidizedOxygenMassKilograms));
+    }
 
     std::string tectonicRows;
     tectonicRows += row("Elevation (Macro / Flex / 3D)",
