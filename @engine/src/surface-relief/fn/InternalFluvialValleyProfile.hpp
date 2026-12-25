@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
+#include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -9,31 +10,31 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
 
 // Symmetric two-tap along-flow smoothing filter for trunk channels: breaks closed isotropic loops into elongated
 // meandering river corridors while collapsing C^2-smoothly to single-tap noise at divides and poles.
-[[nodiscard]] inline DualScalar evaluateAlongFlowFilteredTrunkNoise(const WarpedSpatialPoint& warpedPoint,
-                                                                    const WarpedSpatialPoint& flowTangent,
-                                                                    double flowWeight, glm::dvec2 flowWeightGradient,
-                                                                    std::uint64_t seed) noexcept {
+[[nodiscard]] inline DualScalar evaluateAlongFlowFilteredTrunkNoise(
+    const WarpedSpatialPoint& warpedPoint, const WarpedSpatialPoint& flowTangent, double flowWeight,
+    glm::dvec2 flowWeightGradient, std::uint64_t seed,
+    double trunkWavelengthMetersLocal = fluvialCanyon::trunkWavelengthMeters,
+    double inverseTrunkWavelengthLocal = fluvialCanyon::inverseTrunkWavelength) noexcept {
     const std::uint64_t trunkSeed = seed ^ fluvialCanyon::trunkSeedSalt;
     if (!(flowWeight > 0.0)) {
-        return sampleQuinticNoise(warpedPoint, fluvialCanyon::inverseTrunkWavelength, trunkSeed);
+        return sampleQuinticNoise(warpedPoint, inverseTrunkWavelengthLocal, trunkSeed);
     }
-    const double baseOffset = fluvialCanyon::trunkAlongFlowFilterRatio * fluvialCanyon::trunkWavelengthMeters;
+    const double baseOffset = fluvialCanyon::trunkAlongFlowFilterRatio * trunkWavelengthMetersLocal;
     const double offsetScale = baseOffset * flowWeight;
     const glm::dvec2 offsetGradient = baseOffset * flowWeightGradient;
-    const DualScalar positive =
-        sampleQuinticNoise(offsetByTangent(warpedPoint, flowTangent, offsetScale, offsetGradient),
-                           fluvialCanyon::inverseTrunkWavelength, trunkSeed);
+    const DualScalar positive = sampleQuinticNoise(
+        offsetByTangent(warpedPoint, flowTangent, offsetScale, offsetGradient), inverseTrunkWavelengthLocal, trunkSeed);
     const DualScalar negative =
         sampleQuinticNoise(offsetByTangent(warpedPoint, flowTangent, -offsetScale, -offsetGradient),
-                           fluvialCanyon::inverseTrunkWavelength, trunkSeed);
+                           inverseTrunkWavelengthLocal, trunkSeed);
     const DualScalar gain{0.5 + fluvialCanyon::trunkFilterVarianceGainDelta * flowWeight,
                           fluvialCanyon::trunkFilterVarianceGainDelta * flowWeightGradient};
     return gain * (positive + negative);
 }
 
 // Branchless 1D cross-section profile p(u) in [0, 1]: wide flat-floored humid floodplains (u < 0.42), focused narrow
-// terraced arid plateau canyons (effective half-width 0.08 with dead-flat intact mesa rims), and parabolic U-troughs
-// (Harbor 1992; Whipple & Tucker 1999; docs/credits.md).
+// terraced arid plateau canyons (effective half-width 0.08 with dead-flat intact mesa rims), and strengthened
+// parabolic glacial U-troughs (Harbor 1992; Whipple & Tucker 1999; docs/credits.md).
 [[nodiscard]] inline DualScalar evaluateValleyProfile(DualScalar distance, DualScalar aridRatio, double humidRatio,
                                                       double glacialRatio) noexcept {
     if (distance.value >= (glacialRatio > 0.0 ? fluvialCanyon::glacialWidthExpansionFactor
@@ -62,37 +63,12 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
     }
     const double scaled = distance.value * fluvialCanyon::inverseGlacialWidthExpansion;
     const double squared = scaled * scaled;
-    const double glacialValue = 0.25 * squared * (2.0 - squared) + 0.75 * squared * squared * (3.0 - 2.0 * squared);
+    // Broad flat U-trough floor transitioning steeply into glaciated walls (C^2 at s=0 and s=1).
+    const double glacialValue = 0.18 * squared * (2.0 - squared) + 0.82 * squared * squared * (3.0 - 2.0 * squared);
     const double glacialSlope =
-        (1.0 + 9.0 * squared) * (1.0 - squared) * scaled * fluvialCanyon::inverseGlacialWidthExpansion;
+        (0.72 + 9.84 * squared) * (1.0 - squared) * scaled * fluvialCanyon::inverseGlacialWidthExpansion;
     return {(1.0 - glacialRatio) * fluvialValue + glacialRatio * glacialValue,
             (1.0 - glacialRatio) * fluvialGradient + (glacialRatio * glacialSlope) * distance.gradientEastNorth};
-}
-
-[[nodiscard]] inline DualScalar evaluateStratigraphicCaprockBenchDelta(DualScalar combinedBench, DualScalar incised,
-                                                                       DualScalar dipNoise, double baseLevel,
-                                                                       bool hasNearbyWaterBaseLevel) noexcept {
-    if (!(combinedBench.value > 0.0)) {
-        return {};
-    }
-    const DualScalar fade = hasNearbyWaterBaseLevel
-                                ? smoothStep(fluvialCanyon::benchBaseLevelLowerMeters,
-                                             fluvialCanyon::benchBaseLevelUpperMeters, incised + (-baseLevel))
-                                : DualScalar{1.0, {0.0, 0.0}};
-    const DualScalar phase =
-        fluvialCanyon::benchPhaseRadiansPerMeter * (incised + fluvialCanyon::regionalDipAmplitudeMeters * dipNoise);
-    const double sine = std::sin(phase.value);
-    const double cosine = std::cos(phase.value);
-    const double sineSquared = sine * sine;
-    const double cosineSquared = cosine * cosine;
-    const double major = fluvialCanyon::majorBenchAmplitudeMeters;
-    const double minor = fluvialCanyon::minorBenchAmplitudeMeters;
-    return combinedBench * fade *
-           DualScalar{major * (sine + fluvialCanyon::majorHarmonicWeight * 2.0 * sine * cosine) +
-                          minor * (sine * (3.0 - 4.0 * sineSquared)),
-                      (major * (cosine + fluvialCanyon::majorHarmonicWeight * 2.0 * (cosineSquared - sineSquared)) +
-                       minor * (3.0 * cosine * (4.0 * cosineSquared - 3.0))) *
-                          phase.gradientEastNorth};
 }
 
 struct FluvialFlowMeanderFrame {
@@ -104,11 +80,10 @@ struct FluvialFlowMeanderFrame {
 };
 
 // Pole-free 3D meander warp stretched smoothly along downhill flow (vanishing smoothly across divides and poles).
-[[nodiscard]] inline FluvialFlowMeanderFrame buildFluvialFlowMeanderFrame(const SphericalTangentFrame& frame,
-                                                                          const WarpedSpatialPoint& worldPoint,
-                                                                          const QuinticLatticeBasis& warpBasis,
-                                                                          DualScalar dipNoise,
-                                                                          glm::dvec2 rawFlow) noexcept {
+[[nodiscard]] inline FluvialFlowMeanderFrame buildFluvialFlowMeanderFrame(
+    const SphericalTangentFrame& frame, const WarpedSpatialPoint& worldPoint, const QuinticLatticeBasis& warpBasis,
+    DualScalar dipNoise, glm::dvec2 rawFlow,
+    double trunkWavelengthMetersLocal = fluvialCanyon::trunkWavelengthMeters) noexcept {
     const DualScalar warpSecond = evaluateQuinticChannel(warpBasis, 4U, worldPoint);
     const DualScalar warpThird = 0.7071067811865475 * (dipNoise - warpSecond);
     const double flowSquared =
@@ -124,23 +99,22 @@ struct FluvialFlowMeanderFrame {
     const glm::dvec2 secondGradient = warpSecond.gradientEastNorth;
     const glm::dvec2 thirdGradient = warpThird.gradientEastNorth;
     const double warpScale = fluvialCanyon::domainWarpAmplitudeMeters;
-    const double stretch = fluvialCanyon::trunkFlowElongationMeters * flowWeight;
+    const double elongationMeters = fluvialCanyon::trunkFlowElongationRatio * trunkWavelengthMetersLocal;
+    const double stretch = elongationMeters * flowWeight;
     const WarpedSpatialPoint warpedPoint = offsetByTangent(
         {worldPoint.value + warpScale * glm::dvec3{dipNoise.value, warpSecond.value, warpThird.value},
          worldPoint.eastDerivative + warpScale * glm::dvec3{dipGradient.x, secondGradient.x, thirdGradient.x},
          worldPoint.northDerivative + warpScale * glm::dvec3{dipGradient.y, secondGradient.y, thirdGradient.y}},
         flowTangent, warpSecond.value * stretch,
-        secondGradient * stretch + (warpSecond.value * fluvialCanyon::trunkFlowElongationMeters) * flowWeightGradient);
+        secondGradient * stretch + (warpSecond.value * elongationMeters) * flowWeightGradient);
     return {warpedPoint, flowTangent, crossTangent, flowWeight, flowWeightGradient};
 }
 
-// Tier 2 dendritic herringbone tributaries (2,200 m) strictly gated by slope/aridity and trunk proximity.
-[[nodiscard]] inline DualScalar evaluateTributaryValleyCoupling(const FluvialFlowMeanderFrame& meander,
-                                                                DualScalar trunkPotential, DualScalar trunkDistance,
-                                                                DualScalar trunkProfile, DualScalar aridRatio,
-                                                                double humidRatio, double glacialRatio,
-                                                                double tributaryRegimeGate, std::uint64_t seed,
-                                                                DualScalar& sideDistanceOut) noexcept {
+// Tier 2 climate/structure-rotated dendritic & trellis tributaries with glacial hanging-valley attenuation (0.55x).
+[[nodiscard]] inline DualScalar evaluateTributaryValleyCoupling(
+    const FluvialFlowMeanderFrame& meander, DualScalar trunkPotential, DualScalar trunkDistance,
+    DualScalar trunkProfile, DualScalar aridRatio, double humidRatio, double glacialRatio, double tributaryRegimeGate,
+    double confluenceCosine, double confluenceSine, std::uint64_t seed, DualScalar& sideDistanceOut) noexcept {
     sideDistanceOut = {10.0, {0.0, 0.0}};
     if (!(trunkProfile.value > 0.0) || !(tributaryRegimeGate > 0.0) ||
         !(trunkDistance.value < fluvialCanyon::tributaryProximityFarDistance)) {
@@ -151,16 +125,14 @@ struct FluvialFlowMeanderFrame {
     const double inverseRoot = 1.0 / std::sqrt(signSquared);
     const double sideSign = trunkPotential.value * inverseRoot;
     const double sideScale = fluvialCanyon::tributaryFlowElongationMeters * meander.flowWeight;
-    const double sineScale = sideScale * fluvialCanyon::tributaryConfluenceSine;
+    const double sineScale = sideScale * confluenceSine;
     const WarpedSpatialPoint sidePoint = offsetByTangent(
-        offsetByTangent(meander.warpedPoint, meander.flowTangent, sideScale * fluvialCanyon::tributaryConfluenceCosine,
-                        (fluvialCanyon::tributaryFlowElongationMeters * fluvialCanyon::tributaryConfluenceCosine) *
-                            meander.flowWeightGradient),
+        offsetByTangent(meander.warpedPoint, meander.flowTangent, sideScale * confluenceCosine,
+                        (fluvialCanyon::tributaryFlowElongationMeters * confluenceCosine) * meander.flowWeightGradient),
         meander.crossTangent, sineScale * sideSign,
         (sineScale * fluvialCanyon::tributarySignSmoothingSquared * inverseRoot / signSquared) *
                 trunkPotential.gradientEastNorth +
-            (fluvialCanyon::tributaryFlowElongationMeters * fluvialCanyon::tributaryConfluenceSine * sideSign) *
-                meander.flowWeightGradient);
+            (fluvialCanyon::tributaryFlowElongationMeters * confluenceSine * sideSign) * meander.flowWeightGradient);
     const DualScalar sideNoise = sampleQuinticNoise(sidePoint, fluvialCanyon::inverseTributaryWavelength,
                                                     seed ^ fluvialCanyon::tributarySeedSalt);
     sideDistanceOut =
@@ -171,7 +143,8 @@ struct FluvialFlowMeanderFrame {
     }
     const DualScalar proximity = 1.0 - smoothStep(fluvialCanyon::tributaryProximityNearDistance,
                                                   fluvialCanyon::tributaryProximityFarDistance, trunkDistance);
-    return trunkProfile * (1.0 - (0.58 * tributaryRegimeGate) * proximity * (1.0 - sideProfile));
+    const double hangingValleyScale = 1.0 - (1.0 - fluvialCanyon::glacialHangingValleyTributaryRatio) * glacialRatio;
+    return trunkProfile * (1.0 - (0.58 * hangingValleyScale * tributaryRegimeGate) * proximity * (1.0 - sideProfile));
 }
 
 struct StreamPowerActivitySample {
@@ -203,8 +176,7 @@ struct AlluvialAggradationResult {
 };
 
 // Exact product-rule alluvial aggradation on humid flat valley floors applied BEFORE base-level head clamping and
-// incision; restricts damping to positive local tectonic relief via C1 f(T) = T^2 / (T + R) (exact 0 for T <= 0,
-// f'(T) in (0, 1)) so rift grabens, fault footwalls, and shield swales never lift into raised river viaducts.
+// incision; restricts damping to positive local tectonic relief via C1 f(T) = T^2 / (T + R) (exact 0 for T <= 0).
 [[nodiscard]] inline AlluvialAggradationResult evaluateAlluvialValleyFloorAggradation(
     DualScalar trunkDistance, ScalarSlopePair preAggradationActivity, glm::dvec2 unaggradedGradient,
     DualScalar localTectonic, DualScalar macroPlusBasin, double baseLevel, bool hasNearbyWaterBaseLevel,

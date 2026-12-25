@@ -15,8 +15,8 @@ inline constexpr std::size_t heightfieldVertexAttributeWords =
 inline constexpr std::size_t heightfieldPaddedElevationWords =
     (heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide + 3U) / 4U;
 // Word 0: chunk header (west, north, edge, encodedEdgeFlags).
-// Word 1: reserved header word (kept zero for single-stage transition layout compatibility).
-// Words 2..238: single-stage payload containing 19x19 padded elevations (1-cell ghost border for symmetric
+// Word 1: chunk-center geological strike (east, south) + safe-float packed 4x6-bit rock fabric weights + (coherence,
+// dip). Words 2..238: single-stage payload containing 19x19 padded elevations (1-cell ghost border for symmetric
 // central-difference normals), 17x17 temperatures, and 17x17 packed albedos.
 inline constexpr std::size_t heightfieldStageWords =
     heightfieldPaddedElevationWords + 2U * heightfieldVertexAttributeWords;

@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "regional-surface-geometry/fn/SampleSurfaceChunkGeologicalStructure.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -36,10 +37,10 @@ void commitContinuousHeightfieldRoofWords(
     CachedSurfaceChunkGeometry& output, glm::vec4 chunk,
     const std::array<float, continuousHeightfieldPaddedElevationCount + 3U>& primaryElevations,
     const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryTemperatures,
-    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos) {
+    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos, glm::vec4 geologicalStructureWord) {
     output.heightfieldRoofWords.reserve(heightfieldSurfaceChunkDrawWords);
     output.heightfieldRoofWords.push_back(chunk);
-    output.heightfieldRoofWords.emplace_back(0.0f, 0.0f, 0.0f, 0.0f);
+    output.heightfieldRoofWords.push_back(geologicalStructureWord);
     packScalarGridWords(output.heightfieldRoofWords, primaryElevations, heightfieldPaddedElevationWords);
     packScalarGridWords(output.heightfieldRoofWords, primaryTemperatures, heightfieldVertexAttributeWords);
     packScalarGridWords(output.heightfieldRoofWords, primaryAlbedos, heightfieldVertexAttributeWords);
@@ -193,7 +194,10 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         }
     }
 
-    commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
+    const glm::vec4 geologicalStructureWord =
+        buildSurfaceChunkGeologicalStructureWord(chunk, planetary, explorer, radiusMeters, hintTriangleIndex);
+    commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
+                                         geologicalStructureWord);
     if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid,
                                    &output.waterSurfaceHasDryShorelineVertex);

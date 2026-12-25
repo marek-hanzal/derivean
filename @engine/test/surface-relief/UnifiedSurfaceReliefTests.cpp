@@ -4,6 +4,7 @@
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
 #include "surface-relief/PureShallowWaterOceanPhysicsTests.hpp"
+#include "surface-relief/RealEarthGeomorphologyTests.hpp"
 #include "surface-relief/TectonicLandformTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -6348,7 +6349,8 @@ bool checkUnifiedSurfaceRelief() {
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
            checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
            checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runTectonicLandformTests() &&
-           runFluvialCanyonTests() && runCoastalAndAeolianTests() && runMultiscaleLandformIntegrationTests(**snapshot);
+           runFluvialCanyonTests() && runCoastalAndAeolianTests() &&
+           runMultiscaleLandformIntegrationTests(**snapshot) && runRealEarthGeomorphologyTests();
 }
 
 } // namespace derivean::engine::test

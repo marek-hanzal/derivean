@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -64,8 +65,7 @@ struct HeightfieldElevationTransitionDelta {
            replacementEntry.roofKind == SurfaceChunkRoofKind::Heightfield &&
            existingEntry.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
            replacementEntry.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
-           existingEntry.heightfieldRoofWords[0U] == replacementEntry.heightfieldRoofWords[0U] &&
-           existingEntry.heightfieldRoofWords[1U] == replacementEntry.heightfieldRoofWords[1U];
+           existingEntry.heightfieldRoofWords[0U] == replacementEntry.heightfieldRoofWords[0U];
 }
 
 [[nodiscard]] inline HeightfieldElevationTransitionDelta measureHeightfieldElevationTransition(
@@ -127,7 +127,7 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
         return;
     }
     destinationWords[0U] = targetWords[0U];
-    destinationWords[1U] = targetWords[1U];
+    destinationWords[1U] = blendPackedGeologicalStructureWords(sourceWords[1U], targetWords[1U], blendWeight);
     constexpr std::size_t vertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
     constexpr std::size_t stageBaseWord = 2U;
     constexpr std::size_t temperatureBaseWord = stageBaseWord + heightfieldPaddedElevationWords;

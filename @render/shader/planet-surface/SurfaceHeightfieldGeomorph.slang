@@ -55,7 +55,7 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
         0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), layout.radius,
         0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction),
         0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels),
-        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale));
+        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale), layout.geologicalStructure);
 }
 
 PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner, int2 firstCorner, int2 secondCorner,
@@ -83,7 +83,8 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
         lerp(fineSample.surfaceOpticalChannels,
              0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels), morphFactor),
         lerp(fineSample.mineralGrainScale, 0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale),
-             morphFactor));
+             morphFactor),
+        layout.geologicalStructure);
 }
 
 PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, uint coarseEdges,
@@ -122,7 +123,7 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
         layout.radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels,
-        cornerSample.mineralGrainScale);
+        cornerSample.mineralGrainScale, layout.geologicalStructure);
 }
 
 bool isFinerWaterClosingSkirtEdge(float chunkEdgeMeters, uint coarseEdges, uint skirtSide,

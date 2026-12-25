@@ -120,49 +120,17 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
         return {};
     }
 
-    const double radiusMeters = std::max(query.planetRadiusMeters, tectonicMinimumPlanetRadiusMeters);
-    const SphericalTangentFrame tangentFrame = buildSharedSphericalTangentFrame(query.unitDirection, radiusMeters);
-    const SphericalTangentVector worldPoint{tangentFrame.normalUnit * radiusMeters, tangentFrame.eastUnit,
-                                            tangentFrame.northUnit};
-    const glm::dvec2 rawStrike{query.principalStrikeEast, query.principalStrikeNorth};
-    const double strikeSquared = glm::dot(rawStrike, rawStrike);
-    const glm::dvec2 strike = std::isfinite(strikeSquared) && strikeSquared > 1.0e-18
-                                  ? rawStrike * (1.0 / std::sqrt(strikeSquared))
-                                  : glm::dvec2{1.0, 0.0};
-    const double rawCoherence =
-        std::isfinite(query.principalStrikeCoherence) ? unit(query.principalStrikeCoherence) : 1.0;
-    const double coherenceGate = ramp(tectonicStrikeCoherenceBounds, rawCoherence);
-    const double effectiveCoherence = coherenceGate * tangentFrame.polarDirectionGate;
-    const glm::dvec2 effectiveCoherenceGradient{0.0, coherenceGate * tangentFrame.polarDirectionGateNorthSlope};
-    const double polarity =
-        std::isfinite(query.scarpPolarityCrossStrike) ? std::clamp(query.scarpPolarityCrossStrike, -1.0, 1.0) : 0.0;
-    const SphericalTangentVector crossStrikeBase = tangentFrame.tangentVector(strike.y, -strike.x);
-    const double polarityScale = polarity * effectiveCoherence;
-    const glm::dvec2 polarityScaleGradient = polarity * effectiveCoherenceGradient;
-    const SphericalTangentVector polarityVector{
-        polarityScale * crossStrikeBase.value,
-        polarityScale * crossStrikeBase.eastDerivative + polarityScaleGradient.x * crossStrikeBase.value,
-        polarityScale * crossStrikeBase.northDerivative + polarityScaleGradient.y * crossStrikeBase.value};
-    const double inverseRegularizedMacro =
-        1.0 / std::sqrt(weights.macroGradientSquared + tectonicMacroSlopeRegularizationSquared);
-    const double safeGradientEast = std::isfinite(query.topographicGradientEast) ? query.topographicGradientEast : 0.0;
-    const double safeGradientNorth =
-        std::isfinite(query.topographicGradientNorth) ? query.topographicGradientNorth : 0.0;
-    const TectonicLocalFrame frame{worldPoint,
-                                   tangentFrame.tangentVector(strike.x, strike.y),
-                                   polarityVector,
-                                   tangentFrame.polarGatedTangentVector(safeGradientEast * inverseRegularizedMacro,
-                                                                        safeGradientNorth * inverseRegularizedMacro),
-                                   effectiveCoherence,
-                                   effectiveCoherenceGradient,
-                                   query.planetSeed != 0U ? query.planetSeed : tectonicDefaultSeedSalt};
+    const TectonicLocalFrame frame = buildTectonicLocalFrame(query, weights.macroGradientSquared);
+    const SphericalTangentVector& worldPoint = frame.worldPoint;
 
     double totalElevation = 0.0;
     double basinFloorOffsetMeters = 0.0;
+    glm::dvec2 basinFloorOffsetGradient{0.0, 0.0};
     glm::dvec2 totalGradient{0.0, 0.0};
     const auto accumulate = [&](double weight, const TectonicComponentContribution& contribution) noexcept {
         totalElevation += weight * contribution.elevationMeters;
         basinFloorOffsetMeters += weight * contribution.basinFloorOffsetMeters;
+        basinFloorOffsetGradient += weight * contribution.basinFloorOffsetGradientEastNorth;
         totalGradient += weight * contribution.gradientEastNorth;
         return contribution.activity;
     };
@@ -174,9 +142,12 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
     double alpineCrest = 0.0;
     ScalarTangentGradient orogenMassifMask{};
     if (weights.orogen > 0.0) {
+        const double biotWavelengthScale = evaluateBiotCrustalWavelengthScale(query.crustalThicknessMeters);
+        const ScalarTangentGradient provinceAmplitudeScale =
+            evaluateRegionalProvinceAmplitudeScale(worldPoint, frame.seed);
         const TectonicComponentContribution orogen = evaluateOrogenicFoldBelt(
             frame, ramp(tectonicGlacierSharpeningFraction, unit(process.equilibriumGlacierFraction)),
-            weights.subaerialAlpine, felsicCompetence);
+            weights.subaerialAlpine, felsicCompetence, biotWavelengthScale, provinceAmplitudeScale);
         alpineCrest = accumulate(weights.orogen, orogen);
         orogenMassifMask = orogen.activityMask;
     }
@@ -233,6 +204,7 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                            (0.45 + 0.55 * ramp(tectonicDamageBrecciaBounds, weights.effectiveDamage));
     return {.elevationDeltaMeters = totalElevation,
             .basinFloorOffsetMeters = basinFloorOffsetMeters,
+            .basinFloorOffsetGradientEastNorth = basinFloorOffsetGradient,
             .analyticalGradientEastNorth = totalGradient,
             .exposedBedrockBoost = static_cast<float>(unit(bedrock * weights.submergedScale)),
             .talusScreeHint = static_cast<float>(unit(talus * weights.subaerialScale)),

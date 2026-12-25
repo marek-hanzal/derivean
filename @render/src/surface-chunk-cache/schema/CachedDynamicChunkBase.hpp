@@ -36,6 +36,7 @@ struct CachedDynamicMagmaHeightfieldVertex {
 
 struct CachedDynamicChunkBase {
     glm::vec4 chunk{};
+    glm::vec4 geologicalStructureWord{};
     // 2x2 tangent-basis rotation mapping SWE patch (east, south) velocity to chart (east, south) velocity:
     // (dot(patchEast, explorer.east), dot(patchSouth, explorer.east),
     //  dot(patchEast, explorer.south), dot(patchSouth, explorer.south)).

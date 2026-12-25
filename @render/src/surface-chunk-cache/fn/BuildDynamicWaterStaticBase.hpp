@@ -98,7 +98,8 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
     }
     resetContinuousHeightfieldChunkOutput(staticPass->opaqueGeometry);
     commitContinuousHeightfieldRoofWords(staticPass->opaqueGeometry, chunk, staticPass->seabedElevations,
-                                         staticPass->seabedTemperatures, staticPass->seabedAlbedos);
+                                         staticPass->seabedTemperatures, staticPass->seabedAlbedos,
+                                         baseInOut.geologicalStructureWord);
     staticPass->opaqueGeometry.geometryRevision = allocateNextSurfaceChunkGeometryRevision();
     updateEstimatedSurfaceChunkBytes(staticPass->opaqueGeometry);
     staticPass->valid = true;
