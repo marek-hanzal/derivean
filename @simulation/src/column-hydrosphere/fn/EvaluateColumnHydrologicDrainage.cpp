@@ -1,6 +1,7 @@
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
@@ -31,51 +32,6 @@ void resizeDrainageSnapshot(ColumnHydrologicDrainageSnapshot& snapshot, std::uin
     snapshot.closedBasinEvaporiteIndex.assign(cellCount, 0.0f);
     snapshot.equilibriumSnowIceFraction.assign(cellCount, 0.0f);
     snapshot.equilibriumGlacierFraction.assign(cellCount, 0.0f);
-}
-
-void evaluateTerrestrialCryosphereEquilibrium(double surfaceTemperatureKelvin, double grossPrecipitationMetersPerSecond,
-                                              double potentialEvaporationMetersPerSecond,
-                                              float& equilibriumSnowIceFractionOut,
-                                              float& equilibriumGlacierFractionOut) noexcept {
-    if (!(grossPrecipitationMetersPerSecond > 0.0) ||
-        surfaceTemperatureKelvin >= cryosphereSnowfallTransitionUpperKelvin) {
-        equilibriumSnowIceFractionOut = 0.0f;
-        equilibriumGlacierFractionOut = 0.0f;
-        return;
-    }
-    const double snowfallFraction =
-        1.0 - math::evaluateSmoothStep(cryosphereSnowfallTransitionLowerKelvin, cryosphereSnowfallTransitionUpperKelvin,
-                                       surfaceTemperatureKelvin);
-    const double snowfallRate = grossPrecipitationMetersPerSecond * snowfallFraction;
-    if (!(snowfallRate > 0.0)) {
-        equilibriumSnowIceFractionOut = 0.0f;
-        equilibriumGlacierFractionOut = 0.0f;
-        return;
-    }
-
-    // Annual radiative/degree-day ablation (Hock 2003) + Clausius-Clapeyron sublimation + wind-scour floor.
-    const double meltExcessKelvin = std::max(0.0, surfaceTemperatureKelvin - cryosphereAnnualMeltOnsetKelvin);
-    const double meltRate = cryosphereDegreeDayMeltRateMetersPerSecondKelvin * meltExcessKelvin *
-                            math::evaluateSmoothStep(cryosphereAnnualMeltRampLowerKelvin,
-                                                     cryosphereAnnualMeltRampUpperKelvin, surfaceTemperatureKelvin);
-    const double totalAblationRate = std::max(0.0, potentialEvaporationMetersPerSecond) + meltRate +
-                                     cryosphereMechanicalAblationFloorMetersPerSecond;
-    const double massBalanceRatio = snowfallRate / totalAblationRate;
-
-    const double warmSnowCutoff =
-        1.0 - math::evaluateSmoothStep(seaIceFreezingOnsetTemperatureKelvin, cryosphereSnowfallTransitionUpperKelvin,
-                                       surfaceTemperatureKelvin);
-    const double snowFraction = std::clamp((massBalanceRatio / (massBalanceRatio + 0.50)) * warmSnowCutoff, 0.0, 1.0);
-    const double coldGlacierFactor =
-        1.0 - math::evaluateSmoothStep(cryosphereGlacierFullCoverTemperatureKelvin,
-                                       seaIceFreezingOnsetTemperatureKelvin, surfaceTemperatureKelvin);
-    const double firnSupplyFactor = snowfallRate / (snowfallRate + cryosphereFirnSupplyScaleMetersPerSecond);
-    const double rawGlacierFraction =
-        math::evaluateSmoothStep(0.80, 3.50, massBalanceRatio) * coldGlacierFactor * firnSupplyFactor;
-    const double glacierFraction = std::clamp(std::min(rawGlacierFraction, snowFraction), 0.0, 1.0);
-
-    equilibriumSnowIceFractionOut = static_cast<float>(snowFraction);
-    equilibriumGlacierFractionOut = static_cast<float>(glacierFraction);
 }
 
 } // namespace
@@ -219,9 +175,10 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(const planetCo
                 !(columns.waterMassKilograms[cellIndex] > 0.0) &&
                 columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
             if (hasActiveHydrology && subaerialSolidLand) {
-                evaluateTerrestrialCryosphereEquilibrium(columns.surfaceTemperatureKelvin[cellIndex], grossRate,
-                                                         potentialRate, snapshot.equilibriumSnowIceFraction[cellIndex],
-                                                         snapshot.equilibriumGlacierFraction[cellIndex]);
+                const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
+                    columns.surfaceTemperatureKelvin[cellIndex], grossRate, potentialRate);
+                snapshot.equilibriumSnowIceFraction[cellIndex] = cryosphere.equilibriumSnowIceFraction;
+                snapshot.equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
             }
         }
     }
