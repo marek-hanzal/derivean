@@ -5,6 +5,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -35,6 +36,9 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns, std::s
                 const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
                 const double oldRelaxedMass = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] /
                                               selfSnapshot.inverseAreaPerSquareMeter;
+                const double oldLithificationSediment =
+                    planetColumns::computeColumnSedimentMassKilograms(columns, columnIndex) *
+                    selfSnapshot.sedimentLithificationFraction;
 
                 const CellAdvectionTransferTotals totals =
                     gatherCellCrustalAdvectionTransfers(grid, columnIndex, workspace, edgeRiftOpeningFactor);
@@ -56,6 +60,38 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns, std::s
                 columns.cratonicKeelThicknessMeters[columnIndex] = std::clamp(
                     columns.cratonicKeelThicknessMeters[columnIndex] + totals.keelVolumeDeltaCubicMeters * inverseArea,
                     0.0, maximumCratonicKeelThicknessMeters);
+                columns.coarseSiliciclasticMassKilograms[columnIndex] =
+                    std::max(0.0, columns.coarseSiliciclasticMassKilograms[columnIndex] +
+                                      totals.coarseSiliciclasticDeltaKilograms);
+                columns.fineSiliciclasticMassKilograms[columnIndex] = std::max(
+                    0.0, columns.fineSiliciclasticMassKilograms[columnIndex] + totals.fineSiliciclasticDeltaKilograms);
+                columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
+                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] +
+                                      totals.crustCarbonateDeltaKilograms);
+                columns.evaporiteThicknessMeters[columnIndex] =
+                    std::clamp(columns.evaporiteThicknessMeters[columnIndex] +
+                                   totals.evaporiteVolumeDeltaCubicMeters * inverseArea,
+                               0.0, planetColumns::maximumEvaporiteThicknessMeters);
+                columns.maficVolcanicEdificeThicknessMeters[columnIndex] =
+                    std::clamp(columns.maficVolcanicEdificeThicknessMeters[columnIndex] +
+                                   totals.maficEdificeVolumeDeltaCubicMeters * inverseArea,
+                               0.0, planetColumns::maximumVolcanicEdificeThicknessMeters);
+                columns.felsicVolcanicEdificeThicknessMeters[columnIndex] =
+                    std::clamp(columns.felsicVolcanicEdificeThicknessMeters[columnIndex] +
+                                   totals.felsicEdificeVolumeDeltaCubicMeters * inverseArea,
+                               0.0, planetColumns::maximumVolcanicEdificeThicknessMeters);
+                columns.glacialErosionDepthMeters[columnIndex] =
+                    std::clamp(columns.glacialErosionDepthMeters[columnIndex] +
+                                   totals.glacialErosionVolumeDeltaCubicMeters * inverseArea,
+                               0.0, planetColumns::maximumGlacialErosionDepthMeters);
+                const double newSedimentMass = planetColumns::computeColumnSedimentMassKilograms(columns, columnIndex);
+                columns.sedimentLithificationFraction[columnIndex] =
+                    newSedimentMass > 0.0
+                        ? std::clamp((oldLithificationSediment + totals.lithificationSedimentDeltaKilograms) /
+                                         newSedimentMass,
+                                     0.0, 1.0)
+                        : 0.0;
+                planetColumns::clampColumnRockCycleBounds(columns, columnIndex);
 
                 const double currentLithosphere = selfSnapshot.lithosphereThicknessMeters;
                 const double minimumLithosphere = planetColumns::minimumLithosphereThicknessMeters;

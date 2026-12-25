@@ -1,5 +1,8 @@
 #pragma once
 
+#include "surface-relief/fn/InterpolateOceanWindWaveDecomposition.hpp"
+#include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
+#include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/schema/MultiscaleLandformEvaluation.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
@@ -98,6 +101,60 @@ namespace detail {
                           barycentricWeights[1U] * static_cast<double>(cellValues[vertexCellIndices[1U]]) +
                           barycentricWeights[2U] * static_cast<double>(cellValues[vertexCellIndices[2U]]),
                       0.0, 1.0);
+}
+
+struct ResolvedMultiscaleBaseContext {
+    SurfaceProcessPointSample processSample{};
+    bool hasNearbyWater = false;
+    double waterSurfaceElevationMeters = 0.0;
+    double wetWeightSum = 0.0;
+    double wetDomainWeight = 0.0;
+    double significantWaveHeightMeters = 0.0;
+};
+
+[[nodiscard]] inline ResolvedMultiscaleBaseContext resolveMultiscaleBaseContext(
+    const MultiscaleLandformReliefInputs& inputs, std::size_t cellCount,
+    SurfaceProcessPointSample* resolvedProcessSampleOut, bool* resolvedProcessSampleValidOut) noexcept {
+    ResolvedMultiscaleBaseContext context{};
+    const bool hasCornerDirections = inputs.vertexCellIndices[0U] < inputs.cellDirections.size() &&
+                                     inputs.vertexCellIndices[1U] < inputs.cellDirections.size() &&
+                                     inputs.vertexCellIndices[2U] < inputs.cellDirections.size();
+    std::array<glm::dvec3, 3U> cornerDirections{};
+    if (hasCornerDirections) {
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const auto& direction = inputs.cellDirections[inputs.vertexCellIndices[corner]];
+            cornerDirections[corner] = {direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+        }
+    }
+    const auto* directionPointer = hasCornerDirections ? &inputs.surfaceDirectionUnit : nullptr;
+    context.processSample =
+        inputs.cachedProcessCorners != nullptr
+            ? interpolateSurfaceProcessCornerSamples(*inputs.cachedProcessCorners, inputs.barycentricWeights, true,
+                                                     hasCornerDirections ? &cornerDirections : nullptr,
+                                                     directionPointer)
+            : interpolateSurfaceProcessPoint(*inputs.processFields, inputs.cellPlasticDamages, inputs.vertexCellIndices,
+                                             inputs.barycentricWeights, true, inputs.cellDirections, directionPointer);
+    if (resolvedProcessSampleOut != nullptr) {
+        *resolvedProcessSampleOut = context.processSample;
+    }
+    if (resolvedProcessSampleValidOut != nullptr) {
+        *resolvedProcessSampleValidOut = true;
+    }
+    if (inputs.hasAuthoritativeSurfaceWater && inputs.hydrosphere != nullptr &&
+        inputs.hydrosphere->cellWaterDepthMeters.size() == cellCount &&
+        inputs.hydrosphere->cellWaterSurfaceElevationMeters.size() == cellCount) {
+        const ResolvedHydrosphereWetBasin wetBasin =
+            resolveHydrosphereWetBasin(*inputs.hydrosphere, inputs.vertexCellIndices, inputs.barycentricWeights, false);
+        if (wetBasin.valid) {
+            context.hasNearbyWater = true;
+            context.waterSurfaceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;
+            context.wetWeightSum = wetBasin.wetWeightSum;
+            context.wetDomainWeight = wetBasin.wetDomainWeight;
+            context.significantWaveHeightMeters = interpolateWetCornerSignificantWaveHeightMeters(
+                *inputs.hydrosphere, inputs.vertexCellIndices, wetBasin.activeBasinWeights, wetBasin.wetWeightSum);
+        }
+    }
+    return context;
 }
 
 } // namespace detail

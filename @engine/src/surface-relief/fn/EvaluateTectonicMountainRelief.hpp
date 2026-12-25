@@ -53,21 +53,14 @@ struct ScalarTangentGradient {
                                                                             double coordinateZ,
                                                                             double inverseWavelengthMeters,
                                                                             std::uint64_t seedSalt) noexcept {
-    const double scaledX = coordinateX * inverseWavelengthMeters;
-    const double scaledY = coordinateY * inverseWavelengthMeters;
-    const double scaledZ = coordinateZ * inverseWavelengthMeters;
-    const double floorX = std::floor(scaledX);
-    const double floorY = std::floor(scaledY);
-    const double floorZ = std::floor(scaledZ);
-    const double fractionX = scaledX - floorX;
-    const double fractionY = scaledY - floorY;
-    const double fractionZ = scaledZ - floorZ;
+    const double scaledX = coordinateX * inverseWavelengthMeters, scaledY = coordinateY * inverseWavelengthMeters,
+                 scaledZ = coordinateZ * inverseWavelengthMeters;
+    const double floorX = std::floor(scaledX), floorY = std::floor(scaledY), floorZ = std::floor(scaledZ);
+    const double fractionX = scaledX - floorX, fractionY = scaledY - floorY, fractionZ = scaledZ - floorZ;
     const auto fade = [](double value) noexcept -> double {
         return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
     };
-    const double fadeX = fade(fractionX);
-    const double fadeY = fade(fractionY);
-    const double fadeZ = fade(fractionZ);
+    const double fadeX = fade(fractionX), fadeY = fade(fractionY), fadeZ = fade(fractionZ);
 
     const std::uint32_t saltLow = static_cast<std::uint32_t>(seedSalt);
     const std::uint32_t saltHigh = static_cast<std::uint32_t>(seedSalt >> 32U);
@@ -113,10 +106,7 @@ struct ScalarTangentGradient {
         return mixCorner(mixX0, mixX1, fadeY);
     };
 
-    double differenceX0 = 0.0;
-    double differenceY0 = 0.0;
-    double differenceX1 = 0.0;
-    double differenceY1 = 0.0;
+    double differenceX0 = 0.0, differenceY0 = 0.0, differenceX1 = 0.0, differenceY1 = 0.0;
     const CornerBlend sliceZero = sampleSlice(hashZ0, fractionZ, differenceX0, differenceY0);
     const CornerBlend sliceOne = sampleSlice(hashZ1, fractionZ - 1.0, differenceX1, differenceY1);
     const CornerBlend blended = mixCorner(sliceZero, sliceOne, fadeZ);
@@ -190,6 +180,38 @@ struct ScalarTangentGradient {
     const double gain = 1.0 + gainDelta * effectiveCoherence;
     return {gain * weightedValue,
             gain * weightedTangentGradient + (gainDelta * weightedValue) * effectiveCoherenceGradient};
+}
+
+// Two-tap symmetric along-strike elongation filter for meso/sub-ridge octaves: 100% invariant under strikeAxis ->
+// -strikeAxis, exact spherical Christoffel derivatives, and C^2 smooth reduction to isotropic at coherence -> 0.
+[[nodiscard]] inline ScalarTangentGradient evaluateTwoTapStrikeAlignedNoise(
+    const SphericalTangentVector& point, double wavelengthMeters, double inverseWavelengthMeters,
+    const SphericalTangentVector& strikeAxis, double effectiveCoherence, glm::dvec2 effectiveCoherenceGradient,
+    std::uint64_t seedSalt) noexcept {
+    if (!(effectiveCoherence > 0.0)) {
+        return evaluateProjectedQuinticNoise(point, inverseWavelengthMeters, seedSalt);
+    }
+    constexpr double halfOffsetRatio = 0.44;
+    constexpr double coherenceGainDelta = 0.32;
+    const double baseOffset = halfOffsetRatio * wavelengthMeters;
+    const glm::dvec3 delta = (baseOffset * effectiveCoherence) * strikeAxis.value;
+    const NoiseValueAndGradient positive = evaluateQuinticNoiseWithGradient(
+        point.value.x + delta.x, point.value.y + delta.y, point.value.z + delta.z, inverseWavelengthMeters, seedSalt);
+    const NoiseValueAndGradient negative = evaluateQuinticNoiseWithGradient(
+        point.value.x - delta.x, point.value.y - delta.y, point.value.z - delta.z, inverseWavelengthMeters, seedSalt);
+    const double averageValue = 0.5 * (positive.value + negative.value);
+    const glm::dvec3 sumGradient = 0.5 * (positive.gradientPerMeter + negative.gradientPerMeter);
+    const glm::dvec3 differenceGradient = (0.5 * baseOffset) * (positive.gradientPerMeter - negative.gradientPerMeter);
+    const double strikeDifferenceProjection = glm::dot(differenceGradient, strikeAxis.value);
+    const glm::dvec2 tangentGradient{glm::dot(sumGradient, point.eastDerivative) +
+                                         effectiveCoherence * glm::dot(differenceGradient, strikeAxis.eastDerivative) +
+                                         strikeDifferenceProjection * effectiveCoherenceGradient.x,
+                                     glm::dot(sumGradient, point.northDerivative) +
+                                         effectiveCoherence * glm::dot(differenceGradient, strikeAxis.northDerivative) +
+                                         strikeDifferenceProjection * effectiveCoherenceGradient.y};
+    const double gain = 1.0 + coherenceGainDelta * effectiveCoherence;
+    return {gain * averageValue,
+            gain * tangentGradient + (coherenceGainDelta * averageValue) * effectiveCoherenceGradient};
 }
 
 // Exact C-infinity hybrid Lorentzian + rational-exponential faceted ridge crease in (0, 1] for crisp sustained alpine

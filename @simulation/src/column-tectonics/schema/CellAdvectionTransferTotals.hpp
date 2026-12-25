@@ -13,6 +13,14 @@ struct CellAdvectionTransferTotals {
     double keelVolumeDeltaCubicMeters = 0.0;
     double ageMassDeltaKilogramSeconds = 0.0;
     double relaxedMassDeltaKilograms = 0.0;
+    double coarseSiliciclasticDeltaKilograms = 0.0;
+    double fineSiliciclasticDeltaKilograms = 0.0;
+    double crustCarbonateDeltaKilograms = 0.0;
+    double lithificationSedimentDeltaKilograms = 0.0;
+    double evaporiteVolumeDeltaCubicMeters = 0.0;
+    double maficEdificeVolumeDeltaCubicMeters = 0.0;
+    double felsicEdificeVolumeDeltaCubicMeters = 0.0;
+    double glacialErosionVolumeDeltaCubicMeters = 0.0;
     double lithosphereSquaredAreaDeltaCubicMetersSquared = 0.0;
     double totalLithosphereInflowAreaSquareMeters = 0.0;
     double netOutflowAreaSquareMeters = 0.0;

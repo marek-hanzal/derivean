@@ -25,7 +25,31 @@ inline constexpr glm::vec3 aridLimestoneBuffStrataAlbedoRgb{0.46f, 0.39f, 0.29f}
 inline constexpr float aridSandstoneOchreRoughness = 0.86f;
 inline constexpr float aridSandstoneOchreGrainScale = 0.25f;
 
-inline constexpr glm::vec3 weatheredCoastalCliffAlbedoRgb{0.14f, 0.145f, 0.155f};
+// Additional USGS Spectral Library v7 (Kokaly et al. 2017) rock-cycle sedimentary, volcanic, and alpine anchors.
+inline constexpr glm::vec3 redbedSandstoneAlbedoRgb{0.48f, 0.20f, 0.11f};
+inline constexpr glm::vec3 buffQuartzSandstoneAlbedoRgb{0.54f, 0.45f, 0.31f};
+inline constexpr glm::vec3 aridVariegatedShaleAlbedoRgb{0.31f, 0.22f, 0.19f};
+inline constexpr glm::vec3 humidDarkShaleAlbedoRgb{0.14f, 0.145f, 0.15f};
+inline constexpr float sedimentaryShaleRoughness = 0.84f;
+inline constexpr float sedimentaryShaleGrainScale = 0.20f;
+inline constexpr glm::vec3 paleLimestoneChalkAlbedoRgb{0.62f, 0.60f, 0.54f};
+inline constexpr glm::vec3 weatheredKarstLimestoneAlbedoRgb{0.44f, 0.45f, 0.46f};
+inline constexpr float limestoneBedrockRoughness = 0.78f;
+inline constexpr float limestoneBedrockGrainScale = 0.28f;
+inline constexpr glm::vec3 evaporiteSaltPolygonAlbedoRgb{0.76f, 0.74f, 0.70f};
+inline constexpr float evaporiteSaltPolygonMinimumRoughness = 0.42f;
+inline constexpr float evaporiteSaltPolygonMaximumRoughness = 0.58f;
+inline constexpr glm::vec3 alpineLeucograniteAlbedoRgb{0.34f, 0.35f, 0.37f};
+inline constexpr glm::vec3 glacialMoraineFlourAlbedoRgb{0.30f, 0.31f, 0.32f};
+inline constexpr float glacialMoraineRoughness = 0.85f;
+inline constexpr float glacialMoraineGrainScale = 0.58f;
+inline constexpr glm::vec3 oxidizedBasaltScoriaAlbedoRgb{0.18f, 0.09f, 0.07f};
+inline constexpr glm::vec3 andesiticTuffAlbedoRgb{0.28f, 0.27f, 0.26f};
+inline constexpr float volcanicScoriaRoughness = 0.90f;
+inline constexpr float volcanicScoriaGrainScale = 0.72f;
+
+inline constexpr float seaCliffSaltSprayAlbedoMultiplier = 0.90f;
+inline constexpr float shorePlatformWetSplashAlbedoMultiplier = 0.72f;
 
 inline constexpr glm::vec3 quartzArkosicSandAlbedoRgb{0.54f, 0.44f, 0.30f};
 inline constexpr float quartzArkosicSandRoughness = 0.88f;
@@ -40,7 +64,6 @@ inline constexpr float humidAlluvialLoamRoughness = 0.74f;
 inline constexpr float humidAlluvialLoamGrainScale = 0.22f;
 
 inline constexpr glm::vec3 aridEvaporitePlayaAlbedoRgb{0.68f, 0.655f, 0.615f};
-inline constexpr float aridEvaporitePlayaRoughness = 0.52f;
 inline constexpr float aridEvaporitePlayaGrainScale = 0.05f;
 
 inline constexpr glm::vec3 deflationIronLagAlbedoRgb{0.135f, 0.108f, 0.092f};

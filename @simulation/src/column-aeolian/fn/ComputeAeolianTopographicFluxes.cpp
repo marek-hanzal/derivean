@@ -138,6 +138,12 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                                                ? (maximumDonorMass / outgoingSilicateMass)
                                                : (maximumDonorMass > 0.0 ? 1.0 : 0.0);
                 workspace.cellDonorLimiter[cellIndex] = massLimiter;
+                const double totalLimitedOutgoing = outgoingSilicateMass * massLimiter;
+                const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
+                                                           columns.fineSiliciclasticMassKilograms[cellIndex],
+                                                       silicateMass);
+                workspace.cellDonorCoverStripRatio[cellIndex] =
+                    totalLimitedOutgoing > 0.0 ? std::clamp(donorCoverMass / totalLimitedOutgoing, 0.0, 1.0) : 0.0;
 
                 double donorSurfaceSpecificEnthalpy = 0.0;
                 if (outgoingSilicateMass > 0.0 && massLimiter > 0.0 && silicateMass > 0.0) {

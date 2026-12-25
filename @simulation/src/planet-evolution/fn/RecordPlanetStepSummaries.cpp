@@ -98,14 +98,19 @@ void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummar
 void accumulateErosionSummary(columnErosion::ColumnErosionStepSummary& destination,
                               const columnErosion::ColumnErosionStepSummary& increment) noexcept {
     destination.fluvialTransportedCrustMassKilograms += increment.fluvialTransportedCrustMassKilograms;
+    destination.glacialTransportedCrustMassKilograms += increment.glacialTransportedCrustMassKilograms;
     destination.coastalTransportedCrustMassKilograms += increment.coastalTransportedCrustMassKilograms;
     destination.transportedCrustMassKilograms += increment.transportedCrustMassKilograms;
     destination.maximumFluvialIncisionDepthMeters =
         std::max(destination.maximumFluvialIncisionDepthMeters, increment.maximumFluvialIncisionDepthMeters);
+    destination.maximumGlacialOverdeepeningMeters =
+        std::max(destination.maximumGlacialOverdeepeningMeters, increment.maximumGlacialOverdeepeningMeters);
     destination.maximumCoastalRetreatMeters =
         std::max(destination.maximumCoastalRetreatMeters, increment.maximumCoastalRetreatMeters);
     destination.activeFluvialColumnCount =
         std::max(destination.activeFluvialColumnCount, increment.activeFluvialColumnCount);
+    destination.activeGlacialColumnCount =
+        std::max(destination.activeGlacialColumnCount, increment.activeGlacialColumnCount);
     destination.activeCoastalEdgeCount = std::max(destination.activeCoastalEdgeCount, increment.activeCoastalEdgeCount);
 }
 

@@ -38,6 +38,8 @@ int runOceanWindWaveIntegrationTests();
 int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
 int runPlanetColumnsSecularTests();
+int runRockCycleAndGlacialCoreTests();
+int runRockCycleAndGlacialIntegrationTests();
 int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
@@ -94,6 +96,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},
+    {.name = "rockCycleAndGlacial",
+     .core = runRockCycleAndGlacialCoreTests,
+     .integration = runRockCycleAndGlacialIntegrationTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},

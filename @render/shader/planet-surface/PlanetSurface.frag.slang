@@ -49,8 +49,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
-    const float3 resolvedMacroNormal = resolveEdgePreservingRockMacroNormal(surfaceNormal);
-    const float3 solidMacroNormal = resolvedMacroNormal;
+    const float3 solidMacroNormal = resolveEdgePreservingRockMacroNormal(surfaceNormal);
 
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -62,10 +61,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float horizonFraction = hasSolarDisc ?
         evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUp) :
         (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
-    const float solarEclipseVisibility =
-        (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
-            ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
-            : 1.0;
+    const float solarEclipseVisibility = (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
+        ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
+        : 1.0;
     const float rawSolarFacing = dot(solidMacroNormal, sunDirection);
     const float solarFacing = saturate(rawSolarFacing);
 
@@ -173,12 +171,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         resolvedOpticalChannels.y *= 1.0 - smoothstep(0.15, 0.35, shadowOriginElevationMeters - surfaceElevationMeters);
         const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
-            verticalFootprintMeters, resolvedMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
-            resolvedOpticalChannels, mineralGrainScale);
+            verticalFootprintMeters, solidMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
+            resolvedOpticalChannels, mineralGrainScale, input.geologicalStructure);
         const float3 solidSurfaceAlbedo = resolveSolidSurfaceAlbedoWithMicroSnow(
             baseSurfaceAlbedo, microRelief, resolvedOpticalChannels, waterWeight);
         reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-            solidSurfaceAlbedo, microRelief.perturbedNormalUnit, resolvedMacroNormal, viewDirectionUnit,
+            solidSurfaceAlbedo, microRelief.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
             resolvedOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
             diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
             directMoonIrradianceOverPi, flashlightSample, daylightEnabled);

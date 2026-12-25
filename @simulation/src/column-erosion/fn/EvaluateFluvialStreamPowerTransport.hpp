@@ -18,6 +18,7 @@ struct FluvialTransportStepResult {
     double transportedCrustMassKilograms = 0.0;
     double maximumIncisionDepthMeters = 0.0;
     std::uint32_t activeColumnCount = 0U;
+    bool ranFluvialSweep = false;
 };
 
 // Operator 1: Strictly mass- and energy-conserving Whipple-Tucker (1999) stream-power incision with Yuan et al. (2019)

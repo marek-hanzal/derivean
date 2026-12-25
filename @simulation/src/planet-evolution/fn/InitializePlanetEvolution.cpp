@@ -1,6 +1,7 @@
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
@@ -72,6 +73,10 @@ std::expected<planetColumns::PlanetColumns, std::string> initializePlanetColumns
                                                                              meanMantleTemperature);
             columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravityMetersPerSecondSquared,
                                                             totalSurfaceAreaSquareMeters, meanSurfaceTemperature);
+        }
+        if (columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0) {
+            columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(
+                columns, columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms, 0.0, 0.0);
         }
     }
 

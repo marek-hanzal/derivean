@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
@@ -69,7 +70,8 @@ void commitContinuousHeightfieldRoofWords(
     CachedSurfaceChunkGeometry& output, glm::vec4 chunk,
     const std::array<float, continuousHeightfieldPaddedElevationCount + 3U>& primaryElevations,
     const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryTemperatures,
-    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos);
+    const std::array<float, continuousHeightfieldVertexCount + 3U>& primaryAlbedos,
+    glm::vec4 geologicalStructureWord = neutralPackedGeologicalStructureWord());
 
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
                                     const engine::surfaceExplorer::SurfaceRelief& relief,

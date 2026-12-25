@@ -16,6 +16,7 @@ struct FluvialCanyonSample {
     float riparianWetnessBoost = 0.0f;
     float alluvialFloorWeight = 0.0f;
     float talusApronWeight = 0.0f;
+    float sedimentaryBedResistance = 0.5f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

@@ -76,7 +76,7 @@ inline void bakeDynamicWaterHeightfieldFromStaticBase(
         output.omitOpaqueRoofPass = false;
         output.roofKind = SurfaceChunkRoofKind::Heightfield;
         commitContinuousHeightfieldRoofWords(output, base.chunk, staticPass.seabedElevations, patchedTemperatures,
-                                             patchedAlbedos);
+                                             patchedAlbedos, base.geologicalStructureWord);
     } else if (omitCachedStaticOpaquePass) {
         output.roofKind = SurfaceChunkRoofKind::Uniform;
         output.omitOpaqueRoofPass = true;

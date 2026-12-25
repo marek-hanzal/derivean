@@ -200,7 +200,8 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
         }
     }
 
-    commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
+    commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
+                                         base.geologicalStructureWord);
     updateEstimatedSurfaceChunkBytes(output);
 }
 

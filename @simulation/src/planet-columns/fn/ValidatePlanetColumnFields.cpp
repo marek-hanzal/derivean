@@ -46,10 +46,37 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         return false;
     }
 
+    const double silicateCrustMassKilograms =
+        columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
+    const double siliciclasticSubPartitionLimitKilograms =
+        silicateCrustMassKilograms + 1.0e-9 * std::max(silicateCrustMassKilograms, 1.0);
     const bool fieldsValid =
         std::isfinite(columns.mantleMassKilograms[columnIndex]) && (columns.mantleMassKilograms[columnIndex] > 0.0) &&
         std::isfinite(columns.basaltMassKilograms[columnIndex]) && columns.basaltMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.felsicMassKilograms[columnIndex]) && columns.felsicMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.coarseSiliciclasticMassKilograms[columnIndex]) &&
+        columns.coarseSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.fineSiliciclasticMassKilograms[columnIndex]) &&
+        columns.fineSiliciclasticMassKilograms[columnIndex] >= 0.0 &&
+        (columns.coarseSiliciclasticMassKilograms[columnIndex] + columns.fineSiliciclasticMassKilograms[columnIndex]) <=
+            siliciclasticSubPartitionLimitKilograms &&
+        std::isfinite(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) &&
+        columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.evaporiteThicknessMeters[columnIndex]) &&
+        columns.evaporiteThicknessMeters[columnIndex] >= 0.0 &&
+        columns.evaporiteThicknessMeters[columnIndex] <= maximumEvaporiteThicknessMeters &&
+        std::isfinite(columns.sedimentLithificationFraction[columnIndex]) &&
+        columns.sedimentLithificationFraction[columnIndex] >= 0.0 &&
+        columns.sedimentLithificationFraction[columnIndex] <= 1.0 &&
+        std::isfinite(columns.maficVolcanicEdificeThicknessMeters[columnIndex]) &&
+        columns.maficVolcanicEdificeThicknessMeters[columnIndex] >= 0.0 &&
+        columns.maficVolcanicEdificeThicknessMeters[columnIndex] <= maximumVolcanicEdificeThicknessMeters &&
+        std::isfinite(columns.felsicVolcanicEdificeThicknessMeters[columnIndex]) &&
+        columns.felsicVolcanicEdificeThicknessMeters[columnIndex] >= 0.0 &&
+        columns.felsicVolcanicEdificeThicknessMeters[columnIndex] <= maximumVolcanicEdificeThicknessMeters &&
+        std::isfinite(columns.glacialErosionDepthMeters[columnIndex]) &&
+        columns.glacialErosionDepthMeters[columnIndex] >= 0.0 &&
+        columns.glacialErosionDepthMeters[columnIndex] <= maximumGlacialErosionDepthMeters &&
         std::isfinite(columns.surfaceIronMassKilograms[columnIndex]) &&
         columns.surfaceIronMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.waterMassKilograms[columnIndex]) && columns.waterMassKilograms[columnIndex] >= 0.0 &&

@@ -70,6 +70,10 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
     const double nitrogenDrift = std::abs(
         (afterBalance.totalConservedNitrogenMassKilograms - beforeBalance.totalConservedNitrogenMassKilograms) +
         escapedNitrogenDelta - bolideNitrogenDelta);
+    const double spatialCarbonateDrift =
+        std::abs(afterBalance.spatialCrustCarbonateMassKilograms - afterBalance.crustCarbonateMassKilograms);
+    const double spatialCarbonateScale =
+        std::max({afterBalance.crustCarbonateMassKilograms, afterBalance.spatialCrustCarbonateMassKilograms, 1.0});
     const double totalAtmosphericEscapedMassDelta =
         escapedWaterDelta + escapedCarbonDioxideDelta + escapedNitrogenDelta + escapedSilicateVaporDelta;
     const double massDriftKilograms = std::abs(
@@ -87,11 +91,13 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
                 std::max({beforeBalance.totalConservedCarbonDioxideMassKilograms, bolideCarbonDioxideDelta, 1.0}) ||
         nitrogenDrift > massConservationRelativeTolerance *
                             std::max({beforeBalance.totalConservedNitrogenMassKilograms, bolideNitrogenDelta, 1.0}) ||
+        spatialCarbonateDrift > massConservationRelativeTolerance * spatialCarbonateScale ||
         massDriftKilograms > massConservationRelativeTolerance * massScaleKilograms) {
         return std::unexpected(std::format(
             "Constituent mass conservation violated: core={:.3e} iron={:.3e} silicate={:.3e} water={:.3e} co2={:.3e} "
-            "n2={:.3e} total={:.3e} kg",
-            coreDrift, ironDrift, silicateDrift, waterDrift, carbonDioxideDrift, nitrogenDrift, massDriftKilograms));
+            "n2={:.3e} spatialCarbonate={:.3e} total={:.3e} kg",
+            coreDrift, ironDrift, silicateDrift, waterDrift, carbonDioxideDrift, nitrogenDrift, spatialCarbonateDrift,
+            massDriftKilograms));
     }
     return totalAtmosphericEscapedMassDelta;
 }

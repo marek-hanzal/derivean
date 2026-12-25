@@ -37,6 +37,8 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 const double solidAngle = solidAngles[columnIndex];
                 world::accumulate(accumulator.waterMass, columns.waterMassKilograms[columnIndex]);
                 world::accumulate(accumulator.surfaceIceMass, columns.surfaceIceMassKilograms[columnIndex]);
+                world::accumulate(accumulator.spatialCrustCarbonateMass,
+                                  columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
                 world::accumulate(accumulator.weightedSeaIceSolidAngle,
                                   solidAngle * columns.surfaceIceFraction[columnIndex]);
                 world::accumulate(accumulator.mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);

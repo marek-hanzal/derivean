@@ -2,6 +2,8 @@
 
 #include "column-erosion/fn/EvaluateCoastalWaveAbrasion.hpp"
 #include "column-erosion/fn/EvaluateFluvialStreamPowerTransport.hpp"
+#include "column-erosion/fn/EvaluateGlacialAbrasionTransport.hpp"
+#include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -32,6 +34,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
     if (!atmosphereActive && !climateContext.valid) {
+        evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue);
         return summary;
     }
 
@@ -48,13 +51,28 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    bool ranFluvialSweep = false;
     if (climateContext.valid) {
         const FluvialTransportStepResult fluvial = evaluateFluvialStreamPowerTransport(
             columns, *compactGeometry, climateContext, durationSeconds, cellChunkSize, workspace, workQueue);
+        ranFluvialSweep = fluvial.ranFluvialSweep;
         summary.fluvialTransportedCrustMassKilograms = fluvial.transportedCrustMassKilograms;
         summary.maximumFluvialIncisionDepthMeters = fluvial.maximumIncisionDepthMeters;
         summary.activeFluvialColumnCount = fluvial.activeColumnCount;
         if (fluvial.transportedCrustMassKilograms > 0.0) {
+            planetColumns::computeColumnIsostasy(columns, workQueue);
+        }
+
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Column surface erosion cancelled");
+        }
+
+        const GlacialTransportStepResult glacial = evaluateGlacialAbrasionTransport(
+            columns, *compactGeometry, climateContext, durationSeconds, cellChunkSize, workspace, workQueue);
+        summary.glacialTransportedCrustMassKilograms = glacial.transportedCrustMassKilograms;
+        summary.maximumGlacialOverdeepeningMeters = glacial.maximumOverdeepeningMeters;
+        summary.activeGlacialColumnCount = glacial.activeColumnCount;
+        if (glacial.transportedCrustMassKilograms > 0.0) {
             planetColumns::computeColumnIsostasy(columns, workQueue);
         }
     }
@@ -76,8 +94,10 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         }
     }
 
-    summary.transportedCrustMassKilograms =
-        summary.fluvialTransportedCrustMassKilograms + summary.coastalTransportedCrustMassKilograms;
+    evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue);
+    summary.transportedCrustMassKilograms = summary.fluvialTransportedCrustMassKilograms +
+                                            summary.glacialTransportedCrustMassKilograms +
+                                            summary.coastalTransportedCrustMassKilograms;
     return summary;
 }
 

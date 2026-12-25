@@ -57,13 +57,11 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 // Couples multiscale landform surface-exposure weights (talus scree, fracture breccia, alluvial valley floors,
 // lithology-matched coastal/dune sand, and rocky wave-cut shore platforms) into geological albedo & micro-optics.
-inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOpticsQuery& query,
-                                                   const glm::vec3& baseBedrockAlbedo, double baseBedrockGrainScale,
-                                                   const glm::vec3& waveSortedSandAlbedo,
-                                                   double waveSortedSandRoughness, const glm::vec3& humidLoamTarget,
-                                                   glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
-                                                   double& surfaceGrainScaleInOut,
-                                                   double& exposedBedrockStrataInOut) noexcept {
+inline void applyMultiscaleLandformSubaerialOptics(
+    const GeologicalSurfaceOpticsQuery& query, const glm::vec3& baseBedrockAlbedo, const glm::vec3& cliffBedrockAlbedo,
+    double baseBedrockGrainScale, const glm::vec3& waveSortedSandAlbedo, double waveSortedSandRoughness,
+    const glm::vec3& humidLoamTarget, glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
+    double& surfaceGrainScaleInOut, double& exposedBedrockStrataInOut) noexcept {
     const MultiscaleLandformEvaluation& landform = query.landform;
     const double talusWeight = std::clamp(static_cast<double>(landform.talusApronWeight), 0.0, 1.0);
     const double brecciaWeight = std::clamp(static_cast<double>(landform.fractureBrecciaWeight), 0.0, 1.0);
@@ -104,11 +102,11 @@ inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOptics
         exposedBedrockStrataInOut *= (1.0 - 0.85 * sandOverlayWeight);
     }
 
-    // Dark weathered coastal sea cliffs and wave-cut shore platforms strip regolith/sand to dark slate/basalt bedrock;
-    // coastal swash wet darkening runs once downstream in applyOceanAndSeaIceSurfaceOverlay.
+    // Lithology-preserving coastal sea cliffs and wave-cut shore platforms: strip regolith/sand to local bedrock with
+    // gentle salt-spray darkening (so carbonate cliffs stay bright chalky white, sandstone stays ochre/red, and basalt
+    // stays dark charcoal); swash wet darkening runs once downstream in applyOceanAndSeaIceSurfaceOverlay.
     if (seaCliffWeight > 1.0e-4) {
-        const glm::vec3 weatheredCliffTarget =
-            glm::min(weatheredCoastalCliffAlbedoRgb, baseBedrockAlbedo * 0.92f + glm::vec3{0.03f});
+        const glm::vec3 weatheredCliffTarget = cliffBedrockAlbedo * seaCliffSaltSprayAlbedoMultiplier;
         const double blend = 0.78 * seaCliffWeight;
         surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, weatheredCliffTarget, static_cast<float>(blend));
         surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.76, 0.65 * seaCliffWeight);
@@ -116,7 +114,7 @@ inline void applyMultiscaleLandformSubaerialOptics(const GeologicalSurfaceOptics
         exposedBedrockStrataInOut = std::max(exposedBedrockStrataInOut, 0.90 * seaCliffWeight);
     }
     if (shorePlatformWeight > 1.0e-4) {
-        const glm::vec3 splashBaseAlbedo = glm::min(baseBedrockAlbedo * 0.72f, weatheredCoastalCliffAlbedoRgb * 0.78f);
+        const glm::vec3 splashBaseAlbedo = cliffBedrockAlbedo * shorePlatformWetSplashAlbedoMultiplier;
         surfaceAlbedoInOut =
             glm::mix(surfaceAlbedoInOut, splashBaseAlbedo, static_cast<float>(0.88 * shorePlatformWeight));
         surfaceRoughnessInOut = mixScalar(surfaceRoughnessInOut, 0.38, 0.72 * shorePlatformWeight);

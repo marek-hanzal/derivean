@@ -7,6 +7,14 @@ struct SurfaceProcessPointSample {
     float felsicSilicateFraction = 0.0f;
     float surfaceIronMassFraction = 0.0f;
     float basaltFreshness = 0.0f;
+    float coarseSiliciclasticThicknessMeters = 0.0f;
+    float fineSiliciclasticThicknessMeters = 0.0f;
+    float carbonateThicknessMeters = 0.0f;
+    float evaporiteThicknessMeters = 0.0f;
+    float sedimentLithificationFraction = 0.0f;
+    float maficVolcanicEdificeThicknessMeters = 0.0f;
+    float felsicVolcanicEdificeThicknessMeters = 0.0f;
+    float glacialErosionDepthMeters = 0.0f;
     float brittleDamage = 0.0f;
     float maximumIncidentEdgeDamage = 0.0f;
     float signedConvergencePerSecond = 0.0f;

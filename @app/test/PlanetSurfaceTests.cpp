@@ -1,4 +1,4 @@
-// Cohesive headless Metal planet-surface and translucent water contract suite (1359 lines): verifies WorkQueue chunk
+// Cohesive headless Metal planet-surface and translucent water contract suite (1334 lines): verifies WorkQueue chunk
 // batch determinism, 5-pipeline water/sea-ice/coastal-surf render parity, Pass 2 translucent water geometry and 3D
 // water voxel shoreline/pool contracts, landing daylight contrast, elevated chart-switch flight, flashlight, and map.
 #include "GpuContractTests.hpp"
@@ -12,6 +12,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
 #include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
@@ -38,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace derivean::application::test {
@@ -1098,10 +1100,90 @@ bool verifyTranslucentWaterPassGeometryContract() {
     return true;
 }
 
+bool verifyChunkGeologicalStructurePackingContract() {
+    static_assert(render::world::heightfieldSurfaceChunkDrawWords == 239U,
+                  "Heightfield chunk draw word count must remain strictly 239U (zero extra GPU bytes).");
+    using namespace render::world;
+
+    const UnpackedSurfaceChunkGeologicalStructure sampleInput{
+        .strikeEastSouthChart = {0.6f, 0.8f},
+        .sedimentaryBeddingWeight = 0.78f,
+        .columnarBasaltWeight = 0.24f,
+        .metamorphicFoliationWeight = 0.56f,
+        .evaporitePolygonsWeight = 0.91f,
+        .strikeCoherence = 0.835f,
+        .beddingDipRadians = 0.73f,
+    };
+    const glm::vec4 packed = packSurfaceChunkGeologicalStructureWord(sampleInput);
+    const std::uint32_t fabricBits = std::bit_cast<std::uint32_t>(packed.z);
+    const std::uint32_t coherenceDipBits = std::bit_cast<std::uint32_t>(packed.w);
+    if (!std::isfinite(packed.x) || !std::isfinite(packed.y) || !std::isfinite(packed.z) || !std::isfinite(packed.w) ||
+        (fabricBits & 0x60000000U) != safeGeologicalStructureExponentTagBits ||
+        (coherenceDipBits & 0x60000000U) != safeGeologicalStructureExponentTagBits) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: packed Word 1 violated safe-float bit tag\n");
+        return false;
+    }
+
+    const auto unpacked = unpackSurfaceChunkGeologicalStructureWord(packed);
+    constexpr float sixBitTolerance = 0.51f / 63.0f;
+    constexpr float twelveBitTolerance = 0.51f / 4095.0f;
+    if (std::abs(unpacked.strikeEastSouthChart.x - 0.6f) > 1.0e-5f ||
+        std::abs(unpacked.strikeEastSouthChart.y - 0.8f) > 1.0e-5f ||
+        std::abs(unpacked.sedimentaryBeddingWeight - sampleInput.sedimentaryBeddingWeight) > sixBitTolerance ||
+        std::abs(unpacked.columnarBasaltWeight - sampleInput.columnarBasaltWeight) > sixBitTolerance ||
+        std::abs(unpacked.metamorphicFoliationWeight - sampleInput.metamorphicFoliationWeight) > sixBitTolerance ||
+        std::abs(unpacked.evaporitePolygonsWeight - sampleInput.evaporitePolygonsWeight) > sixBitTolerance ||
+        std::abs(unpacked.strikeCoherence - sampleInput.strikeCoherence) > twelveBitTolerance ||
+        std::abs(unpacked.beddingDipRadians - sampleInput.beddingDipRadians) >
+            twelveBitTolerance * static_cast<float>(0.5 * std::numbers::pi)) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: Word 1 pack/unpack roundtrip exceeded tolerance\n");
+        return false;
+    }
+
+    // Verify 180-degree nematic strike canonicalization and shortest-arc blending across the 0/180 degree seam.
+    auto negatedInput = sampleInput;
+    negatedInput.strikeEastSouthChart = -sampleInput.strikeEastSouthChart;
+    if (packSurfaceChunkGeologicalStructureWord(negatedInput) != packed) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: nematic strike canonicalization failed\n");
+        return false;
+    }
+    const glm::vec4 seamFirst = packSurfaceChunkGeologicalStructureWord({.strikeEastSouthChart = {0.98f, 0.20f}});
+    const glm::vec4 seamSecond = packSurfaceChunkGeologicalStructureWord({.strikeEastSouthChart = {-0.98f, 0.20f}});
+    const auto midpoint =
+        unpackSurfaceChunkGeologicalStructureWord(blendPackedGeologicalStructureWords(seamFirst, seamSecond, 0.5f));
+    if (std::abs(midpoint.strikeEastSouthChart.x) < 0.99f || std::abs(midpoint.strikeEastSouthChart.y) > 0.05f) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: nematic strike blend took long arc (%.3f, %.3f)\n",
+                     static_cast<double>(midpoint.strikeEastSouthChart.x),
+                     static_cast<double>(midpoint.strikeEastSouthChart.y));
+        return false;
+    }
+
+    // Verify non-finite and out-of-range inputs sanitize cleanly into safe normal floats.
+    const float quietNotANumber = std::numeric_limits<float>::quiet_NaN();
+    const glm::vec4 sanitized = packSurfaceChunkGeologicalStructureWord({
+        .strikeEastSouthChart = {0.0f, 0.0f},
+        .sedimentaryBeddingWeight = quietNotANumber,
+        .columnarBasaltWeight = -5.0f,
+        .metamorphicFoliationWeight = 9.0f,
+        .evaporitePolygonsWeight = std::numeric_limits<float>::infinity(),
+        .strikeCoherence = quietNotANumber,
+        .beddingDipRadians = 100.0f,
+    });
+    const auto unpackedSanitized = unpackSurfaceChunkGeologicalStructureWord(sanitized);
+    if (!std::isfinite(sanitized.x) || !std::isfinite(sanitized.y) || !std::isfinite(sanitized.z) ||
+        !std::isfinite(sanitized.w) || unpackedSanitized.sedimentaryBeddingWeight != 0.0f ||
+        unpackedSanitized.columnarBasaltWeight != 0.0f || unpackedSanitized.metamorphicFoliationWeight != 1.0f ||
+        unpackedSanitized.evaporitePolygonsWeight != 0.0f) {
+        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: non-finite Word 1 sanitization failed\n");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool verifyPlanetSurface(render::device::GraphicsDevice&) {
-    if (!verifyTranslucentWaterPassGeometryContract() ||
+    if (!verifyTranslucentWaterPassGeometryContract() || !verifyChunkGeologicalStructurePackingContract() ||
         !verifyWaterFlowRenderParity(WaterParityScenario::PolarPackIce) ||
         !verifyWaterFlowRenderParity(WaterParityScenario::WindyOpenOcean) ||
         !verifyWaterFlowRenderParity(WaterParityScenario::MarginalIceZone) ||

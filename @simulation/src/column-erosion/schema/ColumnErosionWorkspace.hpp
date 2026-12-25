@@ -8,25 +8,37 @@
 
 namespace derivean::simulation::columnErosion {
 
-// Reusable thread-local scratch workspace for conservative fluvial and coastal surface erosion.
+// Reusable thread-local scratch workspace for conservative fluvial, glacial, and coastal surface erosion.
 struct ColumnErosionWorkspace {
     std::vector<double> unloadedBedrockElevationMeters;
     std::vector<double> effectiveSurfaceElevationMeters;
     std::vector<double> fluvialEffectiveErodibilityMetersPerSecond;
+    std::vector<double> fluvialSurfaceLithologyMultiplier;
     std::vector<double> runoffDischargeCubicMetersPerSecond;
+    std::vector<double> glacialIceDischargeCubicMetersPerSecond;
     std::vector<std::uint32_t> downslopeReceiverCellIndices;
     std::vector<double> downslopeCenterDistancesMeters;
     std::vector<std::uint32_t> sortedCellIndices;
     std::vector<double> incomingSedimentBasaltKilograms;
     std::vector<double> incomingSedimentFelsicKilograms;
     std::vector<double> incomingSedimentEnergyJoules;
+    std::vector<double> incomingSedimentCoarseKilograms;
+    std::vector<double> incomingSedimentFineKilograms;
+    std::vector<double> incomingSedimentCarbonateKilograms;
     std::vector<double> deltaBasaltKilograms;
     std::vector<double> deltaFelsicKilograms;
     std::vector<double> deltaCrustEnergyJoules;
+    std::vector<double> deltaCoarseKilograms;
+    std::vector<double> deltaFineKilograms;
+    std::vector<double> deltaCarbonateKilograms;
+    std::vector<double> deltaDepositedFreshSedimentKilograms;
+    std::vector<double> deltaErodedRockDepthMeters;
+    std::vector<double> deltaGlacialErosionDepthMeters;
     std::vector<double> cellWetNeighborFraction;
     std::vector<double> cellLowestAdjacentWetElevationMeters;
     std::vector<double> cellDonorLimiter;
     std::vector<double> cellDonorSpecificEnthalpyJoulesPerKilogram;
+    std::vector<double> cellDonorCoverStripRatio;
     std::vector<double> edgeRawSignedMassKilograms;
     std::vector<double> edgeRawRetreatMeters;
     std::vector<EdgeErosionTransfer> edgeTransfers;
@@ -41,20 +53,32 @@ struct ColumnErosionWorkspace {
             unloadedBedrockElevationMeters.resize(cellCount);
             effectiveSurfaceElevationMeters.resize(cellCount);
             fluvialEffectiveErodibilityMetersPerSecond.resize(cellCount);
+            fluvialSurfaceLithologyMultiplier.resize(cellCount);
             runoffDischargeCubicMetersPerSecond.resize(cellCount);
+            glacialIceDischargeCubicMetersPerSecond.resize(cellCount);
             downslopeReceiverCellIndices.resize(cellCount);
             downslopeCenterDistancesMeters.resize(cellCount);
             sortedCellIndices.resize(cellCount);
             incomingSedimentBasaltKilograms.resize(cellCount);
             incomingSedimentFelsicKilograms.resize(cellCount);
             incomingSedimentEnergyJoules.resize(cellCount);
+            incomingSedimentCoarseKilograms.resize(cellCount);
+            incomingSedimentFineKilograms.resize(cellCount);
+            incomingSedimentCarbonateKilograms.resize(cellCount);
             deltaBasaltKilograms.resize(cellCount);
             deltaFelsicKilograms.resize(cellCount);
             deltaCrustEnergyJoules.resize(cellCount);
+            deltaCoarseKilograms.resize(cellCount);
+            deltaFineKilograms.resize(cellCount);
+            deltaCarbonateKilograms.resize(cellCount);
+            deltaDepositedFreshSedimentKilograms.resize(cellCount);
+            deltaErodedRockDepthMeters.resize(cellCount);
+            deltaGlacialErosionDepthMeters.resize(cellCount);
             cellWetNeighborFraction.resize(cellCount);
             cellLowestAdjacentWetElevationMeters.resize(cellCount);
             cellDonorLimiter.resize(cellCount);
             cellDonorSpecificEnthalpyJoulesPerKilogram.resize(cellCount);
+            cellDonorCoverStripRatio.resize(cellCount);
         }
         if (edgeRawSignedMassKilograms.size() != edgeCount) {
             edgeRawSignedMassKilograms.resize(edgeCount);

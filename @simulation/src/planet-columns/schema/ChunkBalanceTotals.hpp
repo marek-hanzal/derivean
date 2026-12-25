@@ -13,6 +13,7 @@ struct ChunkBalanceTotals {
     double surfaceIronMass = 0.0;
     double waterMass = 0.0;
     double surfaceIceMass = 0.0;
+    double spatialCrustCarbonateMass = 0.0;
     double weightedSeaIceSolidAngle = 0.0;
     double mantleEnergy = 0.0;
     double crustEnergy = 0.0;

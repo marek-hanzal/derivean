@@ -14,6 +14,7 @@ struct CompensatedBalanceAccumulator {
     world::CompensatedSum surfaceIronMass{};
     world::CompensatedSum waterMass{};
     world::CompensatedSum surfaceIceMass{};
+    world::CompensatedSum spatialCrustCarbonateMass{};
     world::CompensatedSum weightedSeaIceSolidAngle{};
     world::CompensatedSum mantleEnergy{};
     world::CompensatedSum crustEnergy{};

@@ -1,14 +1,18 @@
 #include "column-erosion/fn/EvaluateFluvialStreamPowerTransport.hpp"
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/constant/RockCycleLithologyConstants.hpp"
+#include "column-erosion/fn/ColumnErosionRoutingHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
+#include "column-erosion/fn/EvaluateColumnLithologyErodibility.hpp"
 #include "column-erosion/fn/EvaluateSurfaceErosionLaws.hpp"
+#include "column-erosion/fn/EvolveColumnEvaporites.hpp"
 #include "column-erosion/fn/PrepareFluvialDrainageAndErodibility.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -18,12 +22,12 @@ namespace {
 void depositSedimentAtSinkOrRiverMouth(const planetColumns::PlanetColumns& columns,
                                        const columnHydrosphere::HydrosphereErosionClimateContext& climateContext,
                                        std::uint32_t cellIndex, bool isSubmerged, double incomingBasalt,
-                                       double incomingFelsic, double incomingEnergy,
+                                       double incomingFelsic, double incomingEnergy, double incomingCoarse,
+                                       double incomingFine, double incomingCarbonate,
                                        ColumnErosionWorkspace& workspace) noexcept {
     if (!isSubmerged) {
-        workspace.deltaBasaltKilograms[cellIndex] += incomingBasalt;
-        workspace.deltaFelsicKilograms[cellIndex] += incomingFelsic;
-        workspace.deltaCrustEnergyJoules[cellIndex] += incomingEnergy;
+        detail::addDepositedSedimentLoadToCell(workspace, cellIndex, incomingBasalt, incomingFelsic, incomingEnergy,
+                                               incomingCoarse, incomingFine, incomingCarbonate);
         return;
     }
 
@@ -56,31 +60,45 @@ void depositSedimentAtSinkOrRiverMouth(const planetColumns::PlanetColumns& colum
     }
 
     if (eligibleCount == 0U || !(totalWeight > 0.0)) {
-        workspace.deltaBasaltKilograms[cellIndex] += incomingBasalt;
-        workspace.deltaFelsicKilograms[cellIndex] += incomingFelsic;
-        workspace.deltaCrustEnergyJoules[cellIndex] += incomingEnergy;
+        detail::addDepositedSedimentLoadToCell(workspace, cellIndex, incomingBasalt, incomingFelsic, incomingEnergy,
+                                               incomingCoarse, incomingFine, incomingCarbonate);
         return;
     }
 
+    const double incomingSilicate = incomingBasalt + incomingFelsic;
     double distributedBasalt = 0.0;
     double distributedFelsic = 0.0;
     double distributedEnergy = 0.0;
+    double distributedCoarse = 0.0;
+    double distributedFine = 0.0;
+    double distributedCarbonate = 0.0;
     for (std::size_t index = 0U; index < eligibleCount; ++index) {
         const std::uint32_t neighborIndex = eligibleNeighbors[index];
-        const double share = coastalDeltaAdjacentShelfSplitFraction * (neighborWeights[index] / totalWeight);
-        const double neighborBasalt = incomingBasalt * share;
-        const double neighborFelsic = incomingFelsic * share;
-        const double neighborEnergy = incomingEnergy * share;
-        workspace.deltaBasaltKilograms[neighborIndex] += neighborBasalt;
-        workspace.deltaFelsicKilograms[neighborIndex] += neighborFelsic;
-        workspace.deltaCrustEnergyJoules[neighborIndex] += neighborEnergy;
+        const double normalizedWeight = neighborWeights[index] / totalWeight;
+        const double neighborCoarse =
+            incomingCoarse * (coastalDeltaCoarseAdjacentShelfSplitFraction * normalizedWeight);
+        const double neighborFine = incomingFine * (coastalDeltaFineAdjacentShelfSplitFraction * normalizedWeight);
+        const double silicateShare = incomingSilicate > 0.0
+                                         ? std::clamp((neighborCoarse + neighborFine) / incomingSilicate, 0.0, 1.0)
+                                         : (coastalDeltaAdjacentShelfSplitFraction * normalizedWeight);
+        const double neighborBasalt = incomingBasalt * silicateShare;
+        const double neighborFelsic = incomingFelsic * silicateShare;
+        const double neighborEnergy = incomingEnergy * silicateShare;
+        const double neighborCarbonate =
+            incomingCarbonate * (coastalDeltaAdjacentShelfSplitFraction * normalizedWeight);
+        detail::addDepositedSedimentLoadToCell(workspace, neighborIndex, neighborBasalt, neighborFelsic, neighborEnergy,
+                                               neighborCoarse, neighborFine, neighborCarbonate);
         distributedBasalt += neighborBasalt;
         distributedFelsic += neighborFelsic;
         distributedEnergy += neighborEnergy;
+        distributedCoarse += neighborCoarse;
+        distributedFine += neighborFine;
+        distributedCarbonate += neighborCarbonate;
     }
-    workspace.deltaBasaltKilograms[cellIndex] += (incomingBasalt - distributedBasalt);
-    workspace.deltaFelsicKilograms[cellIndex] += (incomingFelsic - distributedFelsic);
-    workspace.deltaCrustEnergyJoules[cellIndex] += (incomingEnergy - distributedEnergy);
+    detail::addDepositedSedimentLoadToCell(workspace, cellIndex, incomingBasalt - distributedBasalt,
+                                           incomingFelsic - distributedFelsic, incomingEnergy - distributedEnergy,
+                                           incomingCoarse - distributedCoarse, incomingFine - distributedFine,
+                                           incomingCarbonate - distributedCarbonate);
 }
 
 } // namespace
@@ -102,41 +120,55 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
                                                       workspace, workQueue)) {
         return result;
     }
+    result.ranFluvialSweep = true;
 
-    // Deterministic top-to-bottom sweep: accumulate discharge, incise bedrock, and route conserved sediment.
     const auto& grid = *columns.grid;
     world::CompensatedSum transportedMassSum{};
     for (const std::uint32_t cellIndex : workspace.sortedCellIndices) {
         const double incomingBasalt = workspace.incomingSedimentBasaltKilograms[cellIndex];
         const double incomingFelsic = workspace.incomingSedimentFelsicKilograms[cellIndex];
         const double incomingEnergy = workspace.incomingSedimentEnergyJoules[cellIndex];
+        const double incomingCoarse = workspace.incomingSedimentCoarseKilograms[cellIndex];
+        const double incomingFine = workspace.incomingSedimentFineKilograms[cellIndex];
+        const double incomingCarbonate = workspace.incomingSedimentCarbonateKilograms[cellIndex];
         const bool isSubmerged = columns.waterMassKilograms[cellIndex] > 0.0;
         const std::uint32_t receiver = workspace.downslopeReceiverCellIndices[cellIndex];
+        const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+        const double discharge = workspace.runoffDischargeCubicMetersPerSecond[cellIndex];
+
+        detail::evolveColumnEvaporiteForFluvialCell(
+            columns, cellIndex, isSubmerged, receiver == cellIndex, climateContext.subBoilingMask[cellIndex] != 0U,
+            cellArea, discharge, climateContext.grossPrecipitationMetersPerSecond[cellIndex],
+            climateContext.potentialEvaporationMetersPerSecond[cellIndex], durationSeconds);
+
         if (isSubmerged || receiver == cellIndex) {
-            if (incomingBasalt > 0.0 || incomingFelsic > 0.0 || incomingEnergy > 0.0) {
+            if (incomingBasalt > 0.0 || incomingFelsic > 0.0 || incomingEnergy > 0.0 || incomingCarbonate > 0.0) {
                 depositSedimentAtSinkOrRiverMouth(columns, climateContext, cellIndex, isSubmerged, incomingBasalt,
-                                                  incomingFelsic, incomingEnergy, workspace);
+                                                  incomingFelsic, incomingEnergy, incomingCoarse, incomingFine,
+                                                  incomingCarbonate, workspace);
             }
             continue;
         }
 
-        const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        const double discharge = workspace.runoffDischargeCubicMetersPerSecond[cellIndex];
         const double elevationDrop = std::max(0.0, workspace.effectiveSurfaceElevationMeters[cellIndex] -
                                                        workspace.effectiveSurfaceElevationMeters[receiver]);
         const double centerDistance = workspace.downslopeCenterDistancesMeters[cellIndex];
         const double slope = elevationDrop / centerDistance;
         const double depositionFraction = computeFluvialLocalDepositionFraction(cellArea, discharge, slope);
-        const double depositedBasalt = incomingBasalt * depositionFraction;
-        const double depositedFelsic = incomingFelsic * depositionFraction;
-        const double depositedEnergy = incomingEnergy * depositionFraction;
-        const double passThroughBasalt = incomingBasalt - depositedBasalt;
-        const double passThroughFelsic = incomingFelsic - depositedFelsic;
-        const double passThroughEnergy = incomingEnergy - depositedEnergy;
+        const double depositedCoarse =
+            incomingCoarse * std::clamp(depositionFraction * (1.0 + 0.5 * (1.0 - depositionFraction)), 0.0, 1.0);
+        const double depositedFine =
+            incomingFine * std::clamp(depositionFraction * (0.55 + 0.45 * depositionFraction), 0.0, 1.0);
+        const double incomingSilicate = incomingBasalt + incomingFelsic;
+        const double effectiveDepositFraction =
+            incomingSilicate > 0.0 ? std::clamp((depositedCoarse + depositedFine) / incomingSilicate, 0.0, 1.0)
+                                   : depositionFraction;
+        const double depositedBasalt = incomingBasalt * effectiveDepositFraction;
+        const double depositedFelsic = incomingFelsic * effectiveDepositFraction;
+        const double depositedEnergy = incomingEnergy * effectiveDepositFraction;
+        const double depositedCarbonate = incomingCarbonate * effectiveDepositFraction;
 
-        double erodedBasalt = 0.0;
-        double erodedFelsic = 0.0;
-        double erodedEnergy = 0.0;
+        detail::ColumnDetachedErosionLoad eroded{};
         const double erodibility = workspace.fluvialEffectiveErodibilityMetersPerSecond[cellIndex];
         if (discharge > 0.0 && elevationDrop > 0.0 && erodibility > 0.0) {
             const auto geometry = detail::evaluateColumnSilicateErosionGeometry(columns, cellIndex, cellArea);
@@ -144,59 +176,52 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
                 const double incisedElevation =
                     computeImplicitFluvialElevationIncisionMeters(geometry.airyBuoyancyFactor, erodibility, discharge,
                                                                   elevationDrop, centerDistance, durationSeconds);
-                const double rawRockDepth = incisedElevation / std::max(geometry.airyBuoyancyFactor, 1.0e-3);
+                double rawRockDepth = incisedElevation / std::max(geometry.airyBuoyancyFactor, 1.0e-3);
+                const double coverThickness =
+                    planetColumns::computeColumnSedimentThicknessMeters(columns, cellIndex, cellArea);
+                if (coverThickness > 0.0 && rawRockDepth > coverThickness) {
+                    const double surfaceLithology = workspace.fluvialSurfaceLithologyMultiplier[cellIndex];
+                    const double basementLithology =
+                        evaluateCrystallineBasementErodibilityMultiplier(columns, cellIndex);
+                    rawRockDepth = integrateTwoLayerCoverOverBasementDepthMeters(rawRockDepth, coverThickness,
+                                                                                 surfaceLithology, basementLithology);
+                }
                 double detachedMass = geometry.silicateDensityKilogramsPerCubicMeter * cellArea * rawRockDepth;
                 const double depositedSilicate = depositedBasalt + depositedFelsic;
                 if (depositedSilicate > 0.0 && detachedMass > 0.0) {
                     detachedMass *= detachedMass / (detachedMass + depositedSilicate);
                 }
-                const double maximumDonorMass =
-                    std::min(maximumFluvialDonorCrustFractionPerSubstep * geometry.silicateMassKilograms,
-                             geometry.erodibleSilicateMassKilograms);
-                const double erodedSilicate = std::min(detachedMass, maximumDonorMass);
+                const double erodedSilicate = std::min(
+                    detachedMass, std::min(maximumFluvialDonorCrustFractionPerSubstep * geometry.silicateMassKilograms,
+                                           geometry.erodibleSilicateMassKilograms));
                 if (erodedSilicate > 0.0) {
-                    const double erodedFraction = std::clamp(erodedSilicate / geometry.silicateMassKilograms, 0.0, 1.0);
-                    erodedBasalt = geometry.basaltMassKilograms * erodedFraction;
-                    erodedFelsic = geometry.felsicMassKilograms * erodedFraction;
-                    const double actualErodedSilicate = erodedBasalt + erodedFelsic;
-                    const double specificEnthalpy =
-                        geometry.totalCrustMassKilograms > 0.0
-                            ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
-                            : 0.0;
-                    erodedEnergy = actualErodedSilicate * specificEnthalpy;
-                    const double actualRockDepth =
-                        actualErodedSilicate / (geometry.silicateDensityKilogramsPerCubicMeter * cellArea);
-                    world::accumulate(transportedMassSum, actualErodedSilicate);
-                    result.maximumIncisionDepthMeters =
-                        std::max(result.maximumIncisionDepthMeters, actualRockDepth * geometry.airyBuoyancyFactor);
+                    const double sortingEnergy =
+                        std::clamp((slope / fluvialReferenceSortingSlopeGradient) *
+                                       std::sqrt(discharge / fluvialReferenceDischargeCubicMetersPerSecond),
+                                   0.0, 1.0);
+                    eroded = detail::detachConservedSilicateAndLithology(
+                        columns, cellIndex, cellArea, geometry, erodedSilicate, sortingEnergy,
+                        fluvialHopCoarseComminutionFraction, maximumFluvialDonorCrustFractionPerSubstep);
+                    workspace.deltaErodedRockDepthMeters[cellIndex] += eroded.actualRockDepthMeters;
+                    world::accumulate(transportedMassSum, eroded.erodedBasaltKilograms + eroded.erodedFelsicKilograms);
+                    result.maximumIncisionDepthMeters = std::max(
+                        result.maximumIncisionDepthMeters, eroded.actualRockDepthMeters * geometry.airyBuoyancyFactor);
                     ++result.activeColumnCount;
                 }
             }
         }
 
-        workspace.deltaBasaltKilograms[cellIndex] += depositedBasalt - erodedBasalt;
-        workspace.deltaFelsicKilograms[cellIndex] += depositedFelsic - erodedFelsic;
-        workspace.deltaCrustEnergyJoules[cellIndex] += depositedEnergy - erodedEnergy;
-        workspace.incomingSedimentBasaltKilograms[receiver] += passThroughBasalt + erodedBasalt;
-        workspace.incomingSedimentFelsicKilograms[receiver] += passThroughFelsic + erodedFelsic;
-        workspace.incomingSedimentEnergyJoules[receiver] += passThroughEnergy + erodedEnergy;
+        detail::applyCellErosionAndRouteDownslope(workspace, cellIndex, receiver, incomingBasalt, incomingFelsic,
+                                                  incomingEnergy, incomingCoarse, incomingFine, incomingCarbonate,
+                                                  depositedBasalt, depositedFelsic, depositedEnergy, depositedCoarse,
+                                                  depositedFine, depositedCarbonate, eroded);
         workspace.runoffDischargeCubicMetersPerSecond[receiver] += discharge;
     }
 
     result.transportedCrustMassKilograms = world::combined(transportedMassSum);
-    if (!(result.transportedCrustMassKilograms > 0.0)) {
-        return result;
+    if (result.transportedCrustMassKilograms > 0.0) {
+        detail::commitWorkspaceErosionDeltas(columns, cellChunkSize, workspace, workQueue);
     }
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const auto cellIndex = static_cast<std::uint32_t>(index);
-                detail::commitColumnErosionDeltasAndRefreshThermodynamics(
-                    columns, cellIndex, workspace.deltaBasaltKilograms[cellIndex],
-                    workspace.deltaFelsicKilograms[cellIndex], workspace.deltaCrustEnergyJoules[cellIndex]);
-            }
-        });
     return result;
 }
 

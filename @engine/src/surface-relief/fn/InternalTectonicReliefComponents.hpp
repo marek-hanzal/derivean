@@ -11,10 +11,29 @@ namespace derivean::engine::surfaceExplorer::detail {
 struct TectonicComponentContribution {
     double elevationMeters = 0.0;
     double basinFloorOffsetMeters = 0.0;
+    glm::dvec2 basinFloorOffsetGradientEastNorth{0.0, 0.0};
     glm::dvec2 gradientEastNorth{0.0, 0.0};
     double activity = 0.0;
     ScalarTangentGradient activityMask{};
 };
+
+[[nodiscard]] inline double evaluateBiotCrustalWavelengthScale(double crustalThicknessMeters) noexcept {
+    const double safeThickness = std::isfinite(crustalThicknessMeters) ? crustalThicknessMeters : 7'000.0;
+    return std::clamp(
+        tectonicBiotWavelengthBaseScale +
+            tectonicBiotWavelengthSpanScale * evaluateTectonicRamp(tectonicBiotCrustalThicknessMeters, safeThickness),
+        tectonicBiotWavelengthBaseScale, tectonicBiotWavelengthBaseScale + tectonicBiotWavelengthSpanScale);
+}
+
+[[nodiscard]] inline ScalarTangentGradient evaluateRegionalProvinceAmplitudeScale(
+    const SphericalTangentVector& worldPoint, std::uint64_t seed) noexcept {
+    const ScalarTangentGradient provinceNoise = evaluateProjectedQuinticNoise(
+        worldPoint, tectonicProvinceModulationInverseWavelengthMeters, seed ^ tectonicProvinceModulationSeedSalt);
+    const TectonicRampValueAndSlope provinceRamp =
+        evaluateTectonicRampWithSlope(tectonicProvinceModulationNoiseBounds, provinceNoise.value);
+    return {tectonicProvinceAmplitudeMinimumScale + tectonicProvinceAmplitudeSpanScale * provinceRamp.value,
+            (tectonicProvinceAmplitudeSpanScale * provinceRamp.slope) * provinceNoise.gradientEastNorth};
+}
 
 struct TectonicLocalFrame {
     SphericalTangentVector worldPoint{};
@@ -26,13 +45,14 @@ struct TectonicLocalFrame {
     std::uint64_t seed = tectonicDefaultSeedSalt;
 };
 
-[[nodiscard]] inline TectonicComponentContribution evaluateOrogenicFoldBelt(const TectonicLocalFrame& frame,
-                                                                            double glacierSharpening,
-                                                                            double subaerialAlpine,
-                                                                            double felsicCompetence) noexcept {
+[[nodiscard]] inline TectonicComponentContribution evaluateOrogenicFoldBelt(
+    const TectonicLocalFrame& frame, double glacierSharpening, double subaerialAlpine, double felsicCompetence,
+    double wavelengthScale, const ScalarTangentGradient& provinceScale) noexcept {
+    const double inverseWavelengthScale = 1.0 / wavelengthScale;
+    const double effectiveCompetence = felsicCompetence * wavelengthScale;
     const double zeroMeanOffsetMeters =
-        felsicCompetence * (tectonicOrogenBaseMeanMeters - tectonicOrogenGlacierMeanShiftMeters * glacierSharpening +
-                            (subaerialAlpine - 1.0) * tectonicOrogenSubaerialMeanShiftMeters);
+        effectiveCompetence * (tectonicOrogenBaseMeanMeters - tectonicOrogenGlacierMeanShiftMeters * glacierSharpening +
+                               (subaerialAlpine - 1.0) * tectonicOrogenSubaerialMeanShiftMeters);
     const ScalarTangentGradient massifSignal = evaluateStrikeAlignedNoise(
         frame.worldPoint, tectonicMassifEnvelopeWavelengthMeters, tectonicMassifEnvelopeInverseWavelengthMeters,
         frame.strikeAxis, frame.effectiveCoherence, frame.effectiveCoherenceGradient,
@@ -40,10 +60,13 @@ struct TectonicLocalFrame {
     const TectonicRampValueAndSlope massifRamp =
         evaluateTectonicRampWithSlope(tectonicMassifEnvelopeBounds, massifSignal.value);
     const ScalarTangentGradient massifEnvelope{massifRamp.value, massifRamp.slope * massifSignal.gradientEastNorth};
+    const double scaledBasinOffset = -provinceScale.value * zeroMeanOffsetMeters;
+    const glm::dvec2 scaledBasinGradient = (-zeroMeanOffsetMeters) * provinceScale.gradientEastNorth;
     if (!(massifEnvelope.value > 0.0)) {
-        return {.elevationMeters = -zeroMeanOffsetMeters,
-                .basinFloorOffsetMeters = -zeroMeanOffsetMeters,
-                .gradientEastNorth = {0.0, 0.0},
+        return {.elevationMeters = scaledBasinOffset,
+                .basinFloorOffsetMeters = scaledBasinOffset,
+                .basinFloorOffsetGradientEastNorth = scaledBasinGradient,
+                .gradientEastNorth = scaledBasinGradient,
                 .activity = 0.0,
                 .activityMask = massifEnvelope};
     }
@@ -52,18 +75,25 @@ struct TectonicLocalFrame {
     const double decayRate = tectonicRidgeExponentialScale * std::sqrt(sharpness);
     const auto& primary = tectonicOrogenOctaves[0U];
     const ScalarTangentGradient baseZero = evaluateStrikeAlignedNoise(
-        frame.worldPoint, primary.wavelengthMeters, primary.inverseWavelengthMeters, frame.strikeAxis,
-        frame.effectiveCoherence, frame.effectiveCoherenceGradient, frame.seed ^ primary.seedSalt);
+        frame.worldPoint, primary.wavelengthMeters * wavelengthScale,
+        primary.inverseWavelengthMeters * inverseWavelengthScale, frame.strikeAxis, frame.effectiveCoherence,
+        frame.effectiveCoherenceGradient, frame.seed ^ primary.seedSalt);
     const ScalarTangentGradient ridgeZero = evaluateSmoothRidge(baseZero, sharpness, decayRate);
-    const double primaryAmplitude = primary.amplitudeMeters * felsicCompetence;
+    const double primaryAmplitude = primary.amplitudeMeters * effectiveCompetence;
     double massifHeightMeters = primaryAmplitude * ridgeZero.value;
     glm::dvec2 massifHeightGradient = primaryAmplitude * ridgeZero.gradientEastNorth;
     double ridgeActivity = 0.0;
 
     for (std::size_t index = 1U; index < tectonicOrogenOctaves.size(); ++index) {
         const auto& octave = tectonicOrogenOctaves[index];
-        const double warpScale = octave.polarityWarpRatio * octave.wavelengthMeters;
-        const double slopeWarp = index == 1U ? (0.16 * octave.wavelengthMeters) : 0.0;
+        // Biot (1961) lithospheric thickness controls macro/meso fold wavelengths; sub-km ridges retain rock-mechanics
+        // scale.
+        const double octaveScale =
+            index == 1U ? wavelengthScale : (index == 2U ? (0.50 + 0.50 * wavelengthScale) : 1.0);
+        const double scaledWavelength = octave.wavelengthMeters * octaveScale;
+        const double scaledInverseWavelength = octave.inverseWavelengthMeters / octaveScale;
+        const double warpScale = octave.polarityWarpRatio * scaledWavelength;
+        const double slopeWarp = index == 1U ? (0.16 * scaledWavelength) : 0.0;
         SphericalTangentVector position =
             offsetSpatialPoint(frame.worldPoint, frame.polarityVector, warpScale * (ridgeZero.value - 0.40),
                                warpScale * ridgeZero.gradientEastNorth);
@@ -72,20 +102,27 @@ struct TectonicLocalFrame {
                                           slopeWarp * baseZero.gradientEastNorth);
         }
         const ScalarTangentGradient signal =
-            evaluateProjectedQuinticNoise(position, octave.inverseWavelengthMeters, frame.seed ^ octave.seedSalt);
+            index == 1U
+                ? evaluateTwoTapStrikeAlignedNoise(position, scaledWavelength, scaledInverseWavelength,
+                                                   frame.strikeAxis, frame.effectiveCoherence,
+                                                   frame.effectiveCoherenceGradient, frame.seed ^ octave.seedSalt)
+                : evaluateProjectedQuinticNoise(position, scaledInverseWavelength, frame.seed ^ octave.seedSalt);
         const ScalarTangentGradient ridge = evaluateSmoothRidge(signal, sharpness, decayRate);
         const double amplitude =
-            octave.amplitudeMeters * felsicCompetence * (index == 3U ? (0.35 + 0.65 * subaerialAlpine) : 1.0);
+            octave.amplitudeMeters * effectiveCompetence * (index == 3U ? (0.35 + 0.65 * subaerialAlpine) : 1.0);
         const double modulation = octave.modulationBase + octave.modulationGain * ridgeZero.value;
         massifHeightMeters += amplitude * modulation * ridge.value;
         massifHeightGradient += amplitude * (modulation * ridge.gradientEastNorth +
                                              (octave.modulationGain * ridge.value) * ridgeZero.gradientEastNorth);
         ridgeActivity += index < 3U ? (0.5 * ridge.value) : 0.0;
     }
-    return {.elevationMeters = massifEnvelope.value * massifHeightMeters - zeroMeanOffsetMeters,
-            .basinFloorOffsetMeters = -zeroMeanOffsetMeters,
-            .gradientEastNorth =
-                massifEnvelope.value * massifHeightGradient + massifHeightMeters * massifEnvelope.gradientEastNorth,
+    const double rawElevation = massifEnvelope.value * massifHeightMeters - zeroMeanOffsetMeters;
+    const glm::dvec2 rawGradient =
+        massifEnvelope.value * massifHeightGradient + massifHeightMeters * massifEnvelope.gradientEastNorth;
+    return {.elevationMeters = provinceScale.value * rawElevation,
+            .basinFloorOffsetMeters = scaledBasinOffset,
+            .basinFloorOffsetGradientEastNorth = scaledBasinGradient,
+            .gradientEastNorth = provinceScale.value * rawGradient + rawElevation * provinceScale.gradientEastNorth,
             .activity = massifEnvelope.value * ridgeActivity,
             .activityMask = massifEnvelope};
 }
@@ -153,6 +190,49 @@ struct TectonicLocalFrame {
     return {.elevationMeters = amplitudeMeters * (creaseValue + bevelValue),
             .gradientEastNorth = (amplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
             .activity = clampTectonicUnit(1.0 - creaseRoot)};
+}
+
+[[nodiscard]] inline TectonicLocalFrame buildTectonicLocalFrame(const TectonicLandformQuery& query,
+                                                                double macroGradientSquared) noexcept {
+    const double radiusMeters = std::max(query.planetRadiusMeters, tectonicMinimumPlanetRadiusMeters);
+    const SphericalTangentFrame tangentFrame = buildSharedSphericalTangentFrame(query.unitDirection, radiusMeters);
+    const SphericalTangentVector worldPoint{tangentFrame.normalUnit * radiusMeters, tangentFrame.eastUnit,
+                                            tangentFrame.northUnit};
+    const glm::dvec2 rawStrike{query.principalStrikeEast, query.principalStrikeNorth};
+    const double strikeSquared = glm::dot(rawStrike, rawStrike);
+    const glm::dvec2 strike = std::isfinite(strikeSquared) && strikeSquared > 1.0e-18
+                                  ? rawStrike * (1.0 / std::sqrt(strikeSquared))
+                                  : glm::dvec2{1.0, 0.0};
+    const double rawCoherence =
+        std::isfinite(query.principalStrikeCoherence) ? clampTectonicUnit(query.principalStrikeCoherence) : 1.0;
+    const double coherenceFraction = clampTectonicUnit((rawCoherence - tectonicStrikeCoherenceBounds.lowerBound) *
+                                                       tectonicStrikeCoherenceBounds.inverseSpan);
+    const double coherenceGate = coherenceFraction * coherenceFraction * coherenceFraction *
+                                 (coherenceFraction * (coherenceFraction * 6.0 - 15.0) + 10.0);
+    const double effectiveCoherence = coherenceGate * tangentFrame.polarDirectionGate;
+    const glm::dvec2 effectiveCoherenceGradient{0.0, coherenceGate * tangentFrame.polarDirectionGateNorthSlope};
+    const double polarity =
+        std::isfinite(query.scarpPolarityCrossStrike) ? std::clamp(query.scarpPolarityCrossStrike, -1.0, 1.0) : 0.0;
+    const SphericalTangentVector crossStrikeBase = tangentFrame.tangentVector(strike.y, -strike.x);
+    const double polarityScale = polarity * effectiveCoherence;
+    const glm::dvec2 polarityScaleGradient = polarity * effectiveCoherenceGradient;
+    const SphericalTangentVector polarityVector{
+        polarityScale * crossStrikeBase.value,
+        polarityScale * crossStrikeBase.eastDerivative + polarityScaleGradient.x * crossStrikeBase.value,
+        polarityScale * crossStrikeBase.northDerivative + polarityScaleGradient.y * crossStrikeBase.value};
+    const double inverseRegularizedMacro =
+        1.0 / std::sqrt(macroGradientSquared + tectonicMacroSlopeRegularizationSquared);
+    const double safeGradientEast = std::isfinite(query.topographicGradientEast) ? query.topographicGradientEast : 0.0;
+    const double safeGradientNorth =
+        std::isfinite(query.topographicGradientNorth) ? query.topographicGradientNorth : 0.0;
+    return {worldPoint,
+            tangentFrame.tangentVector(strike.x, strike.y),
+            polarityVector,
+            tangentFrame.polarGatedTangentVector(safeGradientEast * inverseRegularizedMacro,
+                                                 safeGradientNorth * inverseRegularizedMacro),
+            effectiveCoherence,
+            effectiveCoherenceGradient,
+            query.planetSeed != 0U ? query.planetSeed : tectonicDefaultSeedSalt};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

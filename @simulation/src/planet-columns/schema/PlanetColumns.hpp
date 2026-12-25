@@ -47,6 +47,18 @@ struct PlanetColumns {
     std::vector<double> surfaceIceMassKilograms;
     std::vector<double> surfaceIceFraction;
 
+    // --- Rock-Cycle Lithology, Volcanic Edifices & Glacial Erosion (per Voronoi column, size = columnCount) ---
+    // Siliciclastic provenance is a strict sub-partition of (basalt + felsic) so silicate/enthalpy budgets never double
+    // count. crustCarbonateCarbonDioxideMassKilograms is an exact spatial partition of atmosphere crust carbonate CO2.
+    std::vector<double> coarseSiliciclasticMassKilograms;
+    std::vector<double> fineSiliciclasticMassKilograms;
+    std::vector<double> crustCarbonateCarbonDioxideMassKilograms;
+    std::vector<double> evaporiteThicknessMeters;
+    std::vector<double> sedimentLithificationFraction;
+    std::vector<double> maficVolcanicEdificeThicknessMeters;
+    std::vector<double> felsicVolcanicEdificeThicknessMeters;
+    std::vector<double> glacialErosionDepthMeters;
+
     // --- Derived Column Geometry (Airy + Pratt isostasy & spherical elastic lithospheric flexure) ---
     std::vector<double> basaltThicknessMeters;
     std::vector<double> felsicThicknessMeters;

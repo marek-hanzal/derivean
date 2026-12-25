@@ -45,7 +45,13 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.crustInternalEnergyJoules) || !hasColumnCount(columns.crustAgeSeconds) ||
         !hasColumnCount(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.surfaceIceMassKilograms) ||
-        !hasColumnCount(columns.surfaceIceFraction) || !hasColumnCount(columns.basaltThicknessMeters) ||
+        !hasColumnCount(columns.surfaceIceFraction) || !hasColumnCount(columns.coarseSiliciclasticMassKilograms) ||
+        !hasColumnCount(columns.fineSiliciclasticMassKilograms) ||
+        !hasColumnCount(columns.crustCarbonateCarbonDioxideMassKilograms) ||
+        !hasColumnCount(columns.evaporiteThicknessMeters) || !hasColumnCount(columns.sedimentLithificationFraction) ||
+        !hasColumnCount(columns.maficVolcanicEdificeThicknessMeters) ||
+        !hasColumnCount(columns.felsicVolcanicEdificeThicknessMeters) ||
+        !hasColumnCount(columns.glacialErosionDepthMeters) || !hasColumnCount(columns.basaltThicknessMeters) ||
         !hasColumnCount(columns.felsicThicknessMeters) || !hasColumnCount(columns.flexuralDeflectionMeters) ||
         !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||

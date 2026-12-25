@@ -152,9 +152,20 @@ inline constexpr double tectonicMassifEnvelopeWavelengthMeters = 36'000.0;
 inline constexpr double tectonicMassifEnvelopeInverseWavelengthMeters = 1.0 / tectonicMassifEnvelopeWavelengthMeters;
 inline constexpr TectonicRampBounds tectonicMassifEnvelopeBounds = makeTectonicRampBounds(-0.22, 0.26);
 inline constexpr std::uint64_t tectonicMassifEnvelopeSeedSalt = 0x4E81C63A9F05B217ULL;
+// Biot (1961) crustal-thickness fold wavelength modulation & 185 km regional geological-province amplitude envelope.
+inline constexpr TectonicRampBounds tectonicBiotCrustalThicknessMeters = makeTectonicRampBounds(22'000.0, 58'000.0);
+inline constexpr double tectonicBiotWavelengthBaseScale = 0.72;
+inline constexpr double tectonicBiotWavelengthSpanScale = 0.65;
+inline constexpr double tectonicProvinceModulationWavelengthMeters = 180'000.0;
+inline constexpr double tectonicProvinceModulationInverseWavelengthMeters =
+    1.0 / tectonicProvinceModulationWavelengthMeters;
+inline constexpr TectonicRampBounds tectonicProvinceModulationNoiseBounds = makeTectonicRampBounds(-0.65, 0.65);
+inline constexpr double tectonicProvinceAmplitudeMinimumScale = 0.76;
+inline constexpr double tectonicProvinceAmplitudeSpanScale = 0.48;
+inline constexpr std::uint64_t tectonicProvinceModulationSeedSalt = 0x3A91C5E74D28F61BULL;
 inline constexpr std::array<TectonicOrogenOctaveDescriptor, 4U> tectonicOrogenOctaves{{
     {16'000.0, 1.0 / 16'000.0, 780.0, 0.0, 1.0, 0.0, 0xA1E37C95B4D20111ULL},
-    {4'600.0, 1.0 / 4'600.0, 380.0, 0.28, 0.10, 0.90, 0xC748F1029E3B6222ULL},
+    {4'600.0, 1.0 / 4'600.0, 425.0, 0.28, 0.10, 0.90, 0xC748F1029E3B6222ULL},
     {1'350.0, 1.0 / 1'350.0, 235.0, 0.24, 0.05, 0.95, 0x5B92D6E4108A4333ULL},
     {340.0, 1.0 / 340.0, 118.0, 0.18, 0.0, 1.0, 0xE3107A8C5F29D444ULL},
 }};

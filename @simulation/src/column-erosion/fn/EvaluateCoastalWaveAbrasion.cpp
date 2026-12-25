@@ -1,8 +1,10 @@
 #include "column-erosion/fn/EvaluateCoastalWaveAbrasion.hpp"
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/constant/RockCycleLithologyConstants.hpp"
 #include "column-erosion/fn/ApplyCoastalEdgeAbrasionTransfers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
+#include "column-erosion/fn/EvaluateColumnLithologyErodibility.hpp"
 #include "column-erosion/fn/EvaluateSurfaceErosionLaws.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
@@ -146,13 +148,19 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(planetColumns::PlanetColum
                 const double exposureFactor = coastalOpenExposureBaseFactor +
                                               coastalOpenExposureGain * workspace.cellWetNeighborFraction[landCell];
                 const double freeboardDamping = 1.0 / (1.0 + freeboardMeters / coastalFreeboardDampingScaleMeters);
-                const double retreatSpeed = coastalReferenceCliffRetreatSpeedMetersPerSecond *
-                                            ((excessWavePower * windwardIncidence * shelfTransmission) /
-                                             coastalReferenceWavePowerWattsPerMeter) *
-                                            structuralWeakness * exposureFactor * freeboardDamping;
                 const double cliffHeightMeters =
                     std::clamp(freeboardMeters + coastalCliffSubsurfaceOffsetMeters, coastalMinimumCliffHeightMeters,
                                coastalMaximumCliffHeightMeters);
+                const double lithologyMultiplier =
+                    evaluateColumnLithologyErodibilityMultiplier(columns, landCell, landArea, 0.0,
+                                                                 columns.atmosphere.carbonDioxidePartialPressurePascals,
+                                                                 cliffHeightMeters) /
+                    crystallineFelsicErodibilityFactor;
+                const double retreatSpeed = coastalReferenceCliffRetreatSpeedMetersPerSecond *
+                                            ((excessWavePower * windwardIncidence * shelfTransmission) /
+                                             coastalReferenceWavePowerWattsPerMeter) *
+                                            structuralWeakness * lithologyMultiplier * exposureFactor *
+                                            freeboardDamping;
                 const double rawRetreatMeters = retreatSpeed * durationSeconds;
                 const double rawAbradedMass = landGeometry.silicateDensityKilogramsPerCubicMeter * rawRetreatMeters *
                                               metrics.edgeLengthMeters * cliffHeightMeters * landCompetence *
