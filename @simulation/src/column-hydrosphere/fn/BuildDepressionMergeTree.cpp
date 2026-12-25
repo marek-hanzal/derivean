@@ -1,13 +1,13 @@
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "column-hydrosphere/fn/DepressionMergeTreeInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <numeric>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere {
@@ -35,13 +35,13 @@ struct AdjacentComponentEntry {
 
 } // namespace
 
-DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                             std::span<const double> unloadedBedrockElevationMeters,
-                                             std::span<const std::uint8_t> allowedCellMask) {
-    DepressionMergeTree tree{};
+void buildDepressionMergeTreeInto(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                  std::span<const double> unloadedBedrockElevationMeters,
+                                  std::span<const std::uint8_t> allowedCellMask, DepressionMergeTree& tree) {
+    detail::clearDepressionMergeTree(tree);
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U || unloadedBedrockElevationMeters.size() != cellCount) {
-        return tree;
+        return;
     }
     const bool useAllowedMask = allowedCellMask.size() == cellCount;
     const auto isCellAllowed = [&](std::uint32_t cellIndex) noexcept {
@@ -55,7 +55,6 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
         return (leftElevation < rightElevation) || (leftElevation == rightElevation && leftCell < rightCell);
     };
 
-    // 1. Sort allowed Voronoi cells in strict ascending (elevation, cellIndex) order and resolve steepest descent.
     tree.sortedCellIndices.reserve(cellCount);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (isCellAllowed(cellIndex)) {
@@ -84,23 +83,20 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
         tree.leafPitCellIndices[cellIndex] = (receiver == cellIndex) ? cellIndex : tree.leafPitCellIndices[receiver];
     }
 
-    // 2. Sweep allowed cells in ascending lower-star order to assemble exact k-ary spherical depression hierarchy with
-    //    minimumElevationMeters-anchored relative moments (zero cancellation on flat plateaus and trace volumes).
-    std::vector<std::uint8_t> visitedCell(cellCount, 0U);
-    std::vector<std::uint32_t> disjointSetParent(cellCount);
-    std::iota(disjointSetParent.begin(), disjointSetParent.end(), 0U);
-    std::vector<std::uint32_t> disjointSetRank(cellCount, 0U);
-    std::vector<std::uint32_t> rootToTreeNode(cellCount, invalidDepressionNodeIndex);
-
+    const std::size_t estimatedNodes = tree.sortedCellIndices.size() / 4U + 16U;
+    thread_local detail::DepressionMergeTreeBuildWorkspace workspace{};
+    detail::resetDepressionMergeTreeBuildWorkspace(workspace, cellCount, estimatedNodes);
     tree.cellOwnerNodeIndices.assign(cellCount, invalidDepressionNodeIndex);
     tree.pitCellToLeafNodeIndices.assign(cellCount, invalidDepressionNodeIndex);
-    tree.nodes.reserve(tree.sortedCellIndices.size() / 4U + 16U);
-    tree.childNodeIndices.reserve(tree.sortedCellIndices.size() / 4U + 16U);
+    tree.nodes.reserve(estimatedNodes);
+    tree.childNodeIndices.reserve(estimatedNodes);
 
-    std::vector<world::CompensatedSum> nodeAreaSums;
-    std::vector<world::CompensatedSum> nodeRelativeElevationMomentSums;
-    nodeAreaSums.reserve(tree.sortedCellIndices.size() / 4U + 16U);
-    nodeRelativeElevationMomentSums.reserve(tree.sortedCellIndices.size() / 4U + 16U);
+    auto& visitedCell = workspace.visitedCell;
+    auto& disjointSetParent = workspace.disjointSetParent;
+    auto& disjointSetRank = workspace.disjointSetRank;
+    auto& rootToTreeNode = workspace.rootToTreeNode;
+    auto& nodeAreaSums = workspace.nodeAreaSums;
+    auto& nodeRelativeElevationMomentSums = workspace.nodeRelativeElevationMomentSums;
 
     const auto uniteComponents = [&](std::uint32_t firstRoot, std::uint32_t secondRoot) noexcept -> std::uint32_t {
         if (firstRoot == secondRoot) {
@@ -165,7 +161,6 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
             tree.pitCellToLeafNodeIndices[cellIndex] = leafNodeIndex;
             continue;
         }
-
         if (adjacentCount == 1U) {
             const std::uint32_t existingRoot = adjacentComponents[0U].disjointSetRoot;
             const std::uint32_t nodeIndex = adjacentComponents[0U].treeNodeIndex;
@@ -179,8 +174,6 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
             continue;
         }
 
-        // Order merging siblings deterministically by their lowest entry neighbor cell at saddle cellIndex so water
-        // spilling across a multi-way saddle pours down the steepest under-filled outlet first.
         std::sort(adjacentComponents.begin(), adjacentComponents.begin() + static_cast<std::ptrdiff_t>(adjacentCount),
                   [&](const AdjacentComponentEntry& left, const AdjacentComponentEntry& right) noexcept {
                       return isCellStrictlyLower(left.lowestNeighborCellIndex, right.lowestNeighborCellIndex);
@@ -192,7 +185,6 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
                 std::min(parentMinimumElevation,
                          tree.nodes[adjacentComponents[entryIndex].treeNodeIndex].minimumElevationMeters);
         }
-
         const auto parentNodeIndex = static_cast<std::uint32_t>(tree.nodes.size());
         DepressionTreeNode parentNode{};
         parentNode.firstChildOffset = static_cast<std::uint32_t>(tree.childNodeIndices.size());
@@ -203,14 +195,12 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
         world::CompensatedSum parentRelativeMomentSum{};
         world::accumulate(parentAreaSum, cellArea);
         world::accumulate(parentRelativeMomentSum, cellArea * std::max(0.0, cellElevation - parentMinimumElevation));
-
         std::uint32_t mergedRoot = cellIndex;
         for (std::size_t entryIndex = 0U; entryIndex < adjacentCount; ++entryIndex) {
             const AdjacentComponentEntry& entry = adjacentComponents[entryIndex];
             const std::uint32_t childNodeIndex = entry.treeNodeIndex;
             const double childArea = world::combined(nodeAreaSums[childNodeIndex]);
             const double childRelativeMoment = world::combined(nodeRelativeElevationMomentSums[childNodeIndex]);
-
             DepressionTreeNode& childNode = tree.nodes[childNodeIndex];
             childNode.parentNodeIndex = parentNodeIndex;
             childNode.spillCellIndex = cellIndex;
@@ -220,17 +210,15 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
             const double childSpillHeight = std::max(0.0, cellElevation - childNode.minimumElevationMeters);
             childNode.spillCapacityEffectiveVolumeCubicMeters =
                 std::max(0.0, childSpillHeight * childArea - childRelativeMoment);
-            const std::uint32_t entryPitCell = tree.leafPitCellIndices[entry.lowestNeighborCellIndex];
-            childNode.entryLeafNodeIndex = tree.pitCellToLeafNodeIndices[entryPitCell];
-
+            childNode.entryLeafNodeIndex =
+                tree.pitCellToLeafNodeIndices[tree.leafPitCellIndices[entry.lowestNeighborCellIndex]];
             tree.childNodeIndices.push_back(childNodeIndex);
             world::accumulate(parentAreaSum, childArea);
-            const double minimumElevationShift =
-                std::max(0.0, childNode.minimumElevationMeters - parentMinimumElevation);
-            world::accumulate(parentRelativeMomentSum, childRelativeMoment + childArea * minimumElevationShift);
+            world::accumulate(parentRelativeMomentSum,
+                              childRelativeMoment +
+                                  childArea * std::max(0.0, childNode.minimumElevationMeters - parentMinimumElevation));
             mergedRoot = uniteComponents(mergedRoot, entry.disjointSetRoot);
         }
-
         parentNode.entryLeafNodeIndex = tree.nodes[adjacentComponents[0U].treeNodeIndex].entryLeafNodeIndex;
         tree.nodes.push_back(parentNode);
         nodeAreaSums.push_back(parentAreaSum);
@@ -244,6 +232,13 @@ DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::Voronoi
         tree.nodes[nodeIndex].cumulativeAreaTimesRelativeElevationCubicMeters =
             world::combined(nodeRelativeElevationMomentSums[nodeIndex]);
     }
+}
+
+DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                             std::span<const double> unloadedBedrockElevationMeters,
+                                             std::span<const std::uint8_t> allowedCellMask) {
+    DepressionMergeTree tree{};
+    buildDepressionMergeTreeInto(grid, unloadedBedrockElevationMeters, allowedCellMask, tree);
     return tree;
 }
 

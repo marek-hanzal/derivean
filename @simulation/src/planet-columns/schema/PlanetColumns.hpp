@@ -77,6 +77,13 @@ struct PlanetColumns {
     std::vector<double> mantleVelocityEastMetersPerSecond;
     std::vector<double> mantleVelocityNorthMetersPerSecond;
 
+    // --- Committed Eulerian Climate Solver Warm-Starts (per Voronoi column, size = columnCount) ---
+    // Persisted in committed PlanetColumns so replay, pause/restore, and 1T == NT remain bitwise identical while
+    // cutting deep-time coupled climate Krylov iterations by 3x-8x.
+    std::vector<float> climatePotentialTemperatureWarmStartKelvin;
+    std::vector<float> oceanStreamfunctionWarmStartSquareMetersPerSecond;
+    std::vector<float> moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter;
+
     // --- Decoupled Lithospheric Mechanics, Fracture & Plate Motion (position + time interface) ---
     std::vector<double> plateVelocityEastMetersPerSecond;
     std::vector<double> plateVelocityNorthMetersPerSecond;

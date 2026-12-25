@@ -42,6 +42,9 @@ struct PreparedMoistureTransportFields {
     std::vector<double> edgeNormalMoistureVelocityMetersPerSecond;
     std::vector<double> rainoutRatePerSecond;
     std::vector<double> netRainoutRatePerSecond;
+    std::vector<double> airSurfaceElevationMeters;
+    std::vector<std::uint8_t> subaerialLandMask;
+    std::vector<core::Vector3Double> moistureWindVectors;
     bool hasActiveStomatalRecycling = false;
 };
 
@@ -71,6 +74,7 @@ struct PreparedMoistureTransportFields {
 }
 
 inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& columns,
+                                           const VoronoiDualEdgeTopology& dualTopology,
                                            const TwoDimensionalSurfaceWindField& surfaceWindField,
                                            std::span<const double> bedrockElevationMeters,
                                            std::span<const std::uint8_t> subBoilingMask, bool isotropicControl,
@@ -98,11 +102,9 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-
-    std::vector<double> airSurfaceElevationMeters(cellCount, 0.0);
-    std::vector<std::uint8_t> subaerialLandMask(cellCount, 0U);
-    std::vector<core::Vector3Double> moistureWindVectors(cellCount, core::Vector3Double{});
-
+    preparedOut.airSurfaceElevationMeters.assign(cellCount, 0.0);
+    preparedOut.subaerialLandMask.assign(cellCount, 0U);
+    preparedOut.moistureWindVectors.assign(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -110,15 +112,16 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                 const bool hasSurfaceWater = columns.waterMassKilograms[index] > 0.0 && cellArea > 0.0;
                 const double waterDepthMeters =
                     hasSurfaceWater ? (columns.waterMassKilograms[index] / (cellArea * waterDensity)) : 0.0;
-                subaerialLandMask[index] = hasSurfaceWater ? 0U : 1U;
-                airSurfaceElevationMeters[index] = hasSurfaceWater ? (columns.elevationMeters[index] + waterDepthMeters)
+                preparedOut.subaerialLandMask[index] = hasSurfaceWater ? 0U : 1U;
+                preparedOut.airSurfaceElevationMeters[index] = hasSurfaceWater
+                                                                   ? (columns.elevationMeters[index] + waterDepthMeters)
                                                                    : activeBedrockElevations[index];
                 if (hasWindField) {
                     const double moistureEast =
                         lowerTroposphereMoistureWindFraction * surfaceWindField.windEastMetersPerSecond[index];
                     const double moistureNorth =
                         lowerTroposphereMoistureWindFraction * surfaceWindField.windNorthMetersPerSecond[index];
-                    moistureWindVectors[index] =
+                    preparedOut.moistureWindVectors[index] =
                         core::addVectors(core::scaleVector(grid.cellEastTangents[index], moistureEast),
                                          core::scaleVector(grid.cellNorthTangents[index], moistureNorth));
                 }
@@ -131,10 +134,10 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t edgeIndex = beginIndex; edgeIndex < endIndex; ++edgeIndex) {
                     const auto& edge = grid.edges[edgeIndex];
-                    const double firstProjection =
-                        core::computeDotProduct(moistureWindVectors[edge.firstCellIndex], edge.outwardTangentFromFirst);
-                    const double secondProjection = core::computeDotProduct(moistureWindVectors[edge.secondCellIndex],
-                                                                            edge.outwardTangentFromSecond);
+                    const double firstProjection = core::computeDotProduct(
+                        preparedOut.moistureWindVectors[edge.firstCellIndex], edge.outwardTangentFromFirst);
+                    const double secondProjection = core::computeDotProduct(
+                        preparedOut.moistureWindVectors[edge.secondCellIndex], edge.outwardTangentFromSecond);
                     preparedOut.edgeNormalMoistureVelocityMetersPerSecond[edgeIndex] =
                         0.5 * (firstProjection - secondProjection);
                 }
@@ -184,7 +187,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
 
                 double temperatureGradientEast = 0.0;
                 double temperatureGradientNorth = 0.0;
-                computeCellSurfaceTangentGradient(grid, horizontalThermalAdvectionTemperature, index,
+                computeCellSurfaceTangentGradient(dualTopology, horizontalThermalAdvectionTemperature, index,
                                                   temperatureGradientEast, temperatureGradientNorth);
                 const double thermalAdvectionCooling =
                     -(moistureEast * temperatureGradientEast + moistureNorth * temperatureGradientNorth);
@@ -197,20 +200,18 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                     std::max(0.0, windConvergencePerSecond) / atmosphericWindConvergenceScalePerSecond +
                     std::max(0.0, thermalAdvectionCooling) / thermalAdvectionCondensationScaleKelvinPerSecond;
                 const double subtropicalSubsidenceGate = 1.0 / (1.0 + 1.5 * ascentSubsidenceRelief);
-                const double absoluteSineLatitude =
-                    std::clamp(std::abs(grid.cellDirections[index].coordinateY), 0.0, 1.0);
-                const double absoluteLatitudeDegrees = std::asin(absoluteSineLatitude) * (180.0 / std::numbers::pi);
+                const double absoluteLatitudeDegrees = dualTopology.cells[index].absoluteLatitudeDegrees;
                 const double dynamicalFactor =
                     convergenceFactor *
                     evaluateHadleyFerrelOverturningFactor(absoluteLatitudeDegrees, subtropicalSubsidenceGate);
 
                 double orographicRainoutAdditionPerSecond = 0.0;
                 double foehnSuppressionFactor = 1.0;
-                if (subaerialLandMask[index] != 0U && hasWindField) {
+                if (preparedOut.subaerialLandMask[index] != 0U && hasWindField) {
                     double elevationGradientEast = 0.0;
                     double elevationGradientNorth = 0.0;
-                    computeCellSurfaceTangentGradient(grid, airSurfaceElevationMeters, index, elevationGradientEast,
-                                                      elevationGradientNorth);
+                    computeCellSurfaceTangentGradient(dualTopology, preparedOut.airSurfaceElevationMeters, index,
+                                                      elevationGradientEast, elevationGradientNorth);
                     const double orographicVerticalVelocity =
                         moistureEast * elevationGradientEast + moistureNorth * elevationGradientNorth;
                     orographicRainoutAdditionPerSecond =
@@ -228,7 +229,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                         ? columnBiosphere::evaluateStomatalEvapotranspirationRecyclingFraction(
                               columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns,
                                                                                                            index),
-                              columns.surfaceTemperatureKelvin[index], subaerialLandMask[index] == 0U)
+                              columns.surfaceTemperatureKelvin[index], preparedOut.subaerialLandMask[index] == 0U)
                         : 0.0;
                 preparedOut.rainoutRatePerSecond[index] = grossRainoutRate;
                 preparedOut.netRainoutRatePerSecond[index] =

@@ -26,6 +26,7 @@ namespace {
 constexpr double initialThinSolidLidThermalSubstepSeconds = 2.0e3 * chronology::secondsPerJulianYear;
 constexpr double maximumActiveFluidLidThermalSubstepSeconds = 5.0 * chronology::secondsPerJulianYear;
 constexpr double fluidLidThermalGrowthRatio = 1.25;
+constexpr double solidThinLidSteamThermalGrowthRatio = 1.50;
 constexpr double hotAtmosphericSkinThresholdTemperatureKelvin = 2000.0;
 constexpr double hotAtmosphericSilicateVaporPressureThresholdPascals = 100.0;
 constexpr double postSolidificationSteamResolutionTemperatureKelvin = 340.0;
@@ -70,6 +71,8 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
         double remainingSeconds = durationSeconds;
         double candidateStepSeconds =
             hasActiveFluidLidMelt ? effectiveInitialFluidLidStep : initialThinSolidLidThermalSubstepSeconds;
+        const double growthRatio =
+            hasActiveFluidLidMelt ? fluidLidThermalGrowthRatio : solidThinLidSteamThermalGrowthRatio;
         while (remainingSeconds > 0.0 && candidateStepSeconds < maximumSolidThermalSubstepSeconds) {
             if (remainingSeconds <= candidateStepSeconds * 1.5) {
                 durations.push_back(remainingSeconds);
@@ -78,7 +81,7 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
             }
             durations.push_back(candidateStepSeconds);
             remainingSeconds -= candidateStepSeconds;
-            candidateStepSeconds *= fluidLidThermalGrowthRatio;
+            candidateStepSeconds *= growthRatio;
         }
         if (remainingSeconds > 0.0) {
             const std::uint32_t tailCount = std::max<std::uint32_t>(
@@ -104,36 +107,11 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
     return substeps;
 }
 
-void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                bool uniformInsolationControl, std::vector<double>& factorsOutput) {
-    const std::uint32_t count = grid.totalCellCount;
-    if (uniformInsolationControl || count == 0U) {
-        factorsOutput.clear();
-        return;
-    }
-    factorsOutput.resize(count);
-    world::CompensatedSum weightedSum{};
-    world::CompensatedSum solidAngleSum{};
-    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        const double factor = annualMeanLatitudeInsolationFactor(grid.cellDirections[columnIndex].coordinateY);
-        factorsOutput[columnIndex] = factor;
-        world::accumulate(weightedSum, grid.cellSolidAnglesSteradians[columnIndex] * factor);
-        world::accumulate(solidAngleSum, grid.cellSolidAnglesSteradians[columnIndex]);
-    }
-    const double totalSolidAngle = world::combined(solidAngleSum);
-    const double meanFactor = totalSolidAngle > 0.0 ? (world::combined(weightedSum) / totalSolidAngle) : 1.0;
-    if (meanFactor > 0.0) {
-        const double inverseMean = 1.0 / meanFactor;
-        for (double& factor : factorsOutput) {
-            factor *= inverseMean;
-        }
-    }
-}
-
 ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
                                                             double beginSeconds, double durationSeconds,
                                                             std::vector<double>& latitudeFactorsOutput,
-                                                            core::WorkQueue* workQueue) {
+                                                            core::WorkQueue* workQueue,
+                                                            columnClimate::StepClimateTransferCache* stepClimateCache) {
     const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
     const bool atmosphereActive =
@@ -238,7 +216,8 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin,
     };
     if (climateCirculationEligible) {
-        populateThermalClimateCirculationFields(columns, beginSeconds + 0.5 * durationSeconds, context, workQueue);
+        populateThermalClimateCirculationFields(columns, beginSeconds + 0.5 * durationSeconds, context, workQueue,
+                                                stepClimateCache);
     }
     return context;
 }

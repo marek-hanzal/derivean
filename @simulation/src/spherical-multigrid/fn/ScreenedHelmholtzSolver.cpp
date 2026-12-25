@@ -24,7 +24,7 @@ namespace {
 std::uint32_t solveScreenedHelmholtzScalar(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                            double smoothingLengthMeters, std::span<const double> rightHandSide,
                                            std::vector<double>& solution, bool warmStartFromSolution,
-                                           core::WorkQueue* workQueue) {
+                                           core::WorkQueue* workQueue, double relativeTolerance) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U || rightHandSide.size() != cellCount) {
         solution.clear();
@@ -41,12 +41,13 @@ std::uint32_t solveScreenedHelmholtzScalar(const world::voronoiSphere::VoronoiSp
     // V-cycle PCG. Short-wavelength solves (l <= 3.5*dx) converge in a few warm-started Jacobi-PCG sweeps.
     if (useMultigrid) {
         return detail::solveAreaWeightedHelmholtzMultigrid(grid, *geometry, smoothingLengthMeters, lengthSquared,
-                                                           rightHandSide, solution, useWarmStart, workQueue);
+                                                           relativeTolerance, rightHandSide, solution, useWarmStart,
+                                                           workQueue);
     }
 
     return detail::solveWeightedHelmholtzJacobiConjugateGradient(*geometry, grid.cellAreasSquareMeters, lengthSquared,
-                                                                 helmholtzSolverRelativeTolerance, rightHandSide,
-                                                                 solution, useWarmStart, workQueue);
+                                                                 relativeTolerance, rightHandSide, solution,
+                                                                 useWarmStart, workQueue);
 }
 
 std::uint32_t solveMassWeightedScreenedHelmholtzScalar(const world::voronoiSphere::VoronoiSphereGrid& grid,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-hydrosphere/schema/ColumnHydrosphereStepSummary.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -27,6 +28,7 @@ namespace derivean::simulation::columnHydrosphere {
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
     core::WorkQueue* workQueue = nullptr, bool applyClimateWeatherCycle = true,
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
-    std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr);
+    std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere

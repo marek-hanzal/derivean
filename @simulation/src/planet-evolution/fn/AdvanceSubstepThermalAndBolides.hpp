@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "planet-columns/schema/PlanetColumnBalance.hpp"
@@ -23,6 +24,7 @@ namespace derivean::simulation::planetEvolution::detail {
     const planetColumns::PlanetColumnBalance& substepStartBalance, const PlanetStepInputs& inputs,
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
-    std::vector<double>& newlyCreatedArrivalTimesInOut);
+    std::vector<double>& newlyCreatedArrivalTimesInOut,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 } // namespace derivean::simulation::planetEvolution::detail

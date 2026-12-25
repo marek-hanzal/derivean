@@ -150,6 +150,10 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.mantleVelocityEastMetersPerSecond.assign(count, 0.0);
     columns.mantleVelocityNorthMetersPerSecond.assign(count, 0.0);
 
+    columns.climatePotentialTemperatureWarmStartKelvin.assign(count, 0.0F);
+    columns.oceanStreamfunctionWarmStartSquareMetersPerSecond.assign(count, 0.0F);
+    columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.assign(count, 0.0F);
+
     columns.plateVelocityEastMetersPerSecond.assign(count, 0.0);
     columns.plateVelocityNorthMetersPerSecond.assign(count, 0.0);
     columns.strainRatePerSecond.assign(count, 0.0);

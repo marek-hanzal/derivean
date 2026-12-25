@@ -130,7 +130,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     }
 
     std::array<double, zonalTemperatureLatitudeNodeCount> zonalTemperatureProfile{};
-    std::vector<double> smoothedThermalAnomaly;
+    thread_local std::vector<double> threadLocalSmoothedThermalAnomaly;
+    auto& smoothedThermalAnomaly = threadLocalSmoothedThermalAnomaly;
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
         grid, *dualTopology, geometryScan.seaLevelReducedTemperatureKelvin,
         geometryScan.meanSeaLevelReducedTemperatureKelvin, geometryScan.minimumTemperatureKelvin,
@@ -169,7 +170,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                 if (hasThermalAnomaly) {
                     double gradientEast = 0.0;
                     double gradientNorth = 0.0;
-                    computeCellSurfaceTangentGradient(grid, smoothedThermalAnomaly, index, gradientEast, gradientNorth);
+                    computeCellSurfaceTangentGradient(*dualTopology, smoothedThermalAnomaly, index, gradientEast,
+                                                      gradientNorth);
                     const double coriolis = 2.0 * planetaryRotationRateRadiansPerSecond * sineLatitude;
                     const double denominator = coriolis * coriolis + rayleighFriction * rayleighFriction;
                     const double rawPerturbationEast = thermalPressureCoupling *
@@ -191,8 +193,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
 
                 double slopeEast = 0.0;
                 double slopeNorth = 0.0;
-                computeCellSurfaceTangentGradient(grid, geometryScan.surfaceBoundaryHeightMeters, index, slopeEast,
-                                                  slopeNorth);
+                computeCellSurfaceTangentGradient(*dualTopology, geometryScan.surfaceBoundaryHeightMeters, index,
+                                                  slopeEast, slopeNorth);
                 const double slopeMagnitude = std::hypot(slopeEast, slopeNorth);
                 if (slopeMagnitude > 1.0e-12) {
                     const double normalEast = slopeEast / slopeMagnitude;

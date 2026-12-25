@@ -1,0 +1,26 @@
+#pragma once
+
+#include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::columnClimate {
+
+// Ephemeral stack-scoped intra-step cache shared across Thermal Half #1, Hydrosphere #1, Coastal Wave Abrasion,
+// Thermal Half #2, and Post-Flexure Hydrosphere #2 within one coupled substep of advancePlanetColumns. Holds zero
+// cross-step state so replay, pause/restore, and 1T == NT stay strictly bitwise deterministic.
+struct StepClimateTransferCache {
+    TwoDimensionalSurfaceWindField surfaceWindField{};
+    PlanetaryOceanCirculationField oceanCirculationField{};
+    std::vector<double> normalizedPrecipitationWeights{};
+    double windMeanSurfaceTemperatureKelvin = 0.0;
+    std::uint32_t oceanActiveCellCount = 0U;
+    std::uint64_t oceanMaskHash = 0U;
+    bool hasSurfaceWindField = false;
+    bool hasOceanCirculationField = false;
+    bool hasNormalizedPrecipitationWeights = false;
+};
+
+} // namespace derivean::simulation::columnClimate

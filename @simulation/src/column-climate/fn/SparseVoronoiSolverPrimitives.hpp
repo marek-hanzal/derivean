@@ -46,11 +46,13 @@ inline void resizeSolverWorkspace(SparseVoronoiSolverWorkspace& workspace, std::
 [[nodiscard]] inline double prepareDiagonalAndRightHandSideNormSquared(const SparseVoronoiLinearSystem& linearSystem,
                                                                        SparseVoronoiSolverWorkspace& workspace,
                                                                        std::size_t chunkSize,
-                                                                       core::WorkQueue* workQueue) {
+                                                                       core::WorkQueue* workQueue,
+                                                                       bool copyRightHandSideToResidual) {
     const std::size_t cellCount = linearSystem.rows.size();
     const auto* rows = linearSystem.rows.data();
     const double* rightHandSide = linearSystem.rightHandSide.data();
     double* inverseDiagonal = workspace.inverseDiagonal.data();
+    double* residualData = workspace.residual.data();
     double* chunkPrimary = workspace.chunkPrimarySums.data();
 
     planetColumns::dispatchDeterministicChunks(
@@ -61,6 +63,9 @@ inline void resizeSolverWorkspace(SparseVoronoiSolverWorkspace& workspace, std::
                 const double diagonal = rows[cellIndex].diagonalWeight;
                 inverseDiagonal[cellIndex] = (std::abs(diagonal) > minimumDiagonalMagnitude) ? (1.0 / diagonal) : 0.0;
                 const double value = rightHandSide[cellIndex];
+                if (copyRightHandSideToResidual) {
+                    residualData[cellIndex] = value;
+                }
                 world::accumulate(localNormSquared, value * value);
             }
             chunkPrimary[chunkIndex] = world::combined(localNormSquared);
@@ -118,9 +123,11 @@ inline void applyDampedJacobiSweep(const SparseVoronoiLinearSystem& linearSystem
 
 [[nodiscard]] inline double initializeBiConjugateRestart(SparseVoronoiSolverWorkspace& workspace, std::size_t cellCount,
                                                          std::size_t chunkSize, core::WorkQueue* workQueue) {
+    const double* inverseDiagonal = workspace.inverseDiagonal.data();
     const double* residualData = workspace.residual.data();
     double* shadowData = workspace.shadowResidual.data();
     double* searchData = workspace.searchDirection.data();
+    double* preconditionedDirection = workspace.preconditionedDirection.data();
     double* chunkPrimary = workspace.chunkPrimarySums.data();
 
     planetColumns::dispatchDeterministicChunks(
@@ -131,6 +138,7 @@ inline void applyDampedJacobiSweep(const SparseVoronoiLinearSystem& linearSystem
                 const double value = residualData[cellIndex];
                 shadowData[cellIndex] = value;
                 searchData[cellIndex] = value;
+                preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * value;
                 world::accumulate(localDot, value * value);
             }
             chunkPrimary[chunkIndex] = world::combined(localDot);
@@ -143,19 +151,11 @@ inline void applyDampedJacobiSweep(const SparseVoronoiLinearSystem& linearSystem
                                                                   std::size_t chunkSize, core::WorkQueue* workQueue) {
     const std::size_t cellCount = linearSystem.rows.size();
     const auto* rows = linearSystem.rows.data();
-    const double* inverseDiagonal = workspace.inverseDiagonal.data();
-    const double* searchData = workspace.searchDirection.data();
     const double* shadowData = workspace.shadowResidual.data();
-    double* preconditionedDirection = workspace.preconditionedDirection.data();
+    const double* preconditionedDirection = workspace.preconditionedDirection.data();
     double* matrixTimesDirection = workspace.matrixTimesDirection.data();
     double* chunkPrimary = workspace.chunkPrimarySums.data();
 
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * searchData[cellIndex];
-            }
-        });
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {

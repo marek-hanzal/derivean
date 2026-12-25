@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -25,6 +26,7 @@ struct CoastalAbrasionStepResult {
 [[nodiscard]] CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
     planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     double midpointElapsedSeconds, double durationSeconds, std::size_t cellChunkSize, std::size_t edgeChunkSize,
-    ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue = nullptr);
+    ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
+    const columnClimate::TwoDimensionalSurfaceWindField* precomputedSurfaceWindField = nullptr);
 
 } // namespace derivean::simulation::columnErosion

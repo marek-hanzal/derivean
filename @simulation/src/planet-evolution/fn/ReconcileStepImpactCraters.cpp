@@ -112,13 +112,14 @@ std::expected<void, std::string> synchronizeSurfaceGenerationParityAfterThermal(
 std::expected<void, std::string> completePostCatalogThermalAndParitySynchronization(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const time::PhysicalInterval& deferredSecondThermalHalf, double substepSurfaceTransportedMassKilograms,
-    const PlanetStepInputs& inputs, columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut) {
+    const PlanetStepInputs& inputs, columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
+    columnClimate::StepClimateTransferCache* stepClimateCache) {
     // Complete symmetric Strang thermal half-step AFTER atmospheric CO2/H2O/albedo evolution so surface skin
     // temperatures and latent heat release reach exact radiative equilibrium with the end-of-substep atmosphere,
     // then synchronize lightweight H2O/SiO vapor phases and cellSurfaceGenerationId solid/molten parity.
     if (deferredSecondThermalHalf.durationSeconds > time::ExactSeconds{0}) {
-        if (auto thermalSecond = columnThermal::evolveColumnThermal(columns, deferredSecondThermalHalf,
-                                                                    inputs.cancellation, inputs.workQueue);
+        if (auto thermalSecond = columnThermal::evolveColumnThermal(
+                columns, deferredSecondThermalHalf, inputs.cancellation, inputs.workQueue, stepClimateCache);
             !thermalSecond) {
             return std::unexpected("Column thermal (second half): " + thermalSecond.error());
         }

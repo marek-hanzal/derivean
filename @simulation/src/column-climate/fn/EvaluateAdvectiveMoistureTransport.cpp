@@ -6,26 +6,16 @@
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
-#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::columnClimate {
 namespace {
-
-// Extratropical baroclinic transient-eddy moisture diffusivity enhancement (Hartmann 2016 Ch. 6; Vallis 2017 Ch. 13):
-// K_moist stays 1.2e6 m^2/s across tropics/subtropics (<= 32 deg) and rises smoothly to 3.0e6 m^2/s in high-latitude
-// baroclinic storm tracks (>= 58 deg) so synoptic cyclones transport snowfall into polar caps against shallow polar
-// easterly surface outflow.
-constexpr double baroclinicExtratropicalEddyDiffusivityBoost = 1.5;
-constexpr double baroclinicEddyLatitudeLowerDegrees = 32.0;
-constexpr double baroclinicEddyLatitudeUpperDegrees = 58.0;
 
 [[nodiscard]] double computeDeterministicAreaWeightedFluxSum(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                              std::span<const std::uint8_t> subBoilingMask,
@@ -85,14 +75,15 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         return result;
     }
 
+    const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const bool isotropicControl = columns.parameters.uniformInsolationControl || !columns.parameters.enableAtmosphere ||
                                   !(columns.atmosphere.surfacePressurePascals > 0.0);
-    detail::PreparedMoistureTransportFields prepared{};
-    detail::prepareMoistureTransportFields(columns, surfaceWindField, bedrockElevationMeters, subBoilingMask,
-                                           isotropicControl, prepared, activeWorkQueue);
+    thread_local detail::PreparedMoistureTransportFields threadLocalPrepared{};
+    auto& prepared = threadLocalPrepared;
+    detail::prepareMoistureTransportFields(columns, *dualTopology, surfaceWindField, bedrockElevationMeters,
+                                           subBoilingMask, isotropicControl, prepared, activeWorkQueue);
     result.hasActiveStomatalRecycling = prepared.hasActiveStomatalRecycling;
 
-    const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const bool useFullMask = subBoilingMask.empty();
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -107,7 +98,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     //   M_{ii} = A_i * lambda_i + sum_{active e} (K * L_e / d_e + max(outward_e, 0)) > 0
     //   M_{ij} = -(K * L_e / d_e + max(-outward_e, 0)) <= 0
     // Every active column j satisfies sum_i M_{ij} == A_j * lambda_j identically, even for strongly divergent winds.
-    SparseVoronoiLinearSystem moistureSystem{};
+    thread_local SparseVoronoiLinearSystem threadLocalMoistureSystem{};
+    auto& moistureSystem = threadLocalMoistureSystem;
     moistureSystem.rows.resize(cellCount);
     moistureSystem.rightHandSide.assign(cellCount, 0.0);
 
@@ -134,21 +126,13 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                     if (!useFullMask && subBoilingMask[neighborIndex] == 0U) {
                         continue;
                     }
-                    const double edgeMidpointAbsoluteSineLatitude =
-                        std::clamp(std::abs(0.5 * (grid.cellDirections[edge.firstCellIndex].coordinateY +
-                                                   grid.cellDirections[edge.secondCellIndex].coordinateY)),
-                                   0.0, 1.0);
-                    const double edgeLatitudeDegrees =
-                        std::asin(edgeMidpointAbsoluteSineLatitude) * (180.0 / std::numbers::pi);
+                    const auto& dualEdge = dualTopology->edges[edgeIndex];
                     const double edgeDiffusivitySquareMetersPerSecond =
                         isotropicControl ? effectiveMoistureDiffusivitySquareMetersPerSecond
-                                         : atmosphericMoistureDiffusivitySquareMetersPerSecond *
-                                               (1.0 + baroclinicExtratropicalEddyDiffusivityBoost *
-                                                          math::evaluateSmoothStep(baroclinicEddyLatitudeLowerDegrees,
-                                                                                   baroclinicEddyLatitudeUpperDegrees,
-                                                                                   edgeLatitudeDegrees));
-                    const double diffusiveConductance = edgeDiffusivitySquareMetersPerSecond *
-                                                        dualTopology->edges[edgeIndex].edgeLengthOverCenterDistance;
+                                         : (atmosphericMoistureDiffusivitySquareMetersPerSecond *
+                                            dualEdge.baroclinicEdgeDiffusivityScale);
+                    const double diffusiveConductance =
+                        edgeDiffusivitySquareMetersPerSecond * dualEdge.edgeLengthOverCenterDistance;
                     const double edgeLengthMeters = edge.edgeArcRadians * planetRadiusMeters;
                     const double outwardAdvectiveFlux = static_cast<double>(grid.cellIncidentEdgeSigns[index][slot]) *
                                                         prepared.edgeNormalMoistureVelocityMetersPerSecond[edgeIndex] *
@@ -166,11 +150,47 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
             }
         });
 
+    bool hasMoistureWarmStart = false;
+    if (columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.size() == cellCount) {
+        const float* warmStartData = columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.data();
+        world::CompensatedSum warmStartNetSinkSum{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (!useFullMask && subBoilingMask[cellIndex] == 0U) {
+                continue;
+            }
+            const float candidate = warmStartData[cellIndex];
+            if (std::isfinite(candidate) && candidate > 0.0F) {
+                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
+                world::accumulate(warmStartNetSinkSum,
+                                  area * prepared.netRainoutRatePerSecond[cellIndex] * static_cast<double>(candidate));
+            }
+        }
+        const double warmStartNetSink = world::combined(warmStartNetSinkSum);
+        if (warmStartNetSink > 0.0 && std::isfinite(warmStartNetSink)) {
+            const double scaleFactor = totalEvaporationMassFlux / warmStartNetSink;
+            if (std::isfinite(scaleFactor) && scaleFactor > 0.0) {
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    if (!useFullMask && subBoilingMask[cellIndex] == 0U) {
+                        continue;
+                    }
+                    const float candidate = warmStartData[cellIndex];
+                    if (std::isfinite(candidate) && candidate > 0.0F) {
+                        result.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex] =
+                            static_cast<double>(candidate) * scaleFactor;
+                    }
+                }
+                hasMoistureWarmStart = true;
+            }
+        }
+    }
+
     static_cast<void>(solveSparseVoronoiLinearSystem(
-        moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, false, activeWorkQueue,
+        moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, hasMoistureWarmStart, activeWorkQueue,
         detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations));
 
-    std::vector<double> netPrecipitationRate(cellCount, 0.0);
+    thread_local std::vector<double> threadLocalNetPrecipitationRate;
+    auto& netPrecipitationRate = threadLocalNetPrecipitationRate;
+    netPrecipitationRate.assign(cellCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {

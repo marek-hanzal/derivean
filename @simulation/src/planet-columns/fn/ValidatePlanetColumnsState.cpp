@@ -30,7 +30,7 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         return std::unexpected("PlanetColumns requires a non-empty neutral VoronoiSphereGrid");
     }
     const std::size_t cellCount = columns.grid->totalCellCount;
-    const auto hasColumnCount = [&](const std::vector<double>& array) noexcept {
+    const auto hasColumnCount = [&](const auto& array) noexcept {
         return array.size() == cellCount;
     };
     if (!hasColumnCount(columns.mantleMassKilograms) || !hasColumnCount(columns.mantleTemperatureKelvin) ||
@@ -56,6 +56,9 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.basaltThicknessMeters) || !hasColumnCount(columns.felsicThicknessMeters) ||
         !hasColumnCount(columns.flexuralDeflectionMeters) || !hasColumnCount(columns.elevationMeters) ||
         !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
+        !hasColumnCount(columns.climatePotentialTemperatureWarmStartKelvin) ||
+        !hasColumnCount(columns.oceanStreamfunctionWarmStartSquareMetersPerSecond) ||
+        !hasColumnCount(columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.mantleVelocityNorthMetersPerSecond) ||
         !hasColumnCount(columns.plateVelocityEastMetersPerSecond) ||

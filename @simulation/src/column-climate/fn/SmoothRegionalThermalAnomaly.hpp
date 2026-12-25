@@ -2,7 +2,6 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
-#include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
@@ -10,6 +9,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -46,7 +46,9 @@ struct SurfaceWindGeometryScan {
     scan.openWaterMask.assign(cellCount, 0U);
     scan.surfaceBoundaryHeightMeters.assign(cellCount, 0.0);
     scan.seaLevelReducedTemperatureKelvin.assign(cellCount, 0.0);
-    std::vector<double> waterDepthMetersByCell(cellCount, 0.0);
+    thread_local std::vector<double> threadLocalWaterDepthMeters;
+    auto& waterDepthMetersByCell = threadLocalWaterDepthMeters;
+    waterDepthMetersByCell.assign(cellCount, 0.0);
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
     const double boilingThresholdKelvin = atmosphereActive
@@ -187,7 +189,9 @@ struct SurfaceWindGeometryScan {
     zonalProfileOut =
         computeZonalMeanTemperatureProfile(grid, surfaceTemperatureKelvin, meanSurfaceTemperatureKelvin, workQueue);
 
-    std::vector<double> rawThermalAnomaly(cellCount, 0.0);
+    thread_local std::vector<double> threadLocalRawThermalAnomaly;
+    auto& rawThermalAnomaly = threadLocalRawThermalAnomaly;
+    rawThermalAnomaly.assign(cellCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkMaximumAnomaly(chunkCount, 0.0);
     double* maximumAnomalyPointer = chunkMaximumAnomaly.data();
     planetColumns::dispatchDeterministicChunks(
@@ -212,11 +216,9 @@ struct SurfaceWindGeometryScan {
         return false;
     }
 
-    SparseVoronoiLinearSystem helmholtzSystem{};
-    assembleScreenedHelmholtzVoronoiSystem(grid, dualTopology, thermalAnomalySmoothingLengthMeters, rawThermalAnomaly,
-                                           helmholtzSystem);
-    static_cast<void>(
-        solveSparseVoronoiLinearSystem(helmholtzSystem, smoothedAnomalyOut, false, workQueue, 1.0e-8, 250U));
+    static_cast<void>(dualTopology);
+    static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(
+        grid, thermalAnomalySmoothingLengthMeters, rawThermalAnomaly, smoothedAnomalyOut, false, workQueue, 1.0e-8));
     return true;
 }
 

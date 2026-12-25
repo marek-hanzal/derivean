@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-evolution/schema/PlanetStepInputs.hpp"
 #include "planet-evolution/schema/PlanetStepResult.hpp"
@@ -23,6 +24,6 @@ struct SubstepSurfaceEvolutionOutput {
 [[nodiscard]] std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
-    PlanetStepResult& resultInOut);
+    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 } // namespace derivean::simulation::planetEvolution::detail

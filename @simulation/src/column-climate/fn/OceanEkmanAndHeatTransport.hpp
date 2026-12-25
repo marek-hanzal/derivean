@@ -51,36 +51,9 @@ inline void populateOceanEdgeFluxesAndVelocities(const world::voronoiSphere::Vor
     }
     fieldInOut.peakGyreTransportSverdrups = peakStreamfunction / sverdrupVolumeTransportCubicMetersPerSecond;
 
-    const std::size_t triangleCount = grid.triangles.size();
-    std::vector<double> triangleStreamfunction(triangleCount, 0.0);
-    const std::size_t triangleChunkSize = planetColumns::chooseDeterministicColumnChunkSize(triangleCount);
-    planetColumns::dispatchDeterministicChunks(
-        triangleCount, triangleChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t triangleIndex = beginIndex; triangleIndex < endIndex; ++triangleIndex) {
-                const auto& vertices = grid.triangles[triangleIndex].vertexIndices;
-                if (fieldInOut.activeOceanMask[vertices[0U]] != 0U && fieldInOut.activeOceanMask[vertices[1U]] != 0U &&
-                    fieldInOut.activeOceanMask[vertices[2U]] != 0U) {
-                    triangleStreamfunction[triangleIndex] =
-                        (fieldInOut.barotropicStreamfunctionCubicMetersPerSecond[vertices[0U]] +
-                         fieldInOut.barotropicStreamfunctionCubicMetersPerSecond[vertices[1U]] +
-                         fieldInOut.barotropicStreamfunctionCubicMetersPerSecond[vertices[2U]]) /
-                        3.0;
-                }
-            }
-        });
-
-    const std::size_t edgeCount = grid.edges.size();
-    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t edgeIndex = beginIndex; edgeIndex < endIndex; ++edgeIndex) {
-                const auto& dualEdge = dualTopology.edges[edgeIndex];
-                fieldInOut.edgeVolumeFluxCubicMetersPerSecond[edgeIndex] =
-                    triangleStreamfunction[dualEdge.counterClockwiseStartTriangleIndex] -
-                    triangleStreamfunction[dualEdge.counterClockwiseEndTriangleIndex];
-            }
-        });
+    populateDualEdgeFluxesFromStreamfunction(
+        grid, dualTopology, fieldInOut.barotropicStreamfunctionCubicMetersPerSecond, fieldInOut.activeOceanMask, 1.0,
+        fieldInOut.edgeVolumeFluxCubicMetersPerSecond, workQueue);
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -90,8 +63,8 @@ inline void populateOceanEdgeFluxesAndVelocities(const world::voronoiSphere::Vor
                 }
                 double transportEast = 0.0;
                 double transportNorth = 0.0;
-                reconstructCellTransportFromEdgeFluxes(grid, fieldInOut.edgeVolumeFluxCubicMetersPerSecond, index,
-                                                       transportEast, transportNorth);
+                reconstructCellTransportFromEdgeFluxes(dualTopology, fieldInOut.edgeVolumeFluxCubicMetersPerSecond,
+                                                       index, transportEast, transportNorth);
                 const double effectiveDepthMeters =
                     std::min(oceanThermoclineReferenceDepthMeters, waterDepthMeters[index]);
                 fieldInOut.oceanVelocityEastMetersPerSecond[index] = transportEast / effectiveDepthMeters;
@@ -117,7 +90,9 @@ inline void evaluateOceanEkmanUpwellingAndHeatConvergence(const world::voronoiSp
     const double ekmanFriction =
         2.0 * std::abs(planetaryRotationRateRadiansPerSecond) * std::sin(ekmanEquatorialDampingLatitudeRadians);
 
-    std::vector<core::Vector3Double> ekmanTransportSquareMetersPerSecond(cellCount, core::Vector3Double{});
+    thread_local std::vector<core::Vector3Double> threadLocalEkmanTransport;
+    auto& ekmanTransportSquareMetersPerSecond = threadLocalEkmanTransport;
+    ekmanTransportSquareMetersPerSecond.assign(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -140,7 +115,9 @@ inline void evaluateOceanEkmanUpwellingAndHeatConvergence(const world::voronoiSp
             }
         });
 
-    std::vector<double> ekmanEdgeVolumeFlux(edgeCount, 0.0);
+    thread_local std::vector<double> threadLocalEkmanEdgeVolumeFlux;
+    auto& ekmanEdgeVolumeFlux = threadLocalEkmanEdgeVolumeFlux;
+    ekmanEdgeVolumeFlux.assign(edgeCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t edgeIndex = beginIndex; edgeIndex < endIndex; ++edgeIndex) {

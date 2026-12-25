@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere {
@@ -53,12 +52,14 @@ namespace {
 }
 
 void propagateFillSpillMergeVolumes(const DepressionMergeTree& mergeTree, std::vector<double>& nodeEffectiveWaterVolume,
-                                    std::vector<std::uint32_t>& activeOwner) {
+                                    std::vector<std::uint32_t>& activeOwner,
+                                    detail::BasinFillSpillMergeWorkspace& workspace) {
     const std::size_t nodeCount = mergeTree.nodes.size();
-    std::vector<std::uint8_t> nodeIsFull(nodeCount, 0U);
-    std::vector<std::uint8_t> nodeQueued(nodeCount, 0U);
-    std::vector<std::uint32_t> nextUnfilledChildOffset(nodeCount, 0U);
-    std::deque<std::uint32_t> overflowQueue;
+    detail::resetBasinPropagationWorkspace(workspace, nodeCount);
+    auto& nodeIsFull = workspace.nodeIsFull;
+    auto& nodeQueued = workspace.nodeQueued;
+    auto& nextUnfilledChildOffset = workspace.nextUnfilledChildOffset;
+    auto& overflowQueue = workspace.overflowQueue;
 
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         const DepressionTreeNode& node = mergeTree.nodes[nodeIndex];
@@ -69,9 +70,9 @@ void propagateFillSpillMergeVolumes(const DepressionMergeTree& mergeTree, std::v
         }
     }
 
-    while (!overflowQueue.empty()) {
-        const std::uint32_t nodeIndex = overflowQueue.front();
-        overflowQueue.pop_front();
+    std::size_t queueHead = 0U;
+    while (queueHead < overflowQueue.size()) {
+        const std::uint32_t nodeIndex = overflowQueue[queueHead++];
         nodeQueued[nodeIndex] = 0U;
         if (detail::findActiveBasinOwner(activeOwner, nodeIndex) != nodeIndex) {
             continue;
@@ -146,8 +147,11 @@ ColumnHydrosphereStepSummary routeBasinFillSpillMerge(planetColumns::PlanetColum
     const double effectiveVolumeFactor = 1.0 - effectiveLoadFactor;
 
     // 1. Route initial per-column water mass down steepest descent into leaf pits in effective isostatic volume units.
-    std::vector<double> nodeEffectiveWaterVolume(nodeCount, 0.0);
-    std::vector<world::CompensatedSum> leafVolumeSums(nodeCount);
+    thread_local detail::BasinFillSpillMergeWorkspace workspace{};
+    workspace.nodeEffectiveWaterVolume.assign(nodeCount, 0.0);
+    workspace.leafVolumeSums.assign(nodeCount, world::CompensatedSum{});
+    auto& nodeEffectiveWaterVolume = workspace.nodeEffectiveWaterVolume;
+    auto& leafVolumeSums = workspace.leafVolumeSums;
     world::CompensatedSum targetTotalWaterMassSum{};
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double columnWaterMass = std::max(0.0, inputColumnWaterMassKilograms[cellIndex]);
@@ -172,22 +176,24 @@ ColumnHydrosphereStepSummary routeBasinFillSpillMerge(planetColumns::PlanetColum
     }
 
     // 2. Run exact Barnes, Callaghan & Wickert (2021) Fill-Spill-Merge propagation across the depression hierarchy.
-    std::vector<std::uint32_t> activeOwner(nodeCount);
+    workspace.activeOwner.resize(nodeCount);
+    auto& activeOwner = workspace.activeOwner;
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         activeOwner[nodeIndex] = nodeIndex;
     }
     if (targetTotalWaterMass > 0.0) {
-        propagateFillSpillMergeVolumes(mergeTree, nodeEffectiveWaterVolume, activeOwner);
+        propagateFillSpillMergeVolumes(mergeTree, nodeEffectiveWaterVolume, activeOwner, workspace);
     }
 
     // 3. Solve exact closed-form piecewise-linear relative equipotential level (H_tilde_b - z_min_b) per active wet
     //    basin in one ascending sweep with zero elevation-offset cancellation down to trace water depths.
-    std::vector<world::CompensatedSum> runningAreaSums(nodeCount);
-    std::vector<world::CompensatedSum> runningRelativeMomentSums(nodeCount);
-    std::vector<double> basinMinimumElevationMeters(nodeCount, 0.0);
-    std::vector<std::uint8_t> basinMinimumInitialized(nodeCount, 0U);
-    std::vector<double> resolvedRelativeLevelMeters(nodeCount, 0.0);
-    std::vector<std::uint8_t> levelResolved(nodeCount, 0U);
+    detail::resetBasinLevelSolverWorkspace(workspace, nodeCount);
+    auto& runningAreaSums = workspace.runningAreaSums;
+    auto& runningRelativeMomentSums = workspace.runningRelativeMomentSums;
+    auto& basinMinimumElevationMeters = workspace.basinMinimumElevationMeters;
+    auto& basinMinimumInitialized = workspace.basinMinimumInitialized;
+    auto& resolvedRelativeLevelMeters = workspace.resolvedRelativeLevelMeters;
+    auto& levelResolved = workspace.levelResolved;
     if (targetTotalWaterMass > 0.0) {
         for (const std::uint32_t cellIndex : mergeTree.sortedCellIndices) {
             const std::uint32_t ownerNode = mergeTree.cellOwnerNodeIndices[cellIndex];
@@ -236,7 +242,7 @@ ColumnHydrosphereStepSummary routeBasinFillSpillMerge(planetColumns::PlanetColum
     return detail::commitBasinWaterLevelsAndIsostasy(columns, mergeTree, activeOwner, nodeEffectiveWaterVolume,
                                                      basinMinimumElevationMeters, resolvedRelativeLevelMeters,
                                                      targetTotalWaterMass, effectiveLoadFactor, effectiveVolumeFactor,
-                                                     applyCoupledWaterLoadIsostasy, workQueue);
+                                                     applyCoupledWaterLoadIsostasy, workspace, workQueue);
 }
 
 } // namespace derivean::simulation::columnHydrosphere

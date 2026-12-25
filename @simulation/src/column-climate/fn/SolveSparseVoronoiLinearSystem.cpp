@@ -29,12 +29,13 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     core::WorkQueue* activeWorkQueue =
         (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     detail::resizeSolverWorkspace(workspace, cellCount, chunkCount);
-    if (!warmStartFromSolution || solution.size() != cellCount) {
+    const bool useWarmStart = warmStartFromSolution && (solution.size() == cellCount);
+    if (!useWarmStart) {
         solution.assign(cellCount, 0.0);
     }
 
-    const double rightHandSideNormSquared =
-        detail::prepareDiagonalAndRightHandSideNormSquared(linearSystem, workspace, chunkSize, activeWorkQueue);
+    const double rightHandSideNormSquared = detail::prepareDiagonalAndRightHandSideNormSquared(
+        linearSystem, workspace, chunkSize, activeWorkQueue, !useWarmStart);
     if (!std::isfinite(rightHandSideNormSquared)) {
         std::fill(solution.begin(), solution.end(), 0.0);
         result.converged = false;
@@ -52,7 +53,15 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     const double scaledBreakdownFloor = detail::relativeBreakdownTolerance * rightHandSideNormSquared;
 
     double residualNormSquared =
-        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+        useWarmStart
+            ? detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue)
+            : rightHandSideNormSquared;
+    if (useWarmStart &&
+        (!std::isfinite(residualNormSquared) || residualNormSquared > 0.25 * rightHandSideNormSquared)) {
+        std::fill(solution.begin(), solution.end(), 0.0);
+        std::copy(linearSystem.rightHandSide.begin(), linearSystem.rightHandSide.end(), workspace.residual.begin());
+        residualNormSquared = rightHandSideNormSquared;
+    }
     result.initialResidualNorm = std::sqrt(std::max(residualNormSquared, 0.0));
     if (residualNormSquared <= toleranceNormSquared) {
         result.finalResidualNorm = result.initialResidualNorm;
@@ -175,9 +184,11 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
             cellCount, chunkSize, activeWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    searchData[cellIndex] =
+                    const double updatedSearch =
                         residualData[cellIndex] +
                         conjugateBeta * (searchData[cellIndex] - stabilizationOmega * matrixTimesDirection[cellIndex]);
+                    searchData[cellIndex] = updatedSearch;
+                    preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * updatedSearch;
                 }
             });
     }
@@ -208,9 +219,9 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                                                         std::vector<double>& solution, bool warmStartFromSolution,
                                                         core::WorkQueue* workQueue, double relativeTolerance,
                                                         std::uint32_t maximumIterations) {
-    SparseVoronoiSolverWorkspace workspace{};
-    return solveSparseVoronoiLinearSystem(linearSystem, solution, workspace, warmStartFromSolution, workQueue,
-                                          relativeTolerance, maximumIterations);
+    thread_local SparseVoronoiSolverWorkspace threadLocalWorkspace{};
+    return solveSparseVoronoiLinearSystem(linearSystem, solution, threadLocalWorkspace, warmStartFromSolution,
+                                          workQueue, relativeTolerance, maximumIterations);
 }
 
 } // namespace derivean::simulation::columnClimate

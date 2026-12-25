@@ -17,12 +17,10 @@ namespace derivean::simulation::sphericalMultigrid::detail {
     double lengthSquared, double relativeTolerance, std::span<const double> rightHandSide,
     std::vector<double>& solution, bool useWarmStart, core::WorkQueue* workQueue);
 
-[[nodiscard]] std::uint32_t solveAreaWeightedHelmholtzMultigrid(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                                const CompactScalarLaplacianGeometry& geometry,
-                                                                double smoothingLengthMeters, double lengthSquared,
-                                                                std::span<const double> rightHandSide,
-                                                                std::vector<double>& solution, bool useWarmStart,
-                                                                core::WorkQueue* workQueue);
+[[nodiscard]] std::uint32_t solveAreaWeightedHelmholtzMultigrid(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const CompactScalarLaplacianGeometry& geometry,
+    double smoothingLengthMeters, double lengthSquared, double relativeTolerance, std::span<const double> rightHandSide,
+    std::vector<double>& solution, bool useWarmStart, core::WorkQueue* workQueue);
 
 [[nodiscard]] std::uint32_t solveMassWeightedHelmholtzMultigrid(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const CompactScalarLaplacianGeometry& geometry,

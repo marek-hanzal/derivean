@@ -34,12 +34,11 @@ namespace derivean::simulation::columnClimate {
 
 // Evaluates per-column terrestrial snow cover fraction [0, 1] strictly on subaerial, sub-boiling, non-molten land when
 // condensed surface water is present, and returns the exact insolation-weighted global mean bare Bond albedo.
-[[nodiscard]] double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(const planetColumns::PlanetColumns& columns,
-                                                                   std::span<const double> latitudeInsolationFactors,
-                                                                   bool atmosphereActive,
-                                                                   double totalSpatialSurfaceWaterMassKilograms,
-                                                                   std::vector<double>& terrestrialSnowCoverFractionOut,
-                                                                   core::WorkQueue* workQueue = nullptr);
+[[nodiscard]] double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
+    const planetColumns::PlanetColumns& columns, std::span<const double> latitudeInsolationFactors,
+    bool atmosphereActive, double totalSpatialSurfaceWaterMassKilograms,
+    std::vector<double>& terrestrialSnowCoverFractionOut, core::WorkQueue* workQueue = nullptr,
+    LateralClimateSurfaceScan* surfaceScanOut = nullptr, double precomputedMeanSurfaceTemperatureKelvin = 0.0);
 
 // Solves the steady-state 2D coupled ocean+atmosphere nonlinear surface energy balance for potential temperature
 // theta = T + Delta T_lapse via damped Newton-BiCGSTAB over strictly diagonally dominant M-matrix Jacobians.

@@ -11,6 +11,7 @@ struct LateralClimateHeatTransportWorkspace {
     SparseVoronoiLinearSystem newtonSystem{};
     SparseVoronoiSolverWorkspace solverWorkspace{};
     std::vector<double> warmStartPotentialTemperatureKelvin{};
+    std::vector<double> baseTransportDiagonal{};
     std::vector<double> newtonStepKelvin{};
     std::vector<double> atmosphericEdgeFluxWatts{};
     std::vector<double> oceanEdgeFluxWatts{};
