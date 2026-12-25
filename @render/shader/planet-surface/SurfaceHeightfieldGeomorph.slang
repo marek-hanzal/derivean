@@ -125,12 +125,36 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         cornerSample.mineralGrainScale);
 }
 
-void applyHeightfieldDownwardSkirtOffset(inout PlanetSurfaceVertexOutput output, float2 chart, float chunkEdgeMeters,
-                                         float radius) {
-    // Only drop downward skirts on solid terrain: Pass-1 opaque water vertices (liquidWaterFraction > 0) must never
-    // hang sky-reflecting vertical curtains below waterline where adjacent 32 m Pass-2 refraction rays could sample them.
-    const float solidSkirtMask = 1.0 - smoothstep(0.05, 0.20, output.liquidWaterAndGrainScale.x);
-    const float skirtDepthMeters = clamp(0.08 * chunkEdgeMeters, 0.06, 48.0) * solidSkirtMask;
+bool isFinerWaterClosingSkirtEdge(float chunkEdgeMeters, uint coarseEdges, uint skirtSide,
+                                  float liquidWaterFraction) {
+    const uint finerEdges = coarseEdges >> 4u;
+    return chunkEdgeMeters <= 64.5 && ((finerEdges & (1u << skirtSide)) != 0u) && liquidWaterFraction > 0.05;
+}
+
+void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 chart, float chunkEdgeMeters,
+                                 float radius, uint coarseEdges, uint skirtSide, bool isSkirtBottom) {
+    const bool isUnderwaterClosingSkirt =
+        isFinerWaterClosingSkirtEdge(chunkEdgeMeters, coarseEdges, skirtSide, output.liquidWaterAndGrainScale.x);
+    if (isUnderwaterClosingSkirt) {
+        // Seal the 64 m Pass-1 <-> 32 m Pass-2 shallow coastal underwater window with a pure diffuse turquoise-albedo
+        // skirt: zero liquidWater eliminates Fresnel sky reflection, while wetness = 1.0 and snow = 0.0 keep the
+        // shadow origin at the 0 m water surface and let PlanetSurface.frag damp air-interface sheen below 0.35 m.
+        output.liquidWaterAndGrainScale.x = 0.0;
+        output.surfaceOpticalChannels.y = 1.0;
+        output.surfaceOpticalChannels.w = 0.0;
+    }
+    if (!isSkirtBottom) {
+        return;
+    }
+    float skirtDepthMeters = 0.0;
+    if (isUnderwaterClosingSkirt) {
+        skirtDepthMeters = clamp(0.18 * chunkEdgeMeters, 4.0, 14.0);
+    } else {
+        // Only drop downward skirts on solid terrain: Pass-1 opaque water vertices on non-finer edges must never hang
+        // sky-reflecting vertical curtains below waterline where adjacent Pass-2 refraction rays could sample them.
+        const float solidSkirtMask = 1.0 - smoothstep(0.05, 0.20, output.liquidWaterAndGrainScale.x);
+        skirtDepthMeters = clamp(0.08 * chunkEdgeMeters, 0.06, 48.0) * solidSkirtMask;
+    }
     if (skirtDepthMeters <= 1.0e-4) {
         return;
     }
@@ -140,4 +164,7 @@ void applyHeightfieldDownwardSkirtOffset(inout PlanetSurfaceVertexOutput output,
     output.clipPosition = projectSurfaceClip(displacedPoint);
     output.surfaceOffsetFromEyeMeters = displacedPoint - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = displacedPoint / radius + float3(0.0, 1.0, 0.0);
+    if (isUnderwaterClosingSkirt) {
+        output.materialCoordinatesMeters.y -= skirtDepthMeters;
+    }
 }

@@ -126,8 +126,8 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
 
                 // Dry convective desert boundary layers generate mesoscale gust/thermal friction velocity driven by
                 // surface sensible heating and aridity even where climatological mean subtropical trade winds slacken
-                // (Kok et al. 2012; Shao & Lu 2000; docs/credits.md). Strictly zero on wet, frozen, vacuum, or
-                // non-arid columns.
+                // (Rennó & Ingersoll 1996; Kok et al. 2012; Shao & Lu 2000; docs/credits.md). Strictly zero on wet,
+                // frozen, vacuum, or non-arid columns.
                 const double aridConvectiveWeight =
                     math::evaluateSmoothStep(dryConvectiveGustLowerAridityIndex, dryConvectiveGustUpperAridityIndex,
                                              localAridity) *

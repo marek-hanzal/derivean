@@ -14,7 +14,8 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
                                            double halfExtentMeters);
 
 [[nodiscard]] inline SampledCellOverlay gatherOverlayFromPrecomputedOwner(
-    const PrecomputedOwnerOverlayCell* ownerCells, const NeighborhoodSnapshotGatherCell& gatherCell) noexcept {
+    const PrecomputedOwnerOverlayCell* ownerCells, const NeighborhoodSnapshotGatherCell& gatherCell,
+    bool partitionWetElevationAndFlow = true) noexcept {
     const auto& northWest = ownerCells[gatherCell.northWestCellIndex];
     if (gatherCell.singleTap != 0U) {
         return SampledCellOverlay{
@@ -31,9 +32,10 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
             .initialWaterMask = northWest.initialWaterMask,
         };
     }
-    return blendFourCornerCellOverlays(
-        northWest, ownerCells[gatherCell.northEastCellIndex], ownerCells[gatherCell.southWestCellIndex],
-        ownerCells[gatherCell.southEastCellIndex], gatherCell.weightEast, gatherCell.weightSouth);
+    return blendFourCornerCellOverlays(northWest, ownerCells[gatherCell.northEastCellIndex],
+                                       ownerCells[gatherCell.southWestCellIndex],
+                                       ownerCells[gatherCell.southEastCellIndex], gatherCell.weightEast,
+                                       gatherCell.weightSouth, partitionWetElevationAndFlow);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

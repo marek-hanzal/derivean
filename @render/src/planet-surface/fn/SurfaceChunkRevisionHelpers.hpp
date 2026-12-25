@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world {
@@ -40,14 +41,23 @@ inline void collectActiveDynamicCutKeys(
     std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicStaticOpaqueEntries,
     std::vector<SurfaceChunkCacheKey>& activeKeysOut) {
     activeKeysOut.clear();
-    const auto entries = resolvedDynamicEntries.empty() ? resolvedDynamicStaticOpaqueEntries : resolvedDynamicEntries;
-    activeKeysOut.reserve(entries.size());
-    for (const CachedSurfaceChunkGeometry* entry : entries) {
-        glm::vec4 chunk{};
-        if (entry != nullptr && readCachedSurfaceEntryChunkHeader(*entry, chunk)) {
-            activeKeysOut.push_back(makeSurfaceChunkCacheKey(chunk));
+    const std::size_t maximumEntryCount = resolvedDynamicEntries.size() + resolvedDynamicStaticOpaqueEntries.size();
+    activeKeysOut.reserve(maximumEntryCount);
+    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> seenKeys;
+    seenKeys.reserve(maximumEntryCount);
+    const auto appendEntryKeys = [&](std::span<const CachedSurfaceChunkGeometry* const> entries) {
+        for (const CachedSurfaceChunkGeometry* entry : entries) {
+            glm::vec4 chunk{};
+            if (entry != nullptr && readCachedSurfaceEntryChunkHeader(*entry, chunk)) {
+                const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+                if (seenKeys.insert(key).second) {
+                    activeKeysOut.push_back(key);
+                }
+            }
         }
-    }
+    };
+    appendEntryKeys(resolvedDynamicEntries);
+    appendEntryKeys(resolvedDynamicStaticOpaqueEntries);
 }
 
 inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurfaceChunkGeometry*>& entriesInOut,

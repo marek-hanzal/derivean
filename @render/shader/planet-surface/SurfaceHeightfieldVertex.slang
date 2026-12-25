@@ -128,13 +128,16 @@ PlanetSurfaceVertexOutput drawIndexedRegularHeightfield(uint vertexIdentifier, u
     const HeightfieldStageLayout layout = buildHeightfieldStageLayout(record, chunk, cellsPerChunkSide, radius);
     const uint roofVertexCount = uint(layout.verticesPerSide * layout.verticesPerSide);
     const bool isSkirtVertex = vertexIdentifier >= roofVertexCount;
+    uint skirtSide = 0u;
     const int2 gridCorner = isSkirtVertex
-        ? resolveIndexedSkirtGridCorner(vertexIdentifier - roofVertexCount, layout.verticesPerSide, cellsPerChunkSide)
+        ? resolveIndexedSkirtGridCorner(vertexIdentifier - roofVertexCount, layout.verticesPerSide, cellsPerChunkSide,
+                                        skirtSide)
         : int2(int(vertexIdentifier) % layout.verticesPerSide, int(vertexIdentifier) / layout.verticesPerSide);
     PlanetSurfaceVertexOutput output =
         evaluateMorphedHeightfieldGridVertex(gridCorner, coarseEdges, cellsPerChunkSide, layout);
     if (isSkirtVertex) {
-        applyHeightfieldDownwardSkirtOffset(output, chunk.xy + float2(gridCorner) * layout.spacing, chunk.z, radius);
+        applyHeightfieldSkirtVertex(output, chunk.xy + float2(gridCorner) * layout.spacing, chunk.z, radius,
+                                    coarseEdges, skirtSide, true);
     }
     return output;
 }
@@ -154,14 +157,13 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
     if (vertexIdentifier >= transitionRoofVertexCount) {
         int2 skirtGridCorner;
         bool isSkirtBottom;
+        uint skirtSide;
         resolveTransitionSkirtVertex(vertexIdentifier - transitionRoofVertexCount, cellsPerChunkSide, skirtGridCorner,
-                                     isSkirtBottom);
+                                     isSkirtBottom, skirtSide);
         PlanetSurfaceVertexOutput output =
             evaluateMorphedHeightfieldGridVertex(skirtGridCorner, coarseEdges, cellsPerChunkSide, layout);
-        if (isSkirtBottom) {
-            applyHeightfieldDownwardSkirtOffset(output, chunk.xy + float2(skirtGridCorner) * layout.spacing, chunk.z,
-                                                radius);
-        }
+        applyHeightfieldSkirtVertex(output, chunk.xy + float2(skirtGridCorner) * layout.spacing, chunk.z, radius,
+                                    coarseEdges, skirtSide, isSkirtBottom);
         return output;
     }
     const SurfaceRoofVertex roofVertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, coarseEdges >> 4u);

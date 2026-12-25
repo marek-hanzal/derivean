@@ -176,28 +176,29 @@ bool resolveOddGridMorphCorners(int2 gridCorner, out int2 firstCorner, out int2 
     return false;
 }
 
-int2 resolveIndexedSkirtGridCorner(uint skirtVertexIndex, int verticesPerSide, int cellsPerChunkSide) {
-    const uint side = skirtVertexIndex / uint(verticesPerSide);
+int2 resolveIndexedSkirtGridCorner(uint skirtVertexIndex, int verticesPerSide, int cellsPerChunkSide,
+                                   out uint skirtSideOut) {
+    skirtSideOut = skirtVertexIndex / uint(verticesPerSide);
     const int along = int(skirtVertexIndex % uint(verticesPerSide));
-    if (side == 0u) return int2(0, along);
-    if (side == 1u) return int2(cellsPerChunkSide, along);
-    if (side == 2u) return int2(along, 0);
+    if (skirtSideOut == 0u) return int2(0, along);
+    if (skirtSideOut == 1u) return int2(cellsPerChunkSide, along);
+    if (skirtSideOut == 2u) return int2(along, 0);
     return int2(along, cellsPerChunkSide);
 }
 
 void resolveTransitionSkirtVertex(uint skirtVertexIndex, int cellsPerChunkSide, out int2 gridCornerOut,
-                                  out bool isSkirtBottomOut) {
+                                  out bool isSkirtBottomOut, out uint skirtSideOut) {
     const uint quadIndex = skirtVertexIndex / 6u;
     const uint cornerInQuad = skirtVertexIndex % 6u;
     const bool isSecond = cornerInQuad == 2u || cornerInQuad == 3u || cornerInQuad == 5u;
     isSkirtBottomOut = cornerInQuad == 1u || cornerInQuad == 4u || cornerInQuad == 5u;
-    const uint side = quadIndex / uint(cellsPerChunkSide);
+    skirtSideOut = quadIndex / uint(cellsPerChunkSide);
     const int segment = int(quadIndex % uint(cellsPerChunkSide));
-    if (side == 0u) {
+    if (skirtSideOut == 0u) {
         gridCornerOut = int2(0, isSecond ? (segment + 1) : segment);
-    } else if (side == 1u) {
+    } else if (skirtSideOut == 1u) {
         gridCornerOut = int2(cellsPerChunkSide, isSecond ? segment : (segment + 1));
-    } else if (side == 2u) {
+    } else if (skirtSideOut == 2u) {
         gridCornerOut = int2(isSecond ? segment : (segment + 1), 0);
     } else {
         gridCornerOut = int2(isSecond ? (segment + 1) : segment, cellsPerChunkSide);

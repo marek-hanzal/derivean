@@ -2,6 +2,7 @@
 
 #include "SurfaceLightingFixtures.hpp"
 
+#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
@@ -533,11 +534,40 @@ namespace derivean::application::test {
     const bool fullAncestorChainPinnedPassed =
         ancestorPinMap.at(SurfaceChunkCacheKey{0, 0, 256, 0U}).lastUsedFrame == 99U;
 
+    // 9. Decoupled dry-shoreline dynamic water chunks: collectActiveDynamicCutKeys must iterate BOTH
+    //    resolvedDynamicEntries and resolvedDynamicStaticOpaqueEntries and deduplicate keys so dry-shoreline
+    //    chunks (omitOpaqueRoofPass == true && waterSurfaceWords.empty()) are never omitted.
+    CachedSurfaceChunkGeometry wetDynamicWaterEntry{};
+    wetDynamicWaterEntry.omitOpaqueRoofPass = true;
+    wetDynamicWaterEntry.waterSurfaceWords = {{0.0f, 0.0f, 16.0f, 0.0f}};
+    CachedSurfaceChunkGeometry wetDynamicStaticSeabedEntry{};
+    wetDynamicStaticSeabedEntry.omitOpaqueRoofPass = false;
+    wetDynamicStaticSeabedEntry.roofKind = SurfaceChunkRoofKind::Heightfield;
+    wetDynamicStaticSeabedEntry.heightfieldRoofWords = {{0.0f, 0.0f, 16.0f, 0.0f}};
+    CachedSurfaceChunkGeometry decoupledDryDynamicEntry{};
+    decoupledDryDynamicEntry.omitOpaqueRoofPass = true;
+    CachedSurfaceChunkGeometry decoupledDryStaticOpaqueEntry{};
+    decoupledDryStaticOpaqueEntry.omitOpaqueRoofPass = false;
+    decoupledDryStaticOpaqueEntry.roofKind = SurfaceChunkRoofKind::Heightfield;
+    decoupledDryStaticOpaqueEntry.heightfieldRoofWords = {{16.0f, 0.0f, 16.0f, 0.0f}};
+    const std::array<const CachedSurfaceChunkGeometry*, 2U> dynamicCutEntries{&wetDynamicWaterEntry,
+                                                                              &decoupledDryDynamicEntry};
+    const std::array<const CachedSurfaceChunkGeometry*, 2U> dynamicStaticOpaqueCutEntries{
+        &wetDynamicStaticSeabedEntry, &decoupledDryStaticOpaqueEntry};
+    std::vector<SurfaceChunkCacheKey> collectedDynamicCutKeys;
+    collectActiveDynamicCutKeys(dynamicCutEntries, dynamicStaticOpaqueCutEntries, collectedDynamicCutKeys);
+    const SurfaceChunkCacheKey expectedWetKey{0, 0, 16, 0U};
+    const SurfaceChunkCacheKey expectedDecoupledDryKey{16, 0, 16, 0U};
+    const bool decoupledDryDynamicCutKeysPassed =
+        collectedDynamicCutKeys.size() == 2U &&
+        std::ranges::find(collectedDynamicCutKeys, expectedWetKey) != collectedDynamicCutKeys.end() &&
+        std::ranges::find(collectedDynamicCutKeys, expectedDecoupledDryKey) != collectedDynamicCutKeys.end();
+
     std::printf("[planet-surface-test] streaming-stability radialHysteresis=%d(4m:%zu->%zu->%zu) "
                 "topDownFallback=%d(anc=%zu,cut=%zu,stitch=%d/%d,pin=%d) "
                 "zeroArenaChurn=%d(slots=%llu->%llu,upload=%zuB) traceIcePass2=%d "
                 "cdlodBorder=%d fallbackBalance=%d staticDynamicBorder=%d dynamicCoverCap=%d "
-                "diagReanchor=%d(shift=%.0fm) fullAncestorPin=%d\n",
+                "diagReanchor=%d(shift=%.0fm) fullAncestorPin=%d decoupledDryCut=%d\n",
                 radialQuadtreeHysteresisPassed ? 1 : 0, fourMeterCountAtFiftyMeters, fourMeterCountInDeadband,
                 fourMeterCountAboveMerge, topDownFallbackIsolationPassed ? 1 : 0, emittedFallbackAncestors.size(),
                 emittedCutChunks.size(), eightMeterFallbackHasFineEdges ? 1 : 0,
@@ -546,11 +576,12 @@ namespace derivean::application::test {
                 static_cast<unsigned long long>(slotsAfterFlip), flipUploadedBytes, traceSeaIceStaysPassTwo ? 1 : 0,
                 continuousGeomorphFinerBorderAgreementPassed ? 1 : 0, fallbackVsFallbackBalancePassed ? 1 : 0,
                 staticDynamicBorderPreserved ? 1 : 0, dynamicTileCoverCappedPassed ? 1 : 0,
-                diagonalChartReanchorPassed ? 1 : 0, diagonalShiftMeters, fullAncestorChainPinnedPassed ? 1 : 0);
+                diagonalChartReanchorPassed ? 1 : 0, diagonalShiftMeters, fullAncestorChainPinnedPassed ? 1 : 0,
+                decoupledDryDynamicCutKeysPassed ? 1 : 0);
     return radialQuadtreeHysteresisPassed && topDownFallbackIsolationPassed && zeroArenaSlotChurnPassed &&
            traceSeaIceStaysPassTwo && continuousGeomorphFinerBorderAgreementPassed && fallbackVsFallbackBalancePassed &&
            staticDynamicBorderPreserved && dynamicTileCoverCappedPassed && diagonalChartReanchorPassed &&
-           fullAncestorChainPinnedPassed;
+           fullAncestorChainPinnedPassed && decoupledDryDynamicCutKeysPassed;
 }
 
 } // namespace derivean::application::test

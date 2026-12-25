@@ -8,6 +8,7 @@ namespace derivean::engine::surfaceExplorer {
 struct MultiscaleLandformEvaluation {
     double elevationDeltaMeters = 0.0;
     double combinedSlopeMagnitude = -1.0;
+    double preBenchSlopeMagnitude = -1.0;
     float exposedBedrockBoost = 0.0f;
     float canyonWallExposure = 0.0f;
     float seaCliffExposureWeight = 0.0f;

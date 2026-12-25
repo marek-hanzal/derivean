@@ -170,7 +170,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     if (waterWeight < 0.995) {
         float4 resolvedOpticalChannels = input.surfaceOpticalChannels;
-        if (shadowOriginElevationMeters > surfaceElevationMeters + 0.15) { resolvedOpticalChannels.y = 0.0; }
+        resolvedOpticalChannels.y *= 1.0 - smoothstep(0.15, 0.35, shadowOriginElevationMeters - surfaceElevationMeters);
         const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
             voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
             verticalFootprintMeters, resolvedMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,

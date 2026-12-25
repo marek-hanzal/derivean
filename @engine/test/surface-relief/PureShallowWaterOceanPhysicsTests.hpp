@@ -473,7 +473,10 @@ namespace derivean::engine::test {
         dryCliffTop.surfaceVelocitySouthMetersPerSecond = 0.0f;
 
         const SampledCellOverlay cliffBlend =
-            blendFourCornerCellOverlays(wetCliffFoot, dryCliffTop, dryCliffTop, dryCliffTop, 0.5, 0.4);
+            blendFourCornerCellOverlays(wetCliffFoot, dryCliffTop, dryCliffTop, dryCliffTop, 0.5, 0.4, true);
+        const SampledCellOverlay magmaCliffBlend =
+            blendFourCornerCellOverlays(wetCliffFoot, dryCliffTop, dryCliffTop, dryCliffTop, 0.5, 0.4, false);
+        constexpr double expectedMagmaCliffElevationMeters = 21.0;
         OceanAndSeaIceSurfaceDecomposition dryMidCliffOcean{};
         dryMidCliffOcean.hasWater = false;
         const double clampedMidCliffDepth = clampDynamicWaterDepthOverDryBedMeters(
@@ -491,16 +494,19 @@ namespace derivean::engine::test {
         const double expectedAllWetElevation =
             0.75 * wetCliffFoot.surfaceElevationMeters + 0.25 * wetNeighborEast.surfaceElevationMeters;
 
-        if (cliffBlend.surfaceElevationMeters != 0.0 || !(cliffBlend.mobileDepthMeters > 0.0f) ||
+        if (cliffBlend.surfaceElevationMeters != 0.0 ||
+            std::abs(magmaCliffBlend.surfaceElevationMeters - expectedMagmaCliffElevationMeters) > 1.0e-12 ||
+            !(cliffBlend.mobileDepthMeters > 0.0f) ||
             std::abs(cliffBlend.surfaceVelocityEastMetersPerSecond - 1.5f) > 1.0e-6f ||
             std::abs(cliffBlend.surfaceVelocitySouthMetersPerSecond - (-0.5f)) > 1.0e-6f ||
             !(cliffBlend.breakingFoamFraction > 0.15f && cliffBlend.breakingFoamFraction < 0.25f) ||
             clampedMidCliffDepth != 0.0 || allWetBlend.surfaceElevationMeters != expectedAllWetElevation) {
             std::fprintf(stderr,
                          "[FAIL] PureShallowWaterOceanPhysicsTests: wet+dry cliff-foot blend smeared elevation or "
-                         "failed mid-cliff clamp (elev=%.4f m depth=%.4f m vel=(%.3f,%.3f) foam=%.3f clamped=%.4f m "
-                         "allWet=%.6f vs %.6f)\n",
-                         cliffBlend.surfaceElevationMeters, static_cast<double>(cliffBlend.mobileDepthMeters),
+                         "failed mid-cliff clamp (waterElev=%.4f m magmaElev=%.4f m depth=%.4f m vel=(%.3f,%.3f) "
+                         "foam=%.3f clamped=%.4f m allWet=%.6f vs %.6f)\n",
+                         cliffBlend.surfaceElevationMeters, magmaCliffBlend.surfaceElevationMeters,
+                         static_cast<double>(cliffBlend.mobileDepthMeters),
                          static_cast<double>(cliffBlend.surfaceVelocityEastMetersPerSecond),
                          static_cast<double>(cliffBlend.surfaceVelocitySouthMetersPerSecond),
                          static_cast<double>(cliffBlend.breakingFoamFraction), clampedMidCliffDepth,
