@@ -6,9 +6,9 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
+#include "surface-player-collision/fn/RefreshRockFormationCollisionBody.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -19,8 +19,6 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <glm/common.hpp>
 
@@ -42,6 +40,7 @@ struct SurfacePlayerCollision::Resources {
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
     JPH::BodyID terrainBody;
+    RockFormationCollisionState rockFormationState;
     SurfaceCollisionPatch patch;
     glm::ivec2 firstTile{};
     const SurfaceRelief* currentRelief = nullptr;
@@ -58,25 +57,21 @@ struct SurfacePlayerCollision::Resources {
 
     Resources() : joltLibrary(jolt::acquireSharedJoltLibrary()) {
         world.Init(64, 0, 64, 64, layers, layers, layers);
-        // A flat foot prevents unintended rolling on sharp micro-ledges while smoothly sliding along continuous slopes.
-        const auto cylinder = new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters, surfacePlayerRadiusMeters,
-                                                     surfacePlayerSkinMeters);
-        JPH::CharacterVirtualSettings settings;
-        settings.mShape = new JPH::RotatedTranslatedShape({0.0f, 0.5f * surfacePlayerHeightMeters, 0.0f},
-                                                          JPH::Quat::sIdentity(), cylinder);
-        settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -surfacePlayerSkinMeters);
-        settings.mCharacterPadding = surfacePlayerSkinMeters;
-        settings.mCollisionTolerance = surfacePlayerContactToleranceMeters;
-        settings.mMinTimeRemaining =
-            static_cast<float>(surfacePlayerContactToleranceMeters /
-                               (maximumCruiseMetersPerSecond + maximumVerticalFlightMetersPerSecond));
-        settings.mPredictiveContactDistance = 2.0f * surfacePlayerSkinMeters;
-        settings.mEnhancedInternalEdgeRemoval = true;
-        character = new JPH::CharacterVirtual(&settings, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), 0, &world);
+        character = createJoltSurfaceCharacter(world);
     }
 
     ~Resources() {
+        destroyRockFormationCollisionBody(world, rockFormationState);
         removeTerrain();
+    }
+
+    void recordObservedRevisions(const SurfaceRelief* relief, std::uint64_t revision, std::uint64_t localFlowRevision,
+                                 bool localFlowAffectsSolidCollision, std::uint64_t bolideLedgerRevision) noexcept {
+        currentRelief = relief;
+        currentRevision = revision;
+        currentLocalFlowRevision = localFlowRevision;
+        currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
+        currentLiveBolideLedgerRevision = bolideLedgerRevision;
     }
 
     void removeTerrain() {
@@ -115,11 +110,8 @@ struct SurfacePlayerCollision::Resources {
                                        localFlowAffectsSolidCollision != currentLocalFlowAffectsSolidCollision);
         const bool bolideLedgerChanged = bolideLedgerRevision != currentLiveBolideLedgerRevision;
         if (sameFrameAndBase && minimum == firstTile && !localFlowChanged && !bolideLedgerChanged) {
-            currentRelief = relief;
-            currentRevision = revision;
-            currentLocalFlowRevision = localFlowRevision;
-            currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
-            currentLiveBolideLedgerRevision = bolideLedgerRevision;
+            recordObservedRevisions(relief, revision, localFlowRevision, localFlowAffectsSolidCollision,
+                                    bolideLedgerRevision);
             return;
         }
         SurfaceCollisionPatch next;
@@ -181,11 +173,8 @@ struct SurfacePlayerCollision::Resources {
                                               patchSingleTriangle.valid ? &patchSingleTriangle : nullptr);
         }
         if (!anyTileRebuilt) {
-            currentRelief = relief;
-            currentRevision = revision;
-            currentLocalFlowRevision = localFlowRevision;
-            currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
-            currentLiveBolideLedgerRevision = bolideLedgerRevision;
+            recordObservedRevisions(relief, revision, localFlowRevision, localFlowAffectsSolidCollision,
+                                    bolideLedgerRevision);
             return;
         }
         const auto shape = buildSurfaceCollisionPatch(next, allocator);
@@ -227,6 +216,10 @@ std::uint64_t SurfacePlayerCollision::terrainRebuildCount() const noexcept {
     return resources_->completedTerrainRebuildCount;
 }
 
+bool SurfacePlayerCollision::hasActiveRockFormationCollision() const noexcept {
+    return !resources_->rockFormationState.body.IsInvalid();
+}
+
 SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                           double radiusMeters, glm::dvec3 feetMeters,
                                                           glm::dvec3 horizontalMetersPerSecond,
@@ -234,7 +227,10 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
                                                           double verticalMetersPerSecond, bool jumping,
                                                           double gravityMetersPerSecondSquared, double seconds) {
     auto& resources = *resources_;
+    const bool wasInvalidated = resources.invalidated;
     resources.refreshTerrain(explorer, relief, radiusMeters, feetMeters);
+    refreshRockFormationCollisionBody(resources.world, resources.allocator, resources.rockFormationState, explorer,
+                                      relief, radiusMeters, feetMeters, wasInvalidated);
     constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
     const bool wasGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters;
     return stepJoltSurfaceCharacter(*resources.character, resources.allocator, explorer.flying, wasGrounded, feetMeters,
