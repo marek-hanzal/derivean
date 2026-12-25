@@ -115,7 +115,7 @@ inline void evaluateOceanEkmanUpwellingAndHeatConvergence(const world::voronoiSp
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double ekmanFriction =
-        2.0 * planetaryRotationRateRadiansPerSecond * std::sin(ekmanEquatorialDampingLatitudeRadians);
+        2.0 * std::abs(planetaryRotationRateRadiansPerSecond) * std::sin(ekmanEquatorialDampingLatitudeRadians);
 
     std::vector<core::Vector3Double> ekmanTransportSquareMetersPerSecond(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(

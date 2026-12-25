@@ -8,6 +8,7 @@
 #include <expected>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace derivean::core {
 class WorkQueue;
@@ -25,6 +26,7 @@ namespace derivean::simulation::columnHydrosphere {
 [[nodiscard]] std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
     core::WorkQueue* workQueue = nullptr, bool applyClimateWeatherCycle = true,
-    HydrosphereErosionClimateContext* erosionClimateOut = nullptr);
+    HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
+    std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere

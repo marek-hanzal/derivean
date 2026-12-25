@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/schema/HydrologicClimateForcingResult.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -28,6 +29,7 @@ namespace derivean::simulation::columnHydrosphere {
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
     double durationSeconds, bool applyClimateWeatherCycle, std::vector<double>& routedColumnWaterMassOut,
     std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue = nullptr,
-    HydrosphereErosionClimateContext* erosionClimateOut = nullptr);
+    HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
+    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere
