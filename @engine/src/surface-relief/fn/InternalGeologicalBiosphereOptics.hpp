@@ -40,12 +40,22 @@ namespace derivean::engine::surfaceExplorer::detail {
     const double seaCliffSuppression =
         1.0 - 0.95 * std::clamp(static_cast<double>(query.landform.seaCliffExposureWeight), 0.0, 1.0);
     const double bedrockSuppression = 1.0 - 0.92 * std::clamp(exposedBedrockStrataInOut, 0.0, 1.0);
-    const double saltAndBeachSuppression =
-        (1.0 - 0.95 * std::clamp(evaporiteWeight, 0.0, 1.0)) * (1.0 - 0.95 * std::clamp(coastalBeachWeight, 0.0, 1.0));
-    const double groundcoverMask = std::clamp(slopeRetention * canyonSuppression * seaCliffSuppression *
-                                                  bedrockSuppression * saltAndBeachSuppression * thermalGuard,
-                                              0.0, 1.0);
-    if (!(groundcoverMask > 1.0e-4)) {
+    const double waterlineRetention =
+        query.hasNearbyWetBasin ? simulation::math::evaluateSmoothStep(0.0, 2.5, query.heightAboveWaterlineMeters)
+                                : 1.0;
+    const double sandAndShoreWeight =
+        std::clamp(std::max({coastalBeachWeight, static_cast<double>(query.landform.beachSandWeight),
+                             static_cast<double>(query.landform.duneSandWeight),
+                             static_cast<double>(query.landform.shorePlatformWeight)}),
+                   0.0, 1.0);
+    const double sandAndShoreSuppression = 1.0 - simulation::math::evaluateSmoothStep(0.10, 0.75, sandAndShoreWeight);
+    const double evaporiteSuppression =
+        1.0 - simulation::math::evaluateSmoothStep(0.15, 0.75, std::clamp(evaporiteWeight, 0.0, 1.0));
+    const double groundcoverMask =
+        std::clamp(slopeRetention * canyonSuppression * seaCliffSuppression * bedrockSuppression *
+                       sandAndShoreSuppression * evaporiteSuppression * waterlineRetention * thermalGuard,
+                   0.0, 1.0);
+    if (!(groundcoverMask > 0.0)) {
         return 0.0;
     }
 
@@ -60,7 +70,7 @@ namespace derivean::engine::surfaceExplorer::detail {
         const double soilDepthWeight = simulation::math::evaluateSmoothStep(0.02, 0.85, soilThicknessMeters);
         const double organicSoilBlend =
             std::clamp(soilDepthWeight * (0.20 + 0.65 * traits.canopyCoverFraction) * groundcoverMask, 0.0, 0.78);
-        if (organicSoilBlend > 1.0e-4) {
+        if (organicSoilBlend > 0.0) {
             surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, organicHumusSoilAlbedoRgb * mineralTintRgb,
                                           static_cast<float>(organicSoilBlend));
             surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, organicHumusSoilRoughness, organicSoilBlend);
@@ -96,7 +106,7 @@ namespace derivean::engine::surfaceExplorer::detail {
     const double biomassVisibility = simulation::math::evaluateSmoothStep(0.02, 0.15, biomassDensity);
     const double vegetationCoverWeight =
         std::clamp(traits.canopyCoverFraction * biomassVisibility * groundcoverMask, 0.0, 0.92);
-    if (vegetationCoverWeight > 1.0e-4) {
+    if (vegetationCoverWeight > 0.0) {
         surfaceAlbedoInOut = glm::mix(surfaceAlbedoInOut, canopyAlbedo, static_cast<float>(vegetationCoverWeight));
         surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, vegetationGroundcoverRoughness, vegetationCoverWeight);
         surfaceGrainScaleInOut =

@@ -63,17 +63,19 @@ inline void applyColumnSoilMassChange(planetColumns::PlanetColumns& columns, std
         const double clasticMass = coarse + fine;
         const double unlithifiedFraction = 1.0 - std::clamp(columns.sedimentLithificationFraction[index], 0.0, 1.0);
         const double fromUnlithified = std::min(deltaSoil, clasticMass * unlithifiedFraction);
+        double takenUnlithified = 0.0;
         if (fromUnlithified > 0.0 && clasticMass > 0.0) {
             const double coarseShare = std::clamp(coarse / clasticMass, 0.0, 1.0);
             const double takeCoarse = std::min(coarse, fromUnlithified * coarseShare);
             const double takeFine = std::min(fine, std::max(0.0, fromUnlithified - takeCoarse));
             coarse -= takeCoarse;
             fine -= takeFine;
+            takenUnlithified = takeCoarse + takeFine;
         }
-        const double remainingNeeded = std::max(0.0, deltaSoil - fromUnlithified);
-        const double basementRoom = std::max(0.0, silicateMass - (coarse + fine + currentSoil));
+        const double remainingNeeded = std::max(0.0, deltaSoil - takenUnlithified);
+        const double basementRoom = std::max(0.0, silicateMass - (coarse + fine + currentSoil + takenUnlithified));
         const double fromBasement = std::min(remainingNeeded, basementRoom);
-        double addedSoil = fromUnlithified + fromBasement;
+        double addedSoil = takenUnlithified + fromBasement;
         const double leftoverNeeded = std::max(0.0, deltaSoil - addedSoil);
         if (leftoverNeeded > 0.0 && (coarse + fine) > 0.0) {
             const double remainingClastics = coarse + fine;

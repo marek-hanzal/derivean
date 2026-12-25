@@ -140,7 +140,8 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
                                                                      surfaceDirectionUnit, waterDepthMeters);
 
     using detail::sanitizeFiniteDouble;
-    const double soilThicknessMeters = std::max(0.0, sanitizeFiniteDouble(processSample.soilThicknessMeters));
+    const double soilThicknessMeters =
+        waterDepthMeters > 0.0 ? 0.0 : std::max(0.0, sanitizeFiniteDouble(processSample.soilThicknessMeters));
     const double vegetationBiomassKilogramsPerSquareMeter =
         waterDepthMeters > 0.0
             ? 0.0

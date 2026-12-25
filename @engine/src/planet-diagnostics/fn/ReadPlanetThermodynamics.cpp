@@ -66,18 +66,22 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         const double crustMass = columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex] +
                                  columns->surfaceIronMassKilograms[columnIndex];
         const double waterMass = columns->waterMassKilograms[columnIndex];
+        const double vegetationCarbonMass = columnIndex < columns->vegetationCarbonMassKilograms.size()
+                                                ? std::max(0.0, columns->vegetationCarbonMassKilograms[columnIndex])
+                                                : 0.0;
         const double mantleTemperature = columns->mantleTemperatureKelvin[columnIndex];
         const double crustTemperature = columns->crustTemperatureKelvin[columnIndex];
         const double surfaceTemperature = columns->surfaceTemperatureKelvin[columnIndex];
         minimumTemperature = std::min({minimumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
         maximumTemperature = std::max({maximumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
         world::accumulate(weightedTemperature, mantleMass * mantleTemperature + crustMass * crustTemperature +
-                                                   waterMass * surfaceTemperature);
+                                                   (waterMass + vegetationCarbonMass) * surfaceTemperature);
         const double cellArea = std::max(cellAreas[columnIndex], 1.0);
         const double crustMidpointPressure = surfacePressurePascals + 0.5 * (crustMass / cellArea) * surfaceGravity;
         const double waterMidpointPressure = surfacePressurePascals + 0.5 * (waterMass / cellArea) * surfaceGravity;
         world::accumulate(weightedPressure, mantleMass * mantleMeanPressurePascals + crustMass * crustMidpointPressure +
-                                                waterMass * waterMidpointPressure);
+                                                waterMass * waterMidpointPressure +
+                                                vegetationCarbonMass * surfacePressurePascals);
         const double crustLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         const double mantleLiquidFraction =
             mantleMass > 0.0

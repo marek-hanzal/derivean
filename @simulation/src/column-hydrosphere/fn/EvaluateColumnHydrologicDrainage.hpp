@@ -11,8 +11,8 @@ class WorkQueue;
 
 namespace derivean::simulation::columnHydrosphere {
 
-// Exact Budyko (1974) evaporative index E_actual / P_gross in [0, 1], with Zhang et al. (2004) forested watershed
-// retention modulation (omega = 2.0 -> 2.84) when canopyCoverFraction > 0 and exact abiotic parity at 0.
+// Exact Budyko (1974) evaporative index E_actual / P_gross in [0, 1], blending directly to Zhang et al. (2004)
+// forested watershed Fu curve (omega = 2.84) when canopyCoverFraction > 0 with exact abiotic parity at 0.
 [[nodiscard]] double evaluateBudykoEvaporativeIndex(double aridityIndex, double canopyCoverFraction = 0.0) noexcept;
 
 // Evaluates a read-only, timestep-independent steady-state hydrologic climate, catchment drainage, closed-basin

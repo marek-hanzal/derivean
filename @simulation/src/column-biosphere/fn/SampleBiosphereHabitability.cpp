@@ -18,6 +18,7 @@ struct HabitabilityChunkTotals {
     double totalSolidAngle = 0.0;
     double totalInsolationSolidAngle = 0.0;
     double habitableOceanInsolationSolidAngle = 0.0;
+    double oceanSolidAngle = 0.0;
     double subaerialLandSolidAngle = 0.0;
 };
 
@@ -43,6 +44,7 @@ BiosphereHabitabilitySummary sampleBiosphereHabitability(const planetColumns::Pl
             world::CompensatedSum solidAngleSum{};
             world::CompensatedSum insolationSum{};
             world::CompensatedSum habitableOceanSum{};
+            world::CompensatedSum oceanSolidAngleSum{};
             world::CompensatedSum subaerialLandSum{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -85,12 +87,14 @@ BiosphereHabitabilitySummary sampleBiosphereHabitability(const planetColumns::Pl
                 world::accumulate(solidAngleSum, solidAngle);
                 world::accumulate(insolationSum, insolationWeight);
                 world::accumulate(habitableOceanSum, insolationWeight * habitableOceanWeight);
+                world::accumulate(oceanSolidAngleSum, solidAngle * oceanPresence * solidCrustGate);
                 world::accumulate(subaerialLandSum, solidAngle * exposedLandWeight);
             }
             chunkTotals[chunkIndex] = HabitabilityChunkTotals{
                 .totalSolidAngle = world::combined(solidAngleSum),
                 .totalInsolationSolidAngle = world::combined(insolationSum),
                 .habitableOceanInsolationSolidAngle = world::combined(habitableOceanSum),
+                .oceanSolidAngle = world::combined(oceanSolidAngleSum),
                 .subaerialLandSolidAngle = world::combined(subaerialLandSum),
             };
         });
@@ -98,11 +102,13 @@ BiosphereHabitabilitySummary sampleBiosphereHabitability(const planetColumns::Pl
     world::CompensatedSum globalSolidAngle{};
     world::CompensatedSum globalInsolation{};
     world::CompensatedSum globalHabitableOcean{};
+    world::CompensatedSum globalOceanSolidAngle{};
     world::CompensatedSum globalSubaerialLand{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         world::accumulate(globalSolidAngle, chunkTotals[chunkIndex].totalSolidAngle);
         world::accumulate(globalInsolation, chunkTotals[chunkIndex].totalInsolationSolidAngle);
         world::accumulate(globalHabitableOcean, chunkTotals[chunkIndex].habitableOceanInsolationSolidAngle);
+        world::accumulate(globalOceanSolidAngle, chunkTotals[chunkIndex].oceanSolidAngle);
         world::accumulate(globalSubaerialLand, chunkTotals[chunkIndex].subaerialLandSolidAngle);
     }
 
@@ -110,6 +116,8 @@ BiosphereHabitabilitySummary sampleBiosphereHabitability(const planetColumns::Pl
     const double totalInsolation = world::combined(globalInsolation);
     summary.habitableSunlitOceanFraction =
         totalInsolation > 0.0 ? std::clamp(world::combined(globalHabitableOcean) / totalInsolation, 0.0, 1.0) : 0.0;
+    summary.oceanAreaFraction =
+        totalSolidAngle > 0.0 ? std::clamp(world::combined(globalOceanSolidAngle) / totalSolidAngle, 0.0, 1.0) : 0.0;
     summary.subaerialLandFraction =
         totalSolidAngle > 0.0 ? std::clamp(world::combined(globalSubaerialLand) / totalSolidAngle, 0.0, 1.0) : 0.0;
     return summary;

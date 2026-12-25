@@ -58,7 +58,8 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
     if (!(habitability.habitableSunlitOceanFraction > 0.0) && !(atmosphere.atmosphericOxygenMassKilograms > 0.0) &&
         !(atmosphere.buriedOrganicCarbonMassKilograms > 0.0) &&
         !(atmosphere.crustalOxidizedOxygenMassKilograms > 0.0) &&
-        !(workingSurface.totalSpatialVegetationCarbonMassKilograms > 0.0) && !hasAnySoil && !hasAnyWater) {
+        !(workingSurface.totalSpatialVegetationCarbonMassKilograms > 0.0) && !hasAnySoil && !hasAnyWater &&
+        !(forcing.climateContext != nullptr && forcing.climateContext->valid)) {
         return summary;
     }
 
@@ -103,7 +104,7 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
     const double basalHeatFluxRatio = std::max(0.0, workingSurface.meanBasalHeatFluxWattsPerSquareMeter) /
                                       referenceModernBasalHeatFluxWattsPerSquareMeter;
     const double hydrothermalOxygenSinkRateKilogramsPerYear =
-        referenceHydrothermalOxygenSinkRateKilogramsPerYear * areaScale *
+        referenceHydrothermalOxygenSinkRateKilogramsPerYear * areaScale * habitability.oceanAreaFraction *
         std::min(std::pow(basalHeatFluxRatio, hydrothermalHeatFluxPowerExponent), maximumHydrothermalHeatFluxScale);
     const double subductedBasaltRatio =
         (workingSurface.totalBasaltMassKilograms > 0.0 && forcing.subductedBasaltRecycledKilograms > 0.0)
@@ -125,7 +126,6 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
                 volcanicMagmaRateKilogramsPerYear * volcanicOxygenDemandPerKilogramMagma +
                 hydrothermalOxygenSinkRateKilogramsPerYear,
             .totalSubductionDecayRate = subductedBasaltRatio * oceanicRedoxShare,
-            .weatheredCarbonDioxideMassKilograms = forcing.weatheredCarbonDioxideMassKilograms,
             .terrestrialBurialBaseRateCarbonKilogramsPerYear =
                 terrestrialBurialCapacity.baseBurialRateCarbonKilogramsPerYear,
             .terrestrialBurialMeanAridityIndex = terrestrialBurialCapacity.weightedMeanAridityIndex,

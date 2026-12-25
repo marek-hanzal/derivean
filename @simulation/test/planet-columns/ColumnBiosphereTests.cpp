@@ -1,5 +1,5 @@
 // Cohesive global O2-C_org-O3 biogeochemistry, Chapman ozone, stoichiometry/enthalpy closure, zero-life controls,
-// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (619 lines).
+// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (712 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -13,6 +13,9 @@
 #include "column-biosphere/fn/EvaluateChapmanOzoneColumn.hpp"
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-biosphere/fn/EvolveColumnBiosphere.hpp"
+#include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
+#include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "planet-columns/ColumnBiosphereTerrestrialTests.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
@@ -187,8 +190,7 @@ void checkExactConservationAbioticParityAndDeterminism(int& failures) {
     }
     requireSimulationCondition(
         failures,
-        biosphereResult->buriedOrganicCarbonMassKilograms > 0.0 &&
-            biosphereResult->marineOxygenProducedMassKilograms > 0.0 &&
+        biosphereResult->buriedOrganicCarbonMassKilograms > 0.0 && biosphereResult->oxygenProducedMassKilograms > 0.0 &&
             biosphereResult->volcanicAndCrustalOxygenTitratedMassKilograms > 0.0 &&
             biosphereResult->oxidativeWeatheringCarbonMassKilograms > 0.0 &&
             biosphereResult->subductedRedoxCarbonDioxideMassKilograms > 0.0,
@@ -246,7 +248,8 @@ void checkExactConservationAbioticParityAndDeterminism(int& failures) {
         failures, multiThreadResult.has_value() && bitwiseColumnsBiosphereEqual(singleThreadState, multiThreadState),
         "1T == 4T exact bitwise parity on evolveColumnBiosphere");
 
-    // 4. Exact abiotic parity when enableBiosphere == false.
+    // 4. Exact abiotic parity when enableBiosphere == false, zero-carbonate direct CO2 ocean burial, and dry-planet
+    //    hydrothermal oxygen sink gating.
     auto abioticState = *fixture;
     abioticState.parameters.enableBiosphere = false;
     const auto abioticBefore = abioticState;
@@ -255,6 +258,95 @@ void checkExactConservationAbioticParityAndDeterminism(int& failures) {
     requireSimulationCondition(failures,
                                abioticResult.has_value() && bitwiseColumnsBiosphereEqual(abioticBefore, abioticState),
                                "enableBiosphere == false is strictly a zero-mutation abiotic no-op");
+
+    // Verify coupled advancePlanetColumns abiotic (enableBiosphere == false) 1T == 4T bitwise parity and exact 1.0
+    // gross-to-evaporation ratio (zero ULP stomatal recycling leak).
+    auto coupledAbioticFixture = buildTemperateOceanBiosphereFixture(290.0, 2'500.0, 0.05, 0.80, 0.0, 0.0, 0.0, false);
+    if (coupledAbioticFixture) {
+        const time::PhysicalInterval oneMillionYearInterval{
+            .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(2000.0 * secondsPerMillionYears)},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0 * secondsPerMillionYears)},
+        };
+        const auto singleAbiotic =
+            planetEvolution::advancePlanetColumns(*coupledAbioticFixture, oneMillionYearInterval);
+        const auto multiAbiotic = planetEvolution::advancePlanetColumns(
+            *coupledAbioticFixture, oneMillionYearInterval, planetEvolution::PlanetStepInputs{.workQueue = &workQueue});
+        const std::uint32_t abioticCellCount = coupledAbioticFixture->columnCount();
+        const std::vector<std::uint8_t> allSubBoiling(abioticCellCount, 1U);
+        std::vector<double> oceanEvaporation(abioticCellCount, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < abioticCellCount; ++cellIndex) {
+            if (coupledAbioticFixture->waterMassKilograms[cellIndex] > 0.0) {
+                oceanEvaporation[cellIndex] = 4.0e-5;
+            }
+        }
+        const auto abioticWind = columnClimate::evaluateTwoDimensionalSurfaceWind(*coupledAbioticFixture, 0.0);
+        const auto abioticMoisture = columnClimate::evaluateAdvectiveMoistureTransport(
+            *coupledAbioticFixture, abioticWind, coupledAbioticFixture->elevationMeters, allSubBoiling,
+            oceanEvaporation);
+        std::vector<double> grossWeights;
+        double grossToEvaporationRatio = 0.0;
+        static_cast<void>(columnHydrosphere::detail::computeGrossPrecipitationWeights(
+            *coupledAbioticFixture, abioticWind, coupledAbioticFixture->elevationMeters, allSubBoiling,
+            oceanEvaporation, true, 0.0, grossWeights, nullptr, &grossToEvaporationRatio));
+        requireSimulationCondition(
+            failures,
+            singleAbiotic.has_value() && multiAbiotic.has_value() &&
+                bitwiseColumnsBiosphereEqual(singleAbiotic->columns, multiAbiotic->columns) &&
+                singleAbiotic->columns.atmosphere.atmosphericOxygenMassKilograms == 0.0 &&
+                singleAbiotic->columns.atmosphere.ozoneColumnDobsonUnits == 0.0 &&
+                !abioticMoisture.hasActiveStomatalRecycling && grossToEvaporationRatio == 1.0,
+            "Coupled advancePlanetColumns abiotic run holds 1T == 4T bitwise parity and exact 1.0 recycling ratio");
+    }
+
+    // Verify standalone high-CO2 ocean with zero initial crust carbonate still buries carbon directly from CO2.
+    auto zeroCarbonateOcean = buildTemperateOceanBiosphereFixture(290.0, 3000.0, 1.0, 0.80, 0.0, 0.0, 0.0, true);
+    if (zeroCarbonateOcean) {
+        zeroCarbonateOcean->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 0.0;
+        std::fill(zeroCarbonateOcean->crustCarbonateCarbonDioxideMassKilograms.begin(),
+                  zeroCarbonateOcean->crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+        const auto zeroCarbonateBefore = planetColumns::computePlanetColumnBalance(*zeroCarbonateOcean);
+        auto zeroCarbonateResult = columnBiosphere::evolveColumnBiosphere(
+            *zeroCarbonateOcean, tenMillionYearInterval, columnBiosphere::BiosphereStepForcing{}, {}, nullptr);
+        const auto zeroCarbonateAfter = planetColumns::computePlanetColumnBalance(*zeroCarbonateOcean);
+        const double zeroCarbonateCarbonDrift =
+            std::abs(zeroCarbonateAfter.totalConservedElementalCarbonMassKilograms -
+                     zeroCarbonateBefore.totalConservedElementalCarbonMassKilograms) /
+            std::max(zeroCarbonateBefore.totalConservedElementalCarbonMassKilograms, 1.0);
+        const double zeroCarbonateOxygenDrift =
+            std::abs(zeroCarbonateAfter.totalConservedRedoxOxygenMassKilograms -
+                     zeroCarbonateBefore.totalConservedRedoxOxygenMassKilograms) /
+            std::max(zeroCarbonateBefore.totalConservedRedoxOxygenMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            zeroCarbonateResult.has_value() && zeroCarbonateResult->oxygenProducedMassKilograms > 0.0 &&
+                zeroCarbonateOcean->atmosphere.atmosphericCarbonDioxideMassKilograms >= 0.0 &&
+                zeroCarbonateCarbonDrift < 1.0e-13 && zeroCarbonateOxygenDrift < 1.0e-13,
+            "Zero-carbonate high-CO2 ocean draws directly from atmospheric CO2 with < 1e-13 C/O2 drift");
+    }
+
+    // Verify dry planet with pre-existing O2 and zero volcanism has zero seafloor hydrothermal O2 sink (<< 1 kg
+    // residual Fe2+ tail vs > 1e17 kg hydrothermal titration when liquid ocean is present).
+    auto dryOxidizedPlanet = buildTemperateOceanBiosphereFixture(285.0, 0.0, 0.05, 0.80, 0.05, 0.0, 1.0e21, true);
+    auto wetHydrothermalPlanet =
+        buildTemperateOceanBiosphereFixture(285.0, 2'000.0, 0.05, 0.80, 0.05, 0.0, 1.0e21, true);
+    if (dryOxidizedPlanet && wetHydrothermalPlanet) {
+        for (double& heatFlux : dryOxidizedPlanet->basalHeatFluxWattsPerSquareMeter) {
+            heatFlux = 0.20;
+        }
+        for (double& heatFlux : wetHydrothermalPlanet->basalHeatFluxWattsPerSquareMeter) {
+            heatFlux = 0.20;
+        }
+        auto dryResult = columnBiosphere::evolveColumnBiosphere(*dryOxidizedPlanet, tenMillionYearInterval,
+                                                                columnBiosphere::BiosphereStepForcing{}, {}, nullptr);
+        auto wetResult = columnBiosphere::evolveColumnBiosphere(*wetHydrothermalPlanet, tenMillionYearInterval,
+                                                                columnBiosphere::BiosphereStepForcing{}, {}, nullptr);
+        requireSimulationCondition(
+            failures,
+            dryResult.has_value() && wetResult.has_value() &&
+                dryResult->volcanicAndCrustalOxygenTitratedMassKilograms < 1.0 &&
+                wetResult->volcanicAndCrustalOxygenTitratedMassKilograms > 1.0e17,
+            "Dry oceanless planet gates out seafloor hydrothermal O2 sink while ocean world titrates > 1e17 kg");
+    }
 }
 
 void checkDryMarsAndHotVenusZeroLifeControls(int& failures) {
@@ -511,7 +603,7 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
     double maximumBiomass = 0.0;
     double vegetatedLandSolidAngle = 0.0;
     double aridBarrenLandSolidAngle = 0.0;
-    double polarCryoBarrenLandSolidAngle = 0.0;
+    double polarCryosphereBarrenLandSolidAngle = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < state.columnCount(); ++cellIndex) {
         if (state.waterMassKilograms[cellIndex] > 0.0) {
             continue;
@@ -532,7 +624,7 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
                                            ? finalDrainage.equilibriumSnowIceFraction[cellIndex]
                                            : 0.0f;
             if (state.surfaceTemperatureKelvin[cellIndex] < 270.0 || snowFraction > 0.5f) {
-                polarCryoBarrenLandSolidAngle += solidAngle;
+                polarCryosphereBarrenLandSolidAngle += solidAngle;
             } else {
                 aridBarrenLandSolidAngle += solidAngle;
             }
@@ -543,7 +635,8 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
     const double meanLandBiomass = landSolidAngle > 0.0 ? (weightedBiomass / landSolidAngle) : 0.0;
     const double vegetatedLandFraction = landSolidAngle > 0.0 ? (vegetatedLandSolidAngle / landSolidAngle) : 0.0;
     const double aridBarrenLandFraction = landSolidAngle > 0.0 ? (aridBarrenLandSolidAngle / landSolidAngle) : 0.0;
-    const double polarCryoLandFraction = landSolidAngle > 0.0 ? (polarCryoBarrenLandSolidAngle / landSolidAngle) : 0.0;
+    const double polarCryosphereLandFraction =
+        landSolidAngle > 0.0 ? (polarCryosphereBarrenLandSolidAngle / landSolidAngle) : 0.0;
 
     if (currentTest.verbose) {
         std::printf("  [Bio L%u Summary] GOE=%.1f Myr | Greening=%.1f Myr | ArcheanPeakP_O2=%.2f Pa | "
@@ -554,7 +647,7 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
                     archeanPeakOxygenPascals, finalAtmosphere.oxygenPartialPressurePascals, finalOxygenPercent,
                     finalAtmosphere.ozoneColumnDobsonUnits, 100.0 * landFraction, meanSoilThickness,
                     maximumSoilThickness, meanLandBiomass, maximumBiomass, 100.0 * vegetatedLandFraction,
-                    100.0 * aridBarrenLandFraction, 100.0 * polarCryoLandFraction, maximumCarbonDrift,
+                    100.0 * aridBarrenLandFraction, 100.0 * polarCryosphereLandFraction, maximumCarbonDrift,
                     maximumOxygenDrift, maximumMassDrift, maximumEnergyDrift);
     }
 

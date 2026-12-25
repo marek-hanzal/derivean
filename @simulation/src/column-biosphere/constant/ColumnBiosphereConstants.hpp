@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 
 namespace derivean::simulation::columnBiosphere {
 
@@ -75,7 +76,8 @@ inline constexpr unsigned maximumBiosphereRedoxSubsteps = 512U;
 //   dh_soil/dt = P_0 * Phi_weather * (1 + gamma_bio * f_root(B)) * exp(-h_soil / h*) - k_denude(B) * h_soil.
 inline constexpr double referenceSoilProductionRateMetersPerYear = 50.0e-6; // 50 m/Myr
 inline constexpr double soilProductionDecayScaleDepthMeters = 0.6;
-inline constexpr double soilRegolithDensityKilogramsPerCubicMeter = 1'450.0;
+inline constexpr double soilRegolithDensityKilogramsPerCubicMeter =
+    planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
 inline constexpr double bioticSoilProductionAmplification = 2.5;
 inline constexpr double bareSoilDenudationRatePerYear = 80.0e-6; // ~12.5 kyr bare regolith washout
 inline constexpr double rootedSoilRetentionFactor = 5.5;         // roots extend residence time ~6.5x to ~81 kyr
@@ -104,10 +106,15 @@ inline constexpr double soilHalfSaturationDepthMeters = 0.35;
 inline constexpr double terrestrialBiomassTurnoverYears = 100.0;
 inline constexpr double terrestrialDiebackTurnoverYears = 10.0;
 
-// Belcher et al. (2010) / Lenton & Watson (2000) atmospheric oxygen wildfire suppression ramp above 17% O2.
+// Belcher et al. (2010, PNAS 107, 22448-22453) / Lenton & Watson (2000) atmospheric oxygen wildfire suppression ramp
+// above 17% O2, plus wet-mire peat burial fire modulation (Lenton et al. 2016, PNAS 113, 9704-9709) retaining a small
+// waterlogged-peat refuge floor so Carboniferous-Permian coal burial stays active across 25-30% O2.
 inline constexpr double wildfireLowerOxygenMoleFraction = 0.17;
 inline constexpr double wildfireUpperOxygenMoleFraction = 0.32;
 inline constexpr double wildfireMaximumMortalityFraction = 0.88;
+inline constexpr double terrestrialPeatBurialFireOnsetOxygenMoleFraction = 0.17;
+inline constexpr double terrestrialPeatBurialFireSuppressionOxygenMoleFraction = 0.32;
+inline constexpr double terrestrialPeatBurialWetMireRefugeFloor = 0.15;
 
 // Terrestrial net primary productivity and unrespired organic carbon burial fraction (Lenton et al. 2016, PNAS 113;
 // Pan et al. 2011; docs/credits.md): ~99.88% heterotrophically respired, ~0.12% buried into sedimentary coal/peat.

@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (2063 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (2080 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
 // and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, overhead 3D Perlin-Worley cumulus contrast
 // with zero grain spikes, physical Moon-lit nocturnal volumetric clouds, golden-hour sunset terrain reddening & sky
@@ -355,8 +355,14 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                           earthReferenceSurfaceAreaSquareMeters, 288.0, 0.10);
             const auto presentLevelOzoneOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
                 presentLevelOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
+            auto ozoneFreeReferenceState = presentLevelOzoneState;
+            ozoneFreeReferenceState.ozoneColumnDobsonUnits = 0.0;
+            const auto ozoneFreeReferenceOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+                ozoneFreeReferenceState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
             const auto chappuisZero = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(0.0);
             const auto chappuisThreeHundred = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(300.0);
+            const auto chappuisMaximumClamp = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(3'000.0);
+            const auto chappuisExtremeDouble = render::world::computeChappuisOzoneAbsorptionOpticalDepthRgb(1.0e300);
 
             const auto vacuumSky = renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer,
                                                                   relief, daySunLayout, vacuumState, vacuumOptics);
@@ -2040,7 +2046,18 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                         1.0e-4f &&
                     std::abs(presentLevelOzoneOptics.absorptionOpticalDepthAndSkyIrradianceBoost.z - 0.0014f) <
                         1.0e-4f &&
-                    presentLevelOzoneOptics.rayleighOpticalDepthAndMieAsymmetry.z > 0.0f;
+                    presentLevelOzoneOptics.rayleighOpticalDepthAndMieAsymmetry.z > 0.0f &&
+                    std::isfinite(chappuisExtremeDouble.x) && std::isfinite(chappuisExtremeDouble.y) &&
+                    std::isfinite(chappuisExtremeDouble.z) &&
+                    std::abs(chappuisExtremeDouble.x - chappuisMaximumClamp.x) < 1.0e-6f &&
+                    std::abs(chappuisExtremeDouble.y - chappuisMaximumClamp.y) < 1.0e-6f &&
+                    std::abs(chappuisExtremeDouble.z - chappuisMaximumClamp.z) < 1.0e-6f &&
+                    presentLevelOzoneOptics.mieOpticalDepthAndMultiScatterWeight.w ==
+                        ozoneFreeReferenceOptics.mieOpticalDepthAndMultiScatterWeight.w &&
+                    presentLevelOzoneOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w ==
+                        ozoneFreeReferenceOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w &&
+                    presentLevelOzoneOptics.multiScatterTintAndSurfaceSunTransmittance.w <
+                        ozoneFreeReferenceOptics.multiScatterTintAndSurfaceSunTransmittance.w;
 
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&

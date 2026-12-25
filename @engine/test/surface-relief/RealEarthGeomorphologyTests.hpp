@@ -1,5 +1,5 @@
 // Cohesive Real-Earth geomorphology, lithology plumbing, Biot folding, Grand Canyon stratigraphy, alpine glacial &
-// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (993 lines).
+// volcanic morphology, continuity/taper, and USGS mineral + groundcover optics regression suite (1039 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -953,7 +953,51 @@ template <typename Evaluator>
     const auto lavaOptics = surfaceExplorer::evaluateGeologicalSurfaceOptics(lavaQuery);
     const bool lavaSuppressed = !lavaOptics.applied;
 
-    // 5. Betts (2000) boreal canopy snow-masking darkens partial boreal snow relative to bare snowpack.
+    // 5. Shoreline C1 continuity across heightAboveWaterlineMeters = -0.01 m vs +0.01 m (with wetDomainWeight = 0.30)
+    //    and exact coastal beach / dune / shore-platform groundcover suppression.
+    auto shorelineAboveQuery = flatForestQuery;
+    shorelineAboveQuery.hasNearbyWetBasin = true;
+    shorelineAboveQuery.wetDomainWeight = 0.30;
+    shorelineAboveQuery.isSubmerged = false;
+    shorelineAboveQuery.localElevationMeters = 0.01;
+    shorelineAboveQuery.macroBaseElevationMeters = 0.01;
+    shorelineAboveQuery.heightAboveWaterlineMeters = 0.01;
+    auto shorelineAboveBareQuery = shorelineAboveQuery;
+    shorelineAboveBareQuery.process.soilThicknessMeters = 0.0f;
+    shorelineAboveBareQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    auto shorelineBelowQuery = shorelineAboveQuery;
+    shorelineBelowQuery.isSubmerged = true;
+    shorelineBelowQuery.localElevationMeters = -0.01;
+    shorelineBelowQuery.macroBaseElevationMeters = -0.01;
+    shorelineBelowQuery.heightAboveWaterlineMeters = -0.01;
+    auto shorelineBelowBareQuery = shorelineBelowQuery;
+    shorelineBelowBareQuery.process.soilThicknessMeters = 0.0f;
+    shorelineBelowBareQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto shorelineAboveVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineAboveQuery);
+    const auto shorelineAboveBare = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineAboveBareQuery);
+    const auto shorelineBelowVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineBelowQuery);
+    const auto shorelineBelowBare = surfaceExplorer::evaluateGeologicalSurfaceOptics(shorelineBelowBareQuery);
+    const bool shorelineContinuous =
+        glm::length(shorelineAboveVegetated.matteAlbedoRgb - shorelineAboveBare.matteAlbedoRgb) < 1.0e-3f &&
+        glm::length(shorelineBelowVegetated.matteAlbedoRgb - shorelineBelowBare.matteAlbedoRgb) < 1.0e-5f;
+
+    auto coastalBeachQuery = flatForestQuery;
+    coastalBeachQuery.hasNearbyWetBasin = true;
+    coastalBeachQuery.wetDomainWeight = 0.40;
+    coastalBeachQuery.localElevationMeters = 4.0;
+    coastalBeachQuery.macroBaseElevationMeters = 4.0;
+    coastalBeachQuery.heightAboveWaterlineMeters = 4.0;
+    coastalBeachQuery.landform.beachSandWeight = 0.95f;
+    coastalBeachQuery.landform.applied = true;
+    auto coastalBeachBareQuery = coastalBeachQuery;
+    coastalBeachBareQuery.process.soilThicknessMeters = 0.0f;
+    coastalBeachBareQuery.process.vegetationBiomassKilogramsPerSquareMeter = 0.0f;
+    const auto coastalBeachVegetated = surfaceExplorer::evaluateGeologicalSurfaceOptics(coastalBeachQuery);
+    const auto coastalBeachBare = surfaceExplorer::evaluateGeologicalSurfaceOptics(coastalBeachBareQuery);
+    const bool coastalBeachSuppressed =
+        glm::length(coastalBeachVegetated.matteAlbedoRgb - coastalBeachBare.matteAlbedoRgb) < 1.0e-5f;
+
+    // 6. Betts (2000) boreal canopy snow-masking darkens partial boreal snow relative to bare snowpack.
     auto borealSnowQuery = flatForestQuery;
     borealSnowQuery.surfaceTemperatureKelvin = 270.0;
     borealSnowQuery.process.equilibriumSnowIceFraction = 0.60f;
@@ -967,13 +1011,15 @@ template <typename Evaluator>
                                     borealSnow.opticalProperties.snowIceCover > 0.30f;
 
     if (!forestIsMatteGreen || !steppeWarmerThanMeadow || !cliffSuppressed || !playaSuppressed ||
-        !submergedSuppressed || !lavaSuppressed || !borealSnowDarkened) {
+        !submergedSuppressed || !lavaSuppressed || !shorelineContinuous || !coastalBeachSuppressed ||
+        !borealSnowDarkened) {
         std::fprintf(stderr,
                      "[FAIL] RealEarthGeomorphologyTests: groundcover optics check failed "
-                     "(forest=%d steppe=%d cliff=%d playa=%d submerged=%d lava=%d borealSnow=%d)\n",
+                     "(forest=%d steppe=%d cliff=%d playa=%d submerged=%d lava=%d shoreline=%d beach=%d "
+                     "borealSnow=%d)\n",
                      forestIsMatteGreen ? 1 : 0, steppeWarmerThanMeadow ? 1 : 0, cliffSuppressed ? 1 : 0,
                      playaSuppressed ? 1 : 0, submergedSuppressed ? 1 : 0, lavaSuppressed ? 1 : 0,
-                     borealSnowDarkened ? 1 : 0);
+                     shorelineContinuous ? 1 : 0, coastalBeachSuppressed ? 1 : 0, borealSnowDarkened ? 1 : 0);
         return false;
     }
     return true;

@@ -53,11 +53,20 @@ double evaluateBudykoEvaporativeIndex(double aridityIndex, double canopyCoverFra
     if (!(clampedCanopy > 0.0)) {
         return baseEvaporativeIndex;
     }
-    // Zhang et al. (2004, Water Resour. Res. 40, W02502): forested catchments shift Fu parameter omega ~2.0 -> 2.84.
-    const double fuGrassland = 1.0 + aridityIndex - std::hypot(1.0, aridityIndex);
-    const double fuForest = 1.0 + aridityIndex - std::pow(1.0 + std::pow(aridityIndex, 2.84), 1.0 / 2.84);
-    const double forestBoost = std::max(0.0, fuForest - fuGrassland) * clampedCanopy;
-    return std::clamp(baseEvaporativeIndex + forestBoost, 0.0, std::min(1.0, aridityIndex));
+    // Zhang et al. (2004, Water Resour. Res. 40, W02502): blend directly from abiotic Budyko (1974) to Fu (omega =
+    // 2.84) forested watershed retention (E/P ~= 0.7236 at Phi = 1) with an overflow/cancellation-safe high-Phi guard.
+    constexpr double forestedFuParameter = 2.84;
+    double fuForest = 1.0;
+    if (aridityIndex <= 1.0) {
+        fuForest =
+            1.0 + aridityIndex - std::pow(1.0 + std::pow(aridityIndex, forestedFuParameter), 1.0 / forestedFuParameter);
+    } else if (aridityIndex <= 1.0e4) {
+        const double inversePower = std::pow(aridityIndex, -forestedFuParameter);
+        fuForest = 1.0 - aridityIndex * std::expm1(std::log1p(inversePower) / forestedFuParameter);
+    }
+    const double forestedTarget =
+        std::clamp(std::max(baseEvaporativeIndex, fuForest), 0.0, std::min(1.0, aridityIndex));
+    return baseEvaporativeIndex + clampedCanopy * (forestedTarget - baseEvaporativeIndex);
 }
 
 ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(

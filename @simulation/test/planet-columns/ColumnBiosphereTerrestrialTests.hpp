@@ -1,5 +1,5 @@
 // Cohesive Slice B1 terrestrial soil, continuous flora, UV-O3 gating, GEOCARB biotic weathering, canopy/snow-masking
-// Bond albedo, M-matrix stomatal ET recycling, and conservative tectonics/bolide transfer unit checks (604 lines).
+// Bond albedo, M-matrix stomatal ET recycling, and conservative tectonics/bolide transfer unit checks (729 lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -13,12 +13,15 @@
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-biosphere/fn/EvaluateTerrestrialFloraLaws.hpp"
 #include "column-biosphere/fn/EvolveColumnBiosphere.hpp"
+#include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
+#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
+#include "column-impacts/fn/ColumnImpactExcavation.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -129,18 +132,53 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
             forestEquilibrium < 2.2 && std::abs(bareRepeat - bareEquilibrium) < 1.0e-6,
         "Heimsath soil production converges monotonically to root-amplified Lambert-W asymptote");
 
-    // 2. UV-O3 gating: pre-GOE (O3 < 100 DU) keeps continents strictly barren; post-GOE (O3 > 220 DU) boots pioneers
-    //    on bare rock (0 m soil) -> builds soil -> unlocks forest biomass, while submerged soil becomes fine mud and
-    //    molten columns reset soil and flora to zero.
-    auto preGoePlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 0.02, 0.78, 0.0, true);
-    auto postGoePlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 0.02, 0.78, 0.20, true);
-    requireSimulationCondition(failures, preGoePlanet.has_value() && postGoePlanet.has_value(),
+    // 1b. Soil sub-partition draw: unlithified clastics -> basement -> lithified clastics without double-counting.
+    {
+        planetColumns::PlanetColumns partitionColumns{};
+        partitionColumns.basaltMassKilograms = {100.0};
+        partitionColumns.felsicMassKilograms = {0.0};
+        partitionColumns.coarseSiliciclasticMassKilograms = {100.0};
+        partitionColumns.fineSiliciclasticMassKilograms = {0.0};
+        partitionColumns.soilRegolithMassKilograms = {0.0};
+        partitionColumns.crustCarbonateCarbonDioxideMassKilograms = {0.0};
+        partitionColumns.sedimentLithificationFraction = {0.5};
+        columnBiosphere::detail::applyColumnSoilMassChange(partitionColumns, 0U, 80.0);
+        requireSimulationNear(failures, "Soil draw from fully clastic column leaves exact 20 kg coarse",
+                              partitionColumns.coarseSiliciclasticMassKilograms[0U], 20.0, 1.0e-12, "kg");
+        requireSimulationNear(failures, "Soil draw from fully clastic column reaches exact 80 kg soil",
+                              partitionColumns.soilRegolithMassKilograms[0U], 80.0, 1.0e-12, "kg");
+    }
+
+    // 1c. Atmospheric mixture specific heat includes O2 (78% N2 / 21% O2 dry Earth air ~= 1011.3 J/(kg*K)).
+    {
+        atmosphereState::PlanetAtmosphereState earthDryAir{};
+        earthDryAir.atmosphericNitrogenMassKilograms = 0.78 * atmosphereState::nitrogenMolarMassKilogramsPerMole;
+        earthDryAir.atmosphericOxygenMassKilograms = 0.21 * atmosphereState::oxygenMolarMassKilogramsPerMole;
+        const double earthSpecificHeat =
+            columnClimate::computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(earthDryAir);
+        atmosphereState::PlanetAtmosphereState pureOxygen{};
+        pureOxygen.atmosphericOxygenMassKilograms = 1.0;
+        const double oxygenSpecificHeat =
+            columnClimate::computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(pureOxygen);
+        requireSimulationNear(failures, "Earth 78% N2 / 21% O2 mixture c_p ~= 1011.3 J/(kg*K)", earthSpecificHeat,
+                              1011.31, 0.5, "J/(kg*K)");
+        requireSimulationNear(failures, "Pure O2 specific heat matches NIST 918 J/(kg*K)", oxygenSpecificHeat,
+                              atmosphereState::oxygenGasSpecificHeatJoulesPerKilogramKelvin, 1.0e-12, "J/(kg*K)");
+    }
+
+    // 2. UV-O3 gating: pre-GOE (O3 < 100 DU) builds abiotic soil while keeping continents strictly barren; post-GOE
+    //    (O3 > 220 DU) boots pioneers on bare rock -> builds soil -> unlocks forest biomass, while submerged soil
+    //    becomes fine mud and molten columns reset soil and flora to zero.
+    auto preGreatOxidationEventPlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 0.02, 0.78, 0.0, true);
+    auto postGreatOxidationEventPlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 0.02, 0.78, 0.20, true);
+    requireSimulationCondition(failures,
+                               preGreatOxidationEventPlanet.has_value() && postGreatOxidationEventPlanet.has_value(),
                                "Pre-GOE and post-GOE terrestrial biosphere fixtures build cleanly");
-    if (!preGoePlanet || !postGoePlanet) {
+    if (!preGreatOxidationEventPlanet || !postGreatOxidationEventPlanet) {
         return;
     }
 
-    const auto climate = buildUniformHumidClimateContext(preGoePlanet->columnCount(), 4.0e-8, 2.2e-8);
+    const auto climate = buildUniformHumidClimateContext(preGreatOxidationEventPlanet->columnCount(), 4.0e-8, 2.2e-8);
     const columnBiosphere::BiosphereStepForcing forcing{.climateContext = &climate};
     const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
     const time::PhysicalInterval halfMillionYearStep{
@@ -149,30 +187,39 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     };
 
     // Keep pre-GOE atmosphere strictly anoxic by disabling marine burial via 0 ocean water on the pre-GOE check.
-    std::fill(preGoePlanet->waterMassKilograms.begin(), preGoePlanet->waterMassKilograms.end(), 0.0);
-    auto preGoeResult = columnBiosphere::evolveColumnBiosphere(*preGoePlanet, halfMillionYearStep, forcing);
-    double maximumPreGoeBiomass = 0.0;
-    for (const double value : preGoePlanet->vegetationCarbonMassKilograms) {
-        maximumPreGoeBiomass = std::max(maximumPreGoeBiomass, value);
+    std::fill(preGreatOxidationEventPlanet->waterMassKilograms.begin(),
+              preGreatOxidationEventPlanet->waterMassKilograms.end(), 0.0);
+    auto preGreatOxidationEventResult =
+        columnBiosphere::evolveColumnBiosphere(*preGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+    double maximumPreGreatOxidationEventBiomass = 0.0;
+    for (const double value : preGreatOxidationEventPlanet->vegetationCarbonMassKilograms) {
+        maximumPreGreatOxidationEventBiomass = std::max(maximumPreGreatOxidationEventBiomass, value);
     }
-    requireSimulationCondition(failures, preGoeResult.has_value() && maximumPreGoeBiomass == 0.0,
-                               "Pre-GOE UV gate (O3 < 100 DU) keeps continents strictly barren (B == 0)");
+    requireSimulationCondition(
+        failures,
+        preGreatOxidationEventResult.has_value() && preGreatOxidationEventResult->meanLandSoilThicknessMeters > 0.2 &&
+            maximumPreGreatOxidationEventBiomass == 0.0,
+        "Pre-GOE UV gate builds abiotic soil (> 0.2 m) while keeping continents barren (B == 0)");
 
     // Post-GOE pioneer bootstrap from strictly 0 m soil and 0 kg vegetation carbon.
-    const auto beforePostGoeBalance = planetColumns::computePlanetColumnBalance(*postGoePlanet);
-    auto stepOne = columnBiosphere::evolveColumnBiosphere(*postGoePlanet, halfMillionYearStep, forcing);
-    auto stepTwo = columnBiosphere::evolveColumnBiosphere(*postGoePlanet, halfMillionYearStep, forcing);
-    const auto afterPostGoeBalance = planetColumns::computePlanetColumnBalance(*postGoePlanet);
-    const auto validated = planetColumns::validatePlanetColumnsState(*postGoePlanet);
-    const double carbonDrift = std::abs(afterPostGoeBalance.totalConservedElementalCarbonMassKilograms -
-                                        beforePostGoeBalance.totalConservedElementalCarbonMassKilograms) /
-                               std::max(beforePostGoeBalance.totalConservedElementalCarbonMassKilograms, 1.0);
-    const double oxygenDrift = std::abs(afterPostGoeBalance.totalConservedRedoxOxygenMassKilograms -
-                                        beforePostGoeBalance.totalConservedRedoxOxygenMassKilograms) /
-                               std::max(beforePostGoeBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
-    const double energyDrift =
-        std::abs(afterPostGoeBalance.totalInternalEnergyJoules - beforePostGoeBalance.totalInternalEnergyJoules) /
-        std::max(beforePostGoeBalance.totalInternalEnergyJoules, 1.0);
+    const auto beforePostGreatOxidationEventBalance =
+        planetColumns::computePlanetColumnBalance(*postGreatOxidationEventPlanet);
+    auto stepOne = columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+    auto stepTwo = columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+    const auto afterPostGreatOxidationEventBalance =
+        planetColumns::computePlanetColumnBalance(*postGreatOxidationEventPlanet);
+    const auto validated = planetColumns::validatePlanetColumnsState(*postGreatOxidationEventPlanet);
+    const double carbonDrift =
+        std::abs(afterPostGreatOxidationEventBalance.totalConservedElementalCarbonMassKilograms -
+                 beforePostGreatOxidationEventBalance.totalConservedElementalCarbonMassKilograms) /
+        std::max(beforePostGreatOxidationEventBalance.totalConservedElementalCarbonMassKilograms, 1.0);
+    const double oxygenDrift =
+        std::abs(afterPostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms -
+                 beforePostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms) /
+        std::max(beforePostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
+    const double energyDrift = std::abs(afterPostGreatOxidationEventBalance.totalInternalEnergyJoules -
+                                        beforePostGreatOxidationEventBalance.totalInternalEnergyJoules) /
+                               std::max(beforePostGreatOxidationEventBalance.totalInternalEnergyJoules, 1.0);
     requireSimulationCondition(
         failures,
         stepOne.has_value() && stepTwo.has_value() && validated.has_value() &&
@@ -186,9 +233,9 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     std::uint32_t landCellA = 0U;
     std::uint32_t landCellB = 0U;
     std::uint32_t foundLand = 0U;
-    for (std::uint32_t cellIndex = 0U; cellIndex < postGoePlanet->columnCount(); ++cellIndex) {
-        if (postGoePlanet->waterMassKilograms[cellIndex] == 0.0 &&
-            postGoePlanet->soilRegolithMassKilograms[cellIndex] > 0.0) {
+    for (std::uint32_t cellIndex = 0U; cellIndex < postGreatOxidationEventPlanet->columnCount(); ++cellIndex) {
+        if (postGreatOxidationEventPlanet->waterMassKilograms[cellIndex] == 0.0 &&
+            postGreatOxidationEventPlanet->soilRegolithMassKilograms[cellIndex] > 0.0) {
             if (foundLand == 0U) {
                 landCellA = cellIndex;
             } else if (foundLand == 1U) {
@@ -200,23 +247,55 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     requireSimulationCondition(failures, foundLand >= 2U,
                                "Post-GOE fixture has vegetated land columns for reset tests");
     if (foundLand >= 2U) {
-        const double areaA = postGoePlanet->grid->cellAreasSquareMeters[landCellA];
-        const double soilBeforeSubmerge = postGoePlanet->soilRegolithMassKilograms[landCellA];
-        const double fineBeforeSubmerge = postGoePlanet->fineSiliciclasticMassKilograms[landCellA];
-        postGoePlanet->waterMassKilograms[landCellA] =
+        const double areaA = postGreatOxidationEventPlanet->grid->cellAreasSquareMeters[landCellA];
+        const double soilBeforeSubmerge = postGreatOxidationEventPlanet->soilRegolithMassKilograms[landCellA];
+        const double fineBeforeSubmerge = postGreatOxidationEventPlanet->fineSiliciclasticMassKilograms[landCellA];
+        postGreatOxidationEventPlanet->waterMassKilograms[landCellA] =
             50.0 * areaA * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-        postGoePlanet->surfaceTemperatureKelvin[landCellB] = 750.0;
-        postGoePlanet->surfaceLiquidFraction[landCellB] = 0.20;
-        auto resetResult = columnBiosphere::evolveColumnBiosphere(*postGoePlanet, halfMillionYearStep, forcing);
-        const bool submergeConverted = postGoePlanet->soilRegolithMassKilograms[landCellA] == 0.0 &&
-                                       postGoePlanet->fineSiliciclasticMassKilograms[landCellA] >=
+        postGreatOxidationEventPlanet->surfaceTemperatureKelvin[landCellB] = 750.0;
+        postGreatOxidationEventPlanet->surfaceLiquidFraction[landCellB] = 0.20;
+        auto resetResult =
+            columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+        const bool submergeConverted = postGreatOxidationEventPlanet->soilRegolithMassKilograms[landCellA] == 0.0 &&
+                                       postGreatOxidationEventPlanet->fineSiliciclasticMassKilograms[landCellA] >=
                                            fineBeforeSubmerge + soilBeforeSubmerge * 0.99 &&
-                                       postGoePlanet->vegetationCarbonMassKilograms[landCellA] == 0.0;
-        const bool moltenReset = postGoePlanet->soilRegolithMassKilograms[landCellB] == 0.0 &&
-                                 postGoePlanet->vegetationCarbonMassKilograms[landCellB] == 0.0;
+                                       postGreatOxidationEventPlanet->vegetationCarbonMassKilograms[landCellA] == 0.0;
+        const bool moltenReset = postGreatOxidationEventPlanet->soilRegolithMassKilograms[landCellB] == 0.0 &&
+                                 postGreatOxidationEventPlanet->vegetationCarbonMassKilograms[landCellB] == 0.0;
         requireSimulationCondition(
             failures, resetResult.has_value() && submergeConverted && moltenReset,
             "Submerged soil converts to fine mud and molten columns reset soil and flora to zero");
+    }
+
+    // 4. Tiny-CO2 drawdown clamping preserves exact < 1e-13 elemental C, redox O2, and mass closure when CO2 depletes.
+    auto lowCarbonDioxidePlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 1.0e-5, 0.78, 0.21, true);
+    if (lowCarbonDioxidePlanet) {
+        std::fill(lowCarbonDioxidePlanet->waterMassKilograms.begin(), lowCarbonDioxidePlanet->waterMassKilograms.end(),
+                  0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < lowCarbonDioxidePlanet->columnCount(); ++cellIndex) {
+            const double area = lowCarbonDioxidePlanet->grid->cellAreasSquareMeters[cellIndex];
+            lowCarbonDioxidePlanet->soilRegolithMassKilograms[cellIndex] =
+                1.0 * area * planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+        }
+        const auto beforeLowCarbonDioxide = planetColumns::computePlanetColumnBalance(*lowCarbonDioxidePlanet);
+        auto lowCarbonDioxideResult =
+            columnBiosphere::evolveColumnBiosphere(*lowCarbonDioxidePlanet, halfMillionYearStep, forcing);
+        const auto afterLowCarbonDioxide = planetColumns::computePlanetColumnBalance(*lowCarbonDioxidePlanet);
+        const double lowCarbonDrift = std::abs(afterLowCarbonDioxide.totalConservedElementalCarbonMassKilograms -
+                                               beforeLowCarbonDioxide.totalConservedElementalCarbonMassKilograms) /
+                                      std::max(beforeLowCarbonDioxide.totalConservedElementalCarbonMassKilograms, 1.0);
+        const double lowOxygenDrift = std::abs(afterLowCarbonDioxide.totalConservedRedoxOxygenMassKilograms -
+                                               beforeLowCarbonDioxide.totalConservedRedoxOxygenMassKilograms) /
+                                      std::max(beforeLowCarbonDioxide.totalConservedRedoxOxygenMassKilograms, 1.0);
+        const double lowMassDrift =
+            std::abs(afterLowCarbonDioxide.totalMassKilograms - beforeLowCarbonDioxide.totalMassKilograms) /
+            std::max(beforeLowCarbonDioxide.totalMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            lowCarbonDioxideResult.has_value() &&
+                lowCarbonDioxidePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms >= 0.0 &&
+                lowCarbonDrift < 1.0e-13 && lowOxygenDrift < 1.0e-13 && lowMassDrift < 1.0e-13,
+            "CO2-limited flora growth clamps atmospheric drawdown cleanly with < 1e-13 C/O2/mass drift");
     }
 }
 
@@ -270,51 +349,63 @@ inline void checkGeocarbWeatheringAlbedoAndStomatalRecycling(int& failures) {
                                    borealForestSnowAlbedo < bareSnowAlbedo - 0.25 && borealForestSnowAlbedo > 0.30,
                                "Canopy and Betts boreal snow-masking Bond albedo lower dry and snowy land albedos");
 
-    // 3. M-matrix stomatal evapotranspiration recycling transports precipitation deeper into vegetated continents with
-    //    exact water conservation and bounded solver iterations, plus Zhang (2004) forested Budyko retention.
-    auto bareHydro = buildTerrestrialTestPlanet(294.0, 2'500.0, 0.004, 0.78, 0.21, true, 3U);
-    requireSimulationCondition(failures, bareHydro.has_value(), "Stomatal recycling L3 fixture builds cleanly");
-    if (!bareHydro) {
+    // 3. Zhang (2004) forested Budyko Fu(omega = 2.84) curve without double-counting and overflow-safe high-Phi guard.
+    const double bareBudykoAtOne = columnHydrosphere::evaluateBudykoEvaporativeIndex(1.0, 0.0);
+    const double defaultBudykoAtOne = columnHydrosphere::evaluateBudykoEvaporativeIndex(1.0);
+    const double forestBudykoAtOne = columnHydrosphere::evaluateBudykoEvaporativeIndex(1.0, 1.0);
+    const double forestBudykoExtremeArid = columnHydrosphere::evaluateBudykoEvaporativeIndex(1.0e8, 1.0);
+    requireSimulationCondition(failures, bareBudykoAtOne == defaultBudykoAtOne,
+                               "Budyko evaporative index has exact abiotic parity at canopyCoverFraction == 0");
+    requireSimulationNear(failures, "Forested Budyko at Phi = 1 matches Zhang (2004) omega = 2.84 (~0.7236)",
+                          forestBudykoAtOne, 2.0 - std::pow(2.0, 1.0 / 2.84), 1.0e-6, "");
+    requireSimulationCondition(failures, std::isfinite(forestBudykoExtremeArid) && forestBudykoExtremeArid == 1.0,
+                               "Forested Budyko at Phi = 1e8 returns finite asymptotic 1.0");
+
+    // 4. M-matrix stomatal evapotranspiration recycling transports precipitation deeper into vegetated continents with
+    //    exact water conservation and bounded solver iterations.
+    auto bareHydrology = buildTerrestrialTestPlanet(294.0, 2'500.0, 0.004, 0.78, 0.21, true, 3U);
+    requireSimulationCondition(failures, bareHydrology.has_value(), "Stomatal recycling L3 fixture builds cleanly");
+    if (!bareHydrology) {
         return;
     }
-    auto vegetatedHydro = *bareHydro;
-    const auto& grid = *bareHydro->grid;
-    const std::uint32_t cellCount = bareHydro->columnCount();
+    auto vegetatedHydrology = *bareHydrology;
+    const auto& grid = *bareHydrology->grid;
+    const std::uint32_t cellCount = bareHydrology->columnCount();
     std::vector<double> bedrock(cellCount, 0.0);
     std::vector<std::uint8_t> subBoiling(cellCount, 1U);
     std::vector<double> evaporation(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        bedrock[cellIndex] = bareHydro->elevationMeters[cellIndex];
-        const bool isOcean = bareHydro->waterMassKilograms[cellIndex] > 0.0;
+        bedrock[cellIndex] = bareHydrology->elevationMeters[cellIndex];
+        const bool isOcean = bareHydrology->waterMassKilograms[cellIndex] > 0.0;
         if (isOcean) {
             evaporation[cellIndex] = 4.0e-5; // ~1.26 m/yr marine evaporation
         } else {
-            vegetatedHydro.vegetationCarbonMassKilograms[cellIndex] = 14.0 * grid.cellAreasSquareMeters[cellIndex];
+            vegetatedHydrology.vegetationCarbonMassKilograms[cellIndex] = 14.0 * grid.cellAreasSquareMeters[cellIndex];
         }
     }
-    const auto wind = columnClimate::evaluateTwoDimensionalSurfaceWind(*bareHydro, 0.0);
+    const auto wind = columnClimate::evaluateTwoDimensionalSurfaceWind(*bareHydrology, 0.0);
     const auto bareMoisture =
-        columnClimate::evaluateAdvectiveMoistureTransport(*bareHydro, wind, bedrock, subBoiling, evaporation);
+        columnClimate::evaluateAdvectiveMoistureTransport(*bareHydrology, wind, bedrock, subBoiling, evaporation);
     const auto vegetatedMoisture =
-        columnClimate::evaluateAdvectiveMoistureTransport(vegetatedHydro, wind, bedrock, subBoiling, evaporation);
+        columnClimate::evaluateAdvectiveMoistureTransport(vegetatedHydrology, wind, bedrock, subBoiling, evaporation);
 
     double bareInlandPrecipitation = 0.0;
     double vegetatedInlandPrecipitation = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double area = grid.cellAreasSquareMeters[cellIndex];
-        if (bareHydro->waterMassKilograms[cellIndex] == 0.0 && grid.cellDirections[cellIndex].coordinateX > 0.65) {
+        if (bareHydrology->waterMassKilograms[cellIndex] == 0.0 && grid.cellDirections[cellIndex].coordinateX > 0.65) {
             bareInlandPrecipitation +=
                 area * bareMoisture.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
             vegetatedInlandPrecipitation +=
                 area * vegetatedMoisture.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
         }
     }
-    const auto bareDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(*bareHydro, 0.0);
-    const auto vegetatedDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(vegetatedHydro, 0.0);
+    const auto bareDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(*bareHydrology, 0.0);
+    const auto vegetatedDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(vegetatedHydrology, 0.0);
     requireSimulationCondition(
         failures,
-        vegetatedInlandPrecipitation > bareInlandPrecipitation * 1.15 &&
-            bareMoisture.relativeMassConservationError < 1.0e-12 &&
+        vegetatedInlandPrecipitation > bareInlandPrecipitation * 1.15 && !bareMoisture.hasActiveStomatalRecycling &&
+            vegetatedMoisture.hasActiveStomatalRecycling && bareMoisture.relativeMassConservationError < 1.0e-12 &&
             vegetatedMoisture.relativeMassConservationError < 1.0e-12 &&
             bareDrainage.grossPrecipitationMetersPerSecond.size() == cellCount &&
             vegetatedDrainage.grossPrecipitationMetersPerSecond.size() == cellCount,
@@ -429,6 +520,40 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
             impactPlanet.atmosphere.buriedOrganicCarbonMassKilograms > initialBuriedCarbon &&
             impactCarbonDrift < 1.0e-13 && impactOxygenDrift < 1.0e-13,
         "Bolide excavation/sterilization resets soil, transfers flora C to buried C_org, and holds < 1e-13 C/O2 drift");
+
+    // 3. Temperate 290 K forest over hot 750 K mid-crust craton survives harmless zero-shock refresh intact, while
+    //    surface heating > 600 K or crust melt > 0.05 conservatively transfers vegetation C to buriedOrganicCarbon.
+    auto cratonRefreshPlanet = *planet;
+    const double cratonCrustMass = cratonRefreshPlanet.basaltMassKilograms[impactTargetCell] +
+                                   cratonRefreshPlanet.felsicMassKilograms[impactTargetCell] +
+                                   cratonRefreshPlanet.surfaceIronMassKilograms[impactTargetCell];
+    const double cratonFelsicFraction = cratonRefreshPlanet.felsicMassKilograms[impactTargetCell] / cratonCrustMass;
+    const double cratonIronFraction = cratonRefreshPlanet.surfaceIronMassKilograms[impactTargetCell] / cratonCrustMass;
+    cratonRefreshPlanet.surfaceTemperatureKelvin[impactTargetCell] = 290.0;
+    cratonRefreshPlanet.crustTemperatureKelvin[impactTargetCell] = 750.0;
+    cratonRefreshPlanet.crustInternalEnergyJoules[impactTargetCell] =
+        cratonCrustMass *
+        planetColumns::crustSpecificEnthalpyJoulesPerKilogram(750.0, cratonFelsicFraction, cratonIronFraction);
+    const double soilBeforeRefresh = cratonRefreshPlanet.soilRegolithMassKilograms[impactTargetCell];
+    const double vegetationBeforeRefresh = cratonRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell];
+    const double buriedBeforeRefresh = cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms;
+    columnImpacts::refreshColumnThermalStateAfterImpact(cratonRefreshPlanet, impactTargetCell, 0.0, 0.0);
+    const bool hotCratonPreservedForest =
+        cratonRefreshPlanet.crustTemperatureKelvin[impactTargetCell] > 700.0 &&
+        cratonRefreshPlanet.surfaceLiquidFraction[impactTargetCell] == 0.0 &&
+        cratonRefreshPlanet.soilRegolithMassKilograms[impactTargetCell] == soilBeforeRefresh &&
+        cratonRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell] == vegetationBeforeRefresh &&
+        cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms == buriedBeforeRefresh;
+    cratonRefreshPlanet.surfaceTemperatureKelvin[impactTargetCell] = 650.0;
+    columnImpacts::refreshColumnThermalStateAfterImpact(cratonRefreshPlanet, impactTargetCell, 0.0, 0.0);
+    const bool surfaceHeatingSterilizedConservatively =
+        cratonRefreshPlanet.soilRegolithMassKilograms[impactTargetCell] == 0.0 &&
+        cratonRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell] == 0.0 &&
+        std::abs((cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms - buriedBeforeRefresh) -
+                 vegetationBeforeRefresh) < 1.0e-12 * std::max(vegetationBeforeRefresh, 1.0);
+    requireSimulationCondition(
+        failures, hotCratonPreservedForest && surfaceHeatingSterilizedConservatively,
+        "Impact thermal refresh preserves 290 K forest over 750 K craton and sterilizes only surface > 600 K or melt");
 }
 
 inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {
@@ -478,7 +603,7 @@ inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {
     const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
 
     // 1. Pre-GOE anoxic step (P_O2 = 0, O3 = 0): continents stay strictly barren (B == 0) despite warm wet climate.
-    auto preGoeStep = planetEvolution::advancePlanetColumns(
+    auto preGreatOxidationEventStep = planetEvolution::advancePlanetColumns(
         *planet,
         time::PhysicalInterval{
             .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(4550.0 * secondsPerMillionYears)},
@@ -486,17 +611,17 @@ inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {
         },
         inputs);
     requireSimulationCondition(failures,
-                               preGoeStep.has_value() &&
-                                   preGoeStep->columns.atmosphere.ozoneColumnDobsonUnits < 100.0 &&
-                                   preGoeStep->biosphere.vegetatedLandFraction == 0.0,
+                               preGreatOxidationEventStep.has_value() &&
+                                   preGreatOxidationEventStep->columns.atmosphere.ozoneColumnDobsonUnits < 100.0 &&
+                                   preGreatOxidationEventStep->biosphere.vegetatedLandFraction == 0.0,
                                "Coupled pre-GOE continental Earth keeps continents strictly barren under O3 < 100 DU");
-    if (!preGoeStep) {
+    if (!preGreatOxidationEventStep) {
         return;
     }
 
     // 2. Post-GOE oxic continents (modern ~400 Pa CO2, ~20 kPa O2 -> ~300 DU O3) run through coupled
     // advancePlanetColumns.
-    auto oxicState = preGoeStep->columns;
+    auto oxicState = preGreatOxidationEventStep->columns;
     const double surfaceArea = preSurface.totalSurfaceAreaSquareMeters;
     oxicState.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.02e5 * (surfaceArea / gravity);
     oxicState.atmosphere.atmosphericOxygenMassKilograms = 0.20e5 * (surfaceArea / gravity);

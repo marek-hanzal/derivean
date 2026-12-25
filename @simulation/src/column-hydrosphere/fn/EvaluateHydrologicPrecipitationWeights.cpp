@@ -92,10 +92,15 @@ double computeGrossPrecipitationWeights(
             area * moistureTransport.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
     }
     if (grossToEvaporationRatioOut != nullptr) {
-        const double totalEvaporation = moistureTransport.totalEvaporationMassFluxKilogramsPerSecond;
-        const double totalGross = moistureTransport.totalPrecipitationMassFluxKilogramsPerSecond;
-        *grossToEvaporationRatioOut =
-            (totalEvaporation > 0.0 && totalGross > 0.0) ? std::clamp(totalGross / totalEvaporation, 1.0, 1.8) : 1.0;
+        if (!moistureTransport.hasActiveStomatalRecycling) {
+            *grossToEvaporationRatioOut = 1.0;
+        } else {
+            const double totalEvaporation = moistureTransport.totalEvaporationMassFluxKilogramsPerSecond;
+            const double totalGross = moistureTransport.totalPrecipitationMassFluxKilogramsPerSecond;
+            *grossToEvaporationRatioOut = (totalEvaporation > 0.0 && totalGross > 0.0)
+                                              ? std::clamp(totalGross / totalEvaporation, 1.0, 1.8)
+                                              : 1.0;
+        }
     }
     return moistureTransport.totalPrecipitationMassFluxKilogramsPerSecond;
 }
@@ -122,7 +127,9 @@ void distributeAtmosphericPrecipitationMass(
     if (erosionClimateOut != nullptr && steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0 &&
         totalSubBoilingArea > 0.0) {
         const double recycledSteadyGrossVolumeRate =
-            steadyPrecipitationVolumeRateCubicMetersPerSecond * grossToEvaporationRatio;
+            (grossToEvaporationRatio == 1.0)
+                ? steadyPrecipitationVolumeRateCubicMetersPerSecond
+                : (steadyPrecipitationVolumeRateCubicMetersPerSecond * grossToEvaporationRatio);
         erosionClimateOut->subBoilingMask.assign(subBoilingMask.begin(), subBoilingMask.end());
         erosionClimateOut->potentialEvaporationMetersPerSecond.assign(potentialEvaporationMetersPerSecond.begin(),
                                                                       potentialEvaporationMetersPerSecond.end());

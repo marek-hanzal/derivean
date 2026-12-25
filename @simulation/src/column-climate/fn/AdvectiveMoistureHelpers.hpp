@@ -12,6 +12,7 @@
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -41,6 +42,7 @@ struct PreparedMoistureTransportFields {
     std::vector<double> edgeNormalMoistureVelocityMetersPerSecond;
     std::vector<double> rainoutRatePerSecond;
     std::vector<double> netRainoutRatePerSecond;
+    bool hasActiveStomatalRecycling = false;
 };
 
 [[nodiscard]] inline double evaluateHadleyFerrelOverturningFactor(double absoluteLatitudeDegrees,
@@ -82,6 +84,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
     preparedOut.edgeNormalMoistureVelocityMetersPerSecond.assign(edgeCount, 0.0);
     preparedOut.rainoutRatePerSecond.assign(cellCount, baselineRainoutRatePerSecond);
     preparedOut.netRainoutRatePerSecond.assign(cellCount, baselineRainoutRatePerSecond);
+    preparedOut.hasActiveStomatalRecycling = false;
     if (isotropicControl) {
         return;
     }
@@ -143,8 +146,11 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
             ? std::span<const double>(surfaceWindField.seaLevelReducedTemperatureKelvin)
             : std::span<const double>(columns.surfaceTemperatureKelvin);
     const bool useFullMask = subBoilingMask.empty();
+    const bool enableStomatalRecycling = columns.parameters.enableBiosphere;
+    std::atomic<bool> anyStomatalRecycling{false};
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            bool chunkHasRecycling = false;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 if (!useFullMask && subBoilingMask[index] == 0U) {
                     preparedOut.rainoutRatePerSecond[index] = 0.0;
@@ -217,15 +223,26 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                                                         thermalCondensationFactor * foehnSuppressionFactor +
                                                     orographicRainoutAdditionPerSecond;
                 const double grossRainoutRate = std::max(minimumRainoutRatePerSecond, modulatedRainoutRate);
-                const double vegetationDensity =
-                    columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns, index);
                 const double stomatalRecyclingFraction =
-                    columnBiosphere::evaluateStomatalEvapotranspirationRecyclingFraction(
-                        vegetationDensity, columns.surfaceTemperatureKelvin[index], subaerialLandMask[index] == 0U);
+                    enableStomatalRecycling
+                        ? columnBiosphere::evaluateStomatalEvapotranspirationRecyclingFraction(
+                              columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(columns,
+                                                                                                           index),
+                              columns.surfaceTemperatureKelvin[index], subaerialLandMask[index] == 0U)
+                        : 0.0;
                 preparedOut.rainoutRatePerSecond[index] = grossRainoutRate;
-                preparedOut.netRainoutRatePerSecond[index] = grossRainoutRate * (1.0 - stomatalRecyclingFraction);
+                preparedOut.netRainoutRatePerSecond[index] =
+                    stomatalRecyclingFraction > 0.0 ? (grossRainoutRate * (1.0 - stomatalRecyclingFraction))
+                                                    : grossRainoutRate;
+                if (stomatalRecyclingFraction > 0.0) {
+                    chunkHasRecycling = true;
+                }
+            }
+            if (chunkHasRecycling) {
+                anyStomatalRecycling.store(true, std::memory_order_relaxed);
             }
         });
+    preparedOut.hasActiveStomatalRecycling = anyStomatalRecycling.load(std::memory_order_relaxed);
 }
 
 } // namespace derivean::simulation::columnClimate::detail

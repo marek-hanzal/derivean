@@ -20,7 +20,7 @@ struct ColumnBiosphereStepSummary {
     double subaerialLandFraction = 0.0;
     double buriedOrganicCarbonMassKilograms = 0.0;
     double terrestrialBuriedOrganicCarbonMassKilograms = 0.0;
-    double marineOxygenProducedMassKilograms = 0.0;
+    double oxygenProducedMassKilograms = 0.0;
     double volcanicAndCrustalOxygenTitratedMassKilograms = 0.0;
     double oxidativeWeatheringCarbonMassKilograms = 0.0;
     double subductedRedoxCarbonDioxideMassKilograms = 0.0;

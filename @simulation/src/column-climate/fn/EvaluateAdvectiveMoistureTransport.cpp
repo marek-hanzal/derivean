@@ -90,6 +90,7 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     detail::PreparedMoistureTransportFields prepared{};
     detail::prepareMoistureTransportFields(columns, surfaceWindField, bedrockElevationMeters, subBoilingMask,
                                            isotropicControl, prepared, activeWorkQueue);
+    result.hasActiveStomatalRecycling = prepared.hasActiveStomatalRecycling;
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);

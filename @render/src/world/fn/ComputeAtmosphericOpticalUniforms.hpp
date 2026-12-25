@@ -96,13 +96,13 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
     const glm::vec3 totalAbsorption = glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate) +
                                       computeChappuisOzoneAbsorptionOpticalDepthRgb(atmosphere.ozoneColumnDobsonUnits);
-    const glm::vec3 totalVerticalExtinction =
-        rayleighOpticalDepth + mieOpticalDepth + glm::vec3{static_cast<float>(totalFogOpticalDepth)} + totalAbsorption;
-    const double meanVerticalOpticalDepth =
-        (static_cast<double>(totalVerticalExtinction.x) + static_cast<double>(totalVerticalExtinction.y) +
-         static_cast<double>(totalVerticalExtinction.z)) /
+    const glm::vec3 totalVerticalScattering =
+        rayleighOpticalDepth + mieOpticalDepth + glm::vec3{static_cast<float>(totalFogOpticalDepth)};
+    const double meanVerticalScatteringOpticalDepth =
+        (static_cast<double>(totalVerticalScattering.x) + static_cast<double>(totalVerticalScattering.y) +
+         static_cast<double>(totalVerticalScattering.z)) /
         3.0;
-    const double multiScatterWeight = std::clamp(1.0 - std::exp(-meanVerticalOpticalDepth / 1.6), 0.0, 1.0);
+    const double multiScatterWeight = std::clamp(1.0 - std::exp(-meanVerticalScatteringOpticalDepth / 1.6), 0.0, 1.0);
     const glm::vec3 thinRayleighBlueTint{0.46f, 0.68f, 1.00f};
     const glm::vec3 opticallyThickWhiteTint{0.96f, 0.96f, 0.95f};
     const glm::vec3 silicateCondensateTint{1.00f, 0.56f, 0.30f};

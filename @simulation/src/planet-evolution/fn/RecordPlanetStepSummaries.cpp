@@ -82,7 +82,7 @@ void accumulateBiosphereSummary(columnBiosphere::ColumnBiosphereStepSummary& des
     destination.subaerialLandFraction = increment.subaerialLandFraction;
     destination.buriedOrganicCarbonMassKilograms += increment.buriedOrganicCarbonMassKilograms;
     destination.terrestrialBuriedOrganicCarbonMassKilograms += increment.terrestrialBuriedOrganicCarbonMassKilograms;
-    destination.marineOxygenProducedMassKilograms += increment.marineOxygenProducedMassKilograms;
+    destination.oxygenProducedMassKilograms += increment.oxygenProducedMassKilograms;
     destination.volcanicAndCrustalOxygenTitratedMassKilograms +=
         increment.volcanicAndCrustalOxygenTitratedMassKilograms;
     destination.oxidativeWeatheringCarbonMassKilograms += increment.oxidativeWeatheringCarbonMassKilograms;

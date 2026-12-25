@@ -7,6 +7,7 @@ namespace derivean::simulation::columnBiosphere {
 
 struct BiosphereHabitabilitySummary {
     double habitableSunlitOceanFraction = 0.0;
+    double oceanAreaFraction = 0.0;
     double subaerialLandFraction = 0.0;
 };
 

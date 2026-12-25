@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology/
-// biosphere diagnostic layer test suite (635 lines).
+// biosphere diagnostic layer test suite (639 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -533,11 +533,11 @@ bool checkCausalAttributionAndReliefSharing() {
             std::abs(land.crustalOxidizedOxygenMassKilograms - 3.0e19) < 1.0e12 &&
             std::abs(land.soilThicknessMeters - 0.85) < 1.0e-2 &&
             std::abs(land.vegetationBiomassKilogramsPerSquareMeter - 8.5) < 1.0e-2 && land.leafAreaIndex > 6.0 &&
-            land.canopyCoverFraction > 0.90 && ocean.vegetationBiomassKilogramsPerSquareMeter == 0.0 &&
-            ocean.leafAreaIndex == 0.0 && ocean.canopyCoverFraction == 0.0 && land.waterDepthMeters == 0.0 &&
-            ocean.waterDepthMeters > 2'100.0 && std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 &&
-            land.matteAlbedoRed >= 0.0 && land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 &&
-            land.surfaceRoughness <= 1.0;
+            land.canopyCoverFraction > 0.90 && ocean.soilThicknessMeters == 0.0 &&
+            ocean.vegetationBiomassKilogramsPerSquareMeter == 0.0 && ocean.leafAreaIndex == 0.0 &&
+            ocean.canopyCoverFraction == 0.0 && land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
+            std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
+            land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 && land.surfaceRoughness <= 1.0;
         if (!landValuesMatch) {
             std::fprintf(stderr,
                          "[FAIL] CausalAttributionAndReliefSharingTests: land/ocean causal value mismatch "
@@ -603,12 +603,16 @@ bool checkCausalAttributionAndReliefSharing() {
             const auto wetCoastal = planetView::buildSurfaceCausalAttribution(snapshot, wetCoastalDirection);
             const double minimumOceanWave = std::min(firstWaveMeters, secondWaveMeters);
             if (!wetCoastal || !(wetCoastal->waterDepthMeters > 0.0) ||
-                !(wetCoastal->significantWaveHeightMeters >= minimumOceanWave * 0.99)) {
+                !(wetCoastal->significantWaveHeightMeters >= minimumOceanWave * 0.99) ||
+                wetCoastal->soilThicknessMeters != 0.0 || wetCoastal->vegetationBiomassKilogramsPerSquareMeter != 0.0 ||
+                wetCoastal->leafAreaIndex != 0.0 || wetCoastal->canopyCoverFraction != 0.0) {
                 std::fprintf(stderr,
-                             "[FAIL] CausalAttributionAndReliefSharingTests: submerged coastal wave diluted by land "
-                             "(depth=%.2f wave=%.3f minCornerWave=%.3f)\n",
+                             "[FAIL] CausalAttributionAndReliefSharingTests: submerged coastal attribution failed "
+                             "(depth=%.2f wave=%.3f minCornerWave=%.3f soil=%.3f biomass=%.3f)\n",
                              wetCoastal ? wetCoastal->waterDepthMeters : -1.0,
-                             wetCoastal ? wetCoastal->significantWaveHeightMeters : -1.0, minimumOceanWave);
+                             wetCoastal ? wetCoastal->significantWaveHeightMeters : -1.0, minimumOceanWave,
+                             wetCoastal ? wetCoastal->soilThicknessMeters : -1.0,
+                             wetCoastal ? wetCoastal->vegetationBiomassKilogramsPerSquareMeter : -1.0);
                 return false;
             }
             verifiedDryCoastalGating = true;
