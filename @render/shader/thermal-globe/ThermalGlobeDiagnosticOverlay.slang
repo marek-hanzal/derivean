@@ -23,19 +23,17 @@ float3 evaluateFlatMapNadirOceanRayleighAirlight(float3 surfaceNormalUnit, float
         return float3(0.0, 0.0, 0.0);
     }
     const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
-    const float solarCosine = dot(surfaceNormalUnit, sunDirection);
+    const float solarCosine = clamp(dot(surfaceNormalUnit, sunDirection), -1.0, 1.0);
     const float daylightMask = smoothstep(-0.08, 0.12, solarCosine);
-    if (daylightMask <= 0.0) {
+    const float solarLuminosity = max(uniforms.spaceSky.sunDirectionAndIrradianceScale.w, 0.0);
+    if (daylightMask <= 0.0 || solarLuminosity <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(uniforms.atmosphericOptics);
-    const float3 rayleighOpticalDepth = unpackedOptics.rayleighOpticalDepth550 * float3(0.427, 1.0, 2.444);
     const float rayleighPhase = 0.75 * (1.0 + solarCosine * solarCosine);
-    const float scaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
-    const float3 columnAttenuation = exp(-unpackedOptics.physicalMieAndAbsorption * scaleHeightMeters);
-    return (0.25 * referenceSolarIrradianceOverPi * rayleighPhase * daylightMask *
-            uniforms.spaceSky.sunDirectionAndIrradianceScale.w * liquidWaterMask) *
-           (1.0 - exp(-min(rayleighOpticalDepth, float3(0.6)))) * columnAttenuation;
+    const float3 columnAttenuation = exp(-unpackedOptics.physicalMieAndAbsorption);
+    return (0.25 * referenceSolarIrradianceOverPi * rayleighPhase * daylightMask * solarLuminosity * liquidWaterMask) *
+           (1.0 - exp(-min(unpackedOptics.physicalRayleigh, float3(0.6)))) * columnAttenuation;
 }
 
 float4 evaluateThermalGlobeFlatMapOutput(
