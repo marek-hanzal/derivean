@@ -8,6 +8,7 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "globe-tiles/fn/GlobeCubeProjection.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
@@ -29,7 +30,7 @@ namespace derivean::application::test {
 namespace {
 
 bool waitPlanetReady(PlanetControl& planet) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (std::chrono::steady_clock::now() < deadline) {
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
@@ -476,6 +477,211 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             } else {
                 passed = false;
             }
+        }
+
+        // Verify Milestone 2 Equiangular Cubed-Sphere projection round-trip, deep-zoom Natural LOD convergence on both
+        // 3D Globe (zoom = 1000) and 2:1 Flat Map (flatZoom = 128), and showContours ON vs OFF pixel difference.
+        {
+            double maximumProjectionError = 0.0;
+            for (int faceIndex = 0; faceIndex < 6; ++faceIndex) {
+                for (const double faceU : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                    for (const double faceV : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                        const glm::dvec3 direction = render::world::globeCubeFaceCoordinateToUnitDirection(
+                            static_cast<std::uint8_t>(faceIndex), faceU, faceV);
+                        const auto projected = render::world::projectUnitDirectionToGlobeCubeFace(direction);
+                        const glm::dvec3 roundTrip = render::world::globeCubeFaceCoordinateToUnitDirection(
+                            projected.cubeFaceIndex, projected.faceCoordinateU, projected.faceCoordinateV);
+                        maximumProjectionError = std::max(maximumProjectionError, glm::length(direction - roundTrip));
+                    }
+                }
+            }
+            const auto renderConverged = [&](const char* label) -> PresentedFrame::Surface {
+                for (int frameIndex = 0; frameIndex < 64; ++frameIndex) {
+                    if (drawDesktop(headless, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+                        std::fprintf(stderr, "[orbital-globe-test] drawDesktop failed for %s.\n", label);
+                        return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+                    }
+                    if (!scene.globeBuffers.hasPendingGlobeTiles()) {
+                        break;
+                    }
+                    scene.globeBuffers.waitForPendingGlobeTiles();
+                }
+                return frame.download();
+            };
+
+            const auto measureHorizontalContrast = [](const SDL_Surface& surface) noexcept {
+                double sumDelta = 0.0;
+                std::size_t sampleCount = 0U;
+                const int startRow = surface.h / 4;
+                const int endRow = (surface.h * 3) / 4;
+                const int startColumn = surface.w / 4;
+                const int endColumn = (surface.w * 3) / 4 - 1;
+                for (int row = startRow; row < endRow; ++row) {
+                    const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+                    for (int column = startColumn; column < endColumn; ++column) {
+                        const int leftOffset = column * 3;
+                        const int rightOffset = (column + 1) * 3;
+                        const double leftLum = 0.2126 * rowPixels[leftOffset] + 0.7152 * rowPixels[leftOffset + 1] +
+                                               0.0722 * rowPixels[leftOffset + 2];
+                        const double rightLum = 0.2126 * rowPixels[rightOffset] + 0.7152 * rowPixels[rightOffset + 1] +
+                                                0.0722 * rowPixels[rightOffset + 2];
+                        sumDelta += std::abs(rightLum - leftLum);
+                        ++sampleCount;
+                    }
+                }
+                return sampleCount > 0U ? (sumDelta / static_cast<double>(sampleCount)) : 0.0;
+            };
+
+            // First verify open ocean has zero spurious Natural contours on the submerged L2 planet.
+            passed &= scene.planet.advance(3U).has_value() && waitPlanetReady(scene.planet);
+
+            const auto countContourDifferingPixels = [](const SDL_Surface& first, const SDL_Surface& second,
+                                                        int& maximumRgbDeltaOut) noexcept {
+                std::size_t changedPixels = 0U;
+                maximumRgbDeltaOut = 0;
+                const int width = std::min(first.w, second.w);
+                const int height = std::min(first.h, second.h);
+                for (int row = 0; row < height; ++row) {
+                    const auto* firstRow = static_cast<const std::uint8_t*>(first.pixels) + row * first.pitch;
+                    const auto* secondRow = static_cast<const std::uint8_t*>(second.pixels) + row * second.pitch;
+                    for (int column = 0; column < width; ++column) {
+                        const int offset = column * 3;
+                        const int deltaSum =
+                            std::abs(static_cast<int>(firstRow[offset]) - static_cast<int>(secondRow[offset])) +
+                            std::abs(static_cast<int>(firstRow[offset + 1]) - static_cast<int>(secondRow[offset + 1])) +
+                            std::abs(static_cast<int>(firstRow[offset + 2]) - static_cast<int>(secondRow[offset + 2]));
+                        maximumRgbDeltaOut = std::max(maximumRgbDeltaOut, deltaSum);
+                        if (deltaSum >= 12) {
+                            ++changedPixels;
+                        }
+                    }
+                }
+                return changedPixels;
+            };
+
+            auto deepView = scene.planet.view();
+            deepView.daylight = false;
+            deepView.showGrid = false;
+            deepView.vectorOverlay = engine::camera::VectorOverlayMode::None;
+            deepView.layer = engine::planetView::Layer::natural;
+            deepView.flatMap = false;
+            deepView.zoom = 1000.0;
+            deepView.showContours = true;
+            const auto oceanContoursOn = scene.planet.applyView(deepView).has_value()
+                                             ? renderConverged("deep-ocean-contours-on")
+                                             : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            deepView.showContours = false;
+            const auto oceanContoursOff = scene.planet.applyView(deepView).has_value()
+                                              ? renderConverged("deep-ocean-contours-off")
+                                              : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            int oceanMaxContourDelta = 0;
+            const std::size_t oceanContourDiff =
+                (oceanContoursOn && oceanContoursOff)
+                    ? countContourDifferingPixels(*oceanContoursOn, *oceanContoursOff, oceanMaxContourDelta)
+                    : 1U;
+
+            // Start a fast continental L3 planet (~1.14 Gyr) so real emerged continents and steep relief exist within
+            // ~12 s, then frame the highest dry continental peak for Natural LOD & Swisstopo contour testing.
+            engine::planetRun::Configuration continentalConfiguration{};
+            continentalConfiguration.seed = 42U;
+            continentalConfiguration.surfaceRefinements = 3U;
+            continentalConfiguration.stepCount = 32U;
+            continentalConfiguration.targetStep = 0U;
+            continentalConfiguration.mixingAmplitude = 0.05;
+            const auto advanceStart = std::chrono::steady_clock::now();
+            passed &= scene.planet.start(continentalConfiguration).has_value() && waitPlanetReady(scene.planet) &&
+                      scene.planet.advance(8U).has_value() && waitPlanetReady(scene.planet);
+            const double advanceElapsedSeconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - advanceStart).count();
+
+            double targetLatitudeRadians = 0.0;
+            double targetLongitudeRadians = 0.0;
+            std::size_t dryLandCellCount = 0U;
+            if (const auto snapshot = scene.planet.read().snapshot;
+                snapshot && snapshot->sample && snapshot->sample->columns && snapshot->sample->columns->grid) {
+                const auto& columns = *snapshot->sample->columns;
+                double highestElevationMeters = -1.0e12;
+                std::uint32_t highestCellIndex = 0U;
+                for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                    const bool isDryCell = columns.waterMassKilograms[cellIndex] <= 1.0;
+                    if (isDryCell) {
+                        ++dryLandCellCount;
+                        if (columns.elevationMeters[cellIndex] > highestElevationMeters) {
+                            highestElevationMeters = columns.elevationMeters[cellIndex];
+                            highestCellIndex = cellIndex;
+                        }
+                    }
+                }
+                const auto peakDirection = columns.grid->cellDirections[highestCellIndex];
+                const auto peakGeographic = simulation::sphere::computeGeographicCoordinatesDegrees(peakDirection);
+                targetLatitudeRadians = peakGeographic.latitudeDegrees * (std::numbers::pi / 180.0);
+                targetLongitudeRadians = peakGeographic.longitudeDegrees * (std::numbers::pi / 180.0);
+            }
+
+            // Orbital camera azimuth uses +Z = +90 deg while geographic East-positive longitude (and 2:1 flat map)
+            // uses -Z = +90 deg East, so orbital azimuth is the negation of geographic longitude.
+            deepView = engine::planetView::setViewSphericalAngles(scene.planet.view(), -targetLongitudeRadians,
+                                                                  targetLatitudeRadians);
+            deepView.daylight = false;
+            deepView.showGrid = false;
+            deepView.vectorOverlay = engine::camera::VectorOverlayMode::None;
+            deepView.layer = engine::planetView::Layer::natural;
+            deepView.flatMap = false;
+            deepView.zoom = 1000.0;
+            deepView.showContours = true;
+            const auto deepGlobeContoursOn = scene.planet.applyView(deepView).has_value()
+                                                 ? renderConverged("deep-natural-globe-contours-on")
+                                                 : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            const bool atlasReadyOnGlobe = scene.globeBuffers.isTileAtlasReady();
+            deepView.showContours = false;
+            const auto deepGlobeContoursOff = scene.planet.applyView(deepView).has_value()
+                                                  ? renderConverged("deep-natural-globe-contours-off")
+                                                  : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            int deepGlobeMaxContourDelta = 0;
+            const std::size_t deepGlobeContourDiff =
+                (deepGlobeContoursOn && deepGlobeContoursOff)
+                    ? countContourDifferingPixels(*deepGlobeContoursOn, *deepGlobeContoursOff, deepGlobeMaxContourDelta)
+                    : 0U;
+            const double deepGlobeContrast =
+                deepGlobeContoursOff ? measureHorizontalContrast(*deepGlobeContoursOff) : 0.0;
+
+            deepView.flatMap = true;
+            deepView.flatCenterLongitudeRadians = targetLongitudeRadians;
+            deepView.flatCenterLatitudeRadians = targetLatitudeRadians;
+            deepView.flatZoom = 128.0;
+            deepView.showContours = true;
+            const auto deepFlatContoursOn = scene.planet.applyView(deepView).has_value()
+                                                ? renderConverged("deep-natural-flat-contours-on")
+                                                : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            deepView.showContours = false;
+            const auto deepFlatContoursOff = scene.planet.applyView(deepView).has_value()
+                                                 ? renderConverged("deep-natural-flat-contours-off")
+                                                 : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            int deepFlatMaxContourDelta = 0;
+            const std::size_t deepFlatContourDiff =
+                (deepFlatContoursOn && deepFlatContoursOff)
+                    ? countContourDifferingPixels(*deepFlatContoursOn, *deepFlatContoursOff, deepFlatMaxContourDelta)
+                    : 0U;
+            const double deepFlatContrast = deepFlatContoursOff ? measureHorizontalContrast(*deepFlatContoursOff) : 0.0;
+
+            deepView.flatMap = false;
+            deepView.zoom = 24.0;
+            deepView.layer = engine::planetView::Layer::elevation;
+            deepView.showContours = true;
+            const auto zoomedElevationGlobe = scene.planet.applyView(deepView).has_value()
+                                                  ? renderConverged("zoomed-elevation-globe-contours")
+                                                  : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+
+            std::printf(
+                "[orbital-globe-test] m2-lod-atlas advance=%.2fs oceanContourDiff=%zu dryCells=%zu projErr=%.2e "
+                "atlasReady=%d globe1000(contrast=%.2f contourDiff=%zu maxDelta=%d) flat128(contrast=%.2f "
+                "contourDiff=%zu maxDelta=%d) elevZoom=%d\n",
+                advanceElapsedSeconds, oceanContourDiff, dryLandCellCount, maximumProjectionError,
+                atlasReadyOnGlobe ? 1 : 0, deepGlobeContrast, deepGlobeContourDiff, deepGlobeMaxContourDelta,
+                deepFlatContrast, deepFlatContourDiff, deepFlatMaxContourDelta, zoomedElevationGlobe ? 1 : 0);
+            passed &= (oceanContourDiff == 0U) && (dryLandCellCount > 0U) && (maximumProjectionError < 1.0e-12) &&
+                      atlasReadyOnGlobe && (deepGlobeContrast > 0.25) && (deepGlobeContourDiff >= 250U) &&
+                      (deepFlatContrast > 0.25) && (deepFlatContourDiff >= 250U) && (zoomedElevationGlobe != nullptr);
         }
 
         scene.releaseRenderResources();

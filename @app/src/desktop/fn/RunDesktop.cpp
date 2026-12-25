@@ -93,6 +93,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         return scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen() &&
                (!desktop || !desktop->setupVisible()) && scene.surfaceRenderer.hasPendingProgressiveChunks();
     };
+    const auto hasPendingGlobeTileStreaming = [&]() noexcept {
+        return (!scene.planet.surfaceActive() || scene.planet.surfaceMapOverlayOpen()) &&
+               (!desktop || !desktop->setupVisible()) && scene.globeBuffers.hasPendingGlobeTiles();
+    };
 
     const McpTools tools{
         .planet = scene.planet,
@@ -116,8 +120,12 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
                         return nullptr;
                     }
-                    if (!hasPendingSurfaceStreaming()) {
+                    const bool globeTilesPending = hasPendingGlobeTileStreaming();
+                    if (!hasPendingSurfaceStreaming() && !globeTilesPending) {
                         break;
+                    }
+                    if (globeTilesPending) {
+                        scene.globeBuffers.waitForPendingGlobeTiles();
                     }
                 }
             }
@@ -172,7 +180,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
              scene.prepared->status.phase != current.phase || scene.prepared->status.targetStep != current.targetStep ||
              scene.prepared->status.error != current.error || scene.prepared->view != scene.planet.view() ||
              scene.prepared->surface.surfaceRevision != scene.planet.surfaceState().surfaceRevision ||
-             scene.prepared->inspectorVisible != scene.planet.inspectorVisible() || hasPendingSurfaceStreaming())) {
+             scene.prepared->inspectorVisible != scene.planet.inspectorVisible() || hasPendingSurfaceStreaming() ||
+             hasPendingGlobeTileStreaming())) {
             redraw = true;
         }
 
@@ -201,8 +210,9 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             if ((activeSurfaceMotion || redraw) && !windowConcealed) {
                 SDL_PumpEvents();
             } else {
-                const bool mapWorkInFlight = scene.planet.hasMapPreparationInFlight();
-                int waitMilliseconds = connection ? 2 : (mapWorkInFlight ? 4 : 16);
+                const bool backgroundWorkInFlight =
+                    scene.planet.hasMapPreparationInFlight() || hasPendingGlobeTileStreaming();
+                int waitMilliseconds = connection ? 2 : (backgroundWorkInFlight ? 4 : 16);
                 if (desktop) {
                     waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
                 }
