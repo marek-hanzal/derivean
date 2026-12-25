@@ -77,6 +77,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "zoomIn", !inThreeDimensionalSurface);
     show(document, "resetView", !inThreeDimensionalSurface);
     show(document, "toggleProjection", !inThreeDimensionalSurface);
+    show(document, "toggleContours", !inThreeDimensionalSurface);
     show(document, "toggleLegendPanel", !inThreeDimensionalSurface);
     show(document, "toggleMapLayersPanel", !inThreeDimensionalSurface);
     show(document, "crosshair",

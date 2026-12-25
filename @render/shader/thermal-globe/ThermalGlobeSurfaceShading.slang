@@ -1,9 +1,10 @@
 // Orbital and flat-map natural surface shading, matte Horn hillshading, discrete Voronoi diagnostic surface
-// coloring, atmospheric solar irradiance, and orbital cloud-deck compositing for ThermalGlobe.
-// References: Horn (1981); Bruneton & Neyret (2008) (docs/credits.md).
+// coloring, cube-face quadtree tile atlas shading + contours, atmospheric solar irradiance, and orbital clouds.
+// References: Horn (1981); Bruneton & Neyret (2008); Putman & Lin (2007); Imhof (1982) (docs/credits.md).
 #pragma once
 
 #include "space-sky/EvaluateSpaceSky.slang"
+#include "thermal-globe/GlobeTileAtlas.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
 #include "thermal-globe/ThermalGlobeBuffers.slang"
 #include "world/CameraDisplayTransform.slang"
@@ -26,6 +27,21 @@ float3 evaluateNaturalSurfaceRadiance(ThermalGlobeRegionSample regionSample, flo
     return matteAlbedo * reflectedIrradiance + blackbodyEmission;
 }
 
+// Evaluates matte Lambertian reflectance with Swisstopo topographic contours plus Planck blackbody emission from a
+// resident cubed-sphere LOD tile.
+float3 evaluateTileAtlasNaturalRadiance(
+    GlobeTileAtlasSample tileSample, float3 rightDirectionStep, float3 downDirectionStep, float3 reflectedIrradiance
+) {
+    const float planetRadiusMeters = max(uniforms.atmosphericShellParameters.z, 1.0);
+    const float3 contouredAlbedo = applyNaturalSwisstopoContours(
+        tileSample.linearMatteAlbedoRgb, tileSample.dryLandMask, tileSample.surfaceElevationMeters,
+        tileSample.rawSurfaceGradient, rightDirectionStep, downDirectionStep, planetRadiusMeters
+    );
+    const float3 blackbodyEmission =
+        computePhysicalBlackbodyLinearColor(tileSample.skinTemperatureKelvin) * uniforms.temperatureEmissivityAndMapCenter.y;
+    return contouredAlbedo * reflectedIrradiance + blackbodyEmission;
+}
+
 // Smoothly reconstructs the strictly matte topographic hillshading normal from authoritative Voronoi
 // elevation gradients (Horn 1981, see docs/credits.md). Zero relief yields the exact spherical normal.
 float3 evaluateHillshadedSurfaceNormal(float3 geometricNormal, ThermalGlobeRegionSample regionSample) {
@@ -45,9 +61,7 @@ float3 evaluateObliqueInspectionLightDirection(float3 geometricNormal) {
     return normalize(geometricNormal * 0.86 - tangentEast * 0.36 + tangentNorth * 0.36);
 }
 
-// Evaluates diagnostic map color: renders crisp discrete per-Voronoi-cell colors across all diagnostic layers
-// (zero blurry triangle interpolation), adding subtle per-cell oblique Lambertian topographic relief shading on
-// Elevation (flagged via uniforms.outputModeAndPadding.y) so every Voronoi column reads with exact crisp boundaries.
+// Evaluates diagnostic map color for discrete Voronoi cells (used by non-Elevation layers and Elevation fallback).
 float3 evaluateDiagnosticSurfaceColor(
     float3 geometricNormal, ThermalGlobeRegionSample regionSample, float2 pixelPosition
 ) {
@@ -68,9 +82,35 @@ float3 evaluateDiagnosticSurfaceColor(
     );
 }
 
+// Evaluates high-resolution LOD hypsometric Elevation layer with bathymetry hillshading and land/bathymetric contours.
+float3 evaluateTileAtlasElevationColor(
+    float3 geometricNormal, GlobeTileAtlasSample tileSample, float3 rightDirectionStep, float3 downDirectionStep,
+    float2 pixelPosition
+) {
+    const float3 hypsometricSrgb = evaluateDatumAnchoredHypsometricSrgb(tileSample.bedrockElevationMeters);
+    const float3 lightDirection = evaluateObliqueInspectionLightDirection(geometricNormal);
+    const float flatReferenceDot = dot(geometricNormal, lightDirection);
+    const float hillshadeFactor =
+        clamp(1.0 + 0.45 * (dot(tileSample.bedrockHillshadedNormal, lightDirection) - flatReferenceDot), 0.78, 1.15);
+    float3 shadedLinear = decodeSrgbToLinear(saturate(hypsometricSrgb)) * hillshadeFactor;
+    if (uniforms.outputModeAndPadding.w != 0u) {
+        const float planetRadiusMeters = max(uniforms.atmosphericShellParameters.z, 1.0);
+        const float rawContourAlpha = evaluateAdaptiveTopographicContourAlpha(
+            tileSample.bedrockElevationMeters, tileSample.rawBedrockGradient, rightDirectionStep, downDirectionStep,
+            planetRadiusMeters
+        );
+        const float isSubmergedBathymetry =
+            step(tileSample.bedrockElevationMeters, uniforms.tileAtlasDatumAndElevationBounds.x);
+        const float effectiveAlpha = rawContourAlpha * lerp(0.95, 0.55, isSubmergedBathymetry);
+        const float3 contourInkLinear =
+            lerp(float3(0.0103, 0.0080, 0.0061), float3(0.035, 0.040, 0.048), isSubmergedBathymetry);
+        shadedLinear = lerp(shadedLinear, contourInkLinear, effectiveAlpha);
+    }
+    return encodeLinearToDitheredSrgb(shadedLinear, pixelPosition);
+}
+
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
-// or full-planet flat inspection daylight (illuminating both day and night hemispheres with subtle oblique
-// relief hillshading) when the player toggles daylight off with [D].
+// or full-planet flat inspection daylight when the player toggles daylight off with [D].
 float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNormal, bool applyOrbitalCloudShadow) {
     const float nightAmbient = 0.018;
     if (uniforms.mapScaleAndVisibility.w <= 0.5) {
@@ -80,9 +120,7 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
     const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0
         ? normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - geometricNormal)
         : uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
-    // Spherical horizon mask prevents elevated slopes on the night side from catching sunlight past sunset.
     const float horizonMask = smoothstep(-0.04, 0.06, dot(geometricNormal, sunDirection));
-    // Strictly matte Lambertian diffuse solar illumination + analytic eclipse shadow (zero Phong specular!).
     float sunlight = horizonMask * saturate(dot(shadingNormal, sunDirection)) *
         uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
     float eclipseVisibility = 1.0;
@@ -98,7 +136,6 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
         const float safeScaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
         const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
         const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(uniforms.atmosphericOptics);
-        // horizonMask already attenuates the setting solar disc across the spherical limb.
         const float3 surfaceSolarTransmittance = atmosphericShellSunTransmittance(
             geometricNormal * planetRadiusMeters, planetRadiusMeters * planetRadiusMeters, 1.0, 1.0, sunDirection,
             asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), planetRadiusMeters,
@@ -128,6 +165,34 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
     return float3(nightAmbient + referenceSolarIrradianceOverPi * sunlight);
 }
 
+float3 finalizeOrbitalPlanetRadiance(
+    float3 surfaceRadiance, float3 normal, float3 ray, float3 sunDirection, float3 atmosphereTransmittance,
+    float3 atmosphereInscatter, float3 foregroundSolarVeil, float atmospherePressureScale, float exposure,
+    bool applyOrbitalClouds, bool outputLinearHdr, float surfacePixelAngleRadians = 0.003
+) {
+    float3 planetRadiance = surfaceRadiance * atmosphereTransmittance + atmosphereInscatter + foregroundSolarVeil;
+    if (applyOrbitalClouds) {
+        float cloudEclipseVisibility = 1.0;
+        if (uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5 && dot(normal, sunDirection) > -0.14) {
+            cloudEclipseVisibility = evaluateLunarSolarVisibilityAtRadii(normal, uniforms.spaceSky.eclipseGeometry);
+        }
+        const OrbitalCloudDeckSample orbitalClouds = evaluateOrbitalGlobeCloudDeck(
+            normal, sunDirection, uniforms.spaceSky.sunDirectionAndIrradianceScale.w, cloudEclipseVisibility,
+            uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
+            asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), uniforms.atmosphericOptics,
+            surfacePixelAngleRadians
+        );
+        if (orbitalClouds.opacity > 0.0) {
+            planetRadiance = compositeOrbitalCloudsIntoAtmosphere(
+                surfaceRadiance, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil, orbitalClouds,
+                normal, ray, uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
+                uniforms.atmosphericOptics
+            );
+        }
+    }
+    return outputLinearHdr ? (planetRadiance * exposure) : applyAgxToneMapping(planetRadiance, exposure);
+}
+
 float3 evaluateOrbitalPlanetShadedColor(
     ThermalGlobeVertexOutput input, ThermalGlobeRegionSample sample, float3 normal, float3 ray, float3 sunDirection,
     float3 atmosphereTransmittance, float3 atmosphereInscatter, float3 foregroundSolarVeil,
@@ -144,24 +209,34 @@ float3 evaluateOrbitalPlanetShadedColor(
     const float3 surfaceRadiance = regionalMap
         ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
         : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
-    float3 planetRadiance = surfaceRadiance * atmosphereTransmittance + atmosphereInscatter + foregroundSolarVeil;
-    if (applyOrbitalClouds) {
-        float cloudEclipseVisibility = 1.0;
-        if (uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5 && dot(normal, sunDirection) > -0.14) {
-            cloudEclipseVisibility = evaluateLunarSolarVisibilityAtRadii(normal, uniforms.spaceSky.eclipseGeometry);
-        }
-        const OrbitalCloudDeckSample orbitalClouds = evaluateOrbitalGlobeCloudDeck(
-            normal, sunDirection, uniforms.spaceSky.sunDirectionAndIrradianceScale.w, cloudEclipseVisibility,
-            uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
-            asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), uniforms.atmosphericOptics
+    return finalizeOrbitalPlanetRadiance(
+        surfaceRadiance, normal, ray, sunDirection, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil,
+        atmospherePressureScale, exposure, applyOrbitalClouds, outputLinearHdr
+    );
+}
+
+float3 evaluateTileAtlasOrbitalPlanetShadedColor(
+    ThermalGlobeVertexOutput input, float3 normal, float3 rightDirectionStep, float3 downDirectionStep, float3 ray,
+    float3 sunDirection, float3 atmosphereTransmittance, float3 atmosphereInscatter, float3 foregroundSolarVeil,
+    float atmospherePressureScale, float exposure, bool diagnosticMap, bool outputLinearHdr
+) {
+    const GlobeTileAtlasSample tileSample =
+        sampleGlobeTileAtlas(normal, rightDirectionStep, downDirectionStep, diagnosticMap);
+    if (diagnosticMap) {
+        return evaluateTileAtlasElevationColor(
+            normal, tileSample, rightDirectionStep, downDirectionStep, input.clipPosition.xy
         );
-        if (orbitalClouds.opacity > 0.0) {
-            planetRadiance = compositeOrbitalCloudsIntoAtmosphere(
-                surfaceRadiance, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil, orbitalClouds,
-                normal, ray, uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
-                uniforms.atmosphericOptics
-            );
-        }
     }
-    return outputLinearHdr ? (planetRadiance * exposure) : applyAgxToneMapping(planetRadiance, exposure);
+    const bool applyOrbitalClouds =
+        atmospherePressureScale > 0.0 && uniforms.mapScaleAndVisibility.w > 0.5 &&
+        uniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.z > 1.0e-4;
+    const float3 reflectedIrradiance =
+        evaluateSolarReflectedIrradiance(normal, tileSample.hillshadedNormal, applyOrbitalClouds);
+    const float3 surfaceRadiance =
+        evaluateTileAtlasNaturalRadiance(tileSample, rightDirectionStep, downDirectionStep, reflectedIrradiance);
+    const float surfacePixelAngleRadians = max(max(length(rightDirectionStep), length(downDirectionStep)), 1.0e-7);
+    return finalizeOrbitalPlanetRadiance(
+        surfaceRadiance, normal, ray, sunDirection, atmosphereTransmittance, atmosphereInscatter, foregroundSolarVeil,
+        atmospherePressureScale, exposure, applyOrbitalClouds, outputLinearHdr, surfacePixelAngleRadians
+    );
 }

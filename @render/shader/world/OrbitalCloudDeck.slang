@@ -7,11 +7,11 @@
 #include "world/AtmosphericTransmittance.slang"
 #include "world/CloudMacroFieldCommon.slang"
 
-// Fast 3-octave planetary cloud deck with 1-tap sun bump relief & magma underglow for the 3D orbital globe.
+// Zoom-adaptive planetary cloud deck with band-limited micro filaments, 1-tap sun bump relief & magma underglow.
 OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
     float3 surfaceNormalUnit, float3 sunDirectionUnit, float solarLuminosityScale, float eclipseVisibility,
     float planetRadiusMeters, float densityScaleHeightMeters, float solarAngularRadiusRadians,
-    AtmosphericOpticalUniforms optics
+    AtmosphericOpticalUniforms optics, float surfacePixelAngleRadians = 0.003
 ) {
     OrbitalCloudDeckSample result;
     result.radiance = float3(0.0, 0.0, 0.0);
@@ -25,7 +25,20 @@ OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
     const float3 sheared = applyCloudCoriolisShear(surfaceNormalUnit);
     const float macroField = sampleCloudMacroField(sheared);
     const float orbitalDetail = evaluateCloudValueNoise3D(sheared * 92.0 + float3(4.1, 2.7, 8.9));
-    const float combinedField = 0.78 * macroField + 0.22 * orbitalDetail;
+    // Band-limited zero-mean high-frequency filaments activate smoothly only during regional/deep orbital zoom,
+    // conserving mean cloud coverage while replacing low-frequency blobs with crisp wisps.
+    const float fineFilamentWeight = 1.0 - smoothstep(0.0006, 0.0018, surfacePixelAngleRadians);
+    const float microFilamentWeight = 1.0 - smoothstep(0.00018, 0.00055, surfacePixelAngleRadians);
+    float filamentOffset = 0.0;
+    if (fineFilamentWeight > 1.0e-3) {
+        filamentOffset +=
+            fineFilamentWeight * 0.16 * (evaluateCloudValueNoise3D(sheared * 220.0 + float3(11.3, 6.1, 2.9)) - 0.5);
+    }
+    if (microFilamentWeight > 1.0e-3) {
+        filamentOffset +=
+            microFilamentWeight * 0.11 * (evaluateCloudValueNoise3D(sheared * 540.0 + float3(3.7, 15.2, 9.4)) - 0.5);
+    }
+    const float combinedField = saturate(0.78 * macroField + 0.22 * orbitalDetail + filamentOffset);
     const float threshold = evaluateCloudCoverageThreshold(cloudCoverage);
     const float rawDensity = saturate((combinedField - threshold) / max(1.0 - threshold, 0.12));
     if (rawDensity <= 0.005) {
@@ -36,7 +49,8 @@ OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
     const float sunZenith = dot(surfaceNormalUnit, sunDirectionUnit);
     const float horizonMask = smoothstep(-0.08, 0.10, sunZenith);
     // 1-tap sun-direction bump/self-shadow relief gives cloud tops crisp three-dimensional embossing near terminator.
-    const float3 bumpedDirection = normalize(surfaceNormalUnit + sunDirectionUnit * 0.0045);
+    const float bumpStep = clamp(surfacePixelAngleRadians * 1.5, 0.00035, 0.0045);
+    const float3 bumpedDirection = normalize(surfaceNormalUnit + sunDirectionUnit * bumpStep);
     const float bumpedField = sampleCloudMacroField(applyCloudCoriolisShear(bumpedDirection));
     const float bumpRelief = clamp(1.0 + 1.6 * (macroField - bumpedField), 0.55, 1.30);
 

@@ -5,6 +5,7 @@
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
+#include "planet-view/PlanetViewZoomAndMarkerTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-relief/MovementAndChartHysteresisTests.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
@@ -102,7 +103,8 @@ bool verifyTelephotoFieldOfViewAndCoverFlatMap() {
 bool checkCamera() {
     using namespace derivean::engine::camera;
     using namespace derivean::engine::planetView;
-    if (!verifyTelephotoFieldOfViewAndCoverFlatMap()) {
+    if (!verifyTelephotoFieldOfViewAndCoverFlatMap() ||
+        !derivean::engine::test::verifyPlanetViewDefaultsDeepZoomAndMarkers()) {
         return false;
     }
     const CameraState camera{};

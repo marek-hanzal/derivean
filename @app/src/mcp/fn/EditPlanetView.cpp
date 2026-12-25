@@ -1,3 +1,4 @@
+#include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
@@ -30,16 +31,33 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     }
     if (arguments.contains("zoom")) {
         const double zoom = arguments.at("zoom").get<double>();
-        if (!(zoom > 0.0) || !std::isfinite(zoom)) {
-            return std::unexpected("Zoom must be finite and positive.");
+        if (!(zoom > 0.0) || !std::isfinite(zoom) || zoom > engine::camera::maximumOrbitalZoom) {
+            return std::unexpected("Zoom must be finite, positive, and within the orbital zoom limit.");
         }
         next.zoom = zoom;
     }
     if (arguments.contains("flatMap")) {
         next.flatMap = arguments.at("flatMap").get<bool>();
     }
+    if (arguments.contains("flatZoom")) {
+        const double flatZoom = arguments.at("flatZoom").get<double>();
+        if (!std::isfinite(flatZoom) || flatZoom < 1.0 ||
+            flatZoom > static_cast<double>(engine::camera::maximumOrbitalFlatZoom)) {
+            return std::unexpected("Flat zoom must be finite and within [1, 1024].");
+        }
+        next.flatZoom = flatZoom;
+    }
+    if (arguments.contains("flatCenterLongitudeRadians")) {
+        next.flatCenterLongitudeRadians = arguments.at("flatCenterLongitudeRadians").get<double>();
+    }
+    if (arguments.contains("flatCenterLatitudeRadians")) {
+        next.flatCenterLatitudeRadians = arguments.at("flatCenterLatitudeRadians").get<double>();
+    }
     if (arguments.contains("showGrid")) {
         next.showGrid = arguments.at("showGrid").get<bool>();
+    }
+    if (arguments.contains("showContours")) {
+        next.showContours = arguments.at("showContours").get<bool>();
     }
     if (arguments.contains("daylight")) {
         next.daylight = arguments.at("daylight").get<bool>();

@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (418 lines).
+// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (432 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -77,13 +77,27 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
     }
 
     // 1. P toggles Globe -> 2:1 Flat Map in Orbital view with ZERO bottom hint blurb and clean default map
-    //    (POI pins, bolide markers, and cartographic atlas labels OFF by default; elevation layer active by default).
+    //    (POI pins, bolide markers, and cartographic atlas labels OFF by default; Natural layer & contours active by
+    //    default).
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     if (!scene.planet.view().flatMap || !drawTestFrame(graphics, desktop, scene)) {
         return fail("P failed to switch Orbital Globe to 2:1 Flat Map.");
     }
-    if (scene.planet.view().layer != engine::planetView::Layer::elevation) {
-        return fail("Expected default map layer to be Elevation.");
+    if (scene.planet.view().layer != engine::planetView::Layer::natural) {
+        return fail("Expected default map layer to be Natural.");
+    }
+    auto* contoursButton = desktop.document()->GetElementById("toggleContours");
+    if (!scene.planet.view().showContours || !contoursButton || !contoursButton->IsVisible(true) ||
+        !contoursButton->IsClassSet("chosen")) {
+        return fail("Expected topographic contours and #toggleContours button to start active by default.");
+    }
+    sendKeyDown(desktop, SDLK_C, SDL_KMOD_NONE, SDL_SCANCODE_C);
+    if (scene.planet.view().showContours || contoursButton->IsClassSet("chosen")) {
+        return fail("C failed to toggle topographic contours OFF and clear .chosen on #toggleContours.");
+    }
+    if (!clickElementByIdentifier(desktop, "toggleContours") || !scene.planet.view().showContours ||
+        !contoursButton->IsClassSet("chosen")) {
+        return fail("Clicking #toggleContours failed to restore topographic contours ON and sync .chosen.");
     }
     auto* terrainStatus = desktop.document()->GetElementById("localTerrainStatus");
     if (terrainStatus != nullptr && (terrainStatus->IsVisible(true) || !terrainStatus->GetInnerRML().empty())) {
@@ -283,14 +297,14 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Double-click on 3D Globe inside Tab In-Game Map failed to teleport back to 3D.");
     }
 
-    // 8. F1 Help documents P, L, M, A, and Tab cleanly.
+    // 8. F1 Help documents P, C, L, M, A, and Tab cleanly.
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
     const std::string helpMarkup = desktop.document()->GetElementById("guide")->GetInnerRML();
     if (!desktop.helpVisible() || helpMarkup.find("POI legend") == std::string::npos ||
         helpMarkup.find("Map layers selector") == std::string::npos ||
         helpMarkup.find("Toggle landmark names on map") == std::string::npos ||
-        helpMarkup.find("Globe") == std::string::npos) {
-        return fail("F1 Help guide missing updated P/L/M/A/Tab documentation.");
+        helpMarkup.find("Toggle contour lines") == std::string::npos || helpMarkup.find("Globe") == std::string::npos) {
+        return fail("F1 Help guide missing updated P/C/L/M/A/Tab documentation.");
     }
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
 

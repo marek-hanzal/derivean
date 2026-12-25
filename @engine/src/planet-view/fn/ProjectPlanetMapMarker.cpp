@@ -16,7 +16,8 @@ PlanetMapMarkerProjectionContext buildPlanetMapMarkerProjectionContext(
     const View& view, double viewportWidthPixels, double viewportHeightPixels, double minimumHemisphereDotProduct,
     double perspectiveLimbMarginDotProduct) noexcept {
     PlanetMapMarkerProjectionContext context{};
-    if (!(viewportWidthPixels > 0.0) || !(viewportHeightPixels > 0.0)) {
+    if (!std::isfinite(viewportWidthPixels) || !std::isfinite(viewportHeightPixels) || !(viewportWidthPixels > 0.0) ||
+        !(viewportHeightPixels > 0.0)) {
         return context;
     }
     context.valid = true;
@@ -36,15 +37,18 @@ PlanetMapMarkerProjectionContext buildPlanetMapMarkerProjectionContext(
     }
 
     const camera::CameraState cameraState = toCameraState(view);
+    const float nearPlaneDistanceUnits = camera::computeOrbitalNearPlaneDistanceUnits(cameraState.orbitalDistanceUnits);
     const glm::mat4 projectionMatrix = camera::computeReversedZProjectionMatrix(
-        cameraState.verticalFieldOfViewRadians, static_cast<float>(aspectRatio),
-        camera::orbitalGlobeNearPlaneDistanceUnits, camera::orbitalGlobeFarPlaneDistanceUnits);
+        cameraState.verticalFieldOfViewRadians, static_cast<float>(aspectRatio), nearPlaneDistanceUnits,
+        camera::orbitalGlobeFarPlaneDistanceUnits);
     context.orbitalViewProjectionMatrix = projectionMatrix * camera::computeCameraViewMatrix(cameraState);
     context.orbitalBackDirection = camera::computeOrbitalBasis(cameraState.orbitalOrientation).backDirection;
     const double perspectiveLimbDot =
         static_cast<double>(camera::orbitalGlobeRenderRadius / std::max(cameraState.orbitalDistanceUnits, 1.0e-4f));
+    const double scaledLimbMarginDotProduct =
+        std::min(perspectiveLimbMarginDotProduct, 0.15 * std::max(0.0, 1.0 - perspectiveLimbDot));
     context.minimumVisibleDotProduct =
-        std::max(minimumHemisphereDotProduct, perspectiveLimbDot + perspectiveLimbMarginDotProduct);
+        std::max(minimumHemisphereDotProduct, perspectiveLimbDot + scaledLimbMarginDotProduct);
     return context;
 }
 
@@ -83,8 +87,8 @@ std::optional<ProjectedPlanetMapMarker> projectPlanetMapMarkerWithContext(
         normalizedHorizontal = 0.5 * (static_cast<double>(clip.x / clip.w) + 1.0);
         normalizedVertical = 0.5 * (1.0 - static_cast<double>(clip.y / clip.w));
     }
-    if (normalizedHorizontal < 0.0 || normalizedHorizontal > 1.0 || normalizedVertical < 0.0 ||
-        normalizedVertical > 1.0) {
+    if (!(normalizedHorizontal >= 0.0 && normalizedHorizontal <= 1.0 && normalizedVertical >= 0.0 &&
+          normalizedVertical <= 1.0)) {
         return std::nullopt;
     }
     return ProjectedPlanetMapMarker{

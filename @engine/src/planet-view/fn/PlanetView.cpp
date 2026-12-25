@@ -10,8 +10,9 @@
 namespace derivean::engine::planetView {
 namespace {
 
-constexpr double minimumOrbitZoom = 0.35;
-constexpr double maximumOrbitZoom = 12.0;
+constexpr double minimumOrbitZoom = camera::minimumOrbitalZoom;
+constexpr double maximumOrbitZoom = camera::maximumOrbitalZoom;
+constexpr double maximumFlatZoom = static_cast<double>(camera::maximumOrbitalFlatZoom);
 
 void synchronizeDerivedSphericalAngles(View& view) noexcept {
     const camera::OrbitalBasis basis = camera::computeOrbitalBasis(view.orbitalOrientation);
@@ -25,10 +26,13 @@ void synchronizeDerivedSphericalAngles(View& view) noexcept {
 
 camera::CameraState toCameraState(const View& view) noexcept {
     const double clampedZoom = std::clamp(view.zoom, minimumOrbitZoom, maximumOrbitZoom);
-    const double distanceUnits = std::clamp(static_cast<double>(camera::defaultOrbitalDistanceUnits) / clampedZoom,
-                                            static_cast<double>(camera::orbitalGlobeRenderRadius) *
-                                                static_cast<double>(camera::minimumOrbitalDistanceMultiplier),
-                                            static_cast<double>(camera::maximumOrbitalDistanceUnits));
+    const double globeRadiusUnits = static_cast<double>(camera::orbitalGlobeRenderRadius);
+    const double defaultDistanceUnits = static_cast<double>(camera::defaultOrbitalDistanceUnits);
+    const double altitudeBasedDistanceUnits =
+        globeRadiusUnits + (defaultDistanceUnits - globeRadiusUnits) / clampedZoom;
+    const double distanceUnits = std::clamp(
+        altitudeBasedDistanceUnits, globeRadiusUnits * static_cast<double>(camera::minimumOrbitalDistanceMultiplier),
+        static_cast<double>(camera::maximumOrbitalDistanceUnits));
     return camera::CameraState{
         .orbitalAzimuthRadians = view.longitudeRadians,
         .orbitalElevationRadians = static_cast<float>(view.latitudeRadians),
@@ -36,7 +40,7 @@ camera::CameraState toCameraState(const View& view) noexcept {
         .orbitalDistanceUnits = static_cast<float>(distanceUnits),
         .verticalFieldOfViewRadians = camera::defaultOrbitalVerticalFieldOfViewRadians,
         .orbitalFlatMapEnabled = view.flatMap,
-        .orbitalFlatZoom = static_cast<float>(std::clamp(view.flatZoom, 1.0, 8.0)),
+        .orbitalFlatZoom = static_cast<float>(std::clamp(view.flatZoom, 1.0, maximumFlatZoom)),
         .orbitalFlatCenterLongitudeRadians = static_cast<float>(view.flatCenterLongitudeRadians),
         .orbitalFlatCenterLatitudeRadians = static_cast<float>(view.flatCenterLatitudeRadians),
         .orbitalDaylightEnabled = view.daylight,
@@ -61,7 +65,7 @@ View resetViewCamera(View view) noexcept {
 }
 
 View clampFlatMapView(View view, double aspectRatio) noexcept {
-    view.flatZoom = std::clamp(view.flatZoom, 1.0, 8.0);
+    view.flatZoom = std::clamp(view.flatZoom, 1.0, maximumFlatZoom);
     view.flatCenterLongitudeRadians = std::remainder(view.flatCenterLongitudeRadians, 2.0 * std::numbers::pi);
     const glm::vec2 projectionScale =
         camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio), static_cast<float>(view.flatZoom));
@@ -71,7 +75,7 @@ View clampFlatMapView(View view, double aspectRatio) noexcept {
 }
 
 View panFlatMapView(View view, double aspectRatio, double horizontalClipDelta, double verticalClipDelta) noexcept {
-    view.flatZoom = std::clamp(view.flatZoom, 1.0, 8.0);
+    view.flatZoom = std::clamp(view.flatZoom, 1.0, maximumFlatZoom);
     const glm::vec2 projectionScale =
         camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio), static_cast<float>(view.flatZoom));
     const double longitudeMotionRadians =
@@ -87,7 +91,7 @@ View panFlatMapView(View view, double aspectRatio, double horizontalClipDelta, d
 
 View rotateView(View view, double deltaHorizontalRadians, double deltaVerticalRadians, double aspectRatio) noexcept {
     if (view.flatMap) {
-        const double scale = 1.0 / std::clamp(view.flatZoom, 1.0, 8.0);
+        const double scale = 1.0 / std::clamp(view.flatZoom, 1.0, maximumFlatZoom);
         view.flatCenterLongitudeRadians =
             std::remainder(view.flatCenterLongitudeRadians + deltaHorizontalRadians * scale, 2.0 * std::numbers::pi);
         view.flatCenterLatitudeRadians += deltaVerticalRadians * scale;
@@ -104,7 +108,7 @@ View zoomView(View view, double factor, double aspectRatio) noexcept {
         return view;
     }
     if (view.flatMap) {
-        view.flatZoom = std::clamp(view.flatZoom * factor, 1.0, 8.0);
+        view.flatZoom = std::clamp(view.flatZoom * factor, 1.0, maximumFlatZoom);
         return clampFlatMapView(view, aspectRatio);
     }
     view.zoom = std::clamp(view.zoom * factor, minimumOrbitZoom, maximumOrbitZoom);

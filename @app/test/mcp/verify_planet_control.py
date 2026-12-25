@@ -112,8 +112,10 @@ def verify_queries(client, state):
     assert sphere_result["reading"] == reading
     assert len(sphere_result["sphereColumns"]) >= 1, sphere_result["sphereColumns"]
 
+    assert state["view"]["layer"] == "natural" and state["view"]["showContours"] is True, state["view"]
     selected = client.call("game_set_view", {**site, "inspectorVisible": True, "daylight": True})
     assert selected["inspectorVisible"] and selected["view"]["daylight"]
+    assert selected["view"]["layer"] == "natural" and selected["view"]["showContours"] is True
     assert client.call("game_query")["reading"] == reading
     selected_sphere = client.call("game_query", {"radiusMeters": 2.0e6})
     assert selected_sphere["reading"] == reading
@@ -124,6 +126,10 @@ def verify_queries(client, state):
         {"layer": "invalid"},
         {"screen": [0, 0]},
         {"zoom": 0},
+        {"zoom": 5000},
+        {"flatZoom": 0.5},
+        {"flatZoom": 2048},
+        {"showContours": 0},
         {"depthMeters": -1},
         {"daylight": 0},
     ):
@@ -131,6 +137,33 @@ def verify_queries(client, state):
     client.call("game_set_view", {"zoom": 2, "inspectorVisible": False, "depthMeters": 1e15}, expect_error=True)
     assert client.call("game_get_state") == selected
     invalid_restarts(client, selected)
+    deep_view = client.call(
+        "game_set_view",
+        {
+            "showContours": False,
+            "zoom": 4096,
+            "flatMap": True,
+            "flatZoom": 1024,
+            "flatCenterLongitudeRadians": 0.5,
+            "flatCenterLatitudeRadians": 0.25,
+        },
+    )["view"]
+    assert deep_view["showContours"] is False and deep_view["zoom"] == 4096, deep_view
+    assert deep_view["flatMap"] is True and deep_view["flatZoom"] == 1024, deep_view
+    assert abs(deep_view["flatCenterLongitudeRadians"] - 0.5) < 1.0e-5, deep_view
+    assert abs(deep_view["flatCenterLatitudeRadians"] - 0.25) < 1.0e-5, deep_view
+    restored_view = client.call(
+        "game_set_view",
+        {
+            "showContours": True,
+            "zoom": 1,
+            "flatMap": False,
+            "flatZoom": 1,
+            "flatCenterLongitudeRadians": 0,
+            "flatCenterLatitudeRadians": 0,
+        },
+    )["view"]
+    assert restored_view["showContours"] is True and restored_view["zoom"] == 1 and not restored_view["flatMap"]
     assert client.call("game_query")["reading"] == reading
 
 
@@ -272,6 +305,14 @@ def verify_precision(binary):
             "runIdentity", "revision", "numerator", "denominator"}
         cruise_speed = schemas["game_move_surface"]["properties"]["cruiseMetersPerSecond"]
         assert (cruise_speed["type"], cruise_speed["minimum"], cruise_speed["maximum"]) == ("number", 4, 120)
+        view_properties = schemas["game_set_view"]["properties"]
+        assert view_properties["showContours"]["type"] == "boolean"
+        assert (view_properties["zoom"]["type"], view_properties["zoom"]["exclusiveMinimum"],
+                view_properties["zoom"]["maximum"]) == ("number", 0, 4096)
+        assert (view_properties["flatZoom"]["type"], view_properties["flatZoom"]["minimum"],
+                view_properties["flatZoom"]["maximum"]) == ("number", 1, 1024)
+        assert view_properties["flatCenterLongitudeRadians"]["type"] == "number"
+        assert view_properties["flatCenterLatitudeRadians"]["type"] == "number"
         original = client.call("game_get_state")
         invalid_restarts(client, original)
         assert original["worldAvailable"] is False, original

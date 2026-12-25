@@ -1,5 +1,6 @@
 #include "mcp/fn/ListMcpTools.hpp"
 
+#include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
@@ -114,11 +115,21 @@ json definitions() {
     json viewProperties{
         {"positionMeters", position},
         {"screen", screen},
-        {"longitudeRadians", number},
+        {"longitudeRadians",
+         {{"type", "number"},
+          {"description", "3D orbital camera azimuth radians (+Z = +90 deg; -geographic longitude)"}}},
         {"latitudeRadians", number},
-        {"zoom", number},
+        {"zoom", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", engine::camera::maximumOrbitalZoom}}},
         {"flatMap", boolean},
+        {"flatZoom",
+         {{"type", "number"},
+          {"minimum", 1},
+          {"maximum", static_cast<double>(engine::camera::maximumOrbitalFlatZoom)}}},
+        {"flatCenterLongitudeRadians",
+         {{"type", "number"}, {"description", "2:1 flat map center East-positive geographic longitude radians"}}},
+        {"flatCenterLatitudeRadians", number},
         {"showGrid", boolean},
+        {"showContours", boolean},
         {"daylight", boolean},
         {"layer", layer},
         {"vectorOverlay", vectorOverlay},
@@ -126,7 +137,8 @@ json definitions() {
         {"inspectorVisible", boolean},
     };
     add("game_set_view",
-        "Edit orbital camera, 2:1 flat map, Voronoi grid, diagnostic layer, vector arrow overlay, or inspected site.",
+        "Edit orbital camera, 2:1 flat map framing, Voronoi grid, topographic contours, diagnostic layer, vector arrow "
+        "overlay, or inspected site.",
         std::move(viewProperties), true);
 
     const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};

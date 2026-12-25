@@ -51,8 +51,8 @@ inline void applyGuardedAuthoritativeBasaltAndCraters(
     const core::Vector3Double& directionCore, const glm::dvec3& surfaceDirectionUnit, std::uint32_t nearestCellIndex,
     const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
     double planetRadiusMeters, double& elevationMetersInOut, glm::vec3* albedoInOut,
-    const SurfaceOpticalProperties* sampledOpticalProperties,
-    ImpactCraterOpticalState* craterOpticalStateOut) noexcept {
+    const SurfaceOpticalProperties* sampledOpticalProperties, ImpactCraterOpticalState* craterOpticalStateOut,
+    double filterWidthMeters = 0.25) noexcept {
     bool skipAbyssalBasaltCrust =
         cachedRelief.hasSolidifiedBasaltCrust &&
         isDeepSubmergedAbyssalHydrosphereBed(&cachedRelief.hydrosphere, cachedRelief.hasAuthoritativeSurfaceWater,
@@ -76,7 +76,7 @@ inline void applyGuardedAuthoritativeBasaltAndCraters(
         const glm::vec3 preBasaltAlbedo = albedoInOut != nullptr ? *albedoInOut : glm::vec3{0.0f};
         applySolidifiedBasaltCrustOverlay(
             cachedRelief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights, surfaceDirectionUnit,
-            planetRadiusMeters, cachedRelief.planetSeed, elevationMetersInOut, albedoInOut, 0.25,
+            planetRadiusMeters, cachedRelief.planetSeed, elevationMetersInOut, albedoInOut, filterWidthMeters,
             cachedRelief.cellLiquidMassFractions, cachedRelief.cellMeltPercolationThresholds);
         if (albedoInOut != nullptr && sampledOpticalProperties != nullptr &&
             sampledOpticalProperties->snowIceCover > 0.0f) {

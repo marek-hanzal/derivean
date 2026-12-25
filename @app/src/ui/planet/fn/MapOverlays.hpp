@@ -34,6 +34,7 @@ void renderLegendPanel(Rml::ElementDocument& document,
                        std::optional<std::uint32_t> selectedColumnIndex, bool visible);
 
 void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer,
-                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive, bool visible);
+                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive,
+                          bool contoursVisible, bool visible);
 
 } // namespace derivean::application::ui

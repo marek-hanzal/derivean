@@ -43,7 +43,11 @@ float3 drawGlobePoleLabel(float3 displayColor, float2 offsetPixels, float3 accen
 }
 
 float3 drawGlobeAxis(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 projectedNorthAxis,
-    float4 projectedSouthAxis, float planetCoverage, float cameraHeight, float globeRadius) {
+    float4 projectedSouthAxis, float planetCoverage, float cameraHeight, float globeRadius, float altitudeUnits) {
+    // Fade spin-axis guide cleanly away during regional/deep zoom so it never bisects close-up terrain.
+    const float axisVisibility = smoothstep(0.55 * globeRadius, 1.75 * globeRadius, altitudeUnits);
+    if (axisVisibility <= 1.0e-4) return displayColor;
+
     const float2 screenPixels = clipCoordinates / pixelSize;
     const float2 northPolePixels = projectedNorthAxis.xy / pixelSize;
     const float2 northGuidePixels = projectedNorthAxis.zw / pixelSize;
@@ -82,5 +86,5 @@ float3 drawGlobeAxis(float3 displayColor, float2 clipCoordinates, float2 pixelSi
     if (axisLength > 8.0 || cameraHeight < 0.0) {
         color = drawGlobePoleLabel(color, screenPixels - southLabelPixels, southAccent, false);
     }
-    return color;
+    return lerp(displayColor, color, axisVisibility);
 }

@@ -65,6 +65,8 @@ class PlanetControl final {
     [[nodiscard]] Result toggleFlatMap();
     [[nodiscard]] Result setShowGrid(bool showGrid);
     [[nodiscard]] Result toggleShowGrid();
+    [[nodiscard]] Result setShowContours(bool showContours);
+    [[nodiscard]] Result toggleShowContours();
     [[nodiscard]] Result setLayer(engine::planetView::Layer layer);
     [[nodiscard]] Result cycleLayer();
     [[nodiscard]] Result setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay);

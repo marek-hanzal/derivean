@@ -22,7 +22,8 @@ struct View {
     double flatCenterLongitudeRadians = 0.0;
     double flatCenterLatitudeRadians = 0.0;
     bool showGrid = false;
-    Layer layer = Layer::elevation;
+    bool showContours = true;
+    Layer layer = Layer::natural;
     VectorOverlayMode vectorOverlay = VectorOverlayMode::None;
     std::optional<Selection> selection{};
     bool daylight = true;

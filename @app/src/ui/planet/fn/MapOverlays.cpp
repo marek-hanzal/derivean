@@ -218,10 +218,12 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
 }
 
 void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer,
-                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive, bool visible) {
+                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive,
+                          bool contoursVisible, bool visible) {
     const std::string projectionText = flatMapActive ? "Globe [P]" : "Flat Map [P]";
     label(document, "toggleProjection", projectionText);
     element(document, "toggleProjection").SetClass("chosen", flatMapActive);
+    element(document, "toggleContours").SetClass("chosen", contoursVisible);
     show(document, "mapLayersPanel", visible);
     if (!visible) {
         return;

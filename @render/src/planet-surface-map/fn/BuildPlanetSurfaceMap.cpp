@@ -4,6 +4,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
+#include "planet-surface-map/fn/ComputePlanetElevationBounds.hpp"
 #include "planet-surface-map/fn/EncodePlanetSurfaceMapLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapScalarBuffers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
@@ -34,8 +36,8 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         return nullptr;
     }
 
-    const auto extractedShared =
-        engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue, false);
+    const auto extractedShared = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(
+        snapshot, workQueue, buildOptions.buildAllDiagnosticLayers);
     if (!extractedShared || !extractedShared->surfaceGrid || extractedShared->surfaceGrid->totalCellCount == 0U) {
         return nullptr;
     }
@@ -47,8 +49,10 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     auto surfaceMap = std::make_shared<PlanetSurfaceMap>();
     surfaceMap->grid = extracted.surfaceGrid;
     surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(extracted.surfaceGrid);
+    surfaceMap->authoritativeRelief = extractedShared;
     surfaceMap->visualRevision = columns.revision;
     surfaceMap->meanSurfaceRadiusMeters = extracted.meanSurfaceRadiusMeters;
+    populatePlanetElevationDatumAndBounds(extracted, *surfaceMap);
     surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
