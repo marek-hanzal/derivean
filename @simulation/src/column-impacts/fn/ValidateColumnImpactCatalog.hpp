@@ -16,13 +16,10 @@ namespace derivean::simulation::columnImpacts {
     const std::size_t cellCount = columns.columnCount();
     const auto& catalog = columns.impactCraters;
     if (catalog.cellImpactFluencePerSquareKilometer.size() != cellCount ||
-        catalog.cellImpactBurialDepthMeters.size() != cellCount ||
-        catalog.cellImpactBurialFluenceFloor.size() != cellCount ||
-        catalog.cellImpactBurialFluenceCeiling.size() != cellCount ||
-        catalog.cellImpactDegradation.size() != cellCount || catalog.cellImpactHistoryTracks.size() != cellCount ||
-        catalog.cellBakedImpactReliefMeters.size() != cellCount ||
-        catalog.cellSurfaceGenerationId.size() != cellCount || catalog.cellMaterialOriginX.size() != cellCount ||
-        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount ||
+        catalog.cellImpactBurialDepthMeters.size() != cellCount || catalog.cellImpactDegradation.size() != cellCount ||
+        catalog.cellImpactHistoryTracks.size() != cellCount || catalog.cellSurfaceGenerationId.size() != cellCount ||
+        catalog.cellMaterialOriginX.size() != cellCount || catalog.cellMaterialOriginY.size() != cellCount ||
+        catalog.cellMaterialOriginZ.size() != cellCount ||
         (!catalog.cellMesoscaleBandFluencePerSquareKilometer.empty() &&
          catalog.cellMesoscaleBandFluencePerSquareKilometer.size() != cellCount) ||
         (!catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.empty() &&

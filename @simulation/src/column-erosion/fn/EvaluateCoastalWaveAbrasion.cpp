@@ -10,6 +10,7 @@
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -140,8 +141,10 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(planetColumns::PlanetColum
                 };
                 const double windwardIncidence =
                     computeCoastalWindwardIncidenceFactor(core::computeDotProduct(waveDirection, wetToLandUnit));
+                const double pairEdgeDamage = planetColumns::evaluatePairEdgeDamage(
+                    columns.brittleDamage[metrics.firstCellIndex], columns.brittleDamage[metrics.secondCellIndex]);
                 const double structuralWeakness = computeCoastalStructuralWeaknessFactor(
-                    columns.brittleDamage[landCell], columns.edgeDamage[edgeIndex], columns.lithosphereFabric[landCell],
+                    columns.brittleDamage[landCell], pairEdgeDamage, columns.lithosphereFabric[landCell],
                     columns.cratonicKeelThicknessMeters[landCell]);
                 const double freeboardMeters = std::max(0.0, columns.elevationMeters[landCell] -
                                                                  (columns.elevationMeters[wetCell] + wetWaterDepth));

@@ -30,7 +30,6 @@ struct ImpactCraterSpatialIndex {
     std::vector<double> cellMaterialRigidCoherence;
     bool hasAnyActiveCraters = false;
     bool hasAnyMaterialOriginDrift = false;
-    bool hasAnyBakedImpactRelief = false;
 };
 
 } // namespace derivean::simulation::crustalImpacts

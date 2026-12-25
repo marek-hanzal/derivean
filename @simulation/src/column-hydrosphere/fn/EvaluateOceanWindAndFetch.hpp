@@ -1,13 +1,20 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/schema/ColumnOceanWindWaveState.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 namespace derivean::simulation::columnHydrosphere {
 
-// Evaluates deterministic per-column planetary surface wind, upwind Voronoi ocean fetch (stopping at dry coastlines
-// and consolidated pack ice >= 85% cover), and JONSWAP / Pierson-Moskowitz sea-state fields (1T == NT bit-identical).
+// Evaluates deterministic per-column upwind Voronoi ocean fetch (stopping at dry coastlines and consolidated pack ice
+// >= 85% cover) and JONSWAP / Pierson-Moskowitz sea-state fields from a precomputed 2D planetary surface wind field
+// (1T == NT bit-identical).
+[[nodiscard]] PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue = nullptr);
+
+// Convenience overload computing the 2D planetary surface wind field at elapsedSeconds before evaluating ocean waves.
 [[nodiscard]] PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(
     const planetColumns::PlanetColumns& columns, double elapsedSeconds, core::WorkQueue* workQueue = nullptr);
 

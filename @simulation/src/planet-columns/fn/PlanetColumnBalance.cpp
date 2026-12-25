@@ -106,9 +106,6 @@ std::expected<PlanetColumnBalance, std::string> validateAndComputePlanetColumnBa
                                                chunkTotalsBuffer[chunkIndex].firstFailedColumn));
         }
     }
-    if (auto validEdges = detail::validatePlanetColumnsEdges(columns, workQueue); !validEdges) {
-        return std::unexpected(std::move(validEdges.error()));
-    }
     return detail::finalizePlanetColumnBalanceFromChunks(columns, chunkTotalsBuffer.data(), chunkCount);
 }
 

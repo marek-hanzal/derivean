@@ -6,7 +6,6 @@
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <algorithm>
@@ -18,9 +17,9 @@ namespace derivean::simulation::columnHydrosphere {
 
 HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
-    double durationSeconds, bool applyClimateWeatherCycle, std::vector<double>& routedColumnWaterMassOut,
-    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue,
-    HydrosphereErosionClimateContext* erosionClimateOut,
+    double elapsedSeconds, double durationSeconds, bool applyClimateWeatherCycle,
+    std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
+    core::WorkQueue* workQueue, HydrosphereErosionClimateContext* erosionClimateOut,
     columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut) {
     HydrologicClimateForcingResult result{};
     const auto& grid = *columns.grid;
@@ -52,10 +51,8 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     const double baseAerodynamicWindFactor =
         detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
     columnClimate::TwoDimensionalSurfaceWindField surfaceWindField =
-        atmosphereActive
-            ? columnClimate::evaluateTwoDimensionalSurfaceWind(
-                  columns, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), workQueue, false)
-            : columnClimate::TwoDimensionalSurfaceWindField{};
+        atmosphereActive ? columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false)
+                         : columnClimate::TwoDimensionalSurfaceWindField{};
     if (surfaceWindFieldOut != nullptr) {
         *surfaceWindFieldOut = surfaceWindField;
     }

@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (1,648 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,650 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -297,15 +297,13 @@ void checkRadiativeTransferSmoothnessAndControls(int& failures) {
             coldDenseCarbonDioxide.greenhouseBlanketingFactor > 1.0 &&
             coldDenseCarbonDioxide.greenhouseBlanketingFactor < 30.0 &&
             coldDenseCarbonDioxide.steamSaturationFraction == 0.0 &&
-            coldDenseCarbonDioxide.hazeOpticalFraction == 0.0 &&
             coldDenseCarbonDioxide.silicateCondensateFraction == 0.0,
         "Cold 150 K 80-bar dry CO2 remains finite without smooth-min freeze wall and has zero condensate fractions");
 
     // 7. Undersaturated / supercritical vapor controls produce strictly zero cloud/condensate fractions.
-    requireSimulationCondition(failures,
-                               steamState.steamSaturationFraction == 0.0 && steamState.hazeOpticalFraction == 0.0 &&
-                                   steamState.silicateCondensateFraction == 0.0,
-                               "Supercritical 1000 K 250-bar steam has strictly zero subcritical condensate clouds");
+    requireSimulationCondition(
+        failures, steamState.steamSaturationFraction == 0.0 && steamState.silicateCondensateFraction == 0.0,
+        "Supercritical 1000 K 250-bar steam has strictly zero subcritical condensate clouds");
 
     columnAtmosphere::PlanetAtmosphereState undersaturatedSilicate{};
     const double silicateSaturationAt3500 = columnAtmosphere::computeSilicateSaturationVaporPressurePascals(3500.0);
@@ -1391,7 +1389,6 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.basalHeatFluxWattsPerSquareMeter, right.basalHeatFluxWattsPerSquareMeter) &&
                bitwiseVectorEqual(left.lithosphereThicknessMeters, right.lithosphereThicknessMeters) &&
                bitwiseVectorEqual(left.surfaceLiquidFraction, right.surfaceLiquidFraction) &&
-               bitwiseVectorEqual(left.solidificationTimeSeconds, right.solidificationTimeSeconds) &&
                bitwiseVectorEqual(left.basaltMassKilograms, right.basaltMassKilograms) &&
                bitwiseVectorEqual(left.felsicMassKilograms, right.felsicMassKilograms) &&
                bitwiseVectorEqual(left.surfaceIronMassKilograms, right.surfaceIronMassKilograms) &&
@@ -1411,11 +1408,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.mantleBuoyancyPotentialKelvin, right.mantleBuoyancyPotentialKelvin) &&
                bitwiseVectorEqual(left.mantleVelocityEastMetersPerSecond, right.mantleVelocityEastMetersPerSecond) &&
                bitwiseVectorEqual(left.mantleVelocityNorthMetersPerSecond, right.mantleVelocityNorthMetersPerSecond) &&
-               bitwiseVectorEqual(left.basalTractionEastPascals, right.basalTractionEastPascals) &&
-               bitwiseVectorEqual(left.basalTractionNorthPascals, right.basalTractionNorthPascals) &&
                bitwiseVectorEqual(left.plateVelocityEastMetersPerSecond, right.plateVelocityEastMetersPerSecond) &&
                bitwiseVectorEqual(left.plateVelocityNorthMetersPerSecond, right.plateVelocityNorthMetersPerSecond) &&
-               bitwiseVectorEqual(left.tectonicStressPascals, right.tectonicStressPascals) &&
                bitwiseVectorEqual(left.strainRatePerSecond, right.strainRatePerSecond) &&
                bitwiseVectorEqual(left.brittleDamage, right.brittleDamage) &&
                bitwiseVectorEqual(left.lithosphereFabric, right.lithosphereFabric) &&
@@ -1424,8 +1418,7 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.slabPullForceNewtonsPerMeter, right.slabPullForceNewtonsPerMeter) &&
                bitwiseVectorEqual(left.slabPullDirectionEast, right.slabPullDirectionEast) &&
                bitwiseVectorEqual(left.slabPullDirectionNorth, right.slabPullDirectionNorth) &&
-               bitwiseVectorEqual(left.edgeFractureTimeSeconds, right.edgeFractureTimeSeconds) &&
-               bitwiseVectorEqual(left.edgeDamage, right.edgeDamage) && left.impactCraters == right.impactCraters;
+               left.impactCraters == right.impactCraters;
     };
 
     if (capturedCheckpoint4558) {

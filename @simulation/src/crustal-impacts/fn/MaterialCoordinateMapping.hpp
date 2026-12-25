@@ -95,8 +95,5 @@ void locateEnclosingDelaunayTriangleFast(const world::voronoiSphere::VoronoiSphe
     const core::Vector3Double& materialUnitDirection, std::uint32_t targetGenerationIdentifier,
     std::uint32_t worldHintCellIndex, bool hasMaterialOriginDrift,
     const std::vector<core::Vector3Double>* preNormalizedOrigins = nullptr) noexcept;
-[[nodiscard]] double evaluateBakedImpactReliefAtDirection(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                          const ImpactCraterCatalog& catalog,
-                                                          const core::Vector3Double& unitDirection) noexcept;
 
 } // namespace derivean::simulation::crustalImpacts

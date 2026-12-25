@@ -18,14 +18,11 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
     catalog.referenceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
     catalog.cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0F);
     catalog.cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
-    catalog.cellImpactBurialFluenceFloor.assign(cellCount, 0.0F);
-    catalog.cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
     catalog.cellImpactDegradation.assign(cellCount, 0.0F);
     catalog.cellImpactHistoryTracks.assign(cellCount, crustalImpacts::CellImpactHistoryTrack{});
     catalog.cellMesoscaleBandFluencePerSquareKilometer.assign(cellCount, {});
     catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.assign(cellCount, 0.0F);
     catalog.cellMesoscaleBandHistoryTracks.assign(cellCount, {});
-    catalog.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
     catalog.cellSurfaceGenerationId.resize(cellCount);
     catalog.cellMaterialOriginX.resize(cellCount);
     catalog.cellMaterialOriginY.resize(cellCount);

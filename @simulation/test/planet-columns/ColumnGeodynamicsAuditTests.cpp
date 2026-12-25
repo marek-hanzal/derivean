@@ -1,5 +1,5 @@
-// Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
-// replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
+// Cohesive Batch D geodynamics unit verification suite (1,774 lines): mantle channel scaling, multigrid cache &
+// zero-RHS replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
 // sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, 3-DOF rigid-plate AMG
 // convergence, refresh fallback, cache-isolation replay invariants, and read-only deformation-field extraction.
@@ -25,6 +25,7 @@
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
@@ -817,7 +818,6 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                                     insideArc ? 45'000.0 : 0.0, insideArc ? 80'000.0 : 0.0);
             coarseColumns->brittleDamage[cellIndex] = 0.90;
         }
-        std::fill(coarseColumns->edgeDamage.begin(), coarseColumns->edgeDamage.end(), 0.90);
         planetColumns::computeColumnIsostasy(*coarseColumns);
         const auto coarseInitialBalance = planetColumns::computePlanetColumnBalance(*coarseColumns);
         const time::PhysicalInterval fortyMillionYearInterval{
@@ -1344,8 +1344,8 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
             targetColumns.slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
             targetColumns.slabPullDirectionEast[cellIndex] = 0.0;
             targetColumns.slabPullDirectionNorth[cellIndex] = 0.0;
+            targetColumns.brittleDamage[cellIndex] = 0.0;
         }
-        std::fill(targetColumns.edgeDamage.begin(), targetColumns.edgeDamage.end(), 0.0);
     };
 
     // 7a. Pure oblique rigid-body rotation on S^2 with damaged edges -> exact Killing invariance (0 convergence, 0
@@ -1361,10 +1361,8 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
         columns->plateVelocityNorthMetersPerSecond[cellIndex] =
             core::computeDotProduct(rigidVelocity, grid.cellNorthTangents[cellIndex]);
     }
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        if ((edgeIndex % 3U) == 0U) {
-            columns->edgeDamage[edgeIndex] = 0.75;
-        }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns->brittleDamage[cellIndex] = ((cellIndex % 2U) == 0U) ? 0.75 : 0.25;
     }
     const auto rigidSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
     double maximumRigidConvergence = 0.0;
@@ -1384,8 +1382,8 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
         double expectedDamage = 0.0;
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            expectedDamage =
-                std::max(expectedDamage, columns->edgeDamage[grid.cellIncidentEdgeIndices[cellIndex][slot]]);
+            expectedDamage = std::max(expectedDamage, planetColumns::evaluateColumnEdgeDamage(
+                                                          *columns, grid.cellIncidentEdgeIndices[cellIndex][slot]));
         }
         maximumDamageMismatch = std::max(
             maximumDamageMismatch,
@@ -1551,7 +1549,8 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
         const auto& edge = grid.edges[edgeIndex];
         if ((grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
             (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0)) {
-            columns->edgeDamage[edgeIndex] = 0.90;
+            columns->brittleDamage[edge.firstCellIndex] = 0.90;
+            columns->brittleDamage[edge.secondCellIndex] = 0.90;
         }
     }
     const auto transformFaultSnapshot = columnTectonics::evaluateColumnDeformationField(*columns);
@@ -1697,7 +1696,7 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
         (columns->plateVelocityNorthMetersPerSecond == columnsBeforeEvaluation.plateVelocityNorthMetersPerSecond) &&
         (columns->basaltThicknessMeters == columnsBeforeEvaluation.basaltThicknessMeters) &&
         (columns->felsicThicknessMeters == columnsBeforeEvaluation.felsicThicknessMeters) &&
-        (columns->edgeDamage == columnsBeforeEvaluation.edgeDamage) &&
+        (columns->brittleDamage == columnsBeforeEvaluation.brittleDamage) &&
         (columns->slabPullForceNewtonsPerMeter == columnsBeforeEvaluation.slabPullForceNewtonsPerMeter);
 
     const auto buffersBitwiseEqual = [](const std::vector<float>& first, const std::vector<float>& second) noexcept {

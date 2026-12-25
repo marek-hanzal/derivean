@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -37,13 +38,15 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
     CellSlabDrivingForces drivingForces{};
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t edgeIndex = cellEdges[slot];
+        const auto& edge = grid.edges[edgeIndex];
+        const double pairEdgeDamage = planetColumns::evaluatePairEdgeDamage(
+            columns.brittleDamage[edge.firstCellIndex], columns.brittleDamage[edge.secondCellIndex]);
         const double yieldFraction =
             edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
-        const double damage = std::max(columns.edgeDamage[edgeIndex], yieldFraction);
+        const double damage = std::max(pairEdgeDamage, yieldFraction);
         if (!(damage > 1.0e-3)) {
             continue;
         }
-        const auto& edge = grid.edges[edgeIndex];
         const bool isFirst = (edge.firstCellIndex == cellIndex);
         const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
         const double loadNeighbor = columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex];

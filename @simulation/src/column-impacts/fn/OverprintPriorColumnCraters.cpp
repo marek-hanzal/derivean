@@ -73,12 +73,10 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
 
     // 1. Overprint mesoscale fluence, burial, and surface generations across excavated bowl & ejecta blanket cells.
     if (catalog.cellImpactFluencePerSquareKilometer.size() == cellCount &&
-        catalog.cellImpactBurialDepthMeters.size() == cellCount &&
-        catalog.cellImpactBurialFluenceFloor.size() == cellCount &&
-        catalog.cellImpactBurialFluenceCeiling.size() == cellCount &&
-        catalog.cellImpactDegradation.size() == cellCount && catalog.cellImpactHistoryTracks.size() == cellCount &&
-        catalog.cellSurfaceGenerationId.size() == cellCount && catalog.cellMaterialOriginX.size() == cellCount &&
-        catalog.cellMaterialOriginY.size() == cellCount && catalog.cellMaterialOriginZ.size() == cellCount) {
+        catalog.cellImpactBurialDepthMeters.size() == cellCount && catalog.cellImpactDegradation.size() == cellCount &&
+        catalog.cellImpactHistoryTracks.size() == cellCount && catalog.cellSurfaceGenerationId.size() == cellCount &&
+        catalog.cellMaterialOriginX.size() == cellCount && catalog.cellMaterialOriginY.size() == cellCount &&
+        catalog.cellMaterialOriginZ.size() == cellCount) {
         for (std::size_t entry = 0U; entry < workspace.quadratureCells.size(); ++entry) {
             const std::uint32_t cellIndex = workspace.quadratureCells[entry];
             const double deltaMeters = workspace.quadratureElevationDeltasMeters[entry];
@@ -99,8 +97,6 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
                 catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(cellDirection.coordinateZ);
                 catalog.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
                 catalog.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
-                catalog.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
-                catalog.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
                 catalog.cellImpactDegradation[cellIndex] = 0.0F;
                 catalog.cellImpactHistoryTracks[cellIndex] = crustalImpacts::CellImpactHistoryTrack{};
                 if (hasBandArrays) {

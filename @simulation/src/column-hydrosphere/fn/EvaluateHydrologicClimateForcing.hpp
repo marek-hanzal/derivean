@@ -27,9 +27,9 @@ namespace derivean::simulation::columnHydrosphere {
 // 3. Drains atmosphere.condensedSurfaceWaterMassKilograms into routedColumnWaterMassOut whenever cool columns exist.
 [[nodiscard]] HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
-    double durationSeconds, bool applyClimateWeatherCycle, std::vector<double>& routedColumnWaterMassOut,
-    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue = nullptr,
-    HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
+    double elapsedSeconds, double durationSeconds, bool applyClimateWeatherCycle,
+    std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
+    core::WorkQueue* workQueue = nullptr, HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
     columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere

@@ -87,15 +87,6 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
         }
     }
 
-    if (catalog.cellBakedImpactReliefMeters.size() == cellCount) {
-        for (const float bakedRelief : catalog.cellBakedImpactReliefMeters) {
-            if (bakedRelief != 0.0F) {
-                index.hasAnyBakedImpactRelief = true;
-                break;
-            }
-        }
-    }
-
     bool anyFluence = false;
     if (catalog.cellImpactFluencePerSquareKilometer.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

@@ -123,14 +123,6 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
                                     : ((1.0 - mobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
     columns.crustAgeSeconds[columnIndex] = columns.crustAgeSeconds[columnIndex] * ageRetention + ageIncrement;
 
-    if (solved.liquidFraction <= planetColumns::crustMeltPercolationThreshold) {
-        if (columns.solidificationTimeSeconds[columnIndex] < 0.0) {
-            columns.solidificationTimeSeconds[columnIndex] = substep.endSeconds;
-        }
-    } else if (mobility > 0.90) {
-        columns.solidificationTimeSeconds[columnIndex] = -1.0;
-    }
-
     const double postSubstepBareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
         basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
         solved.skinTemperatureKelvin, terrestrialSnowCoverFraction);

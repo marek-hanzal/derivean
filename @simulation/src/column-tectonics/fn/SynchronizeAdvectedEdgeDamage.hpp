@@ -10,9 +10,9 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
-void synchronizeAdvectedEdgeDamage(planetColumns::PlanetColumns& columns,
+void synchronizeAdvectedEdgeDamage(const planetColumns::PlanetColumns& columns,
                                    const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                   double subcycleEndSeconds, std::size_t edgeChunkSize, std::size_t edgeChunkCount,
+                                   std::size_t edgeChunkSize, std::size_t edgeChunkCount,
                                    ColumnTectonicsStepScratch& scratch, ColumnTectonicsStepSummary& summary,
                                    core::WorkQueue* workQueue);
 

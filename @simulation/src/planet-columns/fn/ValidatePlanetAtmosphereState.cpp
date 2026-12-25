@@ -57,11 +57,8 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
         !std::isfinite(atmosphere.infraredOpticalDepth) || atmosphere.infraredOpticalDepth < 0.0 ||
         !std::isfinite(atmosphere.greenhouseBlanketingFactor) || !(atmosphere.greenhouseBlanketingFactor >= 1.0) ||
         !std::isfinite(atmosphere.effectiveBondAlbedo) || atmosphere.effectiveBondAlbedo < 0.0 ||
-        atmosphere.effectiveBondAlbedo > 1.0 || !std::isfinite(atmosphere.meridionalHeatTransportFactor) ||
-        atmosphere.meridionalHeatTransportFactor < 0.0 || atmosphere.meridionalHeatTransportFactor > 1.0 ||
-        !std::isfinite(atmosphere.steamSaturationFraction) || atmosphere.steamSaturationFraction < 0.0 ||
-        atmosphere.steamSaturationFraction > 1.0 || !std::isfinite(atmosphere.hazeOpticalFraction) ||
-        atmosphere.hazeOpticalFraction < 0.0 || atmosphere.hazeOpticalFraction > 1.0 ||
+        atmosphere.effectiveBondAlbedo > 1.0 || !std::isfinite(atmosphere.steamSaturationFraction) ||
+        atmosphere.steamSaturationFraction < 0.0 || atmosphere.steamSaturationFraction > 1.0 ||
         !std::isfinite(atmosphere.silicateCondensateFraction) || atmosphere.silicateCondensateFraction < 0.0 ||
         atmosphere.silicateCondensateFraction > 1.0 || !std::isfinite(atmosphere.minimumObservedMagmaOceanFraction) ||
         atmosphere.minimumObservedMagmaOceanFraction < 0.0 || atmosphere.minimumObservedMagmaOceanFraction > 1.0 ||

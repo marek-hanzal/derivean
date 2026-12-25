@@ -3,6 +3,7 @@
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoadInternal.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -64,9 +65,12 @@ void evaluateSlabPullForces(const planetColumns::PlanetColumns& columns,
                 bool hasAnyDamagedIncidentEdge = false;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = cellEdges[slot];
+                    const auto& edge = grid.edges[edgeIndex];
+                    const double pairEdgeDamage = planetColumns::evaluatePairEdgeDamage(
+                        columns.brittleDamage[edge.firstCellIndex], columns.brittleDamage[edge.secondCellIndex]);
                     const double yieldFraction =
                         edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
-                    if (std::max(columns.edgeDamage[edgeIndex], yieldFraction) > 1.0e-3) {
+                    if (std::max(pairEdgeDamage, yieldFraction) > 1.0e-3) {
                         hasAnyDamagedIncidentEdge = true;
                         break;
                     }

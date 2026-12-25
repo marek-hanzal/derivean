@@ -1,9 +1,9 @@
-// Cohesive deep-time column-impacts regression suite (5,583 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (6,585 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
-// timestamps and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2 rigid-rotation advection,
-// dt-independent physical resurfacing, strict malformed catalog & zero-capacity rejection, Stage 1/2 eviction, and
-// volume-conserving physical crater aftermath morphology & fluence-gated gardened regolith continuity.
+// newly fractured edge counting and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2
+// rigid-rotation advection, dt-independent physical resurfacing, strict malformed catalog & zero-capacity rejection,
+// Stage 1/2 eviction, and volume-conserving physical crater aftermath morphology & gardened regolith continuity.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -29,6 +29,7 @@
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
@@ -82,15 +83,12 @@ void configureColdSolidPlanetColumns(planetColumns::PlanetColumns& columns, doub
             planetColumns::crustSpecificEnthalpyJoulesPerKilogram(crustBulkTemperatureKelvin, felsicFraction);
         columns.surfaceTemperatureKelvin[index] = surfaceTemperatureKelvin;
         columns.surfaceLiquidFraction[index] = 0.0;
-        columns.solidificationTimeSeconds[index] = 0.0;
         columns.lithosphereThicknessMeters[index] = lithosphereThicknessMeters;
         columns.crustAgeSeconds[index] = crustAgeMillionsOfYears * 1.0e6 * chronology::secondsPerJulianYear;
         columns.mantleTemperatureKelvin[index] = 1600.0;
         columns.mantleInternalEnergyJoules[index] = columns.mantleMassKilograms[index] * mantleSpecificHeat * 1600.0;
         columns.brittleDamage[index] = 0.0;
     }
-    std::fill(columns.edgeDamage.begin(), columns.edgeDamage.end(), 0.0);
-    std::fill(columns.edgeFractureTimeSeconds.begin(), columns.edgeFractureTimeSeconds.end(), -1.0);
     columnImpacts::initializeColumnImpactCatalog(columns);
     planetColumns::computeColumnIsostasy(columns);
 }
@@ -543,28 +541,19 @@ void checkSubResolutionCraterPlateCrackingAndSmoothSkinBlend(int& failures) {
                                    .has_value(),
                                "Giant plate-cracking bolide application succeeds");
     const double maximumDamageAfterGiant = *std::ranges::max_element(state->brittleDamage);
-    bool foundExactImpactTimestamp = false;
-    bool allEdgeDamagesMatchGeometricMean = true;
-    std::uint32_t stampedFractureEdgeCount = 0U;
+    std::uint32_t expectedFracturedEdgeCount = 0U;
     for (std::size_t edgeIndex = 0U; edgeIndex < state->edgeCount(); ++edgeIndex) {
-        const auto& edge = state->grid->edges[edgeIndex];
-        const double expectedPair = std::sqrt(
-            std::max(0.0, state->brittleDamage[edge.firstCellIndex] * state->brittleDamage[edge.secondCellIndex]));
-        if (std::abs(state->edgeDamage[edgeIndex] - expectedPair) > 1.0e-12) {
-            allEdgeDamagesMatchGeometricMean = false;
-        }
-        if (state->edgeFractureTimeSeconds[edgeIndex] == giantImpactTimeSeconds) {
-            foundExactImpactTimestamp = true;
-            ++stampedFractureEdgeCount;
+        if (planetColumns::evaluateColumnEdgeDamage(*state, edgeIndex) >= 0.50) {
+            ++expectedFracturedEdgeCount;
         }
     }
-    requireSimulationCondition(
-        failures,
-        giantSummary.plateCrackingImpactCount == 1U &&
-            giantSummary.newlyFracturedEdgeCount == stampedFractureEdgeCount && stampedFractureEdgeCount > 0U &&
-            maximumDamageAfterGiant > 0.2 && maximumDamageAfterGiant <= planetColumns::maximumBrittleDamageValue &&
-            allEdgeDamagesMatchGeometricMean && foundExactImpactTimestamp,
-        "O'Neill-gated giant impact stamps exact impactTimeSeconds and counts first-time fractured edges");
+    requireSimulationCondition(failures,
+                               giantSummary.plateCrackingImpactCount == 1U &&
+                                   giantSummary.newlyFracturedEdgeCount == expectedFracturedEdgeCount &&
+                                   expectedFracturedEdgeCount > 0U && maximumDamageAfterGiant > 0.2 &&
+                                   maximumDamageAfterGiant <= planetColumns::maximumBrittleDamageValue,
+                               "O'Neill-gated giant impact counts unique newly fractured edges crossing derived "
+                               "geometric pair damage >= 0.50");
 
     // 3. Smooth skin temperature blend across Costa et al. (2009) lock-up phi = 0.399 vs 0.401 (zero discontinuity).
     auto stateLow = *state;
@@ -926,8 +915,6 @@ void checkBombardmentParallelParitySubdivisionAndHistorySemantics(int& failures)
                         singleState.crustInternalEnergyJoules.size() * sizeof(double)) == 0 &&
             std::memcmp(singleState.brittleDamage.data(), multiState.brittleDamage.data(),
                         singleState.brittleDamage.size() * sizeof(double)) == 0 &&
-            std::memcmp(singleState.edgeDamage.data(), multiState.edgeDamage.data(),
-                        singleState.edgeDamage.size() * sizeof(double)) == 0 &&
             std::memcmp(&singleState.bolideLedger, &multiState.bolideLedger,
                         sizeof(planetColumns::BolideConservationLedger)) == 0 &&
             singleState.impactCraters == multiState.impactCraters;
@@ -1072,11 +1059,11 @@ void checkMagmaOceanQuenchPhaseCouplingAndStrictFaultRejection(int& failures) {
                                    !planetColumns::verifyPlanetColumnStep(*initial, missingEscapedMass).has_value(),
                                "Verifier rejects cleared bolide escaped mass ledger");
 
-    // 3. Strict catalog validation: NaN burial fluence floor, descending history knot, and zero crater direction fail.
-    auto nanFloorState = *initial;
-    nanFloorState.impactCraters.cellImpactBurialFluenceFloor[0U] = std::numeric_limits<float>::quiet_NaN();
-    requireSimulationCondition(failures, !planetColumns::validatePlanetColumnsState(nanFloorState).has_value(),
-                               "Validator rejects NaN burial fluence floor");
+    // 3. Strict catalog validation: NaN burial depth, descending history knot, and zero crater direction fail.
+    auto nanBurialState = *initial;
+    nanBurialState.impactCraters.cellImpactBurialDepthMeters[0U] = std::numeric_limits<float>::quiet_NaN();
+    requireSimulationCondition(failures, !planetColumns::validatePlanetColumnsState(nanBurialState).has_value(),
+                               "Validator rejects NaN burial depth");
 
     auto descendingKnotState = *initial;
     auto& track = descendingKnotState.impactCraters.cellImpactHistoryTracks[0U];
@@ -1256,11 +1243,10 @@ void checkMagmaOceanQuenchPhaseCouplingAndStrictFaultRejection(int& failures) {
     requireSimulationCondition(failures, !planetColumns::validatePlanetColumnsState(halfLengthOrigin).has_value(),
                                "Validator rejects unnormalized cell material origin vector");
 
-    auto invertedBurialBounds = *initial;
-    invertedBurialBounds.impactCraters.cellImpactBurialFluenceFloor[0U] = 1.0F;
-    invertedBurialBounds.impactCraters.cellImpactBurialFluenceCeiling[0U] = 0.0F;
-    requireSimulationCondition(failures, !planetColumns::validatePlanetColumnsState(invertedBurialBounds).has_value(),
-                               "Validator rejects burial fluence floor > ceiling");
+    auto negativeBurialDepth = *initial;
+    negativeBurialDepth.impactCraters.cellImpactBurialDepthMeters[0U] = -1.0F;
+    requireSimulationCondition(failures, !planetColumns::validatePlanetColumnsState(negativeBurialDepth).has_value(),
+                               "Validator rejects negative burial depth");
 
     auto excessiveImpactAngle = *initial;
     static_cast<void>(excessiveImpactAngle.impactCraters.macroCraters.append(crustalImpacts::ImpactCraterRecord{

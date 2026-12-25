@@ -20,6 +20,9 @@ struct ColumnImpactApplicationWorkspace {
     std::vector<std::uint32_t> meltCells;
     std::vector<double> meltWeights;
     std::vector<std::uint32_t> fractureCells;
+    std::vector<double> fractureCellUpdatedDamage;
+    std::vector<std::uint32_t> fractureIncidentEdges;
+    std::vector<std::uint8_t> fractureEdgeWasFractured;
     std::vector<crustalImpacts::ImpactCraterRecord> survivingMacroCraters;
 };
 

@@ -32,9 +32,6 @@ void populateShortwaveAlbedoAndCondensates(const detail::AtmosphericRadiativeCol
                                            waterCriticalPointTemperatureKelvin, temperatureKelvin);
         steamSaturation = math::evaluateSmoothStep(0.50, 0.98, relativeHumidity) * criticalApproachTaper;
     }
-    // No unmodeled particulate aerosol inventory exists in Slice A1; keep hazeOpticalFraction strictly zero so
-    // rendering reflects only authoritative gas Rayleigh scattering and real H2O / silicate condensates.
-    const double hazeFraction = 0.0;
     const double silicateBars = columnState.silicateVaporPartialPressurePascals / standardAtmospherePascals;
     const double silicateRelativeSaturation =
         (columnState.silicateSaturationPressurePascals > 0.0 && columnState.silicateVaporPartialPressurePascals > 0.0)
@@ -78,16 +75,9 @@ void populateShortwaveAlbedoAndCondensates(const detail::AtmosphericRadiativeCol
     const double effectiveBondAlbedo = std::clamp(1.0 - (1.0 - clampedBareAlbedo) * (1.0 - atmosphericShortwaveAlbedo),
                                                   clampedBareAlbedo, std::max(clampedBareAlbedo, 0.72));
 
-    // North (1975) meridional atmospheric heat-transport damping parameter: 0 in vacuum, ~0.43 at 1 bar Earth,
-    // approaching ~0.97 on 90-bar super-rotating Venus while remaining strictly in [0, 1].
-    const double totalPressureBars = columnState.effectiveTotalPressurePascals / standardAtmospherePascals;
-    const double meridionalHeatTransport = 0.98 * (totalPressureBars / (totalPressureBars + 1.30));
-
     propertiesInOut.atmosphericShortwaveAlbedo = atmosphericShortwaveAlbedo;
     propertiesInOut.effectiveBondAlbedo = effectiveBondAlbedo;
-    propertiesInOut.meridionalHeatTransportFactor = meridionalHeatTransport;
     propertiesInOut.steamSaturationFraction = steamSaturation;
-    propertiesInOut.hazeOpticalFraction = hazeFraction;
     propertiesInOut.silicateCondensateFraction = silicateCondensate;
 }
 

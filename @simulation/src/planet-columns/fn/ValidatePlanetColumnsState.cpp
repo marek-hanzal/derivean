@@ -30,7 +30,6 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         return std::unexpected("PlanetColumns requires a non-empty neutral VoronoiSphereGrid");
     }
     const std::size_t cellCount = columns.grid->totalCellCount;
-    const std::size_t edgeCount = columns.grid->edges.size();
     const auto hasColumnCount = [&](const std::vector<double>& array) noexcept {
         return array.size() == cellCount;
     };
@@ -39,10 +38,10 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.surfaceHeatFluxWattsPerSquareMeter) ||
         !hasColumnCount(columns.basalHeatFluxWattsPerSquareMeter) ||
         !hasColumnCount(columns.lithosphereThicknessMeters) || !hasColumnCount(columns.surfaceLiquidFraction) ||
-        !hasColumnCount(columns.solidificationTimeSeconds) || !hasColumnCount(columns.basaltMassKilograms) ||
-        !hasColumnCount(columns.felsicMassKilograms) || !hasColumnCount(columns.surfaceIronMassKilograms) ||
-        !hasColumnCount(columns.cratonicKeelThicknessMeters) || !hasColumnCount(columns.crustTemperatureKelvin) ||
-        !hasColumnCount(columns.crustInternalEnergyJoules) || !hasColumnCount(columns.crustAgeSeconds) ||
+        !hasColumnCount(columns.basaltMassKilograms) || !hasColumnCount(columns.felsicMassKilograms) ||
+        !hasColumnCount(columns.surfaceIronMassKilograms) || !hasColumnCount(columns.cratonicKeelThicknessMeters) ||
+        !hasColumnCount(columns.crustTemperatureKelvin) || !hasColumnCount(columns.crustInternalEnergyJoules) ||
+        !hasColumnCount(columns.crustAgeSeconds) ||
         !hasColumnCount(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.surfaceIceMassKilograms) ||
         !hasColumnCount(columns.surfaceIceFraction) || !hasColumnCount(columns.coarseSiliciclasticMassKilograms) ||
@@ -56,14 +55,12 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.mantleVelocityNorthMetersPerSecond) ||
-        !hasColumnCount(columns.basalTractionEastPascals) || !hasColumnCount(columns.basalTractionNorthPascals) ||
         !hasColumnCount(columns.plateVelocityEastMetersPerSecond) ||
-        !hasColumnCount(columns.plateVelocityNorthMetersPerSecond) || !hasColumnCount(columns.tectonicStressPascals) ||
-        !hasColumnCount(columns.strainRatePerSecond) || !hasColumnCount(columns.brittleDamage) ||
-        !hasColumnCount(columns.lithosphereFabric) || !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
+        !hasColumnCount(columns.plateVelocityNorthMetersPerSecond) || !hasColumnCount(columns.strainRatePerSecond) ||
+        !hasColumnCount(columns.brittleDamage) || !hasColumnCount(columns.lithosphereFabric) ||
+        !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.slabPullForceNewtonsPerMeter) || !hasColumnCount(columns.slabPullDirectionEast) ||
-        !hasColumnCount(columns.slabPullDirectionNorth) || columns.edgeFractureTimeSeconds.size() != edgeCount ||
-        columns.edgeDamage.size() != edgeCount) {
+        !hasColumnCount(columns.slabPullDirectionNorth)) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
     }
     if (!std::isfinite(columns.parameters.referenceRadiusMeters) || !(columns.parameters.referenceRadiusMeters > 0.0) ||
@@ -184,7 +181,7 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
                 std::format("PlanetColumns validation failed at column {}", chunkFirstFailedColumn[chunkIndex]));
         }
     }
-    return detail::validatePlanetColumnsEdges(columns, workQueue);
+    return {};
 }
 
 } // namespace derivean::simulation::planetColumns

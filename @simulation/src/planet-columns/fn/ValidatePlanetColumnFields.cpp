@@ -2,13 +2,11 @@
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
-#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 
 namespace derivean::simulation::planetColumns::detail {
 
@@ -30,12 +28,6 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
                 return false;
             }
         }
-    }
-    const float burialFluenceFloor = catalog.cellImpactBurialFluenceFloor[columnIndex];
-    const float burialFluenceCeiling = catalog.cellImpactBurialFluenceCeiling[columnIndex];
-    if (!std::isfinite(burialFluenceFloor) || burialFluenceFloor < 0.0F || !std::isfinite(burialFluenceCeiling) ||
-        burialFluenceCeiling < 0.0F || burialFluenceFloor > burialFluenceCeiling) {
-        return false;
     }
     const double originX = static_cast<double>(catalog.cellMaterialOriginX[columnIndex]);
     const double originY = static_cast<double>(catalog.cellMaterialOriginY[columnIndex]);
@@ -102,7 +94,6 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(columns.basalHeatFluxWattsPerSquareMeter[columnIndex]) &&
         std::isfinite(columns.lithosphereThicknessMeters[columnIndex]) &&
         (columns.lithosphereThicknessMeters[columnIndex] > 0.0) &&
-        std::isfinite(columns.solidificationTimeSeconds[columnIndex]) &&
         std::isfinite(columns.basaltThicknessMeters[columnIndex]) &&
         columns.basaltThicknessMeters[columnIndex] >= 0.0 &&
         std::isfinite(columns.felsicThicknessMeters[columnIndex]) &&
@@ -116,8 +107,7 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(columns.brittleDamage[columnIndex]) && columns.brittleDamage[columnIndex] >= 0.0 &&
         columns.brittleDamage[columnIndex] <= maximumBrittleDamageValue &&
         std::isfinite(columns.lithosphereFabric[columnIndex]) && columns.lithosphereFabric[columnIndex] >= -1.0 &&
-        columns.lithosphereFabric[columnIndex] <= 1.0 && std::isfinite(columns.tectonicStressPascals[columnIndex]) &&
-        columns.tectonicStressPascals[columnIndex] >= 0.0 && std::isfinite(columns.strainRatePerSecond[columnIndex]) &&
+        columns.lithosphereFabric[columnIndex] <= 1.0 && std::isfinite(columns.strainRatePerSecond[columnIndex]) &&
         columns.strainRatePerSecond[columnIndex] >= 0.0 &&
         std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[columnIndex]) &&
         columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] >= 0.0 &&
@@ -125,8 +115,6 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         columns.slabPullForceNewtonsPerMeter[columnIndex] >= 0.0 &&
         std::isfinite(columns.slabPullDirectionEast[columnIndex]) &&
         std::isfinite(columns.slabPullDirectionNorth[columnIndex]) &&
-        std::isfinite(columns.basalTractionEastPascals[columnIndex]) &&
-        std::isfinite(columns.basalTractionNorthPascals[columnIndex]) &&
         std::isfinite(columns.plateVelocityEastMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.plateVelocityNorthMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.mantleBuoyancyPotentialKelvin[columnIndex]) &&
@@ -139,8 +127,7 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(catalog.cellImpactBurialDepthMeters[columnIndex]) &&
         catalog.cellImpactBurialDepthMeters[columnIndex] >= 0.0F &&
         std::isfinite(catalog.cellImpactDegradation[columnIndex]) &&
-        catalog.cellImpactDegradation[columnIndex] >= 0.0F && catalog.cellImpactDegradation[columnIndex] <= 1.0F &&
-        std::isfinite(catalog.cellBakedImpactReliefMeters[columnIndex]);
+        catalog.cellImpactDegradation[columnIndex] >= 0.0F && catalog.cellImpactDegradation[columnIndex] <= 1.0F;
     if (!fieldsValid) {
         return false;
     }
@@ -180,33 +167,6 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         return false;
     }
     return true;
-}
-
-std::expected<void, std::string> validatePlanetColumnsEdges(const PlanetColumns& columns, core::WorkQueue* workQueue) {
-    const std::size_t edgeCount = columns.grid->edges.size();
-    const std::size_t edgeChunkSize = chooseDeterministicEdgeChunkSize(edgeCount);
-    const std::size_t edgeChunkCount = computeDeterministicChunkCount(edgeCount, edgeChunkSize);
-    DeterministicChunkBuffer<std::size_t> chunkFirstFailedEdgeBuffer(edgeChunkCount, edgeCount);
-    std::size_t* chunkFirstFailedEdge = chunkFirstFailedEdgeBuffer.data();
-    dispatchDeterministicChunks(edgeCount, edgeChunkSize, workQueue,
-                                [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
-                                    for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                                        if (!std::isfinite(columns.edgeFractureTimeSeconds[edgeIndex]) ||
-                                            !std::isfinite(columns.edgeDamage[edgeIndex]) ||
-                                            columns.edgeDamage[edgeIndex] < 0.0 ||
-                                            columns.edgeDamage[edgeIndex] > maximumBrittleDamageValue) {
-                                            chunkFirstFailedEdge[chunkIndex] = edgeIndex;
-                                            return;
-                                        }
-                                    }
-                                });
-    for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
-        if (chunkFirstFailedEdge[chunkIndex] < edgeCount) {
-            return std::unexpected(
-                std::format("PlanetColumns validation failed at edge {}", chunkFirstFailedEdge[chunkIndex]));
-        }
-    }
-    return {};
 }
 
 } // namespace derivean::simulation::planetColumns::detail

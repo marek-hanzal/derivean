@@ -9,8 +9,9 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 103U for Milestone 4 rock-cycle lithology, volcanic edifices, and glacial erosion column arrays.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 103U;
+// Bumped to 104U after pruning dead write-only column, crater, atmosphere, and per-edge arrays (edge damage derived
+// inline via evaluatePairEdgeDamage from cell-centered brittleDamage).
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 104U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).

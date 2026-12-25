@@ -86,7 +86,6 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     }
 
     const std::uint32_t count = grid->totalCellCount;
-    const std::size_t edgeCount = grid->edges.size();
 
     PlanetColumns columns{};
     columns.revision = 1U;
@@ -117,7 +116,6 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.basalHeatFluxWattsPerSquareMeter.assign(count, 0.0);
     columns.lithosphereThicknessMeters.assign(count, minimumLithosphereThicknessMeters);
     columns.surfaceLiquidFraction.assign(count, 0.0);
-    columns.solidificationTimeSeconds.assign(count, -1.0);
 
     columns.basaltMassKilograms.assign(count, 0.0);
     columns.felsicMassKilograms.assign(count, 0.0);
@@ -148,12 +146,9 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.mantleBuoyancyPotentialKelvin.assign(count, 0.0);
     columns.mantleVelocityEastMetersPerSecond.assign(count, 0.0);
     columns.mantleVelocityNorthMetersPerSecond.assign(count, 0.0);
-    columns.basalTractionEastPascals.assign(count, 0.0);
-    columns.basalTractionNorthPascals.assign(count, 0.0);
 
     columns.plateVelocityEastMetersPerSecond.assign(count, 0.0);
     columns.plateVelocityNorthMetersPerSecond.assign(count, 0.0);
-    columns.tectonicStressPascals.assign(count, 0.0);
     columns.strainRatePerSecond.assign(count, 0.0);
     columns.brittleDamage.assign(count, 0.0);
     columns.lithosphereFabric = buildIsotropicFractalLithosphereFabric(*columns.grid, parameters.seed);
@@ -161,9 +156,6 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.slabPullForceNewtonsPerMeter.assign(count, 0.0);
     columns.slabPullDirectionEast.assign(count, 0.0);
     columns.slabPullDirectionNorth.assign(count, 0.0);
-
-    columns.edgeFractureTimeSeconds.assign(edgeCount, -1.0);
-    columns.edgeDamage.assign(edgeCount, 0.0);
 
     world::CompensatedSum solidAngleSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
@@ -211,8 +203,6 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
             basaltMass * crustSpecificEnthalpyJoulesPerKilogram(columnTemperatureKelvin);
         columns.surfaceTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.surfaceLiquidFraction[columnIndex] = crustLiquidFractionFromTemperature(columnTemperatureKelvin);
-        columns.solidificationTimeSeconds[columnIndex] =
-            columns.surfaceLiquidFraction[columnIndex] <= crustMeltPercolationThreshold ? 0.0 : -1.0;
 
         world::accumulate(totalMantleMassSum, mantleMass);
         world::accumulate(totalBasaltMassSum, basaltMass);

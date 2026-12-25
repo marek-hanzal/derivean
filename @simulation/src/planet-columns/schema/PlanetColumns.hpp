@@ -32,7 +32,6 @@ struct PlanetColumns {
     std::vector<double> basalHeatFluxWattsPerSquareMeter;
     std::vector<double> lithosphereThicknessMeters;
     std::vector<double> surfaceLiquidFraction;
-    std::vector<double> solidificationTimeSeconds;
 
     // --- Specialized Crustal Stratigraphy (per Voronoi column, explicit conserved masses) ---
     std::vector<double> basaltMassKilograms;
@@ -69,13 +68,10 @@ struct PlanetColumns {
     std::vector<double> mantleBuoyancyPotentialKelvin;
     std::vector<double> mantleVelocityEastMetersPerSecond;
     std::vector<double> mantleVelocityNorthMetersPerSecond;
-    std::vector<double> basalTractionEastPascals;
-    std::vector<double> basalTractionNorthPascals;
 
     // --- Decoupled Lithospheric Mechanics, Fracture & Plate Motion (position + time interface) ---
     std::vector<double> plateVelocityEastMetersPerSecond;
     std::vector<double> plateVelocityNorthMetersPerSecond;
-    std::vector<double> tectonicStressPascals;
     std::vector<double> strainRatePerSecond;
     std::vector<double> brittleDamage;
     std::vector<double> lithosphereFabric;
@@ -83,10 +79,6 @@ struct PlanetColumns {
     std::vector<double> slabPullForceNewtonsPerMeter;
     std::vector<double> slabPullDirectionEast;
     std::vector<double> slabPullDirectionNorth;
-
-    // --- Edge-Level Fracture History & Derived Boundary Damage Cache (size = grid->edges.size()) ---
-    std::vector<double> edgeFractureTimeSeconds;
-    std::vector<double> edgeDamage;
 
     // --- Authoritative Deep-Time Impact Crater Catalog (sub-resolution macro craters & mesoscale fluence) ---
     crustalImpacts::ImpactCraterCatalog impactCraters{};
