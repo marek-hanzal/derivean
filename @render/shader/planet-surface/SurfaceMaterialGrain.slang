@@ -34,13 +34,14 @@ float2 evaluateSteppedStratigraphicLedgeOneDimensional(float elevationMeters, fl
 SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
     float3 voxelCoordinates, uint2 originCells, float surfaceElevationMeters, float horizontalFootprintMeters,
     float verticalFootprintMeters, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float eyeDistanceMeters, float4 surfaceOpticalChannels, float mineralGrainScale
+    float eyeDistanceMeters, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure
 ) {
     SurfaceMicroReliefSample result;
     result.albedoTintMultiplier = float3(1.0, 1.0, 1.0);
     result.perturbedNormalUnit = surfaceNormalUnit;
     result.unresolvedNormalVariance = 0.0;
     result.snowCrystalSparkle = 0.0;
+    const UnpackedGeologicalStructure geological = unpackGeologicalStructure(geologicalStructure);
 
     const float wetness = saturate(surfaceOpticalChannels.y);
     const float exposedBedrockStrata = saturate(surfaceOpticalChannels.z);
@@ -175,19 +176,25 @@ SurfaceMicroReliefSample evaluateSurfaceMicroReliefAndStrata(
         const float3 mineralTint = float3(1.0 + 0.032 * chromaShift, 1.0 + 0.006 * chromaShift, 1.0 - 0.038 * chromaShift);
         strataAlbedoMultiplier = luminanceBand * mineralTint;
         const float beddedFabricLedgeBoost =
-            1.0 + 0.35 * evaluateBeddedRockFabricWeight(clampedGrainScale, surfaceOpticalChannels.x);
+            1.0 + 0.45 * max(geological.sedimentaryBeddingWeight,
+                             evaluateBeddedRockFabricWeight(clampedGrainScale, surfaceOpticalChannels.x));
         strataLedgeSlope *= strataWeight * beddedFabricLedgeBoost * (1.0 - 0.45 * wetness);
     }
 
     const RockCleavageReliefSample cleavageRelief = evaluateExposedBedrockCleavageRelief(
         biasedVoxelCell, voxelFraction, surfaceNormalUnit, radialUpUnit, effectiveFootprintMeters,
         effectiveVerticalFootprintMeters, eyeDistanceMeters, float4(surfaceOpticalChannels.xyz, snowIceCover),
-        clampedGrainScale, steepness, coarseNoiseValue, coarseNoiseGradient, mediumNoiseGradient, macroNoiseGradient);
-    combinedGradientChart += cleavageRelief.cleavageGradientChart;
-    unresolvedVariance += cleavageRelief.unresolvedCleavageVariance;
+        clampedGrainScale, steepness, coarseNoiseValue, coarseNoiseGradient, mediumNoiseGradient, macroNoiseGradient,
+        geological);
+    const EvaporitePolygonSample evaporitePolygons = evaluateEvaporiteSaltPolygons(
+        biasedVoxelCell, voxelFraction, effectiveFootprintMeters, eyeDistanceMeters, surfaceUpwardCosine,
+        geological.evaporitePolygonsWeight, snowIceCover, wetness);
+    combinedGradientChart += cleavageRelief.cleavageGradientChart + evaporitePolygons.ridgeGradientChart;
+    unresolvedVariance += cleavageRelief.unresolvedCleavageVariance + evaporitePolygons.unresolvedVariance;
 
     const float grainAlbedoScale = clamp(1.0 + 0.16 * signedAlbedoNoise * (1.0 - 0.55 * snowIceCover), 0.84, 1.16);
-    result.albedoTintMultiplier = grainAlbedoScale * strataAlbedoMultiplier * cleavageRelief.albedoMultiplier;
+    result.albedoTintMultiplier =
+        grainAlbedoScale * strataAlbedoMultiplier * cleavageRelief.albedoMultiplier * evaporitePolygons.albedoMultiplier;
     result.unresolvedNormalVariance = unresolvedVariance;
 
     // Project chart-space analytical gradient and horizontal strata ledge derivative onto surface tangent plane.

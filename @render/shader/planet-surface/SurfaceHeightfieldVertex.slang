@@ -10,6 +10,7 @@ struct HeightfieldStageLayout {
     float chunkEdgeMeters;
     float spacing;
     float radius;
+    float4 geologicalStructure;
 };
 
 struct HeightfieldCornerSample {
@@ -46,7 +47,7 @@ float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, Heigh
 
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,
     float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
-    float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale) {
+    float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -56,6 +57,7 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.matteAlbedoAndOcclusion = float4(matteAlbedo, 0.0);
     output.liquidWaterAndGrainScale = float2(liquidWaterFraction, mineralGrainScale);
     output.surfaceOpticalChannels = surfaceOpticalChannels;
+    output.geologicalStructure = geologicalStructure;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(temperatureKelvin), temperatureKelvin);
     return output;
@@ -99,6 +101,7 @@ HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, in
     layout.chunkEdgeMeters = chunk.z;
     layout.spacing = chunk.z / float(cellsPerChunkSide);
     layout.radius = radius;
+    layout.geologicalStructure = loadSurfaceGeometryWord(record + 1u);
     return layout;
 }
 

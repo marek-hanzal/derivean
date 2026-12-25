@@ -1,6 +1,5 @@
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 
-#include "chronology/constant/JulianTime.hpp"
 #include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
@@ -14,6 +13,7 @@
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/InternalSurfaceProcessTopography.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
+#include "surface-relief/fn/PopulateColumnLithologyProcessFields.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
@@ -141,8 +141,7 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
     processFields.referenceBaseElevationMeters = (hasSurfaceHydrosphere && wetAreaSum > 0.0)
                                                      ? (wetElevationAreaSum / wetAreaSum)
                                                      : (allAreaSum > 0.0 ? (allElevationAreaSum / allAreaSum) : 0.0);
-    processFields.cellSurfaceIronMassFraction.resize(cellCount, 0.0f);
-    processFields.cellBasaltFreshness.resize(cellCount, 0.0f);
+    detail::resizeColumnLithologyProcessFields(processFields, cellCount);
     processFields.cellTopographicReliefSlope.resize(cellCount, 0.0f);
     processFields.cellTopographicLaplacianPerMeter.resize(cellCount, 0.0f);
     processFields.cellDrainageAreaRatio.resize(cellCount, 1.0f);
@@ -154,23 +153,10 @@ void populateSurfaceProcessReliefFields(const planetRun::Snapshot& snapshot, boo
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto columnIndex = static_cast<std::uint32_t>(index);
-                const double basaltMass = std::max(0.0, columns->basaltMassKilograms[columnIndex]);
-                const double felsicMass = std::max(0.0, columns->felsicMassKilograms[columnIndex]);
-                const double ironMass = std::max(0.0, columns->surfaceIronMassKilograms[columnIndex]);
-                const double totalCrustMass = basaltMass + felsicMass + ironMass;
-                processFields.cellSurfaceIronMassFraction[columnIndex] =
-                    totalCrustMass > 0.0 ? static_cast<float>(std::clamp(ironMass / totalCrustMass, 0.0, 1.0)) : 0.0f;
-                constexpr double freshBasaltAgeLowerSeconds = 10.0e6 * simulation::chronology::secondsPerJulianYear;
-                constexpr double freshBasaltAgeUpperSeconds = 150.0e6 * simulation::chronology::secondsPerJulianYear;
-                const double basaltFreshness = (columnIndex < columns->crustAgeSeconds.size() &&
-                                                std::isfinite(columns->crustAgeSeconds[columnIndex]) &&
-                                                columns->crustAgeSeconds[columnIndex] >= 0.0)
-                                                   ? (1.0 - simulation::math::evaluateSmoothStep(
-                                                                freshBasaltAgeLowerSeconds, freshBasaltAgeUpperSeconds,
-                                                                columns->crustAgeSeconds[columnIndex]))
-                                                   : 0.0;
-                processFields.cellBasaltFreshness[columnIndex] =
-                    static_cast<float>(std::clamp(basaltFreshness, 0.0, 1.0));
+                const double cellAreaSquareMeters =
+                    columnIndex < grid.cellAreasSquareMeters.size() ? grid.cellAreasSquareMeters[columnIndex] : 0.0;
+                detail::populateColumnLithologyProcessFieldsForCell(*columns, cellAreaSquareMeters, columnIndex,
+                                                                    processFields);
                 processFields.cellTopographicReliefSlope[columnIndex] = detail::computeCellTopographicReliefSlope(
                     grid, dataInOut.cellElevationsMeters, dataInOut.meanSurfaceRadiusMeters, cellCount, columnIndex,
                     readSafeProcessVectorValue(processFields.deformation.topographicGradientEast, columnIndex, 0.0f),

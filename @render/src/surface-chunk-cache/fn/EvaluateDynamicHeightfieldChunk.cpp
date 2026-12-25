@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/SampleSurfaceChunkGeologicalStructure.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
@@ -68,9 +69,7 @@ bool canCacheDynamicContinuousHeightfield(const SurfaceRelief& relief, const Pla
     }
     if (planetary != nullptr && planetary->hasSurfaceGaps && chunk.z < 256.0f) {
         std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
-        if (chunkMayHavePlanetarySurfaceGaps(chunk, *planetary, explorer, radiusMeters, hintTriangleIndex)) {
-            return false;
-        }
+        return !chunkMayHavePlanetarySurfaceGaps(chunk, *planetary, explorer, radiusMeters, hintTriangleIndex);
     }
     return true;
 }
@@ -85,21 +84,20 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
     const bool isMagmaFlow = localFlow.fluidKind == SurfaceFlowFluidKind::Magma;
     const std::uint64_t planetaryCrustSeed =
         (isMagmaFlow && planetary != nullptr) ? derivePlanetaryBasaltCrustSeed(planetary->planetSeed) : 0U;
-    if (isMagmaFlow) {
-        baseOutput.continuousHeightfieldMagmaVertices.assign(continuousHeightfieldPaddedElevationCount,
-                                                             CachedDynamicMagmaHeightfieldVertex{});
-    } else {
-        baseOutput.continuousHeightfieldMagmaVertices.clear();
-    }
+    baseOutput.continuousHeightfieldMagmaVertices.assign(isMagmaFlow ? continuousHeightfieldPaddedElevationCount : 0U,
+                                                         CachedDynamicMagmaHeightfieldVertex{});
     baseOutput.hasAnyBlendedCell = false;
 
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
     PreparedHeightfieldRegionContext regionContext{};
     regionContext.spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     regionContext.originMeters = glm::dvec2{chunk.x, chunk.y};
+    baseOutput.geologicalStructureWord = neutralPackedGeologicalStructureWord();
     if (planetary != nullptr) {
         regionContext = prepareContinuousHeightfieldRegionContext(chunk, invalidDelaunayTriangleHint, *planetary,
                                                                   explorer, radiusMeters, regionalImpactCraters);
+        baseOutput.geologicalStructureWord = buildSurfaceChunkGeologicalStructureWord(
+            chunk, *planetary, explorer, radiusMeters, regionContext.hintTriangleIndex);
     }
 
     const bool includeDiagonalGhostCorners = !isMagmaFlow && (chunk.z <= maximumTranslucentWaterChunkMeters);
@@ -235,7 +233,8 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
         }
     }
 
-    commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
+    commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
+                                         base.geologicalStructureWord);
     if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid,
                                    &output.waterSurfaceHasDryShorelineVertex);

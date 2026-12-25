@@ -226,5 +226,17 @@ inline void evaluateCliffBenchAndTalus(double headMeters, const glm::dvec2& wall
         (0.45 + 0.55 * damage);
 }
 
+[[nodiscard]] inline bool isValidFluvialCanyonQuery(const FluvialCanyonQuery& query) noexcept {
+    return std::isfinite(query.preFluvialElevationMeters) && std::isfinite(query.surfaceTemperatureKelvin) &&
+           std::isfinite(query.liquidMassFraction) && std::isfinite(query.planetRadiusMeters) &&
+           query.planetRadiusMeters > 0.0 && std::isfinite(query.aggradableLocalTectonicMeters) &&
+           std::isfinite(query.aggradableLocalTectonicGradientEastNorth.x) &&
+           std::isfinite(query.aggradableLocalTectonicGradientEastNorth.y) &&
+           glm::dot(query.unitDirection, query.unitDirection) > 1.0e-12 &&
+           std::isfinite(query.preFluvialGradientEastNorth.x) && std::isfinite(query.preFluvialGradientEastNorth.y) &&
+           query.surfaceTemperatureKelvin < fluvialCanyon::moltenTemperatureUpperKelvin &&
+           query.liquidMassFraction < fluvialCanyon::moltenLiquidUpperFraction;
+}
+
 } // namespace detail::fluvial
 } // namespace derivean::engine::surfaceExplorer
