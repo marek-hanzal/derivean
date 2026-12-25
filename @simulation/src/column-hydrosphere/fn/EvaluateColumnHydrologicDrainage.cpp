@@ -80,6 +80,13 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
 
     bool hasActiveHydrology = false;
     if (atmosphereActive) {
+        const bool hasMatchingSurfaceWindField = surfaceWindField.windEastMetersPerSecond.size() == cellCount &&
+                                                 surfaceWindField.windNorthMetersPerSecond.size() == cellCount &&
+                                                 surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount;
+        const columnClimate::TwoDimensionalSurfaceWindField emptySurfaceWindField{};
+        const columnClimate::TwoDimensionalSurfaceWindField& activeSurfaceWindField =
+            hasMatchingSurfaceWindField ? surfaceWindField : emptySurfaceWindField;
+
         const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
             grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, referenceEvaporationTemperatureKelvin,
             workQueue);
@@ -108,8 +115,8 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
                                            ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
                                            : 0.0;
             const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
-                baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
-                columns.parameters.uniformInsolationControl);
+                baseAerodynamicWindFactor, activeSurfaceWindField, cellIndex,
+                columns.waterMassKilograms[cellIndex] > 0.0, columns.parameters.uniformInsolationControl);
             const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
                 columns.surfaceTemperatureKelvin[cellIndex], seaIceCover, localAerodynamicWindFactor,
                 referenceSaturationPressure);
@@ -148,7 +155,8 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
                     }
                 }
                 const auto moistureTransport = columnClimate::evaluateAdvectiveMoistureTransport(
-                    columns, surfaceWindField, columns.elevationMeters, subBoilingMask, evaporativeMassFlux, workQueue);
+                    columns, activeSurfaceWindField, columns.elevationMeters, subBoilingMask, evaporativeMassFlux,
+                    workQueue);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     if (subBoilingMask[cellIndex] == 0U) {
                         continue;

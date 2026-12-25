@@ -115,9 +115,22 @@ DiagnosticSurfaceLayerData buildAridityDiagnosticLayer(const SurfaceProcessRelie
     }
     layer.minimumValue = minimumObserved;
     layer.maximumValue = maximumObserved;
+    if (!(maximumObserved > 1.0e-9)) {
+        return layer;
+    }
     const double minimumLog = std::log10(1.0 + minimumObserved);
     const double maximumLog = std::log10(1.0 + std::max(maximumObserved, minimumObserved));
     const double inverseLogSpan = (maximumLog - minimumLog) > 1.0e-12 ? (1.0 / (maximumLog - minimumLog)) : 0.0;
+    if (inverseLogSpan > 0.0) {
+        const std::size_t swatchCount = layer.legendSwatchColors.size();
+        for (std::size_t swatchIndex = 0U; swatchIndex < swatchCount; ++swatchIndex) {
+            const double fraction = static_cast<double>(swatchIndex) / static_cast<double>(swatchCount - 1U);
+            const double swatchValue = minimumObserved + fraction * (maximumObserved - minimumObserved);
+            const double normalized =
+                std::clamp((std::log10(1.0 + swatchValue) - minimumLog) * inverseLogSpan, 0.0, 1.0);
+            layer.legendSwatchColors[swatchIndex] = detail::sampleColorStops(stops, normalized);
+        }
+    }
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double value = clampedAridity[cellIndex];
         const double normalized =

@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, sandstone bridge eviction, and climate/lithology
-// diagnostic layer test suite (339 lines).
+// diagnostic layer test suite (545 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -8,21 +8,30 @@
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
+#include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
+#include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
+#include "surface-relief/fn/ClimateLithologyDiagnosticPalettes.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-rock-formations/fn/InternalRockFormationGeologicalStructure.hpp"
 #include "surface-rock-formations/fn/InternalSandstoneRockCityColumns.hpp"
+#include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <glm/geometric.hpp>
 #include <memory>
+#include <numbers>
 #include <stop_token>
 #include <type_traits>
+#include <vector>
 
 namespace derivean::engine::test {
 namespace {
@@ -176,13 +185,106 @@ namespace {
                      precipitationLayer.maximumValue);
         return false;
     }
+
+    // Verify uniform-zero vacuum aridity returns neutral zero stop (stops.front()) rather than mid-ramp ochre,
+    // and logarithmic aridity legend swatches match the exact logarithmic cell color mapping at linear midpoint.
+    surfaceExplorer::SurfaceProcessReliefFields vacuumProcessFields{};
+    vacuumProcessFields.drainage.budykoAridityIndex.assign(3U, 0.0f);
+    const auto vacuumAridityLayer = surfaceExplorer::buildAridityDiagnosticLayer(&vacuumProcessFields, 3U);
+    const glm::vec3 zeroAridityStop = surfaceExplorer::detail::aridityPaletteStops.front();
+    const bool vacuumUsesZeroStop =
+        vacuumAridityLayer.colorsAndScalars.size() == 3U &&
+        glm::length(glm::vec3{vacuumAridityLayer.colorsAndScalars[0U]} - zeroAridityStop) < 1.0e-5f &&
+        glm::length(glm::vec3{vacuumAridityLayer.colorsAndScalars[1U]} - zeroAridityStop) < 1.0e-5f;
+
+    surfaceExplorer::SurfaceProcessReliefFields gradedProcessFields{};
+    gradedProcessFields.drainage.budykoAridityIndex = {0.0f, 4.0f, 6.0f, 10.0f};
+    const auto gradedAridityLayer = surfaceExplorer::buildAridityDiagnosticLayer(&gradedProcessFields, 4U);
+    // With 16 legend swatches (indices 0..15), indices 6 and 9 sit at exact linear fractions 6/15 = 0.4 -> 4.0
+    // and 9/15 = 0.6 -> 6.0 over [0, 10], matching the logarithmic cell color mapping for cells 1 and 2.
+    const glm::vec3 lowerMiddleCellColor{gradedAridityLayer.colorsAndScalars[1U]};
+    const glm::vec3 upperMiddleCellColor{gradedAridityLayer.colorsAndScalars[2U]};
+    const glm::vec3 lowerMiddleSwatchColor = gradedAridityLayer.legendSwatchColors[6U];
+    const glm::vec3 upperMiddleSwatchColor = gradedAridityLayer.legendSwatchColors[9U];
+    const bool midpointLegendMatchesCell = glm::length(lowerMiddleSwatchColor - lowerMiddleCellColor) < 1.0e-5f &&
+                                           glm::length(upperMiddleSwatchColor - upperMiddleCellColor) < 1.0e-5f;
+    if (!vacuumUsesZeroStop || !midpointLegendMatchesCell) {
+        std::fprintf(stderr,
+                     "[FAIL] CausalAttributionAndReliefSharingTests: aridity zero/legend swatch contract failed "
+                     "(vacuumZero=%d lowerDifference=%.5f upperDifference=%.5f)\n",
+                     vacuumUsesZeroStop ? 1 : 0,
+                     static_cast<double>(glm::length(lowerMiddleSwatchColor - lowerMiddleCellColor)),
+                     static_cast<double>(glm::length(upperMiddleSwatchColor - upperMiddleCellColor)));
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool checkPolarVelocityTransportAndEvaporiteGating() {
+    // 1. Symmetric polar triangle around +Y pole carrying uniform 3D cross-polar velocity (1, 0, 0) m/s.
+    // Naive scalar East/North averaging cancels to (0, 0); Levi-Civita parallel transport preserves exact speed.
+    constexpr double colatitudeRadians = 2.0 * (std::numbers::pi / 180.0);
+    const double sineColatitude = std::sin(colatitudeRadians);
+    const double cosineColatitude = std::cos(colatitudeRadians);
+    std::vector<core::Vector3Double> polarDirections(3U);
+    std::vector<double> velocityEast(3U, 0.0);
+    std::vector<double> velocityNorth(3U, 0.0);
+    const core::Vector3Double crossPolarFlow{1.0, 0.0, 0.0};
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const double azimuth = static_cast<double>(corner) * (2.0 * std::numbers::pi / 3.0);
+        const core::Vector3Double normal{sineColatitude * std::cos(azimuth), cosineColatitude,
+                                         sineColatitude * std::sin(azimuth)};
+        polarDirections[corner] = normal;
+        core::Vector3Double eastTangent{};
+        core::Vector3Double northTangent{};
+        core::computeLocalEastNorthTangents(normal, eastTangent, northTangent);
+        const core::Vector3Double tangentFlow = core::subtractVectors(
+            crossPolarFlow, core::scaleVector(normal, core::computeDotProduct(crossPolarFlow, normal)));
+        velocityEast[corner] = core::computeDotProduct(tangentFlow, eastTangent);
+        velocityNorth[corner] = core::computeDotProduct(tangentFlow, northTangent);
+    }
+    const std::array<std::uint32_t, 3U> vertices{0U, 1U, 2U};
+    const std::array<double, 3U> equalWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    const double naiveEast = (velocityEast[0U] + velocityEast[1U] + velocityEast[2U]) / 3.0;
+    const double naiveNorth = (velocityNorth[0U] + velocityNorth[1U] + velocityNorth[2U]) / 3.0;
+    const auto transported = planetView::detail::interpolateSphericalTangentVector(
+        velocityEast, velocityNorth, polarDirections, vertices, equalWeights, glm::dvec3{0.0, 1.0, 0.0});
+    const double transportedSpeed = std::hypot(transported.east, transported.north);
+    if (!(std::hypot(naiveEast, naiveNorth) < 1.0e-3) || std::abs(transportedSpeed - 1.0) > 5.0e-3) {
+        std::fprintf(stderr,
+                     "[FAIL] CausalAttributionAndReliefSharingTests: polar velocity transport failed "
+                     "(naive=%.4f transported=%.4f)\n",
+                     std::hypot(naiveEast, naiveNorth), transportedSpeed);
+        return false;
+    }
+
+    // 2. Rock-formation geological structure must gate evaporitePolygonsWeight strictly on evaporiteThicknessMeters.
+    surfaceExplorer::SurfaceProcessPointSample unevolvedPlayaProcess{};
+    unevolvedPlayaProcess.closedBasinEvaporiteIndex = 0.95f;
+    unevolvedPlayaProcess.evaporiteThicknessMeters = 0.0f;
+    surfaceRockFormations::RockFormationTileMesh unevolvedMesh{};
+    surfaceRockFormations::detail::populateRockFormationTileGeologicalStructure(unevolvedPlayaProcess, {1.0, 0.0},
+                                                                                unevolvedMesh);
+    auto evolvedPlayaProcess = unevolvedPlayaProcess;
+    evolvedPlayaProcess.evaporiteThicknessMeters = 4.0f;
+    surfaceRockFormations::RockFormationTileMesh evolvedMesh{};
+    surfaceRockFormations::detail::populateRockFormationTileGeologicalStructure(evolvedPlayaProcess, {1.0, 0.0},
+                                                                                evolvedMesh);
+    if (unevolvedMesh.evaporitePolygonsWeight != 0.0f || evolvedMesh.evaporitePolygonsWeight != 1.0f) {
+        std::fprintf(stderr,
+                     "[FAIL] CausalAttributionAndReliefSharingTests: evaporitePolygonsWeight gating failed "
+                     "(unevolved=%.3f evolved=%.3f)\n",
+                     static_cast<double>(unevolvedMesh.evaporitePolygonsWeight),
+                     static_cast<double>(evolvedMesh.evaporitePolygonsWeight));
+        return false;
+    }
     return true;
 }
 
 } // namespace
 
 bool checkCausalAttributionAndReliefSharing() {
-    if (!checkSandstoneBridgeFarthestEviction()) {
+    if (!checkSandstoneBridgeFarthestEviction() || !checkPolarVelocityTransportAndEvaporiteGating()) {
         return false;
     }
 
@@ -262,78 +364,182 @@ bool checkCausalAttributionAndReliefSharing() {
     planetRun::Snapshot snapshot = baseSnapshot;
     snapshot.sample = sampleCopy;
 
-    // 1. Verify zero-copy shared ownership between AuthoritativeCrustalReliefData, PlanetarySurfaceRelief, and catalog.
-    const auto extracted = surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
-    const auto preparedRelief = surfaceExplorer::prepareSurfaceRelief(snapshot);
-    if (!extracted || !preparedRelief || !preparedRelief->planetaryCells) {
-        std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: relief preparation failed\n");
-        return false;
-    }
-    const auto& sharedPlanetary = *preparedRelief->planetaryCells;
-    const bool zeroCopyShared =
-        preparedRelief->planetaryCells.get() == &extracted->relief &&
-        sharedPlanetary.cellElevationsMeters.data() == extracted->relief.cellElevationsMeters.data() &&
-        sharedPlanetary.hydrosphere.cellWaterDepthMeters.data() ==
-            extracted->relief.hydrosphere.cellWaterDepthMeters.data() &&
-        sharedPlanetary.processFields.deformation.signedConvergencePerSecond.data() ==
-            extracted->relief.processFields.deformation.signedConvergencePerSecond.data() &&
-        sharedPlanetary.impactCatalog.get() == &columns->impactCraters;
-    if (!zeroCopyShared) {
-        std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: zero-copy pointer sharing check failed\n");
-        return false;
+    // 1. Verify zero-copy shared ownership between AuthoritativeCrustalReliefData, PlanetarySurfaceRelief, and catalog,
+    //    cache key sensitivity to elapsedSeconds / meanSurfaceRadiusMeters, and immediate weak release on drop.
+    std::weak_ptr<const surfaceExplorer::AuthoritativeCrustalReliefData> weakExtracted;
+    {
+        const auto extracted = surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+        weakExtracted = extracted;
+        const auto preparedRelief = surfaceExplorer::prepareSurfaceRelief(snapshot);
+        if (!extracted || !preparedRelief || !preparedRelief->planetaryCells) {
+            std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: relief preparation failed\n");
+            return false;
+        }
+        const auto& sharedPlanetary = *preparedRelief->planetaryCells;
+        const bool zeroCopyShared =
+            preparedRelief->planetaryCells.get() == &extracted->relief &&
+            sharedPlanetary.cellElevationsMeters.data() == extracted->relief.cellElevationsMeters.data() &&
+            sharedPlanetary.hydrosphere.cellWaterDepthMeters.data() ==
+                extracted->relief.hydrosphere.cellWaterDepthMeters.data() &&
+            sharedPlanetary.processFields.deformation.signedConvergencePerSecond.data() ==
+                extracted->relief.processFields.deformation.signedConvergencePerSecond.data() &&
+            sharedPlanetary.impactCatalog.get() == &columns->impactCraters;
+        if (!zeroCopyShared) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: zero-copy pointer sharing check failed\n");
+            return false;
+        }
+
+        planetRun::Snapshot radiusShiftedSnapshot = snapshot;
+        radiusShiftedSnapshot.reference.meanSurfaceRadiusMeters = columns->parameters.referenceRadiusMeters + 500.0;
+        const auto radiusShiftedExtracted =
+            surfaceExplorer::acquireAuthoritativeCrustalReliefData(radiusShiftedSnapshot);
+        auto timeShiftedSample = std::make_shared<std::remove_cvref_t<decltype(*snapshot.sample)>>(*snapshot.sample);
+        timeShiftedSample->time.elapsedSeconds = simulation::time::ExactSeconds{1'000'000LL};
+        planetRun::Snapshot timeShiftedSnapshot = snapshot;
+        timeShiftedSnapshot.sample = timeShiftedSample;
+        const auto timeShiftedExtracted = surfaceExplorer::acquireAuthoritativeCrustalReliefData(timeShiftedSnapshot);
+        if (!radiusShiftedExtracted || radiusShiftedExtracted.get() == extracted.get() || !timeShiftedExtracted ||
+            timeShiftedExtracted.get() == extracted.get()) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: relief cache ignored radius or time key\n");
+            return false;
+        }
+
+        // 2. Verify first-class causal point attribution on land, ocean, dry coastal boundary, core, and vacuum.
+        const double referenceRadius = columns->parameters.referenceRadiusMeters;
+        const core::Vector3Double landSurfacePoint = core::scaleVector(
+            grid.cellDirections[landCell], referenceRadius + columns->elevationMeters[landCell] - 5.0);
+        const core::Vector3Double oceanSurfacePoint = core::scaleVector(
+            grid.cellDirections[oceanCell], referenceRadius + columns->elevationMeters[oceanCell] - 5.0);
+        const auto landReading = planetView::inspectPosition(snapshot, landSurfacePoint);
+        const auto oceanReading = planetView::inspectPosition(snapshot, oceanSurfacePoint);
+        const auto coreReading = planetView::inspectPosition(snapshot, core::Vector3Double{0.0, 0.0, 0.0});
+        const auto vacuumReading = planetView::inspectPosition(
+            snapshot, core::scaleVector(grid.cellDirections[landCell], referenceRadius + 2.0e6));
+
+        if (!landReading.occupied || !landReading.surfaceAttribution || !oceanReading.occupied ||
+            !oceanReading.surfaceAttribution || coreReading.surfaceAttribution.has_value() || vacuumReading.occupied ||
+            vacuumReading.surfaceAttribution.has_value()) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: attribution presence contract failed\n");
+            return false;
+        }
+        const auto& land = *landReading.surfaceAttribution;
+        const auto& ocean = *oceanReading.surfaceAttribution;
+        const double summedStageDelta = land.tectonicReliefDeltaMeters + land.fluvialReliefDeltaMeters +
+                                        land.glacialVolcanicReliefDeltaMeters + land.coastalAeolianReliefDeltaMeters;
+        const bool landValuesMatch = allCausalFieldsFinite(land) && allCausalFieldsFinite(ocean) &&
+                                     std::abs(land.macroElevationMeters - 850.0) < 1.0e-3 &&
+                                     std::abs(land.flexuralDeflectionMeters - 140.0) < 1.0e-3 &&
+                                     std::abs(land.multiscaleReliefDeltaMeters - summedStageDelta) < 1.0e-6 &&
+                                     std::abs(land.coarseSiliciclasticThicknessMeters - 180.0) < 1.0e-2 &&
+                                     std::abs(land.fineSiliciclasticThicknessMeters - 90.0) < 1.0e-2 &&
+                                     std::abs(land.carbonateThicknessMeters - 50.0) < 1.0e-2 &&
+                                     std::abs(land.evaporiteThicknessMeters - 3.5) < 1.0e-3 &&
+                                     std::abs(land.sedimentLithificationFraction - 0.85) < 1.0e-3 &&
+                                     std::abs(land.maficVolcanicEdificeThicknessMeters - 1'200.0) < 1.0e-2 &&
+                                     std::abs(land.felsicVolcanicEdificeThicknessMeters - 650.0) < 1.0e-2 &&
+                                     std::abs(land.glacialErosionDepthMeters - 420.0) < 1.0e-2 &&
+                                     std::abs(land.plateSpeedMetersPerSecond - 5.0e-9) < 1.0e-12 &&
+                                     std::abs(land.impactFluencePerSquareKilometer - 1.25) < 1.0e-3 &&
+                                     std::abs(land.impactBurialDepthMeters - 12.0) < 1.0e-3 &&
+                                     land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
+                                     std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
+                                     land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 &&
+                                     land.surfaceRoughness <= 1.0;
+        if (!landValuesMatch) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: land/ocean causal value mismatch "
+                         "(macro=%.2f flex=%.2f coarse=%.2f waterOcean=%.1f iceOcean=%.2f)\n",
+                         land.macroElevationMeters, land.flexuralDeflectionMeters,
+                         land.coarseSiliciclasticThicknessMeters, ocean.waterDepthMeters, ocean.surfaceIceFraction);
+            return false;
+        }
+
+        // 3. Verify dry coastal point on a mixed land/ocean triangle reports strictly zero wave/ocean circulation
+        // fields
+        //    and submerged coastal point on the same triangle is not diluted by the dry land vertex.
+        bool verifiedDryCoastalGating = false;
+        const auto& waveHeights = extracted->relief.hydrosphere.cellOceanSignificantWaveHeightMeters;
+        for (const auto& triangle : grid.triangles) {
+            std::uint32_t dryCornerCell = 0U;
+            std::uint32_t dryCount = 0U;
+            std::array<std::uint32_t, 2U> oceanCorners{};
+            std::size_t oceanCount = 0U;
+            for (const std::uint32_t cornerCell : triangle.vertexIndices) {
+                if (columns->waterMassKilograms[cornerCell] == 0.0) {
+                    dryCornerCell = cornerCell;
+                    ++dryCount;
+                } else if (oceanCount < oceanCorners.size()) {
+                    oceanCorners[oceanCount++] = cornerCell;
+                }
+            }
+            if (dryCount != 1U || oceanCount != 2U) {
+                continue;
+            }
+            const double firstWaveMeters =
+                oceanCorners[0U] < waveHeights.size() ? static_cast<double>(waveHeights[oceanCorners[0U]]) : 0.0;
+            const double secondWaveMeters =
+                oceanCorners[1U] < waveHeights.size() ? static_cast<double>(waveHeights[oceanCorners[1U]]) : 0.0;
+            if (!(firstWaveMeters > 0.01 && secondWaveMeters > 0.01)) {
+                continue;
+            }
+            const core::Vector3Double dryCoastalDirection = core::normalizeVector(
+                core::addVectors(core::scaleVector(grid.cellDirections[dryCornerCell], 0.85),
+                                 core::addVectors(core::scaleVector(grid.cellDirections[oceanCorners[0U]], 0.075),
+                                                  core::scaleVector(grid.cellDirections[oceanCorners[1U]], 0.075))));
+            const auto dryCoastal = planetView::buildSurfaceCausalAttribution(snapshot, dryCoastalDirection);
+            if (!dryCoastal || dryCoastal->waterDepthMeters != 0.0 || dryCoastal->significantWaveHeightMeters != 0.0 ||
+                dryCoastal->oceanVelocityEastMetersPerSecond != 0.0 ||
+                dryCoastal->oceanVelocityNorthMetersPerSecond != 0.0 ||
+                dryCoastal->ekmanUpwellingVelocityMetersPerSecond != 0.0 ||
+                dryCoastal->oceanHeatConvergenceWattsPerSquareMeter != 0.0) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: dry coastal ocean leakage "
+                             "(depth=%.2f wave=%.3f east=%.4f north=%.4f ekman=%.3e heat=%.2f)\n",
+                             dryCoastal ? dryCoastal->waterDepthMeters : -1.0,
+                             dryCoastal ? dryCoastal->significantWaveHeightMeters : -1.0,
+                             dryCoastal ? dryCoastal->oceanVelocityEastMetersPerSecond : -1.0,
+                             dryCoastal ? dryCoastal->oceanVelocityNorthMetersPerSecond : -1.0,
+                             dryCoastal ? dryCoastal->ekmanUpwellingVelocityMetersPerSecond : -1.0,
+                             dryCoastal ? dryCoastal->oceanHeatConvergenceWattsPerSquareMeter : -1.0);
+                return false;
+            }
+            const core::Vector3Double wetCoastalDirection = core::normalizeVector(
+                core::addVectors(core::scaleVector(grid.cellDirections[dryCornerCell], 0.40),
+                                 core::addVectors(core::scaleVector(grid.cellDirections[oceanCorners[0U]], 0.30),
+                                                  core::scaleVector(grid.cellDirections[oceanCorners[1U]], 0.30))));
+            const auto wetCoastal = planetView::buildSurfaceCausalAttribution(snapshot, wetCoastalDirection);
+            const double minimumOceanWave = std::min(firstWaveMeters, secondWaveMeters);
+            if (!wetCoastal || !(wetCoastal->waterDepthMeters > 0.0) ||
+                !(wetCoastal->significantWaveHeightMeters >= minimumOceanWave * 0.99)) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: submerged coastal wave diluted by land "
+                             "(depth=%.2f wave=%.3f minCornerWave=%.3f)\n",
+                             wetCoastal ? wetCoastal->waterDepthMeters : -1.0,
+                             wetCoastal ? wetCoastal->significantWaveHeightMeters : -1.0, minimumOceanWave);
+                return false;
+            }
+            verifiedDryCoastalGating = true;
+            break;
+        }
+        if (!verifiedDryCoastalGating) {
+            std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: no mixed coastal triangle found\n");
+            return false;
+        }
+
+        if (!checkDiagnosticLayers(*columns, extracted->relief.processFields, landCell, oceanCell)) {
+            return false;
+        }
     }
 
-    // 2. Verify first-class causal point attribution on land, ocean, core, and vacuum.
-    const double referenceRadius = columns->parameters.referenceRadiusMeters;
-    const core::Vector3Double landSurfacePoint =
-        core::scaleVector(grid.cellDirections[landCell], referenceRadius + columns->elevationMeters[landCell] - 5.0);
-    const core::Vector3Double oceanSurfacePoint =
-        core::scaleVector(grid.cellDirections[oceanCell], referenceRadius + columns->elevationMeters[oceanCell] - 5.0);
-    const auto landReading = planetView::inspectPosition(snapshot, landSurfacePoint);
-    const auto oceanReading = planetView::inspectPosition(snapshot, oceanSurfacePoint);
-    const auto coreReading = planetView::inspectPosition(snapshot, core::Vector3Double{0.0, 0.0, 0.0});
-    const auto vacuumReading = planetView::inspectPosition(
-        snapshot, core::scaleVector(grid.cellDirections[landCell], referenceRadius + 2.0e6));
-
-    if (!landReading.occupied || !landReading.surfaceAttribution || !oceanReading.occupied ||
-        !oceanReading.surfaceAttribution || coreReading.surfaceAttribution.has_value() || vacuumReading.occupied ||
-        vacuumReading.surfaceAttribution.has_value()) {
-        std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: attribution presence contract failed\n");
-        return false;
-    }
-    const auto& land = *landReading.surfaceAttribution;
-    const auto& ocean = *oceanReading.surfaceAttribution;
-    const double summedStageDelta = land.tectonicReliefDeltaMeters + land.fluvialReliefDeltaMeters +
-                                    land.glacialVolcanicReliefDeltaMeters + land.coastalAeolianReliefDeltaMeters;
-    const bool landValuesMatch = allCausalFieldsFinite(land) && allCausalFieldsFinite(ocean) &&
-                                 std::abs(land.macroElevationMeters - 850.0) < 1.0e-3 &&
-                                 std::abs(land.flexuralDeflectionMeters - 140.0) < 1.0e-3 &&
-                                 std::abs(land.multiscaleReliefDeltaMeters - summedStageDelta) < 1.0e-6 &&
-                                 std::abs(land.coarseSiliciclasticThicknessMeters - 180.0) < 1.0e-2 &&
-                                 std::abs(land.fineSiliciclasticThicknessMeters - 90.0) < 1.0e-2 &&
-                                 std::abs(land.carbonateThicknessMeters - 50.0) < 1.0e-2 &&
-                                 std::abs(land.evaporiteThicknessMeters - 3.5) < 1.0e-3 &&
-                                 std::abs(land.sedimentLithificationFraction - 0.85) < 1.0e-3 &&
-                                 std::abs(land.maficVolcanicEdificeThicknessMeters - 1'200.0) < 1.0e-2 &&
-                                 std::abs(land.felsicVolcanicEdificeThicknessMeters - 650.0) < 1.0e-2 &&
-                                 std::abs(land.glacialErosionDepthMeters - 420.0) < 1.0e-2 &&
-                                 std::abs(land.plateSpeedMetersPerSecond - 5.0e-9) < 1.0e-12 &&
-                                 std::abs(land.impactFluencePerSquareKilometer - 1.25) < 1.0e-3 &&
-                                 std::abs(land.impactBurialDepthMeters - 12.0) < 1.0e-3 &&
-                                 land.waterDepthMeters == 0.0 && ocean.waterDepthMeters > 2'100.0 &&
-                                 std::abs(ocean.surfaceIceFraction - 0.60) < 1.0e-3 && land.matteAlbedoRed >= 0.0 &&
-                                 land.matteAlbedoRed <= 1.0 && land.surfaceRoughness >= 0.0 &&
-                                 land.surfaceRoughness <= 1.0;
-    if (!landValuesMatch) {
+    if (!weakExtracted.expired()) {
         std::fprintf(stderr,
-                     "[FAIL] CausalAttributionAndReliefSharingTests: land/ocean causal value mismatch "
-                     "(macro=%.2f flex=%.2f coarse=%.2f waterOcean=%.1f iceOcean=%.2f)\n",
-                     land.macroElevationMeters, land.flexuralDeflectionMeters, land.coarseSiliciclasticThicknessMeters,
-                     ocean.waterDepthMeters, ocean.surfaceIceFraction);
+                     "[FAIL] CausalAttributionAndReliefSharingTests: relief cache strongly pinned stale relief\n");
         return false;
     }
-
-    return checkDiagnosticLayers(*columns, extracted->relief.processFields, landCell, oceanCell);
+    return true;
 }
 
 } // namespace derivean::engine::test

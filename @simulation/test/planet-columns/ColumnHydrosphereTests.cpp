@@ -1,4 +1,4 @@
-// Cohesive Slice H1 verification suite (2,192 lines): validates IAPWS-95 boiling curve, exact Barnes-Callaghan-Wickert
+// Cohesive Slice H1 verification suite (2,230 lines): validates IAPWS-95 boiling curve, exact Barnes-Callaghan-Wickert
 // (2020, 2021) spherical Fill-Spill-Merge disconnected basins, dry sub-zero basins (zero elevation <= 0 water cheats) &
 // subaerial aeolian exposure, exact saddle overflow & basin merge (including k >= 3 saddles, nested sub-basins, global
 // ocean, coupled Airy isostasy, trace 100 kg precision & flat plateaus), molten/supercritical vacuum & local pit
@@ -2024,10 +2024,10 @@ int runColumnHydrosphereCoreTests() {
                        bitwiseFloatVectorEqual(first.equilibriumGlacierFraction, second.equilibriumGlacierFraction);
             };
 
-            double maximumEarlyVsPresentPrecipitationDifference = 0.0;
+            double maximumEarlyVersusPresentPrecipitationDifference = 0.0;
             for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                maximumEarlyVsPresentPrecipitationDifference = std::max(
-                    maximumEarlyVsPresentPrecipitationDifference,
+                maximumEarlyVersusPresentPrecipitationDifference = std::max(
+                    maximumEarlyVersusPresentPrecipitationDifference,
                     std::abs(
                         static_cast<double>(earlyDrainageConvenience.grossPrecipitationMetersPerSecond[cellIndex]) -
                         static_cast<double>(presentDrainageConvenience.grossPrecipitationMetersPerSecond[cellIndex])));
@@ -2048,18 +2048,18 @@ int runColumnHydrosphereCoreTests() {
                 std::memcmp(&oceanWavesPrecomputed.airToWaterDensityRatio,
                             &oceanWavesConvenience.airToWaterDensityRatio, sizeof(double)) == 0;
 
-            const auto surfaceWindPrecomputedTwoArg =
+            const auto surfaceWindPrecomputedSerial =
                 columnHydrosphere::evaluatePlanetarySurfaceWindField(columns, earlyWindField);
             const auto surfaceWindPrecomputedParallel =
                 columnHydrosphere::evaluatePlanetarySurfaceWindField(columns, earlyWindField, &workQueue);
             const auto surfaceWindConvenience =
                 columnHydrosphere::evaluatePlanetarySurfaceWindField(columns, earlyEpochSeconds, &workQueue);
             const bool surfaceWindBitwiseEqual =
-                bitwiseFloatVectorEqual(surfaceWindPrecomputedTwoArg.windEastMetersPerSecond,
+                bitwiseFloatVectorEqual(surfaceWindPrecomputedSerial.windEastMetersPerSecond,
                                         surfaceWindConvenience.windEastMetersPerSecond) &&
-                bitwiseFloatVectorEqual(surfaceWindPrecomputedTwoArg.windNorthMetersPerSecond,
+                bitwiseFloatVectorEqual(surfaceWindPrecomputedSerial.windNorthMetersPerSecond,
                                         surfaceWindConvenience.windNorthMetersPerSecond) &&
-                bitwiseFloatVectorEqual(surfaceWindPrecomputedTwoArg.windSpeedTenMetersPerSecond,
+                bitwiseFloatVectorEqual(surfaceWindPrecomputedSerial.windSpeedTenMetersPerSecond,
                                         surfaceWindConvenience.windSpeedTenMetersPerSecond) &&
                 bitwiseFloatVectorEqual(surfaceWindPrecomputedParallel.windEastMetersPerSecond,
                                         surfaceWindConvenience.windEastMetersPerSecond) &&
@@ -2067,7 +2067,7 @@ int runColumnHydrosphereCoreTests() {
                                         surfaceWindConvenience.windNorthMetersPerSecond) &&
                 bitwiseFloatVectorEqual(surfaceWindPrecomputedParallel.windSpeedTenMetersPerSecond,
                                         surfaceWindConvenience.windSpeedTenMetersPerSecond) &&
-                std::memcmp(&surfaceWindPrecomputedTwoArg.referenceOceanWindSpeedMetersPerSecond,
+                std::memcmp(&surfaceWindPrecomputedSerial.referenceOceanWindSpeedMetersPerSecond,
                             &surfaceWindConvenience.referenceOceanWindSpeedMetersPerSecond, sizeof(double)) == 0;
 
             requireSimulationCondition(
@@ -2077,11 +2077,49 @@ int runColumnHydrosphereCoreTests() {
                     drainageSnapshotsBitwiseEqual(presentDrainageConvenience, defaultDrainageConvenience) &&
                     earlyWindField.referenceOceanWindSpeedMetersPerSecond <
                         presentWindField.referenceOceanWindSpeedMetersPerSecond &&
-                    maximumEarlyVsPresentPrecipitationDifference > 1.0e-11 && oceanWavesBitwiseEqual &&
+                    maximumEarlyVersusPresentPrecipitationDifference > 1.0e-11 && oceanWavesBitwiseEqual &&
                     oceanWavesPrecomputed.hasAnyWindWaves && surfaceWindBitwiseEqual,
                 "Precomputed TwoDimensionalSurfaceWindField overloads for hydrologic drainage, ocean wind/fetch, and "
-                "surface wind match elapsedSeconds convenience overloads bit-for-bit and respond to early vs present "
-                "epoch");
+                "surface wind match elapsedSeconds convenience overloads bit-for-bit and respond to early versus "
+                "present epoch");
+
+            // Guard checks: vacuum planet and mismatched wind grids must yield zero wind vectors & metadata on
+            // evaluatePlanetarySurfaceWindField and fall back to empty wind cleanly in
+            // evaluateColumnHydrologicDrainage.
+            auto vacuumColumns = columns;
+            vacuumColumns.parameters.enableAtmosphere = false;
+            const auto vacuumSurfaceWind =
+                columnHydrosphere::evaluatePlanetarySurfaceWindField(vacuumColumns, presentWindField, &workQueue);
+            auto mismatchedWindField = presentWindField;
+            mismatchedWindField.windNorthMetersPerSecond.pop_back();
+            for (double& speed : mismatchedWindField.windSpeedTenMetersPerSecond) {
+                speed *= 5.0;
+            }
+            const auto mismatchedSurfaceWind =
+                columnHydrosphere::evaluatePlanetarySurfaceWindField(columns, mismatchedWindField, &workQueue);
+            const auto isZeroWindField = [cellCount](const columnHydrosphere::PlanetarySurfaceWindField& field) {
+                const auto allZero = [](const std::vector<float>& values) {
+                    return std::ranges::all_of(values, [](float value) noexcept {
+                        return value == 0.0F;
+                    });
+                };
+                return field.windEastMetersPerSecond.size() == cellCount &&
+                       field.windNorthMetersPerSecond.size() == cellCount &&
+                       field.windSpeedTenMetersPerSecond.size() == cellCount &&
+                       field.meanSurfaceTemperatureKelvin == 0.0 &&
+                       field.referenceLandWindSpeedMetersPerSecond == 0.0 &&
+                       field.referenceOceanWindSpeedMetersPerSecond == 0.0 && allZero(field.windEastMetersPerSecond) &&
+                       allZero(field.windNorthMetersPerSecond) && allZero(field.windSpeedTenMetersPerSecond);
+            };
+            const auto mismatchedDrainage =
+                columnHydrosphere::evaluateColumnHydrologicDrainage(columns, mismatchedWindField, &workQueue);
+            const auto emptyWindDrainage = columnHydrosphere::evaluateColumnHydrologicDrainage(
+                columns, columnClimate::TwoDimensionalSurfaceWindField{}, &workQueue);
+            requireSimulationCondition(
+                failures,
+                isZeroWindField(vacuumSurfaceWind) && isZeroWindField(mismatchedSurfaceWind) &&
+                    drainageSnapshotsBitwiseEqual(mismatchedDrainage, emptyWindDrainage),
+                "Precomputed surface wind and hydrologic drainage guard vacuum planets and mismatched wind grids");
         }
     }
 

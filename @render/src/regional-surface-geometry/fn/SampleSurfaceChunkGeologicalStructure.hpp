@@ -64,9 +64,8 @@ namespace derivean::render::world {
         std::max(simulation::math::evaluateSmoothStep(30'000.0, 46'000.0, process.crustalThicknessMeters),
                  simulation::math::evaluateSmoothStep(0.25, 0.75, process.brittleDamage)) *
         (1.0 - 0.80 * sedimentary);
-    const double evaporite = std::max<double>(
-        std::clamp<double>(process.closedBasinEvaporiteIndex, 0.0, 1.0),
-        simulation::math::evaluateSmoothStep(0.2, 3.0, std::max<double>(0.0, process.evaporiteThicknessMeters)));
+    const double evaporite =
+        simulation::math::evaluateSmoothStep(0.2, 4.0, std::max<double>(0.0, process.evaporiteThicknessMeters));
     const double dipRadians = std::clamp(
         std::atan(std::max<double>(0.0, process.macroSlopeMagnitude)) +
             0.35 * std::clamp<double>(process.brittleDamage, 0.0, 1.0) +

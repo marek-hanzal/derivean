@@ -14,11 +14,10 @@ namespace derivean::simulation::planetColumns {
 // storing a redundant per-edge array on PlanetColumns.
 [[nodiscard]] inline double evaluatePairEdgeDamage(double firstCellBrittleDamage,
                                                    double secondCellBrittleDamage) noexcept {
-    const double product = firstCellBrittleDamage * secondCellBrittleDamage;
-    if (!(product > 0.0)) {
+    if (!(firstCellBrittleDamage > 0.0) || !(secondCellBrittleDamage > 0.0)) {
         return 0.0;
     }
-    return std::clamp(std::sqrt(product), 0.0, maximumBrittleDamageValue);
+    return std::clamp(std::sqrt(firstCellBrittleDamage * secondCellBrittleDamage), 0.0, maximumBrittleDamageValue);
 }
 
 [[nodiscard]] inline double evaluateColumnEdgeDamage(const PlanetColumns& columns, std::size_t edgeIndex) noexcept {

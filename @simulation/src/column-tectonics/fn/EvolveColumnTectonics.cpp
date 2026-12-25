@@ -70,7 +70,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     const std::uint32_t maximumCoupledTectonicSubcycles = std::max(16U, minimumStabilizedSubcycles * 4U);
 
     double remainingDurationSeconds = durationSeconds;
-    double currentBeginSeconds = interval.beginSeconds.toDouble();
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
         // 1. Evaluate Archimedes negative-buoyancy slab pull & channel hinge viscous drag on mature oceanic trenches
@@ -160,7 +159,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
             subcycleDurationSeconds = std::clamp(
                 evenSplitDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, maximumAllowedSubcycleSeconds);
         }
-        const double subcycleEndSeconds = currentBeginSeconds + subcycleDurationSeconds;
 
         // 3. Integrate nonlinear Zener-pinned plastic strain-weakening damage & thermal/cratonic healing ODE
         //    at the subcycle fault configuration BEFORE multi-substep advection.
@@ -186,7 +184,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         // Refresh Airy+Pratt elevation for the next coupled subcycle and final flexure handoff.
         planetColumns::computeColumnIsostasy(columns, workQueue);
         remainingDurationSeconds -= subcycleDurationSeconds;
-        currentBeginSeconds = subcycleEndSeconds;
     }
 
     // 6. Refresh trench flexural slab-pull forces/directions from the FINAL post-transport, post-isostasy state

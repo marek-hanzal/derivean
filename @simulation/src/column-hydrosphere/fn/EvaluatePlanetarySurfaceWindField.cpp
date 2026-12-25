@@ -17,17 +17,20 @@ PlanetarySurfaceWindField evaluatePlanetarySurfaceWindField(
     }
 
     const std::uint32_t cellCount = columns.columnCount();
-    field.meanSurfaceTemperatureKelvin = surfaceWindField.meanSurfaceTemperatureKelvin;
-    field.referenceLandWindSpeedMetersPerSecond = surfaceWindField.referenceLandWindSpeedMetersPerSecond;
-    field.referenceOceanWindSpeedMetersPerSecond = surfaceWindField.referenceOceanWindSpeedMetersPerSecond;
     field.windEastMetersPerSecond.assign(cellCount, 0.0F);
     field.windNorthMetersPerSecond.assign(cellCount, 0.0F);
     field.windSpeedTenMetersPerSecond.assign(cellCount, 0.0F);
-    if (surfaceWindField.windEastMetersPerSecond.size() != cellCount ||
+    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0) ||
+        !(columns.atmosphere.meanMolarMassKilogramsPerMole > 0.0) ||
+        surfaceWindField.windEastMetersPerSecond.size() != cellCount ||
         surfaceWindField.windNorthMetersPerSecond.size() != cellCount ||
         surfaceWindField.windSpeedTenMetersPerSecond.size() != cellCount) {
         return field;
     }
+
+    field.meanSurfaceTemperatureKelvin = surfaceWindField.meanSurfaceTemperatureKelvin;
+    field.referenceLandWindSpeedMetersPerSecond = surfaceWindField.referenceLandWindSpeedMetersPerSecond;
+    field.referenceOceanWindSpeedMetersPerSecond = surfaceWindField.referenceOceanWindSpeedMetersPerSecond;
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     planetColumns::dispatchDeterministicChunks(

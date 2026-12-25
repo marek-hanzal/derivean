@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,776 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,786 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -3746,6 +3746,16 @@ void checkDeterministicChunkBufferAndBoundaryGuards(int& failures) {
         planetColumns::allocateInitialPlanetColumns(earthParameters, earthParameters.totalMassKilograms);
     requireSimulationCondition(failures, !negativeVolatile.has_value() && !excessiveVolatile.has_value(),
                                "allocateInitialPlanetColumns rejects out-of-range totalVolatileMassKilograms");
+
+    // 4. Derived geometric-mean pair edge damage guards individual non-positive and non-finite operands.
+    const double quietNotANumber = std::numeric_limits<double>::quiet_NaN();
+    requireSimulationCondition(failures,
+                               planetColumns::evaluatePairEdgeDamage(-0.5, -0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(-0.5, 0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(0.5, -0.5) == 0.0 &&
+                                   planetColumns::evaluatePairEdgeDamage(quietNotANumber, 0.5) == 0.0 &&
+                                   std::abs(planetColumns::evaluatePairEdgeDamage(0.25, 1.0) - 0.5) < 1.0e-12,
+                               "evaluatePairEdgeDamage guards negative and non-finite operands individually");
 }
 
 } // namespace

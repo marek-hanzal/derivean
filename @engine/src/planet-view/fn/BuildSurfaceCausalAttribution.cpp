@@ -1,5 +1,6 @@
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 
+#include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
@@ -7,6 +8,7 @@
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -20,34 +22,6 @@
 #include <span>
 
 namespace derivean::engine::planetView {
-namespace {
-
-[[nodiscard]] double sanitizeFiniteDouble(double value, double fallback = 0.0) noexcept {
-    return std::isfinite(value) ? value : fallback;
-}
-
-template <typename Scalar>
-[[nodiscard]] double interpolateBarycentricScalar(std::span<const Scalar> values,
-                                                  const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                                  const std::array<double, 3U>& barycentricWeights,
-                                                  double fallback = 0.0) noexcept {
-    if (values.empty()) {
-        return fallback;
-    }
-    const std::size_t valueCount = values.size();
-    if (vertexCellIndices[0U] >= valueCount || vertexCellIndices[1U] >= valueCount ||
-        vertexCellIndices[2U] >= valueCount) {
-        return fallback;
-    }
-    double sum = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double cornerValue = static_cast<double>(values[vertexCellIndices[corner]]);
-        sum += barycentricWeights[corner] * (std::isfinite(cornerValue) ? cornerValue : fallback);
-    }
-    return sanitizeFiniteDouble(sum, fallback);
-}
-
-} // namespace
 
 std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
     const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection) noexcept {
@@ -74,12 +48,13 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
     const auto& weights = location.barycentricWeights;
 
     const double macroElevationMeters =
-        interpolateBarycentricScalar(std::span<const double>(columns->elevationMeters), vertices, weights, 0.0);
-    const double skinTemperatureKelvin = interpolateBarycentricScalar(
+        detail::interpolateBarycentricScalar(std::span<const double>(columns->elevationMeters), vertices, weights, 0.0);
+    const double skinTemperatureKelvin = detail::interpolateBarycentricScalar(
         std::span<const double>(columns->surfaceTemperatureKelvin), vertices, weights, 0.0);
-    const double liquidMassFraction = std::clamp(
-        interpolateBarycentricScalar(std::span<const double>(columns->surfaceLiquidFraction), vertices, weights, 0.0),
-        0.0, 1.0);
+    const double liquidMassFraction =
+        std::clamp(detail::interpolateBarycentricScalar(std::span<const double>(columns->surfaceLiquidFraction),
+                                                        vertices, weights, 0.0),
+                   0.0, 1.0);
     glm::vec3 matteAlbedoRgb{0.0f};
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertices[corner];
@@ -96,8 +71,9 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
             *cachedRelief, vertices, weights, surfaceDirectionUnit, planetRadiusMeters, skinTemperatureKelvin,
             localElevationMeters, &processSample, &hasResolvedProcessSample);
     if (!hasResolvedProcessSample && relief.processFields.valid) {
-        processSample = surfaceExplorer::interpolateSurfaceProcessPoint(relief.processFields, relief.cellPlasticDamages,
-                                                                        vertices, weights, false);
+        processSample = surfaceExplorer::interpolateSurfaceProcessPoint(
+            relief.processFields, relief.cellPlasticDamages, vertices, weights, false,
+            std::span<const core::Vector3Double>(grid.cellDirections), &surfaceDirectionUnit);
         hasResolvedProcessSample = true;
     }
 
@@ -116,6 +92,12 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
     opticalProperties =
         surfaceExplorer::sanitizeSurfaceOpticalProperties(opticalProperties, static_cast<float>(skinTemperatureKelvin));
 
+    surfaceExplorer::ImpactCraterOpticalState craterOpticalState{};
+    surfaceExplorer::detail::applyGuardedAuthoritativeBasaltAndCraters(
+        *cachedRelief, grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex, vertices, weights,
+        planetRadiusMeters, localElevationMeters, &matteAlbedoRgb, &opticalProperties, &craterOpticalState);
+
+    surfaceExplorer::detail::ResolvedHydrosphereWetBasin wetBasin{};
     bool hasNearbyWater = false;
     double waterSurfaceElevationMeters = 0.0;
     double waterDepthMeters = 0.0;
@@ -125,7 +107,7 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         const bool hasIceData = relief.hasAuthoritativeSeaIce &&
                                 relief.hydrosphere.cellSurfaceIceFraction.size() == grid.totalCellCount &&
                                 relief.hydrosphere.cellSeaIceThicknessMeters.size() == grid.totalCellCount;
-        const auto wetBasin =
+        wetBasin =
             surfaceExplorer::detail::resolveHydrosphereWetBasin(relief.hydrosphere, vertices, weights, hasIceData);
         if (wetBasin.valid) {
             hasNearbyWater = true;
@@ -145,16 +127,18 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
             : surfaceRockFormations::RockFormationProvinceWeights{};
 
     const auto sampleDouble = [&](std::span<const double> values) noexcept {
-        return interpolateBarycentricScalar(values, vertices, weights, 0.0);
+        return detail::interpolateBarycentricScalar(values, vertices, weights, 0.0);
     };
     const auto sampleFloat = [&](std::span<const float> values) noexcept {
-        return interpolateBarycentricScalar(values, vertices, weights, 0.0);
+        return detail::interpolateBarycentricScalar(values, vertices, weights, 0.0);
     };
-    const double plateVelocityEast = sampleDouble(columns->plateVelocityEastMetersPerSecond);
-    const double plateVelocityNorth = sampleDouble(columns->plateVelocityNorthMetersPerSecond);
-    const auto& oceanCirculation = relief.processFields.oceanCirculation;
-    const bool hasOceanCirculation = oceanCirculation && oceanCirculation->hasActiveOceanCirculation;
+    const auto plateVelocity = detail::interpolateSphericalTangentVector(
+        columns->plateVelocityEastMetersPerSecond, columns->plateVelocityNorthMetersPerSecond, grid.cellDirections,
+        vertices, weights, surfaceDirectionUnit);
+    const auto oceanSample = detail::sampleSubmergedOceanAttribution(relief, wetBasin, grid.cellDirections, vertices,
+                                                                     surfaceDirectionUnit, waterDepthMeters);
 
+    using detail::sanitizeFiniteDouble;
     SurfaceCausalAttribution attribution{
         .macroElevationMeters = macroElevationMeters,
         .flexuralDeflectionMeters = sampleDouble(columns->flexuralDeflectionMeters),
@@ -170,7 +154,7 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .brittleDamage = std::clamp(sampleDouble(columns->brittleDamage), 0.0, 1.0),
         .strainRatePerSecond = sampleDouble(columns->strainRatePerSecond),
         .signedConvergencePerSecond = sanitizeFiniteDouble(processSample.signedConvergencePerSecond),
-        .plateSpeedMetersPerSecond = sanitizeFiniteDouble(std::hypot(plateVelocityEast, plateVelocityNorth)),
+        .plateSpeedMetersPerSecond = sanitizeFiniteDouble(std::hypot(plateVelocity.east, plateVelocity.north)),
         .slabPullLoadKilogramsPerSquareMeter = sampleDouble(columns->slabPullLoadKilogramsPerSquareMeter),
         .coarseSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.coarseSiliciclasticThicknessMeters),
         .fineSiliciclasticThicknessMeters = sanitizeFiniteDouble(processSample.fineSiliciclasticThicknessMeters),
@@ -195,18 +179,14 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
             std::clamp(sanitizeFiniteDouble(processSample.equilibriumSnowIceFraction), 0.0, 1.0),
         .equilibriumGlacierFraction =
             std::clamp(sanitizeFiniteDouble(processSample.equilibriumGlacierFraction), 0.0, 1.0),
-        .significantWaveHeightMeters = sampleFloat(relief.hydrosphere.cellOceanSignificantWaveHeightMeters),
+        .significantWaveHeightMeters = oceanSample.significantWaveHeightMeters,
         .windSpeedTenMetersPerSecond = sanitizeFiniteDouble(processSample.windSpeedTenMetersPerSecond),
         .windEastMetersPerSecond = sanitizeFiniteDouble(processSample.windEastMetersPerSecond),
         .windNorthMetersPerSecond = sanitizeFiniteDouble(processSample.windNorthMetersPerSecond),
-        .oceanVelocityEastMetersPerSecond =
-            hasOceanCirculation ? sampleDouble(oceanCirculation->oceanVelocityEastMetersPerSecond) : 0.0,
-        .oceanVelocityNorthMetersPerSecond =
-            hasOceanCirculation ? sampleDouble(oceanCirculation->oceanVelocityNorthMetersPerSecond) : 0.0,
-        .ekmanUpwellingVelocityMetersPerSecond =
-            hasOceanCirculation ? sampleDouble(oceanCirculation->ekmanUpwellingVelocityMetersPerSecond) : 0.0,
-        .oceanHeatConvergenceWattsPerSquareMeter =
-            hasOceanCirculation ? sampleDouble(oceanCirculation->oceanHeatConvergenceWattsPerSquareMeter) : 0.0,
+        .oceanVelocityEastMetersPerSecond = oceanSample.oceanVelocity.east,
+        .oceanVelocityNorthMetersPerSecond = oceanSample.oceanVelocity.north,
+        .ekmanUpwellingVelocityMetersPerSecond = oceanSample.ekmanUpwellingVelocityMetersPerSecond,
+        .oceanHeatConvergenceWattsPerSquareMeter = oceanSample.oceanHeatConvergenceWattsPerSquareMeter,
         .sandAccumulationPotential =
             std::clamp(sanitizeFiniteDouble(processSample.sandAccumulationPotential), 0.0, 1.0),
         .deflationLagPotential = std::clamp(sanitizeFiniteDouble(processSample.deflationLagPotential), 0.0, 1.0),
