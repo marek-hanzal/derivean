@@ -1,5 +1,6 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -38,7 +39,6 @@ void populateLocatedMoltenSurfaceFields(const PlanetarySurfaceRelief& relief,
     double validWeightSum = 0.0;
     double solidusSum = 0.0;
     double liquidusSum = 0.0;
-    double percolationSum = 0.0;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t vertex = vertices[corner];
         const double weight = weights[corner];
@@ -47,14 +47,13 @@ void populateLocatedMoltenSurfaceFields(const PlanetarySurfaceRelief& relief,
         if (weight > 0.0 && vertexSolidus > 0.0f && vertexLiquidus > vertexSolidus) {
             solidusSum += weight * static_cast<double>(vertexSolidus);
             liquidusSum += weight * static_cast<double>(vertexLiquidus);
-            percolationSum += weight * static_cast<double>(relief.cellMeltPercolationThresholds[vertex]);
             validWeightSum += weight;
         }
     }
     if (validWeightSum > 1.0e-6) {
         located.solidusTemperatureKelvin = static_cast<float>(solidusSum / validWeightSum);
         located.liquidusTemperatureKelvin = static_cast<float>(liquidusSum / validWeightSum);
-        located.meltPercolationThreshold = static_cast<float>(std::clamp(percolationSum / validWeightSum, 0.05, 0.95));
+        located.meltPercolationThreshold = static_cast<float>(simulation::planetColumns::crustMeltPercolationThreshold);
     }
 }
 
@@ -89,9 +88,7 @@ LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
             }
             if (!elevationOnly) {
                 located.vertexDamages = singleTriangleRegion->vertexDamages;
-                located.vertexHorizons = singleTriangleRegion->vertexHorizons;
                 located.vertexSlopes = singleTriangleRegion->vertexSlopes;
-                located.vertexStratigraphy = singleTriangleRegion->vertexStratigraphy;
                 if (singleTriangleRegion->hasMatteAlbedos) {
                     located.fallbackAlbedo =
                         static_cast<float>(firstWeight) * singleTriangleRegion->vertexMatteAlbedoRgb[0U] +
@@ -137,23 +134,11 @@ LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
                 static_cast<double>(relief.cellPlasticDamages[thirdVertexIndex]),
             };
         }
-        located.vertexHorizons = relief.hasStratigraphy
-                                     ? std::array<double, 3U>{relief.cellHorizonElevationsMeters[firstVertexIndex],
-                                                              relief.cellHorizonElevationsMeters[secondVertexIndex],
-                                                              relief.cellHorizonElevationsMeters[thirdVertexIndex]}
-                                     : located.vertexElevations;
         if (relief.cellSlopeMagnitudes.size() == relief.cellElevationsMeters.size()) {
             located.vertexSlopes = {
                 static_cast<double>(relief.cellSlopeMagnitudes[firstVertexIndex]),
                 static_cast<double>(relief.cellSlopeMagnitudes[secondVertexIndex]),
                 static_cast<double>(relief.cellSlopeMagnitudes[thirdVertexIndex]),
-            };
-        }
-        if (relief.hasStratigraphy) {
-            located.vertexStratigraphy = {
-                relief.cellStratigraphy[firstVertexIndex],
-                relief.cellStratigraphy[secondVertexIndex],
-                relief.cellStratigraphy[thirdVertexIndex],
             };
         }
         if (!relief.cellMatteAlbedoRgb.empty()) {

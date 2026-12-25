@@ -161,6 +161,10 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     elevationMetersInOut = finalElevationMeters;
     return MultiscaleLandformEvaluation{
         .elevationDeltaMeters = finalElevationMeters - macroElevationMeters,
+        .tectonicElevationDeltaMeters = preFluvialElevationMeters - macroElevationMeters,
+        .fluvialElevationDeltaMeters = fluvial.elevationDeltaMeters,
+        .glacialVolcanicElevationDeltaMeters = glacialVolcanic.elevationDeltaMeters,
+        .coastalAeolianElevationDeltaMeters = coastalAeolian.elevationDeltaMeters,
         .combinedSlopeMagnitude = glm::length(finalGradientEastNorth),
         .preBenchSlopeMagnitude = glm::length(finalGradientEastNorth - fluvial.stratigraphicBenchGradientEastNorth),
         .exposedBedrockBoost = exposedBedrockBoost,

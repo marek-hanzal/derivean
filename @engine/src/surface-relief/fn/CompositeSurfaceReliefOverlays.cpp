@@ -66,7 +66,6 @@ void applyFallbackPlanetaryMagmaOceanCrust(const PlanetarySurfaceRelief& planeta
         sample.column = makeSurfaceVoxelColumn(elevationMetersInOut);
         sample.surfaceTemperatureKelvin = crust.surfaceTemperatureKelvin;
         sample.matteAlbedoRgb = crust.matteAlbedoRgb;
-        sample.stratigraphy.valid = false;
         sample.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             sample.opticalProperties, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
             sample.surfaceTemperatureKelvin);
@@ -143,7 +142,6 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
-            sampleInOut.stratigraphy.valid = false;
             sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
                 sampleInOut.opticalProperties, std::clamp(crustActivityWeight, 0.0f, 1.0f), blendedTemperature);
             clearSurfaceSampleOceanWaterState(sampleInOut);
@@ -158,7 +156,6 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
     }
     const auto finalizeVolcanicLedgerEdit = [&]() noexcept {
         sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
-        sampleInOut.stratigraphy.valid = false;
         sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
         clearSurfaceSampleOceanWaterState(sampleInOut);

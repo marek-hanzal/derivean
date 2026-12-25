@@ -6,6 +6,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
+#include "ui/planet/fn/InspectorCausalAttribution.hpp"
 #include "ui/planet/fn/InspectorFormatting.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
@@ -74,6 +75,9 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
                                     reading.massKilograms > 0.0 ? formatPercent(mass / reading.massKilograms) : "0%");
             }
             report += group("Material", materialRows);
+            if (reading.surfaceAttribution) {
+                report += formatCausalAttributionGroups(*reading.surfaceAttribution);
+            }
         } else {
             report += group("Material", "<div class='note'>Vacuum outside the planetary surface.</div>");
         }

@@ -1,3 +1,4 @@
+// Cohesive high-speed planetary surface flight and reanchor budget GPU test suite (556 lines).
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -317,7 +318,7 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
         PresentedFrame frame;
 
         // 1. 40 Myr production tectonic planet (2,562 Voronoi columns): fly at 2,000 m/s across 3+ 4,096 m chart
-        // reanchors at BOTH Alt 50 m and Alt 500 m, and verify hasSurfaceGaps == true still uses continuous 17 x 17
+        // reanchors at BOTH Alt 50 m and Alt 500 m, and verify chunk.z >= 256 m uses continuous 17 x 17
         // heightfields for chunk.z >= 256 m and padded 5-point culling bounds.
         engine::planetRun::Configuration tectonicConfiguration{};
         tectonicConfiguration.seed = 42U;
@@ -335,20 +336,17 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             checkStep(scene.planet.enterLocalSurface(landingDirection, false, 50.0, 0.4, -0.18).has_value(),
                       "enter 40 Myr surface at Alt 50 m");
 
-            // Explicit contract check: setting planetary.hasSurfaceGaps = true must STILL bake chunk.z >= 256 m as a
-            // continuous 17 x 17 heightfield (zero greedy voxel fallback) and compute 5-point padded culling bounds.
+            // Explicit contract check: chunk.z >= 256 m must bake as a continuous 17 x 17 heightfield
+            // (zero greedy voxel fallback) and compute tight 5-point culling bounds.
             if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->planetaryCells) {
-                auto gapPlanetary = std::make_shared<engine::surfaceExplorer::PlanetarySurfaceRelief>(
-                    *scene.planet.surfaceState().relief->planetaryCells);
-                gapPlanetary->hasSurfaceGaps = true;
-                engine::surfaceExplorer::SurfaceRelief gapRelief = *scene.planet.surfaceState().relief;
-                gapRelief.planetaryCells = gapPlanetary;
+                const auto& planetary = *scene.planet.surfaceState().relief->planetaryCells;
+                const auto& relief = *scene.planet.surfaceState().relief;
                 const double radiusMeters = tectonicSnapshot->reference.meanSurfaceRadiusMeters;
                 render::world::CachedSurfaceChunkGeometry coarseGeometry{};
                 const glm::vec4 coarseChunk{0.0f, 0.0f, 256.0f, 0.0f};
                 const auto coarseSampling = render::world::planSurfaceChunkSampling(
-                    coarseChunk, gapRelief, *gapPlanetary, scene.planet.surfaceState().explorer, radiusMeters, true);
-                render::world::bakePlanetarySurfaceChunk(coarseGeometry, coarseSampling, gapRelief, *gapPlanetary,
+                    coarseChunk, relief, planetary, scene.planet.surfaceState().explorer, radiusMeters, true);
+                render::world::bakePlanetarySurfaceChunk(coarseGeometry, coarseSampling, relief, planetary,
                                                          scene.planet.surfaceState().explorer, radiusMeters, true);
                 const bool usedContinuousHeightfield =
                     coarseGeometry.roofKind == render::world::SurfaceChunkRoofKind::Heightfield &&
@@ -357,19 +355,17 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                 std::uint32_t cullingTriangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
                 const engine::surfaceExplorer::SurfaceChunk sampleChunk{0, 0, 256, 0U, 0U};
                 const auto resolvedBounds = render::world::computeChunkStaticCullingBounds(
-                    sampleChunk, radiusMeters, -10000.0, 10000.0, gapPlanetary.get(),
-                    &scene.planet.surfaceState().explorer, cullingTriangleHint);
+                    sampleChunk, radiusMeters, -10000.0, 10000.0, &planetary, &scene.planet.surfaceState().explorer,
+                    cullingTriangleHint);
                 const double boundsSpanMeters =
                     resolvedBounds.maximumElevationMeters - resolvedBounds.minimumElevationMeters;
                 const bool usedTightPaddedCulling = boundsSpanMeters > 0.0 && boundsSpanMeters < 4000.0;
-                std::printf("[flight-2000ms] hasSurfaceGaps=1 check: heightfield256m=%d paddedFivePointCull=%d "
+                std::printf("[flight-2000ms] coarse chunk check: heightfield256m=%d tightFivePointCull=%d "
                             "span=%.1f m\n",
                             usedContinuousHeightfield ? 1 : 0, usedTightPaddedCulling ? 1 : 0, boundsSpanMeters);
-                checkStep(usedContinuousHeightfield,
-                          "hasSurfaceGaps == true still uses continuous 17 x 17 heightfield for chunk.z >= 256 m");
-                checkStep(
-                    usedTightPaddedCulling,
-                    "hasSurfaceGaps == true still uses 5-point padded culling bounds instead of planetwide fallback");
+                checkStep(usedContinuousHeightfield, "chunk.z >= 256 m uses continuous 17 x 17 heightfield");
+                checkStep(usedTightPaddedCulling,
+                          "chunk.z >= 256 m uses tight 5-point culling bounds instead of planetwide fallback");
             }
 
             // Advance live clock past the 0.25 s initial synchronous-init window so crossing any newly encountered

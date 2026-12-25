@@ -28,8 +28,7 @@ void computeChunkBoundingSphereForSamples(const std::array<glm::dvec2, 5U>& char
                                           glm::dvec3& boundingCenterMetersOut,
                                           double& boundingRadiusMetersOut) noexcept;
 
-// Computes tight spherical and frustum bounding volumes for one surface chunk using 5-point elevation bounds
-// (safely padded for <= 12 m overhang cavities when planetary->hasSurfaceGaps is true).
+// Computes tight spherical and frustum bounding volumes for one surface chunk using 5-point elevation bounds.
 [[nodiscard]] SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     const engine::surfaceExplorer::SurfaceChunk& chunk, double planetRadiusMeters, double globalMinimumElevation,
     double globalMaximumElevation, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,

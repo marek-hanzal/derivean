@@ -38,20 +38,21 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
 
     const auto extractedShared = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(
         snapshot, workQueue, buildOptions.buildAllDiagnosticLayers);
-    if (!extractedShared || !extractedShared->surfaceGrid || extractedShared->surfaceGrid->totalCellCount == 0U) {
+    if (!extractedShared || !extractedShared->relief.grid || extractedShared->relief.grid->totalCellCount == 0U) {
         return nullptr;
     }
     const auto& extracted = *extractedShared;
+    const auto& relief = extracted.relief;
     const auto& columns = *snapshot.columns();
-    const auto& surfaceGrid = *extracted.surfaceGrid;
+    const auto& surfaceGrid = *relief.grid;
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
 
     auto surfaceMap = std::make_shared<PlanetSurfaceMap>();
-    surfaceMap->grid = extracted.surfaceGrid;
-    surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(extracted.surfaceGrid);
+    surfaceMap->grid = relief.grid;
+    surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(relief.grid);
     surfaceMap->authoritativeRelief = extractedShared;
     surfaceMap->visualRevision = columns.revision;
-    surfaceMap->meanSurfaceRadiusMeters = extracted.meanSurfaceRadiusMeters;
+    surfaceMap->meanSurfaceRadiusMeters = relief.referenceRadiusMeters;
     populatePlanetElevationDatumAndBounds(extracted, *surfaceMap);
     surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
@@ -99,14 +100,14 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             double localSolidAngle = 0.0;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const std::uint32_t cellIndex = static_cast<std::uint32_t>(index);
-                const double skinKelvin = extracted.cellSurfaceTemperaturesKelvin[cellIndex];
-                glm::vec3 naturalAlbedo = extracted.cellTopMatteAlbedosRgb[cellIndex];
-                if (extracted.hasAuthoritativeSurfaceWater) {
+                const double skinKelvin = static_cast<double>(relief.cellSurfaceTemperaturesKelvin[cellIndex]);
+                glm::vec3 naturalAlbedo = relief.cellMatteAlbedoRgb[cellIndex];
+                if (relief.hasAuthoritativeSurfaceWater) {
                     const double waterDepthMeters =
-                        static_cast<double>(extracted.hydrosphere.cellWaterDepthMeters[cellIndex]);
+                        static_cast<double>(relief.hydrosphere.cellWaterDepthMeters[cellIndex]);
                     const double iceFraction =
-                        extracted.hasAuthoritativeSeaIce
-                            ? static_cast<double>(extracted.hydrosphere.cellSurfaceIceFraction[cellIndex])
+                        relief.hasAuthoritativeSeaIce
+                            ? static_cast<double>(relief.hydrosphere.cellSurfaceIceFraction[cellIndex])
                             : 0.0;
                     naturalAlbedo = engine::surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(
                         naturalAlbedo, waterDepthMeters, iceFraction, skinKelvin);
@@ -169,14 +170,14 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         surfaceMap->atmosphericOptics = AtmosphericOpticalUniforms{};
     }
 
-    const auto& reliefElevationsForGradients = extracted.hasAuthoritativeSurfaceWater
-                                                   ? extracted.hydrosphere.cellWaterSurfaceElevationMeters
-                                                   : extracted.cellElevationsMeters;
+    const auto& reliefElevationsForGradients = relief.hasAuthoritativeSurfaceWater
+                                                   ? relief.hydrosphere.cellWaterSurfaceElevationMeters
+                                                   : relief.cellElevationsMeters;
     surfaceMap->surfaceReliefGradientsAndElevations = computeGlobeReliefGradients(
         surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, reliefElevationsForGradients, workQueue);
-    if (extracted.hasAuthoritativeSurfaceWater) {
+    if (relief.hasAuthoritativeSurfaceWater) {
         surfaceMap->bedrockReliefGradientsAndElevations = computeGlobeReliefGradients(
-            surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters, workQueue);
+            surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, relief.cellElevationsMeters, workQueue);
     }
     surfaceMap->coarseExposureLongitudeBins = orbitalExposureGridLongitudeBins;
     surfaceMap->coarseExposureSineLatitudeBins = orbitalExposureGridSineLatitudeBins;

@@ -67,6 +67,11 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer mantleFlowLayer;
     PlanetSurfaceMapLayer waterDepthLayer;
     PlanetSurfaceMapLayer seaIceLayer;
+    PlanetSurfaceMapLayer precipitationLayer;
+    PlanetSurfaceMapLayer aridityLayer;
+    PlanetSurfaceMapLayer sedimentCoverLayer;
+    PlanetSurfaceMapLayer volcanicEdificesLayer;
+    PlanetSurfaceMapLayer glacialErosionLayer;
 
     // World-space tangent vector overlays per cell: xyz = unit tangent orthogonal to surface normal, w = strength
     // [0,1].
@@ -138,6 +143,16 @@ struct PlanetSurfaceMap {
         return &surfaceMap.waterDepthLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::SeaIce:
         return &surfaceMap.seaIceLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::Precipitation:
+        return &surfaceMap.precipitationLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::Aridity:
+        return &surfaceMap.aridityLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::SedimentCover:
+        return &surfaceMap.sedimentCoverLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::VolcanicEdifices:
+        return &surfaceMap.volcanicEdificesLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::GlacialErosion:
+        return &surfaceMap.glacialErosionLayer;
     }
     return nullptr;
 }

@@ -1,4 +1,4 @@
-// Cohesive unified 6-rock terrain and globe GPU visual contract test suite (1,152 lines): verifies orbital globe,
+// Cohesive unified 6-rock terrain and globe GPU visual contract test suite (1,093 lines): verifies orbital globe,
 // 2:1 flat map, aerial/cliff/eye-level 3D terrain rendering, relief cliffs, and live frame budgets.
 #include "GpuContractTests.hpp"
 
@@ -10,7 +10,6 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -240,7 +239,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
                 double probeElevation = 0.0;
                 const auto probeSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
                     *relief, probeUnit, probeHint, &probeElevation, &scoutOptions);
-                if (!probeSample.stratigraphy.valid || probeSample.surfaceTemperatureKelvin > 450.0f) {
+                if (probeSample.surfaceTemperatureKelvin > 450.0f) {
                     continue;
                 }
                 const glm::dvec3 uphillProbe =
@@ -252,32 +251,13 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
                 if (localSlope < 0.16) {
                     continue;
                 }
-                // Count how many distinct geological strata contacts cross visibly across the cliff wall in front of
-                // the observer [probeElevation - 2 m, max(uphillElevation + 15 m, probeElevation + 90 m)].
-                int visibleContacts = 0;
-                double totalContrast = 0.0;
-                const double cliffBottom = probeElevation - 2.0;
-                const double cliffTop = std::max(uphillElevation + 15.0, probeElevation + 90.0);
-                for (std::size_t contactSlot = 0U; contactSlot < 3U; ++contactSlot) {
-                    const double contactHeight = 0.5 * (probeSample.stratigraphy.contactElevationsMeters[contactSlot] +
-                                                        uphillSample.stratigraphy.contactElevationsMeters[contactSlot]);
-                    const double bandContrast =
-                        glm::length(probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot] -
-                                    probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot + 1U]);
-                    if (contactHeight >= cliffBottom && contactHeight <= cliffTop && bandContrast > 0.12) {
-                        ++visibleContacts;
-                        totalContrast += bandContrast;
-                    }
-                }
-                // Also reward cliffs where the base albedo and uphill top albedo visibly transition across rock types.
                 const double surfaceBandDelta = glm::length(uphillSample.matteAlbedoRgb - probeSample.matteAlbedoRgb);
-                const double probeScore = static_cast<double>(visibleContacts) * 90.0 + totalContrast * 110.0 +
-                                          surfaceBandDelta * 140.0 + std::min(localSlope, 1.5) * 95.0 +
-                                          cliffFaceSunDot * 20.0;
+                const double probeScore =
+                    surfaceBandDelta * 140.0 + std::min(localSlope, 1.5) * 95.0 + cliffFaceSunDot * 20.0;
                 if (probeScore > bestContactScore) {
                     bestContactScore = probeScore;
                     bestContactPoint = probeUnit;
-                    bestVisibleContacts = visibleContacts;
+                    bestVisibleContacts = surfaceBandDelta > 0.12 ? 1 : 0;
                     bestLocalSlope = localSlope;
                 }
             }

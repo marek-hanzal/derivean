@@ -63,7 +63,6 @@ void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasa
                                        glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
                                        std::uint64_t planetSeed, double& elevationMetersInOut,
                                        glm::vec3* matteAlbedoRgbInOut = nullptr, double filterWidthMeters = 0.25,
-                                       std::span<const float> cellLiquidMassFractions = {},
-                                       std::span<const float> cellMeltPercolationThresholds = {}) noexcept;
+                                       std::span<const float> cellLiquidMassFractions = {}) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

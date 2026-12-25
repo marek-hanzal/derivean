@@ -25,9 +25,10 @@ inline void populatePlanetElevationDatumAndBounds(
         return *nthIterator;
     };
 
+    const auto& relief = extractedRelief.relief;
     std::vector<double> finiteElevations;
-    finiteElevations.reserve(extractedRelief.cellElevationsMeters.size());
-    for (double elevationMeters : extractedRelief.cellElevationsMeters) {
+    finiteElevations.reserve(relief.cellElevationsMeters.size());
+    for (double elevationMeters : relief.cellElevationsMeters) {
         if (std::isfinite(elevationMeters)) {
             finiteElevations.push_back(elevationMeters);
         }
@@ -40,11 +41,11 @@ inline void populatePlanetElevationDatumAndBounds(
     }
 
     surfaceMap.seaLevelReferenceMeters = 0.0;
-    if (!extractedRelief.hasAuthoritativeSurfaceWater) {
+    if (!relief.hasAuthoritativeSurfaceWater) {
         return;
     }
-    const auto& waterDepths = extractedRelief.hydrosphere.cellWaterDepthMeters;
-    const auto& waterSurfaces = extractedRelief.hydrosphere.cellWaterSurfaceElevationMeters;
+    const auto& waterDepths = relief.hydrosphere.cellWaterDepthMeters;
+    const auto& waterSurfaces = relief.hydrosphere.cellWaterSurfaceElevationMeters;
     const std::size_t cellCount = std::min(waterDepths.size(), waterSurfaces.size());
     std::vector<double> deepOceanWaterLevels;
     std::vector<double> allWetWaterLevels;

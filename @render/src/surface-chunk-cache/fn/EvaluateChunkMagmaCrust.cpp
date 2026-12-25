@@ -18,7 +18,6 @@ namespace {
 void finalizeNonWaterOverlaySurfaceSample(engine::surfaceExplorer::SurfaceMaterialSample& sample,
                                           double elevationMeters, float overlayCoverageWeight = 1.0f) noexcept {
     sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(elevationMeters);
-    sample.stratigraphy.valid = false;
     sample.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
         sample.opticalProperties, overlayCoverageWeight, sample.surfaceTemperatureKelvin);
     engine::surfaceExplorer::clearSurfaceSampleOceanWaterState(sample);

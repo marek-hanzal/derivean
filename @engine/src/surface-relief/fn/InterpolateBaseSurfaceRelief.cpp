@@ -1,6 +1,7 @@
 #include "surface-relief/fn/InterpolateBaseSurfaceRelief.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
@@ -88,7 +89,7 @@ namespace {
         sample.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
         sample.solidusTemperatureKelvin = relief.cellSolidusTemperaturesKelvin[cellIndex];
         sample.liquidusTemperatureKelvin = relief.cellLiquidusTemperaturesKelvin[cellIndex];
-        sample.meltPercolationThreshold = relief.cellMeltPercolationThresholds[cellIndex];
+        sample.meltPercolationThreshold = static_cast<float>(simulation::planetColumns::crustMeltPercolationThreshold);
         sample.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[cellIndex] != 0U;
     }
     sample.opticalProperties =
@@ -98,7 +99,7 @@ namespace {
 
 } // namespace
 
-SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief& relief,
+SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief& /*relief*/,
                                                    const UnifiedCrustalPointEvaluation& evaluated,
                                                    const LocatedPlanetaryDelaunayTriangle& located) noexcept {
     SurfaceMaterialSample sample{};
@@ -107,7 +108,6 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
     sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
     sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
     sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
-    sample.stratigraphy = evaluated.stratigraphy;
     sample.mobileFluidDepthMeters = std::max(located.mobileFluidDepthMeters, evaluated.mobileFluidDepthMeters);
     sample.liquidMassFraction = located.liquidMassFraction;
     sample.solidusTemperatureKelvin = located.solidusTemperatureKelvin;
@@ -132,12 +132,6 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
             sample.column.topLayer = roofTopLayer;
             sample.column.floorLayer = floorLayer;
             sample.column.ceilingLayer = clampedCeilingLayer;
-        }
-    } else if (relief.hasSurfaceGaps) {
-        const auto& nearestColumn = relief.cellColumns[located.nearestCellIndex];
-        if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
-            sample.column.floorLayer = nearestColumn.floorLayer;
-            sample.column.ceilingLayer = nearestColumn.ceilingLayer;
         }
     }
     return sample;
@@ -166,9 +160,9 @@ SurfaceMaterialSample samplePlanetarySurfaceWithHint(
     }
     const auto evaluated = evaluatePlanetarySurfacePointWithCascade(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
-        located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
-        located.surfaceTemperatureKelvin, located.fallbackAlbedo, cascadeOptions, regionalImpactCraters,
-        &located.vertexCellIndices, elevationOnly, filterWidthMeters, located.cachedProcessCorners);
+        located.vertexSlopes, located.barycentricWeights, located.surfaceTemperatureKelvin, located.fallbackAlbedo,
+        cascadeOptions, regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters,
+        located.cachedProcessCorners);
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
@@ -194,10 +188,9 @@ DualStageSurfaceMaterialSample samplePlanetarySurfaceDualStageWithHint(
     }
     const auto evaluated = evaluatePlanetarySurfaceDualStagePoint(
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
-        located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
-        located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint,
-        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters,
-        located.cachedProcessCorners);
+        located.vertexSlopes, located.barycentricWeights, located.surfaceTemperatureKelvin, located.fallbackAlbedo,
+        evaluationMode, cacheOnlyNonBlocking, footprint, regionalImpactCraters, &located.vertexCellIndices,
+        elevationOnly, filterWidthMeters, located.cachedProcessCorners);
     output.primaryElevationMeters = evaluated.primary.elevationMeters;
     output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
     output.primary = buildPlanetaryMaterialSample(relief, evaluated.primary, located);

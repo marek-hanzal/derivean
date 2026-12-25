@@ -37,12 +37,13 @@ inline constexpr std::uint8_t globeTileRegionalCraterHoistMinimumLevel = 4U;
 }
 
 inline void prepareGlobeTileRegionalImpactCraters(
-    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& relief, const GlobeTileKey& tileKey,
+    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief, const GlobeTileKey& tileKey,
     double meanSurfaceRadiusMeters, std::uint32_t endBandIndex,
     simulation::crustalImpacts::RegionalImpactCraterSet& regionalCratersOut) {
+    const auto& relief = authoritativeRelief.relief;
     regionalCratersOut.valid = false;
-    if (tileKey.levelOfDetail < globeTileRegionalCraterHoistMinimumLevel || !relief.surfaceGrid ||
-        !relief.impactCatalog || !relief.impactSpatialIndex || !relief.impactSpatialIndex->hasAnyActiveCraters) {
+    if (tileKey.levelOfDetail < globeTileRegionalCraterHoistMinimumLevel || !relief.grid || !relief.impactCatalog ||
+        !relief.impactSpatialIndex || !relief.impactSpatialIndex->hasAnyActiveCraters) {
         return;
     }
     const auto toCoreDirection = [](const glm::dvec3& direction) noexcept {
@@ -68,31 +69,30 @@ inline void prepareGlobeTileRegionalImpactCraters(
         maximumCornerArcMeters = std::max(maximumCornerArcMeters, arcMeters);
     }
     std::uint32_t hintTriangleIndex = std::numeric_limits<std::uint32_t>::max();
-    const auto centerLocation = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
-        *relief.surfaceGrid, centerCore, hintTriangleIndex);
+    const auto centerLocation =
+        derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(*relief.grid, centerCore, hintTriangleIndex);
     simulation::crustalImpacts::prepareRegionalImpactCraterSet(
-        *relief.surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex, centerCore,
-        maximumCornerArcMeters * 1.04, boundaryDirections, centerLocation.nearestCellIndex, regionalCratersOut,
-        endBandIndex);
+        *relief.grid, *relief.impactCatalog, *relief.impactSpatialIndex, centerCore, maximumCornerArcMeters * 1.04,
+        boundaryDirections, centerLocation.nearestCellIndex, regionalCratersOut, endBandIndex);
 }
 
 inline void applyGlobeTileImpactCraterEvaluation(
-    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& relief, const core::Vector3Double& directionCore,
-    std::uint32_t nearestCellIndex, const std::array<std::uint32_t, 3U>& vertexCellIndices,
-    const std::array<double, 3U>& barycentricWeights,
+    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief,
+    const core::Vector3Double& directionCore, std::uint32_t nearestCellIndex,
+    const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters, std::uint32_t endBandIndex,
     bool includeGardenedRegolith, bool elevationOnly, double& elevationMetersInOut,
     glm::vec3* matteAlbedoRgbInOut) noexcept {
+    const auto& relief = authoritativeRelief.relief;
     const auto craterSample =
         (regionalImpactCraters != nullptr && regionalImpactCraters->valid)
             ? simulation::crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
-                  *relief.surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex, *regionalImpactCraters,
+                  *relief.grid, *relief.impactCatalog, *relief.impactSpatialIndex, *regionalImpactCraters,
                   directionCore, nearestCellIndex, &vertexCellIndices, &barycentricWeights, endBandIndex,
                   includeGardenedRegolith, false, elevationOnly)
             : simulation::crustalImpacts::evaluateImpactCraterBandsAtDirection(
-                  *relief.surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex, directionCore,
-                  nearestCellIndex, endBandIndex, includeGardenedRegolith, false, elevationOnly, &vertexCellIndices,
-                  &barycentricWeights);
+                  *relief.grid, *relief.impactCatalog, *relief.impactSpatialIndex, directionCore, nearestCellIndex,
+                  endBandIndex, includeGardenedRegolith, false, elevationOnly, &vertexCellIndices, &barycentricWeights);
     elevationMetersInOut += craterSample.elevationDeltaMeters;
     if (elevationOnly || matteAlbedoRgbInOut == nullptr) {
         return;
@@ -111,13 +111,14 @@ inline void applyGlobeTileImpactCraterEvaluation(
 }
 
 inline void applyGuardedGlobeTileBasaltAndCraters(
-    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& relief, const core::Vector3Double& directionCore,
-    const glm::dvec3& unitDirection, std::uint32_t nearestCellIndex,
+    const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief,
+    const core::Vector3Double& directionCore, const glm::dvec3& unitDirection, std::uint32_t nearestCellIndex,
     const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
     double safeRadiusMeters, double texelSpacingMeters, bool hasCraters,
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters, std::uint32_t endBandIndex,
     bool includeGardenedRegolith, const engine::surfaceExplorer::SurfaceOpticalProperties& sampledOpticalProperties,
     double& elevationMetersInOut, glm::vec3& matteAlbedoRgbInOut) noexcept {
+    const auto& relief = authoritativeRelief.relief;
     bool skipAbyssalBasaltCrust =
         relief.hasSolidifiedBasaltCrust && engine::surfaceExplorer::isDeepSubmergedAbyssalHydrosphereBed(
                                                &relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
@@ -125,7 +126,7 @@ inline void applyGuardedGlobeTileBasaltAndCraters(
     bool appliedCratersDuringProbe = false;
     if (skipAbyssalBasaltCrust && hasCraters) {
         double probedElevationMeters = elevationMetersInOut;
-        applyGlobeTileImpactCraterEvaluation(relief, directionCore, nearestCellIndex, vertexCellIndices,
+        applyGlobeTileImpactCraterEvaluation(authoritativeRelief, directionCore, nearestCellIndex, vertexCellIndices,
                                              barycentricWeights, activeRegionalCraters, endBandIndex,
                                              includeGardenedRegolith, true, probedElevationMeters, nullptr);
         skipAbyssalBasaltCrust = engine::surfaceExplorer::isDeepSubmergedAbyssalHydrosphereBed(
@@ -141,16 +142,17 @@ inline void applyGuardedGlobeTileBasaltAndCraters(
         engine::surfaceExplorer::applySolidifiedBasaltCrustOverlay(
             relief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights, unitDirection,
             safeRadiusMeters, relief.planetSeed, elevationMetersInOut, &matteAlbedoRgbInOut, texelSpacingMeters,
-            relief.cellLiquidMassFractions, relief.cellMeltPercolationThresholds);
+            relief.cellLiquidMassFractions);
         if (sampledOpticalProperties.snowIceCover > 0.0f) {
             matteAlbedoRgbInOut =
                 glm::mix(matteAlbedoRgbInOut, preBasaltAlbedoRgb, sampledOpticalProperties.snowIceCover);
         }
     }
     if (!appliedCratersDuringProbe && hasCraters) {
-        applyGlobeTileImpactCraterEvaluation(
-            relief, directionCore, nearestCellIndex, vertexCellIndices, barycentricWeights, activeRegionalCraters,
-            endBandIndex, includeGardenedRegolith, false, elevationMetersInOut, &matteAlbedoRgbInOut);
+        applyGlobeTileImpactCraterEvaluation(authoritativeRelief, directionCore, nearestCellIndex, vertexCellIndices,
+                                             barycentricWeights, activeRegionalCraters, endBandIndex,
+                                             includeGardenedRegolith, false, elevationMetersInOut,
+                                             &matteAlbedoRgbInOut);
     }
 }
 

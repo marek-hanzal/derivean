@@ -1,5 +1,6 @@
-// Cohesive volumetric plume, faceted dual-contoured rock boulder, and static-chunk magma crust GPU parity tests:
-// verifies zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed
+// Cohesive volumetric plume, faceted dual-contoured rock boulder, and static-chunk magma crust GPU parity tests
+// (661 lines): verifies zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box
+// right-handed
 // fissure plume rendering, cold dry fissure zero-radiance emission, depth occlusion, GPU budget, 8-archetype faceted
 // dual-contoured boulder shading & 1800 K hot ejecta emission, and static-chunk magma crust seed/dry gating.
 #include "GpuContractTests.hpp"
@@ -543,7 +544,7 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
         const std::vector<glm::vec3> rockAlbedos(cellCount, glm::vec3{0.22f, 0.20f, 0.18f});
         PlanetarySurfaceRelief dryPlanetary =
             buildPlanetarySurfaceRelief(crustGrid, plumeTestPlanetRadiusMeters, flatElevations, hotDryTemperatures,
-                                        rockAlbedos, true, {}, {}, {}, false, 0U, {}, nullptr, nullptr, 1U, 7U, 42U);
+                                        rockAlbedos, true, {}, 0U, {}, nullptr, nullptr, 1U, 7U, 42U);
         SurfaceRelief dryRelief{};
         dryRelief.planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(dryPlanetary);
         const auto dryContext = render::world::makeChunkMagmaCrustContext(dryRelief, dryRelief.planetaryCells.get(),
@@ -564,7 +565,6 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
         moltenRunOne.cellLiquidMassFractions.assign(cellCount, 0.90f);
         moltenRunOne.cellSolidusTemperaturesKelvin.assign(cellCount, 1'380.0f);
         moltenRunOne.cellLiquidusTemperaturesKelvin.assign(cellCount, 2'050.0f);
-        moltenRunOne.cellMeltPercolationThresholds.assign(cellCount, 0.40f);
         moltenRunOne.cellHasNearbyMoltenFluid.assign(cellCount, 1U);
         refreshPlanetarySurfaceReliefBounds(moltenRunOne);
 

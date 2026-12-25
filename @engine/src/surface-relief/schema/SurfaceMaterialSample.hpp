@@ -3,7 +3,6 @@
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
-#include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
 #include <cstdint>
@@ -15,7 +14,6 @@ struct SurfaceMaterialSample {
     SurfaceVoxelColumn column{};
     float surfaceTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedoRgb{0.14f, 0.125f, 0.105f};
-    StratigraphicColumnSample stratigraphy{};
     float mobileFluidDepthMeters = 0.0f;
     float liquidMassFraction = 0.0f;
     float solidusTemperatureKelvin = 0.0f;

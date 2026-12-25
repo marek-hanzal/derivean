@@ -1,3 +1,4 @@
+// Cohesive wave flow, shoreline swash, and collision performance contract checks (1,028 lines).
 #pragma once
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -278,7 +279,6 @@ namespace detail {
     planetary->sourceMatterRevision = 1U;
     const double bedElevationMeters = hasSurfaceWater ? -10.0 : 0.0;
     planetary->cellElevationsMeters.assign(cellCount, bedElevationMeters);
-    planetary->cellHorizonElevationsMeters.assign(cellCount, bedElevationMeters);
     planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(bedElevationMeters));
     planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, hasSeaIce ? 265.0f : 288.0f);
     planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.2f, 0.2f, 0.2f});
