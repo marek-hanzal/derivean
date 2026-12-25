@@ -4,6 +4,8 @@
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
+#include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -115,6 +117,43 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(*status.snapshot);
     refreshSurfaceSelection(*status.snapshot);
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::teleportSurfaceAim() {
+    const auto status = read();
+    auto& surface = surfaceSession_.surface;
+    if (!status.snapshot || !surface.active) {
+        return std::unexpected("Enter 3D surface mode before teleporting.");
+    }
+    const auto& snapshot = *status.snapshot;
+    const std::uint64_t snapshotMatterRevision = snapshot.revision();
+    if (!surface.relief || surface.relief->sourceRunIdentity != snapshot.runIdentity ||
+        surface.relief->sourceMatterRevision != snapshotMatterRevision) {
+        synchronizeSurfaceWithSnapshot(snapshot);
+    }
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto destination = resolveSurfaceAimTeleport(surface.explorer, surface.relief.get(), radiusMeters);
+    if (!destination) {
+        return {};
+    }
+    surface.explorer = applySurfaceAimTeleport(surface.explorer, *destination, radiusMeters, surface.relief.get());
+    surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
+    surfaceSession_.hasHorizontalMotionTimestamp = false;
+    surface.mapOverlayOpen = false;
+    surface.flatMap = false;
+    if (surfaceSession_.surfaceCollision) {
+        surfaceSession_.surfaceCollision->invalidateTerrain();
+    }
+    if (destination->requiresLongRangeReanchor) {
+        surface.chunkStream = {};
+        ++surfaceSession_.surfaceLandingGeneration;
+        surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
+    }
+    ++surfaceSession_.surfaceRevision;
+    synchronizeSurfaceWithSnapshot(snapshot);
+    refreshSurfaceSelection(snapshot);
     presentation_.prepared.reset();
     return {};
 }

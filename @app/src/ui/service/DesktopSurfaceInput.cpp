@@ -84,13 +84,30 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
         return;
     }
 
-    if (event.button.button == SDL_BUTTON_LEFT && !pointerInput_.surfaceLookCaptured) {
+    if (event.button.button == SDL_BUTTON_LEFT) {
+        const bool shiftHeld = pointerInput_.heldKeys.test(static_cast<std::size_t>(SDL_SCANCODE_LSHIFT)) ||
+                               pointerInput_.heldKeys.test(static_cast<std::size_t>(SDL_SCANCODE_RSHIFT)) ||
+                               (SDL_GetModState() & SDL_KMOD_SHIFT) != 0U;
+        if (pointerInput_.surfaceLookCaptured) {
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && shiftHeld && planet_ != nullptr) {
+                if (const auto outcome = planet_->teleportSurfaceAim(); !outcome) {
+                    setFeedback(outcome.error());
+                }
+            }
+            return;
+        }
         const SDL_FPoint point{event.button.x, event.button.y};
         movePointer(point.x, point.y);
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             if (isPointerOverPlanetCanvas(point.x, point.y)) {
                 document_->Focus();
-                acquireSurfacePointerLock(true);
+                if (shiftHeld && planet_ != nullptr) {
+                    if (const auto outcome = planet_->teleportSurfaceAim(); !outcome) {
+                        setFeedback(outcome.error());
+                    }
+                } else {
+                    acquireSurfacePointerLock(true);
+                }
             } else {
                 handleInterfaceLeftButtonDown(event.button);
             }
