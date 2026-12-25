@@ -2,12 +2,15 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
+#include "globe-tiles/fn/BuildGlobeTileSelectionRequest.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/vec3.hpp>
@@ -29,8 +32,8 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
             SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader({
                 .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-                .samplerCount = 3U,
-                .storageBufferCount = 5U,
+                .samplerCount = 5U,
+                .storageBufferCount = 6U,
                 .uniformBufferCount = 1U,
             });
             if (fragmentShader == nullptr) {
@@ -66,31 +69,42 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                       const SpaceSkyLayout& spaceSky, const std::optional<SurfaceLocationMarker>& marker,
                       const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
                       bool showRegionGrid, engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
-                      std::optional<SDL_Rect> viewport, bool outputLinearHdr) {
+                      std::optional<SDL_Rect> viewport, bool outputLinearHdr, bool showContours) {
     if (pipeline == nullptr || colorTarget == nullptr) {
         return false;
     }
-    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay)) {
-        return false;
-    }
 
-    const auto projection = engine::camera::computeReversedZProjectionMatrix(
-        camera.verticalFieldOfViewRadians, viewportAspectRatio, engine::camera::orbitalGlobeNearPlaneDistanceUnits,
-        engine::camera::orbitalGlobeFarPlaneDistanceUnits);
     const auto mapScale = engine::camera::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
     auto clampedCamera = camera;
     clampedCamera.orbitalFlatCenterLatitudeRadians =
         engine::camera::clampOrbitalFlatMapCenterLatitude(camera.orbitalFlatCenterLatitudeRadians, mapScale.y);
-    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(clampedCamera);
-    const auto observer = engine::camera::computeActiveCameraPosition(clampedCamera);
-
+    const auto orbitalBasis = engine::camera::computeOrbitalBasis(clampedCamera.orbitalOrientation);
+    const double tangentHalfFieldOfView = std::tan(0.5 * static_cast<double>(camera.verticalFieldOfViewRadians));
     const bool hasPlanet =
         regionalMap != nullptr && regionalMap->grid != nullptr && regionalMap->grid->totalCellCount > 0U;
     const float globeRadius = hasPlanet ? engine::camera::orbitalGlobeRenderRadius : 0.0f;
+
+    const GlobeTileSelectionRequest tileSelectionRequest = buildGlobeTileSelectionRequest(
+        clampedCamera, orbitalBasis, viewportAspectRatio, tangentHalfFieldOfView, globeRadius, mapScale, viewport);
+    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay,
+                                      &tileSelectionRequest)) {
+        return false;
+    }
+
+    const double altitudeUnits =
+        hasPlanet
+            ? std::max(0.0, static_cast<double>(clampedCamera.orbitalDistanceUnits) - static_cast<double>(globeRadius))
+            : static_cast<double>(clampedCamera.orbitalDistanceUnits);
+    const float dynamicNearPlaneUnits = std::min(engine::camera::orbitalGlobeNearPlaneDistanceUnits,
+                                                 std::max(1.0e-4f, static_cast<float>(0.25 * altitudeUnits)));
+    const auto projection = engine::camera::computeReversedZProjectionMatrix(
+        camera.verticalFieldOfViewRadians, viewportAspectRatio, dynamicNearPlaneUnits,
+        engine::camera::orbitalGlobeFarPlaneDistanceUnits);
+    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(clampedCamera);
+    const auto observer = engine::camera::computeActiveCameraPosition(clampedCamera);
     const double planetRadiusMeters = hasPlanet ? regionalMap->meanSurfaceRadiusMeters : 6.371e6;
     const float metersPerOrbitalUnit =
         static_cast<float>(planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius));
-
     const auto inverseViewProjection = glm::inverse(viewProjection);
     const bool diagnosticOverlayActive = hasPlanet && selectPlanetSurfaceMapLayer(*regionalMap, mapMode) != nullptr;
     const bool isElevationLayer =
@@ -103,45 +117,41 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     const float cameraExposureScale = storageBuffers.resolveAdaptedOrbitalExposure(
         targetExposureScale, mapIdentity, visualRevision, clampedCamera.orbitalFlatMapEnabled,
         clampedCamera.orbitalDaylightEnabled, diagnosticOverlayActive);
+    const bool tileAtlasReady = hasPlanet && storageBuffers.isTileAtlasReady();
 
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = inverseViewProjection,
         .cameraPositionAndRadius = {observer, globeRadius},
-        .temperatureEmissivityAndMapCenter =
-            {
-                temperatureKelvin,
-                emissivity,
-                clampedCamera.orbitalFlatCenterLongitudeRadians,
-                clampedCamera.orbitalFlatCenterLatitudeRadians,
-            },
-        .mapScaleAndVisibility =
-            {
-                mapScale.x,
-                mapScale.y,
-                (hasPlanet && clampedCamera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
-                clampedCamera.orbitalDaylightEnabled ? 1.0f : 0.0f,
-            },
+        .temperatureEmissivityAndMapCenter = {temperatureKelvin, emissivity,
+                                              clampedCamera.orbitalFlatCenterLongitudeRadians,
+                                              clampedCamera.orbitalFlatCenterLatitudeRadians},
+        .mapScaleAndVisibility = {mapScale.x, mapScale.y,
+                                  (hasPlanet && clampedCamera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
+                                  clampedCamera.orbitalDaylightEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
-        .flatMarkerLocationAndHeading = {},
-        .globeMarkerNormalAndDepth = {},
-        .globeMarkerHeadingAndProjectionScale = {},
-        .projectedNorthAxis = {},
-        .projectedSouthAxis = {},
         .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
-        .atmosphericShellParameters =
-            {
-                hasPlanet ? static_cast<float>(regionalMap->surfaceAtmosphericPressureScale) : 0.0f,
-                hasPlanet ? static_cast<float>(regionalMap->atmosphericScaleHeightMeters) : 8400.0f,
-                static_cast<float>(planetRadiusMeters),
-                cameraExposureScale,
-            },
-        .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
-        .rootHierarchyNodeIndices = {},
-        .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, isElevationLayer ? 1U : 0U, 0U, 0U},
+        .atmosphericShellParameters = {hasPlanet ? static_cast<float>(regionalMap->surfaceAtmosphericPressureScale)
+                                                 : 0.0f,
+                                       hasPlanet ? static_cast<float>(regionalMap->atmosphericScaleHeightMeters)
+                                                 : 8400.0f,
+                                       static_cast<float>(planetRadiusMeters), cameraExposureScale},
+        .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, isElevationLayer ? 1U : 0U, tileAtlasReady ? 1U : 0U,
+                                 showContours ? 1U : 0U},
         .atmosphericOptics = hasPlanet ? resolveAtmosphericOpticalUniforms(
                                              static_cast<float>(regionalMap->surfaceAtmosphericPressureScale),
                                              regionalMap->atmosphericOptics)
                                        : AtmosphericOpticalUniforms{},
+        .cameraRightAndAspect = {glm::vec3(orbitalBasis.rightDirection), viewportAspectRatio},
+        .cameraUpAndTangentHalfFieldOfView = {glm::vec3(orbitalBasis.upDirection),
+                                              static_cast<float>(tangentHalfFieldOfView)},
+        .cameraForwardAndAltitudeUnits = {glm::vec3(-orbitalBasis.backDirection), static_cast<float>(altitudeUnits)},
+        .tileAtlasDatumAndElevationBounds =
+            {
+                hasPlanet ? static_cast<float>(regionalMap->seaLevelReferenceMeters) : 0.0f,
+                hasPlanet ? static_cast<float>(regionalMap->elevationNegativeBoundMeters) : -10000.0f,
+                hasPlanet ? static_cast<float>(regionalMap->elevationPositiveBoundMeters) : 10000.0f,
+                0.0f,
+            },
     };
 
     if (hasPlanet && marker) {
@@ -151,10 +161,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             const auto normal = glm::vec3(marker->surfaceDirection);
             const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
             uniforms.globeMarkerNormalAndDepth = {normal, clip.w / globeRadius};
-            uniforms.globeMarkerHeadingAndProjectionScale = {
-                glm::vec3(marker->tangentHeading),
-                std::tan(0.5f * camera.verticalFieldOfViewRadians),
-            };
+            uniforms.globeMarkerHeadingAndProjectionScale = {glm::vec3(marker->tangentHeading),
+                                                             static_cast<float>(tangentHalfFieldOfView)};
         }
     }
 
@@ -171,18 +179,10 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             vectorOverlayMode != engine::camera::VectorOverlayMode::None && activeVectors.size() == grid.totalCellCount;
         const bool edgeOverlaysAvailable = showEdgeOverlay && !grid.edges.empty() &&
                                            regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
-        uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
-            1.0f,
-            layer != nullptr ? 1.0f : 0.0f,
-            showRegionGrid ? 1.0f : 0.0f,
-            metersPerOrbitalUnit,
-        };
-        uniforms.regionalGridCountsAndFlags = {
-            grid.totalCellCount,
-            static_cast<std::uint32_t>(grid.edges.size()),
-            vectorsAvailable ? 1U : 0U,
-            edgeOverlaysAvailable ? 1U : 0U,
-        };
+        uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {1.0f, layer != nullptr ? 1.0f : 0.0f,
+                                                              showRegionGrid ? 1.0f : 0.0f, metersPerOrbitalUnit};
+        uniforms.regionalGridCountsAndFlags = {grid.totalCellCount, static_cast<std::uint32_t>(grid.edges.size()),
+                                               vectorsAvailable ? 1U : 0U, edgeOverlaysAvailable ? 1U : 0U};
         uniforms.rootHierarchyNodeIndices = storageBuffers.rootHierarchyNodeIndices();
     }
 
@@ -198,19 +198,18 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         return false;
     }
     if (viewport && viewport->w > 0 && viewport->h > 0) {
-        const SDL_GPUViewport gpuViewport{
-            .x = static_cast<float>(viewport->x),
-            .y = static_cast<float>(viewport->y),
-            .w = static_cast<float>(viewport->w),
-            .h = static_cast<float>(viewport->h),
-            .min_depth = 0.0f,
-            .max_depth = 1.0f,
-        };
+        const SDL_GPUViewport gpuViewport{static_cast<float>(viewport->x),
+                                          static_cast<float>(viewport->y),
+                                          static_cast<float>(viewport->w),
+                                          static_cast<float>(viewport->h),
+                                          0.0f,
+                                          1.0f};
         SDL_SetGPUViewport(pass, &gpuViewport);
         SDL_SetGPUScissor(pass, &*viewport);
     }
     SDL_BindGPUGraphicsPipeline(pass, pipeline);
     skyTextures.bind(pass);
+    storageBuffers.bindTileAtlasSamplers(pass);
     storageBuffers.bind(pass);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));

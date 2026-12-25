@@ -71,4 +71,28 @@ void recordResizableStorageBufferCopy(SDL_GPUCopyPass* copyPass, const Resizable
     SDL_UploadToGPUBuffer(copyPass, &source, &destination, cycleDestination);
 }
 
+bool uploadInitialResizableStorageBuffers(SDL_GPUDevice* graphicsDevice,
+                                          std::span<const InitialResizableStorageUpload> initialUploads) noexcept {
+    for (const InitialResizableStorageUpload& entry : initialUploads) {
+        bool reallocated = false;
+        if (!stageResizableStorageBufferUpload(graphicsDevice, *entry.slot, entry.sourceData, entry.byteCount, false,
+                                               reallocated)) {
+            return false;
+        }
+    }
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice);
+    SDL_GPUCopyPass* copyPass = commandBuffer != nullptr ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
+    if (copyPass == nullptr) {
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
+        return false;
+    }
+    for (const InitialResizableStorageUpload& entry : initialUploads) {
+        recordResizableStorageBufferCopy(copyPass, *entry.slot, entry.byteCount, false);
+    }
+    SDL_EndGPUCopyPass(copyPass);
+    return SDL_SubmitGPUCommandBuffer(commandBuffer);
+}
+
 } // namespace derivean::render::world
