@@ -1,0 +1,107 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace derivean::engine::surfaceRockFormations {
+
+// Sparse authoritative 3D dual-contoured rock-formation tile dimensions, LOD spacing, watertight burial, and cache
+// budgets. Geomorphic activation thresholds follow Bruthans et al. (2014, Nature Geoscience 7:597-601), Young, Wray
+// and Young (2009, Sandstone Landforms), Ford and Williams (2007, Karst Hydrogeology and Geomorphology), Sunamura
+// (1992, Geomorphology of Rocky Coasts), and Trenhaile (2015, Earth-Science Reviews 150:285-304).
+inline constexpr double rockFormationTileSizeMeters = 16.0;
+inline constexpr std::uint32_t rockFormationHorizontalGhostCellMargin = 1U;
+
+inline constexpr double rockFormationLevelOfDetailZeroCellSpacingMeters = 0.5;
+inline constexpr std::uint32_t rockFormationLevelOfDetailZeroInteriorCellsPerSide = 32U;
+inline constexpr double rockFormationLevelOfDetailZeroMaximumDistanceMeters = 96.0;
+
+inline constexpr double rockFormationLevelOfDetailOneCellSpacingMeters = 1.0;
+inline constexpr std::uint32_t rockFormationLevelOfDetailOneInteriorCellsPerSide = 16U;
+inline constexpr double rockFormationLevelOfDetailOneMaximumDistanceMeters = 256.0;
+
+inline constexpr double rockFormationBaseBurialMeters = 1.5;
+inline constexpr double rockFormationMaximumHeightMeters = 30.0;
+inline constexpr double rockFormationVerticalGridMarginMeters = 2.0;
+inline constexpr std::uint32_t rockFormationMaximumVerticalCells = 256U;
+
+inline constexpr std::uint32_t rockFormationHermiteBisectionIterations = 3U;
+inline constexpr double rockFormationCreaseSplitAngleDegrees = 38.0;
+inline constexpr double rockFormationNormalFiniteDifferenceStepMeters = 0.08;
+
+inline constexpr std::size_t rockFormationCacheMaximumResidentTiles = 64U;
+inline constexpr std::uint32_t rockFormationMaximumAsynchronousBuildsPerFrame = 2U;
+inline constexpr int rockFormationCollisionNeighborhoodReachTiles = 1;
+
+inline constexpr double rockFormationMinimumActiveProvinceWeight = 0.05;
+inline constexpr double rockFormationMinimumActiveHeightMeters = 0.05;
+inline constexpr double rockFormationMoltenTemperatureCeilingKelvin = 1'100.0;
+inline constexpr double rockFormationMoltenLiquidFractionCeiling = 0.05;
+inline constexpr double rockFormationAbyssalWaterDepthSkipMeters = 510.0;
+
+// Sandstone rock-city activation ramps (Adrspach / Teplicke skaly / Colorado Plateau; Bruthans et al. 2014;
+// Young, Wray and Young 2009).
+inline constexpr double sandstoneCoarseThicknessLowerMeters = 35.0;
+inline constexpr double sandstoneCoarseThicknessUpperMeters = 120.0;
+inline constexpr double sandstoneLithificationLowerFraction = 0.40;
+inline constexpr double sandstoneLithificationUpperFraction = 0.75;
+inline constexpr double sandstoneShareLowerFraction = 0.35;
+inline constexpr double sandstoneShareUpperFraction = 0.65;
+inline constexpr double sandstoneBrittleDamageLower = 0.10;
+inline constexpr double sandstoneBrittleDamageUpper = 0.35;
+inline constexpr double sandstoneShearRateLowerPerSecond = 1.0e-16;
+inline constexpr double sandstoneShearRateUpperPerSecond = 8.0e-16;
+inline constexpr double sandstoneMacroSlopeLower = 0.015;
+inline constexpr double sandstoneMacroSlopeUpper = 0.06;
+inline constexpr double sandstoneSubaerialHeightLowerMeters = 2.0;
+inline constexpr double sandstoneSubaerialHeightUpperMeters = 8.0;
+inline constexpr double sandstoneTemperatureLowerKelvin = 260.0;
+inline constexpr double sandstoneTemperatureUpperKelvin = 270.0;
+inline constexpr double sandstonePrecipitationLowerMetersPerSecond = 2.0e-9;
+inline constexpr double sandstonePrecipitationUpperMetersPerSecond = 1.5e-8;
+inline constexpr double sandstoneCanyonExposureLower = 0.20;
+inline constexpr double sandstoneCanyonExposureUpper = 0.55;
+inline constexpr double sandstoneBedrockExposureLower = 0.25;
+inline constexpr double sandstoneBedrockExposureUpper = 0.65;
+inline constexpr double sandstoneMinimumPillarHeightMeters = 12.0;
+inline constexpr double sandstoneMaximumPillarHeightMeters = 26.0;
+
+// Humid karst tower and natural-bridge activation ramps (Guilin / Tsingy / Ha Long; Ford and Williams 2007).
+inline constexpr double karstCarbonateThicknessLowerMeters = 45.0;
+inline constexpr double karstCarbonateThicknessUpperMeters = 160.0;
+inline constexpr double karstLithificationLowerFraction = 0.35;
+inline constexpr double karstLithificationUpperFraction = 0.70;
+inline constexpr double karstCarbonateShareLowerFraction = 0.45;
+inline constexpr double karstCarbonateShareUpperFraction = 0.75;
+inline constexpr double karstAridityLowerIndex = 1.1;
+inline constexpr double karstAridityUpperIndex = 2.0;
+inline constexpr double karstPrecipitationLowerMetersPerSecond = 6.0e-9;
+inline constexpr double karstPrecipitationUpperMetersPerSecond = 2.5e-8;
+inline constexpr double karstTemperatureLowerKelvin = 273.0;
+inline constexpr double karstTemperatureUpperKelvin = 285.0;
+inline constexpr double karstMacroSlopeLower = 0.006;
+inline constexpr double karstMacroSlopeUpper = 0.03;
+inline constexpr double karstCanyonExposureLower = 0.15;
+inline constexpr double karstCanyonExposureUpper = 0.50;
+inline constexpr double karstBedrockExposureLower = 0.20;
+inline constexpr double karstBedrockExposureUpper = 0.55;
+inline constexpr double karstMinimumTowerHeightMeters = 14.0;
+inline constexpr double karstMaximumTowerHeightMeters = 28.0;
+
+// Wave-cut sea-cliff notch and sea-arch activation ramps (Etretat / Twelve Apostles; Sunamura 1992; Trenhaile 2015).
+inline constexpr double seaCliffExposureLowerWeight = 0.35;
+inline constexpr double seaCliffExposureUpperWeight = 0.75;
+inline constexpr double seaCliffTemperatureLowerKelvin = 265.0;
+inline constexpr double seaCliffTemperatureUpperKelvin = 274.0;
+inline constexpr double seaCliffLittoralLowerStartMeters = -2.5;
+inline constexpr double seaCliffLittoralLowerEndMeters = 0.0;
+inline constexpr double seaCliffLittoralUpperStartMeters = 8.5;
+inline constexpr double seaCliffLittoralUpperEndMeters = 12.0;
+inline constexpr double seaCliffMinimumHeightMeters = 10.0;
+inline constexpr double seaCliffMaximumHeightMeters = 22.0;
+
+// Three-tap upward analytical signed-distance overhang ambient occlusion probe distances and weights.
+inline constexpr std::array<double, 3U> rockFormationOcclusionTapDistancesMeters{1.2, 3.2, 6.8};
+inline constexpr std::array<double, 3U> rockFormationOcclusionTapWeights{0.45, 0.35, 0.20};
+
+} // namespace derivean::engine::surfaceRockFormations

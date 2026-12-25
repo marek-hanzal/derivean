@@ -5,8 +5,12 @@
 #include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -14,6 +18,23 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceExplorer {
+
+[[nodiscard]] inline JPH::Ref<JPH::CharacterVirtual> createJoltSurfaceCharacter(JPH::PhysicsSystem& world) {
+    // A flat foot prevents unintended rolling on sharp micro-ledges while smoothly sliding along continuous slopes.
+    const auto cylinder =
+        new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters, surfacePlayerRadiusMeters, surfacePlayerSkinMeters);
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = new JPH::RotatedTranslatedShape({0.0f, 0.5f * surfacePlayerHeightMeters, 0.0f},
+                                                      JPH::Quat::sIdentity(), cylinder);
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -surfacePlayerSkinMeters);
+    settings.mCharacterPadding = surfacePlayerSkinMeters;
+    settings.mCollisionTolerance = surfacePlayerContactToleranceMeters;
+    settings.mMinTimeRemaining = static_cast<float>(
+        surfacePlayerContactToleranceMeters / (maximumCruiseMetersPerSecond + maximumVerticalFlightMetersPerSecond));
+    settings.mPredictiveContactDistance = 2.0f * surfacePlayerSkinMeters;
+    settings.mEnhancedInternalEdgeRemoval = true;
+    return new JPH::CharacterVirtual(&settings, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), 0, &world);
+}
 
 [[nodiscard]] inline bool hitJoltSurfaceCeiling(const JPH::CharacterVirtual& character) noexcept {
     for (const auto& contact : character.GetActiveContacts()) {

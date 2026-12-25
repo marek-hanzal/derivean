@@ -7,10 +7,12 @@
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/PlanetViewZoomAndMarkerTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-explorer/SurfaceAimTeleportTests.hpp"
 #include "surface-relief/MovementAndChartHysteresisTests.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
+#include "surface-rock-formations/RockFormationTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -216,15 +218,20 @@ int main(int argumentCount, char** argumentValues) {
                                               derivean::engine::test::checkWaveFlowAndCollisionPerformanceContracts());
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
     const bool dualContouring = !shouldRunSuite("dualContouring") || derivean::engine::test::checkDualContouring();
+    const bool rockFormations =
+        !shouldRunSuite("rockFormations") || derivean::engine::test::checkSurfaceRockFormations();
     const bool movement =
         !shouldRunSuite("movement") || derivean::engine::test::checkTwoRegimeMovementAndChartHysteresis();
+    const bool surfaceAimTeleport =
+        !shouldRunSuite("surfaceAimTeleport") || derivean::engine::test::checkSurfaceAimTeleport();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
-                "dualContouring=%s movement=%s\n",
+                "dualContouring=%s rockFormations=%s movement=%s surfaceAimTeleport=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
-                pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL");
+                pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", rockFormations ? "PASS" : "FAIL",
+                movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && movement)
+            dualContouring && rockFormations && movement && surfaceAimTeleport)
                ? 0
                : 1;
 }

@@ -5,8 +5,11 @@
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-rock-formations/constant/RockFormationConstants.hpp"
+#include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -47,6 +50,41 @@ void refreshRingEmissionFlags(std::span<const SurfaceClipmapGridRegionTask> task
             }
         }
     }
+}
+
+// Conservative per-tile rock-formation gate on Ring 0 only (+-256 m matching the 3D mesh range): returns false in ~5 ns
+// outside active provinces via SingleDelaunayTriangleRegion so inactive regions incur zero per-texel SDF cost.
+[[nodiscard]] bool clipmapTileMayHaveRockFormations(
+    std::uint32_t ringIndex, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, glm::dvec2 minimumChartMeters,
+    glm::dvec2 maximumChartMeters, std::uint32_t& hintTriangleIndex,
+    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTriangle) noexcept {
+    using namespace engine::surfaceRockFormations;
+    if (ringIndex != 0U || planetary == nullptr || !planetary->processFields.valid ||
+        !planetary->processFields.hasActiveMultiscaleLandforms || !(radiusMeters > 0.0)) {
+        return false;
+    }
+    if (activeSingleTriangle != nullptr &&
+        !triangleMayActivateRockFormations(*planetary, activeSingleTriangle->vertexCellIndices)) {
+        return false;
+    }
+    const int minimumTileX = static_cast<int>(std::floor(minimumChartMeters.x / rockFormationTileSizeMeters));
+    const int maximumTileX =
+        static_cast<int>(std::floor((maximumChartMeters.x - 1.0e-6) / rockFormationTileSizeMeters));
+    const int minimumTileZ = static_cast<int>(std::floor(minimumChartMeters.y / rockFormationTileSizeMeters));
+    const int maximumTileZ =
+        static_cast<int>(std::floor((maximumChartMeters.y - 1.0e-6) / rockFormationTileSizeMeters));
+    for (int tileZ = minimumTileZ; tileZ <= maximumTileZ; ++tileZ) {
+        for (int tileX = minimumTileX; tileX <= maximumTileX; ++tileX) {
+            const glm::dvec2 tileOrigin{static_cast<double>(tileX) * rockFormationTileSizeMeters,
+                                        static_cast<double>(tileZ) * rockFormationTileSizeMeters};
+            if (doesRockFormationTileActivate(explorer, *planetary, radiusMeters, tileOrigin, &hintTriangleIndex,
+                                              activeSingleTriangle)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -112,6 +150,9 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
             activeLiveBolides != nullptr &&
             engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeLiveBolides, explorer, radiusMeters,
                                                                         minimumChartMeters, maximumChartMeters, false);
+        const bool tileMayHaveRockFormations =
+            clipmapTileMayHaveRockFormations(task.ringIndex, planetary, explorer, radiusMeters, minimumChartMeters,
+                                             maximumChartMeters, hintTriangleIndex, activeSingleTriangle);
 
         for (std::uint32_t localY = 0U; localY < job.heightTexels; ++localY) {
             const std::int64_t gridY = tileStartGridY + static_cast<std::int64_t>(localY);
@@ -131,7 +172,7 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
                                           {chartEastMeters, chartSouthMeters}, ring.baseElevationMeters,
                                           hintTriangleIndex, rowPointer + texelOffset, albedoRowPointer + texelOffset,
                                           activeRegionalCraters, activeSingleTriangle, tileOverlapsLiveBolides,
-                                          spacingMeters);
+                                          spacingMeters, tileMayHaveRockFormations);
             }
         }
     };

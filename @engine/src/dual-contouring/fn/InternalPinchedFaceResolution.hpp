@@ -208,6 +208,7 @@ inline void resolveSinglePinchedInteriorFace(PinchedFaceResolutionState& state,
 // Warren 2007).
 inline void resolvePinchedFourCrossingFaces(PinchedFaceResolutionState& state) {
     const DualContouringGridSpecification& specification = state.sampledGrid.specification;
+    const bool hasHorizontalMargin = specification.horizontalInteriorCellMargin > 0U;
     for (std::uint32_t cellIndexZ = 0U; cellIndexZ < specification.cellCountZ; ++cellIndexZ) {
         for (std::uint32_t cellIndexY = 0U; cellIndexY < specification.cellCountY; ++cellIndexY) {
             for (std::uint32_t cellIndexX = 0U; cellIndexX < specification.cellCountX; ++cellIndexX) {
@@ -220,17 +221,21 @@ inline void resolvePinchedFourCrossingFaces(PinchedFaceResolutionState& state) {
                 const bool hasNextX = cellIndexX + 1U < specification.cellCountX;
                 const bool hasNextY = cellIndexY + 1U < specification.cellCountY;
                 const bool hasNextZ = cellIndexZ + 1U < specification.cellCountZ;
+                const bool lowerX = hasHorizontalMargin || cellIndexX >= 1U;
+                const bool upperX = hasHorizontalMargin || hasNextX;
+                const bool lowerZ = hasHorizontalMargin || cellIndexZ >= 1U;
+                const bool upperZ = hasHorizontalMargin || hasNextZ;
                 if (hasNextX) {
                     resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX + 1U, cellIndexY, cellIndexZ},
-                                                     1U, 0U, {cellIndexZ >= 1U, hasNextY, hasNextZ, cellIndexY >= 1U});
+                                                     1U, 0U, {lowerZ, hasNextY, upperZ, cellIndexY >= 1U});
                 }
                 if (hasNextY) {
                     resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY + 1U, cellIndexZ},
-                                                     3U, 2U, {cellIndexZ >= 1U, hasNextX, hasNextZ, cellIndexX >= 1U});
+                                                     3U, 2U, {lowerZ, upperX, upperZ, lowerX});
                 }
                 if (hasNextZ) {
                     resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY, cellIndexZ + 1U},
-                                                     5U, 4U, {cellIndexY >= 1U, hasNextX, hasNextY, cellIndexX >= 1U});
+                                                     5U, 4U, {cellIndexY >= 1U, upperX, hasNextY, lowerX});
                 }
             }
         }

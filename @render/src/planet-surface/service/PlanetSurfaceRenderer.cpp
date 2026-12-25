@@ -30,6 +30,7 @@ void PlanetSurfaceRenderer::release() noexcept {
     oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
+    rockFormationRenderer_.release();
     dynamicVoxelRenderer_.release();
     hdrBloom_.release();
     surfaceClipmap_.release();
@@ -134,8 +135,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     }
     if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
         !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
-        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !hdrBloom_.initialize(graphicsDevice) || !rockFormationRenderer_.initialize(graphicsDevice) ||
+        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) || !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
@@ -178,8 +179,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     if (!uploadPlanetSurfaceFrameResources(
             device_, commands, staticUploadRequired, dynamicUploadRequired, staticBuffer_, dynamicBuffer_,
-            resolvedStaticEntries_, resolvedDynamicEntries_, dynamicVoxelRenderer_, volumetricPlumeRenderer_, explorer,
-            preparedFrame.explorerView, radiusMeters, options, lastUploadedGeometryBytes_)) {
+            resolvedStaticEntries_, resolvedDynamicEntries_, rockFormationRenderer_, dynamicVoxelRenderer_,
+            volumetricPlumeRenderer_, explorer, preparedFrame.explorerView, radiusMeters, aspectRatio, relief,
+            workQueue_.get(), options, lastUploadedGeometryBytes_)) {
         finishSubmission(false);
         return false;
     }
@@ -202,6 +204,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .waterSurfaceRenderer = &waterSurfaceRenderer_,
+        .rockFormationRenderer = &rockFormationRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
@@ -240,6 +243,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     waterSurfaceRenderer_.finishSubmission(wasSubmitted);
+    rockFormationRenderer_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
 }
 

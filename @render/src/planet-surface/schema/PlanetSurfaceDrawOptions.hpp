@@ -1,0 +1,42 @@
+#pragma once
+
+#include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
+#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
+
+#include <SDL3/SDL_rect.h>
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <optional>
+#include <span>
+
+namespace derivean::render::world {
+
+// Per-frame rendering options consumed by PlanetSurfaceRenderer::draw and its render passes.
+struct PlanetSurfaceDrawOptions {
+    bool daylightEnabled = true;
+    bool waterRenderingVisible = true;
+    bool allowProgressiveChunkStreaming = false;
+    bool allowStaggeredClipmapReset = true;
+    SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
+    float surfaceAtmosphericPressureScale = 0.0f;
+    float atmosphericScaleHeightMeters = 8400.0f;
+    AtmosphericOpticalUniforms atmosphericOptics{};
+    std::optional<SDL_Rect> viewport{};
+    // Optional explicit frame delta [seconds] for base-2 logarithmic temporal eye adaptation:
+    // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,
+    // and positive applies deterministic exponential adaptation for that exact duration.
+    float exposureAdaptationDeltaSeconds = -1.0f;
+    // Active 3D physical dynamic voxels (incoming bolide clusters + flying/settled ballistic ejecta + rockfalls).
+    std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels{};
+    // Active 3D GPU raymarched volumetric impact, rockfall, and fissure plumes (zero 2D billboards).
+    std::span<const engine::seismicMechanics::VolumetricPlumeInstance> volumetricPlumes{};
+    // Instantaneous physical P/S/Rayleigh seismic displacement in chart (east, up, south) meters.
+    glm::dvec3 seismicCameraDisplacementChartMeters{0.0, 0.0, 0.0};
+    // Optional explicit depth target dimensions for offscreen passes whose depth texture is not device-owned.
+    std::uint32_t depthTargetWidthPixels = 0U;
+    std::uint32_t depthTargetHeightPixels = 0U;
+};
+
+} // namespace derivean::render::world

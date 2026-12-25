@@ -13,6 +13,8 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
+#include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
@@ -42,7 +44,7 @@ inline void sampleSurfaceClipmapTexel(
     std::uint8_t* destinationAlbedoFourBytes,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
-    bool sampleLiveBolides = true, double filterWidthMeters = 0.25) noexcept {
+    bool sampleLiveBolides = true, double filterWidthMeters = 0.25, bool sampleRockFormations = false) noexcept {
     using namespace engine::surfaceExplorer;
 
     double elevationMeters = relief != nullptr ? surfaceVoxelColumnElevationMeters(relief->reference) : 0.0;
@@ -135,6 +137,31 @@ inline void sampleSurfaceClipmapTexel(
         static_cast<void>(engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
             *relief->liveBolideCraters, direction, elevationMeters, skinTemperatureKelvin, matteAlbedo, false,
             &impactCraterOptical));
+    }
+
+    if (sampleRockFormations && planetary != nullptr && planetary->processFields.valid &&
+        planetary->processFields.hasActiveMultiscaleLandforms) {
+        const glm::dvec3 direction = resolveDirection();
+        const auto located = locatePlanetaryDelaunayTriangleWithHint(*planetary, direction, hintTriangleIndex, true,
+                                                                     singleTriangleRegion);
+        if (engine::surfaceRockFormations::triangleMayActivateRockFormations(*planetary, located.vertexCellIndices)) {
+            const double rockFormationFloorElevationMeters = oceanSurfaceDecomposition.hasWater
+                                                                 ? oceanSurfaceDecomposition.solidBedElevationMeters
+                                                                 : elevationMeters;
+            const auto pointContext = engine::surfaceRockFormations::evaluateRockFormationPointContext(
+                *planetary, located, direction, rockFormationFloorElevationMeters);
+            if (pointContext.provinceWeights.hasActiveFormation()) {
+                const glm::dvec2 strikeAxisChart = engine::surfaceRockFormations::projectStrikeDirectionToChartBasis(
+                    explorer, radiusMeters, chartMeters, direction, pointContext.provinceWeights.strikeEast,
+                    pointContext.provinceWeights.strikeNorth);
+                const double topEnvelopeMeters = engine::surfaceRockFormations::evaluateRockFormationTopEnvelopeMeters(
+                    chartMeters, rockFormationFloorElevationMeters, pointContext.provinceWeights, strikeAxisChart,
+                    planetary->planetSeed);
+                if (std::isfinite(topEnvelopeMeters)) {
+                    elevationMeters = std::max(elevationMeters, topEnvelopeMeters);
+                }
+            }
+        }
     }
 
     glm::vec3 emissionRadiance{0.0f, 0.0f, 0.0f};

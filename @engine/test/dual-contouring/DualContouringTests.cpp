@@ -1,3 +1,5 @@
+// Cohesive dual-contouring solver, creased-normal, saddle-resolution, manifold-geometry, boulder-determinism, and
+// watertight ghost-apron tile-stitching regression suite (1054 lines).
 #include "dual-contouring/DualContouringTests.hpp"
 
 #include "dual-contouring/constant/DualContouringConstants.hpp"
@@ -873,6 +875,167 @@ struct WeldedManifoldMetrics {
     return true;
 }
 
+[[nodiscard]] bool checkWatertightGhostApronTileStitching() {
+    constexpr std::uint32_t interiorCells = 16U;
+    constexpr std::uint32_t ghostMargin = 1U;
+    constexpr double cellSpacingMeters = 0.25;
+    constexpr double tileWidthMeters = static_cast<double>(interiorCells) * cellSpacingMeters;
+
+    const auto verifyTwoTileStitch = [&](const char* label, std::int64_t expectedEuler,
+                                         const auto& evaluateSignedDistance, const auto& evaluateUnitNormal) -> bool {
+        const DualContouringGridSpecification leftTileSpecification{
+            .originMeters = glm::dvec3{-cellSpacingMeters, -2.0, -2.0 - cellSpacingMeters},
+            .cellSpacingMeters = cellSpacingMeters,
+            .cellCountX = interiorCells + 2U * ghostMargin,
+            .cellCountY = 16U,
+            .cellCountZ = interiorCells + 2U * ghostMargin,
+            .horizontalInteriorCellMargin = ghostMargin,
+            .relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,
+            .creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees,
+            .clampVerticesToCells = true,
+        };
+        DualContouringGridSpecification rightTileSpecification = leftTileSpecification;
+        rightTileSpecification.originMeters.x += tileWidthMeters;
+
+        const DualContouringGridSpecification unifiedSpecification{
+            .originMeters = glm::dvec3{0.0, -2.0, -2.0},
+            .cellSpacingMeters = cellSpacingMeters,
+            .cellCountX = interiorCells * 2U,
+            .cellCountY = 16U,
+            .cellCountZ = interiorCells,
+            .horizontalInteriorCellMargin = 0U,
+            .relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,
+            .creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees,
+            .clampVerticesToCells = true,
+        };
+
+        const DualContouringMesh leftMesh = extractDualContouringMesh(
+            sampleHermiteScalarField(leftTileSpecification, evaluateSignedDistance, evaluateUnitNormal));
+        const DualContouringMesh rightMesh = extractDualContouringMesh(
+            sampleHermiteScalarField(rightTileSpecification, evaluateSignedDistance, evaluateUnitNormal));
+        const DualContouringMesh unifiedMesh = extractDualContouringMesh(
+            sampleHermiteScalarField(unifiedSpecification, evaluateSignedDistance, evaluateUnitNormal));
+        if (leftMesh.vertices.empty() || rightMesh.vertices.empty() || !verifyFiniteUnitNormals(leftMesh) ||
+            !verifyFiniteUnitNormals(rightMesh)) {
+            std::printf("[dual-contouring] FAIL ghost-apron(%s) empty or invalid tile mesh\n", label);
+            return false;
+        }
+
+        // Collect open boundary vertices on the shared seam in each tile and measure exact weld gap across tiles.
+        const auto collectOpenBoundaryVertices = [](const DualContouringMesh& mesh) {
+            std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t> keyToIndex;
+            std::vector<glm::dvec3> uniquePositions;
+            std::vector<std::uint32_t> vertexToUnique(mesh.vertices.size(), 0U);
+            for (std::size_t index = 0U; index < mesh.vertices.size(); ++index) {
+                const auto key = encodePositionKey(mesh.vertices[index].positionMeters);
+                const auto [iterator, inserted] =
+                    keyToIndex.emplace(key, static_cast<std::uint32_t>(uniquePositions.size()));
+                if (inserted) {
+                    uniquePositions.emplace_back(mesh.vertices[index].positionMeters);
+                }
+                vertexToUnique[index] = iterator->second;
+            }
+            std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> directedEdgeCounts;
+            for (std::size_t triangleOffset = 0U; triangleOffset < mesh.triangleIndices.size(); triangleOffset += 3U) {
+                const std::array<std::uint32_t, 3> corners{
+                    vertexToUnique[mesh.triangleIndices[triangleOffset]],
+                    vertexToUnique[mesh.triangleIndices[triangleOffset + 1U]],
+                    vertexToUnique[mesh.triangleIndices[triangleOffset + 2U]],
+                };
+                for (std::size_t edge = 0U; edge < 3U; ++edge) {
+                    ++directedEdgeCounts[{corners[edge], corners[(edge + 1U) % 3U]}];
+                }
+            }
+            std::vector<glm::dvec3> boundaryVertices;
+            std::vector<bool> marked(uniquePositions.size(), false);
+            for (const auto& [edge, count] : directedEdgeCounts) {
+                const auto reverse = directedEdgeCounts.find({edge.second, edge.first});
+                if (count != 1U || reverse == directedEdgeCounts.end() || reverse->second != 1U) {
+                    for (const std::uint32_t vertexIndex : {edge.first, edge.second}) {
+                        if (!marked[vertexIndex]) {
+                            marked[vertexIndex] = true;
+                            boundaryVertices.push_back(uniquePositions[vertexIndex]);
+                        }
+                    }
+                }
+            }
+            return boundaryVertices;
+        };
+
+        const std::vector<glm::dvec3> leftBoundaryVertices = collectOpenBoundaryVertices(leftMesh);
+        const std::vector<glm::dvec3> rightBoundaryVertices = collectOpenBoundaryVertices(rightMesh);
+        double maximumSeamGapMeters = 0.0;
+        for (const glm::dvec3& leftPosition : leftBoundaryVertices) {
+            double nearestDistance = std::numeric_limits<double>::infinity();
+            for (const glm::dvec3& rightPosition : rightBoundaryVertices) {
+                nearestDistance = std::min(nearestDistance, glm::length(leftPosition - rightPosition));
+            }
+            maximumSeamGapMeters = std::max(maximumSeamGapMeters, nearestDistance);
+        }
+
+        // Merge both tiles verbatim and verify closed two-manifold topology, exact Euler number, and zero duplicates.
+        DualContouringMesh mergedMesh{};
+        mergedMesh.vertices = leftMesh.vertices;
+        mergedMesh.triangleIndices = leftMesh.triangleIndices;
+        const auto rightVertexOffset = static_cast<std::uint32_t>(mergedMesh.vertices.size());
+        mergedMesh.vertices.insert(mergedMesh.vertices.end(), rightMesh.vertices.begin(), rightMesh.vertices.end());
+        for (const std::uint32_t index : rightMesh.triangleIndices) {
+            mergedMesh.triangleIndices.push_back(rightVertexOffset + index);
+        }
+        const WeldedManifoldMetrics mergedManifold = analyzeWeldedManifold(mergedMesh);
+        const std::uint32_t combinedQuads = leftMesh.emittedQuadCount + rightMesh.emittedQuadCount;
+
+        const bool passed =
+            !leftBoundaryVertices.empty() && leftBoundaryVertices.size() == rightBoundaryVertices.size() &&
+            maximumSeamGapMeters < 1.0e-12 && mergedManifold.isClosedTwoManifold &&
+            mergedManifold.eulerCharacteristic == expectedEuler && combinedQuads == unifiedMesh.emittedQuadCount &&
+            mergedManifold.signedVolumeCubicMeters > 0.0;
+        std::printf("[dual-contouring] ghost-apron-stitch(%s) seamVertices=%zu/%zu maxSeamGap=%.3e m manifold=%d "
+                    "euler=%lld quads=%u/%u\n",
+                    label, leftBoundaryVertices.size(), rightBoundaryVertices.size(), maximumSeamGapMeters,
+                    mergedManifold.isClosedTwoManifold ? 1 : 0,
+                    static_cast<long long>(mergedManifold.eulerCharacteristic), combinedQuads,
+                    unifiedMesh.emittedQuadCount);
+        return passed;
+    };
+
+    // 1. Genus-1 rock arch (torus) straddling the shared seam x = 4.0 m between Tile (0,0) and Tile (1,0).
+    const glm::dvec3 archCenter{tileWidthMeters, 0.0, 0.0};
+    constexpr double majorRadiusMeters = 1.05;
+    constexpr double minorRadiusMeters = 0.42;
+    const auto archSignedDistance = [&](glm::dvec3 pointMeters) noexcept {
+        const glm::dvec3 local = pointMeters - archCenter;
+        const double ringDistance = std::hypot(local.x, local.y) - majorRadiusMeters;
+        return std::hypot(ringDistance, local.z) - minorRadiusMeters;
+    };
+    const auto archNormal = [&](glm::dvec3 pointMeters) noexcept {
+        const glm::dvec3 local = pointMeters - archCenter;
+        const double planarLength = std::max(std::hypot(local.x, local.y), 1.0e-12);
+        const glm::dvec3 ringPoint{local.x * (majorRadiusMeters / planarLength),
+                                   local.y * (majorRadiusMeters / planarLength), 0.0};
+        return glm::normalize(local - ringPoint);
+    };
+
+    // 2. Genus-0 horizontal cylinder capsule crossing the seam x = 4.0 m obliquely.
+    const glm::dvec3 segmentStart{tileWidthMeters - 1.35, -0.25, -0.30};
+    const glm::dvec3 segmentEnd{tileWidthMeters + 1.35, 0.30, 0.25};
+    constexpr double capsuleRadiusMeters = 0.58;
+    const auto capsuleSignedDistance = [&](glm::dvec3 pointMeters) noexcept {
+        return computeDistancePointToSegmentMeters(pointMeters, segmentStart, segmentEnd) - capsuleRadiusMeters;
+    };
+    const auto capsuleNormal = [&](glm::dvec3 pointMeters) noexcept {
+        const glm::dvec3 segment = segmentEnd - segmentStart;
+        const double fraction =
+            std::clamp(glm::dot(pointMeters - segmentStart, segment) / glm::dot(segment, segment), 0.0, 1.0);
+        const glm::dvec3 offset = pointMeters - (segmentStart + fraction * segment);
+        const double length = glm::length(offset);
+        return length > 1.0e-12 ? (offset / length) : glm::dvec3{0.0, 1.0, 0.0};
+    };
+
+    return verifyTwoTileStitch("genus1-arch", 0, archSignedDistance, archNormal) &&
+           verifyTwoTileStitch("genus0-cylinder", 2, capsuleSignedDistance, capsuleNormal);
+}
+
 } // namespace
 
 bool checkDualContouring() {
@@ -883,8 +1046,9 @@ bool checkDualContouring() {
     const bool spherePassed = checkSmoothSphere();
     const bool cliffPassed = checkOverhangCliffCavity();
     const bool bouldersPassed = checkProceduralRockBoulders();
+    const bool ghostApronStitchPassed = checkWatertightGhostApronTileStitching();
     return solverPassed && filteringPassed && saddlePassed && cubePassed && spherePassed && cliffPassed &&
-           bouldersPassed;
+           bouldersPassed && ghostApronStitchPassed;
 }
 
 } // namespace derivean::engine::test

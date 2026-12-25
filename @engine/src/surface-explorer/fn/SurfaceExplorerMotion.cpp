@@ -137,8 +137,8 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                 : timeLimit;
         remaining -= step;
         constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
-        const bool treatedAsGrounded = explorer.grounded && explorer.altitudeMeters <= maximumGroundedAltitudeMeters &&
-                                       explorer.radialVelocityMetersPerSecond <= 0.0;
+        const bool treatedAsGrounded = explorer.grounded && explorer.radialVelocityMetersPerSecond <= 0.0 &&
+                                       (explorer.altitudeMeters <= maximumGroundedAltitudeMeters || !explorer.flying);
         const glm::dvec2 horizontalVelocity = updateSurfaceExplorerHorizontalVelocity(
             explorer.horizontalVelocityMetersPerSecond, projectedVelocity, treatedAsGrounded, step);
         SurfaceExplorer candidate;

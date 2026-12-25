@@ -54,3 +54,30 @@ float resolveSurfaceShadowOriginElevationMeters(SurfaceClipmapUniforms clipmap, 
     }
     return surfaceElevationMeters;
 }
+
+struct HorizonShadowStartParameters {
+    float2 chartMeters;
+    float elevationMeters;
+    float minimumStartDistanceMeters;
+};
+
+// Offsets Ring 0 horizon shadow queries cleanly outside a 3D rock formation's own 4 m clipmap texel footprint so
+// sunlit tower flanks never receive triangular self-shadow wedges while retaining shadows from taller neighbors.
+HorizonShadowStartParameters resolveHorizonShadowStartParameters(
+    bool isRockFormationSurface, float2 chartPositionMeters, float shadowOriginElevationMeters, float3 radialUp,
+    float3 solidMacroNormal) {
+    HorizonShadowStartParameters result;
+    result.chartMeters = chartPositionMeters;
+    result.elevationMeters = shadowOriginElevationMeters;
+    result.minimumStartDistanceMeters = 0.0;
+    if (isRockFormationSurface) {
+        const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - radialUp * radialUp.x);
+        const float3 southTangent = normalize(cross(eastTangent, radialUp));
+        const float2 horizontalNormal =
+            float2(dot(solidMacroNormal, eastTangent), dot(solidMacroNormal, southTangent));
+        result.chartMeters = chartPositionMeters + horizontalNormal * 3.0;
+        result.elevationMeters = shadowOriginElevationMeters + 2.5;
+        result.minimumStartDistanceMeters = 10.0;
+    }
+    return result;
+}

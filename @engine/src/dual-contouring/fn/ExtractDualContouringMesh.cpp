@@ -25,6 +25,14 @@ using detail::QuadCellEndpoint;
         !(specification.cellSpacingMeters > 0.0) || !std::isfinite(specification.cellSpacingMeters)) {
         return false;
     }
+    if (specification.horizontalInteriorCellMargin > 0U) {
+        const std::uint64_t doubleMargin =
+            static_cast<std::uint64_t>(specification.horizontalInteriorCellMargin) * 2ULL;
+        if (doubleMargin >= static_cast<std::uint64_t>(specification.cellCountX) ||
+            doubleMargin >= static_cast<std::uint64_t>(specification.cellCountZ)) {
+            return false;
+        }
+    }
     return sampledGrid.cornerSignedDistancesMeters.size() == computeCornerCount(specification) &&
            sampledGrid.edgeCrossingsAlongX.size() == computeEdgeAlongXCount(specification) &&
            sampledGrid.edgeCrossingsAlongY.size() == computeEdgeAlongYCount(specification) &&
@@ -128,9 +136,15 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
             specification, cornerIndexX, cornerIndexY, cornerIndexZ)]);
     };
 
-    for (std::uint32_t edgeIndexZ = 0U; edgeIndexZ < specification.cellCountZ; ++edgeIndexZ) {
+    const std::uint32_t horizontalMargin = specification.horizontalInteriorCellMargin;
+    const std::uint32_t edgeStartX = horizontalMargin;
+    const std::uint32_t edgeEndX = specification.cellCountX - horizontalMargin;
+    const std::uint32_t edgeStartZ = horizontalMargin;
+    const std::uint32_t edgeEndZ = specification.cellCountZ - horizontalMargin;
+
+    for (std::uint32_t edgeIndexZ = edgeStartZ; edgeIndexZ < edgeEndZ; ++edgeIndexZ) {
         for (std::uint32_t edgeIndexY = 0U; edgeIndexY < specification.cellCountY; ++edgeIndexY) {
-            for (std::uint32_t edgeIndexX = 0U; edgeIndexX < specification.cellCountX; ++edgeIndexX) {
+            for (std::uint32_t edgeIndexX = edgeStartX; edgeIndexX < edgeEndX; ++edgeIndexX) {
                 const bool lowerSolid = cornerIsSolid(edgeIndexX, edgeIndexY, edgeIndexZ);
 
                 if (edgeIndexY >= 1U && edgeIndexZ >= 1U &&
