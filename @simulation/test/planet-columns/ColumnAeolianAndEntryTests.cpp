@@ -1651,7 +1651,8 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                 "Aerodynamic drag length L_drag = (rho_p / rho_a) * d_opt scales strictly monotonically with lower "
                 "atmospheric density (Mars >> Earth >> Venus)");
 
-            // 5. Subtropical desert convective-gust saltation at ~27 deg calm belt + wet/frozen/vacuum zero invariance.
+            // 5. Subtropical desert convective-gust saltation at ~27 deg calm belt (warm daytime boundary layer > 292
+            //    K) + cool-arid/frozen/humid/wet/vacuum controls.
             auto subtropicalColumns = columns;
             subtropicalColumns.parameters.uniformInsolationControl = false;
             std::uint32_t subtropicalCell = 0U;
@@ -1660,7 +1661,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                 subtropicalColumns.elevationMeters[cellIndex] = 200.0;
                 subtropicalColumns.waterMassKilograms[cellIndex] = 0.0;
                 subtropicalColumns.surfaceIceFraction[cellIndex] = 0.0;
-                subtropicalColumns.surfaceTemperatureKelvin[cellIndex] = 298.0;
+                subtropicalColumns.surfaceTemperatureKelvin[cellIndex] = 312.0;
                 subtropicalColumns.brittleDamage[cellIndex] = 0.5;
                 const double absoluteLatitudeDegrees =
                     std::asin(std::clamp(std::abs(grid.cellDirections[cellIndex].coordinateY), 0.0, 1.0)) *
@@ -1686,6 +1687,11 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             const auto warmAridMultiSnapshot = columnAeolian::evaluateColumnAeolianTransport(
                 subtropicalColumns, subtropicalWind, subtropicalDrainage,
                 static_cast<double>(chronology::planetGenerationEnd.epochSeconds), &parityQueue);
+
+            auto coolAridColumns = subtropicalColumns;
+            coolAridColumns.surfaceTemperatureKelvin[subtropicalCell] = 285.0;
+            const auto coolAridSnapshot =
+                columnAeolian::evaluateColumnAeolianTransport(coolAridColumns, subtropicalWind, subtropicalDrainage);
 
             auto frozenColumns = subtropicalColumns;
             frozenColumns.surfaceTemperatureKelvin[subtropicalCell] = 260.0;
@@ -1715,11 +1721,14 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             const float warmSubtropicalSand = warmAridSnapshot.sandAccumulationPotential[subtropicalCell];
             const float warmSubtropicalFlux =
                 warmAridSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[subtropicalCell];
+            const float coolAridSubtropicalFlux =
+                coolAridSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[subtropicalCell];
             const float frozenSubtropicalFlux =
                 frozenSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[subtropicalCell];
             requireSimulationCondition(
                 failures,
                 warmSubtropicalFlux > 0.0f && warmSubtropicalSand > 0.15f &&
+                    warmSubtropicalFlux > 2.0f * coolAridSubtropicalFlux &&
                     warmSubtropicalFlux > 2.0f * frozenSubtropicalFlux &&
                     humidSubtropicalSnapshot.sandAccumulationPotential[subtropicalCell] == 0.0f &&
                     wetSubtropicalSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[subtropicalCell] == 0.0f &&
@@ -1727,8 +1736,8 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                     vacuumSubtropicalSnapshot.localSaltationMassFluxKilogramsPerMeterSecond[subtropicalCell] == 0.0f &&
                     vacuumSubtropicalSnapshot.sandAccumulationPotential[subtropicalCell] == 0.0f &&
                     warmAridSnapshot.sandAccumulationPotential == warmAridMultiSnapshot.sandAccumulationPotential,
-                "Subtropical desert convective gust sustains sand accumulation through the 27 deg calm belt while "
-                "vanishing on frozen, humid, wet, and vacuum controls with 1T == 4T parity");
+                "Subtropical desert convective gust sustains sand accumulation through the 27 deg calm belt at warm "
+                "312 K while vanishing on cool 285 K, frozen, humid, wet, and vacuum controls with 1T == 4T parity");
         }
     }
 }

@@ -7,6 +7,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/InternalSolidifiedBasaltRetention.hpp"
 #include "surface-relief/fn/PopulateHydrosphereWindWaveFields.hpp"
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
@@ -72,7 +73,6 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     struct ChunkPresenceFlags {
         std::uint8_t molten = 0U;
         std::uint8_t partialMelt = 0U;
-        std::uint8_t solidifiedBasalt = 0U;
         std::uint8_t surfaceWater = 0U;
         std::uint8_t seaIce = 0U;
     };
@@ -89,16 +89,11 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                                  static_cast<float>(felsicEquation.matteAlbedoGreen),
                                  static_cast<float>(felsicEquation.matteAlbedoBlue)};
 
-    const bool hasColumnImpactFluence = columns.impactCraters.cellImpactFluencePerSquareKilometer.size() == count;
-    const double moltenPercolationOnset =
-        std::max(0.0, simulation::planetColumns::crustMeltPercolationThreshold - 0.02);
-
     simulation::planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             std::uint8_t localAnyMolten = 0U;
             std::uint8_t localAnyPartialMelt = 0U;
-            std::uint8_t localAnySolidifiedBasalt = 0U;
             std::uint8_t localAnySurfaceWater = 0U;
             std::uint8_t localAnySeaIce = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -157,33 +152,10 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                     data.cellHasNearbyMoltenFluid[columnIndex] = 1U;
                     localAnyMolten = 1U;
                 }
-
-                // Continuous non-phase basalt retention weight (felsic differentiation, impact regolith gardening, and
-                // brittle shattering); the complementary liquid-fraction phase ramp [percolation - 0.16, percolation -
-                // 0.02] is evaluated at each interpolated sample point in applySolidifiedBasaltCrustOverlay so active
-                // molten crust and solidified basalt plates are strictly mutually exclusive across cooling shorelines.
-                if (columns.basaltMassKilograms[columnIndex] > 0.0) {
-                    const double basaltCompositionWeight =
-                        1.0 - magmaCrustSmoothRamp(bulkCrust.felsicSilicateFraction, 0.15, 0.55);
-                    const double impactFluence =
-                        hasColumnImpactFluence
-                            ? std::max(0.0, static_cast<double>(
-                                                columns.impactCraters.cellImpactFluencePerSquareKilometer[columnIndex]))
-                            : 0.0;
-                    const double regolithRetention = 0.35 + 0.65 * std::exp(-impactFluence / 0.35);
-                    const double intactFabricRetention = 1.0 - 0.30 * brittleDamage;
-                    const float solidifiedRetention = static_cast<float>(
-                        std::clamp(basaltCompositionWeight * regolithRetention * intactFabricRetention, 0.0, 1.0));
-                    data.cellSolidifiedBasaltCrustWeight[columnIndex] = solidifiedRetention;
-                    if (solidifiedRetention > 1.0e-4f && bulkLiquidMassFraction < moltenPercolationOnset) {
-                        localAnySolidifiedBasalt = 1U;
-                    }
-                }
             }
             chunkFlags[chunkIndex] = ChunkPresenceFlags{
                 .molten = localAnyMolten,
                 .partialMelt = localAnyPartialMelt,
-                .solidifiedBasalt = localAnySolidifiedBasalt,
                 .surfaceWater = localAnySurfaceWater,
                 .seaIce = localAnySeaIce,
             };
@@ -191,22 +163,20 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
 
     bool anyMolten = false;
     bool anyPartialMelt = false;
-    bool anySolidifiedBasalt = false;
     bool anySurfaceWater = false;
     bool anySeaIce = false;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         anyMolten = anyMolten || (chunkFlags[chunkIndex].molten != 0U);
         anyPartialMelt = anyPartialMelt || (chunkFlags[chunkIndex].partialMelt != 0U);
-        anySolidifiedBasalt = anySolidifiedBasalt || (chunkFlags[chunkIndex].solidifiedBasalt != 0U);
         anySurfaceWater = anySurfaceWater || (chunkFlags[chunkIndex].surfaceWater != 0U);
         anySeaIce = anySeaIce || (chunkFlags[chunkIndex].seaIce != 0U);
     }
     data.hasAnyPartialMelt = anyPartialMelt;
-    data.hasSolidifiedBasaltCrust = anySolidifiedBasalt;
     data.hasAuthoritativeSurfaceWater = anySurfaceWater;
     data.hasAuthoritativeSeaIce = anySeaIce;
     populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, workQueue, data.hydrosphere);
     populateSurfaceProcessReliefFields(snapshot, anySurfaceWater, workQueue, data);
+    data.hasSolidifiedBasaltCrust = detail::populateSolidifiedBasaltCrustWeights(columns, chunkSize, workQueue, data);
 
     if (anyMolten && grid.cellNeighborIndices.size() == count && grid.cellPolygonVertexCounts.size() == count) {
         std::vector<std::uint8_t> expandedMolten = data.cellHasNearbyMoltenFluid;

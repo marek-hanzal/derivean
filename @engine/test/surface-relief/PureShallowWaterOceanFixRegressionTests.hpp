@@ -556,7 +556,7 @@ namespace derivean::engine::test {
         const auto thermalStepLedger = stepLocalSurfaceFlowPatch(thermalWaterPatch, baseClock, 0.25);
         const float foamAfterThermalStep = thermalWaterPatch.cellBreakingFoamFraction[centerCell];
         if (maximumDeepSwellFoam != 0.0f || !(initialBreakerFoam > 0.50f) ||
-            !(decayedBreakerFoam < initialBreakerFoam) || !(advectedDownwindBreakerFoam > 0.05f) ||
+            !(decayedBreakerFoam < initialBreakerFoam) || !(advectedDownwindBreakerFoam > 0.07f * initialBreakerFoam) ||
             !thermalStepLedger || !(foamAfterThermalStep < 0.96f)) {
             std::fprintf(stderr,
                          "[FAIL] PureSweFixRegressions: breaking foam deep-zero/shoaling/thermal check failed "

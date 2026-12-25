@@ -152,7 +152,9 @@ inline constexpr double canonicalMagmaElevationFilterWidthMeters = 0.25;
     const std::uint64_t seed = worldCrustSeed != 0U ? worldCrustSeed : 0x4D41474D413031ULL;
     for (std::size_t scaleIndex = 0U; scaleIndex < detail::magmaCrustScaleCascade.size(); ++scaleIndex) {
         const auto& descriptor = detail::magmaCrustScaleCascade[scaleIndex];
-        if (detail::computeScaleDetailVisibility(descriptor, clampedFilterWidth) > 1.0e-4) {
+        if (detail::computeScaleDetailVisibility(descriptor, clampedFilterWidth) > 1.0e-4 ||
+            detail::computeScaleDetailVisibility(descriptor, detail::canonicalMagmaElevationFilterWidthMeters) >
+                1.0e-4) {
             cached.scaleHits[scaleIndex] =
                 detail::evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seed ^ descriptor.seedSalt);
             cached.validScaleMask |= static_cast<std::uint8_t>(1U << scaleIndex);

@@ -95,4 +95,14 @@ inline constexpr double topsoilWettingPrecipitationScaleMetersPerSecond = 0.02 /
 inline constexpr double andreottiElementaryDuneWavelengthDragLengthRatio = 53.0;
 inline constexpr double minimumReferenceSaltationMassFluxKilogramsPerMeterSecond = 1.0e-6;
 
+// Dry convective desert boundary-layer gust/thermal friction velocity parameterization (Kok et al. 2012; Shao & Lu
+// 2000; docs/credits.md): warm, arid daytime boundary layers (> 292 K, Budyko aridity > 1.2) generate convective
+// eddies and dust-devil gusts even where climatological mean subtropical winds slacken; strictly zero in cool, frozen,
+// humid, or vacuum regimes.
+inline constexpr double dryConvectiveGustLowerAridityIndex = 1.2;
+inline constexpr double dryConvectiveGustUpperAridityIndex = 3.5;
+inline constexpr double dryConvectiveGustLowerTemperatureKelvin = 292.0;
+inline constexpr double dryConvectiveGustUpperTemperatureKelvin = 312.0;
+inline constexpr double dryConvectiveGustCharacteristicVelocityRatio = 0.42;
+
 } // namespace derivean::simulation::columnAeolian

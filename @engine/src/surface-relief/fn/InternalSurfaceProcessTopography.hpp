@@ -120,7 +120,9 @@ namespace derivean::engine::surfaceExplorer::detail {
                                                           std::span<const double> cellWaterSurfaceElevationMeters,
                                                           std::uint32_t cellCount, std::uint32_t columnIndex,
                                                           double& highestWaterElevationMetersOut) noexcept {
-    if (cellWaterDepthMeters.size() != cellCount || cellWaterSurfaceElevationMeters.size() != cellCount) {
+    if (columnIndex >= cellCount || grid.cellPolygonVertexCounts.size() != cellCount ||
+        grid.cellNeighborIndices.size() != cellCount || cellWaterDepthMeters.size() != cellCount ||
+        cellWaterSurfaceElevationMeters.size() != cellCount) {
         return false;
     }
     bool foundWetNeighbor = false;
@@ -128,7 +130,8 @@ namespace derivean::engine::surfaceExplorer::detail {
     const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[columnIndex], 6U);
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
-        if (neighborIndex < cellCount && cellWaterDepthMeters[neighborIndex] > 0.0f) {
+        if (neighborIndex < cellCount && neighborIndex < cellWaterDepthMeters.size() &&
+            neighborIndex < cellWaterSurfaceElevationMeters.size() && cellWaterDepthMeters[neighborIndex] > 0.0f) {
             const double neighborWaterElevation = cellWaterSurfaceElevationMeters[neighborIndex];
             if (std::isfinite(neighborWaterElevation)) {
                 foundWetNeighbor = true;

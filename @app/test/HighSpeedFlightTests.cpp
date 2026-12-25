@@ -6,7 +6,9 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -88,12 +90,19 @@ struct FlightBenchmarkSummary {
     return !planet.surfaceFlowCatchUpPending();
 }
 
-[[nodiscard]] FlightBenchmarkSummary runHighSpeedFlightLeg(render::device::GraphicsDevice& headless,
-                                                           ui::DiagnosticHud& desktop, DesktopScene& scene,
-                                                           PresentedFrame& frame, const char* label,
-                                                           double targetAltitudeMeters, double speedMetersPerSecond,
-                                                           int frameCount, double frameDeltaSeconds,
-                                                           bool stepLiveTimeEachFrame, bool& passed) {
+[[nodiscard]] double computeChartRetentionHalfExtentMeters(double radiusMeters) noexcept {
+    const double quarterCircumferenceMeters = std::numbers::pi * radiusMeters / 2.0;
+    const double rawPanels =
+        1.0 + std::floor(quarterCircumferenceMeters / engine::surfaceExplorer::reanchorDistanceMeters);
+    const std::uint32_t oddPanelWidth = static_cast<std::uint32_t>(std::max(1.0, rawPanels)) | 1U;
+    const double panelWidthMeters = quarterCircumferenceMeters / static_cast<double>(oddPanelWidth);
+    return (0.5 + 0.5 * engine::surfaceExplorer::chartReanchorHysteresisRatio) * panelWidthMeters;
+}
+
+[[nodiscard]] FlightBenchmarkSummary runBoundedFlightLeg(
+    render::device::GraphicsDevice& headless, ui::DiagnosticHud& desktop, DesktopScene& scene, PresentedFrame& frame,
+    const char* label, double targetAltitudeMeters, double speedMetersPerSecond, int frameCount,
+    double frameDeltaSeconds, bool stepLiveTimeEachFrame, int reanchorWindowCount, bool& passed) {
     auto& planet = scene.planet;
     if (!planet.setSurfaceFlying(true).has_value() || !planet.setSurfaceCruiseSpeed(speedMetersPerSecond).has_value()) {
         passed = false;
@@ -104,27 +113,40 @@ struct FlightBenchmarkSummary {
         return drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete;
     };
 
-    // Establish target altitude and warm up the initial cache before starting the timed flight leg.
-    for (int warmup = 0; warmup < 8; ++warmup) {
-        const double currentAltitude = planet.surfaceState().explorer.altitudeMeters;
-        const double climbSpeed = std::clamp((targetAltitudeMeters - currentAltitude) / 0.1, -1.0, 1.0);
-        engine::surfaceExplorer::SurfaceMotion verticalMotion{.vertical = climbSpeed};
-        if (std::abs(targetAltitudeMeters - currentAltitude) > 0.5 &&
-            !planet.stepSurfaceMotion(verticalMotion, 0.1).has_value()) {
-            passed = false;
-            return {};
+    const auto stabilizeAltitude = [&](int maximumSteps) -> bool {
+        for (int step = 0; step < maximumSteps; ++step) {
+            const double currentAltitude = planet.surfaceState().explorer.altitudeMeters;
+            if (std::abs(targetAltitudeMeters - currentAltitude) <= 1.0) {
+                return true;
+            }
+            const double verticalInput =
+                std::clamp((targetAltitudeMeters - currentAltitude) / (speedMetersPerSecond * 0.25), -1.0, 1.0);
+            engine::surfaceExplorer::SurfaceMotion verticalMotion{.vertical = verticalInput};
+            if (!planet.stepSurfaceMotion(verticalMotion, 0.25).has_value()) {
+                return false;
+            }
         }
+        return true;
+    };
+
+    if (!stabilizeAltitude(32)) {
+        passed = false;
+        return {};
+    }
+    for (int warmup = 0; warmup < 4; ++warmup) {
         if (!renderFrame()) {
             passed = false;
             return {};
         }
     }
 
+    const int windowCount = std::max(1, reanchorWindowCount);
+    const int framesPerWindow = std::max(1, frameCount / windowCount);
     std::vector<double> frameMilliseconds;
-    frameMilliseconds.reserve(static_cast<std::size_t>(frameCount));
+    frameMilliseconds.reserve(static_cast<std::size_t>(windowCount * framesPerWindow));
     FlightBenchmarkSummary summary{};
-    glm::dvec3 previousAnchor = planet.surfaceState().explorer.up;
     const double radiusMeters = planet.read().snapshot->reference.meanSurfaceRadiusMeters;
+    const double retentionHalfExtentMeters = computeChartRetentionHalfExtentMeters(radiusMeters);
 
     double worstMotionMilliseconds = 0.0;
     double worstRenderMilliseconds = 0.0;
@@ -133,68 +155,134 @@ struct FlightBenchmarkSummary {
     double worstFrameAltitudeMeters = 0.0;
     double worstFrameTotalMilliseconds = 0.0;
 
-    for (int frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
-        const auto started = std::chrono::steady_clock::now();
-        const double altitudeError = targetAltitudeMeters - planet.surfaceState().explorer.altitudeMeters;
-        const double verticalInput =
-            std::abs(altitudeError) > 1.0
-                ? std::clamp(altitudeError / (speedMetersPerSecond * frameDeltaSeconds), -1.0, 1.0)
-                : 0.0;
-        engine::surfaceExplorer::SurfaceMotion cruiseMotion{.forward = 1.0, .vertical = verticalInput};
-        if (!planet.stepSurfaceMotion(cruiseMotion, frameDeltaSeconds).has_value()) {
-            passed = false;
-            break;
+    for (int windowIndex = 0; windowIndex < windowCount; ++windowIndex) {
+        if (reanchorWindowCount > 0) {
+            // Advance at bounded 120 m/s cruise along the chart-local heading until <= 90 m before the next
+            // 16,384 m + 25% chart panel hysteresis seam so each timed rendered window crosses a real chart reanchor.
+            const double savedYawRadians = planet.surfaceState().explorer.yawRadians;
+            const double savedPitchRadians = planet.surfaceState().explorer.pitchRadians;
+            if (!planet.setSurfaceOrientation(savedYawRadians, 0.0).has_value()) {
+                passed = false;
+                return summary;
+            }
+            const glm::dvec3 startAnchor = planet.surfaceState().explorer.up;
+            for (int approachStep = 0; approachStep < 64; ++approachStep) {
+                const auto& explorer = planet.surfaceState().explorer;
+                const auto view = engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters);
+                const glm::dvec2 chartForward{view.look.x, view.look.z};
+                const double forwardLength = glm::length(chartForward);
+                const glm::dvec2 forwardUnit =
+                    forwardLength > 1.0e-6 ? (chartForward / forwardLength) : glm::dvec2{1.0, 0.0};
+                const auto distanceToAxisSeam = [&](double coordinateMeters, double axisVelocityUnit) noexcept {
+                    if (std::abs(axisVelocityUnit) < 1.0e-3) {
+                        return 1.0e9;
+                    }
+                    const double targetBoundMeters =
+                        axisVelocityUnit > 0.0 ? retentionHalfExtentMeters : -retentionHalfExtentMeters;
+                    return (targetBoundMeters - coordinateMeters) / axisVelocityUnit;
+                };
+                const double distanceToSeamMeters = std::min(distanceToAxisSeam(explorer.chartMeters.x, forwardUnit.x),
+                                                             distanceToAxisSeam(explorer.chartMeters.y, forwardUnit.y));
+                if (distanceToSeamMeters <= 90.0) {
+                    break;
+                }
+                const double stepDurationSeconds =
+                    std::clamp((distanceToSeamMeters - 80.0) / speedMetersPerSecond, 0.05, 8.0);
+                const double altitudeError = targetAltitudeMeters - explorer.altitudeMeters;
+                const double verticalInput =
+                    std::abs(altitudeError) > 1.0
+                        ? std::clamp(altitudeError / (speedMetersPerSecond * stepDurationSeconds), -1.0, 1.0)
+                        : 0.0;
+                engine::surfaceExplorer::SurfaceMotion approachMotion{.forward = 1.0, .vertical = verticalInput};
+                if (!planet.stepSurfaceMotion(approachMotion, stepDurationSeconds).has_value()) {
+                    passed = false;
+                    return summary;
+                }
+                const double anchorShiftMeters =
+                    radiusMeters *
+                    std::acos(std::clamp(glm::dot(startAnchor, planet.surfaceState().explorer.up), -1.0, 1.0));
+                if (anchorShiftMeters > 512.0) {
+                    break;
+                }
+            }
+            if (!planet.setSurfaceOrientation(savedYawRadians, savedPitchRadians).has_value() ||
+                !stabilizeAltitude(16)) {
+                passed = false;
+                return summary;
+            }
+            for (int warmup = 0; warmup < 4; ++warmup) {
+                if (!renderFrame()) {
+                    passed = false;
+                    return summary;
+                }
+            }
         }
-        const auto afterMotion = std::chrono::steady_clock::now();
-        if (stepLiveTimeEachFrame) {
-            if (!planet.stepSurfaceLiveTime(frameDeltaSeconds).has_value()) {
+
+        glm::dvec3 previousAnchor = planet.surfaceState().explorer.up;
+        for (int frameIndex = 0; frameIndex < framesPerWindow; ++frameIndex) {
+            const auto started = std::chrono::steady_clock::now();
+            const double altitudeError = targetAltitudeMeters - planet.surfaceState().explorer.altitudeMeters;
+            const double verticalInput =
+                std::abs(altitudeError) > 1.0
+                    ? std::clamp(altitudeError / (speedMetersPerSecond * frameDeltaSeconds), -1.0, 1.0)
+                    : 0.0;
+            engine::surfaceExplorer::SurfaceMotion cruiseMotion{.forward = 1.0, .vertical = verticalInput};
+            if (!planet.stepSurfaceMotion(cruiseMotion, frameDeltaSeconds).has_value()) {
                 passed = false;
                 break;
             }
-        }
-        static_cast<void>(planet.pollBackgroundState());
-        const auto beforeRender = std::chrono::steady_clock::now();
-        if (!renderFrame()) {
-            passed = false;
-            break;
-        }
-        const auto finished = std::chrono::steady_clock::now();
-        const double motionMilliseconds = std::chrono::duration<double, std::milli>(afterMotion - started).count();
-        const double renderMilliseconds = std::chrono::duration<double, std::milli>(finished - beforeRender).count();
-        const double totalMilliseconds = std::chrono::duration<double, std::milli>(finished - started).count();
-        frameMilliseconds.push_back(totalMilliseconds);
-        summary.maximumMotionMilliseconds = std::max(summary.maximumMotionMilliseconds, motionMilliseconds);
-        if (totalMilliseconds > worstFrameTotalMilliseconds) {
-            worstFrameTotalMilliseconds = totalMilliseconds;
-            worstMotionMilliseconds = motionMilliseconds;
-            worstRenderMilliseconds = renderMilliseconds;
-            worstCollisionMilliseconds = planet.lastSurfaceCollisionMilliseconds();
-            worstFrameRemeshMilliseconds = scene.surfaceRenderer.lastRemeshMilliseconds();
-            worstFrameAltitudeMeters = planet.surfaceState().explorer.altitudeMeters;
-        }
+            const auto afterMotion = std::chrono::steady_clock::now();
+            if (stepLiveTimeEachFrame) {
+                if (!planet.stepSurfaceLiveTime(frameDeltaSeconds).has_value()) {
+                    passed = false;
+                    break;
+                }
+            }
+            static_cast<void>(planet.pollBackgroundState());
+            const auto beforeRender = std::chrono::steady_clock::now();
+            if (!renderFrame()) {
+                passed = false;
+                break;
+            }
+            const auto finished = std::chrono::steady_clock::now();
+            const double motionMilliseconds = std::chrono::duration<double, std::milli>(afterMotion - started).count();
+            const double renderMilliseconds =
+                std::chrono::duration<double, std::milli>(finished - beforeRender).count();
+            const double totalMilliseconds = std::chrono::duration<double, std::milli>(finished - started).count();
+            frameMilliseconds.push_back(totalMilliseconds);
+            summary.maximumMotionMilliseconds = std::max(summary.maximumMotionMilliseconds, motionMilliseconds);
+            if (totalMilliseconds > worstFrameTotalMilliseconds) {
+                worstFrameTotalMilliseconds = totalMilliseconds;
+                worstMotionMilliseconds = motionMilliseconds;
+                worstRenderMilliseconds = renderMilliseconds;
+                worstCollisionMilliseconds = planet.lastSurfaceCollisionMilliseconds();
+                worstFrameRemeshMilliseconds = scene.surfaceRenderer.lastRemeshMilliseconds();
+                worstFrameAltitudeMeters = planet.surfaceState().explorer.altitudeMeters;
+            }
 
-        const glm::dvec3 currentAnchor = planet.surfaceState().explorer.up;
-        const double anchorShiftMeters =
-            radiusMeters * std::acos(std::clamp(glm::dot(previousAnchor, currentAnchor), -1.0, 1.0));
-        if (anchorShiftMeters > 512.0) {
-            ++summary.reanchorCount;
-            summary.maximumReanchorTotalMilliseconds =
-                std::max(summary.maximumReanchorTotalMilliseconds, totalMilliseconds);
-            summary.maximumReanchorRemeshMilliseconds =
-                std::max(summary.maximumReanchorRemeshMilliseconds, scene.surfaceRenderer.lastRemeshMilliseconds());
-            summary.maximumReanchorGraphicsMilliseconds = std::max(summary.maximumReanchorGraphicsMilliseconds,
-                                                                   scene.surfaceRenderer.lastGpuEncodeMilliseconds());
-            summary.maximumReanchorStaticChunksBaked = std::max(summary.maximumReanchorStaticChunksBaked,
-                                                                scene.surfaceRenderer.lastRemeshedStaticChunkCount());
+            const glm::dvec3 currentAnchor = planet.surfaceState().explorer.up;
+            const double anchorShiftMeters =
+                radiusMeters * std::acos(std::clamp(glm::dot(previousAnchor, currentAnchor), -1.0, 1.0));
+            if (anchorShiftMeters > 512.0) {
+                ++summary.reanchorCount;
+                summary.maximumReanchorTotalMilliseconds =
+                    std::max(summary.maximumReanchorTotalMilliseconds, totalMilliseconds);
+                summary.maximumReanchorRemeshMilliseconds =
+                    std::max(summary.maximumReanchorRemeshMilliseconds, scene.surfaceRenderer.lastRemeshMilliseconds());
+                summary.maximumReanchorGraphicsMilliseconds = std::max(
+                    summary.maximumReanchorGraphicsMilliseconds, scene.surfaceRenderer.lastGpuEncodeMilliseconds());
+                summary.maximumReanchorStaticChunksBaked = std::max(
+                    summary.maximumReanchorStaticChunksBaked, scene.surfaceRenderer.lastRemeshedStaticChunkCount());
+            }
+            previousAnchor = currentAnchor;
         }
-        previousAnchor = currentAnchor;
     }
 
     summary.meanMilliseconds = computeMeanValue(frameMilliseconds);
     summary.ninetyFifthPercentileMilliseconds = computePercentileValue(frameMilliseconds, 0.95);
     summary.maximumMilliseconds =
         frameMilliseconds.empty() ? 0.0 : *std::max_element(frameMilliseconds.begin(), frameMilliseconds.end());
-    std::printf("[flight-2000ms] %-28s mean=%.2f ms p95=%.2f ms maxFrame=%.2f ms maxMotion=%.2f ms (motion=%.2f "
+    std::printf("[flight-120ms] %-28s mean=%.2f ms p95=%.2f ms maxFrame=%.2f ms maxMotion=%.2f ms (motion=%.2f "
                 "col=%.2f render=%.2f remesh=%.2f alt=%.1fm) | reanchors=%zu reanchorMaxTotal=%.2f ms (remesh=%.2f ms "
                 "gpu=%.2f ms staticBaked=%zu) | visible=%zu\n",
                 label, summary.meanMilliseconds, summary.ninetyFifthPercentileMilliseconds, summary.maximumMilliseconds,
@@ -284,24 +372,29 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                     "hasSurfaceGaps == true still uses 5-point padded culling bounds instead of planetwide fallback");
             }
 
-            const auto lowAltitudeSummary = runHighSpeedFlightLeg(
-                headless, desktop, scene, frame, "40Myr Alt50m 2000m/s", 50.0, 2000.0, 220, 1.0 / 30.0, false, passed);
+            // Advance live clock past the 0.25 s initial synchronous-init window so crossing any newly encountered
+            // wet shoreline tile at Alt 50 m exercises the real non-blocking async catch-up path.
+            checkStep(scene.planet.stepSurfaceLiveTime(0.5).has_value(), "advance 40 Myr live clock to 0.5 s");
+            const double maximumCruiseSpeed = engine::surfaceExplorer::maximumCruiseMetersPerSecond;
+            const auto lowAltitudeSummary =
+                runBoundedFlightLeg(headless, desktop, scene, frame, "40Myr Alt50m 120m/s", 50.0, maximumCruiseSpeed,
+                                    180, 1.0 / 30.0, false, 3, passed);
             checkStep(lowAltitudeSummary.reanchorCount >= 3U, "40 Myr Alt 50 m crossed >= 3 chart reanchors");
             checkStep(lowAltitudeSummary.maximumMotionMilliseconds < 5.0,
-                      "40 Myr Alt 50 m 2,000 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
+                      "40 Myr Alt 50 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
             // Post-4G-5a/4G-6b2 synchronous 2,400-chunk reanchor + mid-frame cascade refresh ceiling (tracked for
             // amortized incremental reanchor in @render SurfaceChunkGeometryCache).
             checkStep(lowAltitudeSummary.meanMilliseconds < 90.0 && lowAltitudeSummary.maximumMilliseconds < 350.0,
-                      "40 Myr Alt 50 m 2,000 m/s stays within post-4G-5a synchronous reanchor envelope");
+                      "40 Myr Alt 50 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
 
             const auto highAltitudeSummary =
-                runHighSpeedFlightLeg(headless, desktop, scene, frame, "40Myr Alt500m 2000m/s", 500.0, 2000.0, 220,
-                                      1.0 / 30.0, false, passed);
+                runBoundedFlightLeg(headless, desktop, scene, frame, "40Myr Alt500m 120m/s", 500.0, maximumCruiseSpeed,
+                                    180, 1.0 / 30.0, false, 3, passed);
             checkStep(highAltitudeSummary.reanchorCount >= 3U, "40 Myr Alt 500 m crossed >= 3 chart reanchors");
             checkStep(highAltitudeSummary.maximumMotionMilliseconds < 5.0,
-                      "40 Myr Alt 500 m 2,000 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
+                      "40 Myr Alt 500 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
             checkStep(highAltitudeSummary.meanMilliseconds < 25.0 && highAltitudeSummary.maximumMilliseconds < 150.0,
-                      "40 Myr Alt 500 m 2,000 m/s stays within post-4G-5a synchronous reanchor envelope");
+                      "40 Myr Alt 500 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
 
             // Continuous 72-frame hill-crossing + panning flight stability check: verify zero disappearing chunks /
             // zero empty frames and zero GPU arena emergency reclamations across altitude undulation and yaw sweeps.
@@ -373,18 +466,22 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             }
             checkStep(scene.planet.surfaceState().localElapsedSeconds >= 179.9, "session elapsed time reached 180 s");
 
-            const auto moltenFlightSummary =
-                runHighSpeedFlightLeg(headless, desktop, scene, frame, "Year0 +180s Alt25m 2000m/s", 25.0, 2000.0, 120,
-                                      1.0 / 30.0, true, passed);
-            checkStep(
-                moltenFlightSummary.maximumMotionMilliseconds < 20.0,
-                "Year-0 LIVE +180 s 2,000 m/s motion/flow step stays free of blocking catch-up storms (< 20.0 ms)");
+            // Fly above the 180 m AGL local-flow detachment altitude at bounded 120 m/s cruise across multiple 128 m
+            // wet tiles and verify zero abandoned catch-up storms, then land on a brand-new unvisited wet tile at
+            // LIVE +180 s and verify < 2.0 ms main-thread dispatch + bitwise catch-up!
+            const auto moltenFlightSummary = runBoundedFlightLeg(
+                headless, desktop, scene, frame, "Year0 +180s Alt220m 120m/s", 220.0,
+                engine::surfaceExplorer::maximumCruiseMetersPerSecond, 120, 1.0 / 30.0, true, 0, passed);
+            checkStep(moltenFlightSummary.maximumMotionMilliseconds < 20.0,
+                      "Year-0 LIVE +180 s 120 m/s motion/flow step stays free of blocking catch-up storms (< 20.0 ms)");
             checkStep(moltenFlightSummary.meanMilliseconds < 35.0 && moltenFlightSummary.maximumMilliseconds < 65.0,
-                      "Year-0 LIVE +180 s 2,000 m/s stays within post-4G-6b1-v2 Voronoi crust reanchor envelope");
+                      "Year-0 LIVE +180 s 120 m/s stays within post-4G-6b1-v2 Voronoi crust reanchor envelope");
             checkStep(!scene.planet.surfaceFlowCatchUpPending(),
-                      "no abandoned wet-tile catch-up storm active during 2,000 m/s flight");
+                      "no abandoned wet-tile catch-up storm active during detached 120 m/s flight");
 
-            // Drop to stationary low-altitude hover on a brand-new unvisited wet tile at LIVE +180+ s.
+            // Drop to grounded low-altitude surface mode on a brand-new unvisited wet tile at LIVE +180+ s.
+            checkStep(scene.planet.setSurfaceFlying(false).has_value(),
+                      "exit high flight before landing on fresh tile");
             const double radiusMeters = moltenSnapshot->reference.meanSurfaceRadiusMeters;
             const double targetSessionSeconds = scene.planet.surfaceState().localElapsedSeconds;
             const glm::dvec3 currentDirection =

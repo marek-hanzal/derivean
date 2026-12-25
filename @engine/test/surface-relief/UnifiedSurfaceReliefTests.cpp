@@ -5671,6 +5671,48 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
             return false;
         }
 
+        // Verify applyGeologicalSurfaceOpticsOverlay honors an explicit caller-supplied finite macroBaseElevationMeters
+        // without silently shadowing it with processFields.referenceBaseElevationMeters.
+        {
+            surfaceExplorer::SurfaceProcessReliefFields syntheticProcessFields{};
+            syntheticProcessFields.valid = true;
+            syntheticProcessFields.hasAtmosphere = true;
+            syntheticProcessFields.hasSurfaceHydrosphere = true;
+            syntheticProcessFields.environmentalLapseRateKelvinPerMeter = 0.0065;
+            syntheticProcessFields.referenceBaseElevationMeters = 0.0;
+            syntheticProcessFields.deformation.signedConvergencePerSecond.assign(3U, 0.0f);
+            syntheticProcessFields.deformation.topographicGradientEast.assign(3U, 0.0f);
+            syntheticProcessFields.deformation.topographicGradientNorth.assign(3U, 0.0f);
+            syntheticProcessFields.deformation.felsicSilicateFraction.assign(3U, 0.75f);
+            syntheticProcessFields.drainage.grossPrecipitationMetersPerSecond.assign(3U, 2.0e-8f);
+            syntheticProcessFields.drainage.budykoAridityIndex.assign(3U, 0.8f);
+            syntheticProcessFields.drainage.equilibriumSnowIceFraction.assign(3U, 0.0f);
+            const std::array<float, 3U> zeroDamages{0.0f, 0.0f, 0.0f};
+            const std::array<float, 3U> zeroLiquids{0.0f, 0.0f, 0.0f};
+            const std::array<std::uint32_t, 3U> triangleVertices{0U, 1U, 2U};
+            const std::array<double, 3U> equalWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+            glm::vec3 explicitBaseAlbedo{0.18f, 0.16f, 0.14f};
+            surfaceExplorer::SurfaceOpticalProperties explicitBaseOptics{};
+            surfaceExplorer::applyGeologicalSurfaceOpticsOverlay(
+                syntheticProcessFields, zeroDamages, zeroLiquids, nullptr, false, triangleVertices, equalWeights,
+                lapseBaseQuery.surfaceDirectionUnit, 6'371'000.0, 42U, 2'800.0, 2'800.0, 276.5, 0.25,
+                explicitBaseAlbedo, &explicitBaseOptics, nullptr, 0.08);
+            glm::vec3 fallbackBaseAlbedo{0.18f, 0.16f, 0.14f};
+            surfaceExplorer::SurfaceOpticalProperties fallbackBaseOptics{};
+            surfaceExplorer::applyGeologicalSurfaceOpticsOverlay(
+                syntheticProcessFields, zeroDamages, zeroLiquids, nullptr, false, triangleVertices, equalWeights,
+                lapseBaseQuery.surfaceDirectionUnit, 6'371'000.0, 42U, 2'800.0,
+                std::numeric_limits<double>::quiet_NaN(), 276.5, 0.25, fallbackBaseAlbedo, &fallbackBaseOptics, nullptr,
+                0.08);
+            if (!(explicitBaseOptics.snowIceCover < 0.05f) || !(fallbackBaseOptics.snowIceCover > 0.70f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: applyGeologicalSurfaceOpticsOverlay shadowed explicit "
+                             "macroBaseElevationMeters (explicitSnow=%.3f fallbackSnow=%.3f)\n",
+                             explicitBaseOptics.snowIceCover, fallbackBaseOptics.snowIceCover);
+                return false;
+            }
+        }
+
         // Kolo A checks: (1) macro elevation lapse alpine snowline on BOTH orbital & 3D terrain without sub-datum
         // overheating, (2) fresh dark volcanic basalt from crustAgeSeconds, (3) desert ochre widening & quartz erg
         // preservation against deflationIronLag overwrite, (4) coastal neighbor beach & flat glacier blue-ice tint,
@@ -5809,6 +5851,34 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                 return false;
             }
 
+            // Mature weathered atmosphere+water basalt (> 500 Myr) must weather/bury polygonal Voronoi cooling joints
+            // toward 0.0 while young volcanic basalt (< 150 Myr) and airless basalt retain full cooling-plate fabric.
+            const float youngSolidifiedWeight = diversityData->cellSolidifiedBasaltCrustWeight[youngBasaltCell];
+            const float ancientWeatheredWeight = diversityData->cellSolidifiedBasaltCrustWeight[ancientBasaltCell];
+            auto airlessAncientColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*diversityColumns);
+            airlessAncientColumns->revision += 1U;
+            airlessAncientColumns->parameters.enableAtmosphere = false;
+            airlessAncientColumns->atmosphere.surfacePressurePascals = 0.0;
+            std::fill(airlessAncientColumns->waterMassKilograms.begin(),
+                      airlessAncientColumns->waterMassKilograms.end(), 0.0);
+            auto airlessAncientSample =
+                std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+            airlessAncientSample->columns = airlessAncientColumns;
+            planetRun::Snapshot airlessAncientSnapshot = baseSnapshot;
+            airlessAncientSnapshot.sample = airlessAncientSample;
+            const auto airlessAncientData =
+                surfaceExplorer::acquireAuthoritativeCrustalReliefData(airlessAncientSnapshot);
+            const float ancientAirlessWeight =
+                airlessAncientData ? airlessAncientData->cellSolidifiedBasaltCrustWeight[ancientBasaltCell] : 0.0f;
+            if (!airlessAncientData || !(youngSolidifiedWeight > 0.90f) || !(ancientWeatheredWeight < 0.01f) ||
+                !(ancientAirlessWeight > 0.90f)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: weathered vs young/airless basalt cooling-joint "
+                             "retention failed (young=%.3f ancientWeathered=%.3f ancientAirless=%.3f)\n",
+                             youngSolidifiedWeight, ancientWeatheredWeight, ancientAirlessWeight);
+                return false;
+            }
+
             // Controlled perturbation on the exact same coastal cell: +1.5 m low-lying coast receives adjacent-ocean
             // beach sand brightening relative to the exact same cell raised to +50 m above the 8 m beach zone.
             auto raisedCoastColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*diversityColumns);
@@ -5926,11 +5996,37 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                               std::abs(sample.elevationDeltaMeters - referenceFineMagma.elevationDeltaMeters),
                               std::abs(cachedElevation - referenceFineMagma.elevationDeltaMeters),
                               std::abs(appliedElevation - referenceFineMagma.elevationDeltaMeters)});
-                if (filterWidth >= 600.0 && cachedHits.validScaleMask != 0U) {
+                if (filterWidth >= 600.0 &&
+                    ((cachedHits.validScaleMask & 0b0011U) != 0b0011U || (cachedHits.validScaleMask & 0b1100U) != 0U)) {
                     std::fprintf(stderr,
-                                 "[FAIL] UnifiedSurfaceReliefTests: far magma cachedHits validScaleMask non-zero\n");
+                                 "[FAIL] UnifiedSurfaceReliefTests: far magma cachedHits validScaleMask mismatch "
+                                 "(mask=0x%02x expected=0x03)\n",
+                                 static_cast<unsigned int>(cachedHits.validScaleMask));
                     return false;
                 }
+            }
+            // Empty/uninitialized cachedHits (baseSeed == 0U) must fall back cleanly to exact evaluateMagmaOceanCrust.
+            const surfaceExplorer::CachedMagmaCrustVoronoiHits uninitializedHits{};
+            double emptyCacheElevation = 0.0;
+            float emptyCacheTemperature = 1'950.0f;
+            glm::vec3 emptyCacheAlbedo = baseBasalt;
+            float emptyCacheActivity = 0.0f;
+            const bool emptyCacheApplied = surfaceExplorer::applyCachedMagmaCrustToSurfaceValues(
+                uninitializedHits, magmaDirection, magmaRadiusMeters, magmaSeed, 0.25, 1'950.0, 1'350.0, 1'850.0, 6.0,
+                0.92, 0.40, 37.5, false, emptyCacheElevation, emptyCacheTemperature, emptyCacheAlbedo,
+                &emptyCacheActivity);
+            if (!emptyCacheApplied ||
+                std::abs(emptyCacheElevation - referenceFineMagma.elevationDeltaMeters) > 1.0e-12 ||
+                emptyCacheTemperature != referenceFineMagma.surfaceTemperatureKelvin ||
+                glm::length(emptyCacheAlbedo - referenceFineMagma.matteAlbedoRgb) > 1.0e-6f ||
+                emptyCacheActivity != referenceFineMagma.crustActivityWeight) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: uninitialized magma cache fallback mismatch "
+                             "(applied=%d elev=%.6f vs %.6f temp=%.3f vs %.3f)\n",
+                             static_cast<int>(emptyCacheApplied), emptyCacheElevation,
+                             referenceFineMagma.elevationDeltaMeters, emptyCacheTemperature,
+                             referenceFineMagma.surfaceTemperatureKelvin);
+                return false;
             }
             if (!(std::abs(referenceFineMagma.elevationDeltaMeters) > 1.0e-3) ||
                 !(maximumMagmaElevationDrift <= 1.0e-12)) {

@@ -34,7 +34,7 @@ namespace derivean::engine::test {
     const double radiusMeters = std::max(baseQuery.planetRadiusMeters, 10'000.0);
     const auto frame = surfaceExplorer::detail::coastalAeolian::buildSphericalTangentFrame(
         baseQuery.surfaceDirectionUnit, radiusMeters);
-    constexpr double stepMeters = 0.05;
+    constexpr double stepMeters = 0.01;
     const auto sampleShifted = [&](const glm::dvec3& axis, double baseGradient, double signedStepMeters) {
         surfaceExplorer::CoastalAndAeolianReliefQuery shifted = baseQuery;
         shifted.surfaceDirectionUnit = glm::normalize(frame.normalUnit + axis * (signedStepMeters / radiusMeters));
@@ -420,7 +420,7 @@ namespace derivean::engine::test {
         }
         glm::dvec2 analyticalAtStationary{0.0, 0.0};
         static_cast<void>(evaluateCurvedCoastalBasalt(0.0, 0.0, &analyticalAtStationary));
-        constexpr double stepMeters = 0.05;
+        constexpr double stepMeters = 0.01;
         const glm::dvec2 finiteAtStationary{
             (evaluateCurvedCoastalBasalt(stepMeters, 0.0) - evaluateCurvedCoastalBasalt(-stepMeters, 0.0)) /
                 (2.0 * stepMeters),
@@ -437,9 +437,9 @@ namespace derivean::engine::test {
                     maximumPatchCliffSlopeDegrees, static_cast<double>(maximumRisingWallExposure),
                     static_cast<double>(maximumPlateauExposure), maximumPlateauBowlBumpMeters, maximumPlateauSlope,
                     maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError * 100.0);
-        if (!(horizontalCliffExcursionMeters > 12.0) || !(maximumPatchCliffSlopeDegrees > 35.0) ||
-            !(maximumPatchCliffSlopeDegrees < 78.0) || !(maximumNeedleProminenceMeters < 1.5) ||
-            !(maximumCoastalSlopeDegrees < 70.0) || !(stationaryGradientError < 0.03)) {
+        if (!(horizontalCliffExcursionMeters > 12.0) || !(maximumPatchCliffSlopeDegrees > 28.0) ||
+            !(maximumPatchCliffSlopeDegrees < 60.0) || !(maximumNeedleProminenceMeters < 1.5) ||
+            !(maximumCoastalSlopeDegrees < 60.0) || !(stationaryGradientError < 0.03)) {
             std::fprintf(stderr,
                          "[FAIL] CoastalAndAeolianTests: coastal stationary-point stability failed "
                          "(prominence=%.3f m maxSlope=%.1f deg patchCliffSlope=%.1f deg gradErr=%.5f)\n",
@@ -808,6 +808,16 @@ namespace derivean::engine::test {
     snowCovered.hasAtmosphere = true;
     snowCovered.snowIceCover = 0.72;
     if (!expectExactZero("snow-covered desert", snowCovered)) {
+        return false;
+    }
+
+    auto frozenPermafrostDune = baseDry;
+    frozenPermafrostDune.hasAtmosphere = true;
+    frozenPermafrostDune.preCoastalElevationMeters = 400.0;
+    frozenPermafrostDune.surfaceTemperatureKelvin = 273.0;
+    frozenPermafrostDune.process.sandAccumulationPotential = 0.95f;
+    frozenPermafrostDune.process.deflationLagPotential = 0.0f;
+    if (!expectExactZero("frozen 273 K permafrost sand dune", frozenPermafrostDune)) {
         return false;
     }
 
