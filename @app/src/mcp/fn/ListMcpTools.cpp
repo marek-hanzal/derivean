@@ -2,6 +2,7 @@
 
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 
 #include <utility>
 
@@ -150,7 +151,10 @@ json definitions() {
          {"jump", boolean},
          {"durationSeconds", {{"type", "number"}, {"minimum", 0}}},
          {"flying", boolean},
-         {"cruiseMetersPerSecond", {{"type", "number"}, {"minimum", 1}, {"maximum", 2000}}},
+         {"cruiseMetersPerSecond",
+          {{"type", "number"},
+           {"minimum", engine::surfaceExplorer::minimumFlightMetersPerSecond},
+           {"maximum", engine::surfaceExplorer::maximumCruiseMetersPerSecond}}},
          {"yawRadians", number},
          {"pitchRadians", number},
          {"deltaYawRadians", number},

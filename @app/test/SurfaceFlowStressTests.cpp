@@ -955,15 +955,15 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const auto sampleBefore = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
                 *scene.planet.surfaceState().relief, probeDirection, hintBefore, &elevationBefore);
 
-            // Fly one exact canonical world-tile stride (128 m) strictly east so any starting position inside tile A
-            // lands in immediately adjacent tile B without skipping across two tiles past the probe's overlap window.
+            // Fly one canonical world-tile stride (~128 m) strictly east at bounded 120 m/s cruise so any starting
+            // position inside tile A lands in immediately adjacent tile B without skipping past the probe window.
             checkStep(scene.planet.setSurfaceOrientation(0.5 * std::numbers::pi, 0.0).has_value(), "face east");
-            checkStep(scene.planet.setSurfaceCruiseSpeed(128.0).has_value(), "set 128 m/s single-tile cruise");
+            checkStep(scene.planet.setSurfaceCruiseSpeed(120.0).has_value(), "set 120 m/s single-tile cruise");
             engine::surfaceExplorer::SurfaceMotion flyEast{};
             flyEast.forward = 1.0;
-            checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 128 m east");
+            checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.2).has_value(), "fly ~128 m east");
             checkStep(scene.planet.stepSurfaceMotion(engine::surfaceExplorer::SurfaceMotion{}, 0.0).has_value(),
-                      "stop hover after 128 m east flight");
+                      "stop hover after east flight");
             checkStep(waitForSurfaceFlowCatchUp(scene.planet), "wait for adjacent world-fixed tile async catch-up");
 
             const auto afterFlow = scene.planet.surfaceState().relief->localFlow;
@@ -989,9 +989,9 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                 checkStep(temperatureDrift < 1.0,
                           "adjacent world-fixed tile temperature remains continuous on planet ground");
 
-                // Fly 150 m west back to original world tile at dt = 0 and verify exact 0.0000 m restoration!
+                // Fly back west to original world tile at dt = 0 and verify exact 0.0000 m restoration!
                 checkStep(scene.planet.setSurfaceOrientation(-0.5 * std::numbers::pi, 0.0).has_value(), "face west");
-                checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 150 m west back to A");
+                checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.2).has_value(), "fly ~128 m west back to A");
                 checkStep(scene.planet.stepSurfaceMotion(engine::surfaceExplorer::SurfaceMotion{}, 0.0).has_value(),
                           "stop hover after return flight");
                 checkStep(waitForSurfaceFlowCatchUp(scene.planet), "restore hot-cached tile A after round-trip flight");

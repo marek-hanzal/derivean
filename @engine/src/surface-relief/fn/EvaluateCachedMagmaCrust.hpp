@@ -138,7 +138,7 @@ struct MagmaCrustActivationFactors {
     double ageNumerator = 0.0;
     double weightDenominator = 0.0;
     double elevationSum = 0.0;
-    if (activation.persistenceWeight > 1.0e-5) {
+    if (cachedHits.baseSeed != 0U && activation.persistenceWeight > 1.0e-5) {
         for (std::size_t scaleIndex = 0U; scaleIndex < detail::magmaCrustScaleCascade.size(); ++scaleIndex) {
             const auto& descriptor = detail::magmaCrustScaleCascade[scaleIndex];
             const double visibility = detail::computeScaleDetailVisibility(descriptor, clampedFilter);
@@ -160,8 +160,8 @@ struct MagmaCrustActivationFactors {
         }
     }
 
-    if (activation.persistenceWeight <= 1.0e-5 || totalVisibility < 1.0) {
-        const ScopedMagmaCrustVoronoiCache voronoiScope(&cachedHits);
+    if (cachedHits.baseSeed == 0U || activation.persistenceWeight <= 1.0e-5 || totalVisibility < 1.0) {
+        const ScopedMagmaCrustVoronoiCache voronoiScope(cachedHits.baseSeed != 0U ? &cachedHits : nullptr);
         const MagmaOceanCrustSample fallback = evaluateMagmaOceanCrust(
             MagmaOceanCrustQuery{
                 .surfaceDirectionUnit = surfaceDirectionUnit,

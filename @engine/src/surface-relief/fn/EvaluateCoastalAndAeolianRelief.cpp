@@ -65,7 +65,7 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
                                        frame.eastUnit, frame.northUnit, 0.020, 0.24);
         const auto fracture =
             evaluateAngularCliffCrease(worldMeters, seaCliffFractureWavelengthMeters, seed ^ seaCliffFractureSalt,
-                                       frame.eastUnit, frame.northUnit, 0.025, 0.0);
+                                       frame.eastUnit, frame.northUnit, 0.08, 0.0);
         headlandPlanformOffset =
             cliffCragGate * cliffPlanformBand *
             (buttress * seaCliffButtressAmplitudeMeters + fracture * seaCliffFractureAmplitudeMeters);
@@ -135,12 +135,13 @@ void accumulateAeolianLandforms(const CoastalAndAeolianReliefQuery& query, const
         windUnit.x * frame.eastUnit + windUnit.y * frame.northUnit,
         windUnit.x * frame.eastDerivativeAlongEast + windUnit.y * frame.northDerivativeAlongEast,
         windUnit.x * frame.eastDerivativeAlongNorth + windUnit.y * frame.northDerivativeAlongNorth, windUnit};
+    const double unfrozenDuneWeight = quinticStep(aeolianUnfrozenDuneTemperatureRamp, query.surfaceTemperatureKelvin);
     TangentJet unmasked{};
-    if (sandPotential > aeolianDuneActivationRamp.lowerEdge) {
+    if (sandPotential > aeolianDuneActivationRamp.lowerEdge && unfrozenDuneWeight > 0.0) {
         const TangentJet ergEnvelope = evaluateAeolianErgPatchEnvelope(worldMeters, frame, wind, sandPotential, seed);
         if (ergEnvelope.value > 0.0) {
-            const double strength =
-                quinticStep(aeolianDuneActivationRamp, sandPotential) * (0.30 + 0.70 * sandPotential);
+            const double strength = quinticStep(aeolianDuneActivationRamp, sandPotential) *
+                                    (0.30 + 0.70 * sandPotential) * unfrozenDuneWeight;
             const double baseWavelength =
                 std::clamp(simulation::columnAeolian::andreottiElementaryDuneWavelengthDragLengthRatio *
                                std::max(query.aerodynamicDragLengthMeters, 0.0),
@@ -201,11 +202,12 @@ CoastalAndAeolianLandformSample evaluateCoastalAndAeolianRelief(const CoastalAnd
     const bool coastalActive = query.hasNearbyWater && query.wetDomainWeight > 0.0 &&
                                relativeElevation > littoralElevationBand.lowerStart &&
                                relativeElevation < littoralElevationBand.upperEnd;
+    const bool dunesPossible = sandPotential > aeolianDuneActivationRamp.lowerEdge &&
+                               query.surfaceTemperatureKelvin > aeolianUnfrozenDuneTemperatureRamp.lowerEdge;
+    const bool yardangsPossible = deflationPotential > aeolianYardangActivationRamp.lowerEdge;
     const bool aeolianActive = query.hasAtmosphere &&
                                (!query.hasNearbyWater || relativeElevation > aeolianSubaerialRamp.lowerEdge) &&
-                               snowCover < aeolianSnowSuppressionRamp.upperEdge &&
-                               (sandPotential > aeolianDuneActivationRamp.lowerEdge ||
-                                deflationPotential > aeolianYardangActivationRamp.lowerEdge);
+                               snowCover < aeolianSnowSuppressionRamp.upperEdge && (dunesPossible || yardangsPossible);
     if ((!coastalActive && !aeolianActive) || !std::isfinite(relativeElevation) ||
         !std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.liquidMassFraction)) {
         return sample;

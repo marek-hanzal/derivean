@@ -35,7 +35,7 @@ struct AeolianDuneScaleParameters {
 inline constexpr SmoothBandBounds littoralElevationBand{-45.0, -30.0, 70.0, 95.0};
 inline constexpr SmoothBandBounds planformElevationBand{-42.0, -28.0, 32.0, 58.0};
 inline constexpr SmoothBandBounds shorePlatformElevationBand{-4.0, -1.0, 1.4, 3.0};
-inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 12.5, 16.0, 88.0};
+inline constexpr SmoothBandBounds seaCliffElevationBand{1.8, 18.0, 30.0, 96.0};
 inline constexpr SmoothBandBounds seaCliffFaceElevationBand{1.2, 3.2, 11.5, 17.0};
 inline constexpr SmoothBandBounds seaCliffPlanformContourBand{-0.8, 2.0, 10.5, 17.5};
 inline constexpr SmoothBandBounds seaCliffWallRiseElevationBand{1.8, 3.8, 9.5, 14.5};
@@ -54,11 +54,13 @@ inline constexpr SmoothRampBounds beachBermWaveBonusRamp{0.2, 2.0};
 inline constexpr SmoothRampBounds moltenTemperatureRamp{950.0, 1'100.0};
 inline constexpr SmoothRampBounds moltenLiquidFractionRamp{0.01, 0.05};
 inline constexpr SmoothRampBounds aeolianSnowSuppressionRamp{0.35, 0.70};
+inline constexpr SmoothRampBounds aeolianUnfrozenDuneTemperatureRamp{273.5, 282.0};
 inline constexpr SmoothRampBounds aeolianSubaerialRamp{0.5, 4.0};
 inline constexpr SmoothRampBounds aeolianDuneActivationRamp{0.18, 0.52};
 inline constexpr SmoothRampBounds aeolianYardangActivationRamp{0.22, 0.58};
-inline constexpr SmoothRampBounds aeolianErgPatchNoiseRamp{-0.06, 0.22};
+inline constexpr SmoothRampBounds aeolianErgPatchNoiseRamp{0.02, 0.28};
 inline constexpr SmoothRampBounds aeolianSandSeaSaturationRamp{0.72, 0.90};
+inline constexpr double aeolianSandSeaMaximumSaturationBlend = 0.70;
 
 inline constexpr double planformCoarseWavelengthMeters = 2'800.0;
 inline constexpr double planformMediumWavelengthMeters = 720.0;
@@ -72,13 +74,13 @@ inline constexpr double cliffSlopeWeight = 0.55;
 inline constexpr double cliffHeadlandWeight = 0.25;
 inline constexpr double shorePlatformDatumMeters = 0.35;
 inline constexpr double shorePlatformFlattenStrength = 0.72;
-inline constexpr double seaCliffBaseHeightMeters = 20.0;
-inline constexpr double seaCliffWaveBonusMeters = 14.0;
+inline constexpr double seaCliffBaseHeightMeters = 8.5;
+inline constexpr double seaCliffWaveBonusMeters = 7.5;
 inline constexpr double seaCliffCragAmplitudeMeters = 2.8;
 inline constexpr double seaCliffButtressWavelengthMeters = 55.0;
-inline constexpr double seaCliffButtressAmplitudeMeters = 9.5;
-inline constexpr double seaCliffFractureWavelengthMeters = 18.0;
-inline constexpr double seaCliffFractureAmplitudeMeters = 3.2;
+inline constexpr double seaCliffButtressAmplitudeMeters = 4.0;
+inline constexpr double seaCliffFractureWavelengthMeters = 36.0;
+inline constexpr double seaCliffFractureAmplitudeMeters = 1.1;
 inline constexpr double seaCliffMajorStrataWavelengthMeters = 11.0;
 inline constexpr double seaCliffMinorStrataWavelengthMeters = 4.5;
 inline constexpr double seaCliffMajorStrataRadiansPerMeter =
@@ -115,7 +117,7 @@ inline constexpr std::array<double, 4U> yardangAlongWindWeights{0.20, 0.30, 0.30
 // Amplitude slope factors keep combined peak-warp leeward slip-face slopes strictly below the 34 deg dry-sand Coulomb
 // angle of repose across all planetary aerodynamic drag lengths.
 inline constexpr std::array<AeolianDuneScaleParameters, 2U> aeolianDuneScaleCascade{{
-    {1.0, 2'400.0, 0.48, 0.046, 6.0, 1.0, 180.0, 0.85, 0x4A9C2E71B8350F63ULL, 0x2F85C194E37B6A0DULL},
+    {1.0, 950.0, 0.48, 0.044, 6.0, 1.0, 180.0, 1.25, 0x4A9C2E71B8350F63ULL, 0x2F85C194E37B6A0DULL},
     {6.5, 10'000.0, 0.36, 0.015, 11.0, 1.25, 900.0, 0.70, 0x8D31F6B40E7A529DULL, 0xB742E8059C1D3F6BULL},
 }};
 

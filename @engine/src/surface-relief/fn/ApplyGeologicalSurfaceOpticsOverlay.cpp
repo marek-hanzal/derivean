@@ -87,9 +87,11 @@ void applyGeologicalSurfaceOpticsOverlay(
         }
     }
 
-    const double resolvedLapseBaseElevationMeters = std::isfinite(processFields.referenceBaseElevationMeters)
-                                                        ? processFields.referenceBaseElevationMeters
-                                                        : macroBaseElevationMeters;
+    const double resolvedLapseBaseElevationMeters =
+        std::isfinite(macroBaseElevationMeters)
+            ? macroBaseElevationMeters
+            : (std::isfinite(processFields.referenceBaseElevationMeters) ? processFields.referenceBaseElevationMeters
+                                                                         : localElevationMeters);
     const GeologicalSurfaceOpticsSample evaluated = evaluateGeologicalSurfaceOptics(GeologicalSurfaceOpticsQuery{
         .surfaceDirectionUnit = surfaceDirectionUnit,
         .planetRadiusMeters = planetRadiusMeters,

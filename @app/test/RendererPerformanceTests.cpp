@@ -588,7 +588,7 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                                 },
                                 passed, true));
                             passed &= scene.planet.setSurfaceWaterRenderingVisible(true).has_value();
-                            passed &= scene.planet.setSurfaceCruiseSpeed(500.0).has_value();
+                            passed &= scene.planet.setSurfaceCruiseSpeed(120.0).has_value();
                             static_cast<void>(runMeasuredLoop(
                                 "ocean-coast-flight-retina", headless, desktop, frame, scene, 60,
                                 [&](int) {
@@ -666,7 +666,7 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                     passed &= (metrics.meanTotalMilliseconds < 12.0);
                 };
                 runFlight("flight-60ms-alt-50m", 50.0, 60.0, -0.22);
-                runFlight("flight-500ms-alt-3km", 3000.0, 500.0, -0.28);
+                runFlight("flight-120ms-alt-3km", 3000.0, 120.0, -0.28);
             } else {
                 passed = false;
             }

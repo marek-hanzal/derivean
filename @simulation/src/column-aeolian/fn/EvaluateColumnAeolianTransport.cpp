@@ -128,10 +128,13 @@ ColumnAeolianTransportSnapshot evaluateColumnAeolianTransport(
                 // surface sensible heating and aridity even where climatological mean subtropical trade winds slacken
                 // (Kok et al. 2012; Shao & Lu 2000; docs/credits.md). Strictly zero on wet, frozen, vacuum, or
                 // non-arid columns.
-                const double aridConvectiveWeight = math::evaluateSmoothStep(1.2, 3.5, localAridity) *
-                                                    math::evaluateSmoothStep(268.0, 295.0, localTemperature);
+                const double aridConvectiveWeight =
+                    math::evaluateSmoothStep(dryConvectiveGustLowerAridityIndex, dryConvectiveGustUpperAridityIndex,
+                                             localAridity) *
+                    math::evaluateSmoothStep(dryConvectiveGustLowerTemperatureKelvin,
+                                             dryConvectiveGustUpperTemperatureKelvin, localTemperature);
                 const double dryConvectiveGustFrictionVelocity =
-                    aridConvectiveWeight * exposedSurfaceFactor * 0.42 *
+                    aridConvectiveWeight * exposedSurfaceFactor * dryConvectiveGustCharacteristicVelocityRatio *
                     snapshot.globalRegime.characteristicWindFrictionVelocityMetersPerSecond;
                 const double effectiveFrictionVelocity =
                     std::hypot(localFrictionVelocity, dryConvectiveGustFrictionVelocity);

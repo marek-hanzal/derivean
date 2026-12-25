@@ -110,28 +110,28 @@ void advanceTileRowStripBreakingFoam(std::span<const simulation::surfaceFlow::Su
                 row + 1U < side, cellIndex + side, borderFoam != nullptr ? &borderFoam->south : nullptr, column);
 
             // 1. Miche (1944) / Banner et al. (2000) wet-only central-difference steepness breaking onset
-            //    (0.14..0.32 shallow surf, 0.32..0.52 deep ocean so non-breaking swells stay foam-free).
+            //    (0.22..0.44 shallow surf, 0.32..0.52 deep ocean so gentle non-breaking shallow swells stay foam-free).
             const double eastAxisSlope =
                 computeAxisCardinalSurfaceSlope(westSample, eastSample, centerElevationMeters, inverseSpacingPerMeter);
             const double southAxisSlope = computeAxisCardinalSurfaceSlope(
                 northSample, southSample, centerElevationMeters, inverseSpacingPerMeter);
             const double slopeMagnitude = std::hypot(eastAxisSlope, southAxisSlope);
             const double shallowFactor = 1.0 - simulation::math::evaluateSmoothStep(0.40, 3.5, depthMeters);
-            const double onsetSlope = 0.32 - 0.18 * shallowFactor;
-            const double fullFoamSlope = 0.52 - 0.20 * shallowFactor;
+            const double onsetSlope = 0.32 - 0.10 * shallowFactor;
+            const double fullFoamSlope = 0.52 - 0.08 * shallowFactor;
             const double steepnessGeneration =
                 simulation::math::evaluateSmoothStep(onsetSlope, fullFoamSlope, slopeMagnitude);
 
             // 2. Stoker (1957) / Peregrine (1983) depth-aware hydraulic bore & plunging flux convergence
-            //    (0.12..0.30 shallow surf, 0.28..0.50 deep water).
+            //    (0.18..0.36 shallow surf, 0.28..0.50 deep water).
             const ReconstructedCellVelocityAndConvergence velocitySample = reconstructCellCenterVelocityAndConvergence(
                 depthMeters, cell.gravityMetersPerSecondSquared, tileInternalDischarges, side, safeSpacingMeters, row,
                 column, borderDischarges);
             const double safeGravity = std::max(cell.gravityMetersPerSecondSquared, 1.0e-3);
             const double normalizedConvergence = std::max(0.0, velocitySample.fluxConvergenceMetersPerSecond) /
                                                  std::sqrt(safeGravity * std::max(depthMeters, 0.05));
-            const double convergenceOnset = 0.28 - 0.16 * shallowFactor;
-            const double convergenceFull = 0.50 - 0.20 * shallowFactor;
+            const double convergenceOnset = 0.28 - 0.10 * shallowFactor;
+            const double convergenceFull = 0.50 - 0.14 * shallowFactor;
             const double convergenceGeneration =
                 simulation::math::evaluateSmoothStep(convergenceOnset, convergenceFull, normalizedConvergence);
 
@@ -142,8 +142,8 @@ void advanceTileRowStripBreakingFoam(std::span<const simulation::surfaceFlow::Su
             const double froudeNumber =
                 speedMetersPerSecond /
                 std::sqrt(safeGravity * std::max(depthMeters, velocityRegularizationDepthMeters));
-            const double swashGeneration = simulation::math::evaluateSmoothStep(0.45, 0.95, froudeNumber) *
-                                           simulation::math::evaluateSmoothStep(0.35, 1.10, speedMetersPerSecond) *
+            const double swashGeneration = simulation::math::evaluateSmoothStep(0.58, 1.05, froudeNumber) *
+                                           simulation::math::evaluateSmoothStep(0.50, 1.30, speedMetersPerSecond) *
                                            (1.0 - simulation::math::evaluateSmoothStep(0.40, 1.80, depthMeters));
             const double breakingGeneration = std::max({steepnessGeneration, convergenceGeneration, swashGeneration});
 
