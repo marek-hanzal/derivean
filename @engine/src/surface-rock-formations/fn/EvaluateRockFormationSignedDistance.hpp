@@ -19,19 +19,17 @@ struct PreparedSandstonePillarColumn {
     double capHalfStrikeMeters = 0.0;
     double capHalfCrossMeters = 0.0;
     double waistHalfStrikeMeters = 0.0;
-    double cornerRadiusMeters = 0.55;
+    double cornerRadiusMeters = 0.10;
     double horizontalLowerBoundMeters = 100.0;
-    double sineBeddingPhaseOne = 0.0;
-    double cosineBeddingPhaseOne = 1.0;
-    double sineBeddingPhaseTwo = 0.0;
-    double cosineBeddingPhaseTwo = 1.0;
-    double lobeAmplitudeTwoMeters = 0.0;
-    double cosineLobePhaseTwo = 1.0;
-    double sineLobePhaseTwo = 0.0;
-    double lobeAmplitudeFourMeters = 0.0;
-    double cosineLobePhaseFour = 1.0;
-    double sineLobePhaseFour = 0.0;
+    double beddingPhaseMeters = 0.0;
+    double firstDiagonalCosine = 0.7071067811865475;
+    double firstDiagonalSine = 0.7071067811865475;
+    double firstDiagonalFraction = 0.90;
+    double secondDiagonalCosine = -0.7071067811865475;
+    double secondDiagonalSine = 0.7071067811865475;
+    double secondDiagonalFraction = 0.90;
     double overhangStrength = 0.0;
+    std::uint64_t cellSeed = 0U;
 };
 
 struct PreparedSandstoneBridgeColumn {
@@ -54,11 +52,19 @@ struct PreparedRockFormationColumn {
     bool sandstoneActive = false;
     bool karstActive = false;
     bool seaCliffActive = false;
+    bool alpineCragActive = false;
+    bool escarpmentLedgeActive = false;
+    bool bedrockOutcropTorActive = false;
     std::uint32_t sandstonePillarCount = 0U;
     std::uint32_t sandstoneBridgeCount = 0U;
     double minimumSandstoneHorizontalBoundMeters = 100.0;
     std::array<PreparedSandstonePillarColumn, 4U> sandstonePillars{};
     std::array<PreparedSandstoneBridgeColumn, 2U> sandstoneBridges{};
+
+    [[nodiscard]] bool hasAnyActiveRegime() const noexcept {
+        return sandstoneActive || karstActive || seaCliffActive || alpineCragActive || escarpmentLedgeActive ||
+               bedrockOutcropTorActive;
+    }
 };
 
 [[nodiscard]] PreparedRockFormationColumn prepareRockFormationColumn(
@@ -74,8 +80,8 @@ struct PreparedRockFormationColumn {
                                                                              double floorElevationOffsetMeters,
                                                                              double baseElevationMeters) noexcept;
 
-// Evaluates the continuous multi-valued 3D signed distance field (< 0.0 solid rock, > 0.0 air) for sandstone rock
-// cities, humid karst towers/arches, and wave-cut sea-cliff notches/arches seated onto basalFloorElevationMeters.
+// Evaluates the continuous multi-valued 3D signed distance field (< 0.0 solid rock, > 0.0 air) across all active
+// rock-formation regimes seated onto basalFloorElevationMeters with deep basal burial.
 [[nodiscard]] double evaluateRockFormationSignedDistanceMeters(glm::dvec3 chartPositionMeters,
                                                                double basalFloorElevationMeters,
                                                                const RockFormationProvinceWeights& provinceWeights,

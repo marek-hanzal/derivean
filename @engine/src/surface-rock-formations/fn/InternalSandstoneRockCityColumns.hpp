@@ -24,7 +24,7 @@ struct SandstoneLatticeCellCandidate {
     double capHalfStrikeMeters = 0.0;
     double capHalfCrossMeters = 0.0;
     double waistHalfStrikeMeters = 0.0;
-    double cornerRadiusMeters = 0.55;
+    double cornerRadiusMeters = 0.10;
     double overhangStrength = 0.0;
     std::uint64_t cellHash = 0U;
 };
@@ -54,9 +54,9 @@ struct SandstoneLatticeCellCandidate {
         targetMaximumHeightMeters * (0.44 + 0.56 * (hashHeight * (1.24 - 0.24 * hashHeight)));
     const double emergenceScale = 0.35 + 0.65 * simulation::math::evaluateSmoothStep(0.0, 2.5, rawPillarHeightMeters);
     const double overhangStrength = simulation::math::evaluateSmoothStep(4.5, 8.5, rawPillarHeightMeters);
-    const double capHalfStrikeMeters = (2.75 + 1.95 * hashUnit(0x9E3779B97F4A7C15ULL)) * emergenceScale;
-    const double capHalfCrossMeters = (2.55 + 1.85 * hashUnit(0xBF58476D1CE4E5B9ULL)) * emergenceScale;
-    const double undercutDepthMeters = (1.65 + 0.55 * hashRecess) * overhangStrength * emergenceScale;
+    const double capHalfStrikeMeters = (3.20 + 2.05 * hashUnit(0x9E3779B97F4A7C15ULL)) * emergenceScale;
+    const double capHalfCrossMeters = (3.00 + 1.95 * hashUnit(0xBF58476D1CE4E5B9ULL)) * emergenceScale;
+    const double undercutDepthMeters = (1.75 + 0.55 * hashRecess) * overhangStrength * emergenceScale;
     return SandstoneLatticeCellCandidate{
         .occupied = true,
         .centerChartMeters = {nominalEastMeters + (hashUnit(0x369DEA0F31A53F85ULL) - 0.5) * 0.52 * spacingEastMeters,
@@ -66,8 +66,8 @@ struct SandstoneLatticeCellCandidate {
             basalFloorElevationMeters, rawPillarHeightMeters, hashUnit(0x632BE59BD9B4E019ULL) * 6.0, 8.0),
         .capHalfStrikeMeters = capHalfStrikeMeters,
         .capHalfCrossMeters = capHalfCrossMeters,
-        .waistHalfStrikeMeters = std::max(1.20, capHalfStrikeMeters - undercutDepthMeters),
-        .cornerRadiusMeters = 0.55 + 0.30 * hashRecess,
+        .waistHalfStrikeMeters = std::max(1.30, capHalfStrikeMeters - undercutDepthMeters),
+        .cornerRadiusMeters = 0.08 + 0.04 * hashRecess,
         .overhangStrength = overhangStrength,
         .cellHash = cellHash,
     };
@@ -132,8 +132,8 @@ inline void tryInsertSandstoneBridge(PreparedRockFormationColumn& column, glm::d
     insertClosestSandstoneElement(column.sandstoneBridges, column.sandstoneBridgeCount, bridge);
 }
 
-// Prepares the closest organic strike-oriented Adrspach / Teplicke skaly sandstone towers and connecting pillar-to-
-// pillar natural bridges once per (chartEast, chartSouth) column (Bruthans et al. 2014; Young, Wray and Young 2009).
+// Prepares the closest sharp joint-bounded Adrspach / Teplicke skaly sandstone towers and connecting pillar-to-pillar
+// natural bridges once per (chartEast, chartSouth) column (Bruthans et al. 2014; Young, Wray and Young 2009).
 inline void populatePreparedSandstoneRockCityColumn(PreparedRockFormationColumn& column,
                                                     const RockFormationProvinceWeights& provinceWeights) noexcept {
     const double sandstoneWeight = provinceWeights.sandstoneRockCityWeight;
@@ -171,18 +171,16 @@ inline void populatePreparedSandstoneRockCityColumn(PreparedRockFormationColumn&
             const double localStrikeMeters = glm::dot(deltaChart, strikeUnit);
             const double localCrossMeters = glm::dot(deltaChart, crossUnit);
             const double horizontalLowerBound =
-                std::max(std::abs(localStrikeMeters) - (cell.capHalfStrikeMeters + 1.35),
-                         std::abs(localCrossMeters) - (cell.capHalfCrossMeters + 1.35));
+                std::max(std::abs(localStrikeMeters) - (cell.capHalfStrikeMeters + 1.20),
+                         std::abs(localCrossMeters) - (cell.capHalfCrossMeters + 1.20));
             if (column.sandstonePillarCount >= column.sandstonePillars.size() && horizontalLowerBound >= 8.0) {
                 continue;
             }
-            const auto phaseAngle = [cellHash = cell.cellHash](std::uint64_t multiplier) noexcept {
-                return 2.0 * std::numbers::pi * hashBitsToUnitDouble(cellHash * multiplier);
+            const auto hashUnit = [cellHash = cell.cellHash](std::uint64_t multiplier) noexcept {
+                return hashBitsToUnitDouble(cellHash * multiplier);
             };
-            const double phaseOne = phaseAngle(0x517CC1B727220A95ULL);
-            const double phaseTwo = phaseAngle(0x9E3779B97F4A7C15ULL);
-            const double lobePhaseTwo = phaseAngle(0xBF58476D1CE4E5B9ULL);
-            const double lobePhaseFour = phaseAngle(0x94D049BB133111EBULL);
+            const double firstAngleRadians = (0.18 + 0.14 * hashUnit(0x517CC1B727220A95ULL)) * std::numbers::pi;
+            const double secondAngleRadians = (0.68 + 0.14 * hashUnit(0x9E3779B97F4A7C15ULL)) * std::numbers::pi;
             PreparedSandstonePillarColumn pillar{
                 .localStrikeMeters = localStrikeMeters,
                 .localCrossMeters = localCrossMeters,
@@ -193,17 +191,15 @@ inline void populatePreparedSandstoneRockCityColumn(PreparedRockFormationColumn&
                 .waistHalfStrikeMeters = cell.waistHalfStrikeMeters,
                 .cornerRadiusMeters = cell.cornerRadiusMeters,
                 .horizontalLowerBoundMeters = horizontalLowerBound,
-                .sineBeddingPhaseOne = std::sin(phaseOne),
-                .cosineBeddingPhaseOne = std::cos(phaseOne),
-                .sineBeddingPhaseTwo = std::sin(phaseTwo),
-                .cosineBeddingPhaseTwo = std::cos(phaseTwo),
-                .lobeAmplitudeTwoMeters = 0.24 + 0.16 * hashBitsToUnitDouble(cell.cellHash * 0x100000001B3ULL),
-                .cosineLobePhaseTwo = std::cos(lobePhaseTwo),
-                .sineLobePhaseTwo = std::sin(lobePhaseTwo),
-                .lobeAmplitudeFourMeters = 0.12 + 0.10 * hashBitsToUnitDouble(cell.cellHash * 0xC6A4A7935BD1E995ULL),
-                .cosineLobePhaseFour = std::cos(lobePhaseFour),
-                .sineLobePhaseFour = std::sin(lobePhaseFour),
+                .beddingPhaseMeters = 6.0 * hashUnit(0xBF58476D1CE4E5B9ULL),
+                .firstDiagonalCosine = std::cos(firstAngleRadians),
+                .firstDiagonalSine = std::sin(firstAngleRadians),
+                .firstDiagonalFraction = 0.90 + 0.08 * hashUnit(0x100000001B3ULL),
+                .secondDiagonalCosine = std::cos(secondAngleRadians),
+                .secondDiagonalSine = std::sin(secondAngleRadians),
+                .secondDiagonalFraction = 0.90 + 0.08 * hashUnit(0xC6A4A7935BD1E995ULL),
                 .overhangStrength = cell.overhangStrength,
+                .cellSeed = cell.cellHash,
             };
             insertClosestSandstoneElement(column.sandstonePillars, column.sandstonePillarCount, pillar);
         }

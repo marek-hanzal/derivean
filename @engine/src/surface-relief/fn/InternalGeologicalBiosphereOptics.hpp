@@ -7,29 +7,39 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceExplorer::detail {
 
+struct GeologicalBiosphereOpticsResult {
+    double borealCanopySnowMaskFraction = 0.0;
+    double organicSoilCoverFraction = 0.0;
+    double vegetationCoverFraction = 0.0;
+    std::uint8_t vegetationRegime = surfaceVegetationRegimeNone;
+};
+
 // Blends continuous pedogenic organic soil darkening and matte terrestrial groundcover optics strictly from committed
 // column soil thickness and vegetation carbon density (zero biome enums, zero 3D foliage). Returns the boreal woody
-// canopy snow-masking fraction [0, 1] used by cryosphere optics per Betts (2000) / Bonan (2008).
-[[nodiscard]] inline double applyPedogenicSoilAndVegetationGroundcoverOptics(
+// canopy snow-masking fraction [0, 1] used by cryosphere optics per Betts (2000) / Bonan (2008) alongside authoritative
+// un-smeared soil/vegetation layer fractions and groundcover regime for SurfaceMaterialLayerStack.
+[[nodiscard]] inline GeologicalBiosphereOpticsResult applyPedogenicSoilAndVegetationGroundcoverOptics(
     const GeologicalSurfaceOpticsQuery& query, double effectiveSlope, double aridity, double evaporiteWeight,
     double coastalBeachWeight, double mineralNoise, const glm::vec3& mineralTintRgb, glm::vec3& surfaceAlbedoInOut,
     double& surfaceRoughnessInOut, double& surfaceGrainScaleInOut, double& exposedBedrockStrataInOut) noexcept {
+    GeologicalBiosphereOpticsResult result{};
     const double soilThicknessMeters = std::max(0.0, static_cast<double>(query.process.soilThicknessMeters));
     const double biomassDensity =
         std::max(0.0, static_cast<double>(query.process.vegetationBiomassKilogramsPerSquareMeter));
     if (!(soilThicknessMeters > 1.0e-4) && !(biomassDensity > 1.0e-4)) {
-        return 0.0;
+        return result;
     }
 
     const double thermalGuard =
         1.0 - simulation::math::evaluateSmoothStep(340.0, 420.0, query.surfaceTemperatureKelvin);
     if (!(thermalGuard > 1.0e-4)) {
-        return 0.0;
+        return result;
     }
 
     const double slopeRetention =
@@ -56,7 +66,7 @@ namespace derivean::engine::surfaceExplorer::detail {
                        sandAndShoreSuppression * evaporiteSuppression * waterlineRetention * thermalGuard,
                    0.0, 1.0);
     if (!(groundcoverMask > 0.0)) {
-        return 0.0;
+        return result;
     }
 
     const auto mixDouble = [](double first, double second, double weight) noexcept -> double {
@@ -75,11 +85,12 @@ namespace derivean::engine::surfaceExplorer::detail {
                                           static_cast<float>(organicSoilBlend));
             surfaceRoughnessInOut = mixDouble(surfaceRoughnessInOut, organicHumusSoilRoughness, organicSoilBlend);
             surfaceGrainScaleInOut = mixDouble(surfaceGrainScaleInOut, organicHumusSoilGrainScale, organicSoilBlend);
+            result.organicSoilCoverFraction = organicSoilBlend;
         }
     }
 
     if (!(biomassDensity > 1.0e-4)) {
-        return 0.0;
+        return result;
     }
 
     // 2. Continuous physical groundcover color: tundra moss/lichen -> humid meadow or sun-cured steppe grass ->
@@ -112,9 +123,23 @@ namespace derivean::engine::surfaceExplorer::detail {
         surfaceGrainScaleInOut =
             mixDouble(surfaceGrainScaleInOut, vegetationGroundcoverGrainScale, vegetationCoverWeight);
         exposedBedrockStrataInOut *= (1.0 - 0.55 * vegetationCoverWeight);
+        result.vegetationCoverFraction = vegetationCoverWeight;
+        if (vegetationCoverWeight >= 0.02) {
+            if (traits.woodyFraction >= 0.50) {
+                result.vegetationRegime = borealColdFactor >= 0.50 ? surfaceVegetationRegimeBorealConiferFloor
+                                                                   : surfaceVegetationRegimeTemperateWoodlandFloor;
+            } else if (tundraToMeadowBlend < 0.50) {
+                result.vegetationRegime = surfaceVegetationRegimeTundraMossLichen;
+            } else {
+                result.vegetationRegime = drySteppeFactor >= 0.50 ? surfaceVegetationRegimeDrySteppeGrass
+                                                                  : surfaceVegetationRegimeHumidMeadowGrass;
+            }
+        }
     }
 
-    return std::clamp(traits.woodyFraction * traits.canopyCoverFraction * groundcoverMask, 0.0, 1.0);
+    result.borealCanopySnowMaskFraction =
+        std::clamp(traits.woodyFraction * traits.canopyCoverFraction * groundcoverMask, 0.0, 1.0);
+    return result;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

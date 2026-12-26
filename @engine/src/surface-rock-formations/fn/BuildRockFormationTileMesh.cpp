@@ -2,10 +2,12 @@
 
 #include "dual-contouring/fn/ExtractDualContouringMesh.hpp"
 #include "dual-contouring/schema/DualContouringGridSpecification.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
 #include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
+#include "surface-rock-formations/fn/InternalRockFormationCleavagePrimitives.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationGeologicalStructure.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationHermiteGrid.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationTileGrid.hpp"
@@ -21,9 +23,10 @@
 namespace derivean::engine::surfaceRockFormations {
 namespace {
 
-[[nodiscard]] float evaluateOverhangRoofOcclusion(const PreparedRockFormationColumn& vertexColumn,
-                                                  double floorSlopeEast, double floorSlopeSouth, double vertexElevation,
-                                                  glm::vec3 unitNormal, double ceilingCutoffElevation) noexcept {
+[[nodiscard]] float evaluateRockFormationVertexOcclusion(const PreparedRockFormationColumn& vertexColumn,
+                                                         double floorElevationMeters, double floorSlopeEast,
+                                                         double floorSlopeSouth, double vertexElevation,
+                                                         glm::vec3 unitNormal, double ceilingCutoffElevation) noexcept {
     const glm::dvec3 rawDirection = 0.75 * glm::dvec3{0.0, 1.0, 0.0} + 0.25 * glm::dvec3(unitNormal);
     const double directionLength = glm::length(rawDirection);
     const glm::dvec3 probeDirection =
@@ -41,8 +44,36 @@ namespace {
         const double normalizedClearance = std::clamp(signedDistance / distanceMeters, 0.0, 1.0);
         accumulatedOcclusion += rockFormationOcclusionTapWeights[tapIndex] * (1.0 - normalizedClearance);
     }
+
+    // Short concave-crevice probe deepens dihedral rock cracks and undercut corners without darkening flat roofs.
+    double creviceOcclusion = 0.0;
+    const glm::dvec3 rawCreviceDirection = 0.35 * glm::dvec3{0.0, 1.0, 0.0} + 0.65 * glm::dvec3(unitNormal);
+    const double creviceLength = glm::length(rawCreviceDirection);
+    if (creviceLength > 1.0e-6) {
+        const glm::dvec3 creviceOffset = (rawCreviceDirection / creviceLength) * rockFormationCreviceTapDistanceMeters;
+        if (vertexElevation + creviceOffset.y < ceilingCutoffElevation) {
+            const double creviceFloorOffset = creviceOffset.x * floorSlopeEast + creviceOffset.z * floorSlopeSouth;
+            const double creviceDistance = evaluatePreparedRockFormationColumnOffsetDistanceMeters(
+                vertexColumn, creviceOffset, creviceFloorOffset, vertexElevation);
+            const double creviceClearance =
+                std::clamp(creviceDistance / rockFormationCreviceTapDistanceMeters, 0.0, 1.0);
+            creviceOcclusion = 0.55 * (1.0 - creviceClearance);
+        }
+    }
+
+    // Basal contact ambient occlusion grounds 3D rock roots smoothly into surrounding soil/talus near the terrain
+    // floor.
+    const double heightAboveFloorMeters = vertexElevation - floorElevationMeters;
+    const double basalProximity = 1.0 - simulation::math::evaluateSmoothStep(
+                                            -0.15, rockFormationBasalContactHeightMeters, heightAboveFloorMeters);
+    const double wallOrientationWeight = 1.0 - 0.35 * std::clamp(static_cast<double>(unitNormal.y), 0.0, 1.0);
+    const double basalContactOcclusion =
+        rockFormationBasalContactMaximumOcclusion * basalProximity * wallOrientationWeight;
+
     const double downwardFacingBoost = std::clamp(-static_cast<double>(unitNormal.y), 0.0, 1.0) * 0.45;
-    return static_cast<float>(std::clamp(std::max(accumulatedOcclusion, downwardFacingBoost), 0.0, 1.0));
+    const double overhangAndCreviceOcclusion = std::max({accumulatedOcclusion, downwardFacingBoost, creviceOcclusion});
+    const double combinedOcclusion = 1.0 - (1.0 - overhangAndCreviceOcclusion) * (1.0 - basalContactOcclusion);
+    return static_cast<float>(std::clamp(combinedOcclusion, 0.0, 1.0));
 }
 
 } // namespace
@@ -62,15 +93,21 @@ RockFormationTileMesh buildRockFormationTileMesh(
         return result;
     }
 
-    const bool useLevelOfDetailOne = tileKey.levelOfDetail >= 1U;
-    const double cellSpacingMeters = useLevelOfDetailOne ? rockFormationLevelOfDetailOneCellSpacingMeters
-                                                         : rockFormationLevelOfDetailZeroCellSpacingMeters;
-    const std::uint32_t interiorCellsPerSide = useLevelOfDetailOne ? rockFormationLevelOfDetailOneInteriorCellsPerSide
-                                                                   : rockFormationLevelOfDetailZeroInteriorCellsPerSide;
+    double cellSpacingMeters = rockFormationLevelOfDetailZeroCellSpacingMeters;
+    std::uint32_t interiorCellsPerSide = rockFormationLevelOfDetailZeroInteriorCellsPerSide;
+    if (tileKey.levelOfDetail >= 2U) {
+        cellSpacingMeters = rockFormationLevelOfDetailTwoCellSpacingMeters;
+        interiorCellsPerSide = rockFormationLevelOfDetailTwoInteriorCellsPerSide;
+    } else if (tileKey.levelOfDetail == 1U) {
+        cellSpacingMeters = rockFormationLevelOfDetailOneCellSpacingMeters;
+        interiorCellsPerSide = rockFormationLevelOfDetailOneInteriorCellsPerSide;
+    }
+
     constexpr std::uint32_t margin = rockFormationHorizontalGhostCellMargin;
     const std::uint32_t cellCountHorizontal = interiorCellsPerSide + 2U * margin;
-    const glm::dvec2 gridOriginChartMeters =
-        result.tileOriginChartMeters - glm::dvec2{static_cast<double>(margin) * cellSpacingMeters};
+    const double ghostMarginMeters = static_cast<double>(margin) * cellSpacingMeters;
+    const glm::dvec2 gridOriginChartMeters = result.tileOriginChartMeters - glm::dvec2{ghostMarginMeters};
+    const double basalPaddingMeters = std::max(ghostMarginMeters, detail::rockFormationBasalGridSpacingMeters);
 
     const surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTriangle =
         (sharedSingleTriangle != nullptr && sharedSingleTriangle->valid) ? sharedSingleTriangle : nullptr;
@@ -79,11 +116,9 @@ RockFormationTileMesh buildRockFormationTileMesh(
     surfaceExplorer::SingleDelaunayTriangleRegion localSingleTriangle{};
     simulation::crustalImpacts::RegionalImpactCraterSet localRegionalCraters{};
     if (activeSingleTriangle == nullptr || activeRegionalCraters == nullptr) {
-        const glm::dvec2 paddedMinimum =
-            result.tileOriginChartMeters - glm::dvec2{detail::rockFormationBasalGridSpacingMeters};
+        const glm::dvec2 paddedMinimum = result.tileOriginChartMeters - glm::dvec2{basalPaddingMeters};
         const glm::dvec2 paddedMaximum =
-            result.tileOriginChartMeters +
-            glm::dvec2{rockFormationTileSizeMeters + detail::rockFormationBasalGridSpacingMeters};
+            result.tileOriginChartMeters + glm::dvec2{rockFormationTileSizeMeters + basalPaddingMeters};
         surfaceExplorer::prepareChartRegionImpactCraters(
             planetary, explorer, radiusMeters, paddedMinimum, paddedMaximum, localRegionalCraters, nullptr,
             activeSingleTriangle == nullptr ? &localSingleTriangle : nullptr);
@@ -95,9 +130,9 @@ RockFormationTileMesh buildRockFormationTileMesh(
         }
     }
 
-    const detail::RockFormationBasalColumnGrid basalGrid =
-        detail::sampleRockFormationBasalColumnGrid(explorer, planetary, radiusMeters, result.tileOriginChartMeters,
-                                                   cellSpacingMeters, activeSingleTriangle, activeRegionalCraters);
+    const detail::RockFormationBasalColumnGrid basalGrid = detail::sampleRockFormationBasalColumnGrid(
+        explorer, planetary, radiusMeters, result.tileOriginChartMeters, cellSpacingMeters, activeSingleTriangle,
+        activeRegionalCraters, ghostMarginMeters);
     if (!basalGrid.hasAnyActiveFormation || !std::isfinite(basalGrid.minimumFloorElevationMeters) ||
         !std::isfinite(basalGrid.maximumFloorElevationMeters)) {
         return result;
@@ -170,14 +205,16 @@ RockFormationTileMesh buildRockFormationTileMesh(
                 cachedGeometry.strikeAxisChart, planetary.planetSeed);
             hasCachedPosition = true;
         }
-        const float strataBand = static_cast<float>(1.0 + 0.07 * std::sin(chartPosition.y * 1.45));
+        const float strataBand = static_cast<float>(
+            1.0 + 0.08 * detail::evaluateSteppedStrataOffsetMeters(chartPosition.y, 2.35, 0.0, 1.0,
+                                                                   planetary.planetSeed ^ 0x517CC1B727220A95ULL));
         result.chartPositionsMeters.push_back(chartPosition);
         result.unitNormalsChart.push_back(vertex.unitNormal);
         result.matteAlbedoRgb.push_back(
             glm::clamp(cachedOptics.rockAlbedoRgb * strataBand, glm::vec3{0.02f}, glm::vec3{0.94f}));
-        result.roofOcclusion.push_back(evaluateOverhangRoofOcclusion(cachedColumn, cachedGeometry.floorSlopeEast,
-                                                                     cachedGeometry.floorSlopeSouth, chartPosition.y,
-                                                                     vertex.unitNormal, ceilingCutoffElevation));
+        result.roofOcclusion.push_back(evaluateRockFormationVertexOcclusion(
+            cachedColumn, cachedGeometry.floorElevationMeters, cachedGeometry.floorSlopeEast,
+            cachedGeometry.floorSlopeSouth, chartPosition.y, vertex.unitNormal, ceilingCutoffElevation));
         result.surfaceTemperatureKelvin.push_back(cachedOptics.surfaceTemperatureKelvin);
         result.opticalProperties.push_back(cachedOptics.opticalProperties);
         minimumElevation = std::min(minimumElevation, chartPosition.y);

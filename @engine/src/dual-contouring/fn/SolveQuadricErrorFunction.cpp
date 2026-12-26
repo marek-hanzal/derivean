@@ -168,15 +168,31 @@ QuadricSolution solveQuadricErrorFunction(const QuadricErrorFunction& quadricErr
         clampedToCellBounds = clampToCellBounds;
     } else if (clampToCellBounds && !isInsideBounds(unclampedPositionMeters, lowerBoundMeters, upperBoundMeters)) {
         clampedToCellBounds = true;
-        const glm::dvec3 clampedCandidateMeters = clampRayTowardCellBounds(
+        const glm::dvec3 rayClampedCandidateMeters = clampRayTowardCellBounds(
             boundedMassPointMeters, unclampedPositionMeters, lowerBoundMeters, upperBoundMeters);
-        const double boundedMassPointResidual =
-            evaluateQuadricResidualSquareMeters(quadricErrorFunction, boundedMassPointMeters);
-        const double clampedResidual =
-            evaluateQuadricResidualSquareMeters(quadricErrorFunction, clampedCandidateMeters);
-        selectedPositionMeters = (isVectorFinite(clampedCandidateMeters) && clampedResidual <= boundedMassPointResidual)
-                                     ? clampedCandidateMeters
-                                     : boundedMassPointMeters;
+        const glm::dvec3 boxClampedCandidateMeters =
+            glm::clamp(unclampedPositionMeters, lowerBoundMeters, upperBoundMeters);
+        double bestResidual = evaluateQuadricResidualSquareMeters(quadricErrorFunction, boundedMassPointMeters);
+        selectedPositionMeters = boundedMassPointMeters;
+        if (isVectorFinite(rayClampedCandidateMeters)) {
+            const double rayClampedResidual =
+                evaluateQuadricResidualSquareMeters(quadricErrorFunction, rayClampedCandidateMeters);
+            if (rayClampedResidual <= bestResidual) {
+                bestResidual = rayClampedResidual;
+                selectedPositionMeters = rayClampedCandidateMeters;
+            }
+        }
+        if (isVectorFinite(boxClampedCandidateMeters)) {
+            const double boxClampedResidual =
+                evaluateQuadricResidualSquareMeters(quadricErrorFunction, boxClampedCandidateMeters);
+            if (boxClampedResidual < bestResidual) {
+                selectedPositionMeters = boxClampedCandidateMeters;
+            }
+        }
+    }
+
+    if (clampToCellBounds) {
+        selectedPositionMeters = glm::clamp(selectedPositionMeters, lowerBoundMeters, upperBoundMeters);
     }
 
     return QuadricSolution{

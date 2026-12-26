@@ -43,11 +43,12 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
         return {1.0, {0.0, 0.0}};
     }
     const double aridDistance = fluvialCanyon::aridCanyonWidthCompressionFactor * distance.value;
-    const auto aridApron = smoothRampWithSlope(0.04, 0.36, aridDistance);
-    const auto aridCliff = smoothRampWithSlope(0.38, 0.84, aridDistance);
-    const double aridValue = 0.40 * aridApron.value * (0.45 + 0.55 * aridApron.value) + 0.60 * aridCliff.value;
+    // Distinct ~33 deg concave lower talus apron transitioning sharply into sheer upper caprock rim walls.
+    const auto aridApron = smoothRampWithSlope(0.04, 0.42, aridDistance);
+    const auto aridCliff = smoothRampWithSlope(0.44, 0.80, aridDistance);
+    const double aridValue = 0.36 * aridApron.value * (0.42 + 0.58 * aridApron.value) + 0.64 * aridCliff.value;
     const double aridSlope = fluvialCanyon::aridCanyonWidthCompressionFactor *
-                             (0.40 * (0.45 + 1.10 * aridApron.value) * aridApron.slope + 0.60 * aridCliff.slope);
+                             (0.36 * (0.42 + 1.16 * aridApron.value) * aridApron.slope + 0.64 * aridCliff.slope);
 
     const auto humidBank = smoothRampWithSlope(fluvialCanyon::humidFloodplainFloorDistance,
                                                fluvialCanyon::humidFloodplainBankUpperDistance, distance.value);

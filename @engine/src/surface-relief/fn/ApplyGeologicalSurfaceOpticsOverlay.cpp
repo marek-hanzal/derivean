@@ -2,6 +2,7 @@
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+#include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
@@ -22,7 +23,8 @@ void applyGeologicalSurfaceOpticsOverlay(
     std::uint64_t planetSeed, double localElevationMeters, double macroBaseElevationMeters,
     double surfaceTemperatureKelvin, double filterWidthMeters, glm::vec3& matteAlbedoRgbInOut,
     SurfaceOpticalProperties* opticalPropertiesInOut, const SurfaceProcessPointSample* preInterpolatedProcess,
-    double localSlopeMagnitudeOverride, const MultiscaleLandformEvaluation* landformEvaluation) noexcept {
+    double localSlopeMagnitudeOverride, const MultiscaleLandformEvaluation* landformEvaluation,
+    SurfaceMaterialLayerStack* layerStackOut) noexcept {
     const std::size_t cellCount = processFields.columnCount();
     if (!processFields.valid || cellCount == 0U || vertexCellIndices[0U] >= cellCount ||
         vertexCellIndices[1U] >= cellCount || vertexCellIndices[2U] >= cellCount) {
@@ -56,11 +58,20 @@ void applyGeologicalSurfaceOpticsOverlay(
     }
     const SurfaceOpticalProperties baseOpticalProperties =
         sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, static_cast<float>(surfaceTemperatureKelvin));
+    const std::uint8_t rawLithologyFamily = processSample.felsicSilicateFraction >= 0.40f
+                                                ? surfaceLithologyFamilyGraniteFelsic
+                                                : surfaceLithologyFamilyBasaltMafic;
     if (surfaceTemperatureKelvin > geologicalOpticsHotGuardUpperKelvin ||
         liquidMassFraction > geologicalOpticsLiquidGuardUpperFraction) {
         matteAlbedoRgbInOut = rawCrustalAlbedo;
         if (opticalPropertiesInOut != nullptr) {
             *opticalPropertiesInOut = baseOpticalProperties;
+        }
+        if (layerStackOut != nullptr) {
+            *layerStackOut = sanitizeSurfaceMaterialLayerStack(SurfaceMaterialLayerStack{
+                .mineralSubstrateAlbedoRgb = rawCrustalAlbedo,
+                .lithologyFamily = rawLithologyFamily,
+            });
         }
         return;
     }
@@ -120,12 +131,22 @@ void applyGeologicalSurfaceOpticsOverlay(
         if (opticalPropertiesInOut != nullptr) {
             *opticalPropertiesInOut = baseOpticalProperties;
         }
+        if (layerStackOut != nullptr) {
+            *layerStackOut = sanitizeSurfaceMaterialLayerStack(SurfaceMaterialLayerStack{
+                .mineralSubstrateAlbedoRgb = rawCrustalAlbedo,
+                .lithologyFamily = rawLithologyFamily,
+            });
+        }
         return;
     }
     matteAlbedoRgbInOut = glm::mix(rawCrustalAlbedo, evaluated.matteAlbedoRgb, evaluated.blendWeight);
     if (opticalPropertiesInOut != nullptr) {
         *opticalPropertiesInOut =
             blendSurfaceOpticalProperties(baseOpticalProperties, evaluated.opticalProperties, evaluated.blendWeight);
+    }
+    if (layerStackOut != nullptr) {
+        *layerStackOut = blendSurfaceMaterialLayerStackWithRawCrust(rawCrustalAlbedo, rawLithologyFamily,
+                                                                    evaluated.layerStack, evaluated.blendWeight);
     }
 }
 

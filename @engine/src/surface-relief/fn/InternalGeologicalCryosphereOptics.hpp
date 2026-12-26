@@ -17,9 +17,10 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     double runoffNormalized, double precipitationSupply, double evaporiteWeight, bool hasActiveRainfall,
     double snowPatchNoise, double snowPatchVisibility, glm::vec3& surfaceAlbedoInOut, double& surfaceRoughnessInOut,
     double& surfaceGrainScaleInOut, double& exposedBedrockStrataInOut, double& surfaceWetnessOut,
-    double& snowIceCoverOut, double borealCanopySnowMaskFraction = 0.0) noexcept {
+    double& snowIceCoverOut, double& glacialBlueIceFractionOut, double borealCanopySnowMaskFraction = 0.0) noexcept {
     surfaceWetnessOut = 0.0;
     snowIceCoverOut = 0.0;
+    glacialBlueIceFractionOut = 0.0;
     const double riparianBoost = std::clamp(static_cast<double>(query.landform.riparianWetnessBoost), 0.0, 1.0);
     if (!query.hasSurfaceHydrosphere || (!hasActiveRainfall && !(riparianBoost > 1.0e-4))) {
         return;
@@ -80,6 +81,19 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     const double slopeSnowRetention =
         1.0 - simulation::math::evaluateSmoothStep(snowSheddingSlopeLowerGradient, snowSheddingSlopeUpperGradient,
                                                    snowSheddingSlope);
+    // Wind-scoured convex alpine ridges, arêtes, and cirque headwalls shed snow off jagged bedrock ribs while gentle
+    // alpine bowls and benches (slope <= 0.46) retain full snowpack. Uses anti-aliased snowSheddingSlope for coarse AA.
+    const double convexRidgeCurvature = simulation::math::evaluateSmoothStep(
+        alpineConvexRidgeLaplacianLowerPerMeter, alpineConvexRidgeLaplacianUpperPerMeter,
+        std::max(0.0, -static_cast<double>(query.process.topographicLaplacianPerMeter)));
+    const double exposedAlpineCrestSignal =
+        std::clamp(std::max({static_cast<double>(query.landform.exposedBedrockBoost),
+                             static_cast<double>(query.landform.glacialCirqueWallWeight), 0.75 * convexRidgeCurvature}),
+                   0.0, 1.0);
+    const double crestScourSlopeFactor = simulation::math::evaluateSmoothStep(
+        alpineCrestScourSlopeLowerGradient, alpineCrestScourSlopeUpperGradient, snowSheddingSlope);
+    const double alpineCrestScourExposure = exposedAlpineCrestSignal * crestScourSlopeFactor;
+    const double crestSnowRetention = 1.0 - 0.35 * alpineCrestScourExposure;
     const double warmShoreWaterlineGate =
         simulation::math::evaluateSmoothStep(266.0, 273.5, baseLocalTemperatureKelvin);
     const double rawWaterlineSnowTaper =
@@ -87,7 +101,8 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
             ? simulation::math::evaluateSmoothStep(0.0, 0.6, query.heightAboveWaterlineMeters)
             : 1.0;
     const double waterlineSnowTaper = mixDouble(1.0, rawWaterlineSnowTaper, warmShoreWaterlineGate);
-    const double baseSnowCover = std::clamp(rawSnowCover * slopeSnowRetention * waterlineSnowTaper, 0.0, 1.0);
+    const double baseSnowCover =
+        std::clamp(rawSnowCover * slopeSnowRetention * crestSnowRetention * waterlineSnowTaper, 0.0, 1.0);
     if (!(baseSnowCover > 1.0e-4)) {
         return;
     }
@@ -106,11 +121,13 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
         const double windSpeed = std::max(0.0, static_cast<double>(query.process.windSpeedTenMetersPerSecond));
         const double windScourStrength = simulation::math::evaluateSmoothStep(5.5, 13.5, windSpeed);
         const double coldThermalMargin = simulation::math::evaluateSmoothStep(245.0, 268.0, baseLocalTemperatureKelvin);
-        const double effectiveWindScour =
+        const double ambientWindScour =
             windScourStrength * (1.0 - 0.75 * glacierFraction) * (0.25 + 0.75 * coldThermalMargin);
+        const double effectiveWindScour =
+            std::max(ambientWindScour, 0.85 * alpineCrestScourExposure * (0.50 + 0.50 * windScourStrength));
         const double driftOffset = 0.24 * snowPatchNoise * (1.0 - 0.42 * baseSnowCover);
-        const double windScourLoss = 0.65 * effectiveWindScour * std::max(0.0, 0.45 - snowPatchNoise);
-        const double windDriftGain = 0.14 * effectiveWindScour * std::max(0.0, snowPatchNoise);
+        const double windScourLoss = 0.72 * effectiveWindScour * std::max(0.0, 0.48 - snowPatchNoise);
+        const double windDriftGain = 0.16 * effectiveWindScour * std::max(0.0, snowPatchNoise);
         const double modulatedSnow = std::clamp(baseSnowCover + driftOffset - windScourLoss + windDriftGain, 0.0, 1.0);
         const double sharpenedSnow = simulation::math::evaluateSmoothStep(0.28, 0.72, modulatedSnow);
         snowIceCover = std::clamp(mixDouble(baseSnowCover, sharpenedSnow, snowPatchVisibility), 0.0, 1.0);
@@ -143,6 +160,7 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
     exposedBedrockStrataInOut *= (1.0 - 0.90 * snowIceCover);
     surfaceWetnessOut *= (1.0 - snowIceCover);
     snowIceCoverOut = snowIceCover;
+    glacialBlueIceFractionOut = blueIceShare;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

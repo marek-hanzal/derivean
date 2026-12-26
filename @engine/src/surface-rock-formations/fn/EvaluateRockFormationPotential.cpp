@@ -32,14 +32,42 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
     const double sandstoneShare = totalSedimentMeters > 1.0e-3 ? (coarseMeters / totalSedimentMeters) : 0.0;
     const double carbonateShare = totalSedimentMeters > 1.0e-3 ? (carbonateMeters / totalSedimentMeters) : 0.0;
     const double lithification = std::clamp(static_cast<double>(processSample.sedimentLithificationFraction), 0.0, 1.0);
-    const double snowIceCover = std::clamp(static_cast<double>(std::max(processSample.equilibriumSnowIceFraction,
-                                                                        processSample.equilibriumGlacierFraction)),
-                                           0.0, 1.0);
+    const double unlithifiedSedimentMeters = totalSedimentMeters * (1.0 - lithification);
+    const double competentBedrockGate = 1.0 - ramp(6.0, 28.0, unlithifiedSedimentMeters);
+
+    const double snowFraction = std::clamp(static_cast<double>(processSample.equilibriumSnowIceFraction), 0.0, 1.0);
+    const double glacierFraction = std::clamp(static_cast<double>(processSample.equilibriumGlacierFraction), 0.0, 1.0);
+    const double snowIceCover = std::max(snowFraction, glacierFraction);
     const double iceFreeGate = 1.0 - ramp(0.65, 0.92, snowIceCover);
+
+    const double duneWeight = std::clamp(static_cast<double>(landformEvaluation.duneSandWeight), 0.0, 1.0);
+    const double sandAccumulation = std::clamp(static_cast<double>(processSample.sandAccumulationPotential), 0.0, 1.0);
     const double duneSuppression =
-        1.0 - 0.85 * ramp(0.40, 0.80, static_cast<double>(landformEvaluation.duneSandWeight));
+        (1.0 - 0.85 * ramp(0.40, 0.80, duneWeight)) * (1.0 - ramp(0.65, 0.90, sandAccumulation));
+    const double alluvialBeachSuppression =
+        (1.0 -
+         0.85 * ramp(0.35, 0.75, std::clamp(static_cast<double>(landformEvaluation.alluvialFloorWeight), 0.0, 1.0))) *
+        (1.0 - 0.90 * ramp(0.30, 0.70, std::clamp(static_cast<double>(landformEvaluation.beachSandWeight), 0.0, 1.0)));
+
     const double subaerialGate =
         ramp(sandstoneSubaerialHeightLowerMeters, sandstoneSubaerialHeightUpperMeters, heightAboveWaterMeters);
+    const double terrestrialSubaerialGate =
+        ramp(terrestrialSubaerialHeightLowerMeters, terrestrialSubaerialHeightUpperMeters, heightAboveWaterMeters);
+
+    const double exposedBedrock = std::clamp(static_cast<double>(landformEvaluation.exposedBedrockBoost), 0.0, 1.0);
+    const double canyonExposure = std::clamp(static_cast<double>(landformEvaluation.canyonWallExposure), 0.0, 1.0);
+    const double cirqueWallWeight =
+        std::clamp(static_cast<double>(landformEvaluation.glacialCirqueWallWeight), 0.0, 1.0);
+    const double volcanicCalderaWeight =
+        std::clamp(static_cast<double>(landformEvaluation.volcanicCalderaWeight), 0.0, 1.0);
+    const double volcanicConeWeight = std::clamp(static_cast<double>(landformEvaluation.volcanicConeWeight), 0.0, 1.0);
+    const double fractureBrecciaWeight =
+        std::clamp(static_cast<double>(landformEvaluation.fractureBrecciaWeight), 0.0, 1.0);
+    const double macroSlope = std::max(0.0, static_cast<double>(processSample.macroSlopeMagnitude));
+    const double reliefSlope = std::max(0.0, static_cast<double>(processSample.topographicReliefSlope));
+    const double localSlope =
+        landformEvaluation.combinedSlopeMagnitude >= 0.0 ? landformEvaluation.combinedSlopeMagnitude : macroSlope;
+    const double soilThicknessMeters = std::max(0.0, static_cast<double>(processSample.soilThicknessMeters));
 
     // 1. Sandstone rock city (Adrspach / Teplicke skaly / Colorado Plateau).
     const double sandstoneJointing = std::max({
@@ -47,16 +75,13 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
              static_cast<double>(processSample.brittleDamage)),
         ramp(sandstoneShearRateLowerPerSecond, sandstoneShearRateUpperPerSecond,
              static_cast<double>(processSample.deviatoricShearRatePerSecond)),
-        ramp(sandstoneMacroSlopeLower, sandstoneMacroSlopeUpper,
-             static_cast<double>(processSample.macroSlopeMagnitude)),
+        ramp(sandstoneMacroSlopeLower, sandstoneMacroSlopeUpper, macroSlope),
     });
     const double sandstoneDenudation = std::max({
         ramp(sandstonePrecipitationLowerMetersPerSecond, sandstonePrecipitationUpperMetersPerSecond,
              static_cast<double>(processSample.grossPrecipitationMetersPerSecond)),
-        ramp(sandstoneCanyonExposureLower, sandstoneCanyonExposureUpper,
-             static_cast<double>(landformEvaluation.canyonWallExposure)),
-        ramp(sandstoneBedrockExposureLower, sandstoneBedrockExposureUpper,
-             static_cast<double>(landformEvaluation.exposedBedrockBoost)),
+        ramp(sandstoneCanyonExposureLower, sandstoneCanyonExposureUpper, canyonExposure),
+        ramp(sandstoneBedrockExposureLower, sandstoneBedrockExposureUpper, exposedBedrock),
     });
     result.sandstoneRockCityWeight =
         ramp(sandstoneCoarseThicknessLowerMeters, sandstoneCoarseThicknessUpperMeters, coarseMeters) *
@@ -66,7 +91,8 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
         ramp(sandstoneTemperatureLowerKelvin, sandstoneTemperatureUpperKelvin, surfaceTemperatureKelvin) * iceFreeGate *
         sandstoneDenudation * duneSuppression;
 
-    // 2. Humid karst towers and natural bridges (Guilin / Tsingy / Ha Long).
+    // 2. Humid karst crag-buttresses and natural arches (Guilin / Tsingy / Ha Long).
+    // Deep soil mantles on smooth grassy hills suppress isolated karst cones unless rock/canyon is genuinely exposed.
     const double karstDissolution =
         (1.0 -
          ramp(karstAridityLowerIndex, karstAridityUpperIndex, static_cast<double>(processSample.budykoAridityIndex))) *
@@ -74,38 +100,94 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
              static_cast<double>(processSample.grossPrecipitationMetersPerSecond)) *
         ramp(karstTemperatureLowerKelvin, karstTemperatureUpperKelvin, surfaceTemperatureKelvin) * iceFreeGate;
     const double karstRelief = std::max({
-        ramp(karstMacroSlopeLower, karstMacroSlopeUpper, static_cast<double>(processSample.macroSlopeMagnitude)),
-        ramp(karstCanyonExposureLower, karstCanyonExposureUpper,
-             static_cast<double>(landformEvaluation.canyonWallExposure)),
-        ramp(karstBedrockExposureLower, karstBedrockExposureUpper,
-             static_cast<double>(landformEvaluation.exposedBedrockBoost)),
+        ramp(karstMacroSlopeLower, karstMacroSlopeUpper, macroSlope),
+        ramp(karstCanyonExposureLower, karstCanyonExposureUpper, canyonExposure),
+        ramp(karstBedrockExposureLower, karstBedrockExposureUpper, exposedBedrock),
     });
+    const double karstSoilSuppression = 1.0 - 0.92 * ramp(0.45, 1.10, soilThicknessMeters) *
+                                                  (1.0 - ramp(0.25, 0.65, std::max(exposedBedrock, canyonExposure)));
     result.karstTowerWeight =
         ramp(karstCarbonateThicknessLowerMeters, karstCarbonateThicknessUpperMeters, carbonateMeters) *
         ramp(karstLithificationLowerFraction, karstLithificationUpperFraction, lithification) *
         ramp(karstCarbonateShareLowerFraction, karstCarbonateShareUpperFraction, carbonateShare) * karstDissolution *
-        subaerialGate * karstRelief;
+        subaerialGate * karstRelief * karstSoilSuppression;
 
     // 3. Wave-cut sea-cliff notches and sea arches (Etretat / Twelve Apostles).
     if (hasNearbyWater) {
-        const double competentBedrock = 1.0 - 0.85 * ramp(4.0, 30.0, totalSedimentMeters * (1.0 - lithification));
+        const double littoralCompetentBedrock = 1.0 - 0.85 * ramp(4.0, 30.0, unlithifiedSedimentMeters);
         const double littoralBand =
             ramp(seaCliffLittoralLowerStartMeters, seaCliffLittoralLowerEndMeters, heightAboveWaterMeters) *
             (1.0 - ramp(seaCliffLittoralUpperStartMeters, seaCliffLittoralUpperEndMeters, heightAboveWaterMeters));
         result.seaCliffArchWeight =
             ramp(seaCliffExposureLowerWeight, seaCliffExposureUpperWeight,
                  static_cast<double>(landformEvaluation.seaCliffExposureWeight)) *
-            competentBedrock *
+            littoralCompetentBedrock *
             ramp(seaCliffTemperatureLowerKelvin, seaCliffTemperatureUpperKelvin, surfaceTemperatureKelvin) *
             iceFreeGate * littoralBand;
     }
+
+    // Smoothly yield universal regimes inside specialized sandstone/karst/sea-cliff provinces so distinct structural
+    // lattices never double-stack or clutter specialized corridors and roofs.
+    const double specializedProvinceWeight =
+        std::max({result.sandstoneRockCityWeight, result.karstTowerWeight, result.seaCliffArchWeight});
+    const double universalRegimeMask = 1.0 - ramp(0.25, 0.70, specializedProvinceWeight);
+    const double terrestrialUniversalGate = competentBedrockGate * terrestrialSubaerialGate * duneSuppression *
+                                            alluvialBeachSuppression * universalRegimeMask;
+
+    // 4. Alpine crystalline crags & jagged ridge buttresses (steep exposed granite/gneiss/cirque walls & arêtes).
+    const double highReliefSignal = std::max({
+        ramp(550.0, 1'400.0, localElevationMeters),
+        ramp(8.0, 45.0, std::max(0.0, static_cast<double>(processSample.glacialErosionDepthMeters))),
+        ramp(0.015, 0.055, std::max(macroSlope, reliefSlope)),
+        ramp(38'000.0, 48'000.0, static_cast<double>(processSample.crustalThicknessMeters)),
+    });
+    const double alpineDriver = std::max({
+        ramp(alpineCragSlopeLower, alpineCragSlopeUpper, localSlope),
+        ramp(alpineCragCirqueLowerWeight, alpineCragCirqueUpperWeight, cirqueWallWeight),
+        ramp(alpineCragBedrockExposureLower, alpineCragBedrockExposureUpper, exposedBedrock) * highReliefSignal,
+    });
+    const double steepSnowShedding = ramp(0.50, 0.90, localSlope);
+    const double alpineIceBlanketGate =
+        (1.0 - ramp(0.82, 0.94, glacierFraction) * (1.0 - steepSnowShedding)) *
+        (1.0 - ramp(0.90, 0.97, snowFraction) * (1.0 - steepSnowShedding)) *
+        ramp(rockFormationCryogenicTemperatureFloorKelvin, 240.0, surfaceTemperatureKelvin);
+    const double alpineSoilGate =
+        1.0 - 0.85 * ramp(0.35, 0.90, soilThicknessMeters) * (1.0 - ramp(0.45, 0.85, localSlope));
+    result.alpineCragWeight = alpineDriver * terrestrialUniversalGate * alpineIceBlanketGate * alpineSoilGate;
+
+    // 5. Stratified canyon caprock ledges & basalt/fault escarpment blocks.
+    const double volcanicSlopeSignal =
+        std::max(ramp(80.0, 450.0, static_cast<double>(processSample.maficVolcanicEdificeThicknessMeters)) *
+                     ramp(0.20, 0.55, localSlope),
+                 ramp(0.35, 0.75, volcanicConeWeight) * ramp(0.30, 0.65, localSlope));
+    const double escarpmentDriver = std::max({
+        ramp(escarpmentCanyonExposureLower, escarpmentCanyonExposureUpper, canyonExposure),
+        ramp(escarpmentCalderaLowerWeight, escarpmentCalderaUpperWeight, volcanicCalderaWeight),
+        ramp(escarpmentBrecciaLowerWeight, escarpmentBrecciaUpperWeight, fractureBrecciaWeight) *
+            ramp(escarpmentBrecciaSlopeLower, escarpmentBrecciaSlopeUpper, localSlope),
+        volcanicSlopeSignal,
+    });
+    result.escarpmentLedgeWeight =
+        escarpmentDriver * terrestrialUniversalGate *
+        ramp(sandstoneTemperatureLowerKelvin, sandstoneTemperatureUpperKelvin, surfaceTemperatureKelvin) * iceFreeGate;
+
+    // 6. Grounded rocky outcrops & hillslope tors (thin soil + exposed bedrock, suppressed on deep meadows/dunes).
+    const double thinSoilGate =
+        1.0 - ramp(bedrockOutcropSoilLowerMeters, bedrockOutcropSoilUpperMeters, soilThicknessMeters);
+    const double nonSteeperRegimeMask =
+        1.0 - ramp(0.35, 0.80, std::max(result.alpineCragWeight, result.escarpmentLedgeWeight));
+    result.bedrockOutcropTorWeight =
+        ramp(bedrockOutcropExposureLower, bedrockOutcropExposureUpper, exposedBedrock) * thinSoilGate *
+        terrestrialUniversalGate *
+        ramp(sandstoneTemperatureLowerKelvin, sandstoneTemperatureUpperKelvin, surfaceTemperatureKelvin) * iceFreeGate *
+        nonSteeperRegimeMask;
 
     const auto computeScaledHeight = [&](double weight, double minimumHeight, double maximumHeight,
                                          double driverFraction) noexcept {
         if (!(weight > 0.0)) {
             return 0.0;
         }
-        return (minimumHeight + (maximumHeight - minimumHeight) * driverFraction) *
+        return (minimumHeight + (maximumHeight - minimumHeight) * std::clamp(driverFraction, 0.0, 1.0)) *
                ramp(rockFormationMinimumActiveProvinceWeight, 0.45, weight);
     };
     const double sandstoneHeight =
@@ -116,8 +198,18 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
     const double seaCliffHeight =
         computeScaledHeight(result.seaCliffArchWeight, seaCliffMinimumHeightMeters, seaCliffMaximumHeightMeters,
                             ramp(0.40, 0.90, static_cast<double>(landformEvaluation.seaCliffExposureWeight)));
-    result.maximumFormationHeightMeters =
-        std::min(rockFormationMaximumHeightMeters, std::max({sandstoneHeight, karstHeight, seaCliffHeight}));
+    const double alpineHeight =
+        computeScaledHeight(result.alpineCragWeight, alpineCragMinimumHeightMeters, alpineCragMaximumHeightMeters,
+                            std::max({ramp(0.45, 1.20, localSlope), cirqueWallWeight, 0.75 * highReliefSignal}));
+    const double escarpmentHeight = computeScaledHeight(
+        result.escarpmentLedgeWeight, escarpmentMinimumHeightMeters, escarpmentMaximumHeightMeters,
+        std::max({canyonExposure, volcanicCalderaWeight, fractureBrecciaWeight, ramp(0.25, 0.95, localSlope)}));
+    const double outcropHeight = computeScaledHeight(result.bedrockOutcropTorWeight, bedrockOutcropMinimumHeightMeters,
+                                                     bedrockOutcropMaximumHeightMeters,
+                                                     0.55 * exposedBedrock + 0.45 * ramp(0.15, 0.65, localSlope));
+    result.maximumFormationHeightMeters = std::min(
+        rockFormationMaximumHeightMeters,
+        std::max({sandstoneHeight, karstHeight, seaCliffHeight, alpineHeight, escarpmentHeight, outcropHeight}));
 
     const double strikeEastRaw = static_cast<double>(processSample.principalStrikeEast);
     const double strikeNorthRaw = static_cast<double>(processSample.principalStrikeNorth);
@@ -126,10 +218,9 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
         result.strikeEast = strikeEastRaw / strikeLength;
         result.strikeNorth = strikeNorthRaw / strikeLength;
     }
-    result.beddingDipRadians =
-        std::clamp(std::atan(std::max(0.0, static_cast<double>(processSample.macroSlopeMagnitude))) +
-                       0.35 * std::clamp(static_cast<double>(processSample.brittleDamage), 0.0, 1.0),
-                   0.0, 0.5 * std::numbers::pi);
+    result.beddingDipRadians = std::clamp(
+        std::atan(macroSlope) + 0.35 * std::clamp(static_cast<double>(processSample.brittleDamage), 0.0, 1.0), 0.0,
+        0.5 * std::numbers::pi);
     result.waterSurfaceElevationMeters = hasNearbyWater ? waterSurfaceElevationMeters : -1.0e6;
     return result;
 }

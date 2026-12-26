@@ -154,9 +154,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             for (std::size_t paddedColumn = columnBegin; paddedColumn < columnEnd && !interiorFloatingSeaIceDetected;
                  ++paddedColumn) {
                 const bool interiorColumn = paddedColumn >= 1U && paddedColumn <= cellsPerSurfaceChunkSide + 1U;
-                if (interiorRow || interiorColumn) {
-                    sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
-                }
+                sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
             }
         }
     };
@@ -183,14 +181,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, relief, planetary, explorer, radiusMeters,
                                        usesLocalFlow, magmaCrustOverride, false);
         return;
-    }
-    if (initializedWaterGrid && waterGrid.anyInteriorWater) {
-        constexpr std::size_t lastPaddedIndex = heightfieldPaddedVerticesPerSide - 1U;
-        for (const std::size_t paddedRow : {std::size_t{0U}, lastPaddedIndex}) {
-            for (const std::size_t paddedColumn : {std::size_t{0U}, lastPaddedIndex}) {
-                sampleAndStoreVertex(paddedRow, paddedColumn, false, false);
-            }
-        }
     }
 
     const glm::vec4 geologicalStructureWord =

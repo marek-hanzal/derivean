@@ -8,11 +8,12 @@
 namespace derivean::engine::surfaceExplorer::detail::fluvial {
 
 // Tier 3 Péclet-gated hillslope gully and badland rill incision (Perron et al. 2008; Roering et al. 1999): damped by
-// badlandGullyRetention on soil-mantled vegetated hillslopes while retaining sharp rills on bare arid badlands.
+// badlandGullyRetention on humid soil-mantled vegetated hillslopes while retaining razor-sharp rills on arid canyon
+// bedrock walls (exact DualScalar product rule through aridRatio).
 [[nodiscard]] inline DualScalar evaluateFluvialHillslopeGully(
     const FluvialFlowMeanderFrame& meander, const StreamPowerActivitySample& power, ScalarSlopePair depthHead,
-    DualScalar activeDepth, DualScalar profile, glm::dvec2 gradient, double regionalSlope, double aridClimate,
-    double glacial, double badlandGullyRetention, std::uint64_t seed) noexcept {
+    DualScalar activeDepth, DualScalar profile, DualScalar aridRatio, glm::dvec2 gradient, double regionalSlope,
+    double aridClimate, double glacial, double badlandGullyRetention, std::uint64_t seed) noexcept {
     using namespace fluvialCanyon;
     const double regionalGate =
         smoothStep(gullyRegionalSlopeLowerGradient, gullyRegionalSlopeUpperGradient, regionalSlope);
@@ -38,7 +39,11 @@ namespace derivean::engine::surfaceExplorer::detail::fluvial {
                        gullyCreaseFloor, inverseGullyHalfWidth);
     const DualScalar gully =
         profile * DualScalar{cap.value, cap.slope * gradient} * activity * (1.0 - smoothStep(0.05, 0.90, distance));
-    return badlandGullyRetention < 1.0 ? (badlandGullyRetention * gully) : gully;
+    if (!(badlandGullyRetention < 1.0)) {
+        return gully;
+    }
+    const DualScalar effectiveRetention = ((1.0 - badlandGullyRetention) * aridRatio) + badlandGullyRetention;
+    return effectiveRetention * gully;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail::fluvial

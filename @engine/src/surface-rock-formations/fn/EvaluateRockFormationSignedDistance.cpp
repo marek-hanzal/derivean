@@ -1,6 +1,9 @@
 #include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
+#include "surface-rock-formations/fn/InternalAlpineCragDistance.hpp"
+#include "surface-rock-formations/fn/InternalBedrockOutcropTorDistance.hpp"
+#include "surface-rock-formations/fn/InternalEscarpmentLedgeDistance.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationDistancePrimitives.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationProvinceDistances.hpp"
 #include "surface-rock-formations/fn/InternalSandstoneRockCityDistance.hpp"
@@ -27,6 +30,10 @@ PreparedRockFormationColumn prepareRockFormationColumn(glm::dvec2 chartPositionM
 
     column.karstActive = provinceWeights.karstTowerWeight >= rockFormationMinimumActiveProvinceWeight;
     column.seaCliffActive = provinceWeights.seaCliffArchWeight >= rockFormationMinimumActiveProvinceWeight;
+    column.alpineCragActive = provinceWeights.alpineCragWeight >= rockFormationMinimumActiveProvinceWeight;
+    column.escarpmentLedgeActive = provinceWeights.escarpmentLedgeWeight >= rockFormationMinimumActiveProvinceWeight;
+    column.bedrockOutcropTorActive =
+        provinceWeights.bedrockOutcropTorWeight >= rockFormationMinimumActiveProvinceWeight;
     detail::populatePreparedSandstoneRockCityColumn(column, provinceWeights);
     return column;
 }
@@ -35,8 +42,7 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
                                                                glm::dvec3 chartOffsetMeters,
                                                                double floorElevationOffsetMeters,
                                                                double baseElevationMeters) noexcept {
-    if ((!column.sandstoneActive && !column.karstActive && !column.seaCliffActive) ||
-        !std::isfinite(baseElevationMeters)) {
+    if (!column.hasAnyActiveRegime() || !std::isfinite(baseElevationMeters)) {
         return detail::inactiveRockFormationDistanceMeters;
     }
     const double elevationMeters = baseElevationMeters + chartOffsetMeters.y;
@@ -49,6 +55,7 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
 
     const glm::dvec2 horizontalOffset{chartOffsetMeters.x, chartOffsetMeters.z};
     const glm::dvec2 offsetChart = column.chartPositionMeters + horizontalOffset;
+    constexpr double regimeUnionBevelMeters = 0.12;
 
     double combinedDistance = detail::inactiveRockFormationDistanceMeters;
     if (column.sandstoneActive) {
@@ -56,14 +63,14 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
             combinedDistance,
             detail::evaluatePreparedSandstoneDistanceMeters(column, elevationMeters, localFloorElevationMeters,
                                                             horizontalOffset.x, horizontalOffset.y),
-            0.35);
+            regimeUnionBevelMeters);
     }
     if (column.karstActive) {
         combinedDistance = detail::smoothMinimumMeters(
             combinedDistance,
             detail::evaluateKarstTowerDistanceMeters(offsetChart, elevationMeters, localFloorElevationMeters,
                                                      column.provinceWeights, column.strikeAxisChart, column.planetSeed),
-            0.35);
+            regimeUnionBevelMeters);
     }
     if (column.seaCliffActive) {
         combinedDistance =
@@ -71,10 +78,33 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
                                         detail::evaluateSeaCliffArchDistanceMeters(
                                             offsetChart, elevationMeters, localFloorElevationMeters,
                                             column.provinceWeights, column.strikeAxisChart, column.planetSeed),
-                                        0.35);
+                                        regimeUnionBevelMeters);
+    }
+    if (column.alpineCragActive) {
+        combinedDistance = detail::smoothMinimumMeters(
+            combinedDistance,
+            detail::evaluateAlpineCragDistanceMeters(offsetChart, elevationMeters, localFloorElevationMeters,
+                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed),
+            regimeUnionBevelMeters);
+    }
+    if (column.escarpmentLedgeActive) {
+        combinedDistance =
+            detail::smoothMinimumMeters(combinedDistance,
+                                        detail::evaluateEscarpmentLedgeDistanceMeters(
+                                            offsetChart, elevationMeters, localFloorElevationMeters,
+                                            column.provinceWeights, column.strikeAxisChart, column.planetSeed),
+                                        regimeUnionBevelMeters);
+    }
+    if (column.bedrockOutcropTorActive) {
+        combinedDistance =
+            detail::smoothMinimumMeters(combinedDistance,
+                                        detail::evaluateBedrockOutcropTorDistanceMeters(
+                                            offsetChart, elevationMeters, localFloorElevationMeters,
+                                            column.provinceWeights, column.strikeAxisChart, column.planetSeed),
+                                        regimeUnionBevelMeters);
     }
     return detail::smoothMaximumMeters(combinedDistance, -(heightAboveFloorMeters + rockFormationBaseBurialMeters),
-                                       0.16);
+                                       0.08);
 }
 
 double evaluatePreparedRockFormationColumnSignedDistanceMeters(const PreparedRockFormationColumn& column,
@@ -99,10 +129,13 @@ double evaluateRockFormationTopEnvelopeMeters(glm::dvec2 chartPositionMeters, do
     }
     const PreparedRockFormationColumn column = prepareRockFormationColumn(
         chartPositionMeters, basalFloorElevationMeters, provinceWeights, strikeAxisChart, planetSeed);
-    if (!column.sandstoneActive && !column.karstActive && !column.seaCliffActive) {
+    if (!column.hasAnyActiveRegime()) {
         return basalFloorElevationMeters;
     }
-    if (!column.karstActive && !column.seaCliffActive && column.minimumSandstoneHorizontalBoundMeters > 0.50) {
+    const bool onlySandstoneActive = column.sandstoneActive && !column.karstActive && !column.seaCliffActive &&
+                                     !column.alpineCragActive && !column.escarpmentLedgeActive &&
+                                     !column.bedrockOutcropTorActive;
+    if (onlySandstoneActive && column.minimumSandstoneHorizontalBoundMeters > 0.50) {
         return basalFloorElevationMeters;
     }
 

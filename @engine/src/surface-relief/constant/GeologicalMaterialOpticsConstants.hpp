@@ -1,8 +1,32 @@
 #pragma once
 
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceExplorer {
+
+// Categorical surface layer regime codes carried by SurfaceMaterialLayerStack for shader-side material separation.
+inline constexpr std::uint8_t surfaceLithologyFamilyGraniteFelsic = 0U;
+inline constexpr std::uint8_t surfaceLithologyFamilySandstoneSedimentary = 1U;
+inline constexpr std::uint8_t surfaceLithologyFamilyBasaltMafic = 2U;
+inline constexpr std::uint8_t surfaceLithologyFamilyLimestoneCarbonate = 3U;
+inline constexpr std::uint8_t surfaceLithologyFamilyShaleFine = 4U;
+inline constexpr std::uint8_t surfaceLithologyFamilyEvaporite = 5U;
+
+inline constexpr std::uint8_t surfaceSoilRegimeNone = 0U;
+inline constexpr std::uint8_t surfaceSoilRegimeDarkHumusLoam = 1U;
+inline constexpr std::uint8_t surfaceSoilRegimeOchreAridClayLaterite = 2U;
+inline constexpr std::uint8_t surfaceSoilRegimeGlacialRockFlour = 3U;
+inline constexpr std::uint8_t surfaceSoilRegimeAeolianBeachSand = 4U;
+inline constexpr std::uint8_t surfaceSoilRegimeWetRiparianSilt = 5U;
+inline constexpr std::uint8_t surfaceSoilRegimeIronDeflationRegolith = 6U;
+
+inline constexpr std::uint8_t surfaceVegetationRegimeNone = 0U;
+inline constexpr std::uint8_t surfaceVegetationRegimeTundraMossLichen = 1U;
+inline constexpr std::uint8_t surfaceVegetationRegimeHumidMeadowGrass = 2U;
+inline constexpr std::uint8_t surfaceVegetationRegimeDrySteppeGrass = 3U;
+inline constexpr std::uint8_t surfaceVegetationRegimeTemperateWoodlandFloor = 4U;
+inline constexpr std::uint8_t surfaceVegetationRegimeBorealConiferFloor = 5U;
 
 // Measured USGS Spectral Library Version 7 (Kokaly et al. 2017, USGS Data Series 1035; docs/credits.md) linear sRGB
 // visible diffuse albedos and dielectric roughness / grain-scale anchors for continuous planetary surface materials.
@@ -128,8 +152,12 @@ inline constexpr double riparianReferenceRunoffDischargeCubicMetersPerSecond = 2
 inline constexpr double riparianMaximumGroundWetness = 0.40;
 inline constexpr double riparianDampSoilRoughness = 0.48;
 
-inline constexpr double snowSheddingSlopeLowerGradient = 0.67;
-inline constexpr double snowSheddingSlopeUpperGradient = 1.48;
+inline constexpr double snowSheddingSlopeLowerGradient = 0.67; // ~34 deg avalanche shedding onset
+inline constexpr double snowSheddingSlopeUpperGradient = 1.19; // ~50 deg bare alpine rock face
+inline constexpr double alpineCrestScourSlopeLowerGradient = 0.46;
+inline constexpr double alpineCrestScourSlopeUpperGradient = 0.88;
+inline constexpr double alpineConvexRidgeLaplacianLowerPerMeter = 4.0e-9;
+inline constexpr double alpineConvexRidgeLaplacianUpperPerMeter = 2.5e-8;
 inline constexpr double snowAltitudeCoolingLowerKelvin = 267.0;
 inline constexpr double snowAltitudeCoolingUpperKelvin = 275.5;
 inline constexpr double snowPrecipitationSupplyLowerMetersPerSecond = 1.0e-9;

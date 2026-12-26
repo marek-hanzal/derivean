@@ -19,11 +19,13 @@ struct RegimeWeights {
     double subaerialAlpine = 0.0;
     double effectiveDamage = 0.0;
     double macroGradientSquared = 0.0;
+    double macroGradientLength = 0.0;
     double orogen = 0.0;
     double rift = 0.0;
     double fault = 0.0;
     double shield = 0.0;
     double rockyShieldMicro = 0.0;
+    double rockyShieldCrag = 0.0;
 };
 
 [[nodiscard]] RegimeWeights resolveRegimeWeights(const TectonicLandformQuery& query) noexcept {
@@ -45,19 +47,17 @@ struct RegimeWeights {
     const double brittle = unit(process.brittleDamage);
     const double edge = unit(process.maximumIncidentEdgeDamage);
     weights.effectiveDamage = std::max(brittle, edge);
+    const auto sanitizePositive = [](double value) noexcept {
+        return std::isfinite(value) ? std::max(0.0, value) : 0.0;
+    };
     const double thickness = std::isfinite(query.crustalThicknessMeters) ? query.crustalThicknessMeters : 7'000.0;
-    const double shearRate =
-        std::isfinite(query.deviatoricShearRatePerSecond) ? std::max(0.0, query.deviatoricShearRatePerSecond) : 0.0;
+    const double shearRate = sanitizePositive(query.deviatoricShearRatePerSecond);
     const double macroSquared = query.topographicGradientEast * query.topographicGradientEast +
                                 query.topographicGradientNorth * query.topographicGradientNorth;
     weights.macroGradientSquared = std::isfinite(macroSquared) ? macroSquared : 0.0;
-    const double safeMacroSlope = std::isfinite(process.macroSlopeMagnitude)
-                                      ? std::max(0.0, static_cast<double>(process.macroSlopeMagnitude))
-                                      : 0.0;
-    const double reliefSlope = std::isfinite(process.topographicReliefSlope)
-                                   ? std::max(0.0, static_cast<double>(process.topographicReliefSlope))
-                                   : 0.0;
-    const double macroSlope = std::max({safeMacroSlope, reliefSlope, std::sqrt(weights.macroGradientSquared)});
+    weights.macroGradientLength = std::sqrt(weights.macroGradientSquared);
+    const double macroSlope = std::max({sanitizePositive(process.macroSlopeMagnitude),
+                                        sanitizePositive(process.topographicReliefSlope), weights.macroGradientLength});
     const double laplacianPerMeter = std::isfinite(process.topographicLaplacianPerMeter)
                                          ? static_cast<double>(process.topographicLaplacianPerMeter)
                                          : 0.0;
@@ -86,20 +86,29 @@ struct RegimeWeights {
                           gatedDamageShear * 0.55 + gatedMacroSlope + convexMassifContext * 0.45 +
                           thickenedHighlandSlope * 0.55 + alpineCordillera * 0.52 + highlandBoost * 0.35) *
                      envelope;
-    weights.rift = extension * ramp(tectonicExtensionDamageBounds, std::max(brittle, 0.60 * edge)) * envelope;
+    weights.rift = extension > 0.0
+                       ? (extension * ramp(tectonicExtensionDamageBounds, std::max(brittle, 0.60 * edge)) * envelope)
+                       : 0.0;
     weights.fault = unit(ramp(tectonicFaultDamageBounds, weights.effectiveDamage) * 0.70 +
                          ramp(tectonicShearRatePerSecond, shearRate) * 0.50) *
                     envelope;
-    const double coastal =
-        tectonicCoastalPlainMinimumShieldFactor +
-        (1.0 - tectonicCoastalPlainMinimumShieldFactor) * ramp(tectonicCoastalPlainElevationMeters, waterHeight);
-    const double playaSuppression = ramp(tectonicPlayaSuppressionBounds, unit(process.closedBasinEvaporiteIndex));
-    const double sandBurial = ramp(tectonicShieldSandBurialBounds, unit(process.sandAccumulationPotential));
-    const double concaveAlluvialBasin = ramp(tectonicConcaveBasinLaplacianPerMeter, std::max(0.0, laplacianPerMeter));
-    weights.shield = ramp(tectonicShieldSubaerialElevationMeters, waterHeight) * solidPhase * coastal *
-                     (1.0 - playaSuppression) * (1.0 - weights.orogen);
-    weights.rockyShieldMicro = weights.shield * ramp(tectonicRockyShieldElevationMeters, waterHeight) *
-                               (1.0 - sandBurial) * (1.0 - concaveAlluvialBasin);
+    if (weights.orogen < 1.0) {
+        const double coastal =
+            tectonicCoastalPlainMinimumShieldFactor +
+            (1.0 - tectonicCoastalPlainMinimumShieldFactor) * ramp(tectonicCoastalPlainElevationMeters, waterHeight);
+        weights.shield = ramp(tectonicShieldSubaerialElevationMeters, waterHeight) * solidPhase * coastal *
+                         (1.0 - ramp(tectonicPlayaSuppressionBounds, unit(process.closedBasinEvaporiteIndex))) *
+                         (1.0 - weights.orogen);
+        if (weights.shield > 0.0) {
+            weights.rockyShieldMicro =
+                weights.shield * ramp(tectonicRockyShieldElevationMeters, waterHeight) *
+                (1.0 - ramp(tectonicShieldSandBurialBounds, unit(process.sandAccumulationPotential))) *
+                (1.0 - ramp(tectonicConcaveBasinLaplacianPerMeter, std::max(0.0, laplacianPerMeter)));
+            weights.rockyShieldCrag = weights.rockyShieldMicro * weights.subaerialScale *
+                                      std::max(ramp(tectonicRockyShieldCragDamageBounds, weights.effectiveDamage),
+                                               ramp(tectonicRockyShieldCragSlopeBounds, macroSlope));
+        }
+    }
     return weights;
 }
 
@@ -137,26 +146,22 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
     };
     const auto& process = query.processSample;
     const VegetatedHillslopeSmoothingContext hillslope =
-        evaluateVegetatedHillslopeSmoothingContext(process, 0.0, std::sqrt(weights.macroGradientSquared));
-    const auto accumulateScarp = [&](double weight, const TectonicSteppedScarpDescriptor& descriptor) noexcept {
-        return weight > 0.0
-                   ? accumulate(weight, evaluateSteppedScarpPair(frame, descriptor, hillslope.secondaryScarpRetention))
-                   : 0.0;
-    };
+        evaluateVegetatedHillslopeSmoothingContext(process, 0.0, weights.macroGradientLength);
     const double felsicCompetence = 0.78 + 0.22 * unit(process.felsicSilicateFraction);
     double alpineCrest = 0.0;
     ScalarTangentGradient orogenMassifMask{};
     if (weights.orogen > 0.0) {
-        const double biotWavelengthScale = evaluateBiotCrustalWavelengthScale(query.crustalThicknessMeters);
-        const ScalarTangentGradient provinceAmplitudeScale =
-            evaluateRegionalProvinceAmplitudeScale(worldPoint, frame.seed);
         const TectonicComponentContribution orogen = evaluateOrogenicFoldBelt(
             frame, ramp(tectonicGlacierSharpeningFraction, unit(process.equilibriumGlacierFraction)),
-            weights.subaerialAlpine, felsicCompetence, biotWavelengthScale, provinceAmplitudeScale, hillslope);
+            weights.subaerialAlpine, felsicCompetence, evaluateBiotCrustalWavelengthScale(query.crustalThicknessMeters),
+            evaluateRegionalProvinceAmplitudeScale(worldPoint, frame.seed), hillslope);
         alpineCrest = accumulate(weights.orogen, orogen);
         orogenMassifMask = orogen.activityMask;
     }
-    const double riftWall = accumulateScarp(weights.rift, tectonicRiftScarpDescriptor);
+    const double riftWall = weights.rift > 0.0
+                                ? accumulate(weights.rift, evaluateSteppedScarpPair(frame, tectonicRiftScarpDescriptor,
+                                                                                    hillslope.secondaryScarpRetention))
+                                : 0.0;
     double faultWall = 0.0;
     ScalarTangentGradient faultScarpMask{};
     if (weights.fault > 0.0) {
@@ -174,15 +179,34 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
         const glm::dvec2 cragMaskGradient =
             (1.0 - faultCragValue) * (orogenCragScale * orogenMassifMask.gradientEastNorth) +
             (1.0 - orogenCragValue) * (faultCragScale * faultScarpMask.gradientEastNorth);
-        const double rawCragAmplitude =
-            tectonicCragAmplitudeMeters * felsicCompetence * (0.55 + 0.45 * std::max(weights.orogen, weights.fault));
-        const double cragAmplitude = hillslope.soilMantleSmoothingWeight > 0.0
-                                         ? (rawCragAmplitude * hillslope.rockCragRetention)
-                                         : rawCragAmplitude;
-        const TectonicComponentContribution crag = evaluateAngularRockCrags(worldPoint, cragAmplitude, frame.seed);
-        totalElevation += cragMaskValue * crag.elevationMeters;
-        totalGradient += cragMaskValue * crag.gradientEastNorth + crag.elevationMeters * cragMaskGradient;
-        alpineCrest = std::max(alpineCrest, cragMaskValue * crag.activity);
+        const double intensityScale = felsicCompetence * (0.55 + 0.45 * std::max(weights.orogen, weights.fault));
+        const bool smoothSoil = hillslope.soilMantleSmoothingWeight > 0.0;
+        const double cragRetentionValue =
+            smoothSoil ? (hillslope.rockCragRetention + (1.0 - hillslope.rockCragRetention) * faultCragValue) : 1.0;
+        const glm::dvec2 cragRetentionGradient =
+            smoothSoil ? (((1.0 - hillslope.rockCragRetention) * faultCragScale) * faultScarpMask.gradientEastNorth)
+                       : glm::dvec2{0.0, 0.0};
+        const double effectiveMaskValue = cragMaskValue * cragRetentionValue;
+        const glm::dvec2 effectiveMaskGradient =
+            cragMaskValue * cragRetentionGradient + cragRetentionValue * cragMaskGradient;
+        const TectonicRampValueAndSlope secondaryRibRamp =
+            evaluateTectonicRampWithSlope(tectonicSecondaryCragMaskBounds, cragMaskValue);
+        const TectonicComponentContribution crag = evaluateAngularRockCrags(
+            frame, tectonicCragAmplitudeMeters * intensityScale, tectonicSecondaryCragAmplitudeMeters * intensityScale,
+            secondaryRibRamp.value, secondaryRibRamp.slope * cragMaskGradient);
+        totalElevation += effectiveMaskValue * crag.elevationMeters;
+        totalGradient += effectiveMaskValue * crag.gradientEastNorth + crag.elevationMeters * effectiveMaskGradient;
+        alpineCrest = std::max(alpineCrest, effectiveMaskValue * crag.activity);
+    } else if (weights.rockyShieldCrag > 0.0) {
+        const double shieldCragAmplitude =
+            weights.rockyShieldCrag * tectonicRockyShieldCragAmplitudeMeters * felsicCompetence *
+            (hillslope.soilMantleSmoothingWeight > 0.0 ? hillslope.rockyShieldMicroRetention : 1.0);
+        if (shieldCragAmplitude > 0.0) {
+            const auto shieldRib =
+                evaluateSecondaryStrikeFracturedCragRib(frame, ScalarTangentGradient{}, shieldCragAmplitude);
+            totalElevation += shieldRib.elevationMeters;
+            totalGradient += shieldRib.gradientEastNorth;
+        }
     }
     if (weights.shield > 0.0) {
         const double effectiveRockyShieldMicro = hillslope.soilMantleSmoothingWeight > 0.0
@@ -190,11 +214,10 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                                                      : weights.rockyShieldMicro;
         const std::size_t activeShieldOctaves = effectiveRockyShieldMicro > 0.0 ? 4U : 2U;
         for (std::size_t octave = 0U; octave < activeShieldOctaves; ++octave) {
-            const ScalarTangentGradient noise =
-                evaluateProjectedQuinticNoise(worldPoint, tectonicShieldInverseWavelengthsMeters[octave],
-                                              frame.seed ^ tectonicShieldSeedSalts[octave]);
-            const double octaveWeight = octave < 2U ? weights.shield : effectiveRockyShieldMicro;
-            const double amplitude = octaveWeight * tectonicShieldAmplitudesMeters[octave];
+            const auto noise = evaluateProjectedQuinticNoise(worldPoint, tectonicShieldInverseWavelengthsMeters[octave],
+                                                             frame.seed ^ tectonicShieldSeedSalts[octave]);
+            const double amplitude =
+                (octave < 2U ? weights.shield : effectiveRockyShieldMicro) * tectonicShieldAmplitudesMeters[octave];
             totalElevation += amplitude * noise.value;
             totalGradient += amplitude * noise.gradientEastNorth;
         }
@@ -214,13 +237,13 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                          0.55 * std::max(faultExposure, weights.rift * riftWall) * (0.35 + 0.65 * lowerApron);
     const double breccia = std::max(weights.fault * (0.30 + 0.70 * faultWall), 0.55 * weights.rift * riftWall) *
                            (0.45 + 0.55 * ramp(tectonicDamageBrecciaBounds, weights.effectiveDamage));
-    return {.elevationDeltaMeters = totalElevation,
-            .basinFloorOffsetMeters = basinFloorOffsetMeters,
-            .basinFloorOffsetGradientEastNorth = basinFloorOffsetGradient,
-            .analyticalGradientEastNorth = totalGradient,
-            .exposedBedrockBoost = static_cast<float>(unit(bedrock * weights.submergedScale)),
-            .talusScreeHint = static_cast<float>(unit(talus * weights.subaerialScale)),
-            .fractureBrecciaWeight = static_cast<float>(unit(breccia * weights.submergedScale))};
+    return {totalElevation,
+            basinFloorOffsetMeters,
+            basinFloorOffsetGradient,
+            totalGradient,
+            static_cast<float>(unit(bedrock * weights.submergedScale)),
+            static_cast<float>(unit(talus * weights.subaerialScale)),
+            static_cast<float>(unit(breccia * weights.submergedScale))};
 }
 
 } // namespace derivean::engine::surfaceExplorer

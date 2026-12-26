@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-relief/constant/TectonicRockCragConstants.hpp"
+
 #include <array>
 #include <cstdint>
 
@@ -71,6 +73,7 @@ struct TectonicSteppedScarpDescriptor {
     double secondaryActivityWeight = 0.75;
     std::uint64_t primarySeedSalt = 0U;
     std::uint64_t secondarySeedSalt = 0U;
+    bool useFourTapPrimaryStrike = true;
 };
 
 inline constexpr std::uint64_t tectonicDefaultSeedSalt = 0x544543544F4E4943ULL;
@@ -180,15 +183,12 @@ inline constexpr double tectonicOrogenGlacierMeanShiftMeters = 98.0;
 inline constexpr double tectonicOrogenSubaerialMeanShiftMeters = 12.0;
 inline constexpr double tectonicFaultShearRidgeSharpness = 10.0;
 inline constexpr double tectonicFaultShearRidgeMean = 0.540;
-
-// Sharp angular faceted rock-crag octave strictly gated on active alpine ridges and brittle fault escarpments.
-inline constexpr double tectonicCragWavelengthMeters = 95.0;
-inline constexpr double tectonicCragInverseWavelengthMeters = 1.0 / tectonicCragWavelengthMeters;
-inline constexpr double tectonicCragAmplitudeMeters = 42.0;
-inline constexpr double tectonicCragCreaseFloorSquared = 0.015;
-inline constexpr double tectonicCragMeanOffset = 0.585;
-inline constexpr double tectonicCragFacetBevelWeight = 0.28;
-inline constexpr std::uint64_t tectonicCragSeedSalt = 0x7A41D90E3C62F819ULL;
+inline constexpr TectonicRampBounds tectonicSecondaryCragMaskBounds =
+    makeTectonicRampBounds(tectonicSecondaryCragMaskLowerBound, tectonicSecondaryCragMaskUpperBound);
+inline constexpr TectonicRampBounds tectonicRockyShieldCragDamageBounds =
+    makeTectonicRampBounds(tectonicRockyShieldCragDamageLowerBound, tectonicRockyShieldCragDamageUpperBound);
+inline constexpr TectonicRampBounds tectonicRockyShieldCragSlopeBounds =
+    makeTectonicRampBounds(tectonicRockyShieldCragSlopeLowerBound, tectonicRockyShieldCragSlopeUpperBound);
 
 // Two-scale stepped tectonic scarp descriptors for extensional rifts (Buck 1991) and active brittle faults (Scholz
 // 2002).
@@ -223,6 +223,7 @@ inline constexpr TectonicSteppedScarpDescriptor tectonicFaultScarpDescriptor{
     0.70,
     0x62C9E504B187D777ULL,
     0x94A173DE285FB888ULL,
+    false,
 };
 
 // Broad continental plain/craton swells (octaves 0-1) plus exposed rocky-shield micro-relief (octaves 2-3).

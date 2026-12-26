@@ -109,7 +109,7 @@ struct StratigraphicBenchEvaluation {
 // Asymmetric caprock-vs-shale shaping: sheer risers on resistant beds (x > 0), wide concave talus on shale (x < 0).
 [[nodiscard]] inline DualScalar shapeDifferentialCaprockLayer(DualScalar layerWave) noexcept {
     const double value = layerWave.value;
-    return {value + 0.18 * (value * value - (1.0 / 3.0)), (1.0 + 0.36 * value) * layerWave.gradientEastNorth};
+    return {value + 0.26 * (value * value - (1.0 / 3.0)), (1.0 + 0.52 * value) * layerWave.gradientEastNorth};
 }
 
 // Grand Canyon / Colorado Plateau canyonlands depth cap (up to 820 m, capped by 0.72 * rawHead) with exact derivative.
@@ -189,7 +189,7 @@ struct StratigraphicBenchEvaluation {
         0.22 * (stratigraphy.sandstoneShare + 0.90 * stratigraphy.carbonateShare - stratigraphy.shaleShare);
     const DualScalar rawResistance =
         (0.42 * supergroupWave + 0.34 * majorFormationWave + 0.16 * minorLedgeWave) + (0.50 + compositionBias);
-    const DualScalar bedResistance = smoothStep(0.15, 0.85, rawResistance);
+    const DualScalar bedResistance = smoothStep(0.18, 0.82, rawResistance);
     result.bedResistance = sedimentaryWeight * bedResistance + 0.5 * (1.0 - sedimentaryWeight);
     if (!(combinedBench.value > 0.0)) {
         return result;

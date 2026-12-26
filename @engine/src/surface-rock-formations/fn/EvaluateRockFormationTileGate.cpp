@@ -10,64 +10,10 @@
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationDistancePrimitives.hpp"
 
-#include <algorithm>
 #include <array>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceRockFormations {
-
-bool triangleMayActivateRockFormations(const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                       const std::array<std::uint32_t, 3U>& vertexCellIndices) noexcept {
-    if (!planetary.processFields.valid) {
-        return false;
-    }
-    const auto& fields = planetary.processFields;
-    const std::size_t cellCount = fields.columnCount();
-    if (cellCount == 0U) {
-        return false;
-    }
-    const auto triangleMaximum = [&](const std::vector<float>& values) noexcept -> double {
-        if (values.size() != cellCount) {
-            return 0.0;
-        }
-        return static_cast<double>(
-            std::max({values[vertexCellIndices[0U]], values[vertexCellIndices[1U]], values[vertexCellIndices[2U]]}));
-    };
-    const auto triangleMinimum = [&](const std::vector<float>& values) noexcept -> double {
-        if (values.size() != cellCount) {
-            return 0.0;
-        }
-        return static_cast<double>(
-            std::min({values[vertexCellIndices[0U]], values[vertexCellIndices[1U]], values[vertexCellIndices[2U]]}));
-    };
-    if (planetary.cellSurfaceTemperaturesKelvin.size() == cellCount &&
-        (triangleMaximum(planetary.cellSurfaceTemperaturesKelvin) <= sandstoneTemperatureLowerKelvin ||
-         triangleMinimum(planetary.cellSurfaceTemperaturesKelvin) >= rockFormationMoltenTemperatureCeilingKelvin)) {
-        return false;
-    }
-    if (planetary.cellLiquidMassFractions.size() == cellCount &&
-        triangleMinimum(planetary.cellLiquidMassFractions) >= rockFormationMoltenLiquidFractionCeiling) {
-        return false;
-    }
-    const double maximumLithification = triangleMaximum(fields.cellSedimentLithificationFraction);
-    if ((maximumLithification > sandstoneLithificationLowerFraction &&
-         triangleMaximum(fields.cellCoarseSiliciclasticThicknessMeters) > sandstoneCoarseThicknessLowerMeters) ||
-        (maximumLithification > karstLithificationLowerFraction &&
-         triangleMaximum(fields.cellCarbonateThicknessMeters) > karstCarbonateThicknessLowerMeters)) {
-        return true;
-    }
-    if (planetary.hasAuthoritativeSurfaceWater && planetary.hydrosphere.cellWaterDepthMeters.size() == cellCount) {
-        bool anyWetCorner = false;
-        bool allDeepSubmerged = true;
-        for (const std::uint32_t cellIndex : vertexCellIndices) {
-            const float depthMeters = planetary.hydrosphere.cellWaterDepthMeters[cellIndex];
-            anyWetCorner = anyWetCorner || (depthMeters > 0.0f);
-            allDeepSubmerged = allDeepSubmerged && (depthMeters > rockFormationAbyssalWaterDepthSkipMeters);
-        }
-        return anyWetCorner && !allDeepSubmerged;
-    }
-    return false;
-}
 
 RockFormationPointLandformContext evaluateRockFormationPointContext(
     const surfaceExplorer::PlanetarySurfaceRelief& planetary,

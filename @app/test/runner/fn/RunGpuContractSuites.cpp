@@ -47,7 +47,9 @@ bool runSelectedGpuContract(const char* selector, const GpuContractContext& cont
         return !name.empty() && name == entry.selector;
     });
     bool passed = false;
-    if (suite == std::end(suites)) {
+    if (name == "terrain-visual-audit") {
+        passed = runTerrainVisualAuditGpu(context.graphicsDevice);
+    } else if (suite == std::end(suites)) {
         std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
     } else {
         passed = suite->run(context);

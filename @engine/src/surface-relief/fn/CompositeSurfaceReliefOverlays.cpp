@@ -7,6 +7,7 @@
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
@@ -68,6 +69,9 @@ void applyFallbackPlanetaryMagmaOceanCrust(const PlanetarySurfaceRelief& planeta
         sample.matteAlbedoRgb = crust.matteAlbedoRgb;
         sample.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             sample.opticalProperties, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
+            sample.surfaceTemperatureKelvin);
+        sample.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
+            sample.layerStack, crust.matteAlbedoRgb, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
             sample.surfaceTemperatureKelvin);
         clearSurfaceSampleOceanWaterState(sample);
         if (sample.impactCraterOptical.active) {
@@ -144,6 +148,8 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
             sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
                 sampleInOut.opticalProperties, std::clamp(crustActivityWeight, 0.0f, 1.0f), blendedTemperature);
+            sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
+                sampleInOut.layerStack, blendedAlbedo, std::clamp(crustActivityWeight, 0.0f, 1.0f), blendedTemperature);
             clearSurfaceSampleOceanWaterState(sampleInOut);
             if (sampleInOut.impactCraterOptical.active) {
                 sampleInOut.impactCraterOptical.overlayBlendWeight = std::clamp(crustActivityWeight, 0.0f, 1.0f);
@@ -158,6 +164,8 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
         sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
+        sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
+            sampleInOut.layerStack, sampleInOut.matteAlbedoRgb, 1.0f, sampleInOut.surfaceTemperatureKelvin);
         clearSurfaceSampleOceanWaterState(sampleInOut);
     };
     if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&

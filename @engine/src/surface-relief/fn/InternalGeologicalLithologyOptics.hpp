@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
+#include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/InternalGeologicalMineralNoise.hpp"
 #include "surface-relief/schema/GeologicalSurfaceOpticsQuery.hpp"
 
@@ -24,6 +25,7 @@ struct GeologicalLithologyBedrockAndSand {
     double waveSortedSandRoughness = 0.86;
     double waveSortedSandGrainScale = 0.08;
     double sedimentaryCoverWeight = 0.0;
+    std::uint8_t dominantLithologyFamily = surfaceLithologyFamilyGraniteFelsic;
 };
 
 [[nodiscard]] inline double mixLithologyDouble(double first, double second, double weight) noexcept {
@@ -37,14 +39,12 @@ struct GeologicalLithologyBedrockAndSand {
     double felsicOpticalWeight, double felsicSedimentFraction, double ironFraction, double humidFactor,
     double aridFactor, double exposedBedrockStrata) noexcept {
     GeologicalLithologyBedrockAndSand output{};
-    const SurfaceProcessPointSample& process = query.process;
-
+    const auto& process = query.process;
     const double luminanceVariation = 1.0 + 0.16 * mineralNoiseSample.mineralNoise;
     const glm::vec3 mineralTintRgb{
         static_cast<float>(luminanceVariation * (1.0 + 0.065 * mineralNoiseSample.chromaNoise)),
         static_cast<float>(luminanceVariation * (1.0 + 0.010 * mineralNoiseSample.chromaNoise)),
-        static_cast<float>(luminanceVariation * (1.0 - 0.075 * mineralNoiseSample.chromaNoise)),
-    };
+        static_cast<float>(luminanceVariation * (1.0 - 0.075 * mineralNoiseSample.chromaNoise))};
     const float sandToneScale = static_cast<float>(1.0 + 0.08 * mineralNoiseSample.mineralNoise);
     const float graniteWarmth = static_cast<float>(std::clamp(0.5 + 0.5 * mineralNoiseSample.chromaNoise, 0.0, 1.0));
     const float gneissContrast = static_cast<float>(
@@ -147,10 +147,11 @@ struct GeologicalLithologyBedrockAndSand {
     const double volcanicCalderaWeight =
         std::clamp(static_cast<double>(query.landform.volcanicCalderaWeight), 0.0, 1.0);
     const double volcanicMask = std::max(volcanicConeWeight, volcanicCalderaWeight);
+    double felsicVolcanicShare = felsicOpticalWeight;
     if (volcanicMask > 1.0e-4) {
         const double maficMeters = std::max(0.0, static_cast<double>(process.maficVolcanicEdificeThicknessMeters));
         const double felsicMeters = std::max(0.0, static_cast<double>(process.felsicVolcanicEdificeThicknessMeters));
-        const double felsicVolcanicShare =
+        felsicVolcanicShare =
             (maficMeters + felsicMeters) > 1.0 ? (felsicMeters / (maficMeters + felsicMeters)) : felsicOpticalWeight;
         const glm::vec3 maficVolcanicAlbedo = glm::mix(
             freshMaficBasaltAlbedoRgb, oxidizedBasaltScoriaAlbedoRgb,
@@ -239,6 +240,9 @@ struct GeologicalLithologyBedrockAndSand {
     output.waveSortedSandGrainScale =
         mixLithologyDouble(maficVolcanicBlackSandGrainScale, quartzArkosicSandGrainScale, felsicOpticalWeight);
     output.sedimentaryCoverWeight = sedimentaryCoverWeight;
+    output.dominantLithologyFamily = classifyDominantLithologyFamily(
+        felsicOpticalWeight, sedimentaryCoverWeight, sandstoneShare, shaleShare, carbonateShare, 0.0, volcanicMask,
+        felsicVolcanicShare, bedResistance, canyonWallWeight > 0.25 || exposedBedrockStrata > 0.50);
     return output;
 }
 

@@ -81,7 +81,7 @@ float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
 
 // Angular-kink-gated van Leer (1974) harmonic slope limiter over a 3-point cardinal stencil (docs/credits.md).
 // Bitwise identical to central differences below ~15.2 deg/cell and on planar steep slopes, while sharpening cliff
-// lips and ridge crests without reading uninitialized diagonal ghost corners.
+// lips and ridge crests cleanly across the 19x19 padded heightfield grid.
 float evaluateEdgePreservingAxisSlope(float backwardElevation, float centerElevation, float forwardElevation,
                                       float inverseSpacing) {
     const float slopeBackward = (centerElevation - backwardElevation) * inverseSpacing;
@@ -97,7 +97,7 @@ float evaluateEdgePreservingAxisSlope(float backwardElevation, float centerEleva
     const float slopeProduct = slopeBackward * slopeForward;
     const float slopeSum = slopeBackward + slopeForward;
     const float slopeHarmonic = (slopeProduct > 0.0 && abs(slopeSum) > 1.0e-6) ? ((2.0 * slopeProduct) / slopeSum) : 0.0;
-    return lerp(slopeCentral, slopeHarmonic, 0.55 * kinkWeight);
+    return lerp(slopeCentral, slopeHarmonic, 0.84 * kinkWeight);
 }
 
 float3 computeSlopeNormalOnChart(float2 chart, float slopeEast, float slopeSouth, float radius) {
@@ -147,7 +147,7 @@ float evaluateSurfaceChunkMorphFactor(float2 vertexChartMeters, float chunkEdgeM
     const float distanceThreeDimensionalMeters =
         length(float3(deltaChartMeters.x, max(observerAltitudeMeters, 0.0), deltaChartMeters.y));
     const float morphEndMeters = 32.0 + 8.0 * chunkEdgeMeters;
-    const float morphStartMeters = 0.68 * morphEndMeters;
+    const float morphStartMeters = 0.78 * morphEndMeters;
     return smoothstep(morphStartMeters, morphEndMeters, distanceThreeDimensionalMeters);
 }
 

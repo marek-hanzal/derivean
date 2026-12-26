@@ -57,10 +57,12 @@ struct ScalarTangentGradient {
                  scaledZ = coordinateZ * inverseWavelengthMeters;
     const double floorX = std::floor(scaledX), floorY = std::floor(scaledY), floorZ = std::floor(scaledZ);
     const double fractionX = scaledX - floorX, fractionY = scaledY - floorY, fractionZ = scaledZ - floorZ;
-    const auto fade = [](double value) noexcept -> double {
-        return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
-    };
-    const double fadeX = fade(fractionX), fadeY = fade(fractionY), fadeZ = fade(fractionZ);
+    const double shiftedX = fractionX - 1.0, shiftedY = fractionY - 1.0, shiftedZ = fractionZ - 1.0;
+    const double fractionXSquared = fractionX * fractionX, fractionYSquared = fractionY * fractionY,
+                 fractionZSquared = fractionZ * fractionZ;
+    const double fadeX = fractionXSquared * fractionX * (fractionX * (fractionX * 6.0 - 15.0) + 10.0);
+    const double fadeY = fractionYSquared * fractionY * (fractionY * (fractionY * 6.0 - 15.0) + 10.0);
+    const double fadeZ = fractionZSquared * fractionZ * (fractionZ * (fractionZ * 6.0 - 15.0) + 10.0);
 
     const std::uint32_t saltLow = static_cast<std::uint32_t>(seedSalt);
     const std::uint32_t saltHigh = static_cast<std::uint32_t>(seedSalt >> 32U);
@@ -71,6 +73,8 @@ struct ScalarTangentGradient {
     const std::uint32_t hashX1 = hashX0 + 0x9E3779B1U;
     const std::uint32_t hashY1 = hashY0 + 0x85EBCA77U;
     const std::uint32_t hashZ1 = hashZ0 + 0xC2B2AE3DU;
+    const std::uint32_t combinedHash00 = hashX0 + hashY0, combinedHash10 = hashX1 + hashY0;
+    const std::uint32_t combinedHash01 = hashX0 + hashY1, combinedHash11 = hashX1 + hashY1;
 
     struct CornerBlend {
         double gradientX = 0.0;
@@ -85,19 +89,17 @@ struct ScalarTangentGradient {
                 start.gradientZ + weight * (end.gradientZ - start.gradientZ),
                 start.dotValue + weight * (end.dotValue - start.dotValue)};
     };
-    const auto sampleCorner = [](std::uint32_t hashX, std::uint32_t hashY, std::uint32_t hashZ, double offsetX,
-                                 double offsetY, double offsetZ) noexcept -> CornerBlend {
-        const auto& entry = tectonicPerlinGradientTable[(((hashX + hashY) ^ hashZ) * 0x2C1B3C6DU) >> 28U];
+    const auto sampleCorner = [](std::uint32_t combinedHashXY, std::uint32_t hashZ, double offsetX, double offsetY,
+                                 double offsetZ) noexcept -> CornerBlend {
+        const auto& entry = tectonicPerlinGradientTable[((combinedHashXY ^ hashZ) * 0x2C1B3C6DU) >> 28U];
         return {entry[0U], entry[1U], entry[2U], entry[0U] * offsetX + entry[1U] * offsetY + entry[2U] * offsetZ};
     };
     const auto sampleSlice = [&](std::uint32_t hashZ, double offsetZ, double& differenceXOutput,
                                  double& differenceYOutput) noexcept -> CornerBlend {
-        const double shiftedX = fractionX - 1.0;
-        const double shiftedY = fractionY - 1.0;
-        const CornerBlend corner00 = sampleCorner(hashX0, hashY0, hashZ, fractionX, fractionY, offsetZ);
-        const CornerBlend corner10 = sampleCorner(hashX1, hashY0, hashZ, shiftedX, fractionY, offsetZ);
-        const CornerBlend corner01 = sampleCorner(hashX0, hashY1, hashZ, fractionX, shiftedY, offsetZ);
-        const CornerBlend corner11 = sampleCorner(hashX1, hashY1, hashZ, shiftedX, shiftedY, offsetZ);
+        const CornerBlend corner00 = sampleCorner(combinedHash00, hashZ, fractionX, fractionY, offsetZ);
+        const CornerBlend corner10 = sampleCorner(combinedHash10, hashZ, shiftedX, fractionY, offsetZ);
+        const CornerBlend corner01 = sampleCorner(combinedHash01, hashZ, fractionX, shiftedY, offsetZ);
+        const CornerBlend corner11 = sampleCorner(combinedHash11, hashZ, shiftedX, shiftedY, offsetZ);
         const CornerBlend mixX0 = mixCorner(corner00, corner10, fadeX);
         const CornerBlend mixX1 = mixCorner(corner01, corner11, fadeX);
         const double deltaX0 = corner10.dotValue - corner00.dotValue;
@@ -108,18 +110,16 @@ struct ScalarTangentGradient {
 
     double differenceX0 = 0.0, differenceY0 = 0.0, differenceX1 = 0.0, differenceY1 = 0.0;
     const CornerBlend sliceZero = sampleSlice(hashZ0, fractionZ, differenceX0, differenceY0);
-    const CornerBlend sliceOne = sampleSlice(hashZ1, fractionZ - 1.0, differenceX1, differenceY1);
+    const CornerBlend sliceOne = sampleSlice(hashZ1, shiftedZ, differenceX1, differenceY1);
     const CornerBlend blended = mixCorner(sliceZero, sliceOne, fadeZ);
-    const auto fadeSlope = [](double value) noexcept -> double {
-        const double shifted = value - 1.0;
-        return 30.0 * value * value * shifted * shifted;
-    };
-    return {
-        blended.dotValue * tectonicPerlinNormalizationGain,
-        glm::dvec3{blended.gradientX + fadeSlope(fractionX) * (differenceX0 + fadeZ * (differenceX1 - differenceX0)),
-                   blended.gradientY + fadeSlope(fractionY) * (differenceY0 + fadeZ * (differenceY1 - differenceY0)),
-                   blended.gradientZ + fadeSlope(fractionZ) * (sliceOne.dotValue - sliceZero.dotValue)} *
-            (inverseWavelengthMeters * tectonicPerlinNormalizationGain)};
+    const double fadeSlopeX = 30.0 * fractionXSquared * shiftedX * shiftedX;
+    const double fadeSlopeY = 30.0 * fractionYSquared * shiftedY * shiftedY;
+    const double fadeSlopeZ = 30.0 * fractionZSquared * shiftedZ * shiftedZ;
+    return {blended.dotValue * tectonicPerlinNormalizationGain,
+            glm::dvec3{blended.gradientX + fadeSlopeX * (differenceX0 + fadeZ * (differenceX1 - differenceX0)),
+                       blended.gradientY + fadeSlopeY * (differenceY0 + fadeZ * (differenceY1 - differenceY0)),
+                       blended.gradientZ + fadeSlopeZ * (sliceOne.dotValue - sliceZero.dotValue)} *
+                (inverseWavelengthMeters * tectonicPerlinNormalizationGain)};
 }
 
 [[nodiscard]] inline ScalarTangentGradient evaluateProjectedQuinticNoise(const SphericalTangentVector& point,
@@ -216,15 +216,16 @@ struct ScalarTangentGradient {
 
 // Exact C-infinity hybrid Lorentzian + rational-exponential faceted ridge crease in (0, 1] for crisp sustained alpine
 // flanks without transcendental exp() overhead.
-[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(
-    const ScalarTangentGradient& signal, double sharpness, double decayRate,
-    double angularWeight = tectonicRidgeAngularWeight) noexcept {
+[[nodiscard]] inline ScalarTangentGradient evaluateSmoothRidge(const ScalarTangentGradient& signal, double sharpness,
+                                                               double decayRate,
+                                                               double angularWeight = tectonicRidgeAngularWeight,
+                                                               double creaseFloor = tectonicRidgeCreaseFloor) noexcept {
     const double signalSquared = signal.value * signal.value;
     const double scaledSquared = sharpness * signalSquared;
     const double lorentzian = 1.0 / (1.0 + scaledSquared);
     const double lorentzianSlope = -2.0 * sharpness * signal.value * lorentzian * lorentzian;
-    const double creaseRoot = std::sqrt(signalSquared + tectonicRidgeCreaseFloorSquared);
-    const double inverseBase = 1.0 / (1.0 + 0.25 * decayRate * (creaseRoot - tectonicRidgeCreaseFloor));
+    const double creaseRoot = std::sqrt(signalSquared + creaseFloor * creaseFloor);
+    const double inverseBase = 1.0 / (1.0 + 0.25 * decayRate * (creaseRoot - creaseFloor));
     const double inverseSquared = inverseBase * inverseBase;
     const double angular = inverseSquared * inverseSquared;
     const double angularSlope = -decayRate * angular * inverseBase * (signal.value / creaseRoot);

@@ -18,6 +18,8 @@ inline constexpr double vegetatedHillslopeLowerBiomassKilogramsPerSquareMeter = 
 inline constexpr double vegetatedHillslopeUpperBiomassKilogramsPerSquareMeter = 2.50;
 inline constexpr double vegetatedHillslopeCliffLowerMacroSlope = 0.08;
 inline constexpr double vegetatedHillslopeCliffUpperMacroSlope = 0.25;
+inline constexpr double vegetatedHillslopeLocalCliffLowerSlope = 0.38;
+inline constexpr double vegetatedHillslopeLocalCliffUpperSlope = 0.68;
 inline constexpr double vegetatedHillslopeGlacierLowerFraction = 0.25;
 inline constexpr double vegetatedHillslopeGlacierUpperFraction = 0.70;
 inline constexpr double vegetatedHillslopeCanyonExposureLowerBound = 0.20;
@@ -64,11 +66,10 @@ namespace detail {
 
 // Evaluates continuous soil-mantled vegetated hillslope smoothing weight in [0, 1], with exact zero-cost early-out
 // returning 0.0 whenever soil <= 0.08 m or biomass <= 0.25 kg C/m^2, and smooth suppression on steep cliffs/glaciers.
-[[nodiscard]] inline double evaluateVegetatedHillslopeSmoothingWeight(double soilThicknessMeters,
-                                                                      double vegetationBiomassKilogramsPerSquareMeter,
-                                                                      double macroSlopeMagnitude,
-                                                                      double equilibriumGlacierFraction,
-                                                                      double canyonWallExposure = 0.0) noexcept {
+[[nodiscard]] inline double evaluateVegetatedHillslopeSmoothingWeight(
+    double soilThicknessMeters, double vegetationBiomassKilogramsPerSquareMeter, double macroSlopeMagnitude,
+    double equilibriumGlacierFraction, double canyonWallExposure = 0.0,
+    double localTerrainSlopeMagnitude = 0.0) noexcept {
     if (!(soilThicknessMeters > vegetatedHillslopeLowerSoilThicknessMeters) ||
         !(vegetationBiomassKilogramsPerSquareMeter > vegetatedHillslopeLowerBiomassKilogramsPerSquareMeter)) {
         return 0.0;
@@ -81,6 +82,12 @@ namespace detail {
     const double cliffSuppression = 1.0 - detail::evaluateHillslopeSmoothStep(vegetatedHillslopeCliffLowerMacroSlope,
                                                                               vegetatedHillslopeCliffUpperMacroSlope,
                                                                               std::max(0.0, macroSlopeMagnitude));
+    const double localCliffSuppression =
+        localTerrainSlopeMagnitude > vegetatedHillslopeLocalCliffLowerSlope
+            ? (1.0 - detail::evaluateHillslopeSmoothStep(vegetatedHillslopeLocalCliffLowerSlope,
+                                                         vegetatedHillslopeLocalCliffUpperSlope,
+                                                         localTerrainSlopeMagnitude))
+            : 1.0;
     const double glacierSuppression =
         1.0 - detail::evaluateHillslopeSmoothStep(vegetatedHillslopeGlacierLowerFraction,
                                                   vegetatedHillslopeGlacierUpperFraction,
@@ -91,12 +98,13 @@ namespace detail {
                                                          vegetatedHillslopeCanyonExposureUpperBound,
                                                          std::clamp(canyonWallExposure, 0.0, 1.0)))
             : 1.0;
-    return soilWeight * biomassWeight * cliffSuppression * glacierSuppression * canyonSuppression;
+    return soilWeight * biomassWeight * cliffSuppression * localCliffSuppression * glacierSuppression *
+           canyonSuppression;
 }
 
 [[nodiscard]] inline VegetatedHillslopeSmoothingContext evaluateVegetatedHillslopeSmoothingContext(
     const SurfaceProcessPointSample& processSample, double canyonWallExposure = 0.0,
-    double minimumMacroSlopeMagnitude = 0.0) noexcept {
+    double minimumMacroSlopeMagnitude = 0.0, double localTerrainSlopeMagnitude = 0.0) noexcept {
     if (!(static_cast<double>(processSample.soilThicknessMeters) > vegetatedHillslopeLowerSoilThicknessMeters) ||
         !(static_cast<double>(processSample.vegetationBiomassKilogramsPerSquareMeter) >
           vegetatedHillslopeLowerBiomassKilogramsPerSquareMeter)) {
@@ -104,6 +112,8 @@ namespace detail {
     }
     const double minimumMacroSlope =
         std::isfinite(minimumMacroSlopeMagnitude) ? std::max(0.0, minimumMacroSlopeMagnitude) : 0.0;
+    const double safeLocalSlope =
+        std::isfinite(localTerrainSlopeMagnitude) ? std::max(0.0, localTerrainSlopeMagnitude) : 0.0;
     const double macroSlope = std::max({std::isfinite(processSample.macroSlopeMagnitude)
                                             ? std::max(0.0, static_cast<double>(processSample.macroSlopeMagnitude))
                                             : 0.0,
@@ -118,7 +128,7 @@ namespace detail {
     const double weight = evaluateVegetatedHillslopeSmoothingWeight(
         static_cast<double>(processSample.soilThicknessMeters),
         static_cast<double>(processSample.vegetationBiomassKilogramsPerSquareMeter), macroSlope, glacierFraction,
-        canyonWallExposure);
+        canyonWallExposure, safeLocalSlope);
     if (!(weight > 0.0)) {
         return {};
     }

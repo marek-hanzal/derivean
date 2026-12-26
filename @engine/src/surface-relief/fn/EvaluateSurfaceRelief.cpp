@@ -14,6 +14,7 @@ SurfaceMaterialSample sampleSurfaceReliefWithHint(
         .column = relief.reference,
         .surfaceTemperatureKelvin = 0.0f,
         .matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb,
+        .layerStack = {.mineralSubstrateAlbedoRgb = defaultMatteSurfaceAlbedoRgb},
     };
     if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
         sample = samplePlanetarySurfaceWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
@@ -41,6 +42,7 @@ DualStageSurfaceMaterialSample sampleSurfaceReliefDualStageWithHint(
     } else {
         result.primary.column = relief.reference;
         result.primary.matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
+        result.primary.layerStack.mineralSubstrateAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
         result.primaryElevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
         result.secondary = result.primary;
         result.secondaryElevationMeters = result.primaryElevationMeters;

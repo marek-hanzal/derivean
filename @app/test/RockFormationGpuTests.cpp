@@ -8,6 +8,7 @@
 
 #include "planet-surface/fn/SelectVisibleRockFormationTiles.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-surface/service/RockFormationRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
@@ -516,13 +517,18 @@ struct SandstoneColumnProbe {
     }
     bool foundHighRimResident = false;
     if (foundHighRimCold) {
-        static_cast<void>(cullingCache.acquireTileSynchronously(canyonExplorer, *canyonPlanetary,
-                                                                canyonPlanetRadiusMeters, rimTileKey));
+        const auto rimTile = cullingCache.acquireTileSynchronously(canyonExplorer, *canyonPlanetary,
+                                                                   canyonPlanetRadiusMeters, rimTileKey);
         std::vector<RockFormationTileKey> warmSelectedKeys;
         selectVisibleRockFormationTileKeys(canyonExplorer, canyonView, canyonPlanetRadiusMeters, 16.0 / 9.0,
                                            tangentHalfAngle, *canyonPlanetary, 22U, cullingCache, 512U,
                                            warmSelectedKeys);
-        foundHighRimResident = std::ranges::find(warmSelectedKeys, rimTileKey) != warmSelectedKeys.end();
+        const RockFormationFrustumPlanes canyonFrustum =
+            buildRockFormationFrustumPlanes(canyonView, tangentHalfAngle, 16.0 / 9.0);
+        foundHighRimResident = rimTile != nullptr &&
+                               std::ranges::find(warmSelectedKeys, rimTileKey) != warmSelectedKeys.end() &&
+                               isRockFormationResidentTileInFrustum(canyonFrustum, canyonView.eyeMeters,
+                                                                    canyonPlanetRadiusMeters, *rimTile);
     }
     const bool passed = submergedCoastalSafe && foundHighRimCold && foundHighRimResident;
     std::printf("  [rock-formations-gpu] coastal-and-canyon-culling %s submergedMax=%.3f m coldRim=%d warmRim=%d\n",
@@ -625,6 +631,94 @@ struct SandstoneColumnProbe {
                 convergenceFrames);
     if (!passed) {
         std::fprintf(stderr, "[rock-formations-gpu] FAILED submission rollback or progressive streaming check.\n");
+    }
+    return passed;
+}
+
+[[nodiscard]] bool verifyCameraRotationZeroGpuReupload(render::device::GraphicsDevice& graphicsDevice,
+                                                       OffscreenGpuReadbackTarget& target,
+                                                       const SurfaceRelief& sandstoneRelief) {
+    RockFormationRenderer rotationRenderer{};
+    if (!rotationRenderer.initialize(graphicsDevice)) {
+        return false;
+    }
+    core::WorkQueue workerQueue{4U};
+    const float aspectRatio = static_cast<float>(target.widthPixels()) / static_cast<float>(target.heightPixels());
+
+    const auto prepareAndSubmitOrientation = [&](double yawRadians, double pitchRadians,
+                                                 std::size_t& uploadedBytesOut) -> bool {
+        const SurfaceExplorer cameraExplorer = makeRockCityExplorer({0.0, 0.0}, 14.0, yawRadians, pitchRadians, true);
+        const SurfaceExplorerView cameraView =
+            readSurfaceExplorerView(cameraExplorer, rockCityPlanetRadiusMeters, &sandstoneRelief);
+        auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commands == nullptr) {
+            return false;
+        }
+        if (!rotationRenderer.prepareAndUpload(commands, cameraExplorer, cameraView, rockCityPlanetRadiusMeters,
+                                               aspectRatio, &sandstoneRelief, &workerQueue, false, uploadedBytesOut)) {
+            SDL_CancelGPUCommandBuffer(commands);
+            rotationRenderer.finishSubmission(false);
+            return false;
+        }
+        bool submitted = false;
+        const bool completed = target.submitAndWait(commands, nullptr, &submitted);
+        rotationRenderer.finishSubmission(submitted);
+        return completed;
+    };
+
+    // Warm the full 360-degree neighborhood across 8 overlapping 45-degree headings so all in-range tiles are resident.
+    std::size_t warmupUploadedBytes = 0U;
+    for (int headingIndex = 0; headingIndex < 8; ++headingIndex) {
+        const double yawRadians = static_cast<double>(headingIndex) * (0.25 * std::numbers::pi);
+        if (!prepareAndSubmitOrientation(yawRadians, -0.22, warmupUploadedBytes)) {
+            return false;
+        }
+    }
+    const std::size_t residentTiles = rotationRenderer.residentCachedTileCount();
+    const std::uint32_t uploadedTriangles = rotationRenderer.uploadedTriangleCount();
+
+    // Sweep 360 degrees across 12 intermediate headings plus zenith sky look-up and return: must upload 0 bytes.
+    std::size_t rotationUploadedBytes = 0U;
+    std::size_t minimumHorizonVisibleTiles = std::numeric_limits<std::size_t>::max();
+    std::size_t maximumHorizonVisibleTiles = 0U;
+    std::size_t firstHorizonVisibleTiles = 0U;
+    bool allHorizonBatchesNonEmpty = true;
+    for (int stepIndex = 0; stepIndex < 12; ++stepIndex) {
+        const double yawRadians = (static_cast<double>(stepIndex) + 0.5) * (std::numbers::pi / 6.0);
+        if (!prepareAndSubmitOrientation(yawRadians, -0.22, rotationUploadedBytes)) {
+            return false;
+        }
+        const std::size_t visibleTiles = rotationRenderer.visibleTileCount();
+        if (stepIndex == 0) {
+            firstHorizonVisibleTiles = visibleTiles;
+        }
+        minimumHorizonVisibleTiles = std::min(minimumHorizonVisibleTiles, visibleTiles);
+        maximumHorizonVisibleTiles = std::max(maximumHorizonVisibleTiles, visibleTiles);
+        allHorizonBatchesNonEmpty = allHorizonBatchesNonEmpty && rotationRenderer.drawBatchCount() > 0U;
+    }
+
+    if (!prepareAndSubmitOrientation(std::numbers::pi / 12.0, 1.48, rotationUploadedBytes)) {
+        return false;
+    }
+    const std::size_t zenithVisibleTiles = rotationRenderer.visibleTileCount();
+    const std::uint32_t zenithUploadedTriangles = rotationRenderer.uploadedTriangleCount();
+
+    if (!prepareAndSubmitOrientation(std::numbers::pi / 12.0, -0.22, rotationUploadedBytes)) {
+        return false;
+    }
+    const std::size_t restoredHorizonVisibleTiles = rotationRenderer.visibleTileCount();
+
+    const bool passed =
+        warmupUploadedBytes > 0U && residentTiles > 0U && uploadedTriangles > 10'000U && rotationUploadedBytes == 0U &&
+        minimumHorizonVisibleTiles > 0U && maximumHorizonVisibleTiles < residentTiles && allHorizonBatchesNonEmpty &&
+        zenithVisibleTiles < minimumHorizonVisibleTiles / 4U && zenithUploadedTriangles == uploadedTriangles &&
+        restoredHorizonVisibleTiles == firstHorizonVisibleTiles;
+    std::printf("  [rock-formations-gpu] camera-rotation-zero-upload %s resident=%zu visibleHorizon=[%zu..%zu] "
+                "zenithVisible=%zu rotationUpload=%zu B\n",
+                passed ? "PASS" : "FAIL", residentTiles, minimumHorizonVisibleTiles, maximumHorizonVisibleTiles,
+                zenithVisibleTiles, rotationUploadedBytes);
+    if (!passed) {
+        std::fprintf(stderr, "[rock-formations-gpu] FAILED 360-degree camera-rotation zero-GPU-upload contract.\n");
     }
     return passed;
 }
@@ -822,9 +916,11 @@ bool verifyRockFormationsGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    // 5. Failed-submission rollback safety & progressive streaming convergence.
+    // 5. Failed-submission rollback safety, progressive streaming convergence, and 360-degree camera-rotation
+    // zero-upload.
     return verifySubmissionRollbackAndStreaming(graphicsDevice, inspectionTarget, skyTextures, obliqueExplorer,
-                                                sandstoneRelief, obliqueSky);
+                                                sandstoneRelief, obliqueSky) &&
+           verifyCameraRotationZeroGpuReupload(graphicsDevice, inspectionTarget, sandstoneRelief);
 }
 
 } // namespace derivean::application::test

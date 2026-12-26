@@ -80,6 +80,7 @@ void RockFormationRenderer::release() noexcept {
 }
 
 void RockFormationRenderer::clearActiveDraws(bool resetPendingProgressive) noexcept {
+    uploadedTileBatches_.clear();
     activeDrawBatches_.clear();
     committedUploadedMeshes_.clear();
     pendingUploadedMeshes_.clear();
@@ -133,31 +134,30 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
     const std::uint32_t buildBudget = allowProgressiveStreaming ? rockFormationMaximumAsynchronousBuildsPerFrame
                                                                 : static_cast<std::uint32_t>(requestedTileKeys_.size());
     std::size_t remainingUnbuiltCount = 0U;
-    auto visibleMeshes =
+    auto residentMeshes =
         meshCache_.requestVisibleTiles(explorer, planetary, radiusMeters, planetRevision, requestedTileKeys_, workQueue,
                                        buildBudget, &remainingUnbuiltCount);
     pendingProgressiveTileCount_ = remainingUnbuiltCount;
-    const RockFormationFrustumPlanes frustum =
-        buildRockFormationFrustumPlanes(view, tangentHalfAngle, static_cast<double>(aspectRatio));
-    std::erase_if(visibleMeshes, [&](const auto& mesh) noexcept {
-        return !isRockFormationResidentTileInFrustum(frustum, view.eyeMeters, radiusMeters, *mesh);
-    });
-    if (visibleMeshes.empty()) {
+    if (residentMeshes.empty()) {
         clearActiveDraws(false);
         return true;
     }
 
-    sortVisibleRockFormationMeshesForEarlyZ(visibleMeshes, explorer.chartMeters);
-    if (hasCommittedGpuUpload_ && visibleMeshes == committedUploadedMeshes_) {
+    sortVisibleRockFormationMeshesForEarlyZ(residentMeshes, explorer.chartMeters);
+    const RockFormationFrustumPlanes frustum =
+        buildRockFormationFrustumPlanes(view, tangentHalfAngle, static_cast<double>(aspectRatio));
+    if (hasCommittedGpuUpload_ && residentMeshes == committedUploadedMeshes_) {
         hasPendingGpuUpload_ = false;
         pendingUploadedMeshes_.clear();
+        collectVisibleRockFormationDrawBatches(uploadedTileBatches_, frustum, view.eyeMeters, activeDrawBatches_,
+                                               visibleTileCount_);
         return true;
     }
 
     std::uint32_t vertexByteCount = 0U;
     std::uint32_t indexByteCount = 0U;
     bool useSixteenBitIndices = true;
-    if (!computeRockFormationBufferByteCounts(visibleMeshes, vertexByteCount, indexByteCount, useSixteenBitIndices)) {
+    if (!computeRockFormationBufferByteCounts(residentMeshes, vertexByteCount, indexByteCount, useSixteenBitIndices)) {
         clearActiveDraws();
         return true;
     }
@@ -179,8 +179,8 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
         clearActiveDraws(false);
         return false;
     }
-    const std::uint32_t triangleCount = stageRockFormationTilesToMappedBuffers(
-        visibleMeshes, mappedVertices, mappedIndices, useSixteenBitIndices, activeDrawBatches_);
+    const std::uint32_t triangleCount = stageRockFormationResidentTilesToMappedBuffers(
+        residentMeshes, radiusMeters, mappedVertices, mappedIndices, useSixteenBitIndices, uploadedTileBatches_);
     SDL_UnmapGPUTransferBuffer(device_, vertexTransferBuffer_);
     SDL_UnmapGPUTransferBuffer(device_, indexTransferBuffer_);
 
@@ -191,12 +191,13 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
     }
 
     useSixteenBitIndices_ = useSixteenBitIndices;
-    visibleTileCount_ = visibleMeshes.size();
     uploadedTriangleCount_ = triangleCount;
     uploadedGeometryBytesOut += static_cast<std::size_t>(vertexByteCount) + static_cast<std::size_t>(indexByteCount);
-    pendingUploadedMeshes_ = std::move(visibleMeshes);
+    pendingUploadedMeshes_ = std::move(residentMeshes);
     hasPendingGpuUpload_ = true;
     hasCommittedGpuUpload_ = false;
+    collectVisibleRockFormationDrawBatches(uploadedTileBatches_, frustum, view.eyeMeters, activeDrawBatches_,
+                                           visibleTileCount_);
     return true;
 }
 

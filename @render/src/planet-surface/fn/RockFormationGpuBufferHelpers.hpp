@@ -2,13 +2,33 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
+#include "planet-surface/fn/PackRockFormationGpuVertices.hpp"
+#include "planet-surface/fn/SelectVisibleRockFormationTiles.hpp"
+#include "planet-surface/schema/RockFormationTileDrawBatch.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+#include <memory>
+#include <span>
+#include <vector>
 
 namespace derivean::render::world {
+
+// Per-resident-tile bounding box and indexed GPU draw slice enabling zero-upload draw-time frustum culling.
+struct RockFormationUploadedTileBatch {
+    glm::dvec3 boxCenterMeters{};
+    glm::dvec3 boxHalfExtentsMeters{};
+    glm::vec4 geologicalStructure{};
+    std::uint32_t baseVertexOffset = 0U;
+    std::uint32_t firstIndex = 0U;
+    std::uint32_t indexCount = 0U;
+};
 
 // Acquires the reversed-Z opaque 3D rock-formation pipeline reusing PlanetSurface.frag directly (zero fragment cheat).
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireRockFormationGraphicsPipeline(
@@ -76,6 +96,105 @@ namespace derivean::render::world {
     SDL_UploadToGPUBuffer(copyPass, &indexSource, &indexDestination, true);
     SDL_EndGPUCopyPass(copyPass);
     return true;
+}
+
+// Packs all resident in-range rock-formation tiles into mapped GPU vertex and index transfer buffers, recording one
+// frustum-cullable slice per tile while sharing uint16 baseVertexOffset across consecutive same-structure tiles so
+// adjacent visible tiles coalesce back into minimal indexed draws at draw time.
+[[nodiscard]] inline std::uint32_t stageRockFormationResidentTilesToMappedBuffers(
+    std::span<const std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>> residentMeshes,
+    double radiusMeters, glm::vec4* mappedVertices, void* mappedIndicesRaw, bool useSixteenBitIndices,
+    std::vector<RockFormationUploadedTileBatch>& uploadedTileBatchesOut) {
+    uploadedTileBatchesOut.clear();
+    uploadedTileBatchesOut.reserve(residentMeshes.size());
+    std::uint32_t vertexCursor = 0U;
+    std::uint32_t indexCursor = 0U;
+    std::uint32_t groupBaseVertexOffset = 0U;
+    std::uint32_t groupVertexCount = 0U;
+    glm::vec4 groupGeologicalStructure{};
+    bool hasActiveSixteenBitGroup = false;
+    auto* mappedSixteenBitIndices = useSixteenBitIndices ? static_cast<std::uint16_t*>(mappedIndicesRaw) : nullptr;
+    auto* mappedThirtyTwoBitIndices = useSixteenBitIndices ? nullptr : static_cast<std::uint32_t*>(mappedIndicesRaw);
+
+    for (const auto& mesh : residentMeshes) {
+        const auto meshVertexCount = static_cast<std::uint32_t>(mesh->chartPositionsMeters.size());
+        const auto meshIndexCount = static_cast<std::uint32_t>(mesh->triangleIndices.size());
+        packRockFormationTileGpuVertices(*mesh, mappedVertices + static_cast<std::size_t>(vertexCursor) *
+                                                                     wordsPerRockFormationGpuVertex);
+        const glm::vec4 packedStructure = packRockFormationTileGeologicalStructure(*mesh);
+        std::uint32_t tileBaseVertexOffset = 0U;
+        if (useSixteenBitIndices) {
+            const bool canShareGroup =
+                hasActiveSixteenBitGroup &&
+                std::memcmp(&groupGeologicalStructure, &packedStructure, sizeof(glm::vec4)) == 0 &&
+                (groupVertexCount + meshVertexCount <= 65'535U);
+            if (!canShareGroup) {
+                groupBaseVertexOffset = vertexCursor;
+                groupVertexCount = 0U;
+                groupGeologicalStructure = packedStructure;
+                hasActiveSixteenBitGroup = true;
+            }
+            tileBaseVertexOffset = groupBaseVertexOffset;
+            for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
+                mappedSixteenBitIndices[indexCursor + offset] =
+                    static_cast<std::uint16_t>(groupVertexCount + mesh->triangleIndices[offset]);
+            }
+            groupVertexCount += meshVertexCount;
+        } else {
+            for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
+                mappedThirtyTwoBitIndices[indexCursor + offset] = vertexCursor + mesh->triangleIndices[offset];
+            }
+        }
+
+        glm::dvec3 boxCenterMeters{};
+        glm::dvec3 boxHalfExtentsMeters{};
+        computeRockFormationResidentTileBounds(radiusMeters, *mesh, boxCenterMeters, boxHalfExtentsMeters);
+        uploadedTileBatchesOut.push_back(RockFormationUploadedTileBatch{
+            .boxCenterMeters = boxCenterMeters,
+            .boxHalfExtentsMeters = boxHalfExtentsMeters,
+            .geologicalStructure = packedStructure,
+            .baseVertexOffset = tileBaseVertexOffset,
+            .firstIndex = indexCursor,
+            .indexCount = meshIndexCount,
+        });
+        vertexCursor += meshVertexCount;
+        indexCursor += meshIndexCount;
+    }
+    return indexCursor / 3U;
+}
+
+// Frustum-culls uploaded resident tiles for the active camera view and coalesces adjacent visible tiles sharing
+// identical geologicalStructure and baseVertexOffset into single indexed draw calls.
+inline void collectVisibleRockFormationDrawBatches(std::span<const RockFormationUploadedTileBatch> uploadedTileBatches,
+                                                   const RockFormationFrustumPlanes& frustum,
+                                                   const glm::dvec3& eyeMeters,
+                                                   std::vector<RockFormationTileDrawBatch>& activeDrawBatchesOut,
+                                                   std::size_t& visibleTileCountOut) {
+    activeDrawBatchesOut.clear();
+    visibleTileCountOut = 0U;
+    for (const RockFormationUploadedTileBatch& tileBatch : uploadedTileBatches) {
+        if (!isRockFormationBoxInFrustum(frustum, eyeMeters, tileBatch.boxCenterMeters,
+                                         tileBatch.boxHalfExtentsMeters)) {
+            continue;
+        }
+        ++visibleTileCountOut;
+        const bool canMergeWithPrevious =
+            !activeDrawBatchesOut.empty() &&
+            activeDrawBatchesOut.back().baseVertexOffset == tileBatch.baseVertexOffset &&
+            activeDrawBatchesOut.back().firstIndex + activeDrawBatchesOut.back().indexCount == tileBatch.firstIndex &&
+            std::memcmp(&activeDrawBatchesOut.back().geologicalStructure, &tileBatch.geologicalStructure,
+                        sizeof(glm::vec4)) == 0;
+        if (canMergeWithPrevious) {
+            activeDrawBatchesOut.back().indexCount += tileBatch.indexCount;
+        } else {
+            activeDrawBatchesOut.push_back(RockFormationTileDrawBatch{
+                .geologicalStructure = tileBatch.geologicalStructure,
+                .baseVertexOffset = tileBatch.baseVertexOffset,
+                .firstIndex = tileBatch.firstIndex,
+                .indexCount = tileBatch.indexCount,
+            });
+        }
+    }
 }
 
 } // namespace derivean::render::world

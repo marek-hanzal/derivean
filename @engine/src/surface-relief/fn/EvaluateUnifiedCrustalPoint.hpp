@@ -20,6 +20,7 @@ struct UnifiedCrustalPointEvaluation {
     ImpactCraterOpticalState impactCraterOptical{};
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
     SurfaceOpticalProperties opticalProperties{};
+    SurfaceMaterialLayerStack layerStack{};
 };
 
 // Direct linear barycentric evaluation of authoritative 2D column elevation, skin temperature, and matte rock albedo.
@@ -32,6 +33,7 @@ struct UnifiedCrustalPointEvaluation {
                                  barycentricWeights[2] * vertexElevations[2];
     evaluation.effectiveTemperatureKelvin = surfaceTemperatureKelvin;
     evaluation.matteAlbedoRgb = fallbackAlbedo;
+    evaluation.layerStack.mineralSubstrateAlbedoRgb = fallbackAlbedo;
     return evaluation;
 }
 

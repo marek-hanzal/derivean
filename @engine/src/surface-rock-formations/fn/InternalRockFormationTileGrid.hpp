@@ -16,9 +16,10 @@
 
 namespace derivean::engine::surfaceRockFormations::detail {
 
-// Exact divisor of rockFormationTileSizeMeters (16 m / 2 m = 8 intervals) with 1 extra 2 m border ring on every side
-// (11 x 11 = 121 nodes covering [-2 m, +18 m]) so adjacent tiles share bit-identical basal nodes around every seam.
-inline constexpr double rockFormationBasalGridSpacingMeters = 2.0;
+// Exact power-of-two divisor of rockFormationTileSizeMeters (16 m / 1 m = 16 intervals) with at least 1 extra 1 m
+// border ring on every side (19 x 19 = 361 nodes covering [-1 m, +17 m] for LOD0/LOD1) so rock bases track curved
+// hillslopes tightly while adjacent tiles share bit-identical basal nodes across every seam.
+inline constexpr double rockFormationBasalGridSpacingMeters = 1.0;
 
 struct RockFormationBasalGeometrySample {
     double floorElevationMeters = 0.0;
@@ -62,7 +63,8 @@ struct RockFormationBasalColumnGrid {
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 tileOriginChartMeters, double opticalFilterWidthMeters,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters);
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    double horizontalGhostMarginMeters = rockFormationBasalGridSpacingMeters);
 
 [[nodiscard]] RockFormationBasalGeometrySample interpolateRockFormationBasalGeometry(
     const RockFormationBasalColumnGrid& grid, glm::dvec2 chartPositionMeters) noexcept;

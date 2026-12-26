@@ -141,7 +141,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                                             channelActivation * rawDepthHead.slope};
             const DualScalar activeDepth{depthHead.value, depthHead.slope * gradient};
 
-            const auto hillslope = evaluateVegetatedHillslopeSmoothingContext(process);
+            const auto hillslope = evaluateVegetatedHillslopeSmoothingContext(process, 0.0, 0.0, unaggradedWallSlope);
             const DualScalar trunkProfile =
                 evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial, hillslope.valleyShoulderRoundingWeight);
             const double tributaryRegimeGate = std::clamp(
@@ -154,9 +154,9 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                 stratigraphy.confluenceCosine, stratigraphy.confluenceSine, seed, sideDistance,
                 hillslope.valleyShoulderRoundingWeight);
 
-            const DualScalar gully =
-                evaluateFluvialHillslopeGully(meander, power, depthHead, activeDepth, profile, gradient, regionalSlope,
-                                              aridClimate, glacial, hillslope.badlandGullyRetention, seed);
+            const DualScalar gully = evaluateFluvialHillslopeGully(meander, power, depthHead, activeDepth, profile,
+                                                                   aridRatio, gradient, regionalSlope, aridClimate,
+                                                                   glacial, hillslope.badlandGullyRetention, seed);
             DualScalar rawIncision = (profile.value < 1.0 ? activeDepth * (1.0 - profile) : DualScalar{}) + gully;
 
             if (rawIncision.value > 0.0) {

@@ -71,13 +71,21 @@ struct TectonicComponentContribution {
     const double angularWeight = hillslope.soilMantleSmoothingWeight > 0.0
                                      ? (tectonicRidgeAngularWeight * hillslope.orogenRidgeAngularBlendScale)
                                      : tectonicRidgeAngularWeight;
+    // Tighter C-infinity ridge crease on bare un-vegetated / glaciated bedrock; rounded on soil-mantled rolling hills.
+    const double bareCreaseFloor =
+        tectonicRidgeBareCreaseFloor - tectonicRidgeGlacierCreaseTightening * glacierSharpening;
+    const double ridgeCreaseFloor =
+        hillslope.soilMantleSmoothingWeight > 0.0
+            ? (bareCreaseFloor + (tectonicRidgeCreaseFloor - bareCreaseFloor) * hillslope.soilMantleSmoothingWeight)
+            : bareCreaseFloor;
     const double decayRate = tectonicRidgeExponentialScale * std::sqrt(sharpness);
     const auto& primary = tectonicOrogenOctaves[0U];
     const ScalarTangentGradient baseZero = evaluateStrikeAlignedNoise(
         frame.worldPoint, primary.wavelengthMeters * wavelengthScale,
         primary.inverseWavelengthMeters * inverseWavelengthScale, frame.strikeAxis, frame.effectiveCoherence,
         frame.effectiveCoherenceGradient, frame.seed ^ primary.seedSalt);
-    const ScalarTangentGradient ridgeZero = evaluateSmoothRidge(baseZero, sharpness, decayRate, angularWeight);
+    const ScalarTangentGradient ridgeZero =
+        evaluateSmoothRidge(baseZero, sharpness, decayRate, angularWeight, ridgeCreaseFloor);
     const double primaryAmplitude = primary.amplitudeMeters * effectiveCompetence;
     double massifHeightMeters = primaryAmplitude * ridgeZero.value;
     glm::dvec2 massifHeightGradient = primaryAmplitude * ridgeZero.gradientEastNorth;
@@ -106,7 +114,8 @@ struct TectonicComponentContribution {
                                                    frame.strikeAxis, frame.effectiveCoherence,
                                                    frame.effectiveCoherenceGradient, frame.seed ^ octave.seedSalt)
                 : evaluateProjectedQuinticNoise(position, scaledInverseWavelength, frame.seed ^ octave.seedSalt);
-        const ScalarTangentGradient ridge = evaluateSmoothRidge(signal, sharpness, decayRate, angularWeight);
+        const ScalarTangentGradient ridge =
+            evaluateSmoothRidge(signal, sharpness, decayRate, angularWeight, ridgeCreaseFloor);
         const double hillslopeRetention = index == 1U ? hillslope.orogenMesoSubRidgeRetention
                                                       : (index == 2U ? hillslope.orogenMediumSubRidgeRetention
                                                                      : hillslope.orogenFineSubRidgeRetention);
@@ -145,10 +154,16 @@ struct TectonicComponentContribution {
                                              .activity = activity,
                                              .activityMask = {activity, activityGradient}};
     };
-    const ScalarTangentGradient signalZero = evaluateStrikeAlignedNoise(
-        frame.worldPoint, descriptor.primaryWavelengthMeters, descriptor.primaryInverseWavelengthMeters,
-        frame.strikeAxis, frame.effectiveCoherence, frame.effectiveCoherenceGradient,
-        frame.seed ^ descriptor.primarySeedSalt);
+    const ScalarTangentGradient signalZero =
+        descriptor.useFourTapPrimaryStrike
+            ? evaluateStrikeAlignedNoise(frame.worldPoint, descriptor.primaryWavelengthMeters,
+                                         descriptor.primaryInverseWavelengthMeters, frame.strikeAxis,
+                                         frame.effectiveCoherence, frame.effectiveCoherenceGradient,
+                                         frame.seed ^ descriptor.primarySeedSalt)
+            : evaluateTwoTapStrikeAlignedNoise(frame.worldPoint, descriptor.primaryWavelengthMeters,
+                                               descriptor.primaryInverseWavelengthMeters, frame.strikeAxis,
+                                               frame.effectiveCoherence, frame.effectiveCoherenceGradient,
+                                               frame.seed ^ descriptor.primarySeedSalt);
     const TectonicComponentContribution stepZero = evaluateStep(signalZero, descriptor.primaryStepSteepness);
     const double warpScale = descriptor.secondaryWarpRatio * descriptor.secondaryWavelengthMeters;
     const SphericalTangentVector positionOne =
@@ -182,11 +197,34 @@ struct TectonicComponentContribution {
             .activityMask = stepZero.activityMask};
 }
 
-[[nodiscard]] inline TectonicComponentContribution evaluateAngularRockCrags(const SphericalTangentVector& worldPoint,
-                                                                            double amplitudeMeters,
-                                                                            std::uint64_t seed) noexcept {
-    const ScalarTangentGradient signal =
-        evaluateProjectedQuinticNoise(worldPoint, tectonicCragInverseWavelengthMeters, seed ^ tectonicCragSeedSalt);
+[[nodiscard]] inline TectonicComponentContribution evaluateSecondaryStrikeFracturedCragRib(
+    const TectonicLocalFrame& frame, const ScalarTangentGradient& primarySignal,
+    double secondaryAmplitudeMeters) noexcept {
+    const double cuestaWarpMeters = tectonicSecondaryCragPolarityWarpRatio * tectonicSecondaryCragWavelengthMeters;
+    const SphericalTangentVector ribPosition =
+        offsetSpatialPoint(frame.worldPoint, frame.polarityVector, cuestaWarpMeters * primarySignal.value,
+                           cuestaWarpMeters * primarySignal.gradientEastNorth);
+    const ScalarTangentGradient signal = evaluateTwoTapStrikeAlignedNoise(
+        ribPosition, tectonicSecondaryCragWavelengthMeters, tectonicSecondaryCragInverseWavelengthMeters,
+        frame.strikeAxis, frame.effectiveCoherence, frame.effectiveCoherenceGradient,
+        frame.seed ^ tectonicSecondaryCragSeedSalt);
+    const double creaseRoot = std::sqrt(signal.value * signal.value + tectonicSecondaryCragCreaseFloorSquared);
+    const double creaseValue = (1.0 - creaseRoot) - tectonicSecondaryCragMeanOffset;
+    const double creaseSlope = -signal.value / creaseRoot;
+    const double bevelDenominator = 1.0 + 5.0 * signal.value * signal.value;
+    const double inverseBevelRoot = 1.0 / std::sqrt(bevelDenominator);
+    const double bevelValue = tectonicSecondaryCragCuestaBevelWeight * signal.value * inverseBevelRoot;
+    const double bevelSlope = tectonicSecondaryCragCuestaBevelWeight * inverseBevelRoot / bevelDenominator;
+    return {.elevationMeters = secondaryAmplitudeMeters * (creaseValue + bevelValue),
+            .gradientEastNorth = (secondaryAmplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
+            .activity = clampTectonicUnit(1.0 - creaseRoot)};
+}
+
+[[nodiscard]] inline TectonicComponentContribution evaluateAngularRockCrags(
+    const TectonicLocalFrame& frame, double primaryAmplitudeMeters, double secondaryAmplitudeMeters,
+    double secondaryRibGateValue, glm::dvec2 secondaryRibGateGradient) noexcept {
+    const ScalarTangentGradient signal = evaluateProjectedQuinticNoise(
+        frame.worldPoint, tectonicCragInverseWavelengthMeters, frame.seed ^ tectonicCragSeedSalt);
     const double creaseRoot = std::sqrt(signal.value * signal.value + tectonicCragCreaseFloorSquared);
     const double creaseValue = (1.0 - creaseRoot) - tectonicCragMeanOffset;
     const double creaseSlope = -signal.value / creaseRoot;
@@ -194,9 +232,18 @@ struct TectonicComponentContribution {
     const double inverseBevelRoot = 1.0 / std::sqrt(bevelDenominator);
     const double bevelValue = tectonicCragFacetBevelWeight * signal.value * inverseBevelRoot;
     const double bevelSlope = tectonicCragFacetBevelWeight * inverseBevelRoot / bevelDenominator;
-    return {.elevationMeters = amplitudeMeters * (creaseValue + bevelValue),
-            .gradientEastNorth = (amplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth,
-            .activity = clampTectonicUnit(1.0 - creaseRoot)};
+    double elevationMeters = primaryAmplitudeMeters * (creaseValue + bevelValue);
+    glm::dvec2 gradientEastNorth = (primaryAmplitudeMeters * (creaseSlope + bevelSlope)) * signal.gradientEastNorth;
+    double activity = clampTectonicUnit(1.0 - creaseRoot);
+    if (secondaryRibGateValue > 0.0 && secondaryAmplitudeMeters > 0.0) {
+        const TectonicComponentContribution rib =
+            evaluateSecondaryStrikeFracturedCragRib(frame, signal, secondaryAmplitudeMeters);
+        elevationMeters += secondaryRibGateValue * rib.elevationMeters;
+        gradientEastNorth +=
+            secondaryRibGateValue * rib.gradientEastNorth + rib.elevationMeters * secondaryRibGateGradient;
+        activity = std::max(activity, secondaryRibGateValue * rib.activity);
+    }
+    return {.elevationMeters = elevationMeters, .gradientEastNorth = gradientEastNorth, .activity = activity};
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

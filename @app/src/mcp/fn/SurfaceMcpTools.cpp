@@ -130,6 +130,12 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
             return result;
         }
     }
+    if (arguments.contains("waterRenderingVisible")) {
+        if (auto result = planet.setSurfaceWaterRenderingVisible(arguments.at("waterRenderingVisible").get<bool>());
+            !result) {
+            return result;
+        }
+    }
     if (arguments.contains("liveTimePlaying")) {
         if (auto result = planet.setSurfaceLiveTimePlaying(arguments.at("liveTimePlaying").get<bool>()); !result) {
             return result;

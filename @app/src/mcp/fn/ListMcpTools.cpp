@@ -175,6 +175,7 @@ json definitions() {
          {"teleportLatitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
          {"teleportLongitudeDegrees", number},
          {"flatMap", boolean},
+         {"waterRenderingVisible", boolean},
          {"flashlightMode", flashlightMode},
          {"liveTimePlaying", boolean},
          {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},

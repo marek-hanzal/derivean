@@ -23,8 +23,12 @@ int main(int argumentCount, char** argumentValues) {
         return 1;
     }
 
+    const bool terrainAuditMode = onlySuite && std::strcmp(onlySuite, "terrain-visual-audit") == 0;
+    const int hiddenWidth = terrainAuditMode ? 1280 : 640;
+    const int hiddenHeight = terrainAuditMode ? 720 : 360;
     SDL_Window* hiddenWindow =
-        offscreenOnly ? nullptr : SDL_CreateWindow("DeRivean GPU Test Suite", 640, 360, SDL_WINDOW_HIDDEN);
+        offscreenOnly ? nullptr
+                      : SDL_CreateWindow("DeRivean GPU Test Suite", hiddenWidth, hiddenHeight, SDL_WINDOW_HIDDEN);
     if (!offscreenOnly && hiddenWindow == nullptr) {
         std::fprintf(stderr, "[test-gpu] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();

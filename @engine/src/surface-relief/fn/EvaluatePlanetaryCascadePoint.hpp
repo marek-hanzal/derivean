@@ -147,7 +147,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 relief.referenceRadiusMeters, relief.planetSeed, evaluationInOut.elevationMeters,
                 macroBaseElevationMeters, static_cast<double>(surfaceTemperatureKelvin), filterWidthMeters,
                 evaluationInOut.matteAlbedoRgb, &evaluationInOut.opticalProperties, activeProcessSample,
-                landformEvaluation.combinedSlopeMagnitude, landformEvaluation.applied ? &landformEvaluation : nullptr);
+                landformEvaluation.combinedSlopeMagnitude, landformEvaluation.applied ? &landformEvaluation : nullptr,
+                &evaluationInOut.layerStack);
         }
     }
     bool skipAbyssalBasaltCrust =

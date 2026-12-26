@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/fn/RockFormationGpuBufferHelpers.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/RockFormationTileDrawBatch.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -29,7 +30,7 @@ namespace world {
 // towers, and coastal sea arches), shading directly through PlanetSurface.frag with zero cost outside active provinces.
 class RockFormationRenderer final {
   public:
-    static constexpr std::size_t maximumResidentCachedTiles = 512U;
+    static constexpr std::size_t maximumResidentCachedTiles = 1536U;
 
     RockFormationRenderer() = default;
     ~RockFormationRenderer();
@@ -85,6 +86,7 @@ class RockFormationRenderer final {
 
     engine::surfaceRockFormations::RockFormationMeshCache meshCache_{maximumResidentCachedTiles};
     std::vector<engine::surfaceRockFormations::RockFormationTileKey> requestedTileKeys_;
+    std::vector<RockFormationUploadedTileBatch> uploadedTileBatches_;
     std::vector<RockFormationTileDrawBatch> activeDrawBatches_;
     std::vector<std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>> committedUploadedMeshes_;
     std::vector<std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>> pendingUploadedMeshes_;

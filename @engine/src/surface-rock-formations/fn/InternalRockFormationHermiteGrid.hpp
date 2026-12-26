@@ -85,11 +85,13 @@ namespace derivean::engine::surfaceRockFormations::detail {
         const std::size_t endSlot = static_cast<std::size_t>(endZ) * cornerCountX + endX;
         const PreparedRockFormationColumn& startColumn = columns[startSlot];
         const PreparedRockFormationColumn& endColumn = columns[endSlot];
-        const bool activeStateDisagrees =
-            startColumn.sandstoneActive != endColumn.sandstoneActive ||
-            startColumn.karstActive != endColumn.karstActive ||
-            startColumn.seaCliffActive != endColumn.seaCliffActive ||
-            (!startColumn.sandstoneActive && !startColumn.karstActive && !startColumn.seaCliffActive);
+        const bool activeStateDisagrees = startColumn.sandstoneActive != endColumn.sandstoneActive ||
+                                          startColumn.karstActive != endColumn.karstActive ||
+                                          startColumn.seaCliffActive != endColumn.seaCliffActive ||
+                                          startColumn.alpineCragActive != endColumn.alpineCragActive ||
+                                          startColumn.escarpmentLedgeActive != endColumn.escarpmentLedgeActive ||
+                                          startColumn.bedrockOutcropTorActive != endColumn.bedrockOutcropTorActive ||
+                                          !startColumn.hasAnyActiveRegime();
         if (activeStateDisagrees) {
             return dualContouring::detail::sampleSingleHermiteEdgeCrossing(
                 computeCornerPositionMeters(specification, startX, startY, startZ),

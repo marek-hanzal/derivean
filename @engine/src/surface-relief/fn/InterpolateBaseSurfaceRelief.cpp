@@ -94,6 +94,8 @@ namespace {
     }
     sample.opticalProperties =
         sanitizeSurfaceOpticalProperties(sample.opticalProperties, sample.surfaceTemperatureKelvin);
+    sample.layerStack.mineralSubstrateAlbedoRgb = sample.matteAlbedoRgb;
+    sample.layerStack.snowBlanketFraction = sample.opticalProperties.snowIceCover;
     return sample;
 }
 
@@ -118,6 +120,7 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
     sample.oceanSurfaceDecomposition = evaluated.oceanSurfaceDecomposition;
     sample.opticalProperties =
         sanitizeSurfaceOpticalProperties(evaluated.opticalProperties, sample.surfaceTemperatureKelvin);
+    sample.layerStack = evaluated.layerStack;
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =

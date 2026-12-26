@@ -75,25 +75,32 @@ using RockFormationFrustumPlanes = std::array<glm::dvec3, 5U>;
     return true;
 }
 
+inline void computeRockFormationResidentTileBounds(double radiusMeters,
+                                                   const engine::surfaceRockFormations::RockFormationTileMesh& tileMesh,
+                                                   glm::dvec3& boxCenterMetersOut,
+                                                   glm::dvec3& boxHalfExtentsMetersOut) noexcept {
+    using namespace engine::surfaceRockFormations;
+    const glm::dvec2 tileCenterChart = tileMesh.tileOriginChartMeters + glm::dvec2{0.5 * rockFormationTileSizeMeters};
+    const double centerElevationMeters = 0.5 * (tileMesh.minimumElevationMeters + tileMesh.maximumElevationMeters);
+    const double verticalHalfExtentMeters =
+        std::max(1.0, 0.5 * (tileMesh.maximumElevationMeters - tileMesh.minimumElevationMeters) + 1.0);
+    boxCenterMetersOut = engine::surfaceExplorer::projectSurfaceChart(tileCenterChart, radiusMeters) +
+                         engine::surfaceExplorer::surfaceChartUp(tileCenterChart, radiusMeters) * centerElevationMeters;
+    boxHalfExtentsMetersOut = {0.5 * rockFormationTileSizeMeters + 1.0, verticalHalfExtentMeters,
+                               0.5 * rockFormationTileSizeMeters + 1.0};
+}
+
 [[nodiscard]] inline bool isRockFormationResidentTileInFrustum(
     const RockFormationFrustumPlanes& frustum, const glm::dvec3& eyeMeters, double radiusMeters,
     const engine::surfaceRockFormations::RockFormationTileMesh& tileMesh) noexcept {
-    using namespace engine::surfaceRockFormations;
-    const glm::dvec2 tileCenterChart = tileMesh.tileOriginChartMeters + glm::dvec2{0.5 * rockFormationTileSizeMeters};
-    const double boxCenterElevationMeters =
-        0.5 * ((tileMesh.minimumElevationMeters - 1.0) + (tileMesh.maximumElevationMeters + 1.0));
-    const double boxVerticalHalfExtentMeters =
-        std::max(1.0, 0.5 * ((tileMesh.maximumElevationMeters + 1.0) - (tileMesh.minimumElevationMeters - 1.0)));
-    const glm::dvec3 boxCenterMeters =
-        engine::surfaceExplorer::projectSurfaceChart(tileCenterChart, radiusMeters) +
-        engine::surfaceExplorer::surfaceChartUp(tileCenterChart, radiusMeters) * boxCenterElevationMeters;
-    return isRockFormationBoxInFrustum(frustum, eyeMeters, boxCenterMeters,
-                                       {0.5 * rockFormationTileSizeMeters + 1.0, boxVerticalHalfExtentMeters,
-                                        0.5 * rockFormationTileSizeMeters + 1.0});
+    glm::dvec3 boxCenterMeters{};
+    glm::dvec3 boxHalfExtentsMeters{};
+    computeRockFormationResidentTileBounds(radiusMeters, tileMesh, boxCenterMeters, boxHalfExtentsMeters);
+    return isRockFormationBoxInFrustum(frustum, eyeMeters, boxCenterMeters, boxHalfExtentsMeters);
 }
 
-// Selects visible active 16 m rock-formation tile keys sorted nearest-first within 256 m (LOD0 <= 96 m, LOD1 <= 256 m).
-// Rejects inactive provinces across the full 512 m window in O(1) (~50 ns) via geodesic Delaunay triangle convexity.
+// Selects active 16 m rock-formation tile keys nearest-first within active LOD range. Resident in-range tiles stay
+// selected across camera rotations for zero-upload draw-time culling; unbuilt tiles frustum-cull before building.
 inline void selectVisibleRockFormationTileKeys(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     double radiusMeters, double aspectRatio, double tangentHalfVerticalFieldOfView,
@@ -167,7 +174,6 @@ inline void selectVisibleRockFormationTileKeys(
 
     const RockFormationFrustumPlanes frustum =
         buildRockFormationFrustumPlanes(view, tangentHalfVerticalFieldOfView, aspectRatio);
-
     const int centerTileIndexX = static_cast<int>(std::floor(explorer.chartMeters.x / rockFormationTileSizeMeters));
     const int centerTileIndexZ = static_cast<int>(std::floor(explorer.chartMeters.y / rockFormationTileSizeMeters));
     const int searchRadiusTiles = static_cast<int>(std::ceil(maximumDistanceMeters / rockFormationTileSizeMeters));
@@ -178,8 +184,7 @@ inline void selectVisibleRockFormationTileKeys(
     };
 
     std::vector<CandidateTile> candidates;
-    candidates.reserve(256U);
-
+    candidates.reserve(512U);
     const double maximumDistanceSquared = maximumDistanceMeters * maximumDistanceMeters;
     const double levelOfDetailZeroSquared =
         rockFormationLevelOfDetailZeroMaximumDistanceMeters * rockFormationLevelOfDetailZeroMaximumDistanceMeters;
@@ -190,8 +195,8 @@ inline void selectVisibleRockFormationTileKeys(
         for (int offsetX = -searchRadiusTiles; offsetX <= searchRadiusTiles; ++offsetX) {
             const int tileIndexX = centerTileIndexX + offsetX;
             const double originX = static_cast<double>(tileIndexX) * rockFormationTileSizeMeters;
-            const double centerX = originX + 0.5 * rockFormationTileSizeMeters;
-            const glm::dvec2 deltaHorizontal = glm::dvec2{centerX, centerZ} - explorer.chartMeters;
+            const glm::dvec2 tileCenterChart{originX + 0.5 * rockFormationTileSizeMeters, centerZ};
+            const glm::dvec2 deltaHorizontal = tileCenterChart - explorer.chartMeters;
             const double distanceThreeDimensionalSquared =
                 glm::dot(deltaHorizontal, deltaHorizontal) + altitudeAboveGroundMeters * altitudeAboveGroundMeters;
             if (distanceThreeDimensionalSquared > maximumDistanceSquared) {
@@ -204,12 +209,7 @@ inline void selectVisibleRockFormationTileKeys(
             if (residentTile && !residentTile->hasGeometry()) {
                 continue;
             }
-            if (residentTile) {
-                if (!isRockFormationResidentTileInFrustum(frustum, view.eyeMeters, radiusMeters, *residentTile)) {
-                    continue;
-                }
-            } else {
-                const glm::dvec2 tileCenterChart{centerX, centerZ};
+            if (!residentTile) {
                 const glm::dvec2 slope = tileCenterChart / radiusMeters;
                 double localCenterElevationMeters = 0.0;
                 static_cast<void>(samplePlanetarySurfaceWithHint(

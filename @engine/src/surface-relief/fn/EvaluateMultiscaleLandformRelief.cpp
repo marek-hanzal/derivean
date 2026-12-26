@@ -136,8 +136,11 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     const glm::dvec2 finalGradientEastNorth =
         preCoastalGradientEastNorth + glm::dvec2{coastalAeolian.gradientEast, coastalAeolian.gradientNorth};
 
+    const double localTerrainSlope =
+        std::max(glm::length(preFluvialGradientEastNorth), glm::length(finalGradientEastNorth));
     const double vegetatedMantleSmoothing =
-        evaluateVegetatedHillslopeSmoothingContext(processSample, static_cast<double>(fluvial.canyonWallExposure))
+        evaluateVegetatedHillslopeSmoothingContext(processSample, static_cast<double>(fluvial.canyonWallExposure), 0.0,
+                                                   localTerrainSlope)
             .soilMantleSmoothingWeight;
     const float tectonicOpticalRetention = static_cast<float>(std::clamp(
         burialScale * (1.0 - fluvial.appliedAggradationWeight) * (1.0 - 0.50 * vegetatedMantleSmoothing), 0.0, 1.0));

@@ -45,7 +45,7 @@ namespace derivean::render::world {
     const float slopeSum = slopeBackward + slopeForward;
     const float slopeHarmonic =
         (slopeProduct > 0.0f && std::abs(slopeSum) > 1.0e-6f) ? ((2.0f * slopeProduct) / slopeSum) : 0.0f;
-    return slopeCentral + (0.55f * kinkWeight) * (slopeHarmonic - slopeCentral);
+    return slopeCentral + (0.84f * kinkWeight) * (slopeHarmonic - slopeCentral);
 }
 
 // Mirrors SurfaceHeightfieldVertex.slang evaluateHeightfieldCornerNormal using the 5-point cardinal stencil.

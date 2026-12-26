@@ -72,15 +72,19 @@ RockFormationBasalColumnGrid sampleRockFormationBasalColumnGrid(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 tileOriginChartMeters, double opticalFilterWidthMeters,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) {
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    double horizontalGhostMarginMeters) {
     RockFormationBasalColumnGrid grid{};
     constexpr double spacingMeters = rockFormationBasalGridSpacingMeters;
     const auto interiorIntervals =
         static_cast<std::uint32_t>(std::llround(rockFormationTileSizeMeters / spacingMeters));
-    grid.gridOriginChartMeters = tileOriginChartMeters - glm::dvec2{spacingMeters, spacingMeters};
+    const auto borderRings = static_cast<std::uint32_t>(
+        std::max(1.0, std::ceil(std::max(horizontalGhostMarginMeters, spacingMeters) / spacingMeters)));
+    const double borderExtentMeters = static_cast<double>(borderRings) * spacingMeters;
+    grid.gridOriginChartMeters = tileOriginChartMeters - glm::dvec2{borderExtentMeters, borderExtentMeters};
     grid.nodeSpacingMeters = spacingMeters;
-    grid.nodeCountX = interiorIntervals + 3U;
-    grid.nodeCountZ = interiorIntervals + 3U;
+    grid.nodeCountX = interiorIntervals + 2U * borderRings + 1U;
+    grid.nodeCountZ = interiorIntervals + 2U * borderRings + 1U;
     grid.nodes.resize(static_cast<std::size_t>(grid.nodeCountX) * static_cast<std::size_t>(grid.nodeCountZ));
 
     const std::uint32_t centerNodeX = grid.nodeCountX / 2U;
@@ -166,19 +170,29 @@ RockFormationBasalGeometrySample interpolateRockFormationBasalGeometry(const Roc
         ((1.0 - stencil.fractionZ) * (floor10 - floor00) + stencil.fractionZ * (floor11 - floor01)) * inverseSpacing;
     output.floorSlopeSouth =
         ((1.0 - stencil.fractionX) * (floor01 - floor00) + stencil.fractionX * (floor11 - floor10)) * inverseSpacing;
-    output.provinceWeights.sandstoneRockCityWeight = stencil.blend([](const auto& node) noexcept {
+    auto& weights = output.provinceWeights;
+    weights.sandstoneRockCityWeight = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.sandstoneRockCityWeight;
     });
-    output.provinceWeights.karstTowerWeight = stencil.blend([](const auto& node) noexcept {
+    weights.karstTowerWeight = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.karstTowerWeight;
     });
-    output.provinceWeights.seaCliffArchWeight = stencil.blend([](const auto& node) noexcept {
+    weights.seaCliffArchWeight = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.seaCliffArchWeight;
     });
-    output.provinceWeights.maximumFormationHeightMeters = stencil.blend([](const auto& node) noexcept {
+    weights.alpineCragWeight = stencil.blend([](const auto& node) noexcept {
+        return node.provinceWeights.alpineCragWeight;
+    });
+    weights.escarpmentLedgeWeight = stencil.blend([](const auto& node) noexcept {
+        return node.provinceWeights.escarpmentLedgeWeight;
+    });
+    weights.bedrockOutcropTorWeight = stencil.blend([](const auto& node) noexcept {
+        return node.provinceWeights.bedrockOutcropTorWeight;
+    });
+    weights.maximumFormationHeightMeters = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.maximumFormationHeightMeters;
     });
-    output.provinceWeights.waterSurfaceElevationMeters = stencil.blend([](const auto& node) noexcept {
+    weights.waterSurfaceElevationMeters = stencil.blend([](const auto& node) noexcept {
         return node.provinceWeights.waterSurfaceElevationMeters;
     });
     const glm::dvec2 baseStrike = stencil.corner00->strikeAxisChart;

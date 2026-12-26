@@ -27,10 +27,16 @@ inline void evaluateRockFormationCliffOptics(const surfaceExplorer::PlanetarySur
     }
     surfaceExplorer::MultiscaleLandformEvaluation cliffLandform = pointContext.landformEvaluation;
     cliffLandform.exposedBedrockBoost = 1.0f;
-    cliffLandform.canyonWallExposure = std::max(
-        cliffLandform.canyonWallExposure, static_cast<float>(pointContext.provinceWeights.sandstoneRockCityWeight));
+    cliffLandform.canyonWallExposure = std::max({
+        cliffLandform.canyonWallExposure,
+        static_cast<float>(pointContext.provinceWeights.sandstoneRockCityWeight),
+        static_cast<float>(pointContext.provinceWeights.escarpmentLedgeWeight),
+    });
     cliffLandform.seaCliffExposureWeight = std::max(
         cliffLandform.seaCliffExposureWeight, static_cast<float>(pointContext.provinceWeights.seaCliffArchWeight));
+    cliffLandform.glacialCirqueWallWeight =
+        std::max(cliffLandform.glacialCirqueWallWeight,
+                 static_cast<float>(0.55 * pointContext.provinceWeights.alpineCragWeight));
     const auto opticsSample =
         surfaceExplorer::evaluateGeologicalSurfaceOptics(surfaceExplorer::GeologicalSurfaceOpticsQuery{
             .surfaceDirectionUnit = surfaceDirectionUnit,

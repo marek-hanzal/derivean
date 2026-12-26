@@ -3,6 +3,7 @@
 #include "surface-relief/schema/GeologicalSurfaceOpticsQuery.hpp"
 #include "surface-relief/schema/GeologicalSurfaceOpticsSample.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
+#include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
@@ -30,6 +31,7 @@ void applyGeologicalSurfaceOpticsOverlay(
     double surfaceTemperatureKelvin, double filterWidthMeters, glm::vec3& matteAlbedoRgbInOut,
     SurfaceOpticalProperties* opticalPropertiesInOut = nullptr,
     const SurfaceProcessPointSample* preInterpolatedProcess = nullptr, double localSlopeMagnitudeOverride = -1.0,
-    const MultiscaleLandformEvaluation* landformEvaluation = nullptr) noexcept;
+    const MultiscaleLandformEvaluation* landformEvaluation = nullptr,
+    SurfaceMaterialLayerStack* layerStackOut = nullptr) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

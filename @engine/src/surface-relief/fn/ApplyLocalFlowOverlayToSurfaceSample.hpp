@@ -3,6 +3,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
@@ -139,10 +140,22 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
         opticalProperties.snowIceCover = 0.0f;
         opticalProperties.wetness = 0.0f;
         opticalProperties = sanitizeSurfaceOpticalProperties(opticalProperties, blendedTemperature);
+        sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
+            sampleInOut.layerStack, flowPatchAlbedo, static_cast<float>(flowBlendWeight), blendedTemperature);
+        sampleInOut.layerStack.snowBlanketFraction = 0.0f;
+        sampleInOut.layerStack.glacialBlueIceFraction = 0.0f;
     } else {
         opticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
             opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters, effectiveSeaIceBlend,
             blendedTemperature);
+        if (dynamicWaterDepthMeters > 0.0) {
+            sampleInOut.layerStack.soilCoverFraction = 0.0f;
+            sampleInOut.layerStack.vegetationCoverFraction = 0.0f;
+            sampleInOut.layerStack.soilRegime = surfaceSoilRegimeNone;
+            sampleInOut.layerStack.vegetationRegime = surfaceVegetationRegimeNone;
+            sampleInOut.layerStack.snowBlanketFraction = opticalProperties.snowIceCover;
+            sampleInOut.layerStack.glacialBlueIceFraction = 0.0f;
+        }
     }
     updateSurfaceSampleOceanStateFromFlowOverlay(localFlow.fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend,
                                                  breakingFoamFraction, sampleInOut, pureLiquidWaterElevationMeters,

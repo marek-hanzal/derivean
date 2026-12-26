@@ -2,6 +2,7 @@
 
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+#include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
@@ -25,6 +26,7 @@ struct SurfaceMaterialSample {
     ImpactCraterOpticalState impactCraterOptical{};
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
     SurfaceOpticalProperties opticalProperties{};
+    SurfaceMaterialLayerStack layerStack{};
     float breakingWaveFoamFraction = 0.0f;
 };
 
