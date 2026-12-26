@@ -1,0 +1,47 @@
+#pragma once
+
+#include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
+#include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
+#include "surface-relief/schema/SurfaceProcessPointSample.hpp"
+
+#include <cstdint>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceVolumetricTerrain {
+
+// Column-hoisted 2D authoritative macro planetary state evaluated once per horizontal (east, south) column and reused
+// across every vertical elevation sample in the 3D volumetric brick evaluator.
+struct VolumetricTerrainColumnContext {
+    glm::dvec2 chartPositionMeters{0.0, 0.0};
+    glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
+    double solidBedElevationMeters = 0.0;
+    double macroGradientEast = 0.0;
+    double macroGradientSouth = 0.0;
+    double macroSlopeMagnitude = 0.0;
+    float surfaceTemperatureKelvin = 288.0f;
+    glm::vec3 matteAlbedoRgb{0.18f, 0.16f, 0.14f};
+    surfaceExplorer::SurfaceMaterialLayerStack layerStack{};
+    surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
+    surfaceExplorer::SurfaceProcessPointSample processPoint{};
+    surfaceExplorer::detail::fluvial::SedimentaryStratigraphyContext stratigraphyContext{};
+    bool hasAuthoritativeMoltenSurface = false;
+    bool hasWater = false;
+    bool consolidatedSeaIce = false;
+    double waterSurfaceElevationMeters = -1.0e6;
+    double soilThicknessMeters = 0.0;
+    double snowBlanketThicknessMeters = 0.0;
+    double glacialBlueIceThicknessMeters = 0.0;
+    double beddingDipRadians = 0.0;
+    double strikeEast = 1.0;
+    double strikeSouth = 0.0;
+    double brittleDamage = 0.0;
+    double rockResistanceScale = 0.5;
+    double tectonicFoldWarpMeters = 0.0;
+    double horizonTaperWeight = 1.0;
+    double moltenSuppressionWeight = 1.0;
+    std::uint64_t planetSeed = 0U;
+};
+
+} // namespace derivean::engine::surfaceVolumetricTerrain

@@ -1,0 +1,33 @@
+#pragma once
+
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
+
+#include <cstdint>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <span>
+#include <vector>
+
+namespace derivean::engine::surfaceVolumetricTerrain {
+
+// Emits the deterministic active vertical brick keys overlapping a pre-hoisted horizontal column grid.
+[[nodiscard]] std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricksFromColumnGrid(
+    const VolumetricTerrainColumnGrid& columnGrid, std::uint8_t coarseEdgesMask = 0U);
+
+// Converts balanced quadtree chunks (edgeMeters in [4, 64] within 512 m of observer) into the deterministic active set
+// of 3D volumetric brick keys with O(1) sparse vertical envelope culling.
+[[nodiscard]] std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    double radiusMeters, const surfaceExplorer::SurfaceChunkStream& chunkStream, glm::dvec2 observerChartMeters);
+
+// Selects local high-detail (LOD 0 / LOD 1) volumetric brick keys around the player for unified 3D Jolt WALK collision.
+[[nodiscard]] std::vector<VolumetricTerrainBrickKey> selectVolumetricCollisionBricks(
+    std::span<const VolumetricTerrainBrickKey> plannedBricks, glm::dvec3 playerChartMeters,
+    double selectionRadiusMeters = volumetricCollisionSelectionRadiusMeters);
+
+} // namespace derivean::engine::surfaceVolumetricTerrain

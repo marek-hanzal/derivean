@@ -14,6 +14,7 @@ struct DualContouringGridSpecification {
     std::uint32_t cellCountY = 8U;
     std::uint32_t cellCountZ = 8U;
     std::uint32_t horizontalInteriorCellMargin = 0U;
+    std::uint32_t verticalInteriorCellMargin = 0U;
     double relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold;
     double creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees;
     bool clampVerticesToCells = true;

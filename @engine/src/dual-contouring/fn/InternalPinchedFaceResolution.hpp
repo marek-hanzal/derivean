@@ -35,6 +35,7 @@ struct PinchedFaceArcEntry {
 struct PinchedFaceResolutionState {
     const HermiteSampledGrid& sampledGrid;
     const std::vector<std::uint32_t>& cellToActiveSlot;
+    const std::vector<std::array<std::uint32_t, 3>>& activeCellCoordinates;
     const std::vector<std::array<std::uint32_t, 12>>& activeCellEdgeVertices;
     std::vector<glm::dvec3>& sharedVertexPositionsMeters;
     std::vector<QuadricErrorFunction>& dualVertexQuadrics;
@@ -202,42 +203,36 @@ inline void resolveSinglePinchedInteriorFace(PinchedFaceResolutionState& state,
     appendArcMidpoint(secondCandidate, secondArcEdges);
 }
 
-// Detect every interior four-crossing saddle face whose two bilinear contour arcs (Nielson and Hamann 1991) collapse
-// onto the same dual vertex pair across adjacent single-component cells, and insert one face-clamped QEF midpoint per
-// arc so every emitted dual edge remains strictly two-manifold (Schaefer and Warren 2002, TR02-408; Schaefer, Ju, and
-// Warren 2007).
+// Detect every interior four-crossing saddle face whose two bilinear arcs (Nielson and Hamann 1991) collapse onto one
+// dual vertex pair, inserting a face-clamped QEF midpoint per arc for two-manifoldness (Schaefer, Ju, and Warren 2007).
 inline void resolvePinchedFourCrossingFaces(PinchedFaceResolutionState& state) {
     const DualContouringGridSpecification& specification = state.sampledGrid.specification;
     const bool hasHorizontalMargin = specification.horizontalInteriorCellMargin > 0U;
-    for (std::uint32_t cellIndexZ = 0U; cellIndexZ < specification.cellCountZ; ++cellIndexZ) {
-        for (std::uint32_t cellIndexY = 0U; cellIndexY < specification.cellCountY; ++cellIndexY) {
-            for (std::uint32_t cellIndexX = 0U; cellIndexX < specification.cellCountX; ++cellIndexX) {
-                const std::size_t cellLinearIndex =
-                    computeCellLinearIndex(specification, cellIndexX, cellIndexY, cellIndexZ);
-                if (state.cellToActiveSlot[cellLinearIndex] == invalidDualVertexIndex) {
-                    continue;
-                }
-                const std::array<std::uint32_t, 3> lowerCoordinates{cellIndexX, cellIndexY, cellIndexZ};
-                const bool hasNextX = cellIndexX + 1U < specification.cellCountX;
-                const bool hasNextY = cellIndexY + 1U < specification.cellCountY;
-                const bool hasNextZ = cellIndexZ + 1U < specification.cellCountZ;
-                const bool lowerX = hasHorizontalMargin || cellIndexX >= 1U;
-                const bool upperX = hasHorizontalMargin || hasNextX;
-                const bool lowerZ = hasHorizontalMargin || cellIndexZ >= 1U;
-                const bool upperZ = hasHorizontalMargin || hasNextZ;
-                if (hasNextX) {
-                    resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX + 1U, cellIndexY, cellIndexZ},
-                                                     1U, 0U, {lowerZ, hasNextY, upperZ, cellIndexY >= 1U});
-                }
-                if (hasNextY) {
-                    resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY + 1U, cellIndexZ},
-                                                     3U, 2U, {lowerZ, upperX, upperZ, lowerX});
-                }
-                if (hasNextZ) {
-                    resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY, cellIndexZ + 1U},
-                                                     5U, 4U, {cellIndexY >= 1U, upperX, hasNextY, lowerX});
-                }
-            }
+    const bool hasVerticalMargin = specification.verticalInteriorCellMargin > 0U;
+    for (const std::array<std::uint32_t, 3>& lowerCoordinates : state.activeCellCoordinates) {
+        const std::uint32_t cellIndexX = lowerCoordinates[0U];
+        const std::uint32_t cellIndexY = lowerCoordinates[1U];
+        const std::uint32_t cellIndexZ = lowerCoordinates[2U];
+        const bool hasNextX = cellIndexX + 1U < specification.cellCountX;
+        const bool hasNextY = cellIndexY + 1U < specification.cellCountY;
+        const bool hasNextZ = cellIndexZ + 1U < specification.cellCountZ;
+        const bool lowerX = hasHorizontalMargin || cellIndexX >= 1U;
+        const bool upperX = hasHorizontalMargin || hasNextX;
+        const bool lowerY = hasVerticalMargin || cellIndexY >= 1U;
+        const bool upperY = hasVerticalMargin || hasNextY;
+        const bool lowerZ = hasHorizontalMargin || cellIndexZ >= 1U;
+        const bool upperZ = hasHorizontalMargin || hasNextZ;
+        if (hasNextX) {
+            resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX + 1U, cellIndexY, cellIndexZ}, 1U, 0U,
+                                             {lowerZ, upperY, upperZ, lowerY});
+        }
+        if (hasNextY) {
+            resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY + 1U, cellIndexZ}, 3U, 2U,
+                                             {lowerZ, upperX, upperZ, lowerX});
+        }
+        if (hasNextZ) {
+            resolveSinglePinchedInteriorFace(state, lowerCoordinates, {cellIndexX, cellIndexY, cellIndexZ + 1U}, 5U, 4U,
+                                             {lowerY, upperX, upperY, lowerX});
         }
     }
     if (!state.pinchedFaceArcs.empty()) {

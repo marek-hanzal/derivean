@@ -15,6 +15,7 @@
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
 #include "surface-rock-formations/RockFormationTests.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -229,16 +230,19 @@ int main(int argumentCount, char** argumentValues) {
         !shouldRunSuite("surfaceAimTeleport") || derivean::engine::test::checkSurfaceAimTeleport();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
+    const bool volumetricTerrain =
+        !shouldRunSuite("volumetricTerrain") || derivean::engine::test::checkSurfaceVolumetricTerrain();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
                 "dualContouring=%s rockFormations=%s surfaceClutter=%s movement=%s surfaceAimTeleport=%s "
-                "causalAttribution=%s\n",
+                "causalAttribution=%s volumetricTerrain=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", rockFormations ? "PASS" : "FAIL",
                 surfaceClutter ? "PASS" : "FAIL", movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL",
-                causalAttribution ? "PASS" : "FAIL");
+                causalAttribution ? "PASS" : "FAIL", volumetricTerrain ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && rockFormations && surfaceClutter && movement && surfaceAimTeleport && causalAttribution)
+            dualContouring && rockFormations && surfaceClutter && movement && surfaceAimTeleport && causalAttribution &&
+            volumetricTerrain)
                ? 0
                : 1;
 }
