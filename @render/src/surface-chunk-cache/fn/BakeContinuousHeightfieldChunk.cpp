@@ -158,7 +158,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 layeredSurfaceEnabled, ocean.hasWater, liquidWaterFraction, vertexAppliedMagmaCrust,
                 primarySample.surfaceTemperatureKelvin);
             primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
-                primarySample.surfaceTemperatureKelvin, primarySample.opticalProperties);
+                primarySample.surfaceTemperatureKelvin, primarySample.opticalProperties,
+                isAuthoritativeMoltenMagmaPlateVertex(magmaCrustSummary));
             primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
                 resolvedVertexAlbedo.albedoRgb, liquidWaterFraction, resolvedVertexAlbedo.snowIceCover);
             if (layeredSurfaceEnabled) {

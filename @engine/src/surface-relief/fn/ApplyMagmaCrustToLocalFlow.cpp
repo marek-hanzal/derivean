@@ -12,7 +12,11 @@ bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, gl
                                        bool hasNearbyMoltenFluid, bool photometricAreaAverageOnly,
                                        double solidusTemperatureOverrideKelvin,
                                        double liquidusTemperatureOverrideKelvin, double meltPercolationOverride,
-                                       float* crustActivityWeightOut, glm::vec3* unblendedCrustAlbedoRgbOut) noexcept {
+                                       float* crustActivityWeightOut, glm::vec3* unblendedCrustAlbedoRgbOut,
+                                       float* moltenPlateWeightOut) noexcept {
+    if (moltenPlateWeightOut != nullptr) {
+        *moltenPlateWeightOut = 0.0f;
+    }
     if (patch.fluidKind == SurfaceFlowFluidKind::Water || patch.useUniformAmbientShaderCooling ||
         !(patch.planetRadiusMeters > 0.0)) {
         return false;
@@ -68,6 +72,9 @@ bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, gl
     }
     if (unblendedCrustAlbedoRgbOut != nullptr) {
         *unblendedCrustAlbedoRgbOut = crust.unblendedCrustAlbedoRgb;
+    }
+    if (moltenPlateWeightOut != nullptr) {
+        *moltenPlateWeightOut = crust.moltenPlateWeight;
     }
     return true;
 }

@@ -38,6 +38,11 @@ float unpackSurfaceMineralGrainScale(float packedTemperatureWord) {
     return float((asuint(packedTemperatureWord) >> 27u) & 3u) * (1.0 / 3.0);
 }
 
+// Decodes the per-vertex authoritative molten-plate flag encoded in Word A safe-float exponent bit 30 (0x40000000).
+float unpackSurfaceMagmaMoltenPlateFlag(float packedTemperatureWord) {
+    return (asuint(packedTemperatureWord) & 0x40000000u) != 0u ? 1.0 : 0.0;
+}
+
 // Decodes a chunk-corner safe-float layer cover word (bit 31 = 0, bit 30 = 1, bit 29 = 0) into
 // (soil, vegetation, talusScree, glacialBlueIce) in [0..1].
 float4 unpackSurfaceChunkCornerLayerCover(float packedWord) {
@@ -84,22 +89,21 @@ float4 unpackGeologicalLayerRegimesAndIce(float4 packedGeologicalStructure) {
                   layeredSurfaceEnabled ? (1.0 + saturate(glacialBlueIceShare)) : 0.0);
 }
 
-// Decodes heightfield chunk magma-crust header from primaryAlbedos[291] (albedoTailWord.w).
-void unpackSurfaceChunkMagmaCrustHeader(float packedWord, out float4 cornerMoltenPlateWeightsOut,
-                                        out float bulkTemperatureKelvinOut, out float fullMagmaCoverageFlagOut) {
+// Decodes heightfield chunk melt-crust corner bulk temperatures from primaryAlbedos[291] (albedoTailWord.w).
+void unpackSurfaceChunkMagmaCrustHeader(float packedWord, out float4 cornerBulkTemperaturesKelvinOut,
+                                        out bool headerValidOut) {
     const uint bits = asuint(packedWord);
     if ((bits & 0xE0000000u) != 0x40000000u) {
-        cornerMoltenPlateWeightsOut = float4(0.0, 0.0, 0.0, 0.0);
-        bulkTemperatureKelvinOut = 0.0;
-        fullMagmaCoverageFlagOut = 0.0;
+        cornerBulkTemperaturesKelvinOut = float4(0.0, 0.0, 0.0, 0.0);
+        headerValidOut = false;
         return;
     }
-    const float inverseFourBit = 1.0 / 15.0;
-    bulkTemperatureKelvinOut = float(bits & 0x0FFFu) * 2.0;
-    cornerMoltenPlateWeightsOut = float4(
-        float((bits >> 12u) & 15u) * inverseFourBit,
-        float((bits >> 16u) & 15u) * inverseFourBit,
-        float((bits >> 20u) & 15u) * inverseFourBit,
-        float((bits >> 24u) & 15u) * inverseFourBit);
-    fullMagmaCoverageFlagOut = ((bits >> 28u) & 1u) != 0u ? 1.0 : 0.0;
+    const float baseBulkKelvin = float(bits & 0x0FFFu) * 2.0;
+    const float cornerStepKelvin = ((bits >> 28u) & 1u) != 0u ? 16.0 : 2.0;
+    cornerBulkTemperaturesKelvinOut = float4(
+        baseBulkKelvin + float((bits >> 12u) & 15u) * cornerStepKelvin,
+        baseBulkKelvin + float((bits >> 16u) & 15u) * cornerStepKelvin,
+        baseBulkKelvin + float((bits >> 20u) & 15u) * cornerStepKelvin,
+        baseBulkKelvin + float((bits >> 24u) & 15u) * cornerStepKelvin);
+    headerValidOut = true;
 }

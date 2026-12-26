@@ -138,7 +138,8 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     bool photometricAreaAverageOnly = false, double* flowOverlayBlendWeightOut = nullptr,
     glm::vec3* flowOverlayPatchAlbedoOut = nullptr, float* breakingFractionOut = nullptr,
     float* effectiveSeaIceBlendOut = nullptr, double* dynamicWaterDepthMetersOut = nullptr,
-    double* appliedFreeboardMetersOut = nullptr, double* appliedDraftMetersOut = nullptr) noexcept {
+    double* appliedFreeboardMetersOut = nullptr, double* appliedDraftMetersOut = nullptr,
+    float* moltenPlateWeightOut = nullptr, float* moltenBulkTemperatureKelvinOut = nullptr) noexcept {
     const bool hasFloatingSeaIce =
         localFlow.fluidKind == SurfaceFlowFluidKind::Water && hasFloatingSeaIceDecomposition(seaIce);
     const bool hasDryCoastalReferenceWaterSurface = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
@@ -156,11 +157,11 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     float patchMobileDepthMeters = 0.0f;
     float patchWaveExposureFraction = 1.0f;
     float patchBreakingFoamFraction = 0.0f;
-    if (!sampleLocalSurfaceFlowOverlay(localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin,
-                                       baseLiquidAlbedoRgb, outElevationMeters, outTemperatureKelvin, outAlbedoRgb,
-                                       filterWidthMeters, photometricAreaAverageOnly, &localBlendWeight,
-                                       flowOverlayPatchAlbedoOut, &patchMobileDepthMeters, &patchWaveExposureFraction,
-                                       &patchBreakingFoamFraction)) {
+    if (!sampleLocalSurfaceFlowOverlay(
+            localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin, baseLiquidAlbedoRgb,
+            outElevationMeters, outTemperatureKelvin, outAlbedoRgb, filterWidthMeters, photometricAreaAverageOnly,
+            &localBlendWeight, flowOverlayPatchAlbedoOut, &patchMobileDepthMeters, &patchWaveExposureFraction,
+            &patchBreakingFoamFraction, nullptr, nullptr, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut)) {
         return false;
     }
     if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && !(patchMobileDepthMeters > 0.0f) && !seaIce.hasWater) {

@@ -1,4 +1,4 @@
-// Binary-compatible Slang layout matching MagmaCrustShaderUniforms.hpp (fragment uniform slot 2).
+// Binary-compatible Slang layout matching MagmaCrustShaderUniforms.hpp (fragment uniform slot 2, 752 bytes).
 #pragma once
 
 struct MagmaCrustScaleOriginUniforms {
@@ -23,7 +23,7 @@ struct MagmaCrustShaderUniforms {
     float4 stateParameters;
     // xyz: double-precision projectSurfaceChart(anchorChart, radius), w: resolved planetRadiusMeters.
     float4 anchorSurfaceChartAndRadius;
-    // xy: anchorChartMeters, z: meltPercolationThreshold, w: reserved.
-    float4 anchorChartAndMeltThresholds;
-    MagmaCrustScaleOriginUniforms scales[3];
+    // x: superheatedMeltoutStartKelvin, y: superheatedMeltoutCompleteKelvin, zw: reserved.
+    float4 meltoutBoundsKelvinAndReserved;
+    MagmaCrustScaleOriginUniforms scales[4];
 };

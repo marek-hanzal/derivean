@@ -1,5 +1,5 @@
-// Bit-exact GPU port of CPU EvaluateMagmaCrustVoronoi.cpp using double-pre-split lattice origins for sub-millimeter
-// alignment between fragment fissures, heightfield geometry, and Jolt collision.
+// Integer-hash-exact GPU port of CPU EvaluateMagmaCrustVoronoi.cpp using double-pre-split lattice origins for
+// millimeter-scale spatial alignment between fragment fissures, heightfield geometry, and Jolt collision.
 // References: Hon et al. (1994); Solomatov (2000); Davies et al. (2006) (docs/credits.md).
 #pragma once
 
@@ -82,11 +82,11 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
     const uint2 termsY[3] = {subtractMagmaUint64(baseTermY, factorY), baseTermY, addMagmaUint64(baseTermY, factorY)};
     const uint2 termsZ[3] = {subtractMagmaUint64(baseTermZ, factorZ), baseTermZ, addMagmaUint64(baseTermZ, factorZ)};
 
-    const float axisMinSquaredX[3] = {
+    const float axisMinimumSquaredX[3] = {
         (localPosition.x + 0.10) * (localPosition.x + 0.10), 0.0, (1.10 - localPosition.x) * (1.10 - localPosition.x)};
-    const float axisMinSquaredY[3] = {
+    const float axisMinimumSquaredY[3] = {
         (localPosition.y + 0.10) * (localPosition.y + 0.10), 0.0, (1.10 - localPosition.y) * (1.10 - localPosition.y)};
-    const float axisMinSquaredZ[3] = {
+    const float axisMinimumSquaredZ[3] = {
         (localPosition.z + 0.10) * (localPosition.z + 0.10), 0.0, (1.10 - localPosition.z) * (1.10 - localPosition.z)};
 
     float bestDistanceSquared = 1.0e18, secondDistanceSquared = 1.0e18;
@@ -114,11 +114,11 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
     }
 
     for (int indexZ = 0; indexZ < 3; ++indexZ) {
-        const float minimumZSquared = axisMinSquaredZ[indexZ];
+        const float minimumZSquared = axisMinimumSquaredZ[indexZ];
         if (minimumZSquared >= secondDistanceSquared) continue;
         const uint2 seedZ = scaleSeed ^ termsZ[indexZ];
         for (int indexY = 0; indexY < 3; ++indexY) {
-            const float minimumYZSquared = minimumZSquared + axisMinSquaredY[indexY];
+            const float minimumYZSquared = minimumZSquared + axisMinimumSquaredY[indexY];
             if (minimumYZSquared >= secondDistanceSquared) continue;
             const uint2 seedYZ = seedZ ^ termsY[indexY];
             for (int indexX = 0; indexX < 3; ++indexX) {
@@ -128,7 +128,7 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
                     (indexX == 1 && indexY == 1 && indexZ == nearIndexZ)) {
                     continue;
                 }
-                if (minimumYZSquared + axisMinSquaredX[indexX] >= secondDistanceSquared) continue;
+                if (minimumYZSquared + axisMinimumSquaredX[indexX] >= secondDistanceSquared) continue;
                 const uint2 cellHash = advanceMagmaSplitMix64(seedYZ ^ termsX[indexX]);
                 const float3 offset =
                     float3(float(indexX - 1), float(indexY - 1), float(indexZ - 1)) +

@@ -61,7 +61,7 @@ void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& snapshot
 
 // Evaluates the CPU-authoritative quiescent radiative skin temperature for distant molten surfaces outside
 // the active local patch while leaving cold solid rock and t = 0 states strictly untouched.
-// Mirrors resolveSurfaceEmissionRadiance in PlanetSurface.vert.slang verbatim.
+// Mirrors resolveSurfaceEmissionRadiance in SurfaceEmissionRadiance.slang.
 [[nodiscard]] float evaluateAmbientQuiescentSkinTemperatureKelvin(const LocalSurfaceFlowSnapshot& snapshot,
                                                                   float staticSurfaceTemperatureKelvin) noexcept;
 

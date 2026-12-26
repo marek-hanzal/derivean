@@ -180,15 +180,16 @@ inline void rotatePatchVelocityToChartMetersPerSecond(float patchVelocityEastMet
     return blended;
 }
 
-// Shared exact finalizers ensuring Word A (temperature + optical attributes) and Word B (albedo + snow/water tags)
-// stay bit-for-bit identical across dynamic flow evaluation paths.
+// Shared exact finalizers keeping Word A and Word B bit-exact across dynamic flow evaluation paths.
 inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, double outerElevationMeters,
-                                        float outerCrustActivityWeight, PackedAlbedoCache& albedoCache) noexcept {
+                                        float outerCrustActivityWeight, PackedAlbedoCache& albedoCache,
+                                        bool authoritativeMoltenPlate = false) noexcept {
     outerCellInOut.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(outerElevationMeters);
     outerCellInOut.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
         outerCellInOut.opticalProperties, outerCrustActivityWeight, outerCellInOut.surfaceTemperatureKelvin);
     outerCellInOut.packedMatteAlbedo =
         albedoCache.pack(outerCellInOut.matteAlbedoRgb, 0.0f, outerCellInOut.opticalProperties.snowIceCover);
+    outerCellInOut.authoritativeMoltenPlate = authoritativeMoltenPlate;
 }
 
 [[nodiscard]] inline SampledSurfaceCell finalizeDryFlowFallbackCell(const SampledSurfaceCell& baseCell,
@@ -208,7 +209,8 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
                                                                  double finalElevationMeters,
                                                                  float finalTemperatureKelvin, glm::vec3 finalAlbedoRgb,
                                                                  float flowBlendFloat, float outerCrustActivityWeight,
-                                                                 PackedAlbedoCache& albedoCache) noexcept {
+                                                                 PackedAlbedoCache& albedoCache,
+                                                                 bool authoritativeMoltenPlate = false) noexcept {
     const float volcanicCoverage =
         flowBlendFloat + (1.0f - flowBlendFloat) * std::clamp(outerCrustActivityWeight, 0.0f, 1.0f);
     const engine::surfaceExplorer::SurfaceOpticalProperties finalOpticalProperties =
@@ -220,6 +222,7 @@ inline void finalizeOuterMagmaCrustCell(SampledSurfaceCell& outerCellInOut, doub
         .matteAlbedoRgb = finalAlbedoRgb,
         .packedMatteAlbedo = albedoCache.pack(finalAlbedoRgb, 0.0f, finalOpticalProperties.snowIceCover),
         .opticalProperties = finalOpticalProperties,
+        .authoritativeMoltenPlate = authoritativeMoltenPlate,
     };
 }
 

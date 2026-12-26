@@ -220,8 +220,9 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                         ? applyVolcanicOverlaySurfaceOpticalProperties(vertexTemplate.baseOpticalProperties,
                                                                        volcanicOverlayCoverage, temperatureKelvin)
                         : sanitizeSurfaceOpticalProperties(vertexTemplate.baseOpticalProperties, temperatureKelvin);
-                primaryTemperatures[vertexIndex] =
-                    packSurfaceTemperatureAndAttributesToSafeFloat(temperatureKelvin, vertexOpticalProperties);
+                primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
+                    temperatureKelvin, vertexOpticalProperties,
+                    isAuthoritativeMoltenMagmaPlateVertex(magmaCrustSummary));
                 primaryAlbedos[vertexIndex] = albedoCache.pack(albedoRgb, 0.0f, vertexOpticalProperties.snowIceCover);
             }
         }

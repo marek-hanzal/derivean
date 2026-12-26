@@ -27,7 +27,8 @@ namespace derivean::engine::surfaceExplorer {
     float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool hasNearbyMoltenFluid = false,
     bool photometricAreaAverageOnly = false, double solidusTemperatureOverrideKelvin = 0.0,
     double liquidusTemperatureOverrideKelvin = 0.0, double meltPercolationOverride = 0.0,
-    float* crustActivityWeightOut = nullptr, glm::vec3* unblendedCrustAlbedoRgbOut = nullptr) noexcept;
+    float* crustActivityWeightOut = nullptr, glm::vec3* unblendedCrustAlbedoRgbOut = nullptr,
+    float* moltenPlateWeightOut = nullptr) noexcept;
 
 // Projects a unit world-space surface direction onto the local flow patch's gnomonic tangent coordinates.
 // Fast single dot-product reject skips 99.9% of distant chunks outside the 256 m x 256 m patch.
@@ -59,7 +60,8 @@ namespace derivean::engine::surfaceExplorer {
     double* flowOverlayBlendWeightOut = nullptr, glm::vec3* flowOverlayPatchAlbedoOut = nullptr,
     float* blendedMobileDepthMetersOut = nullptr, float* blendedWaveExposureFractionOut = nullptr,
     float* blendedBreakingFoamFractionOut = nullptr, float* blendedSurfaceVelocityEastMetersPerSecondOut = nullptr,
-    float* blendedSurfaceVelocitySouthMetersPerSecondOut = nullptr) noexcept;
+    float* blendedSurfaceVelocitySouthMetersPerSecondOut = nullptr, float* blendedMoltenPlateWeightOut = nullptr,
+    float* blendedMoltenBulkTemperatureKelvinOut = nullptr) noexcept;
 
 [[nodiscard]] double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
                                                              glm::dvec3 surfaceDirection) noexcept;

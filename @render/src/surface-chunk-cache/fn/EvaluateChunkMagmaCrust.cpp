@@ -144,42 +144,15 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;
     if (hasLiveFlowOverlay) {
-        const float preFlowSurfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
-        const float preFlowMobileDepthMeters = sample.mobileFluidDepthMeters;
-        const float preFlowLiquidMassFraction = sample.liquidMassFraction;
+        float liveFlowMoltenPlateWeight = 0.0f;
+        float liveFlowBulkTemperatureKelvin = 0.0f;
         appliedLocalFlow = engine::surfaceExplorer::applyLocalSurfaceFlowOverlayToSurfaceSample(
-            *relief.localFlow, surfaceDirectionUnit, filterWidthMeters, false, sample, elevationMetersOut);
+            *relief.localFlow, surfaceDirectionUnit, filterWidthMeters, false, sample, elevationMetersOut,
+            &liveFlowMoltenPlateWeight, &liveFlowBulkTemperatureKelvin);
         if (appliedLocalFlow && magmaCrustSummaryOut != nullptr && crustContext.enabled &&
             relief.localFlow->fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Magma) {
-            const double resolvedSolidus = sample.solidusTemperatureKelvin > 0.0f
-                                               ? static_cast<double>(sample.solidusTemperatureKelvin)
-                                               : crustContext.solidusTemperatureKelvin;
-            const double resolvedLiquidus = sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin
-                                                ? static_cast<double>(sample.liquidusTemperatureKelvin)
-                                                : crustContext.liquidusTemperatureKelvin;
-            const double resolvedPercolation =
-                (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
-                    ? static_cast<double>(sample.meltPercolationThreshold)
-                    : crustContext.meltPercolationThreshold;
-            const double resolvedBulk = engine::surfaceExplorer::resolveAuthoritativeMoltenBulkTemperatureKelvin(
-                static_cast<double>(preFlowSurfaceTemperatureKelvin), resolvedSolidus, resolvedLiquidus,
-                static_cast<double>(preFlowMobileDepthMeters), static_cast<double>(preFlowLiquidMassFraction),
-                resolvedPercolation);
-            if (resolvedBulk > resolvedSolidus) {
-                const double temperatureWeight = engine::surfaceExplorer::magmaCrustSmoothRamp(
-                    resolvedBulk, resolvedSolidus,
-                    resolvedSolidus + engine::surfaceExplorer::magmaCrustTemperatureGateSpanKelvin);
-                const double depthWeight =
-                    engine::surfaceExplorer::magmaCrustSmoothRamp(static_cast<double>(preFlowMobileDepthMeters),
-                                                                  engine::surfaceExplorer::magmaCrustMinimumDepthMeters,
-                                                                  engine::surfaceExplorer::magmaCrustFullDepthMeters);
-                const double percolationWeight = engine::surfaceExplorer::magmaCrustSmoothRamp(
-                    static_cast<double>(preFlowLiquidMassFraction), std::max(0.0, resolvedPercolation - 0.02),
-                    std::min(1.0, resolvedPercolation + 0.08));
-                magmaCrustSummaryOut->moltenPlateWeight =
-                    static_cast<float>(temperatureWeight * depthWeight * percolationWeight);
-                magmaCrustSummaryOut->bulkTemperatureKelvin = static_cast<float>(resolvedBulk);
-            }
+            magmaCrustSummaryOut->moltenPlateWeight = liveFlowMoltenPlateWeight;
+            magmaCrustSummaryOut->bulkTemperatureKelvin = liveFlowBulkTemperatureKelvin;
         }
     }
     if (!appliedLocalFlow && crustContext.enabled) {

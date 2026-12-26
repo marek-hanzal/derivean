@@ -13,6 +13,14 @@
 
 namespace derivean::engine::surfaceExplorer {
 
+using MagmaCrustScaleCascadeDescriptor = detail::MagmaCrustScaleDescriptor;
+inline constexpr std::size_t magmaCrustScaleCascadeCount = detail::magmaCrustScaleCascade.size();
+
+[[nodiscard]] inline const MagmaCrustScaleCascadeDescriptor& magmaCrustScaleCascadeDescriptorAt(
+    std::size_t scaleIndex) noexcept {
+    return detail::magmaCrustScaleCascade[scaleIndex];
+}
+
 // Precomputed static 3D warped Voronoi plate hits for dynamic magma chunks (fine 0.25 m voxels and 8..64 m
 // heightfields). evaluateVoronoiPlate3d has zero dependence on elapsedSeconds, so caching active-scale hits in
 // CachedDynamicChunkBase yields bit-identical magma-crust evolution without repeating 3D Voronoi searches per tick.

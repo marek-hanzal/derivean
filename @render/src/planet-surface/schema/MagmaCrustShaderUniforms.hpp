@@ -26,18 +26,18 @@ struct alignas(16) MagmaCrustScaleOriginUniforms {
 
 static_assert(sizeof(MagmaCrustScaleOriginUniforms) == 176U);
 
-// Fragment-stage uniform block (slot 2) driving per-pixel authoritative magma-ocean crust evaluation.
-// Strictly inactive (stateParameters.x == 0.0) on cooled worlds with zero shader overhead.
+// Fragment-stage uniform block (slot 2) driving per-pixel authoritative melt-crust evaluation across all 4 cascade
+// scales. Strictly inactive (stateParameters.x == 0.0) on cooled worlds with zero shader overhead.
 struct alignas(16) MagmaCrustShaderUniforms {
     // x: active (> 0.5), y: elapsedSeconds, z: solidusTemperatureKelvin, w: liquidusTemperatureKelvin.
     glm::vec4 stateParameters{};
     // xyz: double-precision projectSurfaceChart(anchorChart, radius), w: resolved planetRadiusMeters.
     glm::vec4 anchorSurfaceChartAndRadius{};
-    // xy: anchorChartMeters, z: meltPercolationThreshold, w: reserved.
-    glm::vec4 anchorChartAndMeltThresholds{};
-    MagmaCrustScaleOriginUniforms scales[3]{};
+    // x: superheatedMeltoutStartKelvin, y: superheatedMeltoutCompleteKelvin, zw: reserved.
+    glm::vec4 meltoutBoundsKelvinAndReserved{};
+    MagmaCrustScaleOriginUniforms scales[4]{};
 };
 
-static_assert(sizeof(MagmaCrustShaderUniforms) == 576U);
+static_assert(sizeof(MagmaCrustShaderUniforms) == 752U);
 
 } // namespace derivean::render::world

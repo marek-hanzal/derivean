@@ -82,7 +82,7 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.geologicalStructure = float4(1.0, 0.0, asfloat(0x20000000u), asfloat(0x20000000u));
     output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
     output.chunkLayerRegimesAndIce = float4(0.0, 0.0, 0.0, 0.0);
-    output.emissionRadianceAndTemperature = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
+    output.surfaceThermalAndMeltCrust = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
     return output;
 }
 

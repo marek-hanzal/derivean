@@ -1,5 +1,6 @@
-// Emulated 64-bit unsigned integer arithmetic and SplitMix64 lattice hashing (zero int64 GPU capability flags,
-// bit-exact with CPU EvaluateMagmaCrustVoronoi.cpp across both Metal and DXIL sm_6_2).
+// Emulated 64-bit unsigned integer arithmetic and SplitMix64 lattice hashing (zero int64 GPU capability flags;
+// integer hash stream is bit-exact with CPU EvaluateMagmaCrustVoronoi.cpp across Metal and DXIL sm_6_2; unit float
+// conversion uses the top 24 bits matching IEEE-754 float32 mantissa precision).
 #pragma once
 
 uint2 addMagmaUint64(uint2 firstValue, uint2 secondValue) {

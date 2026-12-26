@@ -159,7 +159,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
     const float3 baseSurfaceAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0));
-    float resolvedEmissionTemperatureKelvin = input.emissionRadianceAndTemperature.w;
+    float resolvedEmissionTemperatureKelvin = input.surfaceThermalAndMeltCrust.w;
     float3 reflectedRadiance = evaluateSolidTerrainReflectedRadiance(
         magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, input,
         uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, chartPositionMeters, surfaceElevationMeters,

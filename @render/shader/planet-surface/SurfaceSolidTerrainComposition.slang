@@ -20,16 +20,17 @@ float3 evaluateSolidTerrainReflectedRadiance(
     float3 baseSurfaceAlbedo, float mineralGrainScale, float waterWeight, float eyeDistanceMeters, float roofOcclusion,
     bool layeredSurfaceEnabled, out float resolvedEmissionTemperatureKelvinOut
 ) {
-    resolvedEmissionTemperatureKelvinOut = input.emissionRadianceAndTemperature.w;
+    resolvedEmissionTemperatureKelvinOut = input.surfaceThermalAndMeltCrust.w;
     if (waterWeight >= 0.995) {
         return float3(0.0, 0.0, 0.0);
     }
     const MagmaCrustShadingResult magmaShading = evaluateMagmaCrustSurfaceShading(
-        magmaCrustUniforms, normalHeightCavityArray, materialDetailArray, input.emissionRadianceAndTemperature,
-        chartPositionMeters, voxelCoordinates, surfaceGridOriginCells, surfaceCellsPerMeter, materialDerivativeX,
-        materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi,
-        moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample, chartEastWorld,
-        chartUpWorld, chartSouthWorld, horizontalFootprintMeters, eyeDistanceMeters, roofOcclusion);
+        magmaCrustUniforms, normalHeightCavityArray, materialDetailArray, input.surfaceThermalAndMeltCrust,
+        baseSurfaceAlbedo, chartPositionMeters, voxelCoordinates, surfaceGridOriginCells, surfaceCellsPerMeter,
+        materialDerivativeX, materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection,
+        directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
+        flashlightSample, chartEastWorld, chartUpWorld, chartSouthWorld, horizontalFootprintMeters, eyeDistanceMeters,
+        roofOcclusion);
     resolvedEmissionTemperatureKelvinOut = magmaShading.resolvedTemperatureKelvin;
     if (magmaShading.blendWeight >= 0.99) {
         return magmaShading.reflectedRadianceRgb;

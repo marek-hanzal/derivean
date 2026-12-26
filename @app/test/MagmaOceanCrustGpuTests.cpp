@@ -1,14 +1,14 @@
-// GPU contract and visual-audit suite for per-pixel authoritative magma-ocean crust and Planck blackbody emission:
-// verifies chunk header packing, cold-world uniform isolation, rich non-Gouraud thermal color ramps, basalt slab
-// micro-relief contrast, 1280x720 real-time frame rate on Year-0 magma ocean, and optional offscreen PNG captures.
+// GPU contract and visual-audit suite for per-pixel authoritative melt-crust shading and Planck blackbody emission:
+// runs CPU/packing parity & isolation checks, real cooled-world uniform isolation, Year-0 1280x720 real-time frame
+// timing, physical thermal radiance distribution checks, and optional offscreen PNG captures.
 #include "GpuContractTests.hpp"
+#include "MagmaOceanCrustContractChecks.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
 #include "planet/service/PlanetControl.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <numbers>
 #include <thread>
 #include <vector>
@@ -50,33 +51,6 @@ struct MagmaImageStatistics {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return false;
-}
-
-[[nodiscard]] bool verifyMagmaChunkHeaderPackingContract() noexcept {
-    using namespace render::world;
-    SurfaceChunkMagmaCrustAccumulator coldAccumulator{};
-    if (packSurfaceChunkMagmaCrustHeaderWord(coldAccumulator) != 0.0f) {
-        return false;
-    }
-
-    SurfaceChunkMagmaCrustAccumulator fullOceanAccumulator{};
-    for (int row = 0; row < static_cast<int>(heightfieldVerticesPerSide); ++row) {
-        for (int column = 0; column < static_cast<int>(heightfieldVerticesPerSide); ++column) {
-            accumulateSurfaceChunkMagmaCrustVertex(fullOceanAccumulator, row, column, {1.0f, 1982.0f, false});
-        }
-    }
-    const UnpackedSurfaceChunkMagmaCrustHeader unpackedFull =
-        unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(fullOceanAccumulator));
-    const bool fullValid = unpackedFull.valid && unpackedFull.fullMagmaCoverage &&
-                           std::abs(unpackedFull.bulkTemperatureKelvin - 1982.0f) <= 2.0f &&
-                           unpackedFull.cornerMoltenPlateWeights[0U] >= 0.99f &&
-                           unpackedFull.cornerMoltenPlateWeights[3U] >= 0.99f;
-
-    SurfaceChunkMagmaCrustAccumulator bolideMixedAccumulator = fullOceanAccumulator;
-    accumulateSurfaceChunkMagmaCrustVertex(bolideMixedAccumulator, 8, 8, {0.0f, 0.0f, true});
-    const UnpackedSurfaceChunkMagmaCrustHeader unpackedBolide =
-        unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(bolideMixedAccumulator));
-    return fullValid && unpackedBolide.valid && !unpackedBolide.fullMagmaCoverage;
 }
 
 [[nodiscard]] MagmaImageStatistics analyzeMagmaGroundRegion(const SDL_Surface& surface) noexcept {
@@ -137,9 +111,6 @@ void saveMagmaAuditPng(const PresentedFrame::Surface& surface, const std::filesy
 } // namespace
 
 bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifyMagmaChunkHeaderPackingContract()) {
-        return false;
-    }
     const char* auditEnvironment = std::getenv("DERIVEAN_MAGMA_AUDIT_DIR");
     const std::filesystem::path auditDirectory = (auditEnvironment != nullptr && auditEnvironment[0] != '\0')
                                                      ? std::filesystem::path(auditEnvironment)
@@ -170,6 +141,8 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
+    bool passed = verifyMagmaOceanCrustContracts(*relief, snapshot->reference.meanSurfaceRadiusMeters);
+
     constexpr double latitudeRadians = -5.29 * std::numbers::pi / 180.0;
     constexpr double longitudeRadians = -70.64 * std::numbers::pi / 180.0;
     const core::Vector3Double landingDirection{
@@ -178,12 +151,18 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
         std::cos(latitudeRadians) * std::sin(longitudeRadians),
     };
 
-    bool passed = scene.planet.setDaylight(true).has_value();
+    passed &= scene.planet.setDaylight(true).has_value();
     const auto activeUniforms = render::world::buildMagmaCrustShaderUniforms(
         engine::surfaceExplorer::SurfaceExplorer{}, snapshot->reference.meanSurfaceRadiusMeters, relief.get());
-    engine::surfaceExplorer::SurfaceRelief coldRelief{};
+    // Cold-world isolation on a populated planetary surface relief with zero authoritative molten surface.
+    engine::surfaceExplorer::SurfaceRelief cooledPlanetRelief = *relief;
+    auto cooledPlanetaryCells =
+        std::make_shared<engine::surfaceExplorer::PlanetarySurfaceRelief>(*relief->planetaryCells);
+    cooledPlanetaryCells->hasAuthoritativeMoltenSurface = false;
+    cooledPlanetRelief.planetaryCells = cooledPlanetaryCells;
+    cooledPlanetRelief.localFlow.reset();
     const auto inactiveUniforms = render::world::buildMagmaCrustShaderUniforms(
-        engine::surfaceExplorer::SurfaceExplorer{}, snapshot->reference.meanSurfaceRadiusMeters, &coldRelief);
+        engine::surfaceExplorer::SurfaceExplorer{}, snapshot->reference.meanSurfaceRadiusMeters, &cooledPlanetRelief);
     passed &= (activeUniforms.stateParameters.x > 0.5f && activeUniforms.stateParameters.z >= 800.0f &&
                inactiveUniforms.stateParameters.x == 0.0f);
 
@@ -229,8 +208,8 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
 
     if (walkHorizonImage) {
         const MagmaImageStatistics statistics = analyzeMagmaGroundRegion(*walkHorizonImage);
-        std::printf("[magma-ocean-crust] walk-stats glowing=%.3f crimson=%.3f darkMeanL=%.2f darkStdDev=%.2f "
-                    "darkPixels=%llu\n",
+        std::printf("[magma-ocean-crust] walk-stats glowing=%.3f crimson=%.3f darkLuminanceMean=%.2f "
+                    "darkLuminanceStandardDeviation=%.2f darkPixels=%llu\n",
                     statistics.glowingOrangeFraction, statistics.crimsonEmberFraction,
                     statistics.darkCrustMeanLuminance, statistics.darkCrustStandardDeviation,
                     static_cast<unsigned long long>(statistics.darkCrustPixelCount));

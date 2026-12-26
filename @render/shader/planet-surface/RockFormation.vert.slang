@@ -85,6 +85,6 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.geologicalStructure = batchUniforms.geologicalStructure;
     output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
     output.chunkLayerRegimesAndIce = unpackGeologicalLayerRegimesAndIce(batchUniforms.geologicalStructure);
-    output.emissionRadianceAndTemperature = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
+    output.surfaceThermalAndMeltCrust = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
     return output;
 }

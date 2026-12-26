@@ -1,7 +1,11 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/constant/SurfaceChunkMagmaCrustConstants.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
+#include "regional-surface-geometry/schema/AppliedMagmaCrustVertexSummary.hpp"
+#include "regional-surface-geometry/schema/SurfaceChunkMagmaCrustAccumulator.hpp"
+#include "regional-surface-geometry/schema/UnpackedSurfaceChunkMagmaCrustHeader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,39 +16,14 @@
 
 namespace derivean::render::world {
 
-// Zero-byte chunk-level magma-crust header packed into the final heightfield albedo padding slot (291 / tail.w),
-// preserving exact 239-word heightfield stride and safe positive normal float tag (bit 30 = 1, bits 31,29 = 0).
-inline constexpr std::size_t surfaceChunkMagmaCrustAlbedoSlot = 291U;
-inline constexpr std::uint32_t surfaceChunkMagmaCrustTemperatureMask = 0x0FFFU;
-inline constexpr std::uint32_t surfaceChunkMagmaCrustCornerMask = 0x0FU;
-inline constexpr std::uint32_t surfaceChunkMagmaCrustFullCoverageBit = 1U << 28U;
-inline constexpr float surfaceChunkMagmaCrustTemperatureStepKelvin = 2.0f;
-
-static_assert(isValidHeightfieldPaddingSlot(surfaceChunkMagmaCrustAlbedoSlot));
-
-struct AppliedMagmaCrustVertexSummary {
-    float moltenPlateWeight = 0.0f;
-    float bulkTemperatureKelvin = 0.0f;
-    bool overriddenByLiveSurfaceEdit = false;
-};
-
-struct SurfaceChunkMagmaCrustAccumulator {
-    std::array<float, 4U> cornerMoltenPlateWeights{};
-    double bulkTemperatureWeightSum = 0.0;
-    double weightedBulkTemperatureKelvin = 0.0;
-    float minimumBulkTemperatureKelvin = 1.0e9f;
-    float maximumBulkTemperatureKelvin = 0.0f;
-    std::uint32_t activeVertexCount = 0U;
-    std::uint32_t fullCoverageVertexCount = 0U;
-    bool anyLiveSurfaceEditOverride = false;
-};
-
-struct UnpackedSurfaceChunkMagmaCrustHeader {
-    float bulkTemperatureKelvin = 0.0f;
-    std::array<float, 4U> cornerMoltenPlateWeights{};
-    bool fullMagmaCoverage = false;
-    bool valid = false;
-};
+// Authoritative per-vertex gate: true strictly when the CPU melt-crust law reports a full-coverage unedited molten
+// plate (excludes dry solid rock, quenched shoreline collars, live bolide craters, and live seismic edits).
+[[nodiscard]] inline bool isAuthoritativeMoltenMagmaPlateVertex(
+    const AppliedMagmaCrustVertexSummary& summary) noexcept {
+    return !summary.overriddenByLiveSurfaceEdit && std::isfinite(summary.moltenPlateWeight) &&
+           summary.moltenPlateWeight >= surfaceChunkMagmaCrustAuthoritativeWeightThreshold &&
+           std::isfinite(summary.bulkTemperatureKelvin) && summary.bulkTemperatureKelvin > 0.0f;
+}
 
 inline void accumulateSurfaceChunkMagmaCrustVertex(SurfaceChunkMagmaCrustAccumulator& accumulatorInOut, int gridRow,
                                                    int gridColumn,
@@ -53,56 +32,67 @@ inline void accumulateSurfaceChunkMagmaCrustVertex(SurfaceChunkMagmaCrustAccumul
     if (summary.overriddenByLiveSurfaceEdit) {
         accumulatorInOut.anyLiveSurfaceEditOverride = true;
     }
-    const float clampedWeight = (std::isfinite(summary.moltenPlateWeight) && !summary.overriddenByLiveSurfaceEdit)
-                                    ? std::clamp(summary.moltenPlateWeight, 0.0f, 1.0f)
-                                    : 0.0f;
-    if ((gridRow == 0 || gridRow == lastGridIndex) && (gridColumn == 0 || gridColumn == lastGridIndex)) {
-        const std::size_t cornerIndex = (gridRow == lastGridIndex ? 2U : 0U) + (gridColumn == lastGridIndex ? 1U : 0U);
-        accumulatorInOut.cornerMoltenPlateWeights[cornerIndex] = clampedWeight;
-    }
-    if (!(clampedWeight > 1.0e-4f) || !std::isfinite(summary.bulkTemperatureKelvin) ||
-        !(summary.bulkTemperatureKelvin > 0.0f)) {
+    if (!isAuthoritativeMoltenMagmaPlateVertex(summary)) {
         return;
     }
-    ++accumulatorInOut.activeVertexCount;
-    if (clampedWeight >= 0.98f) {
-        ++accumulatorInOut.fullCoverageVertexCount;
+    const float clampedWeight = std::clamp(summary.moltenPlateWeight, 0.0f, 1.0f);
+    if ((gridRow == 0 || gridRow == lastGridIndex) && (gridColumn == 0 || gridColumn == lastGridIndex)) {
+        const std::size_t cornerIndex = (gridRow == lastGridIndex ? 2U : 0U) + (gridColumn == lastGridIndex ? 1U : 0U);
+        accumulatorInOut.cornerBulkTemperaturesKelvin[cornerIndex] = summary.bulkTemperatureKelvin;
+        accumulatorInOut.cornerHasAuthoritativeMoltenPlate[cornerIndex] = true;
     }
+    ++accumulatorInOut.authoritativeVertexCount;
     accumulatorInOut.bulkTemperatureWeightSum += static_cast<double>(clampedWeight);
     accumulatorInOut.weightedBulkTemperatureKelvin +=
         static_cast<double>(clampedWeight) * static_cast<double>(summary.bulkTemperatureKelvin);
-    accumulatorInOut.minimumBulkTemperatureKelvin =
-        std::min(accumulatorInOut.minimumBulkTemperatureKelvin, summary.bulkTemperatureKelvin);
-    accumulatorInOut.maximumBulkTemperatureKelvin =
-        std::max(accumulatorInOut.maximumBulkTemperatureKelvin, summary.bulkTemperatureKelvin);
 }
 
 [[nodiscard]] inline float packSurfaceChunkMagmaCrustHeaderWord(
     const SurfaceChunkMagmaCrustAccumulator& accumulator) noexcept {
-    if (accumulator.activeVertexCount == 0U || !(accumulator.bulkTemperatureWeightSum > 1.0e-5)) {
+    if (accumulator.authoritativeVertexCount == 0U || !(accumulator.bulkTemperatureWeightSum > 1.0e-5)) {
         return 0.0f;
     }
     const float meanBulkTemperatureKelvin =
-        static_cast<float>(accumulator.weightedBulkTemperatureKelvin / accumulator.bulkTemperatureWeightSum);
-    const std::uint32_t temperatureCode =
-        static_cast<std::uint32_t>(std::lround(std::clamp(meanBulkTemperatureKelvin, 0.0f, 8190.0f) /
-                                               surfaceChunkMagmaCrustTemperatureStepKelvin)) &
+        std::clamp(static_cast<float>(accumulator.weightedBulkTemperatureKelvin / accumulator.bulkTemperatureWeightSum),
+                   0.0f, 8190.0f);
+    std::array<float, 4U> resolvedCorners{};
+    float minimumCornerKelvin = 8190.0f;
+    float maximumCornerKelvin = 0.0f;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const float cornerKelvin =
+            accumulator.cornerHasAuthoritativeMoltenPlate[cornerIndex]
+                ? std::clamp(accumulator.cornerBulkTemperaturesKelvin[cornerIndex], 0.0f, 8190.0f)
+                : meanBulkTemperatureKelvin;
+        resolvedCorners[cornerIndex] = cornerKelvin;
+        minimumCornerKelvin = std::min(minimumCornerKelvin, cornerKelvin);
+        maximumCornerKelvin = std::max(maximumCornerKelvin, cornerKelvin);
+    }
+    // Quantize every corner independently onto the same global quantum so adjacent chunks sharing a corner reconstruct
+    // identical bulk temperatures with zero chunk-border luminance seams.
+    const bool useWideStep =
+        (maximumCornerKelvin - minimumCornerKelvin) > (15.0f * surfaceChunkMagmaCrustFineCornerStepKelvin);
+    const float cornerStepKelvin =
+        useWideStep ? surfaceChunkMagmaCrustWideCornerStepKelvin : surfaceChunkMagmaCrustFineCornerStepKelvin;
+    std::array<float, 4U> quantizedCorners{};
+    float quantizedMinimumKelvin = 8190.0f;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const float snapped =
+            std::clamp(std::round(resolvedCorners[cornerIndex] / cornerStepKelvin) * cornerStepKelvin, 0.0f, 8190.0f);
+        quantizedCorners[cornerIndex] = snapped;
+        quantizedMinimumKelvin = std::min(quantizedMinimumKelvin, snapped);
+    }
+    const std::uint32_t baseTemperatureCode =
+        static_cast<std::uint32_t>(std::lround(quantizedMinimumKelvin / surfaceChunkMagmaCrustBaseStepKelvin)) &
         surfaceChunkMagmaCrustTemperatureMask;
-    const auto quantizeCorner = [](float weight) noexcept -> std::uint32_t {
-        return static_cast<std::uint32_t>(std::lround(std::clamp(weight, 0.0f, 1.0f) * 15.0f)) &
-               surfaceChunkMagmaCrustCornerMask;
+    const float baseBulkKelvin = static_cast<float>(baseTemperatureCode) * surfaceChunkMagmaCrustBaseStepKelvin;
+    const auto encodeCornerOffset = [baseBulkKelvin, cornerStepKelvin](float cornerKelvin) noexcept -> std::uint32_t {
+        const long stepCount = std::lround((cornerKelvin - baseBulkKelvin) / cornerStepKelvin);
+        return static_cast<std::uint32_t>(std::clamp(stepCount, 0L, 15L)) & surfaceChunkMagmaCrustCornerMask;
     };
-    const float bulkTemperatureSpanKelvin =
-        accumulator.maximumBulkTemperatureKelvin - accumulator.minimumBulkTemperatureKelvin;
-    const bool fullMagmaCoverage = !accumulator.anyLiveSurfaceEditOverride &&
-                                   accumulator.fullCoverageVertexCount == heightfieldVertexCount &&
-                                   bulkTemperatureSpanKelvin <= 80.0f;
-    const std::uint32_t packedBits = surfaceLayerCoverSentinelTagBits | temperatureCode |
-                                     (quantizeCorner(accumulator.cornerMoltenPlateWeights[0U]) << 12U) |
-                                     (quantizeCorner(accumulator.cornerMoltenPlateWeights[1U]) << 16U) |
-                                     (quantizeCorner(accumulator.cornerMoltenPlateWeights[2U]) << 20U) |
-                                     (quantizeCorner(accumulator.cornerMoltenPlateWeights[3U]) << 24U) |
-                                     (fullMagmaCoverage ? surfaceChunkMagmaCrustFullCoverageBit : 0U);
+    const std::uint32_t packedBits =
+        surfaceLayerCoverSentinelTagBits | baseTemperatureCode | (encodeCornerOffset(quantizedCorners[0U]) << 12U) |
+        (encodeCornerOffset(quantizedCorners[1U]) << 16U) | (encodeCornerOffset(quantizedCorners[2U]) << 20U) |
+        (encodeCornerOffset(quantizedCorners[3U]) << 24U) | (useWideStep ? surfaceChunkMagmaCrustWideStepBit : 0U);
     return std::bit_cast<float>(packedBits);
 }
 
@@ -112,18 +102,24 @@ inline void accumulateSurfaceChunkMagmaCrustVertex(SurfaceChunkMagmaCrustAccumul
     if ((bits & surfaceLayerCoverSentinelMaskBits) != surfaceLayerCoverSentinelTagBits) {
         return {};
     }
-    constexpr float inverseFourBit = 1.0f / 15.0f;
+    const float baseBulkKelvin =
+        static_cast<float>(bits & surfaceChunkMagmaCrustTemperatureMask) * surfaceChunkMagmaCrustBaseStepKelvin;
+    const float cornerStepKelvin = (bits & surfaceChunkMagmaCrustWideStepBit) != 0U
+                                       ? surfaceChunkMagmaCrustWideCornerStepKelvin
+                                       : surfaceChunkMagmaCrustFineCornerStepKelvin;
     return {
-        .bulkTemperatureKelvin = static_cast<float>(bits & surfaceChunkMagmaCrustTemperatureMask) *
-                                 surfaceChunkMagmaCrustTemperatureStepKelvin,
-        .cornerMoltenPlateWeights =
+        .cornerBulkTemperaturesKelvin =
             {
-                static_cast<float>((bits >> 12U) & surfaceChunkMagmaCrustCornerMask) * inverseFourBit,
-                static_cast<float>((bits >> 16U) & surfaceChunkMagmaCrustCornerMask) * inverseFourBit,
-                static_cast<float>((bits >> 20U) & surfaceChunkMagmaCrustCornerMask) * inverseFourBit,
-                static_cast<float>((bits >> 24U) & surfaceChunkMagmaCrustCornerMask) * inverseFourBit,
+                baseBulkKelvin +
+                    static_cast<float>((bits >> 12U) & surfaceChunkMagmaCrustCornerMask) * cornerStepKelvin,
+                baseBulkKelvin +
+                    static_cast<float>((bits >> 16U) & surfaceChunkMagmaCrustCornerMask) * cornerStepKelvin,
+                baseBulkKelvin +
+                    static_cast<float>((bits >> 20U) & surfaceChunkMagmaCrustCornerMask) * cornerStepKelvin,
+                baseBulkKelvin +
+                    static_cast<float>((bits >> 24U) & surfaceChunkMagmaCrustCornerMask) * cornerStepKelvin,
             },
-        .fullMagmaCoverage = (bits & surfaceChunkMagmaCrustFullCoverageBit) != 0U,
+        .cornerStepKelvin = cornerStepKelvin,
         .valid = true,
     };
 }

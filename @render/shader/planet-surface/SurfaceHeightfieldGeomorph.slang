@@ -66,8 +66,8 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
         0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels),
         0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale), layout.geologicalStructure,
         stitchedLayerCoverAndCurvature, layout.chunkLayerRegimesAndIce,
-        0.5 * (firstSample.magmaCrustWeight + secondSample.magmaCrustWeight), layout.magmaBulkTemperatureKelvin,
-        layout.magmaFullCoverageFlag);
+        0.5 * (firstSample.magmaCrustWeight + secondSample.magmaCrustWeight),
+        0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin));
 }
 
 PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner, int2 firstCorner, int2 secondCorner,
@@ -103,7 +103,8 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
         layout.geologicalStructure, morphedLayerCoverAndCurvature, layout.chunkLayerRegimesAndIce,
         lerp(fineSample.magmaCrustWeight, 0.5 * (firstSample.magmaCrustWeight + secondSample.magmaCrustWeight),
              morphFactor),
-        layout.magmaBulkTemperatureKelvin, layout.magmaFullCoverageFlag);
+        lerp(fineSample.magmaBulkTemperatureKelvin,
+             0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin), morphFactor));
 }
 
 PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, uint coarseEdges,
@@ -144,7 +145,7 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         layout.radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels,
         cornerSample.mineralGrainScale, layout.geologicalStructure,
         float4(cornerSample.surfaceLayerCover, cornerSample.macroCurvature), layout.chunkLayerRegimesAndIce,
-        cornerSample.magmaCrustWeight, layout.magmaBulkTemperatureKelvin, layout.magmaFullCoverageFlag);
+        cornerSample.magmaCrustWeight, cornerSample.magmaBulkTemperatureKelvin);
 }
 
 bool isFinerWaterClosingSkirtEdge(float chunkEdgeMeters, uint coarseEdges, uint skirtSide,

@@ -6,7 +6,8 @@
 
 namespace derivean::render::world {
 
-// Builds double-precision pre-split Voronoi lattice anchor uniforms matching CPU EvaluateMagmaOceanCrust bit-for-bit.
+// Builds double-precision pre-split Voronoi lattice anchor uniforms for GPU melt-crust evaluation (bit-exact
+// 64-bit SplitMix64 lattice hashes; float32 multi-scale thermal field parity with CPU EvaluateMagmaOceanCrust).
 // Returns an inactive zeroed uniform block when no molten silicate crust is active on the current planet.
 [[nodiscard]] MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,

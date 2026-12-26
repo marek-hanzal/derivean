@@ -3,8 +3,8 @@
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
+#include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +29,7 @@ void splitWorldPointForLatticePeriod(const glm::dvec3& worldMeters, double perio
 }
 
 [[nodiscard]] MagmaCrustScaleOriginUniforms buildScaleOriginUniforms(
-    const glm::dvec3& anchorWorldMeters, const engine::surfaceExplorer::detail::MagmaCrustScaleDescriptor& descriptor,
+    const glm::dvec3& anchorWorldMeters, const engine::surfaceExplorer::MagmaCrustScaleCascadeDescriptor& descriptor,
     std::uint64_t baseSeed) noexcept {
     MagmaCrustScaleOriginUniforms scale{};
     const double cellSizeMeters = descriptor.cellSizeMeters;
@@ -92,10 +92,9 @@ MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExpl
         return uniforms;
     }
 
-    const double resolvedRadiusMeters =
-        std::max((localFlow != nullptr && localFlow->planetRadiusMeters > 0.0) ? localFlow->planetRadiusMeters
-                                                                               : crustContext.planetRadiusMeters,
-                 10'000.0);
+    // Always match geometry and static chunk baking radius (crustContext.planetRadiusMeters) so 3D lattice samples
+    // align radially with CPU-baked heightfield relief even if a local flow snapshot carries a default radius.
+    const double resolvedRadiusMeters = std::max(crustContext.planetRadiusMeters, 10'000.0);
     const glm::dvec2 anchorChart = explorer.chartMeters;
     const glm::dvec3 anchorSurfaceChart = projectSurfaceChart(anchorChart, resolvedRadiusMeters);
     const glm::dvec3 anchorWorldMeters = explorer.east * anchorSurfaceChart.x +
@@ -136,15 +135,16 @@ MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExpl
         static_cast<float>(anchorSurfaceChart.z),
         static_cast<float>(resolvedRadiusMeters),
     };
-    uniforms.anchorChartAndMeltThresholds = {
-        static_cast<float>(anchorChart.x),
-        static_cast<float>(anchorChart.y),
-        static_cast<float>(crustContext.meltPercolationThreshold),
+    uniforms.meltoutBoundsKelvinAndReserved = {
+        static_cast<float>(magmaCrustSuperheatedMeltoutStartKelvin),
+        static_cast<float>(magmaCrustSuperheatedMeltoutCompleteKelvin),
+        0.0f,
         0.0f,
     };
-    for (std::size_t scaleIndex = 0U; scaleIndex < 3U; ++scaleIndex) {
+    static_assert(magmaCrustScaleCascadeCount == 4U);
+    for (std::size_t scaleIndex = 0U; scaleIndex < magmaCrustScaleCascadeCount; ++scaleIndex) {
         uniforms.scales[scaleIndex] =
-            buildScaleOriginUniforms(anchorWorldMeters, detail::magmaCrustScaleCascade[scaleIndex], resolvedSeed);
+            buildScaleOriginUniforms(anchorWorldMeters, magmaCrustScaleCascadeDescriptorAt(scaleIndex), resolvedSeed);
     }
     return uniforms;
 }

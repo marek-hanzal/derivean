@@ -82,7 +82,14 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
 // channels, ocean decomposition updates, and impact-crater overlay blending.
 [[nodiscard]] inline bool applyLocalSurfaceFlowOverlayToSurfaceSample(
     const LocalSurfaceFlowSnapshot& localFlow, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
-    bool photometricAreaAverageOnly, SurfaceMaterialSample& sampleInOut, double& elevationMetersInOut) noexcept {
+    bool photometricAreaAverageOnly, SurfaceMaterialSample& sampleInOut, double& elevationMetersInOut,
+    float* moltenPlateWeightOut = nullptr, float* moltenBulkTemperatureKelvinOut = nullptr) noexcept {
+    if (moltenPlateWeightOut != nullptr) {
+        *moltenPlateWeightOut = 0.0f;
+    }
+    if (moltenBulkTemperatureKelvinOut != nullptr) {
+        *moltenBulkTemperatureKelvinOut = 0.0f;
+    }
     double blendedElevation = elevationMetersInOut;
     double flowBlendWeight = 0.0;
     double dynamicWaterDepthMeters = 0.0;
@@ -98,7 +105,7 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
             sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
             blendedAlbedo, filterWidthMeters, photometricAreaAverageOnly, &flowBlendWeight, &flowPatchAlbedo,
             &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
-            &appliedDraftMeters)) {
+            &appliedDraftMeters, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut)) {
         return false;
     }
 

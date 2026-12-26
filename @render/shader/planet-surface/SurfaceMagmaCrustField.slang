@@ -1,9 +1,8 @@
-// Multi-scale magma-ocean crust thermal, rift, foundering, and Wien photometric mean field evaluator matching CPU
-// EvaluateMagmaOceanCrust.cpp & EvaluateMagmaCrustVoronoi.hpp across Scales 0, 1, and 2 with seamless distance fade.
+// Multi-scale melt-crust thermal, rift, foundering, and Wien photometric mean field evaluator matching CPU
+// EvaluateMagmaOceanCrust.cpp & EvaluateMagmaCrustVoronoi.hpp across all 4 cascade scales (0..3).
 #pragma once
 
 #include "planet-surface/SurfaceMagmaCrustVoronoi.slang"
-#include "planet-surface/SurfaceNoisePrimitives.slang"
 
 struct GpuMagmaCrustFieldSample {
     float surfaceTemperatureKelvin;
@@ -43,8 +42,9 @@ float computeGpuMagmaScaleVisibility(float cellSizeMeters, float minimumVisibleF
     return fadeIn * fadeOut;
 }
 
+// Matches CPU detail::computeResolvedScaleRift (EvaluateMagmaCrustVoronoi.hpp) transition constants (0.24 / 0.72).
 float computeGpuResolvedMagmaRift(float edgeDistanceMeters, float riftHalfWidth, float edgeFilterWidthMeters) {
-    const float transitionMeters = max(0.20 * riftHalfWidth, 0.65 * edgeFilterWidthMeters);
+    const float transitionMeters = max(0.24 * riftHalfWidth, 0.72 * edgeFilterWidthMeters);
     const float outerEdge = riftHalfWidth + transitionMeters;
     if (edgeDistanceMeters >= outerEdge) return 0.0;
     const float rawRift = 1.0 - smoothstep(max(0.0, riftHalfWidth - 0.25 * transitionMeters), outerEdge, edgeDistanceMeters);
@@ -57,14 +57,16 @@ float computeGpuResolvedMagmaRift(float edgeDistanceMeters, float riftHalfWidth,
 GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     MagmaCrustShaderUniforms magmaUniforms, float3 deltaWorldMeters, float3 chartEastWorld, float3 chartUpWorld,
     float3 chartSouthWorld, float3 materialDerivativeX, float3 materialDerivativeY, float bulkTemperatureKelvin,
-    float visibilityFootprintMeters, float eyeDistanceMeters, float edgeRockBreakupNormalized
+    float visibilityFootprintMeters, float eyeDistanceMeters
 ) {
     GpuMagmaCrustFieldSample result = (GpuMagmaCrustFieldSample)0;
     const float solidusKelvin = magmaUniforms.stateParameters.z;
     const float liquidusKelvin = magmaUniforms.stateParameters.w;
     const float elapsedSeconds = magmaUniforms.stateParameters.y;
     const float superheatFraction = saturate((bulkTemperatureKelvin - solidusKelvin) / max(1.0, liquidusKelvin - solidusKelvin));
-    const float meltoutFraction = smoothstep(2600.0, 3200.0, bulkTemperatureKelvin);
+    const float meltoutStartKelvin = magmaUniforms.meltoutBoundsKelvinAndReserved.x;
+    const float meltoutCompleteKelvin = max(meltoutStartKelvin + 1.0, magmaUniforms.meltoutBoundsKelvinAndReserved.y);
+    const float meltoutFraction = smoothstep(meltoutStartKelvin, meltoutCompleteKelvin, bulkTemperatureKelvin);
     const float baseExposedArea = clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
     const float exposedArea = baseExposedArea + meltoutFraction * (1.0 - baseExposedArea);
     const float incandescentRiftKelvin = bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
@@ -94,12 +96,11 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
 
     // Distance-coupled effective footprint guarantees smooth C1 scale handoff across all altitudes (zero hard rings).
     const float effectiveVisibilityFootprint = max(visibilityFootprintMeters, eyeDistanceMeters * 0.0048);
-    const float closeJaggedWeight = 1.0 - smoothstep(18.0, 68.0, eyeDistanceMeters);
     float visibilitySum = 0.0, combinedRift = 0.0, weightedFoundering = 0.0, weightedAge = 0.0, attributeWeightSum = 0.0;
     float weightedRoughness = 0.0, bestEdgeScore = 1.0e9;
 
     [unroll]
-    for (int scaleIndex = 0; scaleIndex < 3; ++scaleIndex) {
+    for (int scaleIndex = 0; scaleIndex < 4; ++scaleIndex) {
         const MagmaCrustScaleOriginUniforms scale = magmaUniforms.scales[scaleIndex];
         const float cellSizeMeters = scale.baseFractionAndCellSizeMeters.w;
         const float detailVisibility =
@@ -119,10 +120,8 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
             max(abs(dot(materialDerivativeX.xz, wallHorizontalDirectionUnit)),
                 abs(dot(materialDerivativeY.xz, wallHorizontalDirectionUnit))),
             0.008, 32.0);
-        // Subtle centimeter-scale rocky fracture jag along crack edges up close (zero shift to macro plate centers).
-        const float jaggedEdgeDistance = max(
-            0.0, hit.edgeDistanceMeters + edgeRockBreakupNormalized * min(0.28 * riftHalfWidth, 0.16) * closeJaggedWeight);
-        const float resolvedRift = computeGpuResolvedMagmaRift(jaggedEdgeDistance, riftHalfWidth, anisotropicEdgeFootprint);
+        const float resolvedRift =
+            computeGpuResolvedMagmaRift(hit.edgeDistanceMeters, riftHalfWidth, anisotropicEdgeFootprint);
 
         const float effectivePeriod =
             max(20.0, scale.scaleDescriptorParameters.y * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
@@ -147,10 +146,10 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
         weightedRoughness += attributeWeight * hit.surfaceRoughness;
         attributeWeightSum += attributeWeight;
 
-        const float clearEdgeMeters = max(jaggedEdgeDistance - riftHalfWidth, 0.0) / max(detailVisibility, 0.25);
+        const float clearEdgeMeters = max(hit.edgeDistanceMeters - riftHalfWidth, 0.0) / max(detailVisibility, 0.25);
         if (detailVisibility > 0.05 && clearEdgeMeters < bestEdgeScore) {
             bestEdgeScore = clearEdgeMeters;
-            result.dominantEdgeDistanceMeters = jaggedEdgeDistance;
+            result.dominantEdgeDistanceMeters = hit.edgeDistanceMeters;
             result.dominantRiftHalfWidthMeters = riftHalfWidth;
             result.dominantCellSizeMeters = cellSizeMeters;
             result.dominantFissureWallDirectionWorldUnit = hit.fissureWallDirectionWorldUnit;
@@ -173,45 +172,4 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     result.surfaceRoughnessSignal = attributeWeightSum > 1.0e-5 ? (weightedRoughness / attributeWeightSum) : 0.0;
     result.detailVisibility = clampedVisibility;
     return result;
-}
-
-float evaluateThermalContractionHairlineCrack(float2 chartMeters, float scaleMeters, float pixelFootprintMeters,
-                                              out float cellStressOut) {
-    const float2 scaled = chartMeters / scaleMeters;
-    const float2 warp = float2(
-        sin(scaled.y * 2.3 + scaled.x * 0.8) * 0.22 + cos(scaled.x * 4.1 - scaled.y * 2.2) * 0.09,
-        cos(scaled.x * 2.5 - scaled.y * 1.1) * 0.22 + sin(scaled.y * 3.9 + scaled.x * 2.4) * 0.09);
-    const float2 warped = scaled + warp;
-    const float2 cellFloor = floor(warped);
-    const float2 local = warped - cellFloor;
-    const int2 baseCell = int2(cellFloor);
-
-    float bestSquared = 1.0e9, secondSquared = 1.0e9;
-    float2 bestOffset = float2(0.0, 0.0), secondOffset = float2(1.0, 0.0);
-    uint3 bestKey = uint3(0u, 0u, 0u);
-    [unroll]
-    for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-        [unroll]
-        for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-            const uint3 hashKey = uint3(asuint(baseCell.x + offsetX + 0x20000000),
-                                        asuint(baseCell.y + offsetY + 0x20000000), 917u);
-            const float2 jitter = float2(surfaceGrainHash(hashKey), surfaceGrainHash(hashKey + uint3(37u, 91u, 151u)));
-            const float2 offset = float2(float(offsetX), float(offsetY)) + (0.12 + 0.76 * jitter) - local;
-            const float distanceSquared = dot(offset, offset);
-            if (distanceSquared < bestSquared) {
-                secondSquared = bestSquared; secondOffset = bestOffset;
-                bestSquared = distanceSquared; bestOffset = offset; bestKey = hashKey;
-            } else if (distanceSquared < secondSquared) {
-                secondSquared = distanceSquared; secondOffset = offset;
-            }
-        }
-    }
-    cellStressOut = surfaceGrainHash(bestKey + uint3(193u, 61u, 277u));
-    const float2 separation = secondOffset - bestOffset;
-    const float separationLength = length(separation);
-    const float edgeDistanceMeters =
-        (separationLength > 1.0e-5 ? max(0.0, dot(0.5 * (bestOffset + secondOffset), separation / separationLength)) : 1.0) *
-        scaleMeters;
-    const float crackHalfWidth = max(0.014, pixelFootprintMeters * 0.80);
-    return 1.0 - smoothstep(crackHalfWidth * 0.30, crackHalfWidth * 2.2, edgeDistanceMeters);
 }

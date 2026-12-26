@@ -16,9 +16,8 @@ struct HeightfieldStageLayout {
     float4 southWestCornerLayerCover;
     float4 southEastCornerLayerCover;
     float4 chunkLayerRegimesAndIce;
-    float4 magmaCornerWeights;
-    float magmaBulkTemperatureKelvin;
-    float magmaFullCoverageFlag;
+    float4 magmaCornerBulkTemperaturesKelvin;
+    bool magmaCrustHeaderValid;
     bool layeredSurfaceEnabled;
 };
 
@@ -32,6 +31,7 @@ struct HeightfieldCornerSample {
     float3 surfaceLayerCover;
     float macroCurvature;
     float magmaCrustWeight;
+    float magmaBulkTemperatureKelvin;
     float3 point;
     float3 radialNormal;
 };
@@ -69,19 +69,19 @@ float3 evaluateHeightfieldCornerLayerCover(int2 corner, HeightfieldStageLayout l
                 normalized.y);
 }
 
-float evaluateHeightfieldCornerMagmaWeight(int2 corner, HeightfieldStageLayout layout) {
-    if (layout.magmaBulkTemperatureKelvin <= 0.0) return 0.0;
-    if (layout.magmaFullCoverageFlag > 0.5) return 1.0;
+float evaluateHeightfieldCornerMagmaBulkTemperatureKelvin(int2 corner, HeightfieldStageLayout layout) {
+    if (!layout.magmaCrustHeaderValid) return 0.0;
     const float2 normalized = saturate(float2(corner) / max(float(layout.verticesPerSide - 1), 1.0));
-    return lerp(lerp(layout.magmaCornerWeights.x, layout.magmaCornerWeights.y, normalized.x),
-                lerp(layout.magmaCornerWeights.z, layout.magmaCornerWeights.w, normalized.x), normalized.y);
+    return lerp(lerp(layout.magmaCornerBulkTemperaturesKelvin.x, layout.magmaCornerBulkTemperaturesKelvin.y, normalized.x),
+                lerp(layout.magmaCornerBulkTemperaturesKelvin.z, layout.magmaCornerBulkTemperaturesKelvin.w, normalized.x),
+                normalized.y);
 }
 
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,
     float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
     float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure,
     float4 surfaceLayerCoverAndCurvature, float4 chunkLayerRegimesAndIce, float magmaCrustWeight,
-    float magmaBulkTemperatureKelvin, float magmaFullCoverageFlag) {
+    float magmaBulkTemperatureKelvin) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -94,8 +94,7 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.geologicalStructure = geologicalStructure;
     output.surfaceLayerCoverAndCurvature = surfaceLayerCoverAndCurvature;
     output.chunkLayerRegimesAndIce = chunkLayerRegimesAndIce;
-    output.emissionRadianceAndTemperature =
-        float4(magmaCrustWeight, magmaBulkTemperatureKelvin, magmaFullCoverageFlag, temperatureKelvin);
+    output.surfaceThermalAndMeltCrust = float4(magmaCrustWeight, magmaBulkTemperatureKelvin, 0.0, temperatureKelvin);
     return output;
 }
 
@@ -113,7 +112,8 @@ HeightfieldCornerSample sampleHeightfieldCornerAttributes(int2 corner, Heightfie
     sample.mineralGrainScale = unpackSurfaceMineralGrainScale(temperatureWord);
     sample.surfaceLayerCover = evaluateHeightfieldCornerLayerCover(corner, layout);
     sample.macroCurvature = 0.0;
-    sample.magmaCrustWeight = evaluateHeightfieldCornerMagmaWeight(corner, layout);
+    sample.magmaCrustWeight = layout.magmaCrustHeaderValid ? unpackSurfaceMagmaMoltenPlateFlag(temperatureWord) : 0.0;
+    sample.magmaBulkTemperatureKelvin = evaluateHeightfieldCornerMagmaBulkTemperatureKelvin(corner, layout);
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
     sample.radialNormal = float3(0.0, 1.0, 0.0);
     return sample;
@@ -159,8 +159,8 @@ HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, in
                                                     1.0 + saturate(averageGlacialBlueIce));
             layout.layeredSurfaceEnabled = true;
         }
-        unpackSurfaceChunkMagmaCrustHeader(albedoTailWord.w, layout.magmaCornerWeights,
-                                           layout.magmaBulkTemperatureKelvin, layout.magmaFullCoverageFlag);
+        unpackSurfaceChunkMagmaCrustHeader(albedoTailWord.w, layout.magmaCornerBulkTemperaturesKelvin,
+                                           layout.magmaCrustHeaderValid);
     }
     return layout;
 }

@@ -1,5 +1,6 @@
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 
+#include "regional-surface-geometry/constant/SurfaceChunkMagmaCrustConstants.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
@@ -14,11 +15,7 @@
 #include <cstdint>
 
 namespace derivean::render::world {
-namespace {
-
 using namespace engine::surfaceExplorer;
-
-} // namespace
 
 void projectDynamicFlowCellTemplateOntoLocalFlow(const LocalSurfaceFlowSnapshot& localFlow,
                                                  DynamicFlowCellTemplate& templateInOut,
@@ -90,11 +87,14 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         const double outerBulkTemperatureKelvin =
             detail::resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerCell.surfaceTemperatureKelvin);
         float outerCrustActivityWeight = 0.0f;
-        if (applyMagmaOceanCrustToFlowOverlay(localFlow, cellTemplate.surfaceDirectionUnit, 0.25,
-                                              outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation,
-                                              outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true, false,
-                                              0.0, 0.0, 0.0, &outerCrustActivityWeight)) {
-            detail::finalizeOuterMagmaCrustCell(outerCell, outerElevation, outerCrustActivityWeight, albedoCache);
+        float outerMoltenPlateWeight = 0.0f;
+        if (applyMagmaOceanCrustToFlowOverlay(
+                localFlow, cellTemplate.surfaceDirectionUnit, 0.25, outerBulkTemperatureKelvin, 1.0, 1.0,
+                outerElevation, outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true, false, 0.0, 0.0,
+                0.0, &outerCrustActivityWeight, nullptr, &outerMoltenPlateWeight)) {
+            detail::finalizeOuterMagmaCrustCell(outerCell, outerElevation, outerCrustActivityWeight, albedoCache,
+                                                outerMoltenPlateWeight >=
+                                                    surfaceChunkMagmaCrustAuthoritativeWeightThreshold);
         } else if (localFlow.useUniformAmbientShaderCooling) {
             outerCell.surfaceTemperatureKelvin =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, baseCell.surfaceTemperatureKelvin);
@@ -116,11 +116,13 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
 
     const bool isMagmaPatch = localFlow.fluidKind == SurfaceFlowFluidKind::Magma;
+    float patchMoltenPlateWeight = 0.0f;
     if (isMagmaPatch) {
         static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
             localFlow, cellTemplate.surfaceDirectionUnit, 0.25, static_cast<double>(blended.bulkTemperatureKelvin),
             static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
-            patchElevation, patchTemperature, patchAlbedo, false));
+            patchElevation, patchTemperature, patchAlbedo, false, false, 0.0, 0.0, 0.0, nullptr, nullptr,
+            &patchMoltenPlateWeight));
     }
 
     const double effectiveBlendDouble =
@@ -145,6 +147,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     float finalTemperature = patchTemperature;
     glm::vec3 finalAlbedo = patchAlbedo;
     float outerCrustActivityWeight = 0.0f;
+    float outerMoltenPlateWeight = 0.0f;
     if (blendFloat < 1.0f) {
         double outerBaseElevation = detail::resolveDynamicFlowOuterBaseElevationMeters(
             localFlow, cellTemplate, hasFloatingSeaIce, blended.mobileDepthMeters > 0.0f);
@@ -160,7 +163,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         if ((!isMagmaPatch || !applyMagmaOceanCrustToFlowOverlay(
                                   localFlow, cellTemplate.surfaceDirectionUnit, 0.25, outerBulkTemperatureKelvin, 1.0,
                                   1.0, outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true, false, 0.0, 0.0,
-                                  0.0, &outerCrustActivityWeight)) &&
+                                  0.0, &outerCrustActivityWeight, nullptr, &outerMoltenPlateWeight)) &&
             localFlow.useUniformAmbientShaderCooling) {
             outerBaseTemperature =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cellTemplate.baseTemperatureKelvin);
@@ -204,8 +207,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         const float effectiveWaveExposure = detail::resolveBlendedDynamicWaveExposureFraction(
             effectiveBlendDouble, blended.waveExposureFraction,
             cellTemplate.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
-        float velocityEastChart = 0.0f;
-        float velocitySouthChart = 0.0f;
+        float velocityEastChart = 0.0f, velocitySouthChart = 0.0f;
         detail::rotatePatchVelocityToChartMetersPerSecond(
             blended.surfaceVelocityEastMetersPerSecond, blended.surfaceVelocitySouthMetersPerSecond,
             patchToChartVelocityBasis, blendFloat, velocityEastChart, velocitySouthChart);
@@ -216,8 +218,11 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
             effectiveWaveExposure, velocityEastChart, velocitySouthChart);
     }
     if (isMagmaPatch) {
-        return detail::makeBlendedMagmaFlowCell(cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat,
-                                                outerCrustActivityWeight, albedoCache);
+        const float combinedMoltenPlateWeight =
+            blendFloat * patchMoltenPlateWeight + (1.0f - blendFloat) * outerMoltenPlateWeight;
+        return detail::makeBlendedMagmaFlowCell(
+            cellTemplate, finalElevation, finalTemperature, finalAlbedo, blendFloat, outerCrustActivityWeight,
+            albedoCache, combinedMoltenPlateWeight >= surfaceChunkMagmaCrustAuthoritativeWeightThreshold);
     }
     if (isDryAboveWaterlineBeachCell) {
         return detail::makeDryAboveWaterlineBeachCell(cellTemplate, solidBedElevationMeters,

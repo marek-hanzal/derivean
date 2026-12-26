@@ -10,9 +10,12 @@
 
 namespace derivean::render::world {
 
-// Safe-float tag for Word A (bit 29 = 1, bits 30..31 = 0): IEEE-754 biased exponent in [64, 127], strictly finite
-// positive normal float across every 29-bit payload on both Metal and DXIL.
+// Safe-float tags for Word A:
+// - Normal vertex: bit 29 = 1, bits 30..31 = 0 -> IEEE-754 biased exponent in [64, 127].
+// - Authoritative full-coverage molten crust vertex: bit 30 = 1, bits 31,29 = 0 -> biased exponent in [128, 191].
+// Both encodings produce strictly finite positive normal floats across every 29-bit payload on Metal and DXIL.
 inline constexpr std::uint32_t safeSurfaceTemperatureAttributeExponentTagBits = 0x20000000U;
+inline constexpr std::uint32_t safeSurfaceTemperatureMoltenPlateExponentTagBits = 0x40000000U;
 inline constexpr std::uint32_t surfaceTemperatureCodeMask = 0x7FFFU;
 inline constexpr std::uint32_t surfaceTemperatureHighRangeBaseCode = 16384U;
 inline constexpr float surfaceTemperatureLowRangeMaximumKelvin = 4095.75f;
@@ -66,16 +69,22 @@ inline constexpr std::uint32_t packedSurfaceOpticalAttributeMask = 0x1FFF8000U;
            (strataBits << surfaceExposedBedrockStrataBitShift) | (mineralGrainBits << surfaceMineralGrainScaleBitShift);
 }
 
-// Packs piecewise-linear surface skin temperature [0 .. 20,479 K] (bits 0..14) plus 14 bits of physical optical
-// attributes (roughness [15..18], wetness [19..22], exposedBedrockStrata [23..26], mineralGrainScale [27..28])
-// into a single safe-float GPU word (bit 29 = 1, bits 30..31 = 0).
+// Packs piecewise-linear surface skin temperature [0 .. 20,479 K] (bits 0..14), 14 bits of physical optical
+// attributes (roughness [15..18], wetness [19..22], exposedBedrockStrata [23..26], mineralGrainScale [27..28]),
+// and a 1-bit authoritative molten-plate flag (bit 30 vs bit 29 safe-float exponent tag) into one GPU word.
 [[nodiscard]] inline float packSurfaceTemperatureAndAttributesToSafeFloat(
-    float surfaceTemperatureKelvin,
-    const engine::surfaceExplorer::SurfaceOpticalProperties& opticalProperties = {}) noexcept {
+    float surfaceTemperatureKelvin, const engine::surfaceExplorer::SurfaceOpticalProperties& opticalProperties = {},
+    bool authoritativeMoltenPlate = false) noexcept {
     const std::uint32_t temperatureCode = quantizeSurfaceTemperatureKelvinCode(surfaceTemperatureKelvin);
     const std::uint32_t opticalBits = packSurfaceOpticalAttributeBits(opticalProperties, surfaceTemperatureKelvin);
-    const std::uint32_t packed = safeSurfaceTemperatureAttributeExponentTagBits | opticalBits | temperatureCode;
+    const std::uint32_t exponentTag = authoritativeMoltenPlate ? safeSurfaceTemperatureMoltenPlateExponentTagBits
+                                                               : safeSurfaceTemperatureAttributeExponentTagBits;
+    const std::uint32_t packed = exponentTag | opticalBits | temperatureCode;
     return std::bit_cast<float>(packed);
+}
+
+[[nodiscard]] inline bool unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(float packedWord) noexcept {
+    return (std::bit_cast<std::uint32_t>(packedWord) & safeSurfaceTemperatureMoltenPlateExponentTagBits) != 0U;
 }
 
 [[nodiscard]] inline float unpackSurfaceTemperatureKelvinFromSafeFloat(float packedWord) noexcept {
@@ -132,7 +141,11 @@ unpackSurfaceOpticalAttributesFromTemperatureWord(float packedWord, float snowIc
     const auto targetOpticalProperties = unpackSurfaceOpticalAttributesFromTemperatureWord(targetPackedWord);
     const auto blendedOpticalProperties = engine::surfaceExplorer::blendSurfaceOpticalProperties(
         sourceOpticalProperties, targetOpticalProperties, clampedWeight);
-    return packSurfaceTemperatureAndAttributesToSafeFloat(blendedTemperature, blendedOpticalProperties);
+    const bool blendedMoltenPlate = clampedWeight >= 0.5f
+                                        ? unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(targetPackedWord)
+                                        : unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(sourcePackedWord);
+    return packSurfaceTemperatureAndAttributesToSafeFloat(blendedTemperature, blendedOpticalProperties,
+                                                          blendedMoltenPlate);
 }
 
 } // namespace derivean::render::world

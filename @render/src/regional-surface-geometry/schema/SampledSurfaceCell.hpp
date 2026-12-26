@@ -48,6 +48,7 @@ struct SampledSurfaceCell {
     float packedMatteAlbedo = 0.0f;
     float packedGapFloorAlbedo = 0.0f;
     engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
+    bool authoritativeMoltenPlate = false;
 };
 
 [[nodiscard]] inline float resolveSampledCellPackedAlbedo(const SampledSurfaceCell& cell) noexcept {
@@ -57,7 +58,8 @@ struct SampledSurfaceCell {
 }
 
 [[nodiscard]] inline float packSampledCellTemperatureWord(const SampledSurfaceCell& cell) noexcept {
-    return packSurfaceTemperatureAndAttributesToSafeFloat(cell.surfaceTemperatureKelvin, cell.opticalProperties);
+    return packSurfaceTemperatureAndAttributesToSafeFloat(cell.surfaceTemperatureKelvin, cell.opticalProperties,
+                                                          cell.authoritativeMoltenPlate);
 }
 
 [[nodiscard]] inline SampledSurfaceCell buildUniformPlanetarySurfaceCell(
