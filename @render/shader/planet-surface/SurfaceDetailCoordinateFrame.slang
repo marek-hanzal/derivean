@@ -179,6 +179,7 @@ PreparedSurfaceDetailFrame prepareSurfaceDetailFrame(
     const float minorProjection =
         minorAxis == 1 ? absoluteNormal.y : (minorAxis == 0 ? absoluteNormal.x : absoluteNormal.z);
     float2 biplanarWeights = max(float2(majorProjection, minorProjection) - 0.57735027, float2(0.0, 0.0));
+    biplanarWeights /= max(biplanarWeights.x, 1.0e-6);
     biplanarWeights = (biplanarWeights * biplanarWeights) * (biplanarWeights * biplanarWeights);
     const float rawMinorWeight = biplanarWeights.y / max(biplanarWeights.x + biplanarWeights.y, 1.0e-5);
 

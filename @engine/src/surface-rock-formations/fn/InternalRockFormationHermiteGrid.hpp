@@ -78,8 +78,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, cornerX, cornerY, cornerZ)] =
                     -(elevationY - geometry.floorElevationMeters + rockFormationBaseBurialMeters);
             }
-            std::uint32_t minSolidY = cornerCountY;
-            std::uint32_t maxSolidY = 0U;
+            std::uint32_t minimumSolidCornerY = cornerCountY;
+            std::uint32_t maximumSolidCornerY = 0U;
             for (std::uint32_t cornerY = minimumActiveY; cornerY < maximumActiveY; ++cornerY) {
                 const double elevationY =
                     specification.originMeters.y + static_cast<double>(cornerY) * specification.cellSpacingMeters;
@@ -88,8 +88,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, cornerX, cornerY, cornerZ)] =
                     signedDistance;
                 if (isSignedDistanceSolid(signedDistance)) {
-                    minSolidY = std::min(minSolidY, cornerY);
-                    maxSolidY = std::max(maxSolidY, cornerY);
+                    minimumSolidCornerY = std::min(minimumSolidCornerY, cornerY);
+                    maximumSolidCornerY = std::max(maximumSolidCornerY, cornerY);
                 }
             }
             for (std::uint32_t cornerY = maximumActiveY; cornerY < cornerCountY; ++cornerY) {
@@ -98,8 +98,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 grid.cornerSignedDistancesMeters[computeCornerLinearIndex(specification, cornerX, cornerY, cornerZ)] =
                     elevationY - geometry.floorElevationMeters - geometry.provinceWeights.maximumFormationHeightMeters;
             }
-            columnMinimumSolidY[columnSlot] = minSolidY;
-            columnMaximumSolidY[columnSlot] = maxSolidY;
+            columnMinimumSolidY[columnSlot] = minimumSolidCornerY;
+            columnMaximumSolidY[columnSlot] = maximumSolidCornerY;
         }
     }
 
@@ -170,21 +170,26 @@ namespace derivean::engine::surfaceRockFormations::detail {
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCountZ; ++cornerZ) {
         for (std::uint32_t cornerX = 0U; cornerX < cornerCountX; ++cornerX) {
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCountX + cornerX;
-            std::uint32_t activeMinY = columnMinimumSolidY[slot];
-            std::uint32_t activeMaxY = columnMaximumSolidY[slot];
+            std::uint32_t neighborhoodMinimumSolidCornerY = columnMinimumSolidY[slot];
+            std::uint32_t neighborhoodMaximumSolidCornerY = columnMaximumSolidY[slot];
             if (cornerX < specification.cellCountX) {
-                activeMinY = std::min(activeMinY, columnMinimumSolidY[slot + 1U]);
-                activeMaxY = std::max(activeMaxY, columnMaximumSolidY[slot + 1U]);
+                neighborhoodMinimumSolidCornerY =
+                    std::min(neighborhoodMinimumSolidCornerY, columnMinimumSolidY[slot + 1U]);
+                neighborhoodMaximumSolidCornerY =
+                    std::max(neighborhoodMaximumSolidCornerY, columnMaximumSolidY[slot + 1U]);
             }
             if (cornerZ < specification.cellCountZ) {
-                activeMinY = std::min(activeMinY, columnMinimumSolidY[slot + cornerCountX]);
-                activeMaxY = std::max(activeMaxY, columnMaximumSolidY[slot + cornerCountX]);
+                neighborhoodMinimumSolidCornerY =
+                    std::min(neighborhoodMinimumSolidCornerY, columnMinimumSolidY[slot + cornerCountX]);
+                neighborhoodMaximumSolidCornerY =
+                    std::max(neighborhoodMaximumSolidCornerY, columnMaximumSolidY[slot + cornerCountX]);
             }
-            if (activeMinY >= cornerCountY) {
+            if (neighborhoodMinimumSolidCornerY >= cornerCountY) {
                 continue;
             }
-            const std::uint32_t startY = activeMinY > 0U ? (activeMinY - 1U) : 0U;
-            const std::uint32_t endY = std::min(cornerCountY - 1U, activeMaxY + 1U);
+            const std::uint32_t startY =
+                neighborhoodMinimumSolidCornerY > 0U ? (neighborhoodMinimumSolidCornerY - 1U) : 0U;
+            const std::uint32_t endY = std::min(cornerCountY - 1U, neighborhoodMaximumSolidCornerY + 1U);
             for (std::uint32_t cornerY = startY; cornerY <= endY; ++cornerY) {
                 if (cornerX < specification.cellCountX) {
                     grid.edgeCrossingsAlongX[computeEdgeAlongXLinearIndex(specification, cornerX, cornerY, cornerZ)] =
