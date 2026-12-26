@@ -13,7 +13,6 @@
 namespace derivean::simulation::columnTectonics {
 
 void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
-    scalarGradients.resize(cellCount);
     differentiationWorkspace.resize(cellCount, cellChunkCount);
     if (preparedAdvectionEdges.size() != edgeCount) {
         preparedAdvectionEdges.resize(edgeCount);

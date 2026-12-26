@@ -1,6 +1,5 @@
 #pragma once
 
-#include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/schema/CellAdvectionGradients.hpp"
 #include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "column-tectonics/schema/CellLithologyTransferSnapshot.hpp"
@@ -18,7 +17,6 @@ namespace derivean::simulation::columnTectonics {
 
 // Reusable workspace hoisted across steps/substeps to eliminate repeated 24 MB allocation and page-fault churn.
 struct CrustalAdvectionWorkspace {
-    CrustalScalarGradients scalarGradients;
     CrustalDifferentiationWorkspace differentiationWorkspace;
     std::vector<CellAdvectionScalars> cellAdvectionScalars;
     std::vector<CellAdvectionGradients> cellAdvectionGradients;

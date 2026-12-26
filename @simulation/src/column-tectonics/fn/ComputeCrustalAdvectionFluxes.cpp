@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"

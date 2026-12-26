@@ -70,7 +70,8 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
     // Damped block-Jacobi on L4+ (2048+ cells) eliminates the finest pre-smooth SpMV and fuses post-smooth, double
     // unscaling, and inner-product accumulation in one pass, while WorkQueue dispatch remains gated at 4096+ cells.
     constexpr std::uint32_t dampedJacobiFinestCellThreshold = 2048U;
-    const bool useDampedJacobiFinest = finestMatrix.cellCount >= dampedJacobiFinestCellThreshold;
+    const bool useDampedJacobiFinest =
+        !hierarchy.coarseLevels.empty() && (finestMatrix.cellCount >= dampedJacobiFinestCellThreshold);
 
     // Fused right-hand-side demotion + finest pre-smooth in one pass (serial on L4, parallel on L5+).
     if (useDampedJacobiFinest) {
@@ -114,8 +115,10 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
     if (workspace.coarseRightHandSides.size() != coarseCount) {
         workspace.coarseRightHandSides.resize(coarseCount);
         workspace.coarseSolutions.resize(coarseCount);
-        for (std::size_t level = 0U; level < coarseCount; ++level) {
-            const std::size_t scalarSize = static_cast<std::size_t>(hierarchy.coarseLevels[level].cellCount) * 2U;
+    }
+    for (std::size_t level = 0U; level < coarseCount; ++level) {
+        const std::size_t scalarSize = static_cast<std::size_t>(hierarchy.coarseLevels[level].cellCount) * 2U;
+        if (workspace.coarseRightHandSides[level].size() != scalarSize) {
             workspace.coarseRightHandSides[level].resize(scalarSize, 0.0F);
             workspace.coarseSolutions[level].resize(scalarSize, 0.0F);
         }

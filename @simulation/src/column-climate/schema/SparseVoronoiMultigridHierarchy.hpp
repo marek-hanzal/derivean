@@ -48,6 +48,7 @@ struct SparseVoronoiMultigridHierarchy {
     std::vector<double> diagonalRefreshScratchPrimary;
     std::vector<double> diagonalRefreshScratchSecondary;
     bool topologyReady = false;
+    bool hasBaseTransportDiagonal = false;
 };
 
 } // namespace derivean::simulation::columnClimate

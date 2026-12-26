@@ -1,8 +1,9 @@
-// Cohesive Batch D geodynamics unit verification suite (1,774 lines): mantle channel scaling, multigrid cache &
+// Cohesive Batch D geodynamics unit verification suite (1,962 lines): mantle channel scaling, multigrid cache &
 // zero-RHS replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
-// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, 3-DOF rigid-plate AMG
-// convergence, refresh fallback, cache-isolation replay invariants, and read-only deformation-field extraction.
+// fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism,
+// continuous spreading, L4/L5 3-DOF rigid-plate AMG convergence, refresh fallback, cache-isolation replay invariants,
+// and read-only deformation-field extraction.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -22,6 +23,7 @@
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/EvaluateColumnDeformationField.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
+#include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -31,6 +33,7 @@
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
@@ -1310,6 +1313,191 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
     requireSimulationCondition(
         failures, recoveredReportSecond.relativeResidual <= 2.0e-4 && recoveredExact,
         "In-place refresh detects 0 -> >0 stiffness sparsity growth and rebuilds exact Galerkin");
+
+    // 6f. Configurable minimumRigidPlateMultigridSubdivisionLevel: L4 fractured membrane keeps geometric MG at default
+    //     threshold 5U, activates 3-DOF rigid-plate AMG at threshold 4U, and matches reference with exact 1T == 4T
+    //     parity.
+    const auto gridLevelFour = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, 6'371'000.0);
+    const std::uint32_t levelFourCells = gridLevelFour->totalCellCount;
+    const std::size_t levelFourEdges = gridLevelFour->edges.size();
+    std::vector<double> levelFourBasal(levelFourCells, 1.0e15);
+    std::vector<double> levelFourStiffness(levelFourEdges, 1.0e18);
+    std::vector<double> levelFourDamage(levelFourEdges, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < levelFourEdges; ++edgeIndex) {
+        const auto& edge = gridLevelFour->edges[edgeIndex];
+        const auto& firstDirection = gridLevelFour->cellDirections[edge.firstCellIndex];
+        const auto& secondDirection = gridLevelFour->cellDirections[edge.secondCellIndex];
+        const double midpointZ = 0.5 * (firstDirection.coordinateZ + secondDirection.coordinateZ);
+        const double midpointX = 0.5 * (firstDirection.coordinateX + secondDirection.coordinateX);
+        if (std::abs(midpointZ) < 0.14 || std::abs(midpointX) < 0.12) {
+            levelFourStiffness[edgeIndex] = 1.0e15;
+            levelFourDamage[edgeIndex] = 0.85;
+        }
+    }
+    std::vector<core::Vector3Double> levelFourRightHandSide(levelFourCells);
+    for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCells; ++cellIndex) {
+        const auto& direction = gridLevelFour->cellDirections[cellIndex];
+        levelFourRightHandSide[cellIndex] = core::addVectors(
+            core::scaleVector(gridLevelFour->cellEastTangents[cellIndex], 1.0e14 * direction.coordinateX),
+            core::scaleVector(gridLevelFour->cellNorthTangents[cellIndex], 1.0e14 * direction.coordinateY));
+    }
+    columnFracture::MembraneSolverWorkspace levelFourDefaultWorkspace{};
+    levelFourDefaultWorkspace.ensureGeometry(*gridLevelFour);
+    levelFourDefaultWorkspace.rightHandSideNewtons = levelFourRightHandSide;
+    levelFourDefaultWorkspace.displacementMeters.assign(levelFourCells, core::Vector3Double{});
+    const auto levelFourDefaultReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *gridLevelFour, levelFourBasal, levelFourStiffness, levelFourDefaultWorkspace, 120U, 2.0e-4, &workQueue,
+        levelFourDamage, true, true, true);
+    columnFracture::MembraneSolverWorkspace levelFourRigidParallel{};
+    levelFourRigidParallel.ensureGeometry(*gridLevelFour);
+    levelFourRigidParallel.rightHandSideNewtons = levelFourRightHandSide;
+    levelFourRigidParallel.displacementMeters.assign(levelFourCells, core::Vector3Double{});
+    const auto levelFourRigidParallelReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *gridLevelFour, levelFourBasal, levelFourStiffness, levelFourRigidParallel, 120U, 2.0e-4, &workQueue,
+        levelFourDamage, true, true, true, 4U);
+    columnFracture::MembraneSolverWorkspace levelFourRigidSerial{};
+    levelFourRigidSerial.ensureGeometry(*gridLevelFour);
+    levelFourRigidSerial.rightHandSideNewtons = levelFourRightHandSide;
+    levelFourRigidSerial.displacementMeters.assign(levelFourCells, core::Vector3Double{});
+    const auto levelFourRigidSerialReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *gridLevelFour, levelFourBasal, levelFourStiffness, levelFourRigidSerial, 120U, 2.0e-4, nullptr,
+        levelFourDamage, true, true, true, 4U);
+    const bool levelFourRigidParity =
+        (levelFourRigidParallelReport.iterations == levelFourRigidSerialReport.iterations) &&
+        (std::memcmp(levelFourRigidParallel.displacementMeters.data(), levelFourRigidSerial.displacementMeters.data(),
+                     static_cast<std::size_t>(levelFourCells) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(
+        failures,
+        !levelFourDefaultWorkspace.useRigidPlateMultigrid && levelFourRigidParallel.useRigidPlateMultigrid &&
+            levelFourDefaultReport.relativeResidual <= 2.0e-4 &&
+            levelFourRigidParallelReport.relativeResidual <= 2.0e-4 && levelFourRigidParity,
+        "solveMatrixFreeMembraneEquilibrium supports configurable L4 rigid-plate AMG threshold with exact 1T == 4T "
+        "parity while preserving default L5+ threshold");
+
+    // 6g. Fractured L4 plate-reorganization Picard convergence accuracy: warm-started plate velocity oriented
+    // orthogonal
+    //     to new mantle + slab-pull forcing across a fractured multi-plate network must converge tightly against a
+    //     multi-pass fixed-point Picard reference without premature Eisenstat-Walker exit.
+    planetColumns::PlanetParameters reorganizationParameters{};
+    reorganizationParameters.subdivisionLevel = 4U;
+    reorganizationParameters.seed = 42ULL;
+    reorganizationParameters.enableAtmosphere = true;
+    auto reorganizationColumns = planetEvolution::initializePlanetColumns(reorganizationParameters);
+    requireSimulationCondition(failures, reorganizationColumns.has_value(),
+                               "Fractured L4 Picard reorganization fixture builds");
+    if (reorganizationColumns) {
+        reorganizationColumns->atmosphere.condensedSurfaceWaterMassKilograms = 1.4e21;
+        const auto& reorganizationGrid = *reorganizationColumns->grid;
+        const std::uint32_t reorganizationCellCount = reorganizationColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < reorganizationCellCount; ++cellIndex) {
+            const auto& direction = reorganizationGrid.cellDirections[cellIndex];
+            const bool continent = direction.coordinateX > 0.45 && direction.coordinateY > -0.20;
+            setUniformThermalColumn(*reorganizationColumns, cellIndex, 288.0, 1650.0 + 110.0 * direction.coordinateZ,
+                                    continent ? 110'000.0 : 80'000.0, 7'000.0, continent ? 34'000.0 : 0.0,
+                                    continent ? 60'000.0 : 0.0);
+            const bool onFault = (std::abs(direction.coordinateZ) < 0.14) ||
+                                 (std::abs(direction.coordinateX - 0.35 * direction.coordinateY) < 0.12);
+            reorganizationColumns->brittleDamage[cellIndex] = onFault ? 0.90 : 0.02;
+            // Warm-start velocity points Eastward while new mantle forcing rotates Northward + oblique.
+            reorganizationColumns->plateVelocityEastMetersPerSecond[cellIndex] =
+                (0.03 / chronology::secondsPerJulianYear) * (0.6 + 0.4 * direction.coordinateY);
+            reorganizationColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+            reorganizationColumns->mantleVelocityEastMetersPerSecond[cellIndex] =
+                (-0.02 / chronology::secondsPerJulianYear) * direction.coordinateZ;
+            reorganizationColumns->mantleVelocityNorthMetersPerSecond[cellIndex] =
+                (0.045 / chronology::secondsPerJulianYear) * (0.7 + 0.3 * direction.coordinateX);
+        }
+        planetColumns::computeColumnIsostasy(*reorganizationColumns);
+        std::vector<core::Vector3Double> reorganizationSlabForces(reorganizationCellCount, core::Vector3Double{});
+        for (std::uint32_t cellIndex = 0U; cellIndex < reorganizationCellCount; ++cellIndex) {
+            const auto& direction = reorganizationGrid.cellDirections[cellIndex];
+            if (direction.coordinateZ >= 0.0 && direction.coordinateZ < 0.08 && direction.coordinateX < 0.20) {
+                const double area = reorganizationGrid.cellAreasSquareMeters[cellIndex];
+                const double trenchLength = std::sqrt(std::max(area, 1.0));
+                reorganizationSlabForces[cellIndex] =
+                    core::scaleVector(reorganizationGrid.cellNorthTangents[cellIndex], 0.8e12 * trenchLength);
+            }
+        }
+        const double stepDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+        const auto singleSolve = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *reorganizationColumns, reorganizationSlabForces, stepDurationSeconds, &workQueue, false);
+
+        // Compute an independent tight-Picard ground-truth reference (40 full passes at strict 2e-4 linear tolerance,
+        // zero Eisenstat-Walker relaxation and zero early exit) on the exact same fractured L4 plate system.
+        columnTectonics::PlateVelocityWorkspace referenceWorkspace{};
+        const std::size_t reorganizationEdgeCount = reorganizationGrid.edges.size();
+        const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(reorganizationCellCount);
+        const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(reorganizationEdgeCount);
+        const std::size_t cellChunkCount =
+            planetColumns::computeDeterministicChunkCount(reorganizationCellCount, cellChunkSize);
+        const std::size_t edgeChunkCount =
+            planetColumns::computeDeterministicChunkCount(reorganizationEdgeCount, edgeChunkSize);
+        const auto strainRateGeometry = columnTectonics::acquireStaticStrainRateGeometry(reorganizationGrid);
+        const auto drivingPreparation = columnTectonics::detail::preparePlateDrivingForcesAndWarmStart(
+            *reorganizationColumns, cellChunkSize, cellChunkCount, referenceWorkspace, &workQueue);
+        columnTectonics::detail::evaluateStaticPlateEdgeRheology(*reorganizationColumns,
+                                                                 drivingPreparation.dryYieldStiffeningMultiplier,
+                                                                 edgeChunkSize, referenceWorkspace, &workQueue);
+        static_cast<void>(columnTectonics::detail::initializePlateVelocitySystem(
+            reorganizationGrid, *strainRateGeometry, drivingPreparation.hasCommittedPlateVelocity, false,
+            stepDurationSeconds, edgeChunkSize, cellChunkCount, edgeChunkCount, referenceWorkspace, &workQueue));
+        static_cast<void>(columnTectonics::detail::assembleRightHandSideWithSlabPull(
+            reorganizationGrid, reorganizationSlabForces, {}, false, cellChunkSize, cellChunkCount, referenceWorkspace,
+            &workQueue));
+        double referenceMaximumLogViscosityChange = 0.0;
+        double twentyPassMaximumLogViscosityChange = 0.0;
+        std::vector<core::Vector3Double> twentyPassVelocity;
+        constexpr std::uint32_t tightReferencePasses = 40U;
+        for (std::uint32_t pass = 0U; pass < tightReferencePasses; ++pass) {
+            const bool finalPass = (pass + 1U == tightReferencePasses);
+            static_cast<void>(columnFracture::solveMatrixFreeMembraneEquilibrium(
+                reorganizationGrid, referenceWorkspace.cellTotalDragStiffness, referenceWorkspace.edgeViscousStiffness,
+                referenceWorkspace.membraneWorkspace, 400U, columnTectonics::plateVelocitySolverRelativeTolerance,
+                nullptr, referenceWorkspace.edgeEffectiveYieldFraction, true, true, pass == 0U, 4U));
+            static_cast<void>(columnTectonics::detail::clampProjectAndMeasurePicardVelocityChange(
+                reorganizationGrid, cellChunkSize, cellChunkCount, !finalPass, referenceWorkspace, nullptr));
+            const auto update = columnTectonics::detail::evaluateAndUpdatePlatePicardRheology(
+                reorganizationGrid, *strainRateGeometry, pass, finalPass, !finalPass && pass >= 2U, false,
+                stepDurationSeconds, edgeChunkSize, edgeChunkCount, referenceWorkspace, &workQueue);
+            referenceMaximumLogViscosityChange = update.globalMaximumLogChange;
+            if (pass + 1U == columnTectonics::viscoPlasticPicardIterationCount) {
+                twentyPassMaximumLogViscosityChange = update.globalMaximumLogChange;
+                twentyPassVelocity = referenceWorkspace.membraneWorkspace.displacementMeters;
+            }
+        }
+        double differenceNormSquared = 0.0;
+        double twentyPassDifferenceSquared = 0.0;
+        double referenceNormSquared = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < reorganizationCellCount; ++cellIndex) {
+            const auto& referenceVelocity = referenceWorkspace.membraneWorkspace.displacementMeters[cellIndex];
+            const auto velocityDifference =
+                core::subtractVectors(singleSolve.plateVelocity3dMetersPerSecond[cellIndex], referenceVelocity);
+            const auto twentyPassDifference = core::subtractVectors(
+                singleSolve.plateVelocity3dMetersPerSecond[cellIndex], twentyPassVelocity[cellIndex]);
+            differenceNormSquared += core::computeDotProduct(velocityDifference, velocityDifference);
+            twentyPassDifferenceSquared += core::computeDotProduct(twentyPassDifference, twentyPassDifference);
+            referenceNormSquared += core::computeDotProduct(referenceVelocity, referenceVelocity);
+        }
+        const double relativeVelocityEuclideanError =
+            std::sqrt(differenceNormSquared / std::max(referenceNormSquared, 1.0e-30));
+        const double relativeVelocityErrorVersusTwentyPass =
+            std::sqrt(twentyPassDifferenceSquared / std::max(referenceNormSquared, 1.0e-30));
+        if (currentTest.verbose) {
+            std::printf("  [columnGeodynamics-picard-reorganization] iterations=%u linearResidual=%.3e "
+                        "maximumLogViscosity=%.3e referenceTwentyLogViscosity=%.3e referenceFortyLogViscosity=%.3e "
+                        "relativeVelocityTwenty=%.3e relativeVelocityForty=%.3e\n",
+                        singleSolve.solverIterations, singleSolve.finalLinearRelativeResidual,
+                        singleSolve.finalMaximumLogViscosityChange, twentyPassMaximumLogViscosityChange,
+                        referenceMaximumLogViscosityChange, relativeVelocityErrorVersusTwentyPass,
+                        relativeVelocityEuclideanError);
+        }
+        requireSimulationCondition(
+            failures,
+            singleSolve.finalLinearRelativeResidual <= 2.0e-4 && singleSolve.finalMaximumLogViscosityChange < 0.45 &&
+                relativeVelocityErrorVersusTwentyPass < 0.025 && relativeVelocityEuclideanError < 0.03,
+            "Fractured L4 plate reorganization converges tightly against fixed-point Picard reference without "
+            "premature Eisenstat-Walker exit");
+    }
 }
 
 void runColumnDeformationFieldAuditChecks(int& failures) {

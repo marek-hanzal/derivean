@@ -40,7 +40,7 @@ void factorCoarsestVoronoiLevelPartialPivot(const SparseVoronoiCoarseMatrixLevel
             matrix[rowBase + coarsestLevel.neighborCellIndices[entry]] = coarsestLevel.offDiagonalWeights[entry];
         }
     }
-    const double minimumPivotMagnitude = 1.0e-30 * std::max(maximumDiagonalMagnitude, 1.0e-30);
+    const double minimumPivotMagnitude = 1.0e-12 * std::max(maximumDiagonalMagnitude, 1.0e-30);
 
     for (std::uint32_t column = 0U; column < dimension; ++column) {
         std::uint32_t pivotRow = column;
@@ -63,7 +63,14 @@ void factorCoarsestVoronoiLevelPartialPivot(const SparseVoronoiCoarseMatrixLevel
                 std::swap(columnRowPointer[entry], pivotRowPointer[entry]);
             }
         }
-        const double inversePivot = 1.0 / matrix[static_cast<std::size_t>(column) * dimension + column];
+        const double pivotValue = matrix[static_cast<std::size_t>(column) * dimension + column];
+        if (!std::isfinite(pivotValue) || std::abs(pivotValue) <= minimumPivotMagnitude) {
+            return;
+        }
+        const double inversePivot = 1.0 / pivotValue;
+        if (!std::isfinite(inversePivot)) {
+            return;
+        }
         const double* pivotRowPointer = matrix + static_cast<std::size_t>(column) * dimension;
         for (std::uint32_t row = column + 1U; row < dimension; ++row) {
             double* rowPointer = matrix + static_cast<std::size_t>(row) * dimension;
@@ -79,9 +86,11 @@ void factorCoarsestVoronoiLevelPartialPivot(const SparseVoronoiCoarseMatrixLevel
 
 void solveCoarsestVoronoiLevelPartialPivot(const DensePartialPivotFactorization& factorization,
                                            std::span<const double> rightHandSide, std::span<double> solutionOut,
-                                           std::vector<double>& permutedRightHandSideScratch) noexcept {
+                                           std::vector<double>& permutedRightHandSideScratch) {
     const std::uint32_t dimension = factorization.dimension;
-    permutedRightHandSideScratch.resize(dimension);
+    if (permutedRightHandSideScratch.size() < dimension) {
+        permutedRightHandSideScratch.resize(dimension);
+    }
     const double* matrix = factorization.factoredEntries.data();
     double* workspace = permutedRightHandSideScratch.data();
 
@@ -91,7 +100,7 @@ void solveCoarsestVoronoiLevelPartialPivot(const DensePartialPivotFactorization&
         for (std::uint32_t column = 0U; column < row; ++column) {
             sum -= rowPointer[column] * workspace[column];
         }
-        workspace[row] = sum;
+        workspace[row] = std::isfinite(sum) ? sum : 0.0;
     }
     for (std::uint32_t row = dimension; row-- > 0U;) {
         double sum = workspace[row];
@@ -99,7 +108,9 @@ void solveCoarsestVoronoiLevelPartialPivot(const DensePartialPivotFactorization&
         for (std::uint32_t column = row + 1U; column < dimension; ++column) {
             sum -= rowPointer[column] * solutionOut[column];
         }
-        solutionOut[row] = sum / rowPointer[row];
+        const double pivotValue = rowPointer[row];
+        const double solvedValue = (std::isfinite(pivotValue) && pivotValue != 0.0) ? (sum / pivotValue) : 0.0;
+        solutionOut[row] = std::isfinite(solvedValue) ? solvedValue : 0.0;
     }
 }
 

@@ -35,13 +35,6 @@ void dispatchScalarColumns(std::size_t columnCount, std::uint32_t radialLayerCou
     callback(0U, columnCount);
 }
 
-[[nodiscard]] double computeScalarCoarseCorrectionScale(const ScalarMultigridHierarchy& hierarchy) noexcept {
-    if (hierarchy.coarseCycleCount != 1U || hierarchy.radialLayerCount <= 1U) {
-        return 1.0;
-    }
-    return scalarVcycleThreeDimensionalOverrelaxation;
-}
-
 void restrictScalarResidual(std::span<const double> fineResidual, bool hasCentralCore, std::uint32_t radialLayerCount,
                             const SphericalHierarchyTransfer& transfer, std::span<double> coarseRightHandSide,
                             core::WorkQueue* workQueue) {
@@ -171,9 +164,11 @@ void executeCoarseSubcycle(std::size_t targetCoarseIndex, const ScalarMultigridH
         runCoarseCycle(targetCoarseIndex, hierarchy, workspace.coarseRightHandSides[targetCoarseIndex],
                        workspace.coarseSolutions[targetCoarseIndex], workspace, workQueue);
     }
+    const double coarseCorrectionScale = (hierarchy.coarseCycleCount == 1U && hierarchy.radialLayerCount > 1U)
+                                             ? scalarVcycleThreeDimensionalOverrelaxation
+                                             : 1.0;
     prolongAndAddScalarCorrection(workspace.coarseSolutions[targetCoarseIndex], hierarchy.hasCentralCore,
-                                  hierarchy.radialLayerCount, computeScalarCoarseCorrectionScale(hierarchy), transfer,
-                                  fineSolution, workQueue);
+                                  hierarchy.radialLayerCount, coarseCorrectionScale, transfer, fineSolution, workQueue);
 }
 
 } // namespace
@@ -210,8 +205,10 @@ double applyScalarMultigridPreconditionerAndDotProduct(const ScalarMatrixView& f
         workspace.coarseRightHandSides.resize(coarseCount);
         workspace.coarseSolutions.resize(coarseCount);
         workspace.coarseResiduals.resize(coarseCount);
-        for (std::size_t level = 0U; level < coarseCount; ++level) {
-            const std::size_t size = hierarchy.coarseLevels[level].cellCount;
+    }
+    for (std::size_t level = 0U; level < coarseCount; ++level) {
+        const std::size_t size = hierarchy.coarseLevels[level].cellCount;
+        if (workspace.coarseRightHandSides[level].size() != size) {
             workspace.coarseRightHandSides[level].resize(size, 0.0);
             workspace.coarseSolutions[level].resize(size, 0.0);
             workspace.coarseResiduals[level].resize(size, 0.0);

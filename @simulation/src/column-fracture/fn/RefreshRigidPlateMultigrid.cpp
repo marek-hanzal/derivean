@@ -110,12 +110,14 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
                                                  std::span<const double> edgeDamageForCoarsePlates,
                                                  bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner,
                                                  bool rebuildPreconditionerTopology, MembraneSolverWorkspace& workspace,
-                                                 core::WorkQueue* workQueue) {
+                                                 core::WorkQueue* workQueue,
+                                                 std::uint32_t minimumRigidPlateMultigridSubdivisionLevel) {
     workspace.useRigidPlateMultigrid = false;
     if (rebuildPreconditionerTopology) {
         workspace.rigidPlateMultigridHierarchy.reset();
     }
-    if (!enableRigidPlateCoarsePreconditioner || grid.subdivisionLevel < 5U || grid.edges.empty()) {
+    if (!enableRigidPlateCoarsePreconditioner || grid.subdivisionLevel < minimumRigidPlateMultigridSubdivisionLevel ||
+        grid.edges.empty()) {
         workspace.rigidPlateMultigridHierarchy.reset();
         return false;
     }
@@ -171,7 +173,11 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
                 workspace.rigidPlateMultigridHierarchy, workspace.rigidPlateMultigridWorkspace, workQueue);
         }
     }
-    workspace.useRigidPlateMultigrid = rigidHierarchyReady;
+    if (!rigidHierarchyReady) {
+        workspace.rigidPlateMultigridHierarchy.reset();
+        return false;
+    }
+    workspace.useRigidPlateMultigrid = true;
     return true;
 }
 

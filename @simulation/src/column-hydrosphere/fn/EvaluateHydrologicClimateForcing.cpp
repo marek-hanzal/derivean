@@ -31,7 +31,12 @@ struct EvaporationChunkTotals {
     const columnClimate::StepClimateTransferCache& stepClimateCache, double globalCondensateMassKilograms,
     std::vector<double>& routedColumnWaterMassInOut) noexcept {
     if (!stepClimateCache.hasNormalizedPrecipitationWeights ||
-        stepClimateCache.normalizedPrecipitationWeights.size() != cellCount) {
+        stepClimateCache.normalizedPrecipitationWeights.size() != cellCount || subBoilingMask.size() != cellCount) {
+        return false;
+    }
+    const auto subBoilingSignature = columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask);
+    if (subBoilingSignature.activeCellCount != stepClimateCache.precipitationSubBoilingCellCount ||
+        subBoilingSignature.maskHash != stepClimateCache.precipitationSubBoilingMaskHash) {
         return false;
     }
     world::CompensatedSum activeWeightSum{};
@@ -122,11 +127,9 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
         const auto windOceanSignature =
             columnClimate::computeActiveOceanMaskSignature(columns, surfaceWindField.meanSurfaceTemperatureKelvin);
-        stepClimateCache->surfaceWindField = surfaceWindField;
-        stepClimateCache->windMeanSurfaceTemperatureKelvin = surfaceWindField.meanSurfaceTemperatureKelvin;
-        stepClimateCache->windSurfacePressurePascals = columns.atmosphere.surfacePressurePascals;
-        stepClimateCache->windActiveOceanCellCount = windOceanSignature.activeCellCount;
-        stepClimateCache->hasSurfaceWindField = true;
+        columnClimate::recordCachedSurfaceWind(*stepClimateCache, surfaceWindField, windOceanSignature,
+                                               surfaceWindField.meanSurfaceTemperatureKelvin,
+                                               columns.atmosphere.surfacePressurePascals);
     }
 
     thread_local std::vector<double> potentialEvaporationMetersPerSecond;

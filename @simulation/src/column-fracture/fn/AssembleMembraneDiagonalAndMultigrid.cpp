@@ -135,12 +135,13 @@ bool prepareMembranePreconditioner(const world::voronoiSphere::VoronoiSphereGrid
                                    std::span<const double> edgeDamageForCoarsePlates,
                                    bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner,
                                    bool rebuildPreconditionerTopology, std::size_t chunkCount,
-                                   MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue) {
+                                   MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue,
+                                   std::uint32_t minimumRigidPlateMultigridSubdivisionLevel) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    if (tryPrepareRigidPlateMultigridPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
-                                                    edgeSpringStiffnessNewtonsPerMeter, edgeDamageForCoarsePlates,
-                                                    enableRigidPlateCoarsePreconditioner, rebuildPreconditioner,
-                                                    rebuildPreconditionerTopology, workspace, workQueue)) {
+    if (tryPrepareRigidPlateMultigridPreconditioner(
+            grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, edgeDamageForCoarsePlates,
+            enableRigidPlateCoarsePreconditioner, rebuildPreconditioner, rebuildPreconditionerTopology, workspace,
+            workQueue, minimumRigidPlateMultigridSubdivisionLevel)) {
         return false;
     }
 

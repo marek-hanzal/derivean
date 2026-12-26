@@ -174,9 +174,14 @@ void distributeAtmosphericPrecipitationMass(
         }
         erosionClimateOut->valid = true;
     }
+    const auto subBoilingSignature = stepClimateCache != nullptr
+                                         ? columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask)
+                                         : columnClimate::ActiveOceanMaskSignature{};
     if (!(totalGrossWeight > 0.0)) {
         if (stepClimateCache != nullptr) {
             stepClimateCache->normalizedPrecipitationWeights.assign(cellCount, 0.0);
+            stepClimateCache->precipitationSubBoilingCellCount = subBoilingSignature.activeCellCount;
+            stepClimateCache->precipitationSubBoilingMaskHash = subBoilingSignature.maskHash;
             stepClimateCache->hasNormalizedPrecipitationWeights = true;
         }
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -224,6 +229,8 @@ void distributeAtmosphericPrecipitationMass(
     const auto& finalWeights = useAridityFilteredWeights ? netPrecipitationWeight : grossPrecipitationWeight;
     if (stepClimateCache != nullptr) {
         stepClimateCache->normalizedPrecipitationWeights.assign(cellCount, 0.0);
+        stepClimateCache->precipitationSubBoilingCellCount = subBoilingSignature.activeCellCount;
+        stepClimateCache->precipitationSubBoilingMaskHash = subBoilingSignature.maskHash;
         stepClimateCache->hasNormalizedPrecipitationWeights = true;
     }
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

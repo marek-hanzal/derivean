@@ -57,7 +57,7 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.flexuralDeflectionMeters) || !hasColumnCount(columns.elevationMeters) ||
         !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.climatePotentialTemperatureWarmStartKelvin) ||
-        !hasColumnCount(columns.oceanStreamfunctionWarmStartSquareMetersPerSecond) ||
+        !hasColumnCount(columns.oceanStreamfunctionWarmStartCubicMetersPerSecond) ||
         !hasColumnCount(columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.mantleVelocityNorthMetersPerSecond) ||

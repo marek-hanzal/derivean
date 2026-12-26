@@ -71,7 +71,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         (context.atmosphereActive || context.oceanCirculationField.hasActiveOceanCirculation);
     const columnClimate::LateralClimateThermalForcing* activeLateralForcing = nullptr;
     if (hasLateralClimateTransport) {
-        const bool steamTransientRegime = context.currentMeanSurfaceTemperatureKelvin > 340.0;
+        const bool steamTransientRegime =
+            context.currentMeanSurfaceTemperatureKelvin > postSolidificationSteamResolutionTemperatureKelvin;
         const double temperatureRefreshThresholdKelvin = steamTransientRegime ? 2.0 : 0.5;
         const double relativeRefreshThreshold = steamTransientRegime ? 0.02 : 0.005;
         const double albedoRefreshThreshold = steamTransientRegime ? 0.008 : 0.002;

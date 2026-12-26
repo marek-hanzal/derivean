@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
+#include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -98,10 +99,10 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         std::max(maximumPlateVelocitySolverIterations,
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
     // Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) inexact linear forcing tolerance: avoids oversolving
-    // early Picard linear systems while viscosity is changing rapidly, tightening smoothly from 1.8e-1 down to 2.8e-2
-    // before the final strict 2e-4 linear solve.
-    constexpr double minimumIntermediatePicardTolerance = 2.8e-2;
-    constexpr double maximumIntermediatePicardTolerance = 1.8e-1;
+    // early Picard linear systems while viscosity is changing rapidly, tightening smoothly from 1.0e-1 down to 5.0e-3
+    // before the final strict 2e-4 linear solve so velocity-change convergence is never masked by loose linear passes.
+    constexpr double minimumIntermediatePicardTolerance = 5.0e-3;
+    constexpr double maximumIntermediatePicardTolerance = 1.0e-1;
     const std::uint32_t aitkenStartIteration = useWarmSlabSeed ? 2U : (enableLiveSlabRefresh ? 3U : 2U);
     const bool usePreSlabRefreshUnderRelaxation = enableLiveSlabRefresh && !useWarmSlabSeed;
 
@@ -124,7 +125,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         const bool useAitkenSecantOnThisPass = !isFinalPicardPass && (picardIteration >= aitkenStartIteration);
         const double solveTolerance =
             isFinalPicardPass ? plateVelocitySolverRelativeTolerance
-                              : std::clamp(0.80 * lastRelativeVelocityChange, minimumIntermediatePicardTolerance,
+                              : std::clamp(0.40 * lastRelativeVelocityChange, minimumIntermediatePicardTolerance,
                                            maximumIntermediatePicardTolerance);
 
         // Separate cheap O(boundaryEdges) in-place Galerkin value refresh from full strength-aggregation topology
@@ -152,9 +153,10 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
 
         snapshotPreconditionerReferenceViscosity(edgeCount, adaptiveEdgeChunkSize, shouldRebuildTopology,
                                                  shouldRefreshPreconditioner, workspace, linearSolverWorkQueue);
-        const auto report = detail::solvePlateVelocityLinearSystem(grid, effectiveMaximumIterations, solveTolerance,
-                                                                   shouldRefreshPreconditioner, shouldRebuildTopology,
-                                                                   workspace, linearSolverWorkQueue);
+        const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
+            grid, workspace.cellTotalDragStiffness, workspace.edgeViscousStiffness, workspace.membraneWorkspace,
+            effectiveMaximumIterations, solveTolerance, linearSolverWorkQueue, workspace.edgeEffectiveYieldFraction,
+            true, shouldRefreshPreconditioner, shouldRebuildTopology, 4U);
         totalSolverIterations += report.iterations;
         lastLinearSolverIterations = report.iterations;
         if (shouldRefreshPreconditioner) {
@@ -201,17 +203,20 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             }
         }
 
-        // Skip remaining intermediate passes once log-viscosity converged globally (< 0.02), velocity step dropped
-        // below 0.45% post-Aitken, or two consecutive passes stayed below 0.75% after slab refresh.
-        if (completedLiveSlabRefresh && picardIteration >= aitkenStartIteration && relativeVelocityChange < 7.5e-3) {
+        // Skip remaining intermediate passes only when the linear solve itself is tight (<= 5e-3, or <= 2e-3 on a
+        // zero-iteration warm-start hit) and either global log-viscosity converged (< 0.02) or two consecutive
+        // post-slab-refresh, post-Aitken tight passes kept velocity step below 0.45%.
+        const bool linearPassTightEnough =
+            (report.relativeResidual <= 5.0e-3) && (report.iterations > 0U || report.relativeResidual <= 2.0e-3);
+        if (completedLiveSlabRefresh && picardIteration >= aitkenStartIteration && linearPassTightEnough &&
+            relativeVelocityChange < 4.5e-3) {
             ++consecutiveConvergedVelocityPasses;
         } else {
             consecutiveConvergedVelocityPasses = 0U;
         }
-        const bool nonlinearConverged = (edgeUpdate.globalMaximumLogChange < 0.02) ||
-                                        (completedLiveSlabRefresh && (picardIteration >= aitkenStartIteration) &&
-                                         (relativeVelocityChange < 4.5e-3)) ||
-                                        (consecutiveConvergedVelocityPasses >= 2U);
+        const bool nonlinearConverged =
+            (edgeUpdate.globalMaximumLogChange < 0.02 && linearPassTightEnough) ||
+            (completedLiveSlabRefresh && linearPassTightEnough && consecutiveConvergedVelocityPasses >= 2U);
         if (completedLiveSlabRefresh && nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
         }

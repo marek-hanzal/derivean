@@ -13,7 +13,7 @@
 namespace derivean::simulation::columnClimate {
 namespace {
 
-void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridHierarchy& hierarchy) noexcept {
+void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridHierarchy& hierarchy) {
     const auto& level = hierarchy.coarseLevels[coarseLevelIndex];
     const std::span<const double> rightHandSide = hierarchy.coarseRightHandSides[coarseLevelIndex];
     const std::span<double> solution = hierarchy.coarseSolutions[coarseLevelIndex];
@@ -73,12 +73,18 @@ void ensureMultigridCycleScratch(const SparseVoronoiLinearSystem& finestSystem,
         hierarchy.coarseRightHandSides.resize(coarseCount);
         hierarchy.coarseSolutions.resize(coarseCount);
         hierarchy.coarseResiduals.resize(coarseCount);
-        for (std::size_t levelIndex = 0U; levelIndex < coarseCount; ++levelIndex) {
-            const std::size_t size = hierarchy.coarseLevels[levelIndex].cellCount;
+    }
+    for (std::size_t levelIndex = 0U; levelIndex < coarseCount; ++levelIndex) {
+        const std::size_t size = hierarchy.coarseLevels[levelIndex].cellCount;
+        if (hierarchy.coarseRightHandSides[levelIndex].size() != size) {
             hierarchy.coarseRightHandSides[levelIndex].resize(size, 0.0);
             hierarchy.coarseSolutions[levelIndex].resize(size, 0.0);
             hierarchy.coarseResiduals[levelIndex].resize(size, 0.0);
         }
+    }
+    const std::size_t coarsestCellCount = hierarchy.coarseLevels.front().cellCount;
+    if (hierarchy.coarsestPermutedRightHandSide.size() != coarsestCellCount) {
+        hierarchy.coarsestPermutedRightHandSide.resize(coarsestCellCount, 0.0);
     }
 }
 
