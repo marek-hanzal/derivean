@@ -1,0 +1,368 @@
+#include "SimulationTestSupport.hpp"
+#include "chronology/constant/JulianTime.hpp"
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <utility>
+#include <vector>
+
+namespace derivean::simulation::test {
+namespace {
+
+struct PlanetColumnJumpDeltas {
+    double maximumElevationDeltaMeters = 0.0;
+    double maximumFlexuralDeflectionDeltaMeters = 0.0;
+    double maximumSlabPullForceDeltaNewtonsPerMeter = 0.0;
+    double maximumPlateVelocityDeltaMetersPerSecond = 0.0;
+    double maximumStrainRateDeltaPerSecond = 0.0;
+    double maximumWaterMassDeltaKilograms = 0.0;
+    double maximumSurfaceTemperatureDeltaKelvin = 0.0;
+    double maximumSurfaceIceFractionDelta = 0.0;
+    double maximumSurfaceIceMassDeltaKilograms = 0.0;
+    double maximumMantleVelocityDeltaMetersPerSecond = 0.0;
+};
+
+[[nodiscard]] PlanetColumnJumpDeltas measurePlanetColumnJumpDeltas(const planetColumns::PlanetColumns& before,
+                                                                   const planetColumns::PlanetColumns& after) noexcept {
+    PlanetColumnJumpDeltas deltas{};
+    const std::uint32_t cellCount = before.columnCount();
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        deltas.maximumElevationDeltaMeters =
+            std::max(deltas.maximumElevationDeltaMeters,
+                     std::abs(after.elevationMeters[cellIndex] - before.elevationMeters[cellIndex]));
+        deltas.maximumFlexuralDeflectionDeltaMeters =
+            std::max(deltas.maximumFlexuralDeflectionDeltaMeters,
+                     std::abs(after.flexuralDeflectionMeters[cellIndex] - before.flexuralDeflectionMeters[cellIndex]));
+        deltas.maximumSlabPullForceDeltaNewtonsPerMeter = std::max(
+            deltas.maximumSlabPullForceDeltaNewtonsPerMeter,
+            std::abs(after.slabPullForceNewtonsPerMeter[cellIndex] - before.slabPullForceNewtonsPerMeter[cellIndex]));
+        const double deltaPlateEast =
+            after.plateVelocityEastMetersPerSecond[cellIndex] - before.plateVelocityEastMetersPerSecond[cellIndex];
+        const double deltaPlateNorth =
+            after.plateVelocityNorthMetersPerSecond[cellIndex] - before.plateVelocityNorthMetersPerSecond[cellIndex];
+        deltas.maximumPlateVelocityDeltaMetersPerSecond =
+            std::max(deltas.maximumPlateVelocityDeltaMetersPerSecond, std::hypot(deltaPlateEast, deltaPlateNorth));
+        deltas.maximumStrainRateDeltaPerSecond =
+            std::max(deltas.maximumStrainRateDeltaPerSecond,
+                     std::abs(after.strainRatePerSecond[cellIndex] - before.strainRatePerSecond[cellIndex]));
+        deltas.maximumWaterMassDeltaKilograms =
+            std::max(deltas.maximumWaterMassDeltaKilograms,
+                     std::abs(after.waterMassKilograms[cellIndex] - before.waterMassKilograms[cellIndex]));
+        deltas.maximumSurfaceTemperatureDeltaKelvin =
+            std::max(deltas.maximumSurfaceTemperatureDeltaKelvin,
+                     std::abs(after.surfaceTemperatureKelvin[cellIndex] - before.surfaceTemperatureKelvin[cellIndex]));
+        deltas.maximumSurfaceIceFractionDelta =
+            std::max(deltas.maximumSurfaceIceFractionDelta,
+                     std::abs(after.surfaceIceFraction[cellIndex] - before.surfaceIceFraction[cellIndex]));
+        deltas.maximumSurfaceIceMassDeltaKilograms =
+            std::max(deltas.maximumSurfaceIceMassDeltaKilograms,
+                     std::abs(after.surfaceIceMassKilograms[cellIndex] - before.surfaceIceMassKilograms[cellIndex]));
+        const double deltaMantleEast =
+            after.mantleVelocityEastMetersPerSecond[cellIndex] - before.mantleVelocityEastMetersPerSecond[cellIndex];
+        const double deltaMantleNorth =
+            after.mantleVelocityNorthMetersPerSecond[cellIndex] - before.mantleVelocityNorthMetersPerSecond[cellIndex];
+        deltas.maximumMantleVelocityDeltaMetersPerSecond =
+            std::max(deltas.maximumMantleVelocityDeltaMetersPerSecond, std::hypot(deltaMantleEast, deltaMantleNorth));
+    }
+    return deltas;
+}
+
+template <typename Element>
+[[nodiscard]] bool vectorsBitwiseEqual(const std::vector<Element>& left, const std::vector<Element>& right) noexcept {
+    if (left.size() != right.size()) {
+        return false;
+    }
+    if (left.empty()) {
+        return true;
+    }
+    return std::memcmp(left.data(), right.data(), left.size() * sizeof(Element)) == 0;
+}
+
+[[nodiscard]] bool planetColumnBitwiseParityMatches(const planetColumns::PlanetColumns& singleThread,
+                                                    const planetColumns::PlanetColumns& multiThread) noexcept {
+    return vectorsBitwiseEqual(singleThread.elevationMeters, multiThread.elevationMeters) &&
+           vectorsBitwiseEqual(singleThread.flexuralDeflectionMeters, multiThread.flexuralDeflectionMeters) &&
+           vectorsBitwiseEqual(singleThread.plateVelocityEastMetersPerSecond,
+                               multiThread.plateVelocityEastMetersPerSecond) &&
+           vectorsBitwiseEqual(singleThread.plateVelocityNorthMetersPerSecond,
+                               multiThread.plateVelocityNorthMetersPerSecond) &&
+           vectorsBitwiseEqual(singleThread.strainRatePerSecond, multiThread.strainRatePerSecond) &&
+           vectorsBitwiseEqual(singleThread.slabPullForceNewtonsPerMeter, multiThread.slabPullForceNewtonsPerMeter) &&
+           vectorsBitwiseEqual(singleThread.waterMassKilograms, multiThread.waterMassKilograms) &&
+           vectorsBitwiseEqual(singleThread.surfaceTemperatureKelvin, multiThread.surfaceTemperatureKelvin) &&
+           vectorsBitwiseEqual(singleThread.surfaceIceMassKilograms, multiThread.surfaceIceMassKilograms) &&
+           vectorsBitwiseEqual(singleThread.surfaceIceFraction, multiThread.surfaceIceFraction) &&
+           vectorsBitwiseEqual(singleThread.crustInternalEnergyJoules, multiThread.crustInternalEnergyJoules) &&
+           vectorsBitwiseEqual(singleThread.mantleInternalEnergyJoules, multiThread.mantleInternalEnergyJoules) &&
+           std::bit_cast<std::uint64_t>(singleThread.atmosphere.volatileAndAtmosphereInternalEnergyJoules) ==
+               std::bit_cast<std::uint64_t>(multiThread.atmosphere.volatileAndAtmosphereInternalEnergyJoules);
+}
+
+[[nodiscard]] std::expected<planetColumns::PlanetColumns, std::string> advanceMaturePlanetToAge(
+    std::uint32_t subdivisionLevel, std::uint64_t seed, double targetMillionYears, core::WorkQueue* workQueue,
+    std::int64_t& elapsedSecondsOut) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = seed;
+    parameters.subdivisionLevel = subdivisionLevel;
+    parameters.enableAtmosphere = true;
+    parameters.enableBiosphere = true;
+    parameters.enableBolideBombardment = true;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    if (!initialized) {
+        return std::unexpected(initialized.error());
+    }
+    planetColumns::PlanetColumns state = std::move(*initialized);
+    planetEvolution::PlanetStepInputs stepInputs{.workQueue = workQueue};
+
+    const std::int64_t stepMillionYearsSeconds = static_cast<std::int64_t>(25.0e6 * chronology::secondsPerJulianYear);
+    const std::int64_t targetSeconds =
+        static_cast<std::int64_t>(targetMillionYears * 1.0e6 * chronology::secondsPerJulianYear);
+    std::int64_t cursorSeconds = 0;
+    while (cursorSeconds < targetSeconds) {
+        const std::int64_t stepDuration = std::min(stepMillionYearsSeconds, targetSeconds - cursorSeconds);
+        auto stepped = planetEvolution::advancePlanetColumns(state,
+                                                             time::PhysicalInterval{
+                                                                 .beginSeconds = time::ExactSeconds{cursorSeconds},
+                                                                 .durationSeconds = time::ExactSeconds{stepDuration},
+                                                             },
+                                                             stepInputs);
+        if (!stepped) {
+            return std::unexpected(stepped.error());
+        }
+        state = std::move(stepped->columns);
+        cursorSeconds += stepDuration;
+    }
+    elapsedSecondsOut = cursorSeconds;
+    return state;
+}
+
+void checkMatureFiveHundredMillionYearDayTimeContinuity(int& failures) {
+    core::WorkQueue workQueue(4U);
+    std::int64_t elapsedSeconds = 0;
+    auto maturePlanet = advanceMaturePlanetToAge(4U, 42ULL, 500.0, &workQueue, elapsedSeconds);
+    requireSimulationCondition(failures, maturePlanet.has_value(),
+                               "500 Myr L4 mature planet evolves cleanly before Day-Time jumps");
+    if (!maturePlanet) {
+        return;
+    }
+
+    planetEvolution::PlanetStepInputs parallelInputs{.workQueue = &workQueue};
+    planetColumns::PlanetColumns currentState = *maturePlanet;
+
+    // 1. Three consecutive +900 s (+15m) Day-Time jumps: verify terrain, flexure, tectonics, and sea-ice continuity.
+    for (int jumpIndex = 0; jumpIndex < 3; ++jumpIndex) {
+        const planetColumns::PlanetColumns beforeJump = currentState;
+        const auto startedAt = std::chrono::steady_clock::now();
+        auto jumpResult = planetEvolution::advancePlanetColumns(beforeJump,
+                                                                time::PhysicalInterval{
+                                                                    .beginSeconds = time::ExactSeconds{elapsedSeconds},
+                                                                    .durationSeconds = time::ExactSeconds{900},
+                                                                },
+                                                                parallelInputs);
+        const double elapsedMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+        requireSimulationCondition(failures, jumpResult.has_value(), "Mature planet +900 s Day-Time jump succeeds");
+        if (!jumpResult) {
+            return;
+        }
+        const auto deltas = measurePlanetColumnJumpDeltas(beforeJump, jumpResult->columns);
+        const auto verified = planetColumns::verifyPlanetColumnStep(beforeJump, jumpResult->columns, &workQueue);
+        if (currentTest.verbose) {
+            std::printf("  [L4 500Myr jump #%d +900s] %.2f ms | dElev=%.6e m | dFlex=%.6e m | dSlab=%.3e N/m | "
+                        "dVp=%.3e m/s | dStrain=%.3e /s | dWater=%.3e kg | dTs=%.4f K | dIce=%.6f | dMantleV=%.3e "
+                        "m/s | bolides=%llu\n",
+                        jumpIndex + 1, elapsedMilliseconds, deltas.maximumElevationDeltaMeters,
+                        deltas.maximumFlexuralDeflectionDeltaMeters, deltas.maximumSlabPullForceDeltaNewtonsPerMeter,
+                        deltas.maximumPlateVelocityDeltaMetersPerSecond, deltas.maximumStrainRateDeltaPerSecond,
+                        deltas.maximumWaterMassDeltaKilograms, deltas.maximumSurfaceTemperatureDeltaKelvin,
+                        deltas.maximumSurfaceIceFractionDelta, deltas.maximumMantleVelocityDeltaMetersPerSecond,
+                        static_cast<unsigned long long>(jumpResult->impacts.incomingBolideCount));
+        }
+        requireSimulationCondition(failures, verified.has_value(),
+                                   "Mature planet +900 s Day-Time jump satisfies exact mass and energy closure");
+        requireSimulationCondition(failures, deltas.maximumElevationDeltaMeters < 1.0e-3,
+                                   "Mature planet +900 s Day-Time jump keeps max |dElev| < 1e-3 m");
+        requireSimulationCondition(failures, deltas.maximumFlexuralDeflectionDeltaMeters < 1.0e-3,
+                                   "Mature planet +900 s Day-Time jump keeps max |dFlex| < 1e-3 m");
+        requireSimulationCondition(
+            failures, deltas.maximumPlateVelocityDeltaMetersPerSecond < 1.0e-12,
+            "Mature planet +900 s Day-Time jump keeps plateVelocity continuous (no Picard jump)");
+        requireSimulationCondition(failures, deltas.maximumStrainRateDeltaPerSecond < 1.0e-18,
+                                   "Mature planet +900 s Day-Time jump keeps strainRate continuous (no Picard jump)");
+        requireSimulationCondition(failures, deltas.maximumSlabPullForceDeltaNewtonsPerMeter < 1.0e3,
+                                   "Mature planet +900 s Day-Time jump keeps slabPullForce continuous");
+        requireSimulationCondition(failures, deltas.maximumSurfaceIceFractionDelta < 1.0e-4,
+                                   "Mature planet +900 s Day-Time jump bounds sea-ice fraction change by Stefan rate");
+        currentState = std::move(jumpResult->columns);
+        elapsedSeconds += 900;
+    }
+
+    // 2. +3600 s (+1h), +21600 s (+6h), and +86400 s (+1d) Day-Time jumps: continuous O(dt) evolution with closure.
+    constexpr std::int64_t longerDurationsSeconds[]{3600, 21600, 86400};
+    for (const std::int64_t durationSeconds : longerDurationsSeconds) {
+        const planetColumns::PlanetColumns beforeJump = currentState;
+        auto jumpResult =
+            planetEvolution::advancePlanetColumns(beforeJump,
+                                                  time::PhysicalInterval{
+                                                      .beginSeconds = time::ExactSeconds{elapsedSeconds},
+                                                      .durationSeconds = time::ExactSeconds{durationSeconds},
+                                                  },
+                                                  parallelInputs);
+        requireSimulationCondition(failures, jumpResult.has_value(), "Mature planet longer Day-Time jump succeeds");
+        if (!jumpResult) {
+            return;
+        }
+        const auto deltas = measurePlanetColumnJumpDeltas(beforeJump, jumpResult->columns);
+        const auto verified = planetColumns::verifyPlanetColumnStep(beforeJump, jumpResult->columns, &workQueue);
+        const double elevationBoundMeters = 1.0e-3 * (static_cast<double>(durationSeconds) / 900.0);
+        const double iceFractionBound = 1.0e-4 * (static_cast<double>(durationSeconds) / 900.0);
+        if (currentTest.verbose) {
+            std::printf("  [L4 500Myr +%lld s] dElev=%.6e m | dFlex=%.6e m | dSlab=%.3e N/m | dVp=%.3e m/s | "
+                        "dStrain=%.3e /s | dWater=%.3e kg | dTs=%.4f K | dIce=%.6f\n",
+                        static_cast<long long>(durationSeconds), deltas.maximumElevationDeltaMeters,
+                        deltas.maximumFlexuralDeflectionDeltaMeters, deltas.maximumSlabPullForceDeltaNewtonsPerMeter,
+                        deltas.maximumPlateVelocityDeltaMetersPerSecond, deltas.maximumStrainRateDeltaPerSecond,
+                        deltas.maximumWaterMassDeltaKilograms, deltas.maximumSurfaceTemperatureDeltaKelvin,
+                        deltas.maximumSurfaceIceFractionDelta);
+        }
+        requireSimulationCondition(failures, verified.has_value(),
+                                   "Longer Day-Time jump satisfies exact mass and energy closure");
+        requireSimulationCondition(failures,
+                                   deltas.maximumElevationDeltaMeters < elevationBoundMeters &&
+                                       deltas.maximumFlexuralDeflectionDeltaMeters < elevationBoundMeters,
+                                   "Longer Day-Time jump keeps elevation and flexure continuity proportional to dt");
+        requireSimulationCondition(failures,
+                                   deltas.maximumPlateVelocityDeltaMetersPerSecond < 1.0e-12 &&
+                                       deltas.maximumStrainRateDeltaPerSecond < 1.0e-18 &&
+                                       deltas.maximumSlabPullForceDeltaNewtonsPerMeter < 1.0e3,
+                                   "Longer Day-Time jump keeps tectonic velocity, strain rate, and slab pull smooth");
+        requireSimulationCondition(failures, deltas.maximumSurfaceIceFractionDelta < iceFractionBound,
+                                   "Longer Day-Time jump keeps sea-ice evolution bounded by Stefan conduction");
+        currentState = std::move(jumpResult->columns);
+        elapsedSeconds += durationSeconds;
+    }
+
+    // 3. Exact 1T == 4T bitwise parity on +900 s Day-Time jump.
+    const time::PhysicalInterval parityInterval{
+        .beginSeconds = time::ExactSeconds{elapsedSeconds},
+        .durationSeconds = time::ExactSeconds{900},
+    };
+    auto singleThreadResult =
+        planetEvolution::advancePlanetColumns(currentState, parityInterval, planetEvolution::PlanetStepInputs{});
+    auto multiThreadResult = planetEvolution::advancePlanetColumns(currentState, parityInterval, parallelInputs);
+    requireSimulationCondition(
+        failures,
+        singleThreadResult.has_value() && multiThreadResult.has_value() &&
+            planetColumnBitwiseParityMatches(singleThreadResult->columns, multiThreadResult->columns),
+        "Day-Time +900 s jump achieves exact 1T == 4T bitwise parity");
+}
+
+void checkHotMagmaQuenchAndBolideDayTimeEvolution(int& failures) {
+    core::WorkQueue workQueue(4U);
+    planetEvolution::PlanetStepInputs parallelInputs{.workQueue = &workQueue};
+
+    // 1. 4000 K magma-ocean quench during +900 s Day-Time jump still cools strongly and condenses silicate vapor.
+    planetColumns::PlanetParameters magmaParameters{};
+    magmaParameters.seed = 42ULL;
+    magmaParameters.subdivisionLevel = 2U;
+    magmaParameters.initialPotentialTemperatureKelvin = 4000.0;
+    magmaParameters.volatileInventoryScale = 0.0;
+    magmaParameters.enableAtmosphere = true;
+    magmaParameters.enableBolideBombardment = false;
+    auto magmaPlanet = planetEvolution::initializePlanetColumns(magmaParameters);
+    requireSimulationCondition(failures, magmaPlanet.has_value(), "4000 K magma planet initializes for Day-Time check");
+    if (magmaPlanet) {
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(*magmaPlanet, &workQueue);
+        auto quenched = planetEvolution::advancePlanetColumns(
+            *magmaPlanet,
+            time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0}, .durationSeconds = time::ExactSeconds{900}},
+            parallelInputs);
+        requireSimulationCondition(failures, quenched.has_value(), "4000 K magma planet +900 s quench succeeds");
+        if (quenched) {
+            const auto verified = planetColumns::verifyPlanetColumnStep(*magmaPlanet, quenched->columns, &workQueue);
+            const double coolingKelvin =
+                beforeBalance.meanSurfaceTemperatureKelvin - quenched->balance.meanSurfaceTemperatureKelvin;
+            if (currentTest.verbose) {
+                std::printf("  [4000 K magma +900s] dT_mean=-%.2f K | silicateRain=%.3e kg\n", coolingKelvin,
+                            quenched->atmosphere.condensedSilicateRainMassKilograms);
+            }
+            requireSimulationCondition(
+                failures,
+                verified.has_value() && coolingKelvin > 10.0 &&
+                    quenched->atmosphere.condensedSilicateRainMassKilograms > 0.0,
+                "4000 K magma-ocean +900 s Day-Time jump still cools radiatively and condenses silicate vapor");
+        }
+    }
+
+    // 2. Bolide arrival inside a +900 s Day-Time step on a solid planet executes impact excavation/heating cleanly.
+    std::int64_t earlyElapsedSeconds = 0;
+    auto solidEarlyPlanet = advanceMaturePlanetToAge(3U, 42ULL, 50.0, &workQueue, earlyElapsedSeconds);
+    requireSimulationCondition(failures, solidEarlyPlanet.has_value(),
+                               "50 Myr L3 solid planet initializes for Day-Time bolide arrival check");
+    if (solidEarlyPlanet) {
+        // Scan forward from 50 Myr in coarse windows to locate the next deterministic bolide arrival second.
+        std::int64_t bolideArrivalSecond = -1;
+        constexpr std::int64_t scanWindowSeconds =
+            static_cast<std::int64_t>(10'000.0 * chronology::secondsPerJulianYear);
+        for (int scanAttempt = 0; scanAttempt < 20 && bolideArrivalSecond < 0; ++scanAttempt) {
+            const time::PhysicalInterval scanInterval{
+                .beginSeconds = time::ExactSeconds{earlyElapsedSeconds + scanAttempt * scanWindowSeconds},
+                .durationSeconds = time::ExactSeconds{scanWindowSeconds},
+            };
+            const auto events = columnImpacts::generateColumnBolideEventsInInterval(*solidEarlyPlanet, scanInterval);
+            if (!events.empty()) {
+                bolideArrivalSecond = events.front().impactWholeSeconds;
+            }
+        }
+        requireSimulationCondition(failures, bolideArrivalSecond >= earlyElapsedSeconds,
+                                   "Deterministic bolide arrival located for Day-Time impact test");
+        if (bolideArrivalSecond >= earlyElapsedSeconds) {
+            const std::int64_t jumpBegin = std::max(earlyElapsedSeconds, bolideArrivalSecond - 450);
+            auto impactJump = planetEvolution::advancePlanetColumns(*solidEarlyPlanet,
+                                                                    time::PhysicalInterval{
+                                                                        .beginSeconds = time::ExactSeconds{jumpBegin},
+                                                                        .durationSeconds = time::ExactSeconds{900},
+                                                                    },
+                                                                    parallelInputs);
+            requireSimulationCondition(failures, impactJump.has_value(),
+                                       "Day-Time +900 s jump containing a bolide arrival succeeds");
+            if (impactJump) {
+                const auto verified =
+                    planetColumns::verifyPlanetColumnStep(*solidEarlyPlanet, impactJump->columns, &workQueue);
+                if (currentTest.verbose) {
+                    std::printf("  [Bolide +900s] bolideEvents=%llu fracturedEdges=%u deliveredBolideEnergy=%.3e J\n",
+                                static_cast<unsigned long long>(impactJump->impacts.incomingBolideCount),
+                                impactJump->impacts.newlyFracturedEdgeCount,
+                                impactJump->impacts.deliveredKineticEnergyJoules);
+                }
+                requireSimulationCondition(
+                    failures,
+                    verified.has_value() && impactJump->impacts.incomingBolideCount > 0U &&
+                        impactJump->impacts.deliveredKineticEnergyJoules > 0.0,
+                    "Day-Time +900 s bolide arrival applies physical impact energy with exact balance closure");
+            }
+        }
+    }
+}
+
+} // namespace
+
+int runDayTimeContinuityTests() {
+    int failures = 0;
+    checkMatureFiveHundredMillionYearDayTimeContinuity(failures);
+    checkHotMagmaQuenchAndBolideDayTimeEvolution(failures);
+    return failures;
+}
+
+} // namespace derivean::simulation::test

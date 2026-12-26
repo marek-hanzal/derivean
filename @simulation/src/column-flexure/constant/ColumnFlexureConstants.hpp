@@ -39,6 +39,12 @@ inline constexpr double minimumFlexuralDamageRigidityFactor = columnFracture::re
 // orogens/rifts, ~30 Myr mature ocean, ~60-80 Myr cold cratonic shields).
 inline constexpr double referenceFlexuralRelaxationTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double referenceRelaxationElasticThicknessMeters = 30'000.0;
+// Asthenospheric viscous flexural adjustment timescale tau_asthen = 4 * pi * eta_a / (rho_m * g * lambda) ~ 5 kyr
+// for upper-mantle viscosity eta_a ~ 5e20 Pa*s and flexural wavelength lambda ~ 300 km (Cathles 1975 Ch. III;
+// Watts 2001 Ch. 5-6; Turcotte & Schubert 2014 Ch. 6): prevents unphysical sub-hour flexural jumping while relaxing
+// identically to static equilibrium (exp(-dt/tau) == 0) on all >= 1 Myr deep-time steps.
+inline constexpr double asthenosphericFlexuralRelaxationTimescaleSeconds = 5'000.0 * chronology::secondsPerJulianYear;
+inline constexpr double quasiStaticFlexuralPreservationRatio = 1.0e-5;
 
 // Peak brittle-ductile intact-plate outer-fiber flexural yield stress sigma_y,bend = 500 MPa (Goetze & Evans 1979
 // Fig. 5: 400-700 MPa peak bending stress in cold intact lithosphere; McNutt 1984; Burov & Diament 1995): caps

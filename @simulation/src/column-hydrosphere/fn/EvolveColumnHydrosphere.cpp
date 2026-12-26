@@ -25,7 +25,8 @@ namespace derivean::simulation::columnHydrosphere {
 std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
     core::WorkQueue* workQueue, bool applyClimateWeatherCycle, HydrosphereErosionClimateContext* erosionClimateOut,
-    std::vector<double>* oceanBasalHeatFluxCacheInOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
+    std::vector<double>* oceanBasalHeatFluxCacheInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
+    double seaIceDurationOverrideSeconds) {
     ColumnHydrosphereStepSummary summary{};
     if (erosionClimateOut != nullptr) {
         *erosionClimateOut = HydrosphereErosionClimateContext{};
@@ -205,8 +206,11 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
             }
         }
     }
+    const double effectiveSeaIceDurationSeconds =
+        seaIceDurationOverrideSeconds >= 0.0 ? seaIceDurationOverrideSeconds : durationSeconds;
     const ColumnSeaIceEvaluationResult seaIce =
-        evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue, oceanBasalHeatFluxWattsPerSquareMeter);
+        evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue, oceanBasalHeatFluxWattsPerSquareMeter,
+                             effectiveSeaIceDurationSeconds);
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
         const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
         columnAtmosphere::refreshRadiativeAtmosphereState(

@@ -6,6 +6,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <expected>
+#include <span>
 #include <stop_token>
 #include <string>
 
@@ -19,6 +20,6 @@ namespace derivean::simulation::columnFlexure {
 // conserved masses or internal energies.
 [[nodiscard]] std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, std::span<const double> priorCommittedFlexuralDeflectionMeters = {});
 
 } // namespace derivean::simulation::columnFlexure

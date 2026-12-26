@@ -19,10 +19,9 @@
 
 namespace derivean::simulation::columnFlexure {
 
-std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetColumns::PlanetColumns& columns,
-                                                                         const time::PhysicalInterval& interval,
-                                                                         std::stop_token cancellation,
-                                                                         core::WorkQueue* workQueue) {
+std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
+    core::WorkQueue* workQueue, std::span<const double> priorCommittedFlexuralDeflectionMeters) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column flexure evolution requires initialized PlanetColumns");
     }
@@ -40,13 +39,49 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
     thread_local ColumnFlexureEvolutionWorkspace threadLocalWorkspace{};
-    ColumnFlexureEvolutionWorkspace& workspace = threadLocalWorkspace;
+    ColumnFlexureEvolutionWorkspace* const workspacePointer = &threadLocalWorkspace;
+    ColumnFlexureEvolutionWorkspace& workspace = *workspacePointer;
     workspace.resize(cellCount, chunkCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 1.0e-6);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double foundationStiffnessDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter * gravity;
+
+    bool hasPriorCommittedFlexure = false;
+    if (priorCommittedFlexuralDeflectionMeters.size() == cellCount && durationSeconds > 0.0) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (priorCommittedFlexuralDeflectionMeters[cellIndex] != 0.0) {
+                hasPriorCommittedFlexure = true;
+                break;
+            }
+        }
+    }
+    const double quasiStaticFlexureHorizonSeconds =
+        quasiStaticFlexuralPreservationRatio * asthenosphericFlexuralRelaxationTimescaleSeconds;
+    const bool preserveQuasiStaticFlexure =
+        hasPriorCommittedFlexure && (durationSeconds <= quasiStaticFlexureHorizonSeconds);
+
+    // Compute deterministic solid-angle-weighted planetary mean surface temperature (1T == NT bitwise parity) to gate
+    // planetary hydrothermal hydration globally without single-column 647 K -> 587 K T_e inversions on wet worlds.
+    const double planetaryMeanSurfaceTemperatureKelvin =
+        columns.parameters.enableAtmosphere
+            ? planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
+                                                           columns.surfaceTemperatureKelvin,
+                                                           columns.surfaceTemperatureKelvin[0U], workQueue)
+            : -1.0;
+    const double totalSpatialSurfaceWaterMassKilograms =
+        columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
+                                            : 0.0;
+
+    if (preserveQuasiStaticFlexure) {
+        // Sub-asthenospheric-relaxation interval (dt <= 1e-5 * tau_asthen ~ 18 days): integrate viscoelastic Maxwell
+        // load relaxation over dt and preserve the committed zero-mean flexural deflection without biharmonic PCG
+        // jitter or unphysical instantaneous flexural snapping (Cathles 1975; Watts 2001).
+        return detail::evaluateQuasiStaticFlexuralRelaxationStep(
+            columns, priorCommittedFlexuralDeflectionMeters, durationSeconds, planetaryMeanSurfaceTemperatureKelvin,
+            totalSpatialSurfaceWaterMassKilograms, cellCount, chunkSize, chunkCount, workspace, workQueue);
+    }
 
     // Apply transient Bourdin-Francfort-Marigo AT1 phase-field smoothing (l_0 = 90 km) ONLY for flexural rigidity so
     // trenches and rift hinges transition smoothly across ~180 km without diffusing advected columns.brittleDamage.
@@ -65,18 +100,6 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     } else {
         std::fill(workspace.phaseFieldDamage.begin(), workspace.phaseFieldDamage.end(), 0.0);
     }
-
-    // Compute deterministic solid-angle-weighted planetary mean surface temperature (1T == NT bitwise parity) to gate
-    // planetary hydrothermal hydration globally without single-column 647 K -> 587 K T_e inversions on wet worlds.
-    const double planetaryMeanSurfaceTemperatureKelvin =
-        columns.parameters.enableAtmosphere
-            ? planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
-                                                           columns.surfaceTemperatureKelvin,
-                                                           columns.surfaceTemperatureKelvin[0U], workQueue)
-            : -1.0;
-    const double totalSpatialSurfaceWaterMassKilograms =
-        columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
-                                            : 0.0;
 
     // Pass 1 (Cells): Compute T_e, flexural rigidity D_i, damage-consistent local shallow-shell (l >> 1) diagonal
     // membrane restoring stiffness k_mem,i, integrate viscoelastic load relaxation over duration, and flag active
@@ -119,9 +142,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                     const double relaxationTimescale = computeFlexuralRelaxationTimescaleSeconds(
                         elasticThickness, columns.surfaceLiquidFraction[columnIndex]);
                     if (relaxationTimescale > 1.0) {
-                        const double decayFactor = std::exp(-durationSeconds / relaxationTimescale);
-                        relaxedMassPerArea =
-                            currentCrustMassPerArea + (relaxedMassPerArea - currentCrustMassPerArea) * decayFactor;
+                        const double relaxationFraction = -std::expm1(-durationSeconds / relaxationTimescale);
+                        relaxedMassPerArea += (currentCrustMassPerArea - relaxedMassPerArea) * relaxationFraction;
                     } else {
                         relaxedMassPerArea = currentCrustMassPerArea;
                     }
@@ -199,11 +221,14 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                                                    effectiveMaximumIterations, workspace, report, workQueue);
     }
 
-    // Pass 4 (Cells): Convert flexural deflection to exact zero-mean elevation departure and idempotently replace the
-    // prior flexural departure on elevationMeters.
-    return detail::commitZeroMeanFlexuralDeflection(columns, cellCount, chunkSize, chunkCount,
-                                                    foundationStiffnessDensity, maximumElasticThickness, report,
-                                                    workspace, workQueue);
+    // Pass 4 (Cells): Convert flexural deflection to exact zero-mean elevation departure with asthenospheric viscous
+    // relaxation over finite durationSeconds (identically equilibrium for dt == 0 or dt >= 1 Myr).
+    const double asthenosphericRelaxationDecay =
+        hasPriorCommittedFlexure ? std::exp(-durationSeconds / asthenosphericFlexuralRelaxationTimescaleSeconds) : 0.0;
+    return detail::commitZeroMeanFlexuralDeflection(
+        columns, cellCount, chunkSize, chunkCount, foundationStiffnessDensity, maximumElasticThickness, report,
+        workspace, workQueue, priorCommittedFlexuralDeflectionMeters,
+        asthenosphericRelaxationDecay > 1.0e-12 ? asthenosphericRelaxationDecay : 0.0);
 }
 
 } // namespace derivean::simulation::columnFlexure

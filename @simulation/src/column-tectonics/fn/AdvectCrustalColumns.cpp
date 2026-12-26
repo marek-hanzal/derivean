@@ -59,11 +59,11 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColu
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
-    const double ridgeRateFactor = 1.0 - std::exp(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
-    const double subductionRateFactor = 1.0 - std::exp(-substepDuration / subductionRecyclingTimescaleSeconds);
-    const double archeanCratonRateFactor = 1.0 - std::exp(-substepDuration / archeanTtgDifferentiationTimescaleSeconds);
+    const double ridgeRateFactor = -std::expm1(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
+    const double subductionRateFactor = -std::expm1(-substepDuration / subductionRecyclingTimescaleSeconds);
+    const double archeanCratonRateFactor = -std::expm1(-substepDuration / archeanTtgDifferentiationTimescaleSeconds);
     const double decompressionMeltRateFactor =
-        1.0 - std::exp(-substepDuration / decompressionMeltEmplacementTimescaleSeconds);
+        -std::expm1(-substepDuration / decompressionMeltEmplacementTimescaleSeconds);
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;

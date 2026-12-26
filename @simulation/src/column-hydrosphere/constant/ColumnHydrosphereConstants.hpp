@@ -86,6 +86,15 @@ inline constexpr double waterSurfaceAlbedoOpticalDepthMeters = 0.5;
 inline constexpr double archimedesSeaIceDraftRatio =
     seaIceDensityKilogramsPerCubicMeter / referenceSeawaterDensityKilogramsPerCubicMeter;
 inline constexpr double archimedesSeaIceFreeboardRatio = 1.0 - archimedesSeaIceDraftRatio;
+// Finite-time Stefan (1891) / Maykut & Untersteiner (1971) / Maykut (1978, JGR 83(C7):3646-3658) sea-ice conduction
+// and air-sea turbulent + radiative transfer bounds (h_air ~ 25 W/(m^2*K), equivalent thin-lead thickness
+// h_lead = k_ice / h_air = 0.084 m -> <= 14 cm/day open-lead freezing at -20 C, <= 7 cm/day melt at +10 C).
+inline constexpr double seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin = 25.0;
+inline constexpr double seaIceMinimumLeadConductionThicknessMeters =
+    seaIceThermalConductivityWattsPerMeterKelvin / seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin;
+// Hibler (1979, JPO 9(4):815-846) continuum sea-ice cover consolidation thickness h_0 = 1.0 m governing fractional
+// pack-ice area growth/melt rate dA/dt bounded by thermodynamic thickness change dh/dt / max(h, h_0).
+inline constexpr double seaIceCoverConsolidationThicknessMeters = 1.0;
 
 // Deterministic sentinel indices for depression merge-tree topology.
 inline constexpr std::uint32_t invalidDepressionNodeIndex = std::numeric_limits<std::uint32_t>::max();

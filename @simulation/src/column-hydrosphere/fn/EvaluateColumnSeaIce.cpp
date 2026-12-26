@@ -29,7 +29,8 @@ struct SeaIceCommitTotals {
 ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& columns,
                                                   double previousTotalSurfaceIceMassKilograms,
                                                   core::WorkQueue* workQueue,
-                                                  std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter) {
+                                                  std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter,
+                                                  double durationSeconds) {
     ColumnSeaIceEvaluationResult result{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return result;
@@ -44,7 +45,7 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     if (columns.parameters.enableAtmosphere) {
         const double desiredEnergyIntoCrust = detail::solveCoupledSeaIceFusionEnergyIntoCrust(
             columns, previousTotalSurfaceIceMassKilograms, chunkSize, chunkCount, workQueue,
-            oceanBasalHeatFluxWattsPerSquareMeter);
+            oceanBasalHeatFluxWattsPerSquareMeter, durationSeconds);
         if (std::abs(desiredEnergyIntoCrust) > 1.0) {
             const double actualEnergyIntoCrust =
                 columnAtmosphere::transferGlobalCrustThermalEnergy(columns, desiredEnergyIntoCrust, workQueue);
@@ -78,11 +79,12 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
                 const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
                                                       ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
                                                       : temperatePolarOceanHeatFluxWattsPerSquareMeter;
-                const auto sample = detail::evaluateColumnSeaIceAtTemperature(
+                const auto sample = detail::evaluateColumnSeaIceOverDuration(
                     std::max(0.0, columns.waterMassKilograms[columnIndex]), area, molten,
                     columns.surfaceTemperatureKelvin[columnIndex],
                     columns.basalHeatFluxWattsPerSquareMeter[columnIndex], temperateOceanCirculation,
-                    localOceanHeatFlux);
+                    localOceanHeatFlux, columns.surfaceIceMassKilograms[columnIndex],
+                    columns.surfaceIceFraction[columnIndex], durationSeconds);
                 columns.surfaceIceMassKilograms[columnIndex] = sample.iceMassKilograms;
                 columns.surfaceIceFraction[columnIndex] = sample.iceFraction;
                 if (sample.iceMassKilograms > 0.0) {
