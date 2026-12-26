@@ -1,6 +1,7 @@
 #include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 
 #include "surface-volumetric-terrain/VolumetricTerrainBenchmarkTests.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainCollisionTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainSeamTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -227,8 +228,9 @@ bool checkSurfaceVolumetricTerrain() {
     const bool seamsPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams();
     const bool horizonMagmaPassed = volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation();
     const bool performanceCachePassed = volumetricBenchmarks::checkPerformancePlanningAndCache();
+    const bool collisionAndFlightPassed = volumetricCollision::checkVolumetricTerrainCollisionAndFlight();
     return overhangsPassed && clayCracksPassed && cryospherePassed && seamsPassed && horizonMagmaPassed &&
-           performanceCachePassed;
+           performanceCachePassed && collisionAndFlightPassed;
 }
 
 } // namespace derivean::engine::test

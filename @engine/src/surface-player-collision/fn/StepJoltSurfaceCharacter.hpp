@@ -62,6 +62,7 @@ namespace derivean::engine::surfaceExplorer {
 
     bool startedOnGround = false;
     bool endedOnGroundOrEdge = false;
+    bool hitCeiling = false;
     double impactSpeedMetersPerSecond = 0.0;
     if (flying) {
         const auto updateVertical = [&](float speed) {
@@ -123,15 +124,16 @@ namespace derivean::engine::surfaceExplorer {
         endedOnGroundOrEdge = endedDirectlyOnGround || endedOnStepCorner;
         impactSpeedMetersPerSecond =
             (!startedOnGround && endedDirectlyOnGround && verticalSpeed < 0.0) ? -verticalSpeed : 0.0;
-        verticalMetersPerSecond =
-            (verticalSpeed > 0.0 ? hitJoltSurfaceCeiling(character) : endedDirectlyOnGround) ? 0.0 : verticalSpeed;
+        hitCeiling = hitJoltSurfaceCeiling(character);
+        verticalMetersPerSecond = (verticalSpeed > 0.0 ? hitCeiling : endedDirectlyOnGround) ? 0.0 : verticalSpeed;
     }
     const auto position = character.GetPosition();
     return {{position.GetX(), position.GetY(), position.GetZ()},
             flying ? 0.0 : verticalMetersPerSecond,
             endedOnGroundOrEdge,
             startedOnGround,
-            impactSpeedMetersPerSecond};
+            impactSpeedMetersPerSecond,
+            hitCeiling};
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -27,9 +27,9 @@ bool hasActiveSurfaceExplorerTransition(const SurfaceExplorer& explorer) noexcep
         return explorer.horizontalVelocityMetersPerSecond.x != 0.0 ||
                explorer.horizontalVelocityMetersPerSecond.y != 0.0 || explorer.radialVelocityMetersPerSecond != 0.0;
     }
-    return explorer.stepSmoothingOffsetMeters != 0.0 || explorer.landingDipOffsetMeters != 0.0 ||
-           explorer.landingDipVelocityMetersPerSecond != 0.0 || explorer.horizontalVelocityMetersPerSecond.x != 0.0 ||
-           explorer.horizontalVelocityMetersPerSecond.y != 0.0;
+    return (!explorer.grounded && explorer.insideSurfaceGap) || explorer.stepSmoothingOffsetMeters != 0.0 ||
+           explorer.landingDipOffsetMeters != 0.0 || explorer.landingDipVelocityMetersPerSecond != 0.0 ||
+           explorer.horizontalVelocityMetersPerSecond.x != 0.0 || explorer.horizontalVelocityMetersPerSecond.y != 0.0;
 }
 
 glm::dvec2 updateSurfaceExplorerHorizontalVelocity(glm::dvec2 currentVelocityMetersPerSecond,
