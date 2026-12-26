@@ -1,7 +1,6 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceAttributeUnpacking.slang"
 #include "planet-surface/SurfaceRoofTopology.slang"
-#include "world/PhysicalBlackbodyCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
@@ -37,32 +36,6 @@ void resolveSurfaceRecordAndEdgeFlags(uint baseOffsetWords, uint instanceIdentif
     recordWordOut = baseOffsetWords + recordStrideWords * instanceIdentifier;
     encodedEdgeFlagsOut = 0u;
     hasOverrideEdgeFlagsOut = false;
-}
-
-float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
-    float effectiveTemperatureKelvin = surfaceTemperatureKelvin;
-    if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
-        uniforms.ambientMoltenSkinParameters.w > uniforms.ambientMoltenSkinParameters.z &&
-        effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.z) {
-        const float referenceTemperatureKelvin = uniforms.ambientMoltenSkinParameters.x;
-        const float meltGateStartKelvin = uniforms.ambientMoltenSkinParameters.z;
-        const float meltGateEndKelvin = uniforms.ambientMoltenSkinParameters.w;
-        const float meltWeight = smoothstep(meltGateStartKelvin, max(meltGateEndKelvin, meltGateStartKelvin + 1.0),
-                                            effectiveTemperatureKelvin);
-        // Release fresh shock-heated impact craters well above the ambient ocean reference so legacy uniform cooling
-        // never crushes incandescent bolide melt sheets.
-        const float superheatRelease =
-            1.0 - smoothstep(referenceTemperatureKelvin + 120.0, referenceTemperatureKelvin + 280.0,
-                             effectiveTemperatureKelvin);
-        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / referenceTemperatureKelvin);
-        const float cooledTargetKelvin = effectiveTemperatureKelvin > referenceTemperatureKelvin
-            ? (effectiveTemperatureKelvin * skinScale)
-            : min(effectiveTemperatureKelvin, uniforms.ambientMoltenSkinParameters.y);
-        effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight * superheatRelease);
-    }
-    return effectiveTemperatureKelvin > 0.0
-        ? (computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) * referenceSilicateThermalEmissivity)
-        : float3(0.0);
 }
 
 float4 projectSurfaceClip(float3 point) {
@@ -109,8 +82,7 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.geologicalStructure = float4(1.0, 0.0, asfloat(0x20000000u), asfloat(0x20000000u));
     output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
     output.chunkLayerRegimesAndIce = float4(0.0, 0.0, 0.0, 0.0);
-    output.emissionRadianceAndTemperature =
-        float4(resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin), surfaceTemperatureKelvin);
+    output.emissionRadianceAndTemperature = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
     return output;
 }
 

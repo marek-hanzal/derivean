@@ -125,6 +125,7 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, unblendedCrustAlbedoRgb, crustWeightFloat);
         result.crustActivityWeight = crustWeightFloat;
         result.exposedMagmaFraction = static_cast<float>(exposedArea);
+        result.moltenPlateWeight = static_cast<float>(crustWeight);
         return result;
     }
 
@@ -188,6 +189,7 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, unblendedCrustAlbedoRgb, crustWeightFloat);
     result.crustActivityWeight = crustWeightFloat;
     result.exposedMagmaFraction = exposedMagma;
+    result.moltenPlateWeight = static_cast<float>(crustWeight);
     return result;
 }
 

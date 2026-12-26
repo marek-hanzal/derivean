@@ -37,6 +37,7 @@ constexpr GpuContractSuite suites[]{
     {"atmosphere-optics", "atmosphereOptics", runDeviceContract<verifyAtmosphereOpticsGpu>},
     {"rock-formations", "rockFormations", runDeviceContract<verifyRockFormationsGpu>},
     {"surface-clutter", "surfaceClutter", runDeviceContract<verifySurfaceClutterGpu>},
+    {"magma-ocean-crust", "magmaOceanCrust", runDeviceContract<verifyMagmaOceanCrustGpu>},
 };
 
 } // namespace

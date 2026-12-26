@@ -58,7 +58,11 @@ ChunkMagmaCrustContext makeChunkMagmaCrustContext(const engine::surfaceExplorer:
 bool applyChunkMagmaCrustToPlanetarySample(const ChunkMagmaCrustContext& context, glm::dvec3 surfaceDirectionUnit,
                                            double filterWidthMeters,
                                            engine::surfaceExplorer::SurfaceMaterialSample& sample,
-                                           double& elevationMetersInOut) noexcept {
+                                           double& elevationMetersInOut,
+                                           AppliedMagmaCrustVertexSummary* summaryOut) noexcept {
+    if (summaryOut != nullptr) {
+        *summaryOut = {};
+    }
     if (!context.enabled) {
         return false;
     }
@@ -110,6 +114,10 @@ bool applyChunkMagmaCrustToPlanetarySample(const ChunkMagmaCrustContext& context
         sample.impactCraterOptical.overlayBlendWeight = std::clamp(crust.crustActivityWeight, 0.0f, 1.0f);
         sample.impactCraterOptical.overlayAlbedoRgb = crust.matteAlbedoRgb;
     }
+    if (summaryOut != nullptr) {
+        summaryOut->moltenPlateWeight = crust.moltenPlateWeight;
+        summaryOut->bulkTemperatureKelvin = static_cast<float>(resolvedBulkTemperatureKelvin);
+    }
     return true;
 }
 
@@ -119,7 +127,11 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
     std::uint32_t& hintTriangleIndex, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
     double filterWidthMeters, bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
     double& elevationMetersOut, const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
-    bool elevationOnly, const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion) {
+    bool elevationOnly, const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
+    AppliedMagmaCrustVertexSummary* magmaCrustSummaryOut) {
+    if (magmaCrustSummaryOut != nullptr) {
+        *magmaCrustSummaryOut = {};
+    }
     elevationMetersOut = 0.0;
     engine::surfaceExplorer::SurfaceMaterialSample sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
         planetary, surfaceDirectionUnit, hintTriangleIndex, &elevationMetersOut, nullptr, regionalImpactCraters,
@@ -132,12 +144,47 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;
     if (hasLiveFlowOverlay) {
+        const float preFlowSurfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
+        const float preFlowMobileDepthMeters = sample.mobileFluidDepthMeters;
+        const float preFlowLiquidMassFraction = sample.liquidMassFraction;
         appliedLocalFlow = engine::surfaceExplorer::applyLocalSurfaceFlowOverlayToSurfaceSample(
             *relief.localFlow, surfaceDirectionUnit, filterWidthMeters, false, sample, elevationMetersOut);
+        if (appliedLocalFlow && magmaCrustSummaryOut != nullptr && crustContext.enabled &&
+            relief.localFlow->fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Magma) {
+            const double resolvedSolidus = sample.solidusTemperatureKelvin > 0.0f
+                                               ? static_cast<double>(sample.solidusTemperatureKelvin)
+                                               : crustContext.solidusTemperatureKelvin;
+            const double resolvedLiquidus = sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin
+                                                ? static_cast<double>(sample.liquidusTemperatureKelvin)
+                                                : crustContext.liquidusTemperatureKelvin;
+            const double resolvedPercolation =
+                (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
+                    ? static_cast<double>(sample.meltPercolationThreshold)
+                    : crustContext.meltPercolationThreshold;
+            const double resolvedBulk = engine::surfaceExplorer::resolveAuthoritativeMoltenBulkTemperatureKelvin(
+                static_cast<double>(preFlowSurfaceTemperatureKelvin), resolvedSolidus, resolvedLiquidus,
+                static_cast<double>(preFlowMobileDepthMeters), static_cast<double>(preFlowLiquidMassFraction),
+                resolvedPercolation);
+            if (resolvedBulk > resolvedSolidus) {
+                const double temperatureWeight = engine::surfaceExplorer::magmaCrustSmoothRamp(
+                    resolvedBulk, resolvedSolidus,
+                    resolvedSolidus + engine::surfaceExplorer::magmaCrustTemperatureGateSpanKelvin);
+                const double depthWeight =
+                    engine::surfaceExplorer::magmaCrustSmoothRamp(static_cast<double>(preFlowMobileDepthMeters),
+                                                                  engine::surfaceExplorer::magmaCrustMinimumDepthMeters,
+                                                                  engine::surfaceExplorer::magmaCrustFullDepthMeters);
+                const double percolationWeight = engine::surfaceExplorer::magmaCrustSmoothRamp(
+                    static_cast<double>(preFlowLiquidMassFraction), std::max(0.0, resolvedPercolation - 0.02),
+                    std::min(1.0, resolvedPercolation + 0.08));
+                magmaCrustSummaryOut->moltenPlateWeight =
+                    static_cast<float>(temperatureWeight * depthWeight * percolationWeight);
+                magmaCrustSummaryOut->bulkTemperatureKelvin = static_cast<float>(resolvedBulk);
+            }
+        }
     }
     if (!appliedLocalFlow && crustContext.enabled) {
-        const bool crustApplied = applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit,
-                                                                        filterWidthMeters, sample, elevationMetersOut);
+        const bool crustApplied = applyChunkMagmaCrustToPlanetarySample(
+            crustContext, surfaceDirectionUnit, filterWidthMeters, sample, elevationMetersOut, magmaCrustSummaryOut);
         appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || crustApplied;
     }
     if (usesReliefOverlay && relief.liveBolideCraters &&
@@ -146,6 +193,9 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
                 *relief.liveBolideCraters, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
                 sample.matteAlbedoRgb, includeDepositedBolideVoxels, &sample.impactCraterOptical)) {
             finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
+            if (magmaCrustSummaryOut != nullptr) {
+                magmaCrustSummaryOut->overriddenByLiveSurfaceEdit = true;
+            }
         }
     }
     if (usesReliefOverlay && relief.liveSeismicEdits &&
@@ -154,6 +204,9 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
                 *relief.liveSeismicEdits, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
                 sample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
             finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
+            if (magmaCrustSummaryOut != nullptr) {
+                magmaCrustSummaryOut->overriddenByLiveSurfaceEdit = true;
+            }
         }
     }
     return sample;

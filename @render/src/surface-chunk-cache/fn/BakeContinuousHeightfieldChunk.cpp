@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-geometry/fn/SampleSurfaceChunkGeologicalStructure.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -79,6 +80,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     bool appliedAnyMagmaCrust = false;
     const bool layeredSurfaceEnabled = planetary.processFields.valid;
     SurfaceChunkLayerRegimeAccumulator layerAccumulator{};
+    SurfaceChunkMagmaCrustAccumulator magmaCrustAccumulator{};
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
     const double spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     const glm::dvec2 origin{chunk.x, chunk.y};
@@ -96,11 +98,15 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         double primaryElevationMeters = 0.0;
         bool vertexAppliedMagmaCrust = false;
+        AppliedMagmaCrustVertexSummary magmaCrustSummary{};
         const SurfaceMaterialSample primarySample = sampleStaticPlanetaryWithMagmaCrust(
             relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters,
             includeDepositedBolideVoxels, vertexAppliedMagmaCrust, primaryElevationMeters, activeRegionalCraters,
-            ghostBorderOnly, activeSingleTriangle);
+            ghostBorderOnly, activeSingleTriangle, ghostBorderOnly ? nullptr : &magmaCrustSummary);
         appliedAnyMagmaCrust = appliedAnyMagmaCrust || vertexAppliedMagmaCrust;
+        if (!ghostBorderOnly) {
+            accumulateSurfaceChunkMagmaCrustVertex(magmaCrustAccumulator, gridRow, gridColumn, magmaCrustSummary);
+        }
         const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
         const auto& ocean = primarySample.oceanSurfaceDecomposition;
         if (separateTranslucentWater && !ghostBorderOnly && isFloatingSeaIceHeightfieldSample(ocean)) {
@@ -213,6 +219,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     const PackedSurfaceChunkLayerCoverWords packedLayerCoverWords =
         finalizeSurfaceChunkLayerCoverWords(layerAccumulator, layeredSurfaceEnabled, &layerSummary);
     writeSurfaceChunkLayerCoverPadding(packedLayerCoverWords, primaryTemperatures, primaryAlbedos);
+    writeSurfaceChunkMagmaCrustPadding(magmaCrustAccumulator, primaryAlbedos);
     const glm::vec4 geologicalStructureWord = buildSurfaceChunkGeologicalStructureWord(
         chunk, planetary, explorer, radiusMeters, hintTriangleIndex, layeredSurfaceEnabled ? &layerSummary : nullptr);
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos,

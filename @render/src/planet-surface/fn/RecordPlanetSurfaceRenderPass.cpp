@@ -126,6 +126,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             const AtmosphereLookupSamplingUniforms lookupUniforms = inputs.atmosphereLookupTextures->samplingUniforms();
             SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 1U, &lookupUniforms, sizeof(lookupUniforms));
         }
+        SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 2U, &preparedFrame.magmaCrustUniforms,
+                                       sizeof(preparedFrame.magmaCrustUniforms));
         if (inputs.surfaceDetailTextures != nullptr) {
             inputs.surfaceDetailTextures->bind(renderPass, 10U);
         }

@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -67,11 +68,15 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryTemperatures{};
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryAlbedos{};
     PackedAlbedoCache albedoCache{};
+    SurfaceChunkMagmaCrustAccumulator magmaCrustAccumulator{};
 
-    const auto applyOuterPlanetaryMagmaCrust = [&](const DynamicFlowCellTemplate& vertexTemplate,
-                                                   const CachedDynamicMagmaHeightfieldVertex& magmaVertex,
-                                                   bool ghostBorderOnly, double& elevationInOut,
-                                                   float& temperatureInOut, glm::vec3& albedoInOut) noexcept -> float {
+    const auto applyOuterPlanetaryMagmaCrust =
+        [&](const DynamicFlowCellTemplate& vertexTemplate, const CachedDynamicMagmaHeightfieldVertex& magmaVertex,
+            bool ghostBorderOnly, double& elevationInOut, float& temperatureInOut, glm::vec3& albedoInOut,
+            AppliedMagmaCrustVertexSummary* summaryOut = nullptr) noexcept -> float {
+        if (summaryOut != nullptr) {
+            *summaryOut = {};
+        }
         if (!planetaryCrustEnabled) {
             return 0.0f;
         }
@@ -100,12 +105,18 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
             return 0.0f;
         }
         float outerCrustWeight = 0.0f;
+        float outerMoltenPlateWeight = 0.0f;
         static_cast<void>(applyCachedMagmaCrustToSurfaceValues(
             magmaVertex.voronoiHits, vertexTemplate.surfaceDirectionUnit, resolvedRadiusMeters, resolvedSeed,
             spacingMeters, resolvedBulk, resolvedSolidus, resolvedLiquidus,
             static_cast<double>(magmaVertex.mobileFluidDepthMeters),
             static_cast<double>(magmaVertex.liquidMassFraction), resolvedPercolation, elapsedSeconds,
-            magmaVertex.hasNearbyMoltenFluid, elevationInOut, temperatureInOut, albedoInOut, &outerCrustWeight));
+            magmaVertex.hasNearbyMoltenFluid, elevationInOut, temperatureInOut, albedoInOut, &outerCrustWeight,
+            &outerMoltenPlateWeight));
+        if (summaryOut != nullptr) {
+            summaryOut->moltenPlateWeight = outerMoltenPlateWeight;
+            summaryOut->bulkTemperatureKelvin = static_cast<float>(resolvedBulk);
+        }
         return outerCrustWeight;
     };
 
@@ -129,6 +140,7 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
             glm::vec3 albedoRgb = vertexTemplate.baseMatteAlbedoRgb;
             bool appliedLocalFlow = false;
             float volcanicOverlayCoverage = 0.0f;
+            AppliedMagmaCrustVertexSummary magmaCrustSummary{};
 
             if (vertexTemplate.southWestIndex != invalidLocalFlowCellIndex) {
                 double patchElevation = 0.0;
@@ -136,6 +148,7 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                     detail::sampleFlowTemplateAttributes(localFlow, vertexTemplate, patchElevation);
                 float patchTemperature = blended.temperatureKelvin;
                 glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
+                float patchMoltenPlateWeight = 0.0f;
                 if (flowCrustActive && static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
                     if (ghostBorderOnly) {
                         patchElevation += evaluateCachedMagmaCrustElevationDelta(
@@ -151,7 +164,8 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                             localFlow.ambientSkinSolidusKelvin, localFlow.ambientSkinLiquidusKelvin,
                             static_cast<double>(blended.mobileDepthMeters),
                             static_cast<double>(blended.liquidMassFraction), localFlow.ambientSkinPercolationThreshold,
-                            elapsedSeconds, false, patchElevation, patchTemperature, patchAlbedo));
+                            elapsedSeconds, false, patchElevation, patchTemperature, patchAlbedo, nullptr,
+                            &patchMoltenPlateWeight));
                     }
                 }
                 const double blendWeight = resolveLocalFlowOverlayBlendWeight(
@@ -161,10 +175,11 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                     float outerBaseTemperature = temperatureKelvin;
                     glm::vec3 outerBaseAlbedo = albedoRgb;
                     float outerCrustWeight = 0.0f;
+                    AppliedMagmaCrustVertexSummary outerSummary{};
                     if (blendWeight < 1.0) {
-                        outerCrustWeight =
-                            applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly,
-                                                          outerBaseElevation, outerBaseTemperature, outerBaseAlbedo);
+                        outerCrustWeight = applyOuterPlanetaryMagmaCrust(
+                            vertexTemplate, magmaVertex, ghostBorderOnly, outerBaseElevation, outerBaseTemperature,
+                            outerBaseAlbedo, ghostBorderOnly ? nullptr : &outerSummary);
                     }
                     elevationMeters = outerBaseElevation + blendWeight * (patchElevation - outerBaseElevation);
                     if (!ghostBorderOnly) {
@@ -174,6 +189,16 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
                         albedoRgb = outerBaseAlbedo + blendFloat * (patchAlbedo - outerBaseAlbedo);
                         volcanicOverlayCoverage =
                             blendFloat + (1.0f - blendFloat) * std::clamp(outerCrustWeight, 0.0f, 1.0f);
+                        const float combinedMoltenWeight =
+                            blendFloat * patchMoltenPlateWeight + (1.0f - blendFloat) * outerSummary.moltenPlateWeight;
+                        magmaCrustSummary.moltenPlateWeight = combinedMoltenWeight;
+                        if (combinedMoltenWeight > 1.0e-4f) {
+                            magmaCrustSummary.bulkTemperatureKelvin =
+                                (blendFloat * patchMoltenPlateWeight * blended.bulkTemperatureKelvin +
+                                 (1.0f - blendFloat) * outerSummary.moltenPlateWeight *
+                                     outerSummary.bulkTemperatureKelvin) /
+                                combinedMoltenWeight;
+                        }
                     }
                     appliedLocalFlow = true;
                 }
@@ -181,11 +206,13 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
 
             if (!appliedLocalFlow) {
                 volcanicOverlayCoverage = applyOuterPlanetaryMagmaCrust(vertexTemplate, magmaVertex, ghostBorderOnly,
-                                                                        elevationMeters, temperatureKelvin, albedoRgb);
+                                                                        elevationMeters, temperatureKelvin, albedoRgb,
+                                                                        ghostBorderOnly ? nullptr : &magmaCrustSummary);
             }
 
             primaryElevations[paddedIndex] = static_cast<float>(elevationMeters);
             if (!ghostBorderOnly) {
+                accumulateSurfaceChunkMagmaCrustVertex(magmaCrustAccumulator, gridRow, gridColumn, magmaCrustSummary);
                 const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
                                                 static_cast<std::size_t>(gridColumn);
                 const SurfaceOpticalProperties vertexOpticalProperties =
@@ -200,6 +227,7 @@ inline void bakeDynamicMagmaHeightfieldFromStaticBase(
         }
     }
 
+    writeSurfaceChunkMagmaCrustPadding(magmaCrustAccumulator, primaryAlbedos);
     commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
                                          base.geologicalStructureWord);
     updateEstimatedSurfaceChunkBytes(output);

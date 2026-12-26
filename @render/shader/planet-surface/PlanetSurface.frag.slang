@@ -2,21 +2,22 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceBakedDetailSampling.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
-#include "planet-surface/SurfaceDielectricShading.slang"
+#include "planet-surface/SurfaceEmissionRadiance.slang"
 #include "planet-surface/SurfaceFarFieldWaterWave.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
-#include "planet-surface/SurfaceMaterialGrain.slang"
-#include "planet-surface/SurfacePhysicalLayerStack.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "planet-surface/SurfaceSolidTerrainComposition.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms : register(b2, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
@@ -158,41 +159,17 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
     const float3 baseSurfaceAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0));
-    float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
-    if (waterWeight < 0.995) {
-        float4 resolvedOpticalChannels = input.surfaceOpticalChannels;
-        resolvedOpticalChannels.y *= 1.0 - smoothstep(0.15, 0.35, shadowOriginElevationMeters - surfaceElevationMeters);
-        const bool evaluateLayeredStack = layeredSurfaceEnabled && (waterWeight < 0.98);
-        const SurfaceMicroReliefSample microRelief = evaluateSurfaceMicroReliefAndStrata(
-            voxelCoordinates, uniforms.surfaceGrid.xy, surfaceElevationMeters, horizontalFootprintMeters,
-            verticalFootprintMeters, solidMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
-            resolvedOpticalChannels, mineralGrainScale, input.geologicalStructure, evaluateLayeredStack);
-        if (evaluateLayeredStack) {
-            const PreparedSurfaceDetailFrame detailFrame = prepareSurfaceDetailFrame(
-                voxelCoordinates, uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, materialDerivativeX,
-                materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, eyeDistanceMeters);
-            const SurfacePhysicalLayerResult layeredSurface = evaluatePhysicalSurfaceLayerStack(
-                surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, detailFrame, baseSurfaceAlbedo,
-                resolvedOpticalChannels, input.surfaceLayerCoverAndCurvature, input.chunkLayerRegimesAndIce, microRelief,
-                solidMacroNormal, radialUp, viewDirectionUnit, horizontalFootprintMeters, waterWeight,
-                positionDerivativeX, positionDerivativeY, soilAndSnowCoverDerivatives);
-            reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-                layeredSurface.albedoRgb, layeredSurface.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
-                layeredSurface.resolvedOpticalChannels, layeredSurface.unresolvedNormalVariance,
-                layeredSurface.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirection,
-                directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, flashlightSample,
-                layeredSurface.cavityAmbientOcclusion, saturate(layeredSurface.cavityAmbientOcclusion * (1.0 - 0.65 * roofOcclusion)),
-                layeredSurface.directHeightMicroShadow, true, layeredSurface.vegetationVelvetWeight);
-        } else {
-            const float3 solidSurfaceAlbedo = resolveSolidSurfaceAlbedoWithMicroSnow(
-                baseSurfaceAlbedo, microRelief, resolvedOpticalChannels, waterWeight);
-            reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-                solidSurfaceAlbedo, microRelief.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
-                resolvedOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
-                diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
-                directMoonIrradianceOverPi, flashlightSample, 1.0, saturate(1.0 - 0.65 * roofOcclusion), 1.0, false, 0.0);
-        }
-    }
+    float resolvedEmissionTemperatureKelvin = input.emissionRadianceAndTemperature.w;
+    float3 reflectedRadiance = evaluateSolidTerrainReflectedRadiance(
+        magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, input,
+        uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, chartPositionMeters, surfaceElevationMeters,
+        shadowOriginElevationMeters, voxelCoordinates, materialDerivativeX, materialDerivativeY, positionDerivativeX,
+        positionDerivativeY, soilAndSnowCoverDerivatives, horizontalFootprintMeters, verticalFootprintMeters,
+        solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
+        directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
+        uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+        uniforms.chartSouthWorldAndReserved.xyz, baseSurfaceAlbedo, mineralGrainScale, waterWeight, eyeDistanceMeters,
+        roofOcclusion, layeredSurfaceEnabled, resolvedEmissionTemperatureKelvin);
     if (waterWeight > 0.0) {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);
@@ -231,9 +208,11 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         reflectedRadiance = lerp(reflectedRadiance, evaluateWaterSurfaceRadiance(
             baseSurfaceAlbedo, waterNormal, viewDirectionUnit, waterEffectiveRoughness, waterEnvironmentDome, waterLights), waterWeight);
     }
+    const float3 emissionRadiance =
+        resolveSurfaceEmissionRadiance(resolvedEmissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
     const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
-        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + input.emissionRadianceAndTemperature.xyz,
+        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + emissionRadiance,
         surfacePointMeters, input.surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
         uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
         uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,

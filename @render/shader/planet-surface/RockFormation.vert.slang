@@ -1,6 +1,5 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceAttributeUnpacking.slang"
-#include "world/PhysicalBlackbodyCommon.slang"
 
 struct RockFormationBatchUniforms {
     float4 geologicalStructure;
@@ -72,9 +71,6 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
         unitNormalChart.x * eastTangent + unitNormalChart.y * outward + unitNormalChart.z * southTangent;
 
     const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
-    const float3 emissionRadiance = surfaceTemperatureKelvin > kBlackbodyVisibilityStartKelvin
-        ? (computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * referenceSilicateThermalEmissivity)
-        : float3(0.0, 0.0, 0.0);
 
     PlanetSurfaceVertexOutput output;
     output.clipPosition =
@@ -89,6 +85,6 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.geologicalStructure = batchUniforms.geologicalStructure;
     output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
     output.chunkLayerRegimesAndIce = unpackGeologicalLayerRegimesAndIce(batchUniforms.geologicalStructure);
-    output.emissionRadianceAndTemperature = float4(emissionRadiance, surfaceTemperatureKelvin);
+    output.emissionRadianceAndTemperature = float4(0.0, 0.0, 0.0, surfaceTemperatureKelvin);
     return output;
 }

@@ -1,5 +1,6 @@
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
 
+#include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
@@ -125,6 +126,7 @@ bool preparePlanetSurfaceFrame(
     preparedFrameOut.skyUniforms =
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
                                       skyLayout, options, lastCameraExposureScaleOut, relief);
+    preparedFrameOut.magmaCrustUniforms = buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief);
     return true;
 }
 

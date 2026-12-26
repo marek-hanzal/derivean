@@ -1,0 +1,152 @@
+#include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
+
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
+#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+#include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::render::world {
+namespace {
+
+void splitWorldPointForLatticePeriod(const glm::dvec3& worldMeters, double periodMeters, glm::ivec4& cellOut,
+                                     glm::vec4& fractionAndFourthLaneOut, float fourthLaneValue) noexcept {
+    const double inversePeriod = 1.0 / periodMeters;
+    const glm::dvec3 scaled = worldMeters * inversePeriod;
+    const glm::dvec3 floored = glm::floor(scaled);
+    const glm::vec3 fraction = glm::vec3(scaled - floored);
+    cellOut = {static_cast<std::int32_t>(floored.x), static_cast<std::int32_t>(floored.y),
+               static_cast<std::int32_t>(floored.z), 0};
+    fractionAndFourthLaneOut = {fraction.x, fraction.y, fraction.z, fourthLaneValue};
+}
+
+[[nodiscard]] MagmaCrustScaleOriginUniforms buildScaleOriginUniforms(
+    const glm::dvec3& anchorWorldMeters, const engine::surfaceExplorer::detail::MagmaCrustScaleDescriptor& descriptor,
+    std::uint64_t baseSeed) noexcept {
+    MagmaCrustScaleOriginUniforms scale{};
+    const double cellSizeMeters = descriptor.cellSizeMeters;
+    splitWorldPointForLatticePeriod(anchorWorldMeters, cellSizeMeters, scale.baseCellAndReserved,
+                                    scale.baseFractionAndCellSizeMeters, static_cast<float>(cellSizeMeters));
+    splitWorldPointForLatticePeriod(anchorWorldMeters, cellSizeMeters * 0.64, scale.coarseNoiseCellAndReserved,
+                                    scale.coarseNoiseFractionAndInversePeriod,
+                                    static_cast<float>(1.0 / (cellSizeMeters * 0.64)));
+    splitWorldPointForLatticePeriod(anchorWorldMeters, cellSizeMeters * 0.23, scale.fineNoiseCellAndReserved,
+                                    scale.fineNoiseFractionAndInversePeriod,
+                                    static_cast<float>(1.0 / (cellSizeMeters * 0.23)));
+    splitWorldPointForLatticePeriod(anchorWorldMeters, cellSizeMeters * 0.10, scale.microNoiseCellAndReserved,
+                                    scale.microNoiseFractionAndInversePeriod,
+                                    static_cast<float>(1.0 / (cellSizeMeters * 0.10)));
+    scale.scaleDescriptorParameters = {
+        static_cast<float>(descriptor.baseRiftHalfWidthMeters),
+        static_cast<float>(descriptor.cyclePeriodSeconds),
+        static_cast<float>(descriptor.reliefAmplitudeMeters),
+        static_cast<float>(descriptor.minimumVisibleFilterMeters),
+    };
+    scale.combineWeightsAndReserved = {
+        static_cast<float>(descriptor.riftCombineWeight),
+        static_cast<float>(descriptor.founderingAndAgeWeight),
+        static_cast<float>(descriptor.reliefCombineWeight),
+        0.0f,
+    };
+    const std::uint64_t scaleSeed = baseSeed ^ descriptor.seedSalt;
+    scale.scaleSeedLowHighAndReserved = {
+        static_cast<std::uint32_t>(scaleSeed & 0xFFFFFFFFULL),
+        static_cast<std::uint32_t>(scaleSeed >> 32U),
+        0U,
+        0U,
+    };
+    return scale;
+}
+
+} // namespace
+
+MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                       double radiusMeters,
+                                                       const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    using namespace engine::surfaceExplorer;
+    MagmaCrustShaderUniforms uniforms{};
+    if (relief == nullptr) {
+        return uniforms;
+    }
+    const PlanetarySurfaceRelief* planetary =
+        relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells) ? &*relief->planetaryCells
+                                                                                          : nullptr;
+    const auto* localFlow = relief->localFlow.get();
+    if (localFlow != nullptr && localFlow->useUniformAmbientShaderCooling) {
+        return uniforms;
+    }
+    const ChunkMagmaCrustContext crustContext = makeChunkMagmaCrustContext(*relief, planetary, radiusMeters);
+    const bool hasMoltenFlow = localFlow != nullptr && localFlow->fluidKind == SurfaceFlowFluidKind::Magma &&
+                               localFlow->ambientSkinSolidusKelvin >= minimumSilicateMagmaSolidusKelvin &&
+                               localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin;
+    const bool hasMoltenPlanet = planetaryHasAnyMoltenSurface(planetary, crustContext.solidusTemperatureKelvin);
+    if (!crustContext.enabled || !(hasMoltenPlanet || hasMoltenFlow)) {
+        return uniforms;
+    }
+
+    const double resolvedRadiusMeters =
+        std::max((localFlow != nullptr && localFlow->planetRadiusMeters > 0.0) ? localFlow->planetRadiusMeters
+                                                                               : crustContext.planetRadiusMeters,
+                 10'000.0);
+    const glm::dvec2 anchorChart = explorer.chartMeters;
+    const glm::dvec3 anchorSurfaceChart = projectSurfaceChart(anchorChart, resolvedRadiusMeters);
+    const glm::dvec3 anchorWorldMeters = explorer.east * anchorSurfaceChart.x +
+                                         explorer.up * (resolvedRadiusMeters + anchorSurfaceChart.y) +
+                                         explorer.south * anchorSurfaceChart.z;
+    double solidusKelvin = crustContext.solidusTemperatureKelvin;
+    double liquidusKelvin = crustContext.liquidusTemperatureKelvin;
+    if (!(solidusKelvin >= minimumSilicateMagmaSolidusKelvin) || !(liquidusKelvin > solidusKelvin)) {
+        if (planetary != nullptr) {
+            std::uint32_t hint = invalidDelaunayTriangleHint;
+            const glm::dvec3 observerDirection = glm::normalize(anchorWorldMeters);
+            const SurfaceMaterialSample sample =
+                samplePlanetarySurfaceWithHint(*planetary, observerDirection, hint, nullptr, nullptr, nullptr, false);
+            if (sample.solidusTemperatureKelvin >= static_cast<float>(minimumSilicateMagmaSolidusKelvin) &&
+                sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin) {
+                solidusKelvin = static_cast<double>(sample.solidusTemperatureKelvin);
+                liquidusKelvin = static_cast<double>(sample.liquidusTemperatureKelvin);
+            }
+        }
+        if (!(solidusKelvin >= minimumSilicateMagmaSolidusKelvin) || !(liquidusKelvin > solidusKelvin)) {
+            solidusKelvin = defaultMagmaCrustSolidusKelvin;
+            liquidusKelvin = defaultMagmaCrustLiquidusKelvin;
+        }
+    }
+
+    const std::uint64_t resolvedSeed =
+        crustContext.worldCrustSeed != 0U ? crustContext.worldCrustSeed : 0x4D41474D413031ULL;
+
+    uniforms.stateParameters = {
+        1.0f,
+        static_cast<float>(std::max(0.0, crustContext.elapsedSeconds)),
+        static_cast<float>(solidusKelvin),
+        static_cast<float>(liquidusKelvin),
+    };
+    uniforms.anchorSurfaceChartAndRadius = {
+        static_cast<float>(anchorSurfaceChart.x),
+        static_cast<float>(anchorSurfaceChart.y),
+        static_cast<float>(anchorSurfaceChart.z),
+        static_cast<float>(resolvedRadiusMeters),
+    };
+    uniforms.anchorChartAndMeltThresholds = {
+        static_cast<float>(anchorChart.x),
+        static_cast<float>(anchorChart.y),
+        static_cast<float>(crustContext.meltPercolationThreshold),
+        0.0f,
+    };
+    for (std::size_t scaleIndex = 0U; scaleIndex < 3U; ++scaleIndex) {
+        uniforms.scales[scaleIndex] =
+            buildScaleOriginUniforms(anchorWorldMeters, detail::magmaCrustScaleCascade[scaleIndex], resolvedSeed);
+    }
+    return uniforms;
+}
+
+} // namespace derivean::render::world

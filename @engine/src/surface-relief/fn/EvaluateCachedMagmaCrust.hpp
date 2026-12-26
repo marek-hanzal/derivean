@@ -106,9 +106,12 @@ struct MagmaCrustActivationFactors {
     double solidusTemperatureKelvin, double liquidusTemperatureKelvin, double mobileDepthMeters,
     double liquidMassFraction, double meltPercolationThreshold, double elapsedSeconds, bool hasNearbyMoltenFluid,
     double& elevationMetersInOut, float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut,
-    float* crustActivityWeightOut = nullptr) noexcept {
+    float* crustActivityWeightOut = nullptr, float* moltenPlateWeightOut = nullptr) noexcept {
     if (crustActivityWeightOut != nullptr) {
         *crustActivityWeightOut = 0.0f;
+    }
+    if (moltenPlateWeightOut != nullptr) {
+        *moltenPlateWeightOut = 0.0f;
     }
     if (!canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
                                     mobileDepthMeters, hasNearbyMoltenFluid)) {
@@ -187,6 +190,9 @@ struct MagmaCrustActivationFactors {
         if (crustActivityWeightOut != nullptr) {
             *crustActivityWeightOut = fallback.crustActivityWeight;
         }
+        if (moltenPlateWeightOut != nullptr) {
+            *moltenPlateWeightOut = fallback.moltenPlateWeight;
+        }
         return true;
     }
 
@@ -225,6 +231,9 @@ struct MagmaCrustActivationFactors {
         glm::mix(matteAlbedoRgbInOut, glm::mix(darkBasaltRgb, scoriaRgb, exposedFraction), activityWeight);
     if (crustActivityWeightOut != nullptr) {
         *crustActivityWeightOut = activityWeight;
+    }
+    if (moltenPlateWeightOut != nullptr) {
+        *moltenPlateWeightOut = static_cast<float>(activation.crustWeight);
     }
     return true;
 }

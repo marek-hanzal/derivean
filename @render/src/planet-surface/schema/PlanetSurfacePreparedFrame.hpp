@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
@@ -12,6 +13,7 @@ struct PlanetSurfacePreparedFrame {
     engine::surfaceExplorer::SurfaceExplorerView explorerView{};
     PlanetSurfaceUniforms surfaceUniforms{};
     PlanetSurfaceSkyUniforms skyUniforms{};
+    MagmaCrustShaderUniforms magmaCrustUniforms{};
 };
 
 } // namespace derivean::render::world

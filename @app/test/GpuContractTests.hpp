@@ -21,6 +21,7 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRockFormationsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceClutterGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

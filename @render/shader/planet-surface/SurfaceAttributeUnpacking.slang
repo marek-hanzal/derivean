@@ -83,3 +83,23 @@ float4 unpackGeologicalLayerRegimesAndIce(float4 packedGeologicalStructure) {
     return float4(float(dominantLithologyFamily), float(soilRegime), 0.0,
                   layeredSurfaceEnabled ? (1.0 + saturate(glacialBlueIceShare)) : 0.0);
 }
+
+// Decodes heightfield chunk magma-crust header from primaryAlbedos[291] (albedoTailWord.w).
+void unpackSurfaceChunkMagmaCrustHeader(float packedWord, out float4 cornerMoltenPlateWeightsOut,
+                                        out float bulkTemperatureKelvinOut, out float fullMagmaCoverageFlagOut) {
+    const uint bits = asuint(packedWord);
+    if ((bits & 0xE0000000u) != 0x40000000u) {
+        cornerMoltenPlateWeightsOut = float4(0.0, 0.0, 0.0, 0.0);
+        bulkTemperatureKelvinOut = 0.0;
+        fullMagmaCoverageFlagOut = 0.0;
+        return;
+    }
+    const float inverseFourBit = 1.0 / 15.0;
+    bulkTemperatureKelvinOut = float(bits & 0x0FFFu) * 2.0;
+    cornerMoltenPlateWeightsOut = float4(
+        float((bits >> 12u) & 15u) * inverseFourBit,
+        float((bits >> 16u) & 15u) * inverseFourBit,
+        float((bits >> 20u) & 15u) * inverseFourBit,
+        float((bits >> 24u) & 15u) * inverseFourBit);
+    fullMagmaCoverageFlagOut = ((bits >> 28u) & 1u) != 0u ? 1.0 : 0.0;
+}
