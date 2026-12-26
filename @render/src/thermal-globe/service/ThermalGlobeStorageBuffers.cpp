@@ -2,7 +2,7 @@
 
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
-#include "thermal-globe/fn/ResolveGlobeVisualUploadSpan.hpp"
+#include "thermal-globe/fn/ResolveGlobeVisualUploadView.hpp"
 #include "thermal-globe/schema/GlobeDelaunayTriangleRecord.hpp"
 #include "thermal-globe/schema/GlobeHierarchyNodeRecord.hpp"
 #include "thermal-globe/schema/GlobeVoronoiCellRecord.hpp"

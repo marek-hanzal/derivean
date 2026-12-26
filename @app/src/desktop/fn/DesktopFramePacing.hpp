@@ -9,7 +9,7 @@
 
 namespace derivean::application {
 
-inline constexpr auto runningSnapshotUiRedrawInterval = std::chrono::milliseconds(250);
+inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(250);
 
 // Decouples background Deep-Time step progress redraws (4 Hz) from immediate interactive UI, camera,
 // phase-transition, and completed-map updates (0 ms latency).
@@ -41,12 +41,12 @@ inline constexpr auto runningSnapshotUiRedrawInterval = std::chrono::millisecond
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};
     }
 
-    if (!hasLastRunningSnapshotRedraw || (nowClock - lastRunningSnapshotRedraw) >= runningSnapshotUiRedrawInterval) {
+    if (!hasLastRunningSnapshotRedraw || (nowClock - lastRunningSnapshotRedraw) >= runningSnapshotRedrawInterval) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};
     }
 
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-        runningSnapshotUiRedrawInterval - (nowClock - lastRunningSnapshotRedraw));
+        runningSnapshotRedrawInterval - (nowClock - lastRunningSnapshotRedraw));
     const int waitMilliseconds = std::clamp(static_cast<int>(remaining.count()), 1, 16);
     return {.shouldRedraw = false, .runningSnapshotDeferred = true, .deferredWaitMilliseconds = waitMilliseconds};
 }

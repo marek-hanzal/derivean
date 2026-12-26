@@ -185,6 +185,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     const std::uint32_t height = desktop.heightPixels();
     const bool visible = scene && !desktop.setupVisible();
 
+    if (auto previousIdentity = frame.invalidate(); previousIdentity && scene) {
+        scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
+    }
     SDL_GPUTexture* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
     if (!screen) {
         return DesktopFrameResult::Retry;

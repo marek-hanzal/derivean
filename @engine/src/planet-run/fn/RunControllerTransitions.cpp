@@ -14,8 +14,7 @@ std::size_t computeDeepTimeWorkerThreadCount() noexcept {
     // Reserve sufficient P-core headroom for the UI, Metal/render main loop, and WindowServer.
     // Measured on 16-core Apple Silicon (12P+4E): L6 throughput saturates at 8 workers (548.7 ms/step vs
     // 548.6 ms/step at 10) while freeing 2 additional P-cores for uninterrupted UI responsiveness.
-    const std::size_t reservedCount =
-        hardwareConcurrency > 4U ? (hardwareConcurrency - 4U) : (hardwareConcurrency > 2U ? 2U : 1U);
+    const std::size_t reservedCount = hardwareConcurrency > 4U ? (hardwareConcurrency - 4U) : 2U;
     return std::clamp<std::size_t>(reservedCount, 2U, 8U);
 }
 

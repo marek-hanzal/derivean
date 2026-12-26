@@ -67,6 +67,18 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         std::vector<std::shared_ptr<const void>> retiredBatch;
         {
             std::unique_lock lock(mutex_);
+            if (stopRequested_) {
+                retiredBatch.swap(retiredObjects_);
+                auto remainingPending = std::move(pendingRequest_);
+                auto remainingCompleted = std::move(completedResult_);
+                pendingRequest_.reset();
+                completedResult_.reset();
+                lock.unlock();
+                retiredBatch.clear();
+                remainingPending.reset();
+                remainingCompleted.reset();
+                return;
+            }
             if (!retiredObjects_.empty()) {
                 retiredBatch.swap(retiredObjects_);
                 lock.unlock();
@@ -87,23 +99,6 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 wakeCondition_.wait(lock, [&]() noexcept {
                     return stopRequested_ || !retiredObjects_.empty() || pendingRequest_.has_value();
                 });
-                if (!stopRequested_ && (!retiredObjects_.empty() || pendingRequest_.has_value())) {
-                    continue;
-                }
-            }
-            if (stopRequested_) {
-                retiredBatch.swap(retiredObjects_);
-                auto remainingPending = std::move(pendingRequest_);
-                auto remainingCompleted = std::move(completedResult_);
-                pendingRequest_.reset();
-                completedResult_.reset();
-                lock.unlock();
-                retiredBatch.clear();
-                remainingPending.reset();
-                remainingCompleted.reset();
-                return;
-            }
-            if (!pendingRequest_.has_value()) {
                 continue;
             }
             request = std::move(*pendingRequest_);

@@ -173,7 +173,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 redraw = true;
             }
         }
-        if (current.snapshot && (!scene.prepared || current.snapshot != scene.prepared->status.snapshot)) {
+        if (current.snapshot && current.snapshot.use_count() == 1 &&
+            (!scene.prepared || current.snapshot != scene.prepared->status.snapshot)) {
             scene.planet.retireOffMainThread(std::move(current.snapshot));
         }
 

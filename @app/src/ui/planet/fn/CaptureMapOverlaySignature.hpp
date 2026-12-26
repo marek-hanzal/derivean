@@ -15,9 +15,13 @@ namespace derivean::application::ui {
                                                                        float displayDensityScale) {
     const bool inMapOrOrbital = visibility.globeAvailable && !visibility.setupVisible &&
                                 (!visibility.surfaceModeActive || visibility.surfaceMapOverlayOpen);
+    if (!inMapOrOrbital) {
+        return HudMapOverlaySignature{.inMapOrOrbital = false};
+    }
     const bool hasBolide = overlay.lastUpcomingBolide.has_value();
+    const bool trackBolideTimestamp = hasBolide && overlay.bolideMarkersVisible;
     return HudMapOverlaySignature{
-        .inMapOrOrbital = inMapOrOrbital,
+        .inMapOrOrbital = true,
         .surfaceModeActive = visibility.surfaceModeActive,
         .legendPanelVisible = visibility.legendPanelVisible,
         .mapLayersPanelVisible = visibility.mapLayersPanelVisible,
@@ -35,8 +39,8 @@ namespace derivean::application::ui {
         .openPopoverPointIdentifier = overlay.openPopoverPointIdentifier,
         .hasUpcomingBolide = hasBolide,
         .upcomingBolideEventIdentifier = hasBolide ? overlay.lastUpcomingBolide->eventIdentifier : 0U,
-        .effectiveBolideTimestamp =
-            hasBolide ? overlay.lastEffectiveBolideTimestamp : engine::surfaceBolides::ExactBolideTimestamp{},
+        .effectiveBolideTimestamp = trackBolideTimestamp ? overlay.lastEffectiveBolideTimestamp
+                                                         : engine::surfaceBolides::ExactBolideTimestamp{},
         .legendSelectedColumnIndex = visibility.legendPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
     };
 }

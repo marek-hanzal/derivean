@@ -1,133 +1,15 @@
-#include "desktop/fn/DesktopFramePacing.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
-#include "thermal-globe/fn/ResolveGlobeVisualUploadSpan.hpp"
+#include "thermal-globe/fn/ResolveGlobeVisualUploadView.hpp"
+#include "ui/DesktopDecouplingUnitTests.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <thread>
 #include <vector>
 
 namespace derivean::application::test {
 namespace {
-
-bool verifyFramePacingContract() {
-    using engine::planetRun::Phase;
-    auto firstSnapshot = std::make_shared<engine::planetRun::Snapshot>();
-    auto secondSnapshot = std::make_shared<engine::planetRun::Snapshot>();
-
-    PlanetFrame prepared{};
-    prepared.status.runIdentity = 1U;
-    prepared.status.phase = Phase::running;
-    prepared.status.targetStep = 4568U;
-    prepared.status.snapshot = firstSnapshot;
-    prepared.fastGenerationMode = true;
-
-    auto current = prepared.status;
-    current.snapshot = secondSnapshot;
-
-    const auto startClock = std::chrono::steady_clock::now();
-    const auto deferred =
-        evaluateDesktopFramePacing(&prepared, current, prepared.view, true, 0U, false, false, false, false,
-                                   startClock + std::chrono::milliseconds(50), startClock, true);
-    if (deferred.shouldRedraw || !deferred.runningSnapshotDeferred || deferred.deferredWaitMilliseconds < 1 ||
-        deferred.deferredWaitMilliseconds > 16) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected running snapshot-only advance at 50 ms to defer.\n");
-        return false;
-    }
-
-    const auto elapsedTick =
-        evaluateDesktopFramePacing(&prepared, current, prepared.view, true, 0U, false, false, false, false,
-                                   startClock + runningSnapshotUiRedrawInterval, startClock, true);
-    if (!elapsedTick.shouldRedraw || elapsedTick.runningSnapshotDeferred) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected running snapshot redraw at 250 ms interval.\n");
-        return false;
-    }
-
-    auto rotatedView = prepared.view;
-    rotatedView.longitudeRadians += 0.1;
-    const auto interactiveOrbit =
-        evaluateDesktopFramePacing(&prepared, current, rotatedView, true, 0U, false, false, false, false,
-                                   startClock + std::chrono::milliseconds(1), startClock, true);
-    if (!interactiveOrbit.shouldRedraw || interactiveOrbit.runningSnapshotDeferred) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected interactive camera change to redraw with 0 ms delay.\n");
-        return false;
-    }
-
-    const auto toggledFast =
-        evaluateDesktopFramePacing(&prepared, current, prepared.view, false, 0U, false, false, false, false,
-                                   startClock + std::chrono::milliseconds(1), startClock, true);
-    if (!toggledFast.shouldRedraw) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected Fast toggle to redraw immediately.\n");
-        return false;
-    }
-
-    auto pausingStatus = current;
-    pausingStatus.phase = Phase::pauseRequested;
-    const auto pauseTransition =
-        evaluateDesktopFramePacing(&prepared, pausingStatus, prepared.view, true, 0U, false, false, false, false,
-                                   startClock + std::chrono::milliseconds(1), startClock, true);
-    if (!pauseTransition.shouldRedraw) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected pause transition to redraw immediately.\n");
-        return false;
-    }
-    return true;
-}
-
-bool verifyPrePackedVisualParity(const engine::planetRun::Snapshot& snapshot) {
-    using engine::camera::OrbitalDiagnosticOverlayMode;
-    using engine::camera::VectorOverlayMode;
-    const render::world::PlanetSurfaceMapBuildOptions options{
-        .buildAllDiagnosticLayers = true,
-        .fastOrbitalLivePlayback = false,
-        .activeOverlayMode = OrbitalDiagnosticOverlayMode::Elevation,
-        .activeVectorOverlayMode = VectorOverlayMode::PlateVelocity,
-        .showEdgeOverlay = true,
-    };
-    const auto builtMap = render::world::buildPlanetSurfaceMap(snapshot, nullptr, options);
-    if (!builtMap || !builtMap->prePackedVisuals) {
-        std::fprintf(stderr, "[fast-decouple-test] buildPlanetSurfaceMap did not populate prePackedVisuals.\n");
-        return false;
-    }
-
-    std::vector<render::world::GlobeCellVisualRecord> expectedCells;
-    std::vector<render::world::GlobeEdgeOverlayRecord> expectedEdges;
-    render::world::packGlobeVisualRecords(*builtMap, options.activeOverlayMode, options.activeVectorOverlayMode,
-                                          options.showEdgeOverlay, expectedCells, expectedEdges);
-    const auto& prePacked = *builtMap->prePackedVisuals;
-    if (prePacked.cellVisuals.size() != expectedCells.size() || prePacked.edgeOverlays.size() != expectedEdges.size() ||
-        std::memcmp(prePacked.cellVisuals.data(), expectedCells.data(),
-                    expectedCells.size() * sizeof(render::world::GlobeCellVisualRecord)) != 0 ||
-        std::memcmp(prePacked.edgeOverlays.data(), expectedEdges.data(),
-                    expectedEdges.size() * sizeof(render::world::GlobeEdgeOverlayRecord)) != 0) {
-        std::fprintf(stderr, "[fast-decouple-test] prePackedVisuals differed from packGlobeVisualRecords.\n");
-        return false;
-    }
-
-    std::vector<render::world::GlobeCellVisualRecord> scratchCells;
-    std::vector<render::world::GlobeEdgeOverlayRecord> scratchEdges;
-    const auto zeroCopyView = render::world::resolveGlobeVisualUploadView(
-        *builtMap, options.activeOverlayMode, options.activeVectorOverlayMode, options.showEdgeOverlay, scratchCells,
-        scratchEdges);
-    if (zeroCopyView.cellVisuals.data() != prePacked.cellVisuals.data() ||
-        zeroCopyView.edgeOverlays.data() != prePacked.edgeOverlays.data()) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected zero-copy prePackedVisuals span on matching mode.\n");
-        return false;
-    }
-
-    const auto fallbackView =
-        render::world::resolveGlobeVisualUploadView(*builtMap, OrbitalDiagnosticOverlayMode::Temperature,
-                                                    VectorOverlayMode::None, false, scratchCells, scratchEdges);
-    if (fallbackView.cellVisuals.data() != scratchCells.data() ||
-        fallbackView.cellVisuals.size() != expectedCells.size()) {
-        std::fprintf(stderr, "[fast-decouple-test] Expected on-demand scratch fallback on overlay switch.\n");
-        return false;
-    }
-    return true;
-}
 
 bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& graphics) {
     ui::DiagnosticHud desktop;
@@ -158,9 +40,28 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
     }
 
     const auto initialStatus = scene.planet.read();
-    if (!initialStatus.snapshot || !verifyPrePackedVisualParity(*initialStatus.snapshot)) {
+    if (!initialStatus.snapshot || !verifyPrePackedVisualParity(*initialStatus.snapshot) ||
+        !verifyThrottledWorkerImmediateShutdown(initialStatus.snapshot)) {
         return finish(false);
     }
+
+    // Enabling Voronoi grid (showGrid=true) must still hit the zero-copy prePackedVisuals path.
+    if (!scene.planet.setShowGrid(true) || !drawTestFrame(graphics, desktop, scene) || !scene.prepared ||
+        !scene.prepared->surfaceMap || !scene.prepared->surfaceMap->prePackedVisuals) {
+        return finish(false);
+    }
+    {
+        std::vector<render::world::GlobeCellVisualRecord> scratchCells;
+        std::vector<render::world::GlobeEdgeOverlayRecord> scratchEdges;
+        const auto gridView = render::world::resolveGlobeVisualUploadView(
+            *scene.prepared->surfaceMap, engine::planetView::toOverlayMode(scene.prepared->view.layer),
+            scene.prepared->view.vectorOverlay, false, scratchCells, scratchEdges);
+        if (gridView.cellVisuals.data() != scene.prepared->surfaceMap->prePackedVisuals->cellVisuals.data()) {
+            std::fprintf(stderr, "[fast-decouple-test] Voronoi grid enabled caused prePackedVisuals miss.\n");
+            return finish(false);
+        }
+    }
+    static_cast<void>(scene.planet.setShowGrid(false));
 
     auto* fastButton = desktop.document()->GetElementById("fastGeneration");
     if (!fastButton || !fastButton->IsVisible(true) || !fastButton->IsClassSet("chosen") ||
@@ -178,6 +79,7 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         return finish(false);
     }
 
+    bool reachedStepEight = false;
     const auto stepDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     PresentedFrame runningFrame;
     while (std::chrono::steady_clock::now() < stepDeadline) {
@@ -186,10 +88,19 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
             return finish(false);
         }
         const auto current = scene.planet.read();
+        if (current.phase == engine::planetRun::Phase::failed) {
+            std::fprintf(stderr, "[fast-decouple-test] Planet run failed while advancing in Fast mode.\n");
+            return finish(false);
+        }
         if (current.snapshot && current.snapshot->sample->time.step >= 8U) {
+            reachedStepEight = true;
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    }
+    if (!reachedStepEight) {
+        std::fprintf(stderr, "[fast-decouple-test] Timed out waiting for step 8 in Fast mode.\n");
+        return finish(false);
     }
 
     // Switching to an already-built diagnostic layer in Fast mode stays instant without triggering a rebuild.
@@ -234,7 +145,7 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         return finish(false);
     }
 
-    // Click #fastGeneration button back ON, pause, and verify immediate exact map + POI upgrade.
+    // Click #fastGeneration button back ON -> switching to an unbuilt layer on a live-preview map rebuilds on demand.
     const auto fastBounds = readElementBoundsLogical(desktop, "fastGeneration");
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, fastBounds.left + fastBounds.width * 0.5f,
                     fastBounds.top + fastBounds.height * 0.5f);
@@ -244,7 +155,30 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         std::fprintf(stderr, "[fast-decouple-test] Clicking #fastGeneration did not toggle Fast back ON.\n");
         return finish(false);
     }
+    const std::uint64_t livePreviewBuildSerial = scene.prepared->surfaceMap->buildSerial;
+    if (!scene.planet.setLayer(engine::planetView::Layer::temperature)) {
+        return finish(false);
+    }
+    bool unbuiltLayerUpdated = false;
+    const auto layerDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < layerDeadline) {
+        if (drawDesktop(graphics, desktop, &runningFrame, &scene) != DesktopFrameResult::Complete) {
+            return finish(false);
+        }
+        if (scene.prepared && scene.prepared->surfaceMap &&
+            scene.prepared->surfaceMap->buildSerial != livePreviewBuildSerial) {
+            unbuiltLayerUpdated = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    if (!unbuiltLayerUpdated) {
+        std::fprintf(stderr, "[fast-decouple-test] Switching to unbuilt layer in Fast mode did not refresh.\n");
+        return finish(false);
+    }
+    static_cast<void>(scene.planet.setLayer(engine::planetView::Layer::natural));
 
+    // Pause -> verify immediate exact full map + POI upgrade.
     if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
         return finish(false);
     }
@@ -258,7 +192,19 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         std::fprintf(stderr, "[fast-decouple-test] Pausing in Fast mode did not upgrade to exact full map + POIs.\n");
         return finish(false);
     }
-    std::printf("[fast-decouple-test] pacing=1 prePackParity=1 fastHold=1 liveToggle=1 pauseUpgrade=1\n");
+
+    // Entering 3D surface: F must cycle flashlight and never toggle fastGenerationMode.
+    if (!scene.planet.enterLocalSurface() || !drawTestFrame(graphics, desktop, scene)) {
+        return finish(false);
+    }
+    const auto flashlightBefore = scene.planet.surfaceState().flashlightMode;
+    sendKeyDown(desktop, SDLK_F, SDL_KMOD_NONE, SDL_SCANCODE_F, 0U, false);
+    if (!scene.planet.fastGenerationMode() || scene.planet.surfaceState().flashlightMode == flashlightBefore) {
+        std::fprintf(stderr, "[fast-decouple-test] F key in 3D surface toggled Fast or failed to cycle flashlight.\n");
+        return finish(false);
+    }
+    std::printf("[fast-decouple-test] pacing=1 prePackParity=1 shutdown=1 fastHold=1 liveToggle=1 unbuiltLayer=1 "
+                "pauseUpgrade=1 surfaceFlashlightF=1\n");
     return finish(true);
 }
 

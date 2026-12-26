@@ -16,11 +16,15 @@ namespace derivean::render::world {
     engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
     std::vector<GlobeCellVisualRecord>& scratchCellVisuals, std::vector<GlobeEdgeOverlayRecord>& scratchEdgeOverlays) {
     const std::size_t expectedCellCount = regionalMap.grid ? regionalMap.grid->totalCellCount : 0U;
+    const std::size_t edgeCount = regionalMap.grid ? regionalMap.grid->edges.size() : 0U;
+    const bool wantsEdgeRecords =
+        showEdgeOverlay && edgeCount > 0U && regionalMap.edgeOverlayColorsAndWeights.size() == edgeCount;
+    const std::size_t expectedEdgeCount = wantsEdgeRecords ? edgeCount : 1U;
     if (regionalMap.prePackedVisuals != nullptr && regionalMap.prePackedVisuals->overlayMode == mapMode &&
         regionalMap.prePackedVisuals->vectorOverlayMode == vectorOverlayMode &&
-        regionalMap.prePackedVisuals->showEdgeOverlay == showEdgeOverlay &&
         regionalMap.prePackedVisuals->cellVisuals.size() == expectedCellCount &&
-        !regionalMap.prePackedVisuals->edgeOverlays.empty()) {
+        regionalMap.prePackedVisuals->edgeOverlays.size() == expectedEdgeCount &&
+        (!wantsEdgeRecords || regionalMap.prePackedVisuals->showEdgeOverlay)) {
         return {
             .cellVisuals = regionalMap.prePackedVisuals->cellVisuals,
             .edgeOverlays = regionalMap.prePackedVisuals->edgeOverlays,

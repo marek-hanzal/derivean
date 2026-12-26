@@ -131,7 +131,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             .fastOrbitalLivePlayback = !requireFullProcessRelief,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
-            .showEdgeOverlay = view.showGrid,
+            .showEdgeOverlay = false,
         };
         mapCache.mapPreparationWorker->requestLatest(status.runIdentity, revision, status.configuration.seed,
                                                      status.snapshot, asynchronousBuildOptions);
@@ -141,7 +141,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             .fastOrbitalLivePlayback = false,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
-            .showEdgeOverlay = view.showGrid,
+            .showEdgeOverlay = false,
         };
         std::uint64_t exactPublicationSerial = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> nextSurfaceMap;

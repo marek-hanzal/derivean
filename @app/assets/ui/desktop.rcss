@@ -393,18 +393,21 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
     margin-top: 8dp; font-size: 15dp;
 }
 .medium .wide { display: none; }
-.medium #timeline { padding: 0 8dp; gap: 6dp; }
-.medium #timelineLeft { gap: 6dp; }
+.medium #timeline { padding: 0 8dp; gap: 5dp; }
+.medium #timelineLeft { gap: 5dp; }
+.medium #phaseBadge { width: 84dp; min-width: 84dp; padding: 0 7dp; gap: 5dp; }
 .medium #transport { gap: 3dp; }
-.medium #transport button.number { width: 34dp; min-width: 34dp; }
-.medium #transport #timeMode { width: 72dp; min-width: 72dp; }
-.medium #transport #fastGeneration { width: 42dp; min-width: 42dp; }
-.medium #clock { gap: 6dp; }
-.medium #step { width: 112dp; min-width: 112dp; }
-.medium #age { width: 124dp; min-width: 124dp; }
-.medium #targetControls { gap: 5dp; }
-.medium #destination { width: 60dp; }
-.medium #runTo { width: 36dp; min-width: 36dp; }
+.medium #transport button { font-size: 11dp; }
+.medium #transport #playback { width: 62dp; min-width: 62dp; }
+.medium #transport button.number { width: 30dp; min-width: 30dp; font-size: 11dp; }
+.medium #transport #timeMode { width: 66dp; min-width: 66dp; }
+.medium #transport #fastGeneration { width: 38dp; min-width: 38dp; }
+.medium #clock { gap: 5dp; }
+.medium #step { width: 106dp; min-width: 106dp; font-size: 11dp; }
+.medium #age { width: 116dp; min-width: 116dp; font-size: 11dp; }
+.medium #targetControls { gap: 4dp; }
+.medium #destination { width: 52dp; font-size: 11dp; padding: 2dp 6dp; }
+.medium #runTo { width: 34dp; min-width: 34dp; font-size: 11dp; }
 .medium #feedback { margin-left: -190dp; width: 380dp; }
 .narrow #header { height: 36dp; padding: 0 10dp; }
 .narrow #actions { gap: 2dp; }
@@ -433,22 +436,22 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #planetaryClockPill { padding: 4dp 10dp; font-size: 11dp; }
 .narrow #bolideCountdownPill { top: 40dp; margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }
 .narrow #feedback { top: 40dp; margin-left: -165dp; width: 330dp; }
-.narrow #timeline { height: 40dp; padding: 0 5dp; gap: 3dp; }
-.narrow #timelineLeft { gap: 4dp; }
+.narrow #timeline { height: 40dp; padding: 0 4dp; gap: 3dp; }
+.narrow #timelineLeft { gap: 3dp; }
 .narrow #phaseBadge { width: 82dp; min-width: 82dp; padding: 0 6dp; gap: 5dp; }
 .narrow #phase { font-size: 11dp; }
 .narrow #transport { gap: 2dp; }
 .narrow #transport button { font-size: 11dp; padding: 0 6dp; }
 .narrow #transport #playback { width: 60dp; min-width: 60dp; padding: 0; }
 .narrow #transport button.number { width: 26dp; min-width: 26dp; padding: 0; font-size: 10dp; }
-.narrow #transport #timeMode { width: 58dp; min-width: 58dp; padding: 0; font-size: 10dp; }
-.narrow #transport #fastGeneration { width: 34dp; min-width: 34dp; padding: 0; font-size: 10dp; }
-.narrow #clock { gap: 4dp; }
-.narrow #step { width: 88dp; min-width: 88dp; font-size: 10dp; }
-.narrow #age { width: 92dp; min-width: 92dp; font-size: 10dp; }
-.narrow #progress { min-width: 16dp; }
-.narrow #targetControls { gap: 3dp; }
-.narrow #destination { width: 40dp; font-size: 10dp; padding: 2dp 4dp; }
+.narrow #transport #timeMode { width: 56dp; min-width: 56dp; padding: 0; font-size: 10dp; }
+.narrow #transport #fastGeneration { width: 32dp; min-width: 32dp; padding: 0; font-size: 10dp; }
+.narrow #clock { gap: 3dp; }
+.narrow #step { width: 94dp; min-width: 94dp; font-size: 10dp; }
+.narrow #age { width: 94dp; min-width: 94dp; font-size: 10dp; }
+.narrow #progress { min-width: 14dp; }
+.narrow #targetControls { gap: 2dp; }
+.narrow #destination { width: 38dp; font-size: 10dp; padding: 2dp 4dp; }
 .narrow #runTo { width: 26dp; min-width: 26dp; font-size: 10dp; padding: 0; }
 .narrow .panel .split { flex-wrap: wrap; row-gap: 1dp; }
 .narrow #legend { right: 4%; padding: 6dp; font-size: 10dp; }

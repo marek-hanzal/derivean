@@ -1,4 +1,4 @@
-// Cohesive timeline layout anchor-invariance and unified compact planetary age formatting test (~312 lines).
+// Cohesive timeline layout anchor-invariance and unified compact planetary age formatting test (~340 lines).
 #include "chronology/constant/JulianTime.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -20,6 +20,7 @@ struct TimelineAnchors {
     ElementBounds fastGeneration{};
     ElementBounds age{};
     ElementBounds progress{};
+    ElementBounds destination{};
     ElementBounds runTo{};
 };
 
@@ -32,6 +33,7 @@ TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
         .fastGeneration = readElementBoundsLogical(desktop, "fastGeneration"),
         .age = readElementBoundsLogical(desktop, "age"),
         .progress = readElementBoundsLogical(desktop, "progress"),
+        .destination = readElementBoundsLogical(desktop, "destination"),
         .runTo = readElementBoundsLogical(desktop, "runTo"),
     };
 }
@@ -171,13 +173,20 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         return false;
     }
     const TimelineAnchors baseline = measureTimelineAnchors(desktop);
+    const bool targetVisible = desktop.document()->GetElementById("targetControls")->IsVisible(true);
+    const bool progressOverlapsTarget =
+        targetVisible && (baseline.progress.left + baseline.progress.width > baseline.destination.left + 0.5f);
+    const bool runToOverflowsViewport =
+        targetVisible && (baseline.runTo.left + baseline.runTo.width > static_cast<float>(widthPixels) + 0.5f);
     if (std::abs(baseline.phaseBadge.width - expectedPhaseWidth) > 0.5f ||
-        std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f) {
+        std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f ||
+        progressOverlapsTarget || runToOverflowsViewport) {
         std::fprintf(stderr,
-                     "[timeline-layout-test] Unexpected fixed widths at %dx%d: phase=%.2f playback=%.2f "
-                     "progressW=%.2f\n",
+                     "[timeline-layout-test] Unexpected fixed widths or overflow at %dx%d: phase=%.2f playback=%.2f "
+                     "progress=[%.1f, %.1f] destX=%.1f runToRight=%.1f\n",
                      widthPixels, heightPixels, baseline.phaseBadge.width, baseline.playback.width,
-                     baseline.progress.width);
+                     baseline.progress.left, baseline.progress.left + baseline.progress.width,
+                     baseline.destination.left, baseline.runTo.left + baseline.runTo.width);
         scene.releaseRenderResources();
         return false;
     }
@@ -312,8 +321,18 @@ bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevi
         }
         SDL_DestroyWindow(hiddenDesktopWindow);
     }
+    bool mediumPassed = false;
+    if (SDL_Window* hiddenMediumWindow =
+            SDL_CreateWindow("DeRivean Timeline Medium Test", 768, 480, SDL_WINDOW_HIDDEN)) {
+        render::device::GraphicsDevice mediumGraphics;
+        if (mediumGraphics.initialize(hiddenMediumWindow)) {
+            mediumPassed = verifyTimelineAtResolution(mediumGraphics, 768, 480, 84.0f, 62.0f, false);
+            mediumGraphics.shutdown();
+        }
+        SDL_DestroyWindow(hiddenMediumWindow);
+    }
     const bool narrowPassed = verifyTimelineAtResolution(graphicsDevice, 640, 360, 82.0f, 60.0f, false);
-    return desktopPassed && narrowPassed;
+    return desktopPassed && mediumPassed && narrowPassed;
 }
 
 } // namespace derivean::application::test

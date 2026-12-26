@@ -4,7 +4,6 @@
 #include "planet-view/schema/View.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 
-#include <SDL3/SDL_rect.h>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -28,7 +27,7 @@ struct HudMapOverlaySignature {
     int viewportHeight = 0;
     float displayDensityScale = 1.0f;
     std::uint64_t catalogGeneration = 0U;
-    std::array<bool, 5U> enabledCategories{};
+    std::array<bool, engine::planetPointOfInterest::pointOfInterestCategoryCount> enabledCategories{};
     engine::planetView::View view{};
     std::string openPopoverPointIdentifier;
     bool hasUpcomingBolide = false;
