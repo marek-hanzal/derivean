@@ -73,24 +73,27 @@ inline constexpr std::array<CellFaceTopology, 6> cellFaceTopologies{{
                                                                              std::uint32_t cellIndexY,
                                                                              std::uint32_t cellIndexZ) noexcept {
     const DualContouringGridSpecification& specification = sampledGrid.specification;
-    std::array<double, 8> cornerDistances{};
+    const std::size_t strideY = static_cast<std::size_t>(specification.cellCountX) + 1U;
+    const std::size_t strideZ = strideY * (static_cast<std::size_t>(specification.cellCountY) + 1U);
+    const double* distanceData = sampledGrid.cornerSignedDistancesMeters.data() +
+                                 static_cast<std::size_t>(cellIndexZ) * strideZ +
+                                 static_cast<std::size_t>(cellIndexY) * strideY + static_cast<std::size_t>(cellIndexX);
+    const std::array<double, 8> cornerDistances{
+        distanceData[0U],
+        distanceData[1U],
+        distanceData[strideY],
+        distanceData[strideY + 1U],
+        distanceData[strideZ],
+        distanceData[strideZ + 1U],
+        distanceData[strideZ + strideY],
+        distanceData[strideZ + strideY + 1U],
+    };
     std::array<bool, 8> cornerSolid{};
     std::uint8_t solidCornerCount = 0U;
-
-    for (std::uint32_t offsetZ = 0U; offsetZ <= 1U; ++offsetZ) {
-        for (std::uint32_t offsetY = 0U; offsetY <= 1U; ++offsetY) {
-            for (std::uint32_t offsetX = 0U; offsetX <= 1U; ++offsetX) {
-                const std::size_t cornerSlot = (offsetZ << 2U) | (offsetY << 1U) | offsetX;
-                const double signedDistance = sampledGrid.cornerSignedDistancesMeters[computeCornerLinearIndex(
-                    specification, cellIndexX + offsetX, cellIndexY + offsetY, cellIndexZ + offsetZ)];
-                cornerDistances[cornerSlot] = signedDistance;
-                const bool isSolid = isSignedDistanceSolid(signedDistance);
-                cornerSolid[cornerSlot] = isSolid;
-                if (isSolid) {
-                    ++solidCornerCount;
-                }
-            }
-        }
+    for (std::size_t cornerSlot = 0U; cornerSlot < 8U; ++cornerSlot) {
+        const bool isSolid = isSignedDistanceSolid(cornerDistances[cornerSlot]);
+        cornerSolid[cornerSlot] = isSolid;
+        solidCornerCount += static_cast<std::uint8_t>(isSolid ? 1U : 0U);
     }
 
     CellSurfaceDecomposition decomposition{};

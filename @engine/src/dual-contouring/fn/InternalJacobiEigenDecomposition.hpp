@@ -54,9 +54,12 @@ struct SymmetricEigenDecomposition {
 
             const double diagonalDifference = matrix[columnIndex][columnIndex] - matrix[rowIndex][rowIndex];
             const double halfRatio = diagonalDifference / (2.0 * offDiagonalValue);
-            const double tangent = halfRatio >= 0.0 ? 1.0 / (halfRatio + std::hypot(1.0, halfRatio))
-                                                    : -1.0 / (-halfRatio + std::hypot(1.0, halfRatio));
-            const double cosine = 1.0 / std::hypot(1.0, tangent);
+            const double absoluteHalfRatio = std::abs(halfRatio);
+            const double rootTerm =
+                absoluteHalfRatio > 1.0e100 ? absoluteHalfRatio : std::sqrt(1.0 + halfRatio * halfRatio);
+            const double tangent = halfRatio >= 0.0 ? (1.0 / (halfRatio + rootTerm)) : (-1.0 / (-halfRatio + rootTerm));
+            // |tangent| <= 1.0 unconditionally, so 1.0 + tangent^2 lies in [1.0, 2.0] with zero overflow risk.
+            const double cosine = 1.0 / std::sqrt(1.0 + tangent * tangent);
             const double sine = tangent * cosine;
 
             matrix[rowIndex][rowIndex] -= tangent * offDiagonalValue;

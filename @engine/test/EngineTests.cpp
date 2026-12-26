@@ -13,6 +13,7 @@
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -224,14 +225,17 @@ int main(int argumentCount, char** argumentValues) {
         !shouldRunSuite("surfaceAimTeleport") || derivean::engine::test::checkSurfaceAimTeleport();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
+    const bool volumetricTerrain =
+        !shouldRunSuite("volumetricTerrain") || derivean::engine::test::checkSurfaceVolumetricTerrain();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
-                "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s\n",
+                "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
-                surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL");
+                surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
+                volumetricTerrain ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && movement && surfaceAimTeleport && causalAttribution)
+            dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain)
                ? 0
                : 1;
 }

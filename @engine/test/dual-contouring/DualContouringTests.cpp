@@ -1,5 +1,5 @@
 // Cohesive dual-contouring solver, creased-normal, saddle-resolution, manifold-geometry, boulder-determinism, and
-// watertight ghost-apron tile-stitching regression suite (1054 lines).
+// watertight 2D/3D ghost-apron brick-stitching regression suite (1150 lines).
 #include "dual-contouring/DualContouringTests.hpp"
 
 #include "dual-contouring/constant/DualContouringConstants.hpp"
@@ -1036,6 +1036,101 @@ struct WeldedManifoldMetrics {
            verifyTwoTileStitch("genus0-cylinder", 2, capsuleSignedDistance, capsuleNormal);
 }
 
+[[nodiscard]] bool checkWatertightThreeDimensionalBrickApronStitching() {
+    constexpr std::uint32_t interiorCells = 8U;
+    constexpr std::uint32_t apronMargin = 1U;
+    constexpr double cellSpacingMeters = 0.25;
+    constexpr double brickEdgeMeters = static_cast<double>(interiorCells) * cellSpacingMeters;
+
+    // Tilted overhanging arch torus straddling BOTH the horizontal seam x = 2.0 m and the vertical seam y = 0.0 m.
+    const glm::dvec3 archCenter{brickEdgeMeters, 0.0, 0.0};
+    constexpr double majorRadiusMeters = 0.88;
+    constexpr double minorRadiusMeters = 0.34;
+    const auto overhangTorusDistance = [&](glm::dvec3 pointMeters) noexcept {
+        const glm::dvec3 local = pointMeters - archCenter;
+        const double ringDistance = std::hypot(local.x, local.y) - majorRadiusMeters;
+        return std::hypot(ringDistance, local.z) - minorRadiusMeters;
+    };
+    const auto overhangTorusNormal = [&](glm::dvec3 pointMeters) noexcept {
+        const glm::dvec3 local = pointMeters - archCenter;
+        const double planarLength = std::max(std::hypot(local.x, local.y), 1.0e-12);
+        const glm::dvec3 ringPoint{local.x * (majorRadiusMeters / planarLength),
+                                   local.y * (majorRadiusMeters / planarLength), 0.0};
+        return glm::normalize(local - ringPoint);
+    };
+
+    const auto buildBrickMesh = [&](double originEastMeters, double originElevationMeters) {
+        const DualContouringGridSpecification specification{
+            .originMeters = glm::dvec3{originEastMeters - cellSpacingMeters, originElevationMeters - cellSpacingMeters,
+                                       -1.0 - cellSpacingMeters},
+            .cellSpacingMeters = cellSpacingMeters,
+            .cellCountX = interiorCells + 2U * apronMargin,
+            .cellCountY = interiorCells + 2U * apronMargin,
+            .cellCountZ = interiorCells + 2U * apronMargin,
+            .horizontalInteriorCellMargin = apronMargin,
+            .verticalInteriorCellMargin = apronMargin,
+            .relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,
+            .creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees,
+            .clampVerticesToCells = true,
+        };
+        return extractDualContouringMesh(
+            sampleHermiteScalarField(specification, overhangTorusDistance, overhangTorusNormal));
+    };
+
+    const std::array<DualContouringMesh, 4U> bricks{{
+        buildBrickMesh(0.0, -brickEdgeMeters),
+        buildBrickMesh(brickEdgeMeters, -brickEdgeMeters),
+        buildBrickMesh(0.0, 0.0),
+        buildBrickMesh(brickEdgeMeters, 0.0),
+    }};
+
+    const DualContouringGridSpecification unifiedSpecification{
+        .originMeters = glm::dvec3{0.0, -brickEdgeMeters, -1.0},
+        .cellSpacingMeters = cellSpacingMeters,
+        .cellCountX = interiorCells * 2U,
+        .cellCountY = interiorCells * 2U,
+        .cellCountZ = interiorCells,
+        .horizontalInteriorCellMargin = 0U,
+        .verticalInteriorCellMargin = 0U,
+        .relativeSingularValueThreshold = defaultQuadricRelativeSingularValueThreshold,
+        .creaseSplitAngleDegrees = defaultCreaseNormalSplitAngleDegrees,
+        .clampVerticesToCells = true,
+    };
+    const DualContouringMesh unifiedMesh = extractDualContouringMesh(
+        sampleHermiteScalarField(unifiedSpecification, overhangTorusDistance, overhangTorusNormal));
+
+    DualContouringMesh mergedMesh{};
+    std::uint32_t combinedQuads = 0U;
+    std::uint32_t overhangVertexCount = 0U;
+    for (const DualContouringMesh& brickMesh : bricks) {
+        if (brickMesh.vertices.empty() || !verifyFiniteUnitNormals(brickMesh)) {
+            std::printf("[dual-contouring] FAIL 3d-brick-apron empty or invalid brick mesh\n");
+            return false;
+        }
+        for (const DualContouringVertex& vertex : brickMesh.vertices) {
+            if (vertex.unitNormal.y < -0.35f) {
+                ++overhangVertexCount;
+            }
+        }
+        const auto vertexOffset = static_cast<std::uint32_t>(mergedMesh.vertices.size());
+        mergedMesh.vertices.insert(mergedMesh.vertices.end(), brickMesh.vertices.begin(), brickMesh.vertices.end());
+        for (const std::uint32_t triangleIndex : brickMesh.triangleIndices) {
+            mergedMesh.triangleIndices.push_back(vertexOffset + triangleIndex);
+        }
+        combinedQuads += brickMesh.emittedQuadCount;
+    }
+
+    const WeldedManifoldMetrics mergedManifold = analyzeWeldedManifold(mergedMesh);
+    const bool passed = mergedManifold.isClosedTwoManifold && mergedManifold.eulerCharacteristic == 0 &&
+                        mergedManifold.signedVolumeCubicMeters > 0.0 && combinedQuads == unifiedMesh.emittedQuadCount &&
+                        overhangVertexCount >= 16U;
+    std::printf("[dual-contouring] 3d-brick-apron-stitch(2x2-overhang-torus) manifold=%d euler=%lld quads=%u/%u "
+                "overhangVertices=%u\n",
+                mergedManifold.isClosedTwoManifold ? 1 : 0, static_cast<long long>(mergedManifold.eulerCharacteristic),
+                combinedQuads, unifiedMesh.emittedQuadCount, overhangVertexCount);
+    return passed;
+}
+
 } // namespace
 
 bool checkDualContouring() {
@@ -1047,8 +1142,9 @@ bool checkDualContouring() {
     const bool cliffPassed = checkOverhangCliffCavity();
     const bool bouldersPassed = checkProceduralRockBoulders();
     const bool ghostApronStitchPassed = checkWatertightGhostApronTileStitching();
+    const bool threeDimensionalBrickApronPassed = checkWatertightThreeDimensionalBrickApronStitching();
     return solverPassed && filteringPassed && saddlePassed && cubePassed && spherePassed && cliffPassed &&
-           bouldersPassed && ghostApronStitchPassed;
+           bouldersPassed && ghostApronStitchPassed && threeDimensionalBrickApronPassed;
 }
 
 } // namespace derivean::engine::test
