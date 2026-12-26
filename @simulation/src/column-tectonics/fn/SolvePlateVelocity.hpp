@@ -25,7 +25,8 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                                             std::span<const core::Vector3Double> slabPullForcesNewtons,
                                             PlateVelocitySolveOutput& output, double durationSeconds = 0.0,
                                             core::WorkQueue* workQueue = nullptr, bool enableLiveSlabRefresh = false,
-                                            std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter = {});
+                                            std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter = {},
+                                            bool reusePreviousHierarchyTopology = false);
 
 [[nodiscard]] PlateVelocitySolveOutput solveThinViscousSheetPlateVelocity(
     const planetColumns::PlanetColumns& columns, std::span<const core::Vector3Double> slabPullForcesNewtons,

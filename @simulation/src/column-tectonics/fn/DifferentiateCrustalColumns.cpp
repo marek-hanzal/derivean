@@ -28,6 +28,7 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         cellCrustSpecificEnergy.resize(cellCount);
         cellMantleSpecificEnergy.resize(cellCount);
         cellIncomingArcLimiter.resize(cellCount);
+        cellIncomingArcMass.resize(cellCount);
         cellRawOverridingShare.resize(cellCount);
         cellBaseActivityFlags.resize(cellCount);
         cellHasOverridingArc.resize(cellCount);
@@ -101,9 +102,17 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
 
                 CellDifferentiationDelta delta{};
                 detail::evaluateCellRidgeAndDecompressionMagmatism(columns, cellIndex, parameters, workspace, delta);
-                detail::evaluateCellArcheanCratonNucleation(columns, cellIndex, parameters, workspace, delta);
-                detail::evaluateCellSubductionAndDelamination(columns, cellIndex, parameters, workspace, delta);
-                detail::routeCellSubductionArcMagma(columns, *compactGeometry, cellIndex, workspace, delta);
+                if (!delta.needsFelsicDelamination && parameters.archeanCratonRateFactor > 0.0 &&
+                    columns.mantleTemperatureKelvin[cellIndex] > archeanTtgMinimumMantleTemperatureKelvin &&
+                    delta.solidFraction > 0.25 && columns.lithosphereThicknessMeters[cellIndex] > 8'000.0) {
+                    detail::evaluateCellArcheanCratonNucleation(columns, cellIndex, parameters, workspace, delta);
+                }
+                if ((delta.needsBasaltSubduction || delta.needsFelsicDelamination) && delta.solidFraction > 0.05) {
+                    detail::evaluateCellSubductionAndDelamination(columns, cellIndex, parameters, workspace, delta);
+                    if (delta.hasSubductionOrDelamination && delta.arcFelsicMassKilograms > 0.0) {
+                        detail::routeCellSubductionArcMagma(columns, *compactGeometry, cellIndex, workspace, delta);
+                    }
+                }
 
                 if (delta.ridgeEmplacedMassKilograms > 0.0) {
                     world::accumulate(localRidgeEmplaced, delta.ridgeEmplacedMassKilograms);

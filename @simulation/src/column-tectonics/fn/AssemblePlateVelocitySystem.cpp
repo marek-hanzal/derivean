@@ -66,13 +66,18 @@ bool assembleRightHandSideWithSlabPull(const world::voronoiSphere::VoronoiSphere
     return totalDragChangedCells * 400U > static_cast<std::size_t>(cellCount);
 }
 
-void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                   const StaticStrainRateGeometry& strainRateGeometry, bool hasCommittedPlateVelocity,
-                                   double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
-                                   std::size_t cellChunkCount, std::size_t edgeChunkCount,
-                                   PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
+InitializedPlateVelocitySystem initializePlateVelocitySystem(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
+    bool hasCommittedPlateVelocity, bool reusePreviousHierarchyTopology, double stabilizationDurationSeconds,
+    std::size_t adaptiveEdgeChunkSize, std::size_t cellChunkCount, std::size_t edgeChunkCount,
+    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
+
+    const bool hasReusableHierarchy =
+        reusePreviousHierarchyTopology && hasCommittedPlateVelocity && workspace.picardEdgeState.size() == edgeCount &&
+        workspace.membraneWorkspace.rigidPlateMultigridHierarchy.isValid &&
+        workspace.membraneWorkspace.rigidPlateMultigridHierarchy.fineCellCount == cellCount;
 
     workspace.picardEdgeState.resize(edgeCount);
     workspace.edgeEffectiveYieldFraction.resize(edgeCount);
@@ -98,8 +103,10 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
     }
     workspace.membraneWorkspace.hasValidMultigridHierarchy = false;
     workspace.membraneWorkspace.coarseSpace.reset();
-    workspace.membraneWorkspace.rigidPlateMultigridHierarchy.reset();
-    workspace.membraneWorkspace.useRigidPlateMultigrid = false;
+    if (!hasReusableHierarchy) {
+        workspace.membraneWorkspace.rigidPlateMultigridHierarchy.reset();
+        workspace.membraneWorkspace.useRigidPlateMultigrid = false;
+    }
 
     const auto* staticEdges = workspace.staticEdgeRheology.data();
     auto* edgeStates = workspace.picardEdgeState.data();
@@ -107,9 +114,6 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
     double* viscousStiffnessPointer = workspace.edgeViscousStiffness.data();
 
     if (hasCommittedPlateVelocity) {
-        // Seed pass-0 effective viscosity directly on the committed step's yield surface so the warm-started
-        // displacementMeters initial guess stays consistent with active yielded plate boundaries instead of spiking
-        // residuals 100x on pass 0.
         planetColumns::dispatchDeterministicChunks(
             edgeCount, adaptiveEdgeChunkSize, workQueue,
             [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -125,7 +129,8 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
         const double* vorticityData = workspace.intactCellVorticityPerSecond.data();
         planetColumns::dispatchDeterministicChunks(
             edgeCount, adaptiveEdgeChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                std::uint32_t localTopologyShifted = 0U;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const PlateEdgeKinematics kinematics =
                         evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, vorticityData);
@@ -161,6 +166,12 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
                         }
                     }
 
+                    const double previousTopologyLog = hasReusableHierarchy
+                                                           ? edgeStates[edgeIndex].logViscosityAtLastTopologyBuild
+                                                           : seededLogViscosity;
+                    if (hasReusableHierarchy && std::abs(seededLogViscosity - previousTopologyLog) > 0.75) {
+                        ++localTopologyShifted;
+                    }
                     const PicardPlateEdgeState initialState{
                         .effectiveViscosityPascalSeconds = seededViscosity,
                         .logEffectiveViscosity = seededLogViscosity,
@@ -171,7 +182,7 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
                         .previousResidualLog = 0.0,
                         .previousStepLog = 0.0,
                         .logViscosityAtLastPreconditionerBuild = seededLogViscosity,
-                        .logViscosityAtLastTopologyBuild = seededLogViscosity,
+                        .logViscosityAtLastTopologyBuild = previousTopologyLog,
                     };
                     edgeStates[edgeIndex] = initialState;
                     const double yieldedRatio = 1.0 - seededViscosity * staticEdge.inverseIntactViscosity;
@@ -181,30 +192,47 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
                     viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
                         staticEdge, initialState, effectiveYield, stabilizationDurationSeconds);
                 }
+                workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = localTopologyShifted;
             });
-    } else {
-        planetColumns::dispatchDeterministicChunks(
-            edgeCount, adaptiveEdgeChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                    const auto& staticEdge = staticEdges[edgeIndex];
-                    const PicardPlateEdgeState initialState{
-                        .effectiveViscosityPascalSeconds = staticEdge.damagedViscosityPascalSeconds,
-                        .logEffectiveViscosity = staticEdge.logDamagedViscosity,
-                        .normalStrainWeight = 1.0,
-                        .convergentTrenchFactor = 0.0,
-                        .previousResidualLog = 0.0,
-                        .previousStepLog = 0.0,
-                        .logViscosityAtLastPreconditionerBuild = staticEdge.logDamagedViscosity,
-                        .logViscosityAtLastTopologyBuild = staticEdge.logDamagedViscosity,
-                    };
-                    edgeStates[edgeIndex] = initialState;
-                    effectiveYieldPointer[edgeIndex] = staticEdge.seedDamage;
-                    viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
-                        staticEdge, initialState, staticEdge.seedDamage, stabilizationDurationSeconds);
-                }
-            });
+        if (hasReusableHierarchy) {
+            std::size_t totalTopologyShifted = 0U;
+            for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
+                totalTopologyShifted += workspace.chunkTopologyShiftedEdgeCount[chunkIndex];
+            }
+            if (totalTopologyShifted * 6U <= edgeCount) {
+                return InitializedPlateVelocitySystem{
+                    .canReuseTopology = true,
+                    .initialTopologyShiftedEdgeCount = totalTopologyShifted,
+                };
+            }
+            workspace.membraneWorkspace.rigidPlateMultigridHierarchy.reset();
+            workspace.membraneWorkspace.useRigidPlateMultigrid = false;
+        }
+        return {};
     }
+
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, adaptiveEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const auto& staticEdge = staticEdges[edgeIndex];
+                const PicardPlateEdgeState initialState{
+                    .effectiveViscosityPascalSeconds = staticEdge.damagedViscosityPascalSeconds,
+                    .logEffectiveViscosity = staticEdge.logDamagedViscosity,
+                    .normalStrainWeight = 1.0,
+                    .convergentTrenchFactor = 0.0,
+                    .previousResidualLog = 0.0,
+                    .previousStepLog = 0.0,
+                    .logViscosityAtLastPreconditionerBuild = staticEdge.logDamagedViscosity,
+                    .logViscosityAtLastTopologyBuild = staticEdge.logDamagedViscosity,
+                };
+                edgeStates[edgeIndex] = initialState;
+                effectiveYieldPointer[edgeIndex] = staticEdge.seedDamage;
+                viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
+                    staticEdge, initialState, staticEdge.seedDamage, stabilizationDurationSeconds);
+            }
+        });
+    return {};
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

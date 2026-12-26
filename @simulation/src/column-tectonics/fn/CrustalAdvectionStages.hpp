@@ -36,7 +36,8 @@ void prepareCrustalAdvectionEdges(const world::voronoiSphere::VoronoiSphereGrid&
                                                                   const CrustalAdvectionSubstepFlags& substepFlags,
                                                                   std::size_t cellChunkSize,
                                                                   CrustalAdvectionWorkspace& workspace,
-                                                                  core::WorkQueue* workQueue);
+                                                                  core::WorkQueue* workQueue,
+                                                                  std::uint8_t candidateLithologyMask = 0xFFU);
 
 [[nodiscard]] CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t columnIndex,

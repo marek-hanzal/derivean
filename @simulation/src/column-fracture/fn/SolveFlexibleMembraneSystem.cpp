@@ -1,6 +1,7 @@
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 
 #include "column-fracture/fn/RigidPlateMultigrid.hpp"
+#include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <cmath>
@@ -8,6 +9,24 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnFracture::detail {
+namespace {
+
+inline void storeResidualPreSmoothAndAccumulateNorm(std::uint32_t cellIndex, double residualEast, double residualNorth,
+                                                    const SymmetricBlock2x2* inverseDiagonals,
+                                                    TangentVector2D* residualData, TangentVector2D* fineSmoothedData,
+                                                    world::CompensatedSum& localResidualInOut) noexcept {
+    residualData[cellIndex] = TangentVector2D{.east = residualEast, .north = residualNorth};
+    const auto& inverse = inverseDiagonals[cellIndex];
+    fineSmoothedData[cellIndex] = TangentVector2D{
+        .east =
+            rigidPlateFineSmootherDampingFactor * (inverse.eastEast * residualEast + inverse.eastNorth * residualNorth),
+        .north = rigidPlateFineSmootherDampingFactor *
+                 (inverse.eastNorth * residualEast + inverse.northNorth * residualNorth),
+    };
+    world::accumulate(localResidualInOut, residualEast * residualEast + residualNorth * residualNorth);
+}
+
+} // namespace
 
 // Truncated Flexible Preconditioned Conjugate Gradient FPCG(1) (Notay 2000, SIAM J. Sci. Comput. 22(4):1444-1460;
 // docs/credits.md) paired with the nonlinear K-cycle 3-DOF rigid-body algebraic multigrid preconditioner. Fuses
@@ -28,16 +47,20 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
     }
     multigridWorkspace.chunkProjectionScratch.resize(chunkCount);
 
+    const auto* inverseDiagonals = workspace.inverseBlocks.data();
+    auto* residualData = workspace.residual.data();
+    auto* fineSmoothedData = multigridWorkspace.fineSmoothedSolution.data();
+
     (void)applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
                                             workspace.chunkResidualSums, workQueue);
     dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t beginCell, std::uint32_t endCell) noexcept {
             world::CompensatedSum localResidual{};
             for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const double residualEast = workspace.residual[cellIndex].east - workspace.action[cellIndex].east;
-                const double residualNorth = workspace.residual[cellIndex].north - workspace.action[cellIndex].north;
-                workspace.residual[cellIndex] = TangentVector2D{.east = residualEast, .north = residualNorth};
-                world::accumulate(localResidual, residualEast * residualEast + residualNorth * residualNorth);
+                const double residualEast = residualData[cellIndex].east - workspace.action[cellIndex].east;
+                const double residualNorth = residualData[cellIndex].north - workspace.action[cellIndex].north;
+                storeResidualPreSmoothAndAccumulateNorm(cellIndex, residualEast, residualNorth, inverseDiagonals,
+                                                        residualData, fineSmoothedData, localResidual);
             }
             workspace.chunkResidualSums[chunkIndex] = world::combined(localResidual);
         });
@@ -68,7 +91,7 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
             hasPreviousDirection ? std::span<double>(multigridWorkspace.chunkProjectionScratch) : std::span<double>{};
         applyRigidPlateMultigridPreconditioner(workspace, workspace.rigidPlateMultigridHierarchy, workspace.residual,
                                                workspace.preconditioned, multigridWorkspace, workQueue,
-                                               previousActionSpan, projectionChunks);
+                                               previousActionSpan, projectionChunks, true);
 
         const double orthogonalizationWeight =
             hasPreviousDirection ? (sumChunkReductions(multigridWorkspace.chunkProjectionScratch) / previousCurvature)
@@ -108,12 +131,11 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
                 for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
                     workspace.solution[cellIndex].east += stepAlpha * searchDirection[cellIndex].east;
                     workspace.solution[cellIndex].north += stepAlpha * searchDirection[cellIndex].north;
-                    const double residualEast =
-                        workspace.residual[cellIndex].east - stepAlpha * searchAction[cellIndex].east;
+                    const double residualEast = residualData[cellIndex].east - stepAlpha * searchAction[cellIndex].east;
                     const double residualNorth =
-                        workspace.residual[cellIndex].north - stepAlpha * searchAction[cellIndex].north;
-                    workspace.residual[cellIndex] = TangentVector2D{.east = residualEast, .north = residualNorth};
-                    world::accumulate(localResidual, residualEast * residualEast + residualNorth * residualNorth);
+                        residualData[cellIndex].north - stepAlpha * searchAction[cellIndex].north;
+                    storeResidualPreSmoothAndAccumulateNorm(cellIndex, residualEast, residualNorth, inverseDiagonals,
+                                                            residualData, fineSmoothedData, localResidual);
                 }
                 workspace.chunkResidualSums[chunkIndex] = world::combined(localResidual);
             });

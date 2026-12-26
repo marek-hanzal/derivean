@@ -1,0 +1,163 @@
+#pragma once
+
+#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace derivean::simulation::columnTectonics::detail {
+
+[[nodiscard]] inline std::pair<double, double> evaluateLithostaticPressureAndGradient(double depthMeters,
+                                                                                      double clampedFelsicMeters,
+                                                                                      double clampedBasaltMeters,
+                                                                                      double gravity) noexcept {
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    if (!(depthMeters > 0.0)) {
+        return {0.0, felsicDensity * gravity};
+    }
+    const double totalCrustMeters = clampedFelsicMeters + clampedBasaltMeters;
+    if (depthMeters >= totalCrustMeters) {
+        const double columnMass = clampedFelsicMeters * felsicDensity + clampedBasaltMeters * basaltDensity +
+                                  (depthMeters - totalCrustMeters) * mantleDensity;
+        return {columnMass * gravity, mantleDensity * gravity};
+    }
+    if (depthMeters >= clampedFelsicMeters) {
+        const double columnMass =
+            clampedFelsicMeters * felsicDensity + (depthMeters - clampedFelsicMeters) * basaltDensity;
+        return {columnMass * gravity, basaltDensity * gravity};
+    }
+    return {depthMeters * felsicDensity * gravity, felsicDensity * gravity};
+}
+
+[[nodiscard]] inline double invertLithostaticPressureToDepthMeters(double pressurePascals, double clampedFelsicMeters,
+                                                                   double clampedBasaltMeters,
+                                                                   double gravity) noexcept {
+    if (!(pressurePascals > 0.0) || !(gravity > 0.0)) {
+        return 0.0;
+    }
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double felsicBasePressure = clampedFelsicMeters * felsicDensity * gravity;
+    if (pressurePascals <= felsicBasePressure) {
+        return pressurePascals / (felsicDensity * gravity);
+    }
+    const double crustBasePressure = felsicBasePressure + clampedBasaltMeters * basaltDensity * gravity;
+    if (pressurePascals <= crustBasePressure) {
+        return clampedFelsicMeters + (pressurePascals - felsicBasePressure) / (basaltDensity * gravity);
+    }
+    return (clampedFelsicMeters + clampedBasaltMeters) +
+           (pressurePascals - crustBasePressure) / (mantleDensity * gravity);
+}
+
+// Solves e * log1p(P(z) / P_0) - a * z = log(T_p / T_s0) on [lidDepth, maxDepth] using exact analytical log-space
+// safeguarded Newton-Raphson seeded from the closed-form a = 0 solution (converges to < 1e-12 in 2-3 log1p steps).
+[[nodiscard]] inline double solveLogSpaceSolidusCrossingDepthMeters(double logTemperatureRatio, double lidDepthMeters,
+                                                                    double maximumDepthMeters, double lidLogCurve,
+                                                                    double maximumDepthLogCurve,
+                                                                    double clampedFelsicMeters,
+                                                                    double clampedBasaltMeters, double gravity,
+                                                                    double adiabatExponentPerMeter) noexcept {
+    if (!(lidLogCurve < logTemperatureRatio)) {
+        return lidDepthMeters;
+    }
+    if (!(maximumDepthLogCurve > logTemperatureRatio)) {
+        return maximumDepthMeters;
+    }
+    const auto& solidus = thermodynamics::forsteriteEquationOfState.solidus;
+    const double pressureScale = solidus.pressureScalePascals;
+    const double inversePressureScale = 1.0 / pressureScale;
+    const double exponent = solidus.exponent;
+
+    double lowDepth = lidDepthMeters;
+    double highDepth = maximumDepthMeters;
+    const double initialPressurePascals = pressureScale * std::expm1(logTemperatureRatio / exponent);
+    double candidate = invertLithostaticPressureToDepthMeters(initialPressurePascals, clampedFelsicMeters,
+                                                              clampedBasaltMeters, gravity);
+    const double initialMargin = 1.0e-4 * (highDepth - lowDepth);
+    if (!(candidate > lowDepth + initialMargin && candidate < highDepth - initialMargin)) {
+        candidate = 0.5 * (lowDepth + highDepth);
+    }
+
+    for (int iteration = 0; iteration < 10 && (highDepth - lowDepth) > 1.0e-3; ++iteration) {
+        const auto [pressurePascals, pressureGradient] =
+            evaluateLithostaticPressureAndGradient(candidate, clampedFelsicMeters, clampedBasaltMeters, gravity);
+        const double residual = exponent * std::log1p(pressurePascals * inversePressureScale) -
+                                adiabatExponentPerMeter * candidate - logTemperatureRatio;
+        if (std::abs(residual) <= 1.0e-12) {
+            return candidate;
+        }
+        if (residual < 0.0) {
+            lowDepth = candidate;
+        } else {
+            highDepth = candidate;
+        }
+        const double slope =
+            (exponent * pressureGradient) / (pressureScale + pressurePascals) - adiabatExponentPerMeter;
+        double nextCandidate = 0.5 * (lowDepth + highDepth);
+        if (slope > 1.0e-18) {
+            const double newtonDepth = candidate - residual / slope;
+            if (newtonDepth > lowDepth && newtonDepth < highDepth) {
+                nextCandidate = newtonDepth;
+            }
+        }
+        candidate = nextCandidate;
+    }
+    return 0.5 * (lowDepth + highDepth);
+}
+
+[[nodiscard]] inline double evaluateDecompressionNodeMeltFraction(double potentialTemperatureKelvin,
+                                                                  double adiabatFactor, double solidusKelvin,
+                                                                  double effectiveTemperatureSpan) noexcept {
+    // Clinopyroxene-out peridotite basaltic melt fertility bound F <= 0.22 (Katz, Spiegelman & Langmuir 2003).
+    return std::clamp(std::max(0.0, potentialTemperatureKelvin * adiabatFactor - solidusKelvin) /
+                          effectiveTemperatureSpan,
+                      0.0, maximumMantleBasaltMeltFertilityFraction);
+}
+
+[[nodiscard]] inline std::array<double, 2U> integrateDecompressionColumnPairMeters(
+    double primaryTemperatureKelvin, double secondaryTemperatureKelvin, double topDepthMeters, double bottomDepthMeters,
+    double clampedBasaltMeters, double clampedFelsicMeters, double surfaceGravityMetersPerSecondSquared,
+    double adiabatExponentPerMeter) noexcept {
+    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    const double latentShiftKelvin =
+        mantleEquation.latentHeatOfFusionJoulesPerKilogram / mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
+    constexpr double gaussOffset = 0.77459666924148337704; // sqrt(3 / 5)
+    constexpr std::array<double, 3U> gaussNodes{-gaussOffset, 0.0, gaussOffset};
+    constexpr std::array<double, 3U> gaussWeights{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
+    constexpr double densityRatio = planetColumns::referenceMantleDensityKilogramsPerCubicMeter /
+                                    planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    const double midpoint = 0.5 * (topDepthMeters + bottomDepthMeters);
+    const double halfSpan = 0.5 * (bottomDepthMeters - topDepthMeters);
+    double primaryIntegral = 0.0;
+    double secondaryIntegral = 0.0;
+    for (std::size_t nodeIndex = 0U; nodeIndex < 3U; ++nodeIndex) {
+        const double depthMeters = midpoint + halfSpan * gaussNodes[nodeIndex];
+        const double pressurePascals =
+            evaluateLithostaticPressureAndGradient(depthMeters, clampedFelsicMeters, clampedBasaltMeters,
+                                                   surfaceGravityMetersPerSecondSquared)
+                .first;
+        const auto [solidusKelvin, liquidusKelvin] =
+            thermodynamics::solidusAndLiquidusTemperaturesKelvin(mantleEquation, pressurePascals);
+        const double adiabatFactor = std::exp(adiabatExponentPerMeter * depthMeters);
+        const double effectiveSpan = std::max(1.0, (liquidusKelvin - solidusKelvin) + latentShiftKelvin);
+        const double weight = gaussWeights[nodeIndex];
+        primaryIntegral += weight * evaluateDecompressionNodeMeltFraction(primaryTemperatureKelvin, adiabatFactor,
+                                                                          solidusKelvin, effectiveSpan);
+        if (secondaryTemperatureKelvin > 0.0) {
+            secondaryIntegral += weight * evaluateDecompressionNodeMeltFraction(
+                                              secondaryTemperatureKelvin, adiabatFactor, solidusKelvin, effectiveSpan);
+        }
+    }
+    const double scale = densityRatio * halfSpan;
+    return {scale * primaryIntegral, scale * secondaryIntegral};
+}
+
+} // namespace derivean::simulation::columnTectonics::detail

@@ -1,6 +1,7 @@
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 
 #include "column-fracture/fn/RigidPlateCoarsePreconditioner.hpp"
+#include "column-fracture/fn/RigidPlateMultigridSmoothers.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -15,39 +16,22 @@ double applyCompactTangentOperatorAndDot(const world::voronoiSphere::VoronoiSphe
                                          std::span<const TangentVector2D> input, std::span<TangentVector2D> output,
                                          std::vector<double>& chunkSums, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    const auto* activeLinks = workspace.activeLinks.data();
-    const auto* neighborIndices = workspace.geometry->neighborIndices.data();
-    const auto* diagonalPointer = workspace.diagonalBlocks.data();
     const auto* inputPointer = input.data();
     auto* outputPointer = output.data();
 
-    dispatchCellChunks(
-        cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-            world::CompensatedSum localDot{};
-            for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const auto selfVector = inputPointer[cellIndex];
-                const auto diagonal = diagonalPointer[cellIndex];
-                double forceEast = diagonal.eastEast * selfVector.east + diagonal.eastNorth * selfVector.north;
-                double forceNorth = diagonal.eastNorth * selfVector.east + diagonal.northNorth * selfVector.north;
-
-                const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-                const std::uint32_t* cellNeighbors = neighborIndices + baseSlot;
-                const ActiveTangentMembraneLink* cellLinks = activeLinks + baseSlot;
-
-                for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
-                    const auto neighborVector = inputPointer[cellNeighbors[slot]];
-                    const auto& link = cellLinks[slot];
-                    const double neighborProjection = neighborVector.east * link.tangentNeighborEast +
-                                                      neighborVector.north * link.tangentNeighborNorth;
-                    forceEast += link.scaledTangentSelfEast * neighborProjection;
-                    forceNorth += link.scaledTangentSelfNorth * neighborProjection;
-                }
-
-                outputPointer[cellIndex] = TangentVector2D{.east = forceEast, .north = forceNorth};
-                world::accumulate(localDot, selfVector.east * forceEast + selfVector.north * forceNorth);
-            }
-            chunkSums[chunkIndex] = world::combined(localDot);
-        });
+    dispatchCellChunks(cellCount, workQueue,
+                       [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
+                           world::CompensatedSum localDot{};
+                           for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                               const auto selfVector = inputPointer[cellIndex];
+                               double forceEast = 0.0;
+                               double forceNorth = 0.0;
+                               computeFineTangentAction(workspace, inputPointer, cellIndex, forceEast, forceNorth);
+                               outputPointer[cellIndex] = TangentVector2D{.east = forceEast, .north = forceNorth};
+                               world::accumulate(localDot, selfVector.east * forceEast + selfVector.north * forceNorth);
+                           }
+                           chunkSums[chunkIndex] = world::combined(localDot);
+                       });
     return sumChunkReductions(chunkSums);
 }
 

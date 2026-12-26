@@ -66,27 +66,33 @@ void evaluateSlabPullForces(const planetColumns::PlanetColumns& columns,
     }
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
-    const auto* edgeEndpointsPointer = compactGeometry->edgeEndpoints.data();
+    const std::uint32_t* incidentNeighborsPointer = compactGeometry->cellIncidentNeighbors.data();
+    const double* slabLoadPointer = columns.slabPullLoadKilogramsPerSquareMeter.data();
+    const double* brittleDamagePointer = columns.brittleDamage.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, slabChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double loadSelf = slabLoadPointer[cellIndex];
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                const std::size_t baseSlot = cellIndex * 6U;
                 const auto& cellEdges = grid.cellIncidentEdgeIndices[cellIndex];
-                bool hasAnyDamagedIncidentEdge = false;
+                bool hasAnyActiveSlabEdge = false;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighborIndex = incidentNeighborsPointer[baseSlot + slot];
+                    if (!(loadSelf > 1.0) && !(slabLoadPointer[neighborIndex] > 1.0)) {
+                        continue;
+                    }
                     const std::uint32_t edgeIndex = cellEdges[slot];
-                    const auto& endpoints = edgeEndpointsPointer[edgeIndex];
-                    const double pairEdgeDamage =
-                        planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[endpoints.firstCellIndex],
-                                                              columns.brittleDamage[endpoints.secondCellIndex]);
                     const double yieldFraction =
                         edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
-                    if (std::max(pairEdgeDamage, yieldFraction) > 1.0e-3) {
-                        hasAnyDamagedIncidentEdge = true;
+                    if (yieldFraction > 1.0e-3 ||
+                        planetColumns::evaluatePairEdgeDamage(brittleDamagePointer[cellIndex],
+                                                              brittleDamagePointer[neighborIndex]) > 1.0e-3) {
+                        hasAnyActiveSlabEdge = true;
                         break;
                     }
                 }
-                if (!hasAnyDamagedIncidentEdge) {
+                if (!hasAnyActiveSlabEdge) {
                     if (diagnosticsColumnsOutput != nullptr && writeTrenchForceDiagnostics) {
                         diagnosticsColumnsOutput->slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
                         diagnosticsColumnsOutput->slabPullDirectionEast[cellIndex] = 0.0;
@@ -96,10 +102,9 @@ void evaluateSlabPullForces(const planetColumns::PlanetColumns& columns,
                 }
 
                 CellSlabDrivingForces drivingForces = accumulateCellSlabDrivingForces(
-                    columns, cellIndex, gravity, effectiveSlabLength, activeEdgeYieldFraction,
+                    columns, *compactGeometry, cellIndex, gravity, effectiveSlabLength, activeEdgeYieldFraction,
                     overridePlateVelocityVectorsMetersPerSecond);
 
-                const double loadSelf = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
                 const auto& normal = grid.cellDirections[cellIndex];
                 const double cellWidthMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
                 const double maximumSingleSlabForceNewtons =

@@ -29,6 +29,7 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> cellCrustSpecificEnergy;
     std::vector<double> cellMantleSpecificEnergy;
     std::vector<double> cellIncomingArcLimiter;
+    std::vector<double> cellIncomingArcMass;
     std::vector<std::array<double, 6U>> cellRawOverridingShare;
     std::vector<std::uint8_t> cellBaseActivityFlags; // Bitmask of activity*Bit flags
     std::vector<std::uint8_t> cellHasOverridingArc;  // 0 = none, 1 = distributes positive overriding arc flux

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstdint>
+
 namespace derivean::simulation::columnTectonics {
 
-// Interleaved 64-byte raw transfer + reconstructed face scalar packet written by Fused Edge Pass 2 and read in
-// Fused Cell Pass 3 & Pass 4 (packs faceFabric and faceDamage into existing cache-line padding).
+// Exact 64-byte (one cache line) raw transfer and TVD face scalar packet written contiguously by Edge Pass 2 and read
+// alone by Cell Pass 3 (directionSign packs into the trailing 8-byte padding with zero size increase).
 struct alignas(64) EdgeRawTransferPacket {
     double rawBasaltMassKilograms = 0.0;
     double rawFelsicMassKilograms = 0.0;
@@ -12,6 +14,7 @@ struct alignas(64) EdgeRawTransferPacket {
     double rawSignedSpreadMassKilograms = 0.0;
     double faceFabric = 0.0;
     double faceDamage = 0.0;
+    std::int8_t directionSign = 0; // +1 = first->second, -1 = second->first, 0 = stationary
 };
 
 } // namespace derivean::simulation::columnTectonics

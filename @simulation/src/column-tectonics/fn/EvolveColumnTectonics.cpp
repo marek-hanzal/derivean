@@ -106,7 +106,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
             hasCommittedPlateVelocity ? std::span<const double>{}
                                       : std::span<const double>(slabDragStiffnessNewtonsSecondsPerMeter);
         solveThinViscousSheetPlateVelocityInto(columns, initialSlabPullSpan, velocityOutput, stabilizationStepSeconds,
-                                               workQueue, true, initialSlabDragSpan);
+                                               workQueue, true, initialSlabDragSpan, subcycle > 0U);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);

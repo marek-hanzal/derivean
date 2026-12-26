@@ -130,6 +130,7 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                 }
                 if (!(totalIncoming > 0.0)) {
                     workspace.cellIncomingArcLimiter[receiver] = 1.0;
+                    workspace.cellIncomingArcMass[receiver] = 0.0;
                     continue;
                 }
                 const double receiverArea = std::max(grid.cellAreasSquareMeters[receiver], 1.0);
@@ -141,8 +142,10 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                                       workspace.cellArcheanTtgMass[receiver]);
                 const double mantleMass = columns.mantleMassKilograms[receiver];
                 const double maximumIncoming = std::min(receiverCapacity, 0.10 * mantleMass);
-                workspace.cellIncomingArcLimiter[receiver] =
+                const double incomingLimiter =
                     totalIncoming > maximumIncoming ? (maximumIncoming / totalIncoming) : 1.0;
+                workspace.cellIncomingArcLimiter[receiver] = incomingLimiter;
+                workspace.cellIncomingArcMass[receiver] = totalIncoming * incomingLimiter;
                 workspace.cellMantleSpecificEnergy[receiver] =
                     columns.mantleInternalEnergyJoules[receiver] / std::max(mantleMass, 1.0);
             }
