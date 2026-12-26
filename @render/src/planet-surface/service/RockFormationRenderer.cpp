@@ -143,7 +143,7 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
         return true;
     }
 
-    sortVisibleRockFormationMeshesForEarlyZ(residentMeshes, explorer.chartMeters);
+    sortResidentRockFormationMeshesCanonical(residentMeshes);
     const RockFormationFrustumPlanes frustum =
         buildRockFormationFrustumPlanes(view, tangentHalfAngle, static_cast<double>(aspectRatio));
     if (hasCommittedGpuUpload_ && residentMeshes == committedUploadedMeshes_) {

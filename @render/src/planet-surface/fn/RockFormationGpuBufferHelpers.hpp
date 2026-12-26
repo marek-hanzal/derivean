@@ -9,9 +9,11 @@
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
@@ -163,21 +165,42 @@ struct RockFormationUploadedTileBatch {
     return indexCursor / 3U;
 }
 
-// Frustum-culls uploaded resident tiles for the active camera view and coalesces adjacent visible tiles sharing
-// identical geologicalStructure and baseVertexOffset into single indexed draw calls.
+// Frustum-culls uploaded resident tiles for the active camera view, orders visible slices into front-to-back 16 m
+// Early-Z rings at draw time without re-uploading GPU buffers, and coalesces contiguous same-structure slices.
 inline void collectVisibleRockFormationDrawBatches(std::span<const RockFormationUploadedTileBatch> uploadedTileBatches,
                                                    const RockFormationFrustumPlanes& frustum,
                                                    const glm::dvec3& eyeMeters,
                                                    std::vector<RockFormationTileDrawBatch>& activeDrawBatchesOut,
                                                    std::size_t& visibleTileCountOut) {
-    activeDrawBatchesOut.clear();
-    visibleTileCountOut = 0U;
-    for (const RockFormationUploadedTileBatch& tileBatch : uploadedTileBatches) {
+    struct VisibleTileOrderEntry {
+        std::uint32_t distanceRingBucket = 0U;
+        std::size_t uploadedIndex = 0U;
+    };
+
+    std::vector<VisibleTileOrderEntry> visibleOrder;
+    visibleOrder.reserve(uploadedTileBatches.size());
+    for (std::size_t index = 0U; index < uploadedTileBatches.size(); ++index) {
+        const RockFormationUploadedTileBatch& tileBatch = uploadedTileBatches[index];
         if (!isRockFormationBoxInFrustum(frustum, eyeMeters, tileBatch.boxCenterMeters,
                                          tileBatch.boxHalfExtentsMeters)) {
             continue;
         }
-        ++visibleTileCountOut;
+        const double distanceMeters = glm::length(tileBatch.boxCenterMeters - eyeMeters);
+        const auto ringBucket =
+            static_cast<std::uint32_t>(std::floor(distanceMeters / rockFormationEarlyZRingBucketMeters));
+        visibleOrder.push_back(VisibleTileOrderEntry{ringBucket, index});
+    }
+    std::ranges::sort(visibleOrder,
+                      [](const VisibleTileOrderEntry& first, const VisibleTileOrderEntry& second) noexcept {
+                          return first.distanceRingBucket != second.distanceRingBucket
+                                     ? (first.distanceRingBucket < second.distanceRingBucket)
+                                     : (first.uploadedIndex < second.uploadedIndex);
+                      });
+
+    activeDrawBatchesOut.clear();
+    visibleTileCountOut = visibleOrder.size();
+    for (const VisibleTileOrderEntry& entry : visibleOrder) {
+        const RockFormationUploadedTileBatch& tileBatch = uploadedTileBatches[entry.uploadedIndex];
         const bool canMergeWithPrevious =
             !activeDrawBatchesOut.empty() &&
             activeDrawBatchesOut.back().baseVertexOffset == tileBatch.baseVertexOffset &&

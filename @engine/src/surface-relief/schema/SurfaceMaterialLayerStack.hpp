@@ -15,6 +15,7 @@ struct SurfaceMaterialLayerStack {
     float vegetationCoverFraction = 0.0f;
     float talusScreeCoverFraction = 0.0f;
     float snowBlanketFraction = 0.0f;
+    // Share of the snow/cryosphere blanket that is exposed dense glacial blue ice in [0, 1].
     float glacialBlueIceFraction = 0.0f;
     std::uint8_t lithologyFamily = 0U;
     std::uint8_t soilRegime = 0U;

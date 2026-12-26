@@ -165,7 +165,7 @@ double evaluateRockFormationTopEnvelopeMeters(glm::dvec2 chartPositionMeters, do
             break;
         }
         const double maximumSafeStepMeters = heightMeters <= 8.5 ? 0.45 : 1.10;
-        const double stepMeters = std::clamp(signedDistance * 0.50, 0.08, maximumSafeStepMeters);
+        const double stepMeters = std::clamp(signedDistance * 0.40, 0.08, maximumSafeStepMeters);
         heightMeters = std::max(0.0, heightMeters - stepMeters);
     }
     return basalFloorElevationMeters;

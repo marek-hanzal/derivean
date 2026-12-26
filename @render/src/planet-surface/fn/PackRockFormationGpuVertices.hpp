@@ -28,28 +28,19 @@ namespace derivean::render::world {
 inline constexpr std::uint32_t wordsPerRockFormationGpuVertex = 2U;
 inline constexpr double rockFormationEarlyZRingBucketMeters = 16.0;
 
-// Orders resident tiles into coarse front-to-back distance rings for Early-Z while keeping tile order stable across
-// small camera steps so steady/gliding views avoid spurious GPU buffer re-uploads.
-inline void sortVisibleRockFormationMeshesForEarlyZ(
-    std::vector<std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>>& visibleMeshes,
-    glm::dvec2 observerChartMeters) noexcept {
-    const auto computeRingBucket = [observerChartMeters](
-                                       const engine::surfaceRockFormations::RockFormationTileMesh& mesh) noexcept {
-        const glm::dvec2 tileCenter =
-            mesh.tileOriginChartMeters + glm::dvec2{0.5 * engine::surfaceRockFormations::rockFormationTileSizeMeters};
-        return static_cast<std::uint32_t>(
-            std::floor(glm::length(tileCenter - observerChartMeters) / rockFormationEarlyZRingBucketMeters));
-    };
-    std::ranges::sort(visibleMeshes, [&](const auto& first, const auto& second) noexcept {
-        const std::uint32_t firstBucket = computeRingBucket(*first);
-        const std::uint32_t secondBucket = computeRingBucket(*second);
-        if (firstBucket != secondBucket) {
-            return firstBucket < secondBucket;
-        }
+// Orders resident tiles in canonical planet-fixed coordinates so walking or camera rotation within the same resident
+// set preserves identical staged buffer order and triggers zero GPU re-uploads; front-to-back Early-Z sorting happens
+// strictly at draw time inside collectVisibleRockFormationDrawBatches.
+inline void sortResidentRockFormationMeshesCanonical(
+    std::vector<std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>>& residentMeshes) noexcept {
+    std::ranges::sort(residentMeshes, [](const auto& first, const auto& second) noexcept {
         if (first->tileOriginChartMeters.y != second->tileOriginChartMeters.y) {
             return first->tileOriginChartMeters.y < second->tileOriginChartMeters.y;
         }
-        return first->tileOriginChartMeters.x < second->tileOriginChartMeters.x;
+        if (first->tileOriginChartMeters.x != second->tileOriginChartMeters.x) {
+            return first->tileOriginChartMeters.x < second->tileOriginChartMeters.x;
+        }
+        return first->chartPositionsMeters.size() > second->chartPositionsMeters.size();
     });
 }
 
@@ -152,70 +143,6 @@ inline void packRockFormationTileGpuVertices(const engine::surfaceRockFormations
     indexByteCountOut = static_cast<std::uint32_t>(indexBytes);
     useSixteenBitIndicesOut = allTilesFitSixteenBit;
     return true;
-}
-
-[[nodiscard]] inline std::uint32_t stageRockFormationTilesToMappedBuffers(
-    std::span<const std::shared_ptr<const engine::surfaceRockFormations::RockFormationTileMesh>> visibleMeshes,
-    glm::vec4* mappedVertices, void* mappedIndicesRaw, bool useSixteenBitIndices,
-    std::vector<RockFormationTileDrawBatch>& drawBatchesOut) {
-    drawBatchesOut.clear();
-    drawBatchesOut.reserve(visibleMeshes.size());
-    std::uint32_t vertexCursor = 0U;
-    std::uint32_t indexCursor = 0U;
-    std::uint32_t currentBatchVertexCount = 0U;
-    auto* mappedSixteenBitIndices = useSixteenBitIndices ? static_cast<std::uint16_t*>(mappedIndicesRaw) : nullptr;
-    auto* mappedThirtyTwoBitIndices = useSixteenBitIndices ? nullptr : static_cast<std::uint32_t*>(mappedIndicesRaw);
-
-    for (const auto& mesh : visibleMeshes) {
-        const auto meshVertexCount = static_cast<std::uint32_t>(mesh->chartPositionsMeters.size());
-        const auto meshIndexCount = static_cast<std::uint32_t>(mesh->triangleIndices.size());
-        packRockFormationTileGpuVertices(*mesh, mappedVertices + static_cast<std::size_t>(vertexCursor) *
-                                                                     wordsPerRockFormationGpuVertex);
-        const glm::vec4 packedStructure = packRockFormationTileGeologicalStructure(*mesh);
-        const bool canMergeWithPrevious =
-            !drawBatchesOut.empty() &&
-            std::memcmp(&drawBatchesOut.back().geologicalStructure, &packedStructure, sizeof(glm::vec4)) == 0 &&
-            drawBatchesOut.back().firstIndex + drawBatchesOut.back().indexCount == indexCursor &&
-            (!useSixteenBitIndices || (currentBatchVertexCount + meshVertexCount <= 65'535U));
-        if (canMergeWithPrevious) {
-            const std::uint32_t batchRelativeVertexBase = useSixteenBitIndices ? currentBatchVertexCount : vertexCursor;
-            if (useSixteenBitIndices) {
-                for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
-                    mappedSixteenBitIndices[indexCursor + offset] =
-                        static_cast<std::uint16_t>(batchRelativeVertexBase + mesh->triangleIndices[offset]);
-                }
-            } else {
-                for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
-                    mappedThirtyTwoBitIndices[indexCursor + offset] =
-                        batchRelativeVertexBase + mesh->triangleIndices[offset];
-                }
-            }
-            drawBatchesOut.back().indexCount += meshIndexCount;
-            currentBatchVertexCount += meshVertexCount;
-        } else {
-            const std::uint32_t batchBaseVertexOffset = useSixteenBitIndices ? vertexCursor : 0U;
-            if (useSixteenBitIndices) {
-                for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
-                    mappedSixteenBitIndices[indexCursor + offset] =
-                        static_cast<std::uint16_t>(mesh->triangleIndices[offset]);
-                }
-            } else {
-                for (std::uint32_t offset = 0U; offset < meshIndexCount; ++offset) {
-                    mappedThirtyTwoBitIndices[indexCursor + offset] = vertexCursor + mesh->triangleIndices[offset];
-                }
-            }
-            drawBatchesOut.push_back(RockFormationTileDrawBatch{
-                .geologicalStructure = packedStructure,
-                .baseVertexOffset = batchBaseVertexOffset,
-                .firstIndex = indexCursor,
-                .indexCount = meshIndexCount,
-            });
-            currentBatchVertexCount = meshVertexCount;
-        }
-        vertexCursor += meshVertexCount;
-        indexCursor += meshIndexCount;
-    }
-    return indexCursor / 3U;
 }
 
 } // namespace derivean::render::world

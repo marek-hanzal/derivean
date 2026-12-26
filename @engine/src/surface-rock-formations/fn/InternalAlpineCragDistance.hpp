@@ -56,7 +56,7 @@ namespace derivean::engine::surfaceRockFormations::detail {
             const double baseHalfStrikeMeters = (3.90 + 2.55 * hashUnit(0x9E3779B97F4A7C15ULL)) * emergenceScale;
             const double baseHalfCrossMeters = (2.75 + 1.95 * hashUnit(0xBF58476D1CE4E5B9ULL)) * emergenceScale;
             if (std::max(std::abs(cell.localStrikeMeters) - (baseHalfStrikeMeters + 1.70),
-                         std::abs(cell.localCrossMeters) - (baseHalfCrossMeters + 1.70)) >=
+                         std::abs(cell.localCrossMeters) - (baseHalfCrossMeters * 1.18 + 1.70)) >=
                 cell.currentMinimumDistanceMeters + 0.14) {
                 return inactiveDistanceMeters;
             }

@@ -175,12 +175,12 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
     const double orogenCragValue = orogenCragScale * orogenMassifMask.value;
     const double faultCragValue = faultCragScale * faultScarpMask.value;
     const double cragMaskValue = 1.0 - (1.0 - orogenCragValue) * (1.0 - faultCragValue);
+    const bool smoothSoil = hillslope.soilMantleSmoothingWeight > 0.0;
+    glm::dvec2 cragMaskGradient{0.0, 0.0};
     if (cragMaskValue > 0.0) {
-        const glm::dvec2 cragMaskGradient =
-            (1.0 - faultCragValue) * (orogenCragScale * orogenMassifMask.gradientEastNorth) +
-            (1.0 - orogenCragValue) * (faultCragScale * faultScarpMask.gradientEastNorth);
+        cragMaskGradient = (1.0 - faultCragValue) * (orogenCragScale * orogenMassifMask.gradientEastNorth) +
+                           (1.0 - orogenCragValue) * (faultCragScale * faultScarpMask.gradientEastNorth);
         const double intensityScale = felsicCompetence * (0.55 + 0.45 * std::max(weights.orogen, weights.fault));
-        const bool smoothSoil = hillslope.soilMantleSmoothingWeight > 0.0;
         const double cragRetentionValue =
             smoothSoil ? (hillslope.rockCragRetention + (1.0 - hillslope.rockCragRetention) * faultCragValue) : 1.0;
         const glm::dvec2 cragRetentionGradient =
@@ -197,21 +197,21 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
         totalElevation += effectiveMaskValue * crag.elevationMeters;
         totalGradient += effectiveMaskValue * crag.gradientEastNorth + crag.elevationMeters * effectiveMaskGradient;
         alpineCrest = std::max(alpineCrest, effectiveMaskValue * crag.activity);
-    } else if (weights.rockyShieldCrag > 0.0) {
-        const double shieldCragAmplitude =
-            weights.rockyShieldCrag * tectonicRockyShieldCragAmplitudeMeters * felsicCompetence *
-            (hillslope.soilMantleSmoothingWeight > 0.0 ? hillslope.rockyShieldMicroRetention : 1.0);
+    }
+    if (weights.rockyShieldCrag > 0.0 && cragMaskValue < 1.0) {
+        const double shieldBlend = 1.0 - cragMaskValue;
+        const double shieldCragAmplitude = weights.rockyShieldCrag * tectonicRockyShieldCragAmplitudeMeters *
+                                           felsicCompetence * (smoothSoil ? hillslope.rockyShieldMicroRetention : 1.0);
         if (shieldCragAmplitude > 0.0) {
             const auto shieldRib =
                 evaluateSecondaryStrikeFracturedCragRib(frame, ScalarTangentGradient{}, shieldCragAmplitude);
-            totalElevation += shieldRib.elevationMeters;
-            totalGradient += shieldRib.gradientEastNorth;
+            totalElevation += shieldBlend * shieldRib.elevationMeters;
+            totalGradient += shieldBlend * shieldRib.gradientEastNorth - shieldRib.elevationMeters * cragMaskGradient;
         }
     }
     if (weights.shield > 0.0) {
-        const double effectiveRockyShieldMicro = hillslope.soilMantleSmoothingWeight > 0.0
-                                                     ? (weights.rockyShieldMicro * hillslope.rockyShieldMicroRetention)
-                                                     : weights.rockyShieldMicro;
+        const double effectiveRockyShieldMicro =
+            smoothSoil ? (weights.rockyShieldMicro * hillslope.rockyShieldMicroRetention) : weights.rockyShieldMicro;
         const std::size_t activeShieldOctaves = effectiveRockyShieldMicro > 0.0 ? 4U : 2U;
         for (std::size_t octave = 0U; octave < activeShieldOctaves; ++octave) {
             const auto noise = evaluateProjectedQuinticNoise(worldPoint, tectonicShieldInverseWavelengthsMeters[octave],

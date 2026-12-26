@@ -64,7 +64,7 @@ namespace derivean::engine::surfaceExplorer {
     const bool thermallyDry = std::isfinite(surfaceTemperatureKelvin) && surfaceTemperatureKelvin >= 450.0f;
     baseStack.mineralSubstrateAlbedoRgb = glm::mix(baseStack.mineralSubstrateAlbedoRgb, overlayAlbedoRgb, coverage);
     baseStack.soilCoverFraction *= retainBase;
-    baseStack.vegetationCoverFraction *= retainBase;
+    baseStack.vegetationCoverFraction = thermallyDry ? 0.0f : (baseStack.vegetationCoverFraction * retainBase);
     baseStack.talusScreeCoverFraction *= retainBase;
     baseStack.snowBlanketFraction = thermallyDry ? 0.0f : (baseStack.snowBlanketFraction * retainBase);
     if (coverage >= 0.5f) {

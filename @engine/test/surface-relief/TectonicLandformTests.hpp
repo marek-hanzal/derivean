@@ -33,7 +33,7 @@ namespace derivean::engine::test {
 
 [[nodiscard]] inline bool verifyTectonicAnalyticalGradientParity(const char* label,
                                                                  const surfaceExplorer::TectonicLandformQuery& probe,
-                                                                 double stepMeters = 0.05,
+                                                                 double stepMeters = 0.01,
                                                                  double maximumAllowedRelativeError = 2.0e-4) {
     const auto centerSample = surfaceExplorer::evaluateTectonicMountainRelief(probe);
     core::Vector3Double eastCore{};
