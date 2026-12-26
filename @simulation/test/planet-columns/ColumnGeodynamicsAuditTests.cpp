@@ -1,9 +1,9 @@
-// Cohesive Batch D geodynamics unit verification suite (1,962 lines): mantle channel scaling, multigrid cache &
-// zero-RHS replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
-// conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
-// fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism,
-// continuous spreading, L4/L5 3-DOF rigid-plate AMG convergence, refresh fallback, cache-isolation replay invariants,
-// and read-only deformation-field extraction.
+// Cohesive Batch D geodynamics unit verification suite (2,097 lines): mantle channel scaling, multigrid cache, L6
+// scalar multigrid aliasing & zero-RHS replay determinism, conservative transport, resolution-independent spherical
+// flexure, direct trench stencil conservation, scale-free planetary hydration, shallow-shell membrane admittance,
+// thin-viscous-sheet tectonics, fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle
+// L-stability, magmatism, continuous spreading, L4/L5 3-DOF rigid-plate AMG convergence, refresh fallback,
+// cache-isolation replay invariants, and read-only deformation-field extraction.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <cstring>
 #include <numbers>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -348,6 +349,139 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
                                        zeroCellColumns.mantleTemperatureKelvin[0U] == 0.0,
                                    "Zero-mass mantle cell retains exact 0 J and 0 K during advection and diffusion");
     }
+}
+
+double computeScreenedHelmholtzRelativeResidual(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                std::span<const double> cellMassWeightsSquareMeters,
+                                                double smoothingLengthMeters, std::span<const double> rightHandSide,
+                                                std::span<const double> solution) {
+    const double lengthSquared = smoothingLengthMeters * smoothingLengthMeters;
+    double residualNormSquared = 0.0;
+    double rightHandSideNormSquared = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double cellWeight = cellMassWeightsSquareMeters[cellIndex];
+        const double weightedRightHandValue = cellWeight * rightHandSide[cellIndex];
+        double matrixProduct = cellWeight * solution[cellIndex];
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const auto& edge = grid.edges[grid.cellIncidentEdgeIndices[cellIndex][slot]];
+            const std::uint32_t neighborIndex =
+                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+            const double geometricFactor = edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
+            matrixProduct += lengthSquared * geometricFactor * (solution[cellIndex] - solution[neighborIndex]);
+        }
+        const double residual = matrixProduct - weightedRightHandValue;
+        residualNormSquared += residual * residual;
+        rightHandSideNormSquared += weightedRightHandValue * weightedRightHandValue;
+    }
+    return std::sqrt(residualNormSquared) / std::max(std::sqrt(rightHandSideNormSquared), 1.0e-30);
+}
+
+void runLevelSixScalarMultigridAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    // Regression guard for L6+ scalar V-cycle aliasing: on L6 (40,962 cells), coarse level L5 (10,242 cells >= 4,096)
+    // also runs parallel damped Jacobi using workspace.smootherScratch and must never overwrite the finest fused
+    // buffer.
+    constexpr double earthRadiusMeters = 6'371'000.0;
+    constexpr double mantleSmoothingLengthMeters = 0.60 * 2.9e6;
+    constexpr double tightRelativeTolerance = 1.0e-11;
+    const auto levelSixGrid =
+        world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(6U, earthRadiusMeters);
+    requireSimulationCondition(failures, levelSixGrid != nullptr && levelSixGrid->totalCellCount == 40'962U,
+                               "L6 Voronoi sphere grid acquires cleanly with 40,962 cells");
+    if (!levelSixGrid) {
+        return;
+    }
+    const std::uint32_t levelSixCellCount = levelSixGrid->totalCellCount;
+    const auto doubleBuffersBitwiseEqual = [](const std::vector<double>& first,
+                                              const std::vector<double>& second) noexcept {
+        return first.size() == second.size() &&
+               std::memcmp(first.data(), second.data(), first.size() * sizeof(double)) == 0;
+    };
+
+    // 1. Area-weighted L6 screened Helmholtz against exact degree-2 spherical harmonic eigenfunction Y_2(y) = y^2 -
+    // 1/3.
+    std::vector<double> harmonicRightHandSide(levelSixCellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < levelSixCellCount; ++cellIndex) {
+        const double coordinateY = levelSixGrid->cellDirections[cellIndex].coordinateY;
+        harmonicRightHandSide[cellIndex] = coordinateY * coordinateY - (1.0 / 3.0);
+    }
+    std::vector<double> areaWeightedSingleThreadSolution;
+    std::vector<double> areaWeightedFourThreadSolution;
+    const std::uint32_t areaWeightedSingleThreadIterations = sphericalMultigrid::solveScreenedHelmholtzScalar(
+        *levelSixGrid, mantleSmoothingLengthMeters, harmonicRightHandSide, areaWeightedSingleThreadSolution, false,
+        nullptr, tightRelativeTolerance);
+    const std::uint32_t areaWeightedFourThreadIterations = sphericalMultigrid::solveScreenedHelmholtzScalar(
+        *levelSixGrid, mantleSmoothingLengthMeters, harmonicRightHandSide, areaWeightedFourThreadSolution, false,
+        &workQueue, tightRelativeTolerance);
+
+    const double areaWeightedRelativeResidual = computeScreenedHelmholtzRelativeResidual(
+        *levelSixGrid, levelSixGrid->cellAreasSquareMeters, mantleSmoothingLengthMeters, harmonicRightHandSide,
+        areaWeightedSingleThreadSolution);
+    const double lengthRadiusRatio = mantleSmoothingLengthMeters / levelSixGrid->planetRadiusMeters;
+    const double analyticHarmonicFactor = 1.0 / (1.0 + 6.0 * lengthRadiusRatio * lengthRadiusRatio);
+    double maximumAnalyticError = 0.0;
+    double maximumCoarseRangeAnalyticError = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < levelSixCellCount; ++cellIndex) {
+        const double expectedValue = analyticHarmonicFactor * harmonicRightHandSide[cellIndex];
+        const double absoluteError = std::abs(areaWeightedSingleThreadSolution[cellIndex] - expectedValue);
+        maximumAnalyticError = std::max(maximumAnalyticError, absoluteError);
+        if (cellIndex < 10'242U) {
+            maximumCoarseRangeAnalyticError = std::max(maximumCoarseRangeAnalyticError, absoluteError);
+        }
+    }
+    const bool areaWeightedBitwiseEqual =
+        doubleBuffersBitwiseEqual(areaWeightedSingleThreadSolution, areaWeightedFourThreadSolution);
+    if (currentTest.verbose) {
+        std::printf("  [L6 Helmholtz area-weighted] iterations=(1T:%u, 4T:%u), residual=%.3e, "
+                    "maximumAnalyticError=%.3e (cells<10242: %.3e), bitwiseParity=%d\n",
+                    areaWeightedSingleThreadIterations, areaWeightedFourThreadIterations, areaWeightedRelativeResidual,
+                    maximumAnalyticError, maximumCoarseRangeAnalyticError, areaWeightedBitwiseEqual ? 1 : 0);
+    }
+    requireSimulationCondition(
+        failures,
+        areaWeightedSingleThreadIterations > 0U && areaWeightedSingleThreadIterations <= 15U &&
+            areaWeightedFourThreadIterations == areaWeightedSingleThreadIterations &&
+            areaWeightedRelativeResidual < 1.0e-10 && maximumAnalyticError < 5.0e-4 && areaWeightedBitwiseEqual,
+        "L6 area-weighted solveScreenedHelmholtzScalar converges in <=15 iterations, hits <1e-10 residual, matches "
+        "analytic Y_2 eigenfunction across all 40,962 cells, and preserves exact 1T == 4T bitwise parity");
+
+    // 2. Mass-weighted L6 screened Helmholtz with spatially varying positive weights.
+    std::vector<double> varyingMassWeightsSquareMeters(levelSixCellCount, 0.0);
+    std::vector<double> mixedRightHandSide(levelSixCellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < levelSixCellCount; ++cellIndex) {
+        const auto& direction = levelSixGrid->cellDirections[cellIndex];
+        varyingMassWeightsSquareMeters[cellIndex] = levelSixGrid->cellAreasSquareMeters[cellIndex] *
+                                                    (1.0 + 0.35 * direction.coordinateX - 0.20 * direction.coordinateZ);
+        mixedRightHandSide[cellIndex] =
+            harmonicRightHandSide[cellIndex] + 0.4 * direction.coordinateX * direction.coordinateZ;
+    }
+    std::vector<double> massWeightedSingleThreadSolution;
+    std::vector<double> massWeightedFourThreadSolution;
+    const std::uint32_t massWeightedSingleThreadIterations =
+        sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(
+            *levelSixGrid, varyingMassWeightsSquareMeters, mantleSmoothingLengthMeters, mixedRightHandSide,
+            massWeightedSingleThreadSolution, false, nullptr, tightRelativeTolerance);
+    const std::uint32_t massWeightedFourThreadIterations = sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(
+        *levelSixGrid, varyingMassWeightsSquareMeters, mantleSmoothingLengthMeters, mixedRightHandSide,
+        massWeightedFourThreadSolution, false, &workQueue, tightRelativeTolerance);
+
+    const double massWeightedRelativeResidual = computeScreenedHelmholtzRelativeResidual(
+        *levelSixGrid, varyingMassWeightsSquareMeters, mantleSmoothingLengthMeters, mixedRightHandSide,
+        massWeightedSingleThreadSolution);
+    const bool massWeightedBitwiseEqual =
+        doubleBuffersBitwiseEqual(massWeightedSingleThreadSolution, massWeightedFourThreadSolution);
+    if (currentTest.verbose) {
+        std::printf("  [L6 Helmholtz mass-weighted] iterations=(1T:%u, 4T:%u), residual=%.3e, bitwiseParity=%d\n",
+                    massWeightedSingleThreadIterations, massWeightedFourThreadIterations, massWeightedRelativeResidual,
+                    massWeightedBitwiseEqual ? 1 : 0);
+    }
+    requireSimulationCondition(
+        failures,
+        massWeightedSingleThreadIterations > 0U && massWeightedSingleThreadIterations <= 15U &&
+            massWeightedFourThreadIterations == massWeightedSingleThreadIterations &&
+            massWeightedRelativeResidual < 1.0e-10 && massWeightedBitwiseEqual,
+        "L6 mass-weighted solveMassWeightedScreenedHelmholtzScalar converges in <=15 iterations, hits <1e-10 discrete "
+        "residual, and preserves exact 1T == 4T bitwise parity");
 }
 
 void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
@@ -1952,6 +2086,7 @@ int runColumnGeodynamicsAuditTests() {
     int failures = 0;
     core::WorkQueue workQueue(4U);
     runMantleAuditChecks(failures, workQueue);
+    runLevelSixScalarMultigridAuditChecks(failures, workQueue);
     runFlexureAuditChecks(failures, workQueue);
     runTectonicsAndMagmatismAuditChecks(failures, workQueue);
     runRigidPlateMultigridAuditChecks(failures, workQueue);

@@ -220,8 +220,8 @@ double applyScalarMultigridPreconditionerAndDotProduct(const ScalarMatrixView& f
                                 finestMatrix.cellCount >= parallelScalarSmoothingCellThreshold;
     std::span<double> activeSolution = solutionOut;
     if (useFusedFinest) {
-        workspace.smootherScratch.resize(std::max(workspace.smootherScratch.size(), finestMatrix.cellCount), 0.0);
-        activeSolution = std::span<double>{workspace.smootherScratch.data(), finestMatrix.cellCount};
+        workspace.finestFusedSolution.resize(finestMatrix.cellCount, 0.0);
+        activeSolution = std::span<double>{workspace.finestFusedSolution.data(), finestMatrix.cellCount};
         applyFusedScalarPreSmoothAndResidual(finestMatrix, hierarchy.finestInverseDiagonalEntries, rightHandSide,
                                              activeSolution, workspace.finestResidual, workQueue);
     } else {

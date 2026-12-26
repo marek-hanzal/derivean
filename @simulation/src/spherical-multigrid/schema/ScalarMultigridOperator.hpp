@@ -56,6 +56,8 @@ struct ScalarMultigridWorkspace {
     std::vector<std::vector<double>> coarseSolutions;
     std::vector<std::vector<double>> coarseResiduals;
     std::vector<double> finestResidual;
+    // Dedicated finest fused buffer kept separate from smootherScratch so coarse L5+ Jacobi cannot overwrite it.
+    std::vector<double> finestFusedSolution;
     std::vector<double> smootherScratch;
 };
 
