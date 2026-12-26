@@ -10,143 +10,216 @@
 #include <numbers>
 
 namespace derivean::render::world {
+namespace {
+
+struct SedimentaryBedAttributes {
+    float topBoundary = 1.0f;
+    float thickness = 0.1f;
+    float protrusionElevation = 0.6f;
+    float hardness = 0.6f;
+    float mineralTone = 0.5f;
+    float crossBedSlant = 1.0f;
+    float jointPhaseShift = 0.0f;
+};
+
+[[nodiscard]] std::array<SedimentaryBedAttributes, 11U> buildIrregularStrataSequence() noexcept {
+    // Alternating thick competent sandstone ledges (18-30 cm) and thin fissile ripple-bedded shale beds (3-6 cm).
+    constexpr std::array<float, 11U> bedThicknesses{0.195f, 0.040f, 0.035f, 0.145f, 0.045f, 0.032f,
+                                                    0.215f, 0.038f, 0.055f, 0.155f, 0.045f};
+    constexpr std::array<float, 11U> bedProtrusions{0.84f, 0.34f, 0.48f, 0.68f, 0.26f, 0.42f,
+                                                    0.94f, 0.30f, 0.52f, 0.76f, 0.28f};
+    std::array<SedimentaryBedAttributes, 11U> sequence{};
+    float cumulativeTop = 0.0f;
+    for (std::size_t bedIndex = 0U; bedIndex < bedThicknesses.size(); ++bedIndex) {
+        const std::uint32_t bedKey = static_cast<std::uint32_t>(bedIndex) * 977U + 27191U;
+        const float thickness = bedThicknesses[bedIndex];
+        cumulativeTop += thickness;
+        const bool isCompetentLedge = thickness >= 0.10f;
+        sequence[bedIndex] = SedimentaryBedAttributes{
+            bedIndex + 1U == bedThicknesses.size() ? 1.0f : cumulativeTop,
+            thickness,
+            bedProtrusions[bedIndex],
+            isCompetentLedge ? (0.72f + 0.28f * hashSurfaceDetailUnitFloat(bedKey + 3U))
+                             : (0.24f + 0.24f * hashSurfaceDetailUnitFloat(bedKey + 3U)),
+            hashSurfaceDetailUnitFloat(bedKey + 31U),
+            (bedIndex % 2U == 0U) ? 1.0f : -1.0f,
+            hashSurfaceDetailUnitFloat(bedKey + 17U),
+        };
+    }
+    return sequence;
+}
+
+} // namespace
 
 SurfaceDetailHeightField generateStratifiedSandstoneDetailField() {
-    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(11.0f, 16.5f, 9.5f);
+    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(8.2f, 12.0f, 7.8f);
 
-    const PeriodicGradientLattice2d bedWarpLow = buildPeriodicGradientLattice2d(4, 8, 21107U);
-    const PeriodicGradientLattice2d bedWarpFine = buildPeriodicGradientLattice2d(12, 16, 22111U);
-    const PeriodicGradientLattice2d laminaDetail = buildPeriodicGradientLattice2d(12, 36, 23117U);
+    const PeriodicGradientLattice2d beddingWarpLow = buildPeriodicGradientLattice2d(3, 2, 21107U);
+    const PeriodicGradientLattice2d beddingWarpMedium = buildPeriodicGradientLattice2d(7, 4, 22111U);
+    const PeriodicGradientLattice2d beddingWarpFine = buildPeriodicGradientLattice2d(15, 8, 22619U);
+    const PeriodicGradientLattice2d cliffSpallLow = buildPeriodicGradientLattice2d(6, 3, 22901U);
+    const PeriodicGradientLattice2d cliffSpallMiddle = buildPeriodicGradientLattice2d(13, 7, 23017U);
+    const PeriodicGradientLattice2d cliffSpallHigh = buildPeriodicGradientLattice2d(27, 15, 23081U);
+    const PeriodicGradientLattice2d laminaDetailLow = buildPeriodicGradientLattice2d(6, 28, 23117U);
+    const PeriodicGradientLattice2d laminaDetailHigh = buildPeriodicGradientLattice2d(14, 56, 23629U);
+    const PeriodicGradientLattice2d verticalJointField = buildPeriodicGradientLattice2d(6, 2, 24019U);
+    const PeriodicGradientLattice2d verticalJointGate = buildPeriodicGradientLattice2d(3, 3, 24083U);
     const PeriodicGradientLattice2d sandGrainCoarse = buildPeriodicGradientLattice2d(64, 64, 24121U);
     const PeriodicGradientLattice2d sandGrainFine = buildPeriodicGradientLattice2d(128, 128, 25127U);
-    const PeriodicVoronoiLattice2d orthogonalJoints = buildPeriodicVoronoiLattice2d(8, 4, 0.36f, 26141U);
 
-    constexpr int bedCount = 12;
-    std::array<float, bedCount> bedHardness{};
-    std::array<float, bedCount> bedJointShift{};
-    std::array<float, bedCount> bedCrossSlant{};
-    std::array<float, bedCount> bedTone{};
-    for (int bedIndex = 0; bedIndex < bedCount; ++bedIndex) {
-        const std::uint32_t bedKey = static_cast<std::uint32_t>(bedIndex) * 977U + 27191U;
-        bedHardness[bedIndex] = 0.45f + 0.55f * hashSurfaceDetailUnitFloat(bedKey + 3U);
-        bedJointShift[bedIndex] = hashSurfaceDetailUnitFloat(bedKey + 17U);
-        bedCrossSlant[bedIndex] = (bedIndex % 2 == 0) ? 1.0f : -1.0f;
-        bedTone[bedIndex] = hashSurfaceDetailUnitFloat(bedKey + 31U);
-    }
-
-    constexpr float twoPi = 2.0f * std::numbers::pi_v<float>;
+    const auto strataSequence = buildIrregularStrataSequence();
+    constexpr float fullTurnRadians = 2.0f * std::numbers::pi_v<float>;
 
     evaluatePeriodicSurfaceDetailGrid([&](std::size_t texelIndex, float normalizedX, float normalizedY) {
-        const float macroWarp = samplePeriodicGradientNoise2d(bedWarpLow, normalizedX, normalizedY) * 0.38f +
-                                samplePeriodicGradientNoise2d(bedWarpFine, normalizedX, normalizedY) * 0.11f;
-        const float bedCoordinate = (normalizedY + 0.37f) * static_cast<float>(bedCount) + macroWarp;
-        const int flooredBed = static_cast<int>(std::floor(bedCoordinate));
-        const int bedIndex = ((flooredBed % bedCount) + bedCount) % bedCount;
-        const float bedFraction = bedCoordinate - static_cast<float>(flooredBed);
+        const float macroUndulation =
+            samplePeriodicGradientNoise2d(beddingWarpLow, normalizedX, normalizedY) * 0.036f +
+            samplePeriodicGradientNoise2d(beddingWarpMedium, normalizedX, normalizedY) * 0.014f +
+            samplePeriodicGradientNoise2d(beddingWarpFine, normalizedX, normalizedY) * 0.005f;
+        const float warpedCoordinateY = normalizedY + 0.37f + macroUndulation;
+        const float wrappedCoordinateY = warpedCoordinateY - std::floor(warpedCoordinateY);
 
-        const float hardness = bedHardness[bedIndex];
-        // C1-continuous recessed shale parting at both ends (0 and 1) with an asymmetric steep overhang crest above.
-        const float partingGroove =
-            std::max(1.0f - smoothstepRange(0.02f, 0.14f, bedFraction), smoothstepRange(0.90f, 0.995f, bedFraction));
-        const float upperDropIntoParting = 1.0f - smoothstepRange(0.86f, 0.99f, bedFraction);
-        const float ledgeProfile = smoothstepRange(0.05f, 0.18f, bedFraction) * upperDropIntoParting;
-        const float overhangCrest =
-            smoothstepRange(0.12f, 0.21f, bedFraction) * (1.0f - smoothstepRange(0.21f, 0.36f, bedFraction));
+        std::size_t activeBedIndex = strataSequence.size() - 1U;
+        float bedBottom = 0.0f;
+        for (std::size_t candidateIndex = 0U; candidateIndex < strataSequence.size(); ++candidateIndex) {
+            if (wrappedCoordinateY < strataSequence[candidateIndex].topBoundary) {
+                activeBedIndex = candidateIndex;
+                break;
+            }
+            bedBottom = strataSequence[candidateIndex].topBoundary;
+        }
+        const SedimentaryBedAttributes& bed = strataSequence[activeBedIndex];
+        const float bedFraction = std::clamp((wrappedCoordinateY - bedBottom) / bed.thickness, 0.0f, 1.0f);
 
-        // Cross-bedded fine laminae dipping gently within each sandstone bed.
-        const float crossPhase = normalizedY * 42.0f + normalizedX * 6.0f * bedCrossSlant[bedIndex] + macroWarp * 1.4f;
-        const float crossLaminae = std::sin(twoPi * crossPhase) * 0.055f +
-                                   samplePeriodicGradientNoise2d(laminaDetail, normalizedX, normalizedY) * 0.045f;
+        // Rugged weathered sandstone spalling breaks up flat bands into natural uneven rock ledges.
+        const float weatheredRockSpall =
+            samplePeriodicRidgedNoise2d(normalizedX + macroUndulation * 0.8f, normalizedY + macroUndulation,
+                                        cliffSpallLow, cliffSpallMiddle, cliffSpallHigh);
 
-        // Vertical orthogonal fracture joints staggered per stratum so joints terminate cleanly at bedding breaks.
-        const PeriodicDetailVoronoiSample joint =
-            samplePeriodicVoronoi2d(orthogonalJoints, normalizedX + bedJointShift[bedIndex], normalizedY + 0.23f);
-        const float verticalJointCut = (1.0f - smoothstepRange(0.012f, 0.068f, joint.edgeDistance)) * ledgeProfile;
+        const float edgeSoftness = std::clamp(0.014f / bed.thickness, 0.07f, 0.28f);
+        const float lowerUndercut = 1.0f - smoothstepRange(0.0f, edgeSoftness * 1.15f, bedFraction);
+        const float upperRollOff = smoothstepRange(1.0f - edgeSoftness * 0.90f, 1.0f, bedFraction);
+        const float partingRecess = std::max(lowerUndercut, upperRollOff * 0.72f);
+        const float ledgeBody = smoothstepRange(edgeSoftness * 0.25f, edgeSoftness * 1.35f, bedFraction) *
+                                (1.0f - smoothstepRange(1.0f - edgeSoftness * 1.10f, 1.0f, bedFraction));
+        const float overhangCrest = smoothstepRange(edgeSoftness * 0.65f, edgeSoftness * 1.45f, bedFraction) *
+                                    (1.0f - smoothstepRange(edgeSoftness * 1.45f, edgeSoftness * 3.10f, bedFraction));
 
-        const float sandGrain = samplePeriodicGradientNoise2d(sandGrainCoarse, normalizedX, normalizedY) * 0.65f +
-                                samplePeriodicGradientNoise2d(sandGrainFine, normalizedX, normalizedY) * 0.35f;
+        // Gentle cross-bedding undulation and papery horizontal shale laminae.
+        const float crossPhase = normalizedY * 24.0f + normalizedX * 3.0f * bed.crossBedSlant + macroUndulation * 16.0f;
+        const float fineLaminae =
+            std::sin(fullTurnRadians * crossPhase) * 0.042f * bed.hardness +
+            samplePeriodicGradientNoise2d(laminaDetailLow, normalizedX, normalizedY + macroUndulation) * 0.068f +
+            samplePeriodicGradientNoise2d(laminaDetailHigh, normalizedX, normalizedY + macroUndulation) * 0.032f;
 
-        const float heightSample = 0.14f + ledgeProfile * (0.52f + hardness * 0.36f) + crossLaminae * ledgeProfile +
-                                   sandGrain * 0.045f - partingGroove * 0.26f - verticalJointCut * 0.34f;
+        // Rare thin vertical stress joints gated by a low-frequency mask and confined to competent sandstone ledges.
+        const float jointZoneSignal =
+            0.5f + 0.5f * samplePeriodicGradientNoise2d(verticalJointGate, normalizedX, normalizedY);
+        const float jointZoneMask =
+            smoothstepRange(0.60f, 0.82f, jointZoneSignal) * smoothstepRange(0.56f, 0.78f, bed.hardness);
+        const float jointNoise = samplePeriodicGradientNoise2d(
+            verticalJointField, normalizedX + bed.jointPhaseShift + macroUndulation * 0.6f, normalizedY);
+        const float thinVerticalJoint =
+            (1.0f - smoothstepRange(0.004f, 0.034f, std::abs(jointNoise))) * ledgeBody * jointZoneMask;
 
-        const float albedoSample = 0.50f + (bedTone[bedIndex] - 0.5f) * 0.24f * ledgeProfile +
-                                   crossLaminae * 1.15f * ledgeProfile + overhangCrest * 0.09f + sandGrain * 0.055f -
-                                   partingGroove * 0.28f - verticalJointCut * 0.16f;
+        const float sandGrain = samplePeriodicGradientNoise2d(sandGrainCoarse, normalizedX, normalizedY) * 0.60f +
+                                samplePeriodicGradientNoise2d(sandGrainFine, normalizedX, normalizedY) * 0.40f;
+
+        const float differentialElevation =
+            0.08f + bed.protrusionElevation * (0.48f + 0.34f * weatheredRockSpall) * (0.42f + 0.58f * ledgeBody);
+        const float heightSample = differentialElevation + fineLaminae * (0.45f + 0.55f * ledgeBody) +
+                                   sandGrain * 0.032f - partingRecess * 0.14f - thinVerticalJoint * 0.22f;
+
+        const float albedoSample = 0.50f + (bed.mineralTone - 0.5f) * 0.20f + (weatheredRockSpall - 0.5f) * 0.12f +
+                                   fineLaminae * 0.80f + overhangCrest * 0.06f + sandGrain * 0.048f -
+                                   partingRecess * 0.10f - thinVerticalJoint * 0.10f;
         const float roughnessSample =
-            0.54f + sandGrain * 0.14f - overhangCrest * 0.10f + partingGroove * 0.18f + verticalJointCut * 0.12f;
-
-        const float jointRimWear = smoothstepRange(0.045f, 0.090f, joint.edgeDistance) *
-                                   (1.0f - smoothstepRange(0.090f, 0.15f, joint.edgeDistance));
+            0.54f + sandGrain * 0.13f - overhangCrest * 0.09f + partingRecess * 0.10f + thinVerticalJoint * 0.10f;
 
         field.heightValues[texelIndex] = heightSample;
-        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.08f, 0.92f);
-        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.15f, 0.92f);
-        field.extraEdgeWearValues[texelIndex] =
-            std::clamp(overhangCrest * (0.55f + 0.40f * hardness) + jointRimWear * 0.35f, 0.0f, 1.0f);
+        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.22f, 0.78f);
+        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.24f, 0.84f);
+        field.extraEdgeWearValues[texelIndex] = std::clamp(
+            overhangCrest * (0.45f + 0.40f * bed.hardness) + smoothstepRange(0.72f, 0.94f, weatheredRockSpall) * 0.35f,
+            0.0f, 1.0f);
         field.extraCreviceOcclusionValues[texelIndex] =
-            std::clamp(1.0f - partingGroove * 0.72f - verticalJointCut * 0.45f, 0.20f, 1.0f);
+            std::clamp(1.0f - partingRecess * 0.20f - thinVerticalJoint * 0.28f, 0.72f, 1.0f);
     });
     return field;
 }
 
 SurfaceDetailHeightField generateKarstLimestoneDetailField() {
-    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(11.0f, 15.5f, 10.5f);
+    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(8.2f, 11.5f, 8.0f);
 
-    const PeriodicGradientLattice2d fluteWarp = buildPeriodicGradientLattice2d(8, 4, 31121U);
-    const PeriodicGradientLattice2d flutePrimary = buildPeriodicGradientLattice2d(18, 3, 32141U);
-    const PeriodicGradientLattice2d fluteSecondary = buildPeriodicGradientLattice2d(36, 6, 33151U);
-    const PeriodicGradientLattice2d styloliteMacro = buildPeriodicGradientLattice2d(6, 6, 34157U);
-    const PeriodicGradientLattice2d styloliteTeeth = buildPeriodicGradientLattice2d(32, 6, 35171U);
-    const PeriodicGradientLattice2d limestoneGrain = buildPeriodicGradientLattice2d(72, 72, 36187U);
+    // Weathered broad pale limestone slabs with sculptural vertical rain-dissolution rillenkarren flutes.
+    const PeriodicGradientLattice2d slabLow = buildPeriodicGradientLattice2d(3, 2, 30103U);
+    const PeriodicGradientLattice2d slabMiddle = buildPeriodicGradientLattice2d(7, 5, 30631U);
+    const PeriodicGradientLattice2d slabHigh = buildPeriodicGradientLattice2d(15, 11, 31019U);
+    const PeriodicGradientLattice2d fluteWarpLow = buildPeriodicGradientLattice2d(4, 2, 31121U);
+    const PeriodicGradientLattice2d fluteWarpHigh = buildPeriodicGradientLattice2d(10, 4, 31643U);
+    const PeriodicGradientLattice2d flutePrimary = buildPeriodicGradientLattice2d(11, 2, 32141U);
+    const PeriodicGradientLattice2d fluteSecondary = buildPeriodicGradientLattice2d(23, 5, 33151U);
+    const PeriodicGradientLattice2d fluteTertiary = buildPeriodicGradientLattice2d(46, 10, 33391U);
+    const PeriodicGradientLattice2d fluteZoneMask = buildPeriodicGradientLattice2d(3, 3, 33647U);
 
-    const PeriodicVoronoiLattice2d karstBlocks = buildPeriodicVoronoiLattice2d(5, 5, 0.62f, 37199U);
-    const PeriodicVoronoiLattice2d dissolutionJoints = buildPeriodicVoronoiLattice2d(11, 11, 0.70f, 38201U);
+    // Subtle irregular wavy horizontal stylolite sutures and chalky solution micro-pits.
+    const PeriodicGradientLattice2d styloliteMacro = buildPeriodicGradientLattice2d(4, 3, 34157U);
+    const PeriodicGradientLattice2d styloliteTeeth = buildPeriodicGradientLattice2d(26, 6, 35171U);
+    const PeriodicGradientLattice2d limestoneGrain = buildPeriodicGradientLattice2d(64, 64, 36187U);
+    const PeriodicGradientLattice2d chalkMicroPits = buildPeriodicGradientLattice2d(128, 128, 37199U);
 
     evaluatePeriodicSurfaceDetailGrid([&](std::size_t texelIndex, float normalizedX, float normalizedY) {
-        const float warpX = samplePeriodicGradientNoise2d(fluteWarp, normalizedX, normalizedY) * 0.022f;
-        // Vertical solution-fluted rillenkarren blades (sharp ridges separated by rain-dissolved vertical troughs).
-        const float fluteOne =
-            1.0f - std::abs(samplePeriodicGradientNoise2d(flutePrimary, normalizedX + warpX, normalizedY));
-        const float fluteTwo =
-            1.0f - std::abs(samplePeriodicGradientNoise2d(fluteSecondary, normalizedX + warpX * 1.4f, normalizedY));
-        const float rillenkarrenRibs = fluteOne * fluteOne * 0.65f + fluteTwo * fluteTwo * 0.35f;
+        const float warpX = samplePeriodicGradientNoise2d(fluteWarpLow, normalizedX, normalizedY) * 0.036f +
+                            samplePeriodicGradientNoise2d(fluteWarpHigh, normalizedX, normalizedY) * 0.012f;
+        const float slabUndulation =
+            samplePeriodicFractalNoise2d(normalizedX + warpX * 0.7f, normalizedY, slabLow, slabMiddle, slabHigh);
 
-        // Wavy jagged horizontal stylolite dissolution seams.
+        // Soft vertical rain-dissolved rillenkarren flutes with smooth sunlit ribs and concave runoff runnels.
+        const float fluteClusterWeight =
+            0.40f + 0.60f * smoothstepRange(-0.22f, 0.55f,
+                                            samplePeriodicGradientNoise2d(fluteZoneMask, normalizedX, normalizedY));
+        const float rawFluteOne = samplePeriodicGradientNoise2d(flutePrimary, normalizedX + warpX, normalizedY);
+        const float rawFluteTwo =
+            samplePeriodicGradientNoise2d(fluteSecondary, normalizedX + warpX * 1.35f, normalizedY);
+        const float rawFluteThree =
+            samplePeriodicGradientNoise2d(fluteTertiary, normalizedX + warpX * 1.6f, normalizedY);
+        const float bladeOne = 1.0f - std::abs(rawFluteOne);
+        const float bladeTwo = 1.0f - std::abs(rawFluteTwo);
+        const float bladeThree = 1.0f - std::abs(rawFluteThree);
+        const float rillenkarrenFlutes =
+            (bladeOne * bladeOne * 0.48f + bladeTwo * bladeTwo * 0.34f + bladeThree * bladeThree * 0.18f) *
+            fluteClusterWeight;
+
+        // Subtle wavy horizontal stylolite seams integrated into limestone bedding steps, interrupted by runoff flutes.
         const float styloliteCoordinate =
-            normalizedY * 6.0f + samplePeriodicGradientNoise2d(styloliteMacro, normalizedX, normalizedY) * 0.28f +
-            samplePeriodicGradientNoise2d(styloliteTeeth, normalizedX, normalizedY) * 0.13f;
+            normalizedY * 3.0f + samplePeriodicGradientNoise2d(styloliteMacro, normalizedX, normalizedY) * 0.38f +
+            samplePeriodicGradientNoise2d(styloliteTeeth, normalizedX, normalizedY) * 0.10f;
         const float styloliteFraction = styloliteCoordinate - std::floor(styloliteCoordinate);
+        const float beddingStep = smoothstepRange(0.42f, 0.58f, styloliteFraction) * 0.14f;
         const float styloliteDistance = std::abs(styloliteFraction - 0.5f);
-        const float styloliteSeam = 1.0f - smoothstepRange(0.014f, 0.072f, styloliteDistance);
+        const float styloliteFade =
+            (0.28f + 0.72f * smoothstepRange(-0.30f, 0.45f, slabUndulation)) * (1.0f - 0.45f * rillenkarrenFlutes);
+        const float styloliteSeam = (1.0f - smoothstepRange(0.006f, 0.032f, styloliteDistance)) * styloliteFade;
 
-        const PeriodicDetailVoronoiSample block =
-            samplePeriodicVoronoi2d(karstBlocks, normalizedX + warpX * 0.8f + 0.31f, normalizedY + 0.57f);
-        const PeriodicDetailVoronoiSample joint =
-            samplePeriodicVoronoi2d(dissolutionJoints, normalizedX + 0.67f, normalizedY + 0.19f);
-        const float blockFractureCut = 1.0f - smoothstepRange(0.015f, 0.075f, block.edgeDistance);
-        const float fineJointCut = 1.0f - smoothstepRange(0.008f, 0.045f, joint.edgeDistance);
-        const float finePitting = samplePeriodicGradientNoise2d(limestoneGrain, normalizedX, normalizedY);
+        const float chalkGrain = samplePeriodicGradientNoise2d(limestoneGrain, normalizedX, normalizedY);
+        const float fineNoise = samplePeriodicGradientNoise2d(chalkMicroPits, normalizedX, normalizedY);
+        const float chalkMicroPit = smoothstepRange(0.54f, 0.88f, -chalkGrain * 0.52f - fineNoise * 0.48f);
 
-        const float heightSample = 0.36f + (block.facetElevation - 0.5f) * 0.22f + rillenkarrenRibs * 0.48f +
-                                   finePitting * 0.035f - styloliteSeam * 0.38f - blockFractureCut * 0.46f -
-                                   fineJointCut * 0.18f;
+        const float heightSample = 0.24f + slabUndulation * 0.24f + beddingStep + rillenkarrenFlutes * 0.52f +
+                                   chalkGrain * 0.028f + fineNoise * 0.014f - styloliteSeam * 0.16f -
+                                   chalkMicroPit * 0.095f;
 
-        const float ribCrestWear = smoothstepRange(0.58f, 0.90f, rillenkarrenRibs);
-        const float blockEdgeWear = smoothstepRange(0.045f, 0.095f, block.edgeDistance) *
-                                    (1.0f - smoothstepRange(0.095f, 0.17f, block.edgeDistance));
-
-        const float albedoSample = 0.50f + (block.mineralTone - 0.5f) * 0.12f + ribCrestWear * 0.18f +
-                                   blockEdgeWear * 0.10f + finePitting * 0.04f - styloliteSeam * 0.26f -
-                                   blockFractureCut * 0.24f - fineJointCut * 0.10f;
-        const float roughnessSample = 0.46f - (1.0f - ribCrestWear) * 0.08f + ribCrestWear * 0.08f +
-                                      styloliteSeam * 0.20f + blockFractureCut * 0.18f + finePitting * 0.06f;
+        const float fluteCrestWear = smoothstepRange(0.52f, 0.86f, rillenkarrenFlutes);
+        const float albedoSample = 0.50f + slabUndulation * 0.10f + fluteCrestWear * 0.12f + chalkGrain * 0.036f -
+                                   styloliteSeam * 0.10f - chalkMicroPit * 0.09f;
+        const float roughnessSample = 0.48f - (1.0f - fluteCrestWear) * 0.08f + fluteCrestWear * 0.06f +
+                                      styloliteSeam * 0.10f + chalkMicroPit * 0.16f + chalkGrain * 0.06f;
 
         field.heightValues[texelIndex] = heightSample;
-        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.10f, 0.92f);
-        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.14f, 0.90f);
-        field.extraEdgeWearValues[texelIndex] = std::clamp(ribCrestWear * 0.65f + blockEdgeWear * 0.55f, 0.0f, 1.0f);
+        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.24f, 0.76f);
+        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.24f, 0.82f);
+        field.extraEdgeWearValues[texelIndex] = std::clamp(fluteCrestWear * 0.68f, 0.0f, 1.0f);
         field.extraCreviceOcclusionValues[texelIndex] =
-            std::clamp(1.0f - styloliteSeam * 0.65f - blockFractureCut * 0.72f - fineJointCut * 0.30f, 0.20f, 1.0f);
+            std::clamp(1.0f - styloliteSeam * 0.24f - chalkMicroPit * 0.18f, 0.72f, 1.0f);
     });
     return field;
 }

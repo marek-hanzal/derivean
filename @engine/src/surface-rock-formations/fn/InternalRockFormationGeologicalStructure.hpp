@@ -1,11 +1,13 @@
 #pragma once
 
 #include "math/fn/Smoothstep.hpp"
+#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
+#include "surface-rock-formations/fn/InternalRockFormationTileGrid.hpp"
 #include "surface-rock-formations/schema/RockFormationTileMesh.hpp"
 
 #include <algorithm>
@@ -99,6 +101,45 @@ inline void populateRockFormationTileGeologicalStructure(const surfaceExplorer::
     meshInOut.metamorphicFoliationWeight = static_cast<float>(foliationSignal * (1.0 - 0.80 * sedimentaryFraction));
     meshInOut.evaporitePolygonsWeight = static_cast<float>(simulation::math::evaluateSmoothStep(
         0.2, 4.0, std::max(0.0, static_cast<double>(process.evaporiteThicknessMeters))));
+}
+
+// Retains physical snow caps on unoccluded upward-facing cold 3D rock ledges/roofs while shedding steep cliff faces.
+[[nodiscard]] inline surfaceExplorer::SurfaceOpticalProperties evaluateRockFormationVertexOptics(
+    double precipitationSupply, double equilibriumSnow, const RockFormationBasalGeometrySample& geometry,
+    const RockFormationBasalOpticsSample& optics, double vertexElevationMeters, float upwardNormalComponent,
+    float roofOcclusion) noexcept {
+    surfaceExplorer::SurfaceOpticalProperties properties = optics.opticalProperties;
+    properties.snowIceCover = 0.0f;
+    if (!(upwardNormalComponent > 0.56f)) {
+        return properties;
+    }
+    double ambientSnowCover = std::isfinite(optics.opticalProperties.snowIceCover)
+                                  ? std::clamp(static_cast<double>(optics.opticalProperties.snowIceCover), 0.0, 1.0)
+                                  : 0.0;
+    if (std::isfinite(optics.surfaceTemperatureKelvin) && (precipitationSupply > 0.0 || equilibriumSnow > 0.0)) {
+        const double temperatureKelvin = static_cast<double>(optics.surfaceTemperatureKelvin);
+        const double coldSnow = (1.0 - simulation::math::evaluateSmoothStep(
+                                           surfaceExplorer::snowAltitudeCoolingLowerKelvin,
+                                           surfaceExplorer::snowAltitudeCoolingUpperKelvin, temperatureKelvin)) *
+                                precipitationSupply;
+        double horizontalSnow = std::max(
+            equilibriumSnow * (1.0 - simulation::math::evaluateSmoothStep(273.5, 277.5, temperatureKelvin)), coldSnow);
+        if (geometry.provinceWeights.waterSurfaceElevationMeters > -1.0e5) {
+            const double waterlineTaper = simulation::math::evaluateSmoothStep(
+                0.0, 0.6, vertexElevationMeters - geometry.provinceWeights.waterSurfaceElevationMeters);
+            horizontalSnow *=
+                1.0 + simulation::math::evaluateSmoothStep(266.0, 273.5, temperatureKelvin) * (waterlineTaper - 1.0);
+        }
+        ambientSnowCover = std::max(ambientSnowCover, std::clamp(horizontalSnow, 0.0, 1.0));
+    }
+    if (ambientSnowCover > 0.05) {
+        const double retention =
+            simulation::math::evaluateSmoothStep(0.56, 0.86, static_cast<double>(upwardNormalComponent)) *
+            std::clamp(1.0 - 0.85 * static_cast<double>(roofOcclusion), 0.0, 1.0);
+        properties.snowIceCover = static_cast<float>(std::clamp(ambientSnowCover * retention, 0.0, 1.0));
+        properties.wetness *= (1.0f - properties.snowIceCover);
+    }
+    return properties;
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

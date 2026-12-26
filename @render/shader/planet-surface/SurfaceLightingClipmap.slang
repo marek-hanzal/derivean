@@ -70,6 +70,14 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         effectiveBaseRingIndex == 0 ? lerp(90.0, 23.0, ringCrossFadeWeight) : 23.0;
 
     float maximumHorizonTangent = -1.0e5;
+    if (effectiveBaseRingIndex == 0 && minimumStartDistanceMeters < 3.0) {
+        bool nearValid = false; float nearSpacingMeters = 0.0;
+        const float4 nearSample = sampleHeightAndEmissionClipmap(surfaceLightingClipmap, clipmap, chartMeters + lightChartStepPerMeter * 3.0, 0, nearValid, nearSpacingMeters);
+        if (nearValid) {
+            maximumHorizonTangent = max(maximumHorizonTangent, (nearSample.r - surfaceElevationMeters - 1.65) * (1.0 / 3.0));
+            if (maximumHorizonTangent >= fullOcclusionCutoffTangent) return 1.0 - outerFadeWeight;
+        }
+    }
     for (int stepIndex = 0; stepIndex < maximumHorizonSteps; ++stepIndex) {
         if (stepDistanceMeters > 280000.0) {
             break;
@@ -111,7 +119,6 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
                      atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
     return lerp(1.0, lightVisibility, outerFadeWeight);
 }
-
 void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLayer, float4 selectedMetrics,
                                            float3 radialUp, float3 surfaceNormal, float normalUpAlignment,
                                            out float skyVisibilityOut, out float3 bounceIrradianceOut) {

@@ -36,10 +36,10 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{15.5, 16.0, planetSeed ^ 0xBB67AE8584CAA73BULL, 1.80, 0.50,
-                                              planetSeed ^ 0xA54FF53A5F1D36F1ULL, 60.0,
-                                              planetSeed ^ 0x510E527FADE682D1ULL, 0.40, 0.44, 0.48},
-        inactiveDistanceMeters, 0.10, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        RockFormationLatticeCellConfiguration{22.5, 23.5, planetSeed ^ 0xBB67AE8584CAA73BULL, 2.35, 0.60,
+                                              planetSeed ^ 0xA54FF53A5F1D36F1ULL, 85.0,
+                                              planetSeed ^ 0x510E527FADE682D1ULL, 0.08, 0.44, 0.44},
+        inactiveDistanceMeters, 0.16, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const double rawHeightMeters =
                 targetMaximumHeightMeters * (0.45 + 0.55 * hashBitsToUnitDouble(cell.cellHash));
             const double emergenceFraction = simulation::math::evaluateSmoothStep(0.0, 2.2, rawHeightMeters);
@@ -52,12 +52,12 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
             const double emergenceScale = 0.42 + 0.58 * emergenceFraction;
             const double capHalfStrikeMeters =
-                (4.45 + 2.95 * rockFormationCellUnit(cell, 0x9E3779B97F4A7C15ULL)) * emergenceScale;
+                (6.50 + 5.50 * rockFormationCellUnit(cell, 0x9E3779B97F4A7C15ULL)) * emergenceScale;
             const double capHalfCrossMeters =
-                (3.15 + 2.05 * rockFormationCellUnit(cell, 0xBF58476D1CE4E5B9ULL)) * emergenceScale;
-            if (std::max(std::abs(cell.localStrikeMeters) - (capHalfStrikeMeters + 1.65),
-                         std::abs(cell.localCrossMeters) - (capHalfCrossMeters + 1.65)) >=
-                cell.currentMinimumDistanceMeters + 0.14) {
+                (2.20 + 2.00 * rockFormationCellUnit(cell, 0xBF58476D1CE4E5B9ULL)) * emergenceScale;
+            if (std::max(std::abs(cell.localStrikeMeters) - (capHalfStrikeMeters + 1.85),
+                         std::abs(cell.localCrossMeters) - (capHalfCrossMeters + 1.85)) >=
+                cell.currentMinimumDistanceMeters + 0.18) {
                 return inactiveDistanceMeters;
             }
             const auto hashUnit = [&cell](std::uint64_t multiplier) noexcept {
@@ -69,8 +69,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
             const double heightAboveFloorMeters = cell.heightAboveFloorMeters;
             const double burialFloorElevationMeters = cell.burialFloorElevationMeters;
 
-            const double firstAngleRadians = (0.16 + 0.14 * hashUnit(0x517CC1B727220A95ULL)) * std::numbers::pi;
-            const double secondAngleRadians = (0.68 + 0.14 * hashUnit(0x100000001B3ULL)) * std::numbers::pi;
+            const double firstAngleRadians = (0.14 + 0.14 * hashUnit(0x517CC1B727220A95ULL)) * std::numbers::pi;
+            const double secondAngleRadians = (0.70 + 0.14 * hashUnit(0x100000001B3ULL)) * std::numbers::pi;
             const double firstCosine = std::cos(firstAngleRadians);
             const double firstSine = std::sin(firstAngleRadians);
             const double secondCosine = std::cos(secondAngleRadians);
@@ -84,8 +84,9 @@ namespace derivean::engine::surfaceRockFormations::detail {
                                     elevationMeters, 2.35, hashUnit(0x94D049BB133111EBULL) * 5.0, 0.16, cellHash);
             const double rootFlareMeters =
                 evaluateFlaredBedrockRootMeters(heightAboveFloorMeters, 1.15 * emergenceScale, 1.55);
-            const double shelfOverhangMeters = (0.55 + 0.60 * hashUnit(0x5A5A0F0FULL)) *
-                                               simulation::math::evaluateSmoothStep(4.0, 7.5, rawHeightMeters);
+            const double rawOverhangMeters = (0.55 + 0.60 * hashUnit(0x5A5A0F0FULL)) *
+                                             simulation::math::evaluateSmoothStep(4.0, 7.5, rawHeightMeters);
+            const double shelfOverhangMeters = std::min(rawOverhangMeters, 0.42 * capHalfCrossMeters);
 
             // Lower blocky fractured wall with broad flared bedrock base anchored deep into the slope.
             const double lowerTopElevation = std::min(roofElevationMeters, localFloorElevationMeters + 3.25);

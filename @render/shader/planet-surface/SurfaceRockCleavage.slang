@@ -157,9 +157,8 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
                                      (1.0 - smoothstep(260.0, 520.0, eyeDistanceMeters));
 
     const float baseStrength = cliffEmphasis * rockCleavageGate;
-    const float creviceScale = layeredSurfaceEnabled ? 3.2 : 1.0;
-    const float primaryCreviceStrength = 0.055 * creviceScale * steepCliffCreviceGate * baseStrength;
-    const float secondaryCreviceStrength = 0.025 * creviceScale * steepCliffCreviceGate * baseStrength;
+    const float primaryCreviceStrength = 0.055 * steepCliffCreviceGate * baseStrength;
+    const float secondaryCreviceStrength = 0.025 * steepCliffCreviceGate * baseStrength;
     const float patchFirst = 0.35 + 0.65 * smoothstep(-0.55, 0.55, coarseNoiseValue + 0.35 * macroNoiseGradient.x);
     const float patchSecond = 0.35 + 0.65 * smoothstep(-0.55, 0.55, -0.55 * coarseNoiseValue + 0.55 * coarseNoiseGradient.z + 0.35 * macroNoiseGradient.z);
     const float patchThird = 0.35 + 0.65 * smoothstep(-0.55, 0.55, 0.55 * coarseNoiseGradient.x - 0.40 * coarseNoiseGradient.z + 0.35 * macroNoiseGradient.y);
@@ -171,17 +170,17 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
                              0.024 * dot(mediumNoiseGradient, float3(-0.62, -0.45, 0.64)) + 0.34 * macroNoiseGradient.z;
     RockCleavageAccumulation accumulation = {float3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0};
 
-    const float strikeAnisotropy = lerp(0.80, 1.15, geological.strikeCoherence);
-    accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction, int3(-strikeFirst.y, 8, strikeFirst.x),
-        int3(-strikeSecond.y, 8, strikeSecond.x), azimuth, 7u, warpFirst, effectiveFootprintMeters, effectiveVerticalFootprintMeters,
-        primaryWeight, lerp(0.34, 0.42, foliationFabricWeight) * strikeAnisotropy * baseStrength, patchFirst, primaryCreviceStrength, 271u, accumulation);
-    accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction, int3(crossFirst.y, -12, -crossFirst.x),
-        int3(crossSecond.y, -12, -crossSecond.x), azimuth, 8u, warpSecond, effectiveFootprintMeters, effectiveVerticalFootprintMeters,
-        primaryWeight, lerp(0.32, 0.24, columnarFabricWeight) * lerp(1.12, 0.88, geological.strikeCoherence) * baseStrength,
-        patchSecond, primaryCreviceStrength, 523u, accumulation);
-
-    // In layered mode, the 512x512 baked lithology arrays supply fine basalt/sandstone/karst micro-fractures directly.
+    // In layered mode, the 512x512 baked lithology arrays supply realistic rock cleavage/joints directly without
+    // double-stacking synthetic periodic 4-6 m egg-carton normal waves across grazing-lit ridges.
     if (!layeredSurfaceEnabled) {
+        const float strikeAnisotropy = lerp(0.80, 1.15, geological.strikeCoherence);
+        accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction, int3(-strikeFirst.y, 8, strikeFirst.x),
+            int3(-strikeSecond.y, 8, strikeSecond.x), azimuth, 7u, warpFirst, effectiveFootprintMeters, effectiveVerticalFootprintMeters,
+            primaryWeight, lerp(0.34, 0.42, foliationFabricWeight) * strikeAnisotropy * baseStrength, patchFirst, primaryCreviceStrength, 271u, accumulation);
+        accumulateStrikeBlendedFracturePlane(biasedVoxelCell, voxelFraction, int3(crossFirst.y, -12, -crossFirst.x),
+            int3(crossSecond.y, -12, -crossSecond.x), azimuth, 8u, warpSecond, effectiveFootprintMeters, effectiveVerticalFootprintMeters,
+            primaryWeight, lerp(0.32, 0.24, columnarFabricWeight) * lerp(1.12, 0.88, geological.strikeCoherence) * baseStrength,
+            patchSecond, primaryCreviceStrength, 523u, accumulation);
         if (columnarFabricWeight > 1.0e-3) {
             const float columnarAmplitude = 0.30 * columnarFabricWeight * baseStrength;
             const int2 axisOneFirst = dyadicColumnarBasaltAxisOne[firstIndex], axisOneSecond = dyadicColumnarBasaltAxisOne[secondIndex];
@@ -223,7 +222,7 @@ RockCleavageReliefSample evaluateExposedBedrockCleavageRelief(uint3 biasedVoxelC
         }
     }
 
-    const float macroOutcropAmplitude = 0.19 * baseStrength;
+    const float macroOutcropAmplitude = (layeredSurfaceEnabled ? 0.08 : 0.19) * baseStrength;
     accumulation.unresolvedVariance += macroOutcropAmplitude * macroOutcropAmplitude * max(1.0 - macroOutcropWeight * macroOutcropWeight, 0.0);
     if (macroOutcropWeight > 1.0e-3) {
         const float3 rawOutcropGradient = coarseNoiseGradient + 0.45 * macroNoiseGradient;

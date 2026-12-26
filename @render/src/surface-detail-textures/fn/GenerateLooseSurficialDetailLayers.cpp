@@ -10,181 +10,223 @@
 namespace derivean::render::world {
 namespace {
 
-struct AngularClastEvaluation {
+struct AngularShardEvaluation {
     float elevation = 0.0f;
     float edgeLipWear = 0.0f;
     float mineralTone = 0.5f;
-    float cleavageGrain = 0.0f;
+    float roughnessBias = 0.0f;
 };
 
-[[nodiscard]] AngularClastEvaluation evaluateAngularClast(const PeriodicDetailVoronoiSample& sample,
-                                                          float minimumVariantThreshold, float baseElevation,
-                                                          float reliefAmplitude, float bevelWidth) noexcept {
-    AngularClastEvaluation result{};
+[[nodiscard]] AngularShardEvaluation evaluateAngularRockShard(const PeriodicDetailVoronoiSample& sample,
+                                                              float minimumVariantThreshold, float baseElevation,
+                                                              float reliefAmplitude, float bevelWidth,
+                                                              float roughnessBias) noexcept {
+    AngularShardEvaluation result{};
     if (sample.variantScalar < minimumVariantThreshold) {
         return result;
     }
-    const float shoulder = smoothstepRange(0.022f, bevelWidth, sample.edgeDistance);
+    const float shoulder = smoothstepRange(0.005f, bevelWidth, sample.edgeDistance);
     const float planarFacet =
         sample.offsetFromFeatureX * sample.facetTiltX + sample.offsetFromFeatureY * sample.facetTiltY;
-    const float polyhedralProfile = std::clamp(0.64f + planarFacet * 0.44f - sample.nearestDistance * 0.26f +
-                                                   (sample.facetElevation - 0.5f) * 0.30f,
-                                               0.18f, 1.0f);
-    result.elevation = shoulder * (baseElevation + reliefAmplitude * polyhedralProfile);
-    result.edgeLipWear = smoothstepRange(0.035f, bevelWidth * 0.72f, sample.edgeDistance) *
-                         (1.0f - smoothstepRange(bevelWidth * 0.72f, bevelWidth * 1.45f, sample.edgeDistance));
+    const float roundedPebbleDome = 1.0f - smoothstepRange(0.06f, 0.70f, sample.nearestDistance);
+    const float angularProfile = std::clamp(
+        0.40f + roundedPebbleDome * 0.28f + planarFacet * 0.44f + (sample.facetElevation - 0.5f) * 0.36f, 0.18f, 1.0f);
+    result.elevation = shoulder * (baseElevation + reliefAmplitude * angularProfile);
+    result.edgeLipWear = smoothstepRange(0.025f, bevelWidth * 0.72f, sample.edgeDistance) *
+                         (1.0f - smoothstepRange(bevelWidth * 0.72f, bevelWidth * 1.55f, sample.edgeDistance));
     result.mineralTone = sample.mineralTone;
-    result.cleavageGrain = planarFacet;
+    result.roughnessBias = roughnessBias;
     return result;
 }
 
 } // namespace
 
 SurfaceDetailHeightField generateTalusScreeClastsDetailField() {
-    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(13.5f, 20.0f, 11.0f);
+    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(8.2f, 10.8f, 7.5f);
 
-    const PeriodicGradientLattice2d warpX = buildPeriodicGradientLattice2d(10, 10, 41113U);
-    const PeriodicGradientLattice2d warpY = buildPeriodicGradientLattice2d(10, 10, 42131U);
-    const PeriodicGradientLattice2d rockSurfaceLow = buildPeriodicGradientLattice2d(24, 24, 43133U);
-    const PeriodicGradientLattice2d rockSurfaceHigh = buildPeriodicGradientLattice2d(64, 64, 44149U);
+    // Heavy multi-octave domain warp destroys honeycomb regularity so rock shards look fractured and scattered.
+    const PeriodicGradientLattice2d coarseWarpX = buildPeriodicGradientLattice2d(4, 4, 41113U);
+    const PeriodicGradientLattice2d coarseWarpY = buildPeriodicGradientLattice2d(4, 4, 42131U);
+    const PeriodicGradientLattice2d shatterWarpX = buildPeriodicGradientLattice2d(12, 12, 42641U);
+    const PeriodicGradientLattice2d shatterWarpY = buildPeriodicGradientLattice2d(12, 12, 42967U);
+    const PeriodicGradientLattice2d screeMoundLow = buildPeriodicGradientLattice2d(4, 4, 49157U);
+    const PeriodicGradientLattice2d screeMoundMiddle = buildPeriodicGradientLattice2d(9, 9, 49663U);
+    const PeriodicGradientLattice2d screeMoundHigh = buildPeriodicGradientLattice2d(19, 19, 50177U);
+    const PeriodicGradientLattice2d rockSurfaceLow = buildPeriodicGradientLattice2d(18, 18, 43133U);
+    const PeriodicGradientLattice2d rockSurfaceMiddle = buildPeriodicGradientLattice2d(36, 36, 43651U);
+    const PeriodicGradientLattice2d rockSurfaceHigh = buildPeriodicGradientLattice2d(72, 72, 44149U);
     const PeriodicGradientLattice2d gritMicro = buildPeriodicGradientLattice2d(128, 128, 45161U);
 
-    // Three coprime nested Voronoi scales: coarse ~25 cm blocks, medium ~9 cm cobbles, fine ~3 cm scree gravel.
-    const PeriodicVoronoiLattice2d coarseClasts = buildPeriodicVoronoiLattice2d(6, 6, 0.86f, 46171U);
-    const PeriodicVoronoiLattice2d mediumClasts = buildPeriodicVoronoiLattice2d(13, 13, 0.90f, 47189U);
-    const PeriodicVoronoiLattice2d fineGravel = buildPeriodicVoronoiLattice2d(31, 31, 0.92f, 48193U);
+    // Well-distributed wildly mixed anisotropic scales: angular slabs, scattered scree shards, fine gravel pebbles.
+    const PeriodicVoronoiLattice2d largeRockFragments = buildPeriodicVoronoiLattice2d(8, 5, 0.94f, 46171U);
+    const PeriodicVoronoiLattice2d mediumScreeShards = buildPeriodicVoronoiLattice2d(14, 18, 0.94f, 47189U);
+    const PeriodicVoronoiLattice2d fineAngularGravel = buildPeriodicVoronoiLattice2d(32, 27, 0.94f, 48193U);
 
     evaluatePeriodicSurfaceDetailGrid([&](std::size_t texelIndex, float normalizedX, float normalizedY) {
-        const float chipWarpX = samplePeriodicGradientNoise2d(warpX, normalizedX, normalizedY) * 0.014f;
-        const float chipWarpY = samplePeriodicGradientNoise2d(warpY, normalizedX, normalizedY) * 0.014f;
+        const float warpX = samplePeriodicGradientNoise2d(coarseWarpX, normalizedX, normalizedY) * 0.056f +
+                            samplePeriodicGradientNoise2d(shatterWarpX, normalizedX, normalizedY) * 0.022f;
+        const float warpY = samplePeriodicGradientNoise2d(coarseWarpY, normalizedX, normalizedY) * 0.056f +
+                            samplePeriodicGradientNoise2d(shatterWarpY, normalizedX, normalizedY) * 0.022f;
 
-        const PeriodicDetailVoronoiSample coarseSample =
-            samplePeriodicVoronoi2d(coarseClasts, normalizedX + chipWarpX + 0.37f, normalizedY + chipWarpY + 0.61f);
+        const PeriodicDetailVoronoiSample largeSample =
+            samplePeriodicVoronoi2d(largeRockFragments, normalizedX + warpX + 0.37f, normalizedY + warpY + 0.61f);
         const PeriodicDetailVoronoiSample mediumSample = samplePeriodicVoronoi2d(
-            mediumClasts, normalizedX + chipWarpX * 0.7f + 0.73f, normalizedY + chipWarpY * 0.7f + 0.19f);
-        const PeriodicDetailVoronoiSample fineSample =
-            samplePeriodicVoronoi2d(fineGravel, normalizedX + 0.13f, normalizedY + 0.83f);
+            mediumScreeShards, normalizedX + warpX * 0.82f + 0.73f, normalizedY + warpY * 0.82f + 0.19f);
+        const PeriodicDetailVoronoiSample fineSample = samplePeriodicVoronoi2d(
+            fineAngularGravel, normalizedX + warpX * 0.48f + 0.13f, normalizedY + warpY * 0.48f + 0.83f);
 
-        const AngularClastEvaluation coarse = evaluateAngularClast(coarseSample, 0.22f, 0.42f, 0.58f, 0.20f);
-        const AngularClastEvaluation medium = evaluateAngularClast(mediumSample, 0.0f, 0.22f, 0.46f, 0.17f);
-        const AngularClastEvaluation fine = evaluateAngularClast(fineSample, 0.0f, 0.05f, 0.30f, 0.14f);
+        const AngularShardEvaluation largeShard =
+            evaluateAngularRockShard(largeSample, 0.62f, 0.42f, 0.50f, 0.175f, -0.05f);
+        const AngularShardEvaluation mediumShard =
+            evaluateAngularRockShard(mediumSample, 0.36f, 0.24f, 0.42f, 0.165f, 0.01f);
+        const AngularShardEvaluation fineGravel =
+            evaluateAngularRockShard(fineSample, 0.14f, 0.12f, 0.28f, 0.160f, 0.08f);
 
-        AngularClastEvaluation winner = fine;
-        float scaleRoughnessBias = 0.10f;
-        if (medium.elevation >= winner.elevation) {
-            winner = medium;
-            scaleRoughnessBias = 0.02f;
+        AngularShardEvaluation winner = fineGravel;
+        if (mediumShard.elevation >= winner.elevation) {
+            winner = mediumShard;
         }
-        if (coarse.elevation >= winner.elevation) {
-            winner = coarse;
-            scaleRoughnessBias = -0.05f;
+        if (largeShard.elevation >= winner.elevation) {
+            winner = largeShard;
         }
 
-        const float surfaceGrain = samplePeriodicGradientNoise2d(rockSurfaceLow, normalizedX, normalizedY) * 0.60f +
-                                   samplePeriodicGradientNoise2d(rockSurfaceHigh, normalizedX, normalizedY) * 0.40f;
+        const float gravelMoundUndulation = samplePeriodicFractalNoise2d(
+            normalizedX + warpX * 0.45f, normalizedY + warpY * 0.45f, screeMoundLow, screeMoundMiddle, screeMoundHigh);
+        const float fracturedGrain = samplePeriodicRidgedNoise2d(normalizedX + warpX * 0.3f, normalizedY + warpY * 0.3f,
+                                                                 rockSurfaceLow, rockSurfaceMiddle, rockSurfaceHigh);
         const float fineGrit = samplePeriodicGradientNoise2d(gritMicro, normalizedX, normalizedY);
 
-        const float interClastPocket = 1.0f - smoothstepRange(0.06f, 0.34f, winner.elevation);
-        const float heightSample =
-            std::max(0.0f, winner.elevation + (surfaceGrain * 0.032f + fineGrit * 0.014f) * (1.0f - interClastPocket));
+        // Undulating gritty rubble matrix fills inter-clast voids so scree reads as loose pebbles rather than cracks.
+        const float interClastPocket = 1.0f - smoothstepRange(0.18f, 0.42f, winner.elevation);
+        const float moundOffset = gravelMoundUndulation * 0.12f;
+        const float roundedGravelBump =
+            std::max(0.0f, 1.0f - fineSample.nearestDistance * 1.45f) * (0.04f + 0.05f * fineSample.facetElevation);
+        const float dustyUnderbed =
+            0.16f + fracturedGrain * 0.14f + moundOffset + roundedGravelBump + fineGrit * 0.024f;
+        const float shardHeight = winner.elevation + moundOffset * 0.72f +
+                                  (fracturedGrain - 0.5f) * 0.16f * (1.0f - interClastPocket) + fineGrit * 0.022f;
+        const float heightSample = std::max(dustyUnderbed, shardHeight);
 
-        const float albedoSample = 0.52f + (winner.mineralTone - 0.5f) * 0.36f + winner.edgeLipWear * 0.12f +
-                                   surfaceGrain * 0.05f - interClastPocket * 0.30f;
+        const float albedoSample = 0.50f + (winner.mineralTone - 0.5f) * 0.30f + winner.edgeLipWear * 0.08f +
+                                   (fracturedGrain - 0.5f) * 0.14f + gravelMoundUndulation * 0.05f -
+                                   interClastPocket * 0.06f;
         const float roughnessSample =
-            0.50f + scaleRoughnessBias + fineGrit * 0.09f - winner.edgeLipWear * 0.08f + interClastPocket * 0.22f;
+            0.52f + winner.roughnessBias + fineGrit * 0.09f - winner.edgeLipWear * 0.06f + interClastPocket * 0.12f;
 
         field.heightValues[texelIndex] = heightSample;
-        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.06f, 0.94f);
-        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.12f, 0.92f);
+        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.20f, 0.80f);
+        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.22f, 0.86f);
         field.extraEdgeWearValues[texelIndex] =
-            std::clamp(winner.edgeLipWear * (1.0f - interClastPocket) * 0.85f, 0.0f, 1.0f);
-        field.extraCreviceOcclusionValues[texelIndex] = std::clamp(1.0f - interClastPocket * 0.72f, 0.18f, 1.0f);
+            std::clamp(winner.edgeLipWear * (1.0f - interClastPocket) * 0.75f, 0.0f, 1.0f);
+        field.extraCreviceOcclusionValues[texelIndex] = std::clamp(1.0f - interClastPocket * 0.14f, 0.82f, 1.0f);
     });
     return field;
 }
 
 SurfaceDetailHeightField generateSoilLoamTurfDetailField() {
-    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(10.5f, 14.5f, 8.5f, true);
+    SurfaceDetailHeightField field = allocateSurfaceDetailHeightField(8.0f, 10.5f, 7.0f, true);
 
-    const PeriodicGradientLattice2d turfPatchLow = buildPeriodicGradientLattice2d(6, 6, 51109U);
-    const PeriodicGradientLattice2d turfPatchMiddle = buildPeriodicGradientLattice2d(12, 12, 52121U);
-    const PeriodicGradientLattice2d turfPatchHigh = buildPeriodicGradientLattice2d(24, 24, 53129U);
-    const PeriodicGradientLattice2d fiberStrandPrimary = buildPeriodicGradientLattice2d(48, 14, 54139U);
-    const PeriodicGradientLattice2d fiberStrandCross = buildPeriodicGradientLattice2d(16, 52, 55147U);
-    const PeriodicGradientLattice2d fiberWarp = buildPeriodicGradientLattice2d(14, 14, 56167U);
-    const PeriodicGradientLattice2d humusMicroGrain = buildPeriodicGradientLattice2d(96, 96, 57173U);
+    // Broadband organic domain-warped fBM prevents both dot-grid periodicity and obvious single-blob tiling.
+    const PeriodicGradientLattice2d organicWarpLowX = buildPeriodicGradientLattice2d(4, 4, 51109U);
+    const PeriodicGradientLattice2d organicWarpLowY = buildPeriodicGradientLattice2d(4, 4, 51613U);
+    const PeriodicGradientLattice2d organicWarpFineX = buildPeriodicGradientLattice2d(10, 10, 52121U);
+    const PeriodicGradientLattice2d organicWarpFineY = buildPeriodicGradientLattice2d(10, 10, 52639U);
 
-    const PeriodicVoronoiLattice2d soilClods = buildPeriodicVoronoiLattice2d(13, 13, 0.90f, 58189U);
-    const PeriodicVoronoiLattice2d soilCrumbs = buildPeriodicVoronoiLattice2d(29, 29, 0.92f, 59197U);
-    const PeriodicVoronoiLattice2d embeddedPebbles = buildPeriodicVoronoiLattice2d(23, 23, 0.86f, 60209U);
-    const PeriodicVoronoiLattice2d grassTussocks = buildPeriodicVoronoiLattice2d(11, 11, 0.84f, 61211U);
+    const PeriodicGradientLattice2d turfPatchLow = buildPeriodicGradientLattice2d(5, 5, 53129U);
+    const PeriodicGradientLattice2d turfPatchMiddle = buildPeriodicGradientLattice2d(11, 11, 53657U);
+    const PeriodicGradientLattice2d turfPatchHigh = buildPeriodicGradientLattice2d(23, 23, 54139U);
+
+    const PeriodicGradientLattice2d soilCrumbLow = buildPeriodicGradientLattice2d(14, 14, 54667U);
+    const PeriodicGradientLattice2d soilCrumbMiddle = buildPeriodicGradientLattice2d(29, 29, 55147U);
+    const PeriodicGradientLattice2d soilCrumbHigh = buildPeriodicGradientLattice2d(58, 58, 55661U);
+    const PeriodicGradientLattice2d humusMicroGrain = buildPeriodicGradientLattice2d(112, 112, 56167U);
+
+    // Tactile swirled multi-directional fine meadow grass and moss blade fibers.
+    const PeriodicGradientLattice2d fiberSwirl = buildPeriodicGradientLattice2d(12, 12, 56681U);
+    const PeriodicGradientLattice2d fiberPrimary = buildPeriodicGradientLattice2d(52, 16, 57173U);
+    const PeriodicGradientLattice2d fiberSecondary = buildPeriodicGradientLattice2d(18, 56, 57689U);
+    const PeriodicGradientLattice2d fiberCross = buildPeriodicGradientLattice2d(40, 40, 58189U);
+
+    const PeriodicVoronoiLattice2d scatteredPebbles = buildPeriodicVoronoiLattice2d(19, 17, 0.94f, 60209U);
 
     evaluatePeriodicSurfaceDetailGrid([&](std::size_t texelIndex, float normalizedX, float normalizedY) {
-        // Organic root-bound humus clods and damp dark soil crevices strictly stratified in [0.0 .. 0.38].
-        const PeriodicDetailVoronoiSample clod =
-            samplePeriodicVoronoi2d(soilClods, normalizedX + 0.23f, normalizedY + 0.59f);
-        const PeriodicDetailVoronoiSample crumb =
-            samplePeriodicVoronoi2d(soilCrumbs, normalizedX + 0.67f, normalizedY + 0.31f);
+        const float warpX = samplePeriodicGradientNoise2d(organicWarpLowX, normalizedX, normalizedY) * 0.068f +
+                            samplePeriodicGradientNoise2d(organicWarpFineX, normalizedX, normalizedY) * 0.022f;
+        const float warpY = samplePeriodicGradientNoise2d(organicWarpLowY, normalizedX, normalizedY) * 0.068f +
+                            samplePeriodicGradientNoise2d(organicWarpFineY, normalizedX, normalizedY) * 0.022f;
+        const float warpedX = normalizedX + warpX;
+        const float warpedY = normalizedY + warpY;
+
+        // Tactile damp humus crevices and crumbly loam aggregates smoothly occupying [0.04 .. 0.38].
+        const float earthClumpNoise =
+            samplePeriodicFractalNoise2d(warpedX, warpedY, soilCrumbLow, soilCrumbMiddle, soilCrumbHigh);
+        const float earthCrumbRidges = samplePeriodicRidgedNoise2d(
+            normalizedX + warpX * 0.5f, normalizedY + warpY * 0.5f, soilCrumbLow, soilCrumbMiddle, soilCrumbHigh);
         const float microHumus = samplePeriodicGradientNoise2d(humusMicroGrain, normalizedX, normalizedY);
-        const float clodDome = smoothstepRange(0.02f, 0.22f, clod.edgeDistance) * (0.58f + 0.42f * clod.facetElevation);
-        const float crumbTexture =
-            smoothstepRange(0.02f, 0.18f, crumb.edgeDistance) * (0.50f + 0.50f * crumb.facetElevation);
-        const float soilCrevice = 1.0f - smoothstepRange(0.02f, 0.13f, clod.edgeDistance);
-        const float soilElevation = std::clamp(
-            0.03f + clodDome * 0.21f + crumbTexture * 0.11f + microHumus * 0.028f - soilCrevice * 0.04f, 0.01f, 0.38f);
+        const float humusCrevice = smoothstepRange(-0.08f, -0.52f, earthClumpNoise);
+        const float soilElevation = std::clamp(0.19f + earthClumpNoise * 0.13f + (earthCrumbRidges - 0.5f) * 0.16f +
+                                                   microHumus * 0.036f - humusCrevice * 0.06f,
+                                               0.04f, 0.38f);
 
-        // Scattered tiny embedded mineral pebbles protruding cleanly from the humus.
-        const PeriodicDetailVoronoiSample pebble =
-            samplePeriodicVoronoi2d(embeddedPebbles, normalizedX + 0.47f, normalizedY + 0.17f);
-        const float pebblePresence = smoothstepRange(0.72f, 0.84f, pebble.variantScalar);
-        const float pebbleDome = pebblePresence * (1.0f - smoothstepRange(0.10f, 0.30f, pebble.nearestDistance));
-        const float pebbleElevation =
-            pebbleDome > 0.02f ? (0.24f + pebbleDome * (0.22f + pebble.facetElevation * 0.10f)) : 0.0f;
+        // Sparse tiny rounded mineral pebbles embedded organically in exposed loam.
+        const PeriodicDetailVoronoiSample pebble = samplePeriodicVoronoi2d(
+            scatteredPebbles, normalizedX + warpX * 0.55f + 0.47f, normalizedY + warpY * 0.55f + 0.17f);
+        const float pebbleMask = smoothstepRange(0.86f, 0.94f, pebble.variantScalar) *
+                                 (1.0f - smoothstepRange(0.06f, 0.22f, pebble.nearestDistance));
+        const float pebbleElevation = 0.22f + pebbleMask * (0.18f + pebble.facetElevation * 0.08f);
 
-        // Clumped fibrous tufted grass and moss micro-relief occupying [0.45 .. 0.99].
-        const float patchMacro =
-            samplePeriodicFractalNoise2d(normalizedX, normalizedY, turfPatchLow, turfPatchMiddle, turfPatchHigh);
-        const PeriodicDetailVoronoiSample tussock =
-            samplePeriodicVoronoi2d(grassTussocks, normalizedX + 0.81f, normalizedY + 0.43f);
-        const float tussockClump =
-            smoothstepRange(0.18f, 0.76f, 0.52f + patchMacro * 0.46f - tussock.nearestDistance * 0.42f);
+        // Broadband organic fibrous meadow grass and moss aggregates smoothly filling [0.45 .. 0.98].
+        const float organicTurfField =
+            samplePeriodicGradientNoise2d(turfPatchLow, warpedX, warpedY) * 0.38f +
+            samplePeriodicGradientNoise2d(turfPatchMiddle, warpedX + 0.23f, warpedY + 0.41f) * 0.38f +
+            samplePeriodicGradientNoise2d(turfPatchHigh, normalizedX + warpX * 0.6f, normalizedY + warpY * 0.6f) *
+                0.24f;
+        const float smoothTurfBlend = smoothstepRange(-0.18f, 0.16f, organicTurfField);
 
-        const float swirl = samplePeriodicGradientNoise2d(fiberWarp, normalizedX, normalizedY) * 0.028f;
-        const float strandPrimary =
-            1.0f -
-            std::abs(samplePeriodicGradientNoise2d(fiberStrandPrimary, normalizedX + swirl, normalizedY - swirl));
-        const float strandCross =
-            1.0f - std::abs(samplePeriodicGradientNoise2d(fiberStrandCross, normalizedX - swirl, normalizedY + swirl));
-        const float fibrousBlades = std::max(strandPrimary * strandPrimary, strandCross * strandCross);
-        const float tuftElevation =
-            tussockClump > 0.18f ? (0.45f + tussockClump * (0.24f + fibrousBlades * 0.30f)) : 0.0f;
+        const float swirlOffset = samplePeriodicGradientNoise2d(fiberSwirl, normalizedX, normalizedY) * 0.028f;
+        const float strandOne = 1.0f - std::abs(samplePeriodicGradientNoise2d(fiberPrimary, normalizedX + swirlOffset,
+                                                                              normalizedY - swirlOffset));
+        const float strandTwo = 1.0f - std::abs(samplePeriodicGradientNoise2d(fiberSecondary, normalizedX - swirlOffset,
+                                                                              normalizedY + swirlOffset));
+        const float strandThree =
+            1.0f - std::abs(samplePeriodicGradientNoise2d(fiberCross, normalizedX + swirlOffset * 0.6f,
+                                                          normalizedY + swirlOffset * 0.6f));
+        const float fibrousBlades = std::clamp(strandOne * strandOne * 0.42f + strandTwo * strandTwo * 0.38f +
+                                                   strandThree * strandThree * 0.20f,
+                                               0.0f, 1.0f);
+        const float turfTargetElevation = std::clamp(0.45f + smoothstepRange(-0.16f, 0.58f, organicTurfField) * 0.22f +
+                                                         fibrousBlades * 0.30f + microHumus * 0.025f,
+                                                     0.45f, 0.98f);
 
-        float finalElevation = soilElevation;
-        float albedoSample = 0.36f + (clod.mineralTone - 0.5f) * 0.14f + microHumus * 0.06f - soilCrevice * 0.16f;
-        float roughnessSample = 0.48f - soilCrevice * 0.10f + microHumus * 0.08f;
-        float edgeHighlight = 0.0f;
-        float creviceOcclusion = 1.0f - soilCrevice * 0.56f;
+        const float pebbleWeight = smoothstepRange(0.10f, 0.48f, pebbleMask) * (1.0f - smoothTurfBlend * 0.90f);
+        const float soilWithPebbleHeight =
+            soilElevation + (std::max(pebbleElevation, soilElevation) - soilElevation) * pebbleWeight;
+        const float finalElevation =
+            soilWithPebbleHeight + (turfTargetElevation - soilWithPebbleHeight) * smoothTurfBlend;
 
-        if (pebbleElevation > finalElevation) {
-            finalElevation = pebbleElevation;
-            albedoSample = 0.66f + (pebble.mineralTone - 0.5f) * 0.22f;
-            roughnessSample = 0.40f + microHumus * 0.06f;
-            edgeHighlight = smoothstepRange(0.25f, 0.80f, pebbleDome) * 0.45f;
-            creviceOcclusion = 0.92f;
-        }
-        if (tuftElevation > finalElevation) {
-            finalElevation = tuftElevation;
-            albedoSample = 0.52f + (tussock.mineralTone - 0.5f) * 0.18f + fibrousBlades * 0.16f + microHumus * 0.04f;
-            roughnessSample = 0.62f + (1.0f - fibrousBlades) * 0.14f;
-            edgeHighlight = smoothstepRange(0.55f, 0.92f, fibrousBlades) * tussockClump * 0.55f;
-            creviceOcclusion = 0.56f + fibrousBlades * 0.44f;
-        }
+        const float soilAlbedo = 0.45f + earthClumpNoise * 0.09f + (earthCrumbRidges - 0.5f) * 0.08f +
+                                 microHumus * 0.055f - humusCrevice * 0.08f;
+        const float pebbleAlbedo = 0.58f + (pebble.mineralTone - 0.5f) * 0.14f;
+        const float turfAlbedo = 0.52f + organicTurfField * 0.07f + fibrousBlades * 0.15f + microHumus * 0.04f;
+        const float soilOrPebbleAlbedo = soilAlbedo + (pebbleAlbedo - soilAlbedo) * pebbleWeight;
+        const float albedoSample = soilOrPebbleAlbedo + (turfAlbedo - soilOrPebbleAlbedo) * smoothTurfBlend;
+
+        const float soilRoughness = 0.50f - humusCrevice * 0.07f + microHumus * 0.08f - pebbleWeight * 0.09f;
+        const float turfRoughness = 0.60f + (1.0f - fibrousBlades) * 0.14f;
+        const float roughnessSample = soilRoughness + (turfRoughness - soilRoughness) * smoothTurfBlend;
+
+        const float edgeHighlight =
+            pebbleWeight * 0.30f + smoothTurfBlend * smoothstepRange(0.45f, 0.88f, fibrousBlades) * 0.48f;
+        const float soilCreviceOcclusion = 1.0f - humusCrevice * 0.20f * (1.0f - pebbleWeight);
+        const float turfCreviceOcclusion = 0.84f + fibrousBlades * 0.16f;
+        const float creviceOcclusion =
+            soilCreviceOcclusion + (turfCreviceOcclusion - soilCreviceOcclusion) * smoothTurfBlend;
 
         field.heightValues[texelIndex] = std::clamp(finalElevation, 0.0f, 1.0f);
-        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.08f, 0.92f);
-        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.15f, 0.92f);
+        field.albedoModulationValues[texelIndex] = std::clamp(albedoSample, 0.22f, 0.78f);
+        field.roughnessOffsetValues[texelIndex] = std::clamp(roughnessSample, 0.24f, 0.84f);
         field.extraEdgeWearValues[texelIndex] = std::clamp(edgeHighlight, 0.0f, 1.0f);
-        field.extraCreviceOcclusionValues[texelIndex] = std::clamp(creviceOcclusion, 0.26f, 1.0f);
+        field.extraCreviceOcclusionValues[texelIndex] = std::clamp(creviceOcclusion, 0.74f, 1.0f);
     });
     return field;
 }

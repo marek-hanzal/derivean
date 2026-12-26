@@ -37,6 +37,13 @@ struct AuditSite {
     double closeAltitudeMeters = 1.8;
     double closePitchRadians = -0.18;
     double score = -1.0e9;
+    double elevationMeters = 0.0;
+    double surfaceTemperatureKelvin = 0.0;
+    double snowIceCover = 0.0;
+    double soilThicknessMeters = 0.0;
+    double vegetationBiomassKilogramsPerSquareMeter = 0.0;
+    double macroSlope = 0.0;
+    double reliefSlope = 0.0;
     bool found = false;
 };
 
@@ -79,15 +86,30 @@ struct AuditSite {
     return std::atan2(eastComponent, northComponent);
 }
 
+[[nodiscard]] constexpr AuditSite makeAuditSite(const char* identifier, const char* description,
+                                                double aerialAltitudeMeters, double aerialPitchRadians,
+                                                double closeAltitudeMeters, double closePitchRadians) noexcept {
+    AuditSite site{};
+    site.identifier = identifier;
+    site.description = description;
+    site.aerialAltitudeMeters = aerialAltitudeMeters;
+    site.aerialPitchRadians = aerialPitchRadians;
+    site.closeAltitudeMeters = closeAltitudeMeters;
+    site.closePitchRadians = closePitchRadians;
+    return site;
+}
+
 [[nodiscard]] std::array<AuditSite, 6U> selectSixDiverseEarthSites(const engine::planetRun::Snapshot& snapshot,
                                                                    const glm::dvec3& sunDirectionUnit) {
     std::array<AuditSite, 6U> sites{{
-        {"01_alpine_orogen", "High alpine orogen ridge", {}, 0.0, 85.0, -0.25, 2.2, -0.16, -1.0e9, false},
-        {"02_arid_canyon", "Arid incised canyon escarpment", {}, 0.0, 65.0, -0.26, 2.0, -0.18, -1.0e9, false},
-        {"03_coastal_cliff_dry", "Coastal cliff & drained shelf", {}, 0.0, 55.0, -0.26, 2.0, -0.18, -1.0e9, false},
-        {"04_rolling_hill_rip", "Vegetated soil hillslope (Rip-like)", {}, 0.0, 48.0, -0.22, 1.4, -0.20, -1.0e9, false},
-        {"05_basalt_fault_scarp", "Fractured mafic/fault escarpment", {}, 0.0, 60.0, -0.25, 2.0, -0.18, -1.0e9, false},
-        {"06_rock_province", "Lithified sandstone/karst outcrop", {}, 0.0, 50.0, -0.24, 1.8, -0.16, -1.0e9, false},
+        makeAuditSite("01_alpine_orogen", "High alpine orogen ridge", 85.0, -0.25, 2.2, -0.16),
+        makeAuditSite("02_arid_canyon", "Warm snow-free arid incised canyon", 65.0, -0.26, 2.0, -0.18),
+        makeAuditSite("03_coastal_cliff_dry", "Warm ice-free coastal cliff bordering liquid ocean", 55.0, -0.26, 2.0,
+                      -0.18),
+        makeAuditSite("04_rolling_hill_rip", "Warm vegetated rolling hill (Rip-like)", 48.0, -0.22, 1.4, -0.20),
+        makeAuditSite("05_basalt_fault_scarp", "Warm snow-free fractured mafic/fault escarpment", 60.0, -0.25, 2.0,
+                      -0.18),
+        makeAuditSite("06_rock_province", "Warm snow-free lithified sandstone/karst outcrop", 50.0, -0.24, 1.8, -0.16),
     }};
     const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
     const auto* columns = snapshot.columns();
@@ -103,6 +125,27 @@ struct AuditSite {
         process.drainage.budykoAridityIndex.size() != cellCount) {
         return sites;
     }
+    const bool hasEquilibriumSnow = process.drainage.equilibriumSnowIceFraction.size() == cellCount;
+    const bool hasEquilibriumGlacier = process.drainage.equilibriumGlacierFraction.size() == cellCount;
+    const bool hasColumnSurfaceIce = columns->surfaceIceFraction.size() == cellCount;
+    const bool hasHydrosphereIce = cells.hydrosphere.cellSurfaceIceFraction.size() == cellCount;
+
+    struct SiteCandidate {
+        double score = -1.0e9;
+        glm::dvec3 directionUnit{0.0, 1.0, 0.0};
+        glm::dvec3 oceanNeighborUnit{0.0, 1.0, 0.0};
+        bool hasOceanNeighbor = false;
+        double yawRadians = 0.0;
+        double elevationMeters = 0.0;
+        double temperatureKelvin = 288.0;
+        double snowIceCover = 0.0;
+        double soilMeters = 0.0;
+        double biomass = 0.0;
+        double macroSlope = 0.0;
+        double reliefSlope = 0.0;
+    };
+
+    std::array<std::vector<SiteCandidate>, 6U> candidateLists{};
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& rawDirection = grid.cellDirections[cellIndex];
@@ -123,7 +166,7 @@ struct AuditSite {
         const double elevationMeters = cells.cellElevationsMeters[cellIndex];
         const double gradientEast = static_cast<double>(process.deformation.topographicGradientEast[cellIndex]);
         const double gradientNorth = static_cast<double>(process.deformation.topographicGradientNorth[cellIndex]);
-        const double slope = std::hypot(gradientEast, gradientNorth);
+        const double macroSlope = std::hypot(gradientEast, gradientNorth);
         const double reliefSlope = static_cast<double>(process.cellTopographicReliefSlope[cellIndex]);
         const double aridity = static_cast<double>(process.drainage.budykoAridityIndex[cellIndex]);
         const double discharge = static_cast<double>(process.drainage.runoffDischargeCubicMetersPerSecond[cellIndex]);
@@ -135,13 +178,26 @@ struct AuditSite {
         const double damage = static_cast<double>(columns->brittleDamage[cellIndex]);
         const double basaltMeters = columns->basaltThicknessMeters[cellIndex];
         const double felsicMeters = columns->felsicThicknessMeters[cellIndex];
+        const double equilibriumSnow =
+            hasEquilibriumSnow
+                ? std::clamp(static_cast<double>(process.drainage.equilibriumSnowIceFraction[cellIndex]), 0.0, 1.0)
+                : 0.0;
+        const double equilibriumGlacier =
+            hasEquilibriumGlacier
+                ? std::clamp(static_cast<double>(process.drainage.equilibriumGlacierFraction[cellIndex]), 0.0, 1.0)
+                : 0.0;
+        const double columnIce = hasColumnSurfaceIce
+                                     ? std::clamp(static_cast<double>(columns->surfaceIceFraction[cellIndex]), 0.0, 1.0)
+                                     : 0.0;
+        const double snowIceCover = std::max({equilibriumSnow, equilibriumGlacier, columnIce});
         const double sideLightBonus = 1.0 - std::abs(sunCosine - 0.56);
 
-        // Compute tangent direction roughly facing the steepest uphill neighbor (or across sunlight).
         glm::dvec3 uphillTangent = sunDirectionUnit - unit * sunCosine;
         double bestHeightDelta = 0.0;
         const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
-        bool touchesOcean = false;
+        bool touchesLiquidOcean = false;
+        double deepestLiquidOceanMeters = 0.0;
+        glm::dvec3 oceanNeighborUnit = unit;
         glm::dvec3 landwardTangent = uphillTangent;
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][slot];
@@ -158,8 +214,20 @@ struct AuditSite {
             }
             if (cells.hasAuthoritativeSurfaceWater && cells.hydrosphere.cellWaterDepthMeters[neighborIndex] > 50.0f &&
                 glm::length(deltaTangent) > 1.0e-12) {
-                touchesOcean = true;
-                landwardTangent = -glm::normalize(deltaTangent);
+                const double neighborIce =
+                    hasHydrosphereIce ? static_cast<double>(cells.hydrosphere.cellSurfaceIceFraction[neighborIndex])
+                                      : 0.0;
+                const double neighborTemperatureKelvin = columns->surfaceTemperatureKelvin[neighborIndex];
+                if (neighborIce < 0.05 && neighborTemperatureKelvin > 274.0) {
+                    touchesLiquidOcean = true;
+                    const double neighborDepthMeters =
+                        static_cast<double>(cells.hydrosphere.cellWaterDepthMeters[neighborIndex]);
+                    if (neighborDepthMeters > deepestLiquidOceanMeters) {
+                        deepestLiquidOceanMeters = neighborDepthMeters;
+                        oceanNeighborUnit = neighborUnit;
+                        landwardTangent = -glm::normalize(deltaTangent);
+                    }
+                }
             }
         }
         if (glm::length(uphillTangent) > 1.0e-12) {
@@ -167,53 +235,128 @@ struct AuditSite {
         }
         const double uphillYaw = computeYawFacingDirection(unit, uphillTangent);
 
-        const auto consider = [&](std::size_t siteIndex, double candidateScore, double yaw) {
-            if (candidateScore > sites[siteIndex].score) {
-                sites[siteIndex].score = candidateScore;
-                sites[siteIndex].directionUnit = unit;
-                sites[siteIndex].yawRadians = yaw;
-                sites[siteIndex].found = true;
-            }
+        const auto recordCandidate = [&](std::size_t siteIndex, double candidateScore, double yaw,
+                                         bool withOceanNeighbor = false) {
+            candidateLists[siteIndex].push_back(SiteCandidate{
+                .score = candidateScore,
+                .directionUnit = unit,
+                .oceanNeighborUnit = oceanNeighborUnit,
+                .hasOceanNeighbor = withOceanNeighbor,
+                .yawRadians = yaw,
+                .elevationMeters = elevationMeters,
+                .temperatureKelvin = temperatureKelvin,
+                .snowIceCover = snowIceCover,
+                .soilMeters = soilMeters,
+                .biomass = biomass,
+                .macroSlope = macroSlope,
+                .reliefSlope = reliefSlope,
+            });
         };
 
-        // 1. Alpine Orogen: high steep emergent mountain ridge.
+        // 1. Alpine Orogen: high steep emergent mountain ridge (snow + rocky cliffs expected).
         if (dryLand && elevationMeters > 1200.0) {
             const double alpineScore =
-                elevationMeters * 0.002 + (slope + reliefSlope) * 140.0 + damage * 4.0 + sideLightBonus * 3.0;
-            consider(0U, alpineScore, uphillYaw);
+                elevationMeters * 0.002 + (macroSlope + reliefSlope) * 140.0 + damage * 4.0 + sideLightBonus * 3.0;
+            recordCandidate(0U, alpineScore, uphillYaw);
         }
-        // 2. Arid incised canyon / escarpment.
-        if (dryLand && elevationMeters > 300.0) {
-            const double aridScore = std::min(aridity, 4.0) * 5.0 + std::log10(1.0 + discharge) * 4.5 +
-                                     (slope + reliefSlope) * 90.0 + (coarseMeters + carbonateMeters) * 0.015 +
-                                     sideLightBonus * 3.0;
-            consider(1U, aridScore, uphillYaw);
+        // 2. Arid incised canyon / escarpment: genuinely dry warm snow-free canyon (low biomass).
+        if (dryLand && elevationMeters > 120.0 && temperatureKelvin > 275.0 && snowIceCover < 0.05) {
+            const double strictBonus = (biomass < 0.25 && aridity > 1.2) ? 1000.0 : 0.0;
+            const double aridScore = strictBonus + std::min(aridity, 4.0) * 12.0 + std::log10(1.0 + discharge) * 4.0 +
+                                     (macroSlope + reliefSlope) * 140.0 + (coarseMeters + carbonateMeters) * 0.02 -
+                                     std::min(biomass, 10.0) * 25.0 + sideLightBonus * 3.0;
+            recordCandidate(1U, aridScore, uphillYaw);
         }
-        // 3. Coastal cliff bordering ocean (will be photographed with water OFF + ON!).
-        if (dryLand && touchesOcean && elevationMeters > 30.0) {
+        // 3. Coastal cliff bordering liquid ocean (refined directly onto the physical shoreline edge below!).
+        if (dryLand && touchesLiquidOcean && elevationMeters > 20.0 && temperatureKelvin > 275.0 &&
+            snowIceCover < 0.05) {
             const double coastScore =
-                std::min(elevationMeters, 1500.0) * 0.006 + (slope + reliefSlope) * 160.0 + sideLightBonus * 4.0;
-            consider(2U, coastScore, computeYawFacingDirection(unit, -landwardTangent));
+                std::min(elevationMeters, 1500.0) * 0.006 + (macroSlope + reliefSlope) * 160.0 + sideLightBonus * 4.0;
+            recordCandidate(2U, coastScore, computeYawFacingDirection(unit, -landwardTangent), true);
         }
-        // 4. Vegetated soil-mantled rolling hill (Rip-like temperate hillslope; always pick best available).
-        if (dryLand && elevationMeters > 20.0 && elevationMeters < 1800.0 && temperatureKelvin > 272.0) {
-            const double ripScore = std::min(soilMeters, 1.5) * 14.0 + std::min(biomass, 4.0) * 10.0 +
-                                    (1.0 - std::min(slope * 10.0, 1.0)) * 5.0 + reliefSlope * 30.0 +
-                                    sideLightBonus * 3.0;
-            consider(3U, ripScore, uphillYaw);
+        // 4. Warm ice-free green vegetated rolling hill (Rip-like), preferring real undulating relief over flat plains.
+        if (dryLand && elevationMeters > 5.0 && temperatureKelvin > 278.0 && snowIceCover < 0.05 && biomass > 0.5) {
+            const double ripScore = std::min(biomass, 6.0) * 16.0 + std::min(soilMeters, 1.5) * 20.0 +
+                                    std::min(macroSlope + reliefSlope, 0.08) * 420.0 +
+                                    std::min(temperatureKelvin - 276.0, 18.0) * 1.5 + sideLightBonus * 3.0;
+            recordCandidate(3U, ripScore, uphillYaw);
         }
-        // 5. Fractured basalt / fault escarpment.
-        if (dryLand && damage > 0.05) {
+        // 5. Warm snow-free steep fractured mafic / fault escarpment.
+        if (dryLand && damage > 0.05 && temperatureKelvin > 274.0 && snowIceCover < 0.05) {
             const double basaltRatio = basaltMeters / std::max(basaltMeters + felsicMeters, 1.0);
-            const double faultScore =
-                damage * 25.0 + basaltRatio * 12.0 + (slope + reliefSlope) * 120.0 + sideLightBonus * 3.0;
-            consider(4U, faultScore, uphillYaw);
+            const double faultScore = damage * 28.0 + basaltRatio * 18.0 + (macroSlope + reliefSlope) * 160.0 -
+                                      std::min(biomass, 6.0) * 8.0 + sideLightBonus * 3.0;
+            recordCandidate(4U, faultScore, uphillYaw);
         }
-        // 6. Lithified sandstone / karst rock formation province.
-        if (dryLand && lithification > 0.35 && (coarseMeters > 30.0 || carbonateMeters > 30.0)) {
-            const double provinceScore = lithification * 12.0 + std::min(coarseMeters + carbonateMeters, 300.0) * 0.08 +
-                                         (slope + reliefSlope) * 80.0 + sideLightBonus * 3.0;
-            consider(5U, provinceScore, uphillYaw);
+        // 6. Warm snow-free lithified sandstone / karst rock formation province.
+        if (dryLand && temperatureKelvin > 274.0 && snowIceCover < 0.05 && lithification > 0.25 &&
+            (coarseMeters > 20.0 || carbonateMeters > 20.0)) {
+            const double provinceScore = lithification * 18.0 + std::min(coarseMeters + carbonateMeters, 300.0) * 0.12 +
+                                         (macroSlope + reliefSlope) * 130.0 + sideLightBonus * 3.0;
+            recordCandidate(5U, provinceScore, uphillYaw);
+        }
+    }
+
+    // Greedily pick top distinct sites (>= 8 degrees apart) so every audit shot inspects a genuinely unique province.
+    std::vector<glm::dvec3> chosenDirections;
+    for (std::size_t siteIndex = 0U; siteIndex < sites.size(); ++siteIndex) {
+        auto& list = candidateLists[siteIndex];
+        std::ranges::sort(list, [](const SiteCandidate& first, const SiteCandidate& second) {
+            return first.score > second.score;
+        });
+        for (const SiteCandidate& candidate : list) {
+            bool tooClose = false;
+            for (const glm::dvec3& existing : chosenDirections) {
+                if (glm::dot(existing, candidate.directionUnit) > 0.990) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (tooClose) {
+                continue;
+            }
+            AuditSite& site = sites[siteIndex];
+            site.score = candidate.score;
+            site.directionUnit = candidate.directionUnit;
+            site.yawRadians = candidate.yawRadians;
+            site.elevationMeters = candidate.elevationMeters;
+            site.surfaceTemperatureKelvin = candidate.temperatureKelvin;
+            site.snowIceCover = candidate.snowIceCover;
+            site.soilThicknessMeters = candidate.soilMeters;
+            site.vegetationBiomassKilogramsPerSquareMeter = candidate.biomass;
+            site.macroSlope = candidate.macroSlope;
+            site.reliefSlope = candidate.reliefSlope;
+            site.found = true;
+
+            // Binary-search along the coastal dry->ocean arc so Site 03 stands right above the physical ocean cliff!
+            if (siteIndex == 2U && candidate.hasOceanNeighbor) {
+                double dryFraction = 0.0;
+                double wetFraction = 1.0;
+                std::uint32_t hint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+                for (int iteration = 0; iteration < 14; ++iteration) {
+                    const double middleFraction = 0.5 * (dryFraction + wetFraction);
+                    const glm::dvec3 probeDirection = glm::normalize(candidate.directionUnit * (1.0 - middleFraction) +
+                                                                     candidate.oceanNeighborUnit * middleFraction);
+                    double sampledElevation = 0.0;
+                    const auto sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+                        cells, probeDirection, hint, &sampledElevation);
+                    if (sample.oceanSurfaceDecomposition.hasWater) {
+                        wetFraction = middleFraction;
+                    } else {
+                        dryFraction = middleFraction;
+                    }
+                }
+                const double cliffFraction = std::max(0.0, dryFraction - 0.0025);
+                site.directionUnit = glm::normalize(candidate.directionUnit * (1.0 - cliffFraction) +
+                                                    candidate.oceanNeighborUnit * cliffFraction);
+                const glm::dvec3 seawardTangent =
+                    glm::normalize((candidate.oceanNeighborUnit - site.directionUnit) -
+                                   site.directionUnit *
+                                       glm::dot(candidate.oceanNeighborUnit - site.directionUnit, site.directionUnit));
+                site.yawRadians = computeYawFacingDirection(site.directionUnit, seawardTangent);
+            }
+            chosenDirections.push_back(site.directionUnit);
+            break;
         }
     }
     return sites;
@@ -287,8 +430,14 @@ bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
             std::fprintf(stderr, "[terrain-visual-audit] Site %s not found on Earth!\n", site.identifier);
             continue;
         }
-        const auto geo = simulation::sphere::computeGeographicCoordinatesDegrees(
+        const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
             {site.directionUnit.x, site.directionUnit.y, site.directionUnit.z});
+        std::printf("[terrain-visual-audit] site %-22s (%.2f deg, %.2f deg) | elev=%.1f m T=%.1f K snow=%.2f "
+                    "soil=%.2f m biomass=%.2f kg/m2 slope=%.4f reliefSlope=%.4f | %s\n",
+                    site.identifier, geographicCoordinates.latitudeDegrees, geographicCoordinates.longitudeDegrees,
+                    site.elevationMeters, site.surfaceTemperatureKelvin, site.snowIceCover, site.soilThicknessMeters,
+                    site.vegetationBiomassKilogramsPerSquareMeter, site.macroSlope, site.reliefSlope, site.description);
+        std::fflush(stdout);
         const core::Vector3Double targetDirection{site.directionUnit.x, site.directionUnit.y, site.directionUnit.z};
 
         auto capturePose = [&](bool flying, double altitudeMeters, double pitchRadians, bool waterVisible,
@@ -326,9 +475,10 @@ bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
                 const double framesPerSecond = medianMilliseconds > 0.0 ? (1000.0 / medianMilliseconds) : 0.0;
                 std::printf("[terrain-visual-audit] %-22s (%.2f deg, %.2f deg) %-8s | median=%.2f ms (%.1f FPS) "
                             "| chunks=%zu hf=%u | %s\n",
-                            site.identifier, geo.latitudeDegrees, geo.longitudeDegrees, suffix.c_str(),
-                            medianMilliseconds, framesPerSecond, scene.planet.surfaceVisibleChunkCount(),
-                            scene.planet.surfaceHeightfieldChunkCount(), site.description);
+                            site.identifier, geographicCoordinates.latitudeDegrees,
+                            geographicCoordinates.longitudeDegrees, suffix.c_str(), medianMilliseconds, framesPerSecond,
+                            scene.planet.surfaceVisibleChunkCount(), scene.planet.surfaceHeightfieldChunkCount(),
+                            site.description);
             }
         };
 

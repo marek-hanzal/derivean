@@ -35,10 +35,10 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{14.5, 15.0, planetSeed ^ 0x61C8864680B583EBULL, 1.85, 0.55,
-                                              planetSeed ^ 0x9E3779B97F4A7C15ULL, 56.0,
-                                              planetSeed ^ 0x3C6EF372FE94F82BULL, 0.30, 0.44, 0.50},
-        inactiveDistanceMeters, 0.10, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        RockFormationLatticeCellConfiguration{22.0, 23.0, planetSeed ^ 0x61C8864680B583EBULL, 2.40, 0.65,
+                                              planetSeed ^ 0x9E3779B97F4A7C15ULL, 95.0,
+                                              planetSeed ^ 0x3C6EF372FE94F82BULL, 0.06, 0.42, 0.46},
+        inactiveDistanceMeters, 0.16, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const auto hashUnit = [&cell](std::uint64_t multiplier) noexcept {
                 return rockFormationCellUnit(cell, multiplier);
             };
@@ -53,11 +53,11 @@ namespace derivean::engine::surfaceRockFormations::detail {
             }
 
             const double emergenceScale = 0.42 + 0.58 * emergenceFraction;
-            const double baseHalfStrikeMeters = (3.90 + 2.55 * hashUnit(0x9E3779B97F4A7C15ULL)) * emergenceScale;
-            const double baseHalfCrossMeters = (2.75 + 1.95 * hashUnit(0xBF58476D1CE4E5B9ULL)) * emergenceScale;
-            if (std::max(std::abs(cell.localStrikeMeters) - (baseHalfStrikeMeters + 1.70),
-                         std::abs(cell.localCrossMeters) - (baseHalfCrossMeters * 1.18 + 1.70)) >=
-                cell.currentMinimumDistanceMeters + 0.14) {
+            const double baseHalfStrikeMeters = (5.50 + 5.50 * hashUnit(0x9E3779B97F4A7C15ULL)) * emergenceScale;
+            const double baseHalfCrossMeters = (2.00 + 1.80 * hashUnit(0xBF58476D1CE4E5B9ULL)) * emergenceScale;
+            if (std::max(std::abs(cell.localStrikeMeters) - (baseHalfStrikeMeters + 1.85),
+                         std::abs(cell.localCrossMeters) - (baseHalfCrossMeters * 1.22 + 1.85)) >=
+                cell.currentMinimumDistanceMeters + 0.18) {
                 return inactiveDistanceMeters;
             }
             const std::uint64_t cellHash = cell.cellHash;
@@ -75,29 +75,28 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 aboveRootMask * evaluateSteppedStrataOffsetMeters(
                                     elevationMeters, 3.20, hashUnit(0x94D049BB133111EBULL) * 6.0, 0.14, cellHash);
 
-            const double firstAngleRadians = (0.14 + 0.16 * hashUnit(0x517CC1B727220A95ULL)) * std::numbers::pi;
-            const double secondAngleRadians = (0.68 + 0.16 * hashUnit(0x100000001B3ULL)) * std::numbers::pi;
+            const double firstAngleRadians = (0.12 + 0.14 * hashUnit(0x517CC1B727220A95ULL)) * std::numbers::pi;
+            const double secondAngleRadians = (0.72 + 0.14 * hashUnit(0x100000001B3ULL)) * std::numbers::pi;
             const double finHalfStrikeMeters =
-                baseHalfStrikeMeters * (1.0 - 0.18 * heightFraction) + rootFlareMeters + jointStepMeters;
+                baseHalfStrikeMeters * (1.0 - 0.22 * heightFraction) + rootFlareMeters + jointStepMeters;
             const double finHalfCrossMeters =
-                baseHalfCrossMeters * (1.0 - 0.36 * heightFraction) + rootFlareMeters + jointStepMeters;
+                baseHalfCrossMeters * (1.0 - 0.42 * heightFraction) + rootFlareMeters + jointStepMeters;
             const double prismDistance = evaluateFacetedCleavagePrismDistanceMeters(
                 localStrike, localCross, finHalfStrikeMeters, finHalfCrossMeters, std::cos(firstAngleRadians),
                 std::sin(firstAngleRadians), 0.78 + 0.14 * hashUnit(0xC6A4A7935BD1E995ULL),
                 std::cos(secondAngleRadians), std::sin(secondAngleRadians),
                 0.78 + 0.14 * hashUnit(0x7F4A7C159E3779B9ULL), 0.06);
 
-            // Two intersecting pitched cleavage roofs carve jagged granite arêtes and faceted pyramidal shoulders.
-            const double ridgeTiltOneRadians = (0.17 + 0.10 * hashUnit(0x5A5A0F0FULL)) * std::numbers::pi;
-            const double ridgeTiltTwoRadians = (0.14 + 0.09 * hashUnit(0x3C3CA5A5ULL)) * std::numbers::pi;
-            const double primaryRidgeAngle = (0.42 + 0.16 * hashUnit(0xA5A5F00DULL)) * std::numbers::pi;
-            const double secondaryRidgeAngle = (0.04 + 0.14 * hashUnit(0xDEADBEEFULL)) * std::numbers::pi;
+            // Steeply pitched intersecting cleavage planes sculpt knife-edge mountain horns and arête fins.
+            const double ridgeTiltOneRadians = (0.18 + 0.16 * hashUnit(0x5A5A0F0FULL)) * std::numbers::pi;
+            const double ridgeTiltTwoRadians = (0.18 + 0.14 * hashUnit(0x3C3CA5A5ULL)) * std::numbers::pi;
+            const double primaryRidgeAngle = (0.44 + 0.12 * hashUnit(0xA5A5F00DULL)) * std::numbers::pi;
+            const double secondaryRidgeAngle = (0.04 + 0.12 * hashUnit(0xDEADBEEFULL)) * std::numbers::pi;
             const double primaryRidgePlane = evaluatePitchedRidgeCleavageDistanceMeters(
-                localStrike, localCross, heightAboveFloorMeters, emergedHeightMeters + 0.65,
-                std::cos(primaryRidgeAngle), std::sin(primaryRidgeAngle), std::sin(ridgeTiltOneRadians),
-                std::cos(ridgeTiltOneRadians));
+                localStrike, localCross, heightAboveFloorMeters, emergedHeightMeters, std::cos(primaryRidgeAngle),
+                std::sin(primaryRidgeAngle), std::sin(ridgeTiltOneRadians), std::cos(ridgeTiltOneRadians));
             const double secondaryRidgePlane = evaluatePitchedRidgeCleavageDistanceMeters(
-                localStrike, localCross, heightAboveFloorMeters, emergedHeightMeters + 1.05,
+                localStrike, localCross, heightAboveFloorMeters, emergedHeightMeters + 0.35,
                 std::cos(secondaryRidgeAngle), std::sin(secondaryRidgeAngle), std::sin(ridgeTiltTwoRadians),
                 std::cos(ridgeTiltTwoRadians));
             const double roofEnvelope = smoothMaximumMeters(
@@ -105,22 +104,23 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 smoothMaximumMeters(primaryRidgePlane, secondaryRidgePlane, 0.06), 0.07);
             double cragDistance = smoothMaximumMeters(prismDistance, roofEnvelope, 0.07);
 
-            // Stepped lower granite shoulder buttress broadens tall crag silhouettes cleanly into the hillside.
+            // Stepped lower granite shoulder buttress broadens tall arête spurs cleanly into the steep cliff face.
             if (rawCragHeightMeters > 6.5) {
                 const double shoulderHeightMeters = emergedHeightMeters * (0.44 + 0.14 * hashUnit(0xCAFEBABEULL));
                 const double shoulderPrism = evaluateFacetedCleavagePrismDistanceMeters(
-                    localStrike, localCross, baseHalfStrikeMeters * 0.72 + rootFlareMeters,
-                    baseHalfCrossMeters * 1.18 + rootFlareMeters, std::cos(secondAngleRadians),
+                    localStrike, localCross, baseHalfStrikeMeters * 0.78 + rootFlareMeters,
+                    baseHalfCrossMeters * 1.22 + rootFlareMeters, std::cos(secondAngleRadians),
                     std::sin(secondAngleRadians), 0.80, std::cos(firstAngleRadians), std::sin(firstAngleRadians), 0.84,
                     0.07);
                 const double shoulderRoof = evaluatePitchedRidgeCleavageDistanceMeters(
-                    localStrike, localCross, heightAboveFloorMeters, shoulderHeightMeters + 0.45,
-                    std::cos(secondaryRidgeAngle), std::sin(secondaryRidgeAngle), 0.44, 0.8979977728257459);
+                    localStrike, localCross, heightAboveFloorMeters, shoulderHeightMeters,
+                    std::cos(secondaryRidgeAngle), std::sin(secondaryRidgeAngle), 0.5877852522924731,
+                    0.8090169943749475);
                 const double shoulderVertical = std::max(heightAboveFloorMeters - shoulderHeightMeters,
                                                          burialFloorElevationMeters - elevationMeters);
                 const double shoulderDistance =
                     smoothMaximumMeters(shoulderPrism, smoothMaximumMeters(shoulderVertical, shoulderRoof, 0.06), 0.07);
-                cragDistance = smoothMinimumMeters(cragDistance, shoulderDistance, 0.10);
+                cragDistance = smoothMinimumMeters(cragDistance, shoulderDistance, 0.12);
             }
 
             // Crisp vertical dihedral joint crack on taller alpine fins (active strictly above the flared root).

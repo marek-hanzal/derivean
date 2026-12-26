@@ -25,7 +25,7 @@ inline constexpr double rockFormationLevelOfDetailTwoCellSpacingMeters = 2.0;
 inline constexpr std::uint32_t rockFormationLevelOfDetailTwoInteriorCellsPerSide = 8U;
 inline constexpr double rockFormationLevelOfDetailTwoMaximumDistanceMeters = 320.0;
 
-inline constexpr double rockFormationBaseBurialMeters = 2.4;
+inline constexpr double rockFormationBaseBurialMeters = 4.5;
 inline constexpr double rockFormationMaximumHeightMeters = 30.0;
 inline constexpr double rockFormationVerticalGridMarginMeters = 2.0;
 inline constexpr std::uint32_t rockFormationMaximumVerticalCells = 256U;

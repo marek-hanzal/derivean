@@ -15,7 +15,7 @@ namespace {
 struct HorizonDirectionStep {
     int offsetX = 0;
     int offsetY = 0;
-    float inverseDistance = 1.0f;
+    float inverseSoftDistance = 1.0f;
 };
 
 [[nodiscard]] std::vector<float> normalizeReliefHeights(const SurfaceDetailHeightField& field) {
@@ -78,7 +78,7 @@ struct HorizonDirectionStep {
     return static_cast<float>(sum / static_cast<double>(std::max<std::size_t>(values.size(), 1U)));
 }
 
-[[nodiscard]] std::array<std::array<HorizonDirectionStep, 10U>, 8U> buildHorizonDirectionTable() noexcept {
+[[nodiscard]] std::array<std::array<HorizonDirectionStep, 8U>, 8U> buildHorizonDirectionTable() noexcept {
     constexpr std::array<std::array<int, 2U>, 8U> compassDirections{{
         {1, 0},
         {-1, 0},
@@ -89,18 +89,20 @@ struct HorizonDirectionStep {
         {1, -1},
         {-1, 1},
     }};
-    constexpr std::array<int, 10U> sampleRadii{1, 2, 3, 4, 6, 8, 11, 15, 20, 26};
-    std::array<std::array<HorizonDirectionStep, 10U>, 8U> table{};
+    // Softened radius denominator prevents single-texel gradient spikes from drawing dark outlines on gentle slopes.
+    constexpr std::array<int, 8U> sampleRadii{1, 2, 3, 5, 8, 12, 17, 24};
+    constexpr float distanceSofteningTexels = 0.50f;
+    std::array<std::array<HorizonDirectionStep, 8U>, 8U> table{};
     for (std::size_t directionIndex = 0U; directionIndex < 8U; ++directionIndex) {
         const int unitX = compassDirections[directionIndex][0U];
         const int unitY = compassDirections[directionIndex][1U];
         const float stepLengthScale = (unitX != 0 && unitY != 0) ? 1.41421356f : 1.0f;
-        for (std::size_t radiusIndex = 0U; radiusIndex < 10U; ++radiusIndex) {
+        for (std::size_t radiusIndex = 0U; radiusIndex < 8U; ++radiusIndex) {
             const int radius = sampleRadii[radiusIndex];
             table[directionIndex][radiusIndex] = HorizonDirectionStep{
                 unitX * radius,
                 unitY * radius,
-                1.0f / (static_cast<float>(radius) * stepLengthScale),
+                1.0f / (static_cast<float>(radius) * stepLengthScale + distanceSofteningTexels),
             };
         }
     }
@@ -129,6 +131,13 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
         const std::uint32_t wrappedY = static_cast<std::uint32_t>(sampleY) & maskY;
         return normalizedHeights[static_cast<std::size_t>(wrappedY) * widthTexels + wrappedX];
     };
+
+    // Horizon-based ambient occlusion (Bavoil & Sainz 2008) with diffuse multi-bounce sky/rock interreflection
+    // keeps open faces luminous, concave hollows softly sculpted, and deepest genuine crevices down to ~0.24-0.32.
+    constexpr float multiBounceAmbientFloor = 0.24f;
+    constexpr float multiBounceDirectSpan = 1.0f - multiBounceAmbientFloor;
+    constexpr float multiBounceMidtoneLift = 0.22f;
+    constexpr float tangentSelfOcclusionBias = 0.03f;
 
     for (std::uint32_t rowY = 0U; rowY < heightTexels; ++rowY) {
         const int integerY = static_cast<int>(rowY);
@@ -168,7 +177,7 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
                  sampleHeightAt(integerX - 2, integerY + 2) + sampleHeightAt(integerX + 2, integerY + 2)) *
                 0.125f;
             const float convexity = (centerHeight - meanRingOne) * 0.58f + (centerHeight - meanRingThree) * 0.42f;
-            const float ridgeGate = smoothstepRange(-0.012f, 0.012f, convexity);
+            const float ridgeGate = smoothstepRange(-0.010f, 0.014f, convexity);
             const float edgeWear = std::clamp(std::max(0.0f, convexity) * field.curvatureEdgeWearScale +
                                                   field.extraEdgeWearValues[texelIndex] * ridgeGate,
                                               0.0f, 1.0f);
@@ -178,20 +187,27 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
                 const float rawTangentSlope =
                     (derivativeX * directionUnitX[directionIndex] + derivativeY * directionUnitY[directionIndex]) *
                     field.horizonHeightScaleTexels;
-                const float dampedTangentSlope = std::clamp(rawTangentSlope * 0.50f, -1.6f, 1.6f);
-                float maximumHorizonSlope = dampedTangentSlope;
+                const float tangentBaseline =
+                    std::clamp(rawTangentSlope * 0.92f, -2.5f, 2.5f) + tangentSelfOcclusionBias;
+                float maximumHorizonSlope = tangentBaseline;
                 for (const HorizonDirectionStep& step : horizonTable[directionIndex]) {
                     const float neighborHeight = sampleHeightAt(integerX + step.offsetX, integerY + step.offsetY);
                     const float candidateSlope =
-                        (neighborHeight - centerHeight) * field.horizonHeightScaleTexels * step.inverseDistance;
+                        (neighborHeight - centerHeight) * field.horizonHeightScaleTexels * step.inverseSoftDistance;
                     maximumHorizonSlope = std::max(maximumHorizonSlope, candidateSlope);
                 }
-                const float excessSlope = std::max(0.0f, maximumHorizonSlope - dampedTangentSlope);
-                const float denominator = (1.0f + maximumHorizonSlope * maximumHorizonSlope) *
-                                          (1.0f + dampedTangentSlope * dampedTangentSlope);
-                visibilitySum += 1.0f - (excessSlope * excessSlope) / denominator;
+                const float excessSlope = std::max(0.0f, maximumHorizonSlope - tangentBaseline);
+                const float sineDifference =
+                    excessSlope / std::sqrt((1.0f + maximumHorizonSlope * maximumHorizonSlope) *
+                                            (1.0f + tangentBaseline * tangentBaseline));
+                visibilitySum += 1.0f - sineDifference;
             }
-            const float combinedOcclusion = visibilitySum * 0.125f * field.extraCreviceOcclusionValues[texelIndex];
+            const float rawHorizonVisibility = std::clamp(visibilitySum * 0.125f, 0.0f, 1.0f);
+            const float interreflectedVisibility =
+                rawHorizonVisibility + multiBounceMidtoneLift * rawHorizonVisibility * (1.0f - rawHorizonVisibility);
+            const float bouncedHorizonVisibility =
+                multiBounceAmbientFloor + multiBounceDirectSpan * interreflectedVisibility;
+            const float combinedOcclusion = bouncedHorizonVisibility * field.extraCreviceOcclusionValues[texelIndex];
 
             BakedSurfaceDetailTexel texel{};
             texel.normalX = scaledSlopeX * inverseNormalLength;
