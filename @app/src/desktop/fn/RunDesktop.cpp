@@ -161,21 +161,23 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         const bool completedMapReady = scene.planet.hasCompletedMapPreparation();
-        auto current = scene.planet.read();
         DesktopFramePacingDecision pacing{};
-        if (window) {
-            pacing = evaluateDesktopFramePacing(
-                scene.prepared.get(), current, scene.planet.view(), scene.planet.fastGenerationMode(),
-                scene.planet.surfaceState().surfaceRevision, scene.planet.inspectorVisible(), completedMapReady,
-                hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock, lastRunningSnapshotRedrawClock,
-                hasLastRunningSnapshotRedraw);
-            if (pacing.shouldRedraw) {
-                redraw = true;
+        {
+            auto current = scene.planet.read();
+            if (window) {
+                pacing = evaluateDesktopFramePacing(
+                    scene.prepared.get(), current, scene.planet.view(), scene.planet.fastGenerationMode(),
+                    scene.planet.surfaceState().surfaceRevision, scene.planet.inspectorVisible(), completedMapReady,
+                    hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock,
+                    lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw);
+                if (pacing.shouldRedraw) {
+                    redraw = true;
+                }
             }
-        }
-        if (current.snapshot && current.snapshot.use_count() == 1 &&
-            (!scene.prepared || current.snapshot != scene.prepared->status.snapshot)) {
-            scene.planet.retireOffMainThread(std::move(current.snapshot));
+            if (current.snapshot && current.snapshot.use_count() == 1 &&
+                (!scene.prepared || current.snapshot != scene.prepared->status.snapshot)) {
+                scene.planet.retireOffMainThread(std::move(current.snapshot));
+            }
         }
 
         if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
