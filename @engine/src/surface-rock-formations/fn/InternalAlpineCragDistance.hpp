@@ -16,7 +16,7 @@
 namespace derivean::engine::surfaceRockFormations::detail {
 
 // Angular strike-aligned alpine crystalline crags, granite/gneiss cliff fins, dihedral shoulders, and deeply grounded
-// ridge buttresses emerging from steep alpine slopes and glacial cirques (Selby 1993; Twidale 2002).
+// ridge buttresses emerging from steep alpine slopes and glacial cirques (Selby 1993; Twidale 1982).
 [[nodiscard]] inline double evaluateAlpineCragDistanceMeters(glm::dvec2 chartPositionMeters, double elevationMeters,
                                                              double localFloorElevationMeters,
                                                              const RockFormationProvinceWeights& provinceWeights,

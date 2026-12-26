@@ -16,7 +16,7 @@
 namespace derivean::engine::surfaceRockFormations::detail {
 
 // Sparse, low, broad asymmetric slanted bedrock outcrops (1.0-3.2 m high, 8-16 m wide) dipping organically out of
-// bare rocky hillslopes like exposed sedimentary/metamorphic strata rather than symmetric mounds (Twidale 2002;
+// bare rocky hillslopes like exposed sedimentary/metamorphic strata rather than symmetric mounds (Twidale 1982;
 // Selby 1993).
 [[nodiscard]] inline double evaluateBedrockOutcropTorDistanceMeters(glm::dvec2 chartPositionMeters,
                                                                     double elevationMeters,

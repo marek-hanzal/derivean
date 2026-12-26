@@ -9,7 +9,7 @@ namespace derivean::engine::surfaceRockFormations {
 // cleavage crease threshold, and cache budgets. Geomorphic activation thresholds follow Bruthans et al. (2014, Nature
 // Geoscience 7:597-601), Young, Wray and Young (2009, Sandstone Landforms), Ford and Williams (2007, Karst
 // Hydrogeology and Geomorphology), Sunamura (1992, Geomorphology of Rocky Coasts), Trenhaile (2015, Earth-Science
-// Reviews 150:285-304), Selby (1993, Hillslope Materials and Processes), and Twidale (2002, Granite Landforms).
+// Reviews 150:285-304), Selby (1993, Hillslope Materials and Processes), and Twidale (1982, Granite Landforms).
 inline constexpr double rockFormationTileSizeMeters = 16.0;
 inline constexpr std::uint32_t rockFormationHorizontalGhostCellMargin = 1U;
 
@@ -107,7 +107,7 @@ inline constexpr double seaCliffMinimumHeightMeters = 10.0;
 inline constexpr double seaCliffMaximumHeightMeters = 22.0;
 
 // Universal steep/rocky structural regimes: alpine crystalline crags, stratified canyon/volcanic/fault escarpment
-// ledges, and grounded rocky hillslope outcrops/tors (Selby 1993; Twidale 2002).
+// ledges, and grounded rocky hillslope outcrops/tors (Selby 1993; Twidale 1982).
 inline constexpr double terrestrialSubaerialHeightLowerMeters = 1.0;
 inline constexpr double terrestrialSubaerialHeightUpperMeters = 5.0;
 
