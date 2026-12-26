@@ -1,9 +1,11 @@
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
+#include "surface-explorer/fn/NearFieldVolumetricAimRaycast.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
@@ -91,8 +93,29 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
         return std::nullopt;
     }
 
-    const double startDistanceMeters = std::max(minimumRayDistanceMeters, nearDistanceMeters);
+    double startDistanceMeters = std::max(minimumRayDistanceMeters, nearDistanceMeters);
     const double endDistanceMeters = std::min(farDistanceMeters, startDistanceMeters + maximumRayMarchSpanMeters);
+    if (relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells) &&
+        relief->planetaryCells->processFields.valid && !relief->planetaryCells->hasAuthoritativeMoltenSurface) {
+        const double nearFieldStartMeters =
+            std::max(detail::nearFieldVolumetricMinimumRayDistanceMeters, nearDistanceMeters);
+        const double nearFieldEndMeters =
+            std::min(farDistanceMeters, detail::nearFieldVolumetricMaximumRayDistanceMeters);
+        if (nearFieldStartMeters <= nearFieldEndMeters) {
+            if (const auto volumetricHit = detail::resolveNearFieldVolumetricAimHit(
+                    explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit, eyeElevationMeters,
+                    nearFieldStartMeters, nearFieldEndMeters)) {
+                return finalizeVolumetricSurfaceAimTeleportDestination(
+                    explorer, relief, radiusMeters, volumetricHit->hitDirectionUnit,
+                    volumetricHit->walkTargetDirectionUnit, volumetricHit->hitSurfaceElevationMeters,
+                    volumetricHit->walkTargetFeetElevationMeters, volumetricHit->rayHitDistanceMeters);
+            }
+            startDistanceMeters = std::max(startDistanceMeters, nearFieldEndMeters);
+            if (startDistanceMeters >= endDistanceMeters) {
+                return std::nullopt;
+            }
+        }
+    }
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     const auto evaluateRaySample = [&](double distanceMeters) noexcept -> RayMarchSample {
         const double deltaRadiusSquared = eyeElevationMeters * (2.0 * radiusMeters + eyeElevationMeters) +

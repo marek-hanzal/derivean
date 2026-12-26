@@ -10,6 +10,7 @@ struct SurfacePlayerCollisionResult {
     bool onGround = false;
     bool startedOnGround = false;
     double impactSpeedMetersPerSecond = 0.0;
+    bool hitCeiling = false;
 };
 
 } // namespace derivean::engine::surfaceExplorer

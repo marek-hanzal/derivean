@@ -2,6 +2,7 @@
 
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/VolumetricAimTeleportTests.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
@@ -212,6 +213,10 @@ bool checkSurfaceAimTeleport() {
                      "targetFeet=%.3f)\n",
                      steepCenterGroundMeters, steepFootprintMaximumMeters,
                      steepCliffDestination->targetFeetElevationMeters);
+        return false;
+    }
+
+    if (!checkVolumetricNearFieldSurfaceAimTeleport()) {
         return false;
     }
 
