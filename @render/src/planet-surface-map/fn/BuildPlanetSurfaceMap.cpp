@@ -55,7 +55,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->grid = relief.grid;
     surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(relief.grid);
     surfaceMap->authoritativeRelief = extractedShared;
-    surfaceMap->hasFullProcessRelief = relief.processFields.valid;
+    surfaceMap->hasFullProcessRelief = relief.processFields.valid && extracted.hasImpactSpatialIndex;
     surfaceMap->visualRevision = columns.revision;
     surfaceMap->meanSurfaceRadiusMeters = relief.referenceRadiusMeters;
     populatePlanetElevationDatumAndBounds(extracted, *surfaceMap);

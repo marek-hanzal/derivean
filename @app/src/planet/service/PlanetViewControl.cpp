@@ -7,6 +7,29 @@
 #include <utility>
 
 namespace derivean::application {
+namespace {
+
+[[nodiscard]] PlanetControl::Result commitSelectionResult(
+    PlanetViewportState& viewport, PlanetPresentationState& presentation,
+    std::expected<engine::planetView::Selection, std::string> selected) {
+    if (!selected) {
+        return std::unexpected(std::move(selected.error()));
+    }
+    viewport.view.selection = *selected;
+    presentation.prepared.reset();
+    return {};
+}
+
+[[nodiscard]] bool resolveSelectionProcessReliefFlag(PlanetMapCacheState& mapCache,
+                                                     const engine::planetRun::Status& status) {
+    const bool includeFullProcessRelief = !engine::planetRun::isActivePlanetRunPhase(status.phase);
+    if (includeFullProcessRelief) {
+        ensureActiveSelectionRelief(mapCache, *status.snapshot);
+    }
+    return includeFullProcessRelief;
+}
+
+} // namespace
 
 PlanetControl::Result PlanetControl::rotate(double deltaHorizontalRadians, double deltaVerticalRadians) {
     const bool savedOrbitalFlatMap = viewport_.view.flatMap;
@@ -135,18 +158,21 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
     if (!status.snapshot || !viewport_.view.selection) {
         return std::unexpected("Select a location on the planet first.");
     }
-    const bool includeFullProcessRelief = status.phase != engine::planetRun::Phase::running;
-    if (includeFullProcessRelief) {
-        ensureActiveSelectionRelief(mapCache_, *status.snapshot);
+    const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
+    return commitSelectionResult(viewport_, presentation_,
+                                 engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection,
+                                                                   depthMeters, includeFullProcessRelief));
+}
+
+PlanetControl::Result PlanetControl::selectCenter() {
+    const auto status = read();
+    if (!status.snapshot || !viewport_.view.selection) {
+        return std::unexpected("Select a site on the planet first.");
     }
-    auto selected = engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection, depthMeters,
-                                                      includeFullProcessRelief);
-    if (!selected) {
-        return std::unexpected(std::move(selected.error()));
-    }
-    viewport_.view.selection = *selected;
-    presentation_.prepared.reset();
-    return {};
+    const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
+    return commitSelectionResult(
+        viewport_, presentation_,
+        engine::planetView::selectAtCenter(*status.snapshot, *viewport_.view.selection, includeFullProcessRelief));
 }
 
 PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double positionMeters) {
@@ -154,17 +180,10 @@ PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double position
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
     }
-    const bool includeFullProcessRelief = status.phase != engine::planetRun::Phase::running;
-    if (includeFullProcessRelief) {
-        ensureActiveSelectionRelief(mapCache_, *status.snapshot);
-    }
-    auto selected = engine::planetView::selectAtPosition(*status.snapshot, positionMeters, includeFullProcessRelief);
-    if (!selected) {
-        return std::unexpected(std::move(selected.error()));
-    }
-    viewport_.view.selection = *selected;
-    presentation_.prepared.reset();
-    return {};
+    const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
+    return commitSelectionResult(
+        viewport_, presentation_,
+        engine::planetView::selectAtPosition(*status.snapshot, positionMeters, includeFullProcessRelief));
 }
 
 PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double normalizedVertical) {
@@ -172,21 +191,14 @@ PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double no
     if (!status.snapshot) {
         return std::unexpected("No planet on screen.");
     }
-    const bool includeFullProcessRelief = status.phase != engine::planetRun::Phase::running;
-    if (includeFullProcessRelief) {
-        ensureActiveSelectionRelief(mapCache_, *status.snapshot);
-    }
+    const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
     const double aspect = presentation_.prepared ? presentation_.prepared->aspectRatio : currentViewportAspectRatio();
     auto effectiveView = viewport_.view;
     effectiveView.flatMap = isFlatMapActive();
-    auto selected = engine::planetView::pickScreen(*status.snapshot, effectiveView, aspect, normalizedHorizontal,
-                                                   normalizedVertical, includeFullProcessRelief);
-    if (!selected) {
-        return std::unexpected(std::move(selected.error()));
-    }
-    viewport_.view.selection = *selected;
-    presentation_.prepared.reset();
-    return {};
+    return commitSelectionResult(viewport_, presentation_,
+                                 engine::planetView::pickScreen(*status.snapshot, effectiveView, aspect,
+                                                                normalizedHorizontal, normalizedVertical,
+                                                                includeFullProcessRelief));
 }
 
 PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertical) {

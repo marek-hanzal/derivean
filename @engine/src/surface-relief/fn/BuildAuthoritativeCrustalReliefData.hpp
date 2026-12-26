@@ -16,6 +16,7 @@ namespace derivean::engine::surfaceExplorer {
 struct AuthoritativeCrustalReliefData {
     PlanetarySurfaceRelief relief{};
     bool hasAnyPartialMelt = false;
+    bool hasImpactSpatialIndex = false;
 };
 
 [[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(

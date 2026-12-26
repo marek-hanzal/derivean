@@ -54,11 +54,12 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     if (mapCache.mapPreparationWorker) {
         std::uint64_t completedRevision = 0U;
         std::uint64_t completedPublicationSerial = 0U;
+        std::uint64_t completedPointOfInterestRevision = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
         if (mapCache.mapPreparationWorker->pollCompleted(status.runIdentity, completedRevision,
                                                          completedPublicationSerial, completedSurfaceMap,
-                                                         completedCatalog) &&
+                                                         completedCatalog, completedPointOfInterestRevision) &&
             (!mapCache.surfaceMap || completedRevision > mapCache.mapRevision ||
              (completedRevision == mapCache.mapRevision &&
               completedPublicationSerial > mapCache.mapPublicationSerial))) {
@@ -73,20 +74,23 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
                 mapCache.selectionReliefRunIdentity = 0U;
                 mapCache.selectionReliefRevision = 0U;
             }
-            if (completedCatalog && completedCatalog != mapCache.pointOfInterestCatalog) {
+            if (completedCatalog && (completedCatalog != mapCache.pointOfInterestCatalog ||
+                                     mapCache.pointOfInterestRunIdentity != status.runIdentity ||
+                                     mapCache.pointOfInterestRevision != completedPointOfInterestRevision)) {
                 mapCache.pointOfInterestCatalog = std::move(completedCatalog);
                 mapCache.pointOfInterestRunIdentity = status.runIdentity;
-                mapCache.pointOfInterestRevision = completedRevision;
+                mapCache.pointOfInterestRevision = completedPointOfInterestRevision;
             }
         }
     }
     const auto activeOverlayMode = engine::planetView::toOverlayMode(view.layer);
-    const bool isLiveStepping = status.phase == engine::planetRun::Phase::running;
+    const bool isLiveStepping = engine::planetRun::isActivePlanetRunPhase(status.phase);
     const bool requireFullProcessRelief =
         !isLiveStepping || render::world::overlayRequiresFullProcessRelief(activeOverlayMode, view.vectorOverlay);
     const bool activeMapViewReady =
-        mapCache.surfaceMap && render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode,
-                                                                          view.vectorOverlay, requireFullProcessRelief);
+        mapCache.surfaceMap && (isLiveStepping || mapCache.surfaceMap->allDiagnosticLayersBuilt) &&
+        render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode, view.vectorOverlay,
+                                                   requireFullProcessRelief);
     const bool needsPointsOfInterestNow =
         !isLiveStepping && (mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                             mapCache.pointOfInterestRevision != revision || !mapCache.pointOfInterestCatalog);

@@ -6,6 +6,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
+#include "surface-relief/fn/InternalFastOrbitalLiveMoisture.hpp"
 #include "surface-relief/fn/PopulateColumnLithologyProcessFields.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
@@ -20,11 +21,11 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 // Evaluates a fast, zero-PDE per-column orbital diffuse albedo directly from committed PlanetColumns state
 // (basalt/felsic/iron crust, crust age, clastics, carbonate, biogenic reefs, evaporites, volcanic edifices,
-// pedogenic soil, terrestrial vegetation biomass, and polar snowpack) during live Deep-Time playback.
+// pedogenic soil, terrestrial vegetation biomass, and moisture-gated polar snowpack) during live Deep-Time playback.
 [[nodiscard]] inline glm::vec3 evaluateFastOrbitalLiveColumnAlbedoRgb(
     const simulation::planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double cellAreaSquareMeters,
     double waterDepthMeters, double surfaceTemperatureKelvin, double liquidMassFraction, bool hasAtmosphere,
-    bool anySurfaceWater, double oxygenationFactor, const glm::vec3& fallbackBaseAlbedoRgb) noexcept {
+    double snowMoistureSupply, double oxygenationFactor, const glm::vec3& fallbackBaseAlbedoRgb) noexcept {
     if (!std::isfinite(surfaceTemperatureKelvin) || !std::isfinite(liquidMassFraction) ||
         surfaceTemperatureKelvin > geologicalOpticsHotGuardUpperKelvin ||
         liquidMassFraction > geologicalOpticsLiquidGuardUpperFraction) {
@@ -168,11 +169,12 @@ namespace derivean::engine::surfaceExplorer::detail {
         }
     }
 
-    if (hasAtmosphere && anySurfaceWater && surfaceTemperatureKelvin < snowAltitudeCoolingUpperKelvin) {
+    if (hasAtmosphere && std::isfinite(snowMoistureSupply) && snowMoistureSupply > 1.0e-4 &&
+        surfaceTemperatureKelvin < snowAltitudeCoolingUpperKelvin) {
         const double snowWeight =
             (1.0 - simulation::math::evaluateSmoothStep(snowAltitudeCoolingLowerKelvin, snowAltitudeCoolingUpperKelvin,
                                                         surfaceTemperatureKelvin)) *
-            (1.0 - 0.85 * evaporiteWeight);
+            std::clamp(snowMoistureSupply, 0.0, 1.0) * (1.0 - 0.85 * evaporiteWeight);
         if (snowWeight > 1.0e-4) {
             const glm::vec3 snowTarget =
                 glm::mix(alpineFineSnowpackAlbedoRgb, borealConiferCanopyAlbedoRgb,
@@ -199,6 +201,8 @@ inline void populateFastOrbitalLivePlaybackAlbedo(const simulation::planetColumn
             ? simulation::math::evaluateSmoothStep(redbedOxygenationLowerPascals, redbedOxygenationUpperPascals,
                                                    std::max(0.0, columns.atmosphere.oxygenPartialPressurePascals))
             : 0.0;
+    const FastOrbitalLiveSnowMoistureContext snowMoistureContext =
+        computeFastOrbitalLiveSnowMoistureContext(columns, hasAtmosphere, anySurfaceWater);
 
     simulation::planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -213,9 +217,13 @@ inline void populateFastOrbitalLivePlaybackAlbedo(const simulation::planetColumn
                 const double temperatureKelvin =
                     static_cast<double>(reliefInOut.cellSurfaceTemperaturesKelvin[columnIndex]);
                 const double liquidFraction = static_cast<double>(reliefInOut.cellLiquidMassFractions[columnIndex]);
+                const double snowMoistureSupply =
+                    (hasAtmosphere && !(waterDepthMeters > 0.0) && temperatureKelvin < snowAltitudeCoolingUpperKelvin)
+                        ? evaluateFastOrbitalLiveColumnSnowMoistureSupply(columns, snowMoistureContext, columnIndex)
+                        : 0.0;
                 reliefInOut.cellMatteAlbedoRgb[columnIndex] = evaluateFastOrbitalLiveColumnAlbedoRgb(
                     columns, columnIndex, cellArea, waterDepthMeters, temperatureKelvin, liquidFraction, hasAtmosphere,
-                    anySurfaceWater, oxygenationFactor, reliefInOut.cellMatteAlbedoRgb[columnIndex]);
+                    snowMoistureSupply, oxygenationFactor, reliefInOut.cellMatteAlbedoRgb[columnIndex]);
             }
         });
 }

@@ -37,9 +37,10 @@ class PlanetMapPreparationWorker final {
     [[nodiscard]] bool pollCompleted(
         std::uint64_t runIdentity, std::uint64_t& revisionOut, std::uint64_t& publicationSerialOut,
         std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
-        std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut);
+        std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
+        std::uint64_t& pointOfInterestRevisionOut);
 
-    // Non-blocking check whether a newer completed result (Phase A or Phase B refinement) is ready for runIdentity.
+    // Non-blocking check whether a newer completed result (revision or build-option upgrade) is ready for runIdentity.
     [[nodiscard]] bool hasCompletedNewerThan(std::uint64_t runIdentity, std::uint64_t cachedRevision,
                                              std::uint64_t cachedPublicationSerial, bool hasCachedMap) const noexcept;
 
@@ -72,14 +73,17 @@ class PlanetMapPreparationWorker final {
         std::uint64_t generation = 0U;
         std::uint64_t runIdentity = 0U;
         std::uint64_t revision = 0U;
+        std::uint64_t pointOfInterestRevision = 0U;
         std::uint64_t publicationSerial = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     };
 
-    void enqueueRequest(std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
-                        std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
-                        const render::world::PlanetSurfaceMapBuildOptions& buildOptions, bool immediate);
+    [[nodiscard]] std::uint64_t enqueueRequest(std::uint64_t runIdentity, std::uint64_t revision,
+                                               std::uint64_t planetSeed,
+                                               std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+                                               const render::world::PlanetSurfaceMapBuildOptions& buildOptions,
+                                               bool immediate);
     void runWorkerLoop();
 
     // Declared before workerThread_ so workerThread_ joins cleanly before preparationWorkQueue_ is destroyed.
@@ -89,9 +93,9 @@ class PlanetMapPreparationWorker final {
     std::condition_variable completedCondition_;
     bool stopRequested_ = false;
     bool busy_ = false;
-    bool refining_ = false;
     std::uint64_t generation_ = 0U;
     std::uint64_t nextPublicationSerial_ = 1U;
+    std::uint64_t activeGeneration_ = 0U;
     std::uint64_t activeRunIdentity_ = 0U;
     std::uint64_t activeRevision_ = 0U;
     render::world::PlanetSurfaceMapBuildOptions activeBuildOptions_{};

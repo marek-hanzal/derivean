@@ -32,6 +32,10 @@ namespace derivean::engine::planetView {
                                                                   const Selection& selection, double depthMeters,
                                                                   bool includeFullProcessRelief = true);
 
+[[nodiscard]] std::expected<Selection, std::string> selectAtCenter(const planetRun::Snapshot& snapshot,
+                                                                   const Selection& selection,
+                                                                   bool includeFullProcessRelief = true);
+
 [[nodiscard]] std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snapshot, const View& view,
                                                                double aspectRatio, double normalizedHorizontal,
                                                                double normalizedVertical,

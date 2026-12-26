@@ -93,6 +93,25 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     };
 }
 
+std::expected<Selection, std::string> selectAtCenter(const planetRun::Snapshot& snapshot, const Selection& selection,
+                                                     bool includeFullProcessRelief) {
+    const auto* columns = snapshot.columns();
+    if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
+        return std::unexpected("No committed planet available");
+    }
+    const core::Vector3Double unitDirection = core::normalizeVector(selection.surfaceDirectionUnit);
+    const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
+    return Selection{
+        .positionMeters = core::Vector3Double{0.0, 0.0, 0.0},
+        .surfaceDirectionUnit = unitDirection,
+        .columnIndex = columnIndex,
+        .depthMeters = surfaceRadius,
+        .followsSurfaceDepth = true,
+    };
+}
+
 std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snapshot, const View& view,
                                                  double aspectRatio, double normalizedHorizontal,
                                                  double normalizedVertical, bool includeFullProcessRelief) {

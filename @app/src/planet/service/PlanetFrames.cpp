@@ -73,7 +73,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         synchronizePlanetMapCache(mapCache_, status, viewport_.view, allowAsynchronousPreparation);
         // Skip 30-day local bolide bucket scans while Deep-Time is actively stepping (1 Myr/step) so rare post-Hadean
         // impact searches never stall the main UI render thread; forecast refreshes immediately upon pause.
-        if (status.phase == engine::planetRun::Phase::running) {
+        if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
             liveHazards_.cachedUpcomingBolide.reset();
         } else {
             refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
@@ -144,7 +144,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 mapCache_.surfaceMap && mapCache_.surfaceMap->hasFullProcessRelief &&
                 mapCache_.mapRunIdentity == status.runIdentity && mapCache_.mapRevision == status.snapshot->revision();
             const bool includeFullSelectionRelief =
-                surfaceMapPinsExactFullRelief || (status.phase != engine::planetRun::Phase::running &&
+                surfaceMapPinsExactFullRelief || (!engine::planetRun::isActivePlanetRunPhase(status.phase) &&
                                                   !(allowAsynchronousPreparation && mapCache_.mapPreparationWorker &&
                                                     mapCache_.mapPreparationWorker->isWorkInFlight()));
             if (includeFullSelectionRelief) {

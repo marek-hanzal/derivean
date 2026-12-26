@@ -1,6 +1,5 @@
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
-#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -183,15 +182,7 @@ void DiagnosticHud::activate(const std::string& action) {
             updateDepthButtonState(*document_);
         }
     } else if (action == "center") {
-        const auto status = planet_->read();
-        const auto selection = planet_->view().selection;
-        if (status.snapshot && selection) {
-            const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(
-                *status.snapshot, selection->surfaceDirectionUnit);
-            outcome = planet_->setDepth(datum.surfaceRadiusMeters);
-        } else {
-            outcome = std::unexpected("Select a site on the planet first.");
-        }
+        outcome = planet_->selectCenter();
         if (outcome && planet_->view().selection) {
             field(*document_, "depth")
                 .SetValue(std::to_string(static_cast<std::uint64_t>(planet_->view().selection->depthMeters)));

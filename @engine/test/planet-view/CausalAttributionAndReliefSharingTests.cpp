@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, fast live-playback relief cache isolation, sandstone
-// bridge eviction, and climate/lithology/biosphere diagnostic layer test suite (798 lines).
+// bridge eviction, and climate/lithology/biosphere diagnostic layer test suite (900 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -8,6 +8,7 @@
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
+#include "planet-run/schema/RunStatus.hpp"
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -376,9 +377,9 @@ namespace {
         const double fastMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fastStart).count();
 
-        if (!fastRelief || fastRelief->relief.processFields.valid || fastRelief->relief.impactSpatialIndex != nullptr ||
-            !fastRelief->relief.hasAuthoritativeSurfaceWater || !fastRelief->relief.hasAuthoritativeSeaIce ||
-            fastRelief->relief.cellElevationsMeters.size() != cellCount ||
+        if (!fastRelief || fastRelief->relief.processFields.valid || fastRelief->hasImpactSpatialIndex ||
+            fastRelief->relief.impactSpatialIndex != nullptr || !fastRelief->relief.hasAuthoritativeSurfaceWater ||
+            !fastRelief->relief.hasAuthoritativeSeaIce || fastRelief->relief.cellElevationsMeters.size() != cellCount ||
             fastRelief->relief.cellMatteAlbedoRgb.size() != cellCount ||
             fastRelief->relief.hydrosphere.cellWaterDepthMeters.size() != cellCount ||
             fastRelief->relief.hydrosphere.cellSeaIceThicknessMeters.size() != cellCount) {
@@ -409,7 +410,7 @@ namespace {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fullStart).count();
 
         if (!fullRelief || fullRelief.get() == fastRelief.get() || !fullRelief->relief.processFields.valid ||
-            fullRelief->relief.impactSpatialIndex == nullptr) {
+            !fullRelief->hasImpactSpatialIndex || fullRelief->relief.impactSpatialIndex == nullptr) {
             std::fprintf(stderr,
                          "[FAIL] CausalAttributionAndReliefSharingTests: L%u fast relief poisoned full relief cache\n",
                          subdivisionLevel);
@@ -445,6 +446,107 @@ namespace {
             std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: L%u weak ownership mismatch\n",
                          subdivisionLevel);
             return false;
+        }
+
+        if (subdivisionLevel == 4U) {
+            // Verify zero-PDE fast live snowpack is moisture-gated: dry cold interiors stay bare rock/regolith while
+            // moist cold cells and glaciated cells show snowpack, and zero-vapor worlds never paint false snow.
+            const auto computeLuminance = [](const glm::vec3& albedoRgb) noexcept {
+                return 0.2126 * albedoRgb.r + 0.7152 * albedoRgb.g + 0.0722 * albedoRgb.b;
+            };
+            auto moistureColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*columns);
+            moistureColumns->revision += 10U;
+            moistureColumns->atmosphere.waterVaporPartialPressurePascals = 230.0;
+            moistureColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.assign(cellCount, 0.0F);
+            std::uint32_t coldDryCell = cellCount;
+            std::uint32_t coldMoistCell = cellCount;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const bool isLand = moistureColumns->waterMassKilograms[cellIndex] == 0.0;
+                if (isLand && moistureColumns->surfaceTemperatureKelvin[cellIndex] < 258.0) {
+                    moistureColumns->soilRegolithMassKilograms[cellIndex] = 0.0;
+                    moistureColumns->vegetationCarbonMassKilograms[cellIndex] = 0.0;
+                    if (coldDryCell == cellCount) {
+                        coldDryCell = cellIndex;
+                        moistureColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 0.0F;
+                    } else if (coldMoistCell == cellCount) {
+                        coldMoistCell = cellIndex;
+                        moistureColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 25.0F;
+                    } else {
+                        moistureColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 10.0F;
+                    }
+                } else {
+                    moistureColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 20.0F;
+                }
+            }
+            auto moistureSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*sampleCopy);
+            moistureSample->columns = moistureColumns;
+            planetRun::Snapshot moistureSnapshot = snapshot;
+            moistureSnapshot.sample = moistureSample;
+            const auto warmStartRelief =
+                surfaceExplorer::buildAuthoritativeCrustalReliefData(moistureSnapshot, &workQueue, false, false);
+            if (coldDryCell >= cellCount || coldMoistCell >= cellCount) {
+                std::fprintf(stderr, "[FAIL] CausalAttributionAndReliefSharingTests: missing cold land probe cells\n");
+                return false;
+            }
+            const double dryInteriorLuminance =
+                computeLuminance(warmStartRelief.relief.cellMatteAlbedoRgb[coldDryCell]);
+            const double moistCoastLuminance =
+                computeLuminance(warmStartRelief.relief.cellMatteAlbedoRgb[coldMoistCell]);
+            if (!(dryInteriorLuminance < 0.35 && moistCoastLuminance > 0.65 &&
+                  dryInteriorLuminance + 0.30 < moistCoastLuminance)) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: fast live snowpack ignored moisture "
+                             "warm-start (dry=%.3f moist=%.3f)\n",
+                             dryInteriorLuminance, moistCoastLuminance);
+                return false;
+            }
+
+            // Step-0 fallback (zero warm-start, zero atmospheric water vapor): dry cold cell stays bare rock even when
+            // frozen ocean water exists, while glaciated cold cell still retains snowpack.
+            auto dryStepZeroColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*moistureColumns);
+            dryStepZeroColumns->revision += 1U;
+            dryStepZeroColumns->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            dryStepZeroColumns->atmosphere.waterVaporPartialPressurePascals = 0.0;
+            dryStepZeroColumns->moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.assign(cellCount, 0.0F);
+            dryStepZeroColumns->glacialErosionDepthMeters.assign(cellCount, 0.0);
+            dryStepZeroColumns->glacialErosionDepthMeters[coldMoistCell] = 120.0;
+            auto dryStepZeroSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*sampleCopy);
+            dryStepZeroSample->columns = dryStepZeroColumns;
+            planetRun::Snapshot dryStepZeroSnapshot = snapshot;
+            dryStepZeroSnapshot.sample = dryStepZeroSample;
+            const auto stepZeroRelief =
+                surfaceExplorer::buildAuthoritativeCrustalReliefData(dryStepZeroSnapshot, &workQueue, false, false);
+            const double dryZeroVaporLuminance =
+                computeLuminance(stepZeroRelief.relief.cellMatteAlbedoRgb[coldDryCell]);
+            const double glaciatedLuminance = computeLuminance(stepZeroRelief.relief.cellMatteAlbedoRgb[coldMoistCell]);
+            if (!(dryZeroVaporLuminance < 0.35 && glaciatedLuminance > 0.65)) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: step-0 snowpack vapor/glacial gate "
+                             "failed (dry=%.3f glaciated=%.3f)\n",
+                             dryZeroVaporLuminance, glaciatedLuminance);
+                return false;
+            }
+
+            // Verify selectAtCenter consistency in both fast (macro) and full-relief modes plus active-phase helper.
+            const auto baseSelection = planetView::selectAtPosition(
+                snapshot,
+                core::scaleVector(grid.cellDirections[coldDryCell], snapshot.reference.meanSurfaceRadiusMeters), false);
+            const auto fastCenter =
+                baseSelection ? planetView::selectAtCenter(snapshot, *baseSelection, false)
+                              : std::expected<planetView::Selection, std::string>{std::unexpected("missing selection")};
+            const auto fullCenter =
+                baseSelection ? planetView::selectAtCenter(snapshot, *baseSelection, true)
+                              : std::expected<planetView::Selection, std::string>{std::unexpected("missing selection")};
+            if (!fastCenter || !fullCenter || !fastCenter->followsSurfaceDepth || !fullCenter->followsSurfaceDepth ||
+                core::computeVectorLength(fastCenter->positionMeters) > 1.0e-9 ||
+                core::computeVectorLength(fullCenter->positionMeters) > 1.0e-9 || !(fastCenter->depthMeters > 1.0e6) ||
+                !(fullCenter->depthMeters > 1.0e6) || !planetRun::isActivePlanetRunPhase(planetRun::Phase::running) ||
+                !planetRun::isActivePlanetRunPhase(planetRun::Phase::pauseRequested) ||
+                planetRun::isActivePlanetRunPhase(planetRun::Phase::paused)) {
+                std::fprintf(
+                    stderr, "[FAIL] CausalAttributionAndReliefSharingTests: selectAtCenter or phase contract failed\n");
+                return false;
+            }
         }
     }
     return true;

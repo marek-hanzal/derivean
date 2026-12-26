@@ -3,6 +3,7 @@
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -27,6 +28,22 @@
 #include <utility>
 
 namespace derivean::engine::surfaceExplorer {
+namespace {
+
+[[nodiscard]] bool hasAnyCatalogCratersOrFluence(const simulation::crustalImpacts::ImpactCraterCatalog& catalog,
+                                                 std::uint32_t cellCount) noexcept {
+    if (!catalog.macroCraters.empty()) {
+        return true;
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (simulation::crustalImpacts::readCellMaximumActiveFluence(catalog, cellIndex) > 0.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
                                                                    core::WorkQueue* workQueue,
@@ -200,6 +217,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             relief.impactSpatialIndex =
                 std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(std::move(spatialIndex));
         }
+        data.hasImpactSpatialIndex = true;
+    } else {
+        data.hasImpactSpatialIndex = !hasAnyCatalogCratersOrFluence(columns.impactCraters, count);
     }
     refreshPlanetarySurfaceReliefBounds(relief);
     return data;

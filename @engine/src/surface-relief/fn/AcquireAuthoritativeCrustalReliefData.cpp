@@ -1,6 +1,5 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
-#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <array>
@@ -34,19 +33,6 @@ struct AuthoritativeReliefCacheState {
 [[nodiscard]] AuthoritativeReliefCacheState& authoritativeReliefCache() {
     static AuthoritativeReliefCacheState state{};
     return state;
-}
-
-[[nodiscard]] bool hasAnyCatalogCratersOrFluence(const simulation::crustalImpacts::ImpactCraterCatalog& catalog,
-                                                 std::uint32_t cellCount) noexcept {
-    if (!catalog.macroCraters.empty()) {
-        return true;
-    }
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (simulation::crustalImpacts::readCellMaximumActiveFluence(catalog, cellIndex) > 0.0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 [[nodiscard]] bool matchesCacheKey(const CachedAuthoritativeReliefEntry& entry, const void* columnsPointer,
@@ -97,10 +83,8 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
 
     auto built = std::make_shared<const AuthoritativeCrustalReliefData>(
         buildAuthoritativeCrustalReliefData(snapshot, workQueue, requireImpactSpatialIndex, requireFullProcessRelief));
-    const bool effectiveHasImpactSpatialIndex =
-        requireImpactSpatialIndex ||
-        !hasAnyCatalogCratersOrFluence(sharedColumns->impactCraters, sharedColumns->columnCount());
-    const bool effectiveHasFullProcessRelief = requireFullProcessRelief;
+    const bool effectiveHasImpactSpatialIndex = built->hasImpactSpatialIndex;
+    const bool effectiveHasFullProcessRelief = built->relief.processFields.valid;
     {
         std::scoped_lock lock(cache.mutex);
         // Share an equal-or-stronger live entry if another thread published one concurrently.
