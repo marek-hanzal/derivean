@@ -2,6 +2,7 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/AdvectiveMoistureHelpers.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
@@ -184,9 +185,13 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         }
     }
 
+    thread_local SparseVoronoiMultigridHierarchy threadLocalMoistureMultigrid{};
+    const bool hasMultigrid =
+        buildSparseVoronoiMultigridHierarchy(moistureSystem, grid.subdivisionLevel, threadLocalMoistureMultigrid, 1.0);
     static_cast<void>(solveSparseVoronoiLinearSystem(
         moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, hasMoistureWarmStart, activeWorkQueue,
-        detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations));
+        detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations,
+        hasMultigrid ? &threadLocalMoistureMultigrid : nullptr));
 
     thread_local std::vector<double> threadLocalNetPrecipitationRate;
     auto& netPrecipitationRate = threadLocalNetPrecipitationRate;

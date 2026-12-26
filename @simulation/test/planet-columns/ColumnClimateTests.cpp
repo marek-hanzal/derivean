@@ -1,9 +1,11 @@
 // Cohesive Milestone 3 column-climate verification suite covering the deterministic sparse Voronoi BiCGSTAB PDE
-// solver, environmental lapse rate and cryosphere laws, 2D Matsuno-Gill surface winds, spherical Stommel-Ekman ocean
-// gyres, coupled 2D lateral heat transport, and conservative 2D advective moisture transport (681 lines).
+// solver, non-symmetric spherical multigrid preconditioner, environmental lapse rate and cryosphere laws, 2D
+// Matsuno-Gill surface winds, spherical Stommel-Ekman ocean gyres, coupled 2D lateral heat transport, and conservative
+// 2D advective moisture transport (684 lines).
 #include "SimulationTestSupport.hpp"
 #include "planet-columns/ColumnClimateHeatTests.hpp"
 #include "planet-columns/ColumnClimateMoistureTests.hpp"
+#include "planet-columns/ColumnClimateMultigridTests.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
@@ -671,6 +673,7 @@ void checkStommelOceanGyresAndEkmanUpwelling(int& failures) {
 int runColumnClimateCoreTests() {
     int failures = 0;
     checkSparseSolverAndLapseLaws(failures);
+    columnClimateMultigridDetail::verifyColumnClimateMultigrid(failures);
     checkTwoDimensionalMatsunoGillSurfaceWind(failures);
     checkStommelOceanGyresAndEkmanUpwelling(failures);
     columnClimateHeatDetail::verifyColumnClimateHeat(failures);

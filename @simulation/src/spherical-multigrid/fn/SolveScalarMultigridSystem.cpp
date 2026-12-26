@@ -14,6 +14,37 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 namespace highway = hwy::HWY_NAMESPACE;
+
+// Piecewise-constant 4:1 aggregation inflates smooth 2D Laplacian energy by ~2x per level while preserving the
+// excess mass diagonal exactly (1.0x). Scaling only coarse Laplacian conductances by 0.5^depth yields an exact
+// SPD coarse operator matching barycentric P1^T A P1 across both mass-dominated and Laplacian-dominated modes.
+void rescaleTwoDimensionalCoarseLaplacianHierarchy(ScalarMultigridHierarchy& hierarchy) {
+    if (hierarchy.hasCentralCore || hierarchy.radialLayerCount != 1U || hierarchy.coarseLevels.empty()) {
+        return;
+    }
+    constexpr double perLevelLaplacianEnergyFactor = 0.5;
+    const std::size_t coarseCount = hierarchy.coarseLevels.size();
+    double levelConductanceScale = perLevelLaplacianEnergyFactor;
+    for (std::size_t levelIndex = coarseCount; levelIndex-- > 0U;) {
+        auto& level = hierarchy.coarseLevels[levelIndex];
+        for (std::size_t row = 0U; row < level.cellCount; ++row) {
+            const std::size_t rowBegin = level.rowOffsets[row];
+            const std::size_t rowEnd = level.rowOffsets[row + 1U];
+            double originalOffDiagonalSum = 0.0;
+            for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
+                originalOffDiagonalSum += level.neighborConductances[slot];
+                level.neighborConductances[slot] *= levelConductanceScale;
+            }
+            const double massDiagonal = std::max(0.0, level.diagonalEntries[row] - originalOffDiagonalSum);
+            const double updatedDiagonal = massDiagonal + levelConductanceScale * originalOffDiagonalSum;
+            level.diagonalEntries[row] = updatedDiagonal;
+            level.inverseDiagonalEntries[row] = (updatedDiagonal > 0.0) ? (1.0 / updatedDiagonal) : 0.0;
+        }
+        levelConductanceScale *= perLevelLaplacianEnergyFactor;
+    }
+    detail::factorCoarsestScalarHierarchyCholesky(hierarchy);
+}
+
 } // namespace
 
 std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matrixView, std::uint32_t subdivisionLevel,
@@ -73,6 +104,7 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         if (rebuildHierarchy || !hasMatchingHierarchy) {
             auto builtHierarchy = buildScalarMultigridHierarchy(matrixView, subdivisionLevel, 1U, workQueue);
             if (builtHierarchy) {
+                rescaleTwoDimensionalCoarseLaplacianHierarchy(*builtHierarchy);
                 workspaceInOut.multigridHierarchy = std::move(*builtHierarchy);
             } else {
                 workspaceInOut.multigridHierarchy.reset();
@@ -84,11 +116,11 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         workspaceInOut.multigridHierarchy.reset();
     }
 
-    const auto applyPreconditioner = [&](std::span<const double> input, std::span<double> output) {
+    const auto applyPreconditionerAndDot = [&](std::span<const double> input, std::span<double> output) -> double {
         if (workspaceInOut.multigridHierarchy) {
-            applyScalarMultigridPreconditioner(matrixView, *workspaceInOut.multigridHierarchy, input, output,
-                                               workspaceInOut.multigridWorkspace, workQueue);
-            return;
+            return detail::applyScalarMultigridPreconditionerAndDotProduct(
+                matrixView, *workspaceInOut.multigridHierarchy, input, output, workspaceInOut.multigridWorkspace,
+                dotScratch, workQueue);
         }
         const double* diagonals = matrixView.diagonalEntries.data();
         const double* inputData = input.data();
@@ -100,12 +132,11 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
                     outputData[index] = (diagonal > 0.0) ? (inputData[index] / diagonal) : 0.0;
                 }
             });
+        return detail::computeDeterministicSimdDotProduct(input, output, dotScratch, workQueue);
     };
 
-    applyPreconditioner(residual, preconditioned);
+    double residualDotPreconditioned = applyPreconditionerAndDot(residual, preconditioned);
     searchDirection = preconditioned;
-    double residualDotPreconditioned =
-        detail::computeDeterministicSimdDotProduct(residual, preconditioned, dotScratch, workQueue);
 
     double* solutionData = solutionInOut.data();
     double* directionData = searchDirection.data();
@@ -115,9 +146,8 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         if (!(residualDotPreconditioned > 0.0) || !std::isfinite(residualDotPreconditioned)) {
             break;
         }
-        multiplyScalarMatrix(matrixView, searchDirection, matrixProduct, workQueue);
-        const double denominator =
-            detail::computeDeterministicSimdDotProduct(searchDirection, matrixProduct, dotScratch, workQueue);
+        const double denominator = detail::multiplyScalarMatrixAndDotProduct(matrixView, searchDirection, matrixProduct,
+                                                                             dotScratch, workQueue);
         if (!(denominator > 0.0) || !std::isfinite(denominator)) {
             break;
         }
@@ -161,9 +191,7 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         if (residualNorm <= targetResidualNorm) {
             break;
         }
-        applyPreconditioner(residual, preconditioned);
-        const double nextDot =
-            detail::computeDeterministicSimdDotProduct(residual, preconditioned, dotScratch, workQueue);
+        const double nextDot = applyPreconditionerAndDot(residual, preconditioned);
         if (!(nextDot > 0.0) || !std::isfinite(nextDot)) {
             break;
         }

@@ -1,5 +1,6 @@
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 
+#include "column-climate/fn/ApplySparseVoronoiMultigridCycle.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -15,7 +16,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                                                         std::vector<double>& solution,
                                                         SparseVoronoiSolverWorkspace& workspace,
                                                         bool warmStartFromSolution, core::WorkQueue* workQueue,
-                                                        double relativeTolerance, std::uint32_t maximumIterations) {
+                                                        double relativeTolerance, std::uint32_t maximumIterations,
+                                                        SparseVoronoiMultigridHierarchy* multigridHierarchy) {
     SparseVoronoiSolveResult result{};
     const std::size_t cellCount = linearSystem.rows.size();
     if (cellCount == 0U || linearSystem.rightHandSide.size() != cellCount) {
@@ -56,8 +58,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         useWarmStart
             ? detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue)
             : rightHandSideNormSquared;
-    if (useWarmStart &&
-        (!std::isfinite(residualNormSquared) || residualNormSquared > 0.25 * rightHandSideNormSquared)) {
+    if (useWarmStart && (!std::isfinite(residualNormSquared) || residualNormSquared >= rightHandSideNormSquared)) {
         std::fill(solution.begin(), solution.end(), 0.0);
         std::copy(linearSystem.rightHandSide.begin(), linearSystem.rightHandSide.end(), workspace.residual.begin());
         residualNormSquared = rightHandSideNormSquared;
@@ -70,7 +71,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         return result;
     }
 
-    double previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
+    const bool useMultigrid = (multigridHierarchy != nullptr) && multigridHierarchy->topologyReady &&
+                              !multigridHierarchy->coarseLevels.empty();
     const double* inverseDiagonal = workspace.inverseDiagonal.data();
     double* residualData = workspace.residual.data();
     double* shadowData = workspace.shadowResidual.data();
@@ -83,12 +85,23 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     double* chunkPrimary = workspace.chunkPrimarySums.data();
     double* chunkSecondary = workspace.chunkSecondarySums.data();
 
+    const auto applyMultigridIfActive = [&](std::span<const double> inputVector, std::span<double> outputVector) {
+        if (useMultigrid) {
+            applySparseVoronoiMultigridCycle(linearSystem, *multigridHierarchy, workspace.inverseDiagonal, inputVector,
+                                             outputVector, chunkSize, activeWorkQueue);
+        }
+    };
+
+    double previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
+    applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
+
     auto restartWithJacobi = [&]() {
         detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         residualNormSquared =
             detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
+        applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
     };
 
     for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
@@ -112,7 +125,9 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const double value = residualData[cellIndex] - stepAlpha * matrixTimesDirection[cellIndex];
                     intermediateResidual[cellIndex] = value;
-                    preconditionedIntermediate[cellIndex] = inverseDiagonal[cellIndex] * value;
+                    if (!useMultigrid) {
+                        preconditionedIntermediate[cellIndex] = inverseDiagonal[cellIndex] * value;
+                    }
                     world::accumulate(localIntermediateNorm, value * value);
                 }
                 chunkPrimary[chunkIndex] = world::combined(localIntermediateNorm);
@@ -130,6 +145,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                 });
             break;
         }
+        applyMultigridIfActive(workspace.intermediateResidual, workspace.preconditionedIntermediate);
 
         double omegaNumerator = 0.0;
         double omegaDenominator = 0.0;
@@ -180,17 +196,21 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
 
         const double conjugateBeta = (nextShadowDot / previousShadowDot) * (stepAlpha / stabilizationOmega);
         previousShadowDot = nextShadowDot;
+        core::WorkQueue* searchUpdateQueue = (cellCount >= 16384U) ? activeWorkQueue : nullptr;
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, activeWorkQueue,
+            cellCount, chunkSize, searchUpdateQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const double updatedSearch =
                         residualData[cellIndex] +
                         conjugateBeta * (searchData[cellIndex] - stabilizationOmega * matrixTimesDirection[cellIndex]);
                     searchData[cellIndex] = updatedSearch;
-                    preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * updatedSearch;
+                    if (!useMultigrid) {
+                        preconditionedDirection[cellIndex] = inverseDiagonal[cellIndex] * updatedSearch;
+                    }
                 }
             });
+        applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
     }
 
     double trueResidualNormSquared =
@@ -218,10 +238,11 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
 SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinearSystem& linearSystem,
                                                         std::vector<double>& solution, bool warmStartFromSolution,
                                                         core::WorkQueue* workQueue, double relativeTolerance,
-                                                        std::uint32_t maximumIterations) {
+                                                        std::uint32_t maximumIterations,
+                                                        SparseVoronoiMultigridHierarchy* multigridHierarchy) {
     thread_local SparseVoronoiSolverWorkspace threadLocalWorkspace{};
     return solveSparseVoronoiLinearSystem(linearSystem, solution, threadLocalWorkspace, warmStartFromSolution,
-                                          workQueue, relativeTolerance, maximumIterations);
+                                          workQueue, relativeTolerance, maximumIterations, multigridHierarchy);
 }
 
 } // namespace derivean::simulation::columnClimate

@@ -60,11 +60,22 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
     const bool oceanMaskMatches = stepClimateCache != nullptr &&
                                   oceanSignature.activeCellCount == stepClimateCache->oceanActiveCellCount &&
                                   oceanSignature.maskHash == stepClimateCache->oceanMaskHash;
+    const double currentSurfacePressure = columns.atmosphere.surfacePressurePascals;
+    const std::uint32_t windOceanCellDelta =
+        stepClimateCache != nullptr
+            ? ((oceanSignature.activeCellCount > stepClimateCache->windActiveOceanCellCount)
+                   ? (oceanSignature.activeCellCount - stepClimateCache->windActiveOceanCellCount)
+                   : (stepClimateCache->windActiveOceanCellCount - oceanSignature.activeCellCount))
+            : cellCount;
+    const bool windOceanCoverageMatches = (static_cast<std::size_t>(windOceanCellDelta) * 50U) <= cellCount;
+    const bool windPressureMatches = stepClimateCache != nullptr &&
+                                     std::abs(currentSurfacePressure - stepClimateCache->windSurfacePressurePascals) <=
+                                         0.02 * std::max(currentSurfacePressure, 1.0);
     const bool canReuseWind =
         stepClimateCache != nullptr && stepClimateCache->hasSurfaceWindField &&
         stepClimateCache->surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount &&
         stepClimateCache->surfaceWindField.atmosphericEdgeFluxCubicMetersPerSecond.size() == edgeCount &&
-        oceanMaskMatches &&
+        windOceanCoverageMatches && windPressureMatches &&
         std::abs(context.currentMeanSurfaceTemperatureKelvin - stepClimateCache->windMeanSurfaceTemperatureKelvin) <
             2.0;
 
@@ -76,12 +87,14 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
         if (stepClimateCache != nullptr) {
             stepClimateCache->surfaceWindField = context.surfaceWindField;
             stepClimateCache->windMeanSurfaceTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
+            stepClimateCache->windSurfacePressurePascals = currentSurfacePressure;
+            stepClimateCache->windActiveOceanCellCount = oceanSignature.activeCellCount;
             stepClimateCache->hasSurfaceWindField = true;
         }
     }
 
     if (context.totalSpatialSurfaceWaterMassKilograms > 0.0) {
-        if (canReuseWind && stepClimateCache->hasOceanCirculationField &&
+        if (canReuseWind && oceanMaskMatches && stepClimateCache->hasOceanCirculationField &&
             stepClimateCache->oceanCirculationField.activeOceanMask.size() == cellCount) {
             context.oceanCirculationField = stepClimateCache->oceanCirculationField;
         } else {

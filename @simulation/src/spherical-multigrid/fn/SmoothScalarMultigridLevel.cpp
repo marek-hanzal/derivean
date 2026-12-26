@@ -36,13 +36,13 @@ void relaxScalarGaussSeidelRow(std::size_t row, double scale, const std::size_t*
                                const std::uint32_t* neighbors, const double* conductances,
                                const double* inverseDiagonalData, const double* rightHandSideData,
                                double* solutionData) noexcept {
-    double sum = rightHandSideData[row];
+    double neighborSum = 0.0;
     const std::size_t begin = rowOffsets[row];
     const std::size_t end = rowOffsets[row + 1U];
     for (std::size_t slot = begin; slot < end; ++slot) {
-        sum += scale * conductances[slot] * solutionData[neighbors[slot]];
+        neighborSum += conductances[slot] * solutionData[neighbors[slot]];
     }
-    solutionData[row] = inverseDiagonalData[row] * sum;
+    solutionData[row] = inverseDiagonalData[row] * (rightHandSideData[row] + scale * neighborSum);
 }
 
 void dampedScalarJacobiSweep(const ScalarMatrixView& matrix, std::span<const double> inverseDiagonals,

@@ -55,16 +55,15 @@ void buildDepressionMergeTreeInto(const world::voronoiSphere::VoronoiSphereGrid&
         return (leftElevation < rightElevation) || (leftElevation == rightElevation && leftCell < rightCell);
     };
 
-    tree.sortedCellIndices.reserve(cellCount);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (isCellAllowed(cellIndex)) {
-            tree.sortedCellIndices.push_back(cellIndex);
-        }
-    }
-    std::sort(tree.sortedCellIndices.begin(), tree.sortedCellIndices.end(), isCellStrictlyLower);
+    thread_local detail::DepressionMergeTreeBuildWorkspace workspace{};
+    detail::sortAllowedCellIndicesByElevation(cellCount, tree.unloadedElevationMeters, allowedCellMask,
+                                              workspace.elevationSortKeys, tree.sortedCellIndices);
 
     tree.downslopeReceiverCellIndices.assign(cellCount, invalidHydrologicCellIndex);
-    for (const std::uint32_t cellIndex : tree.sortedCellIndices) {
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!isCellAllowed(cellIndex)) {
+            continue;
+        }
         std::uint32_t lowestCell = cellIndex;
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -84,7 +83,6 @@ void buildDepressionMergeTreeInto(const world::voronoiSphere::VoronoiSphereGrid&
     }
 
     const std::size_t estimatedNodes = tree.sortedCellIndices.size() / 4U + 16U;
-    thread_local detail::DepressionMergeTreeBuildWorkspace workspace{};
     detail::resetDepressionMergeTreeBuildWorkspace(workspace, cellCount, estimatedNodes);
     tree.cellOwnerNodeIndices.assign(cellCount, invalidDepressionNodeIndex);
     tree.pitCellToLeafNodeIndices.assign(cellCount, invalidDepressionNodeIndex);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "spherical-multigrid/schema/ScalarMultigridOperator.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -10,9 +11,10 @@
 namespace derivean::simulation::sphericalMultigrid::detail {
 
 inline constexpr std::size_t parallelConjugateGradientCellThreshold = 4096U;
+inline constexpr double fusedScalarJacobiDampingFactor = 0.75;
 
 [[nodiscard]] constexpr std::size_t chooseConjugateGradientChunkSize(std::size_t count) noexcept {
-    return count >= 16384U ? 1281U : 2048U;
+    return count >= 16384U ? 1281U : (count >= 8192U ? 1024U : 2048U);
 }
 
 template <typename Callback>
@@ -36,5 +38,36 @@ inline void dispatchConjugateGradientChunks(std::size_t count, core::WorkQueue* 
 
 [[nodiscard]] double computeDeterministicSimdDotProduct(std::span<const double> left, std::span<const double> right,
                                                         std::vector<double>& chunkSums, core::WorkQueue* workQueue);
+
+// Computes output = matrix * input and returns the deterministic inner product <input, output> in one pass.
+[[nodiscard]] double multiplyScalarMatrixAndDotProduct(const ScalarMatrixView& matrix, std::span<const double> input,
+                                                       std::span<double> output, std::vector<double>& chunkSums,
+                                                       core::WorkQueue* workQueue);
+
+// Fuses one damped-Jacobi pre-smooth sweep from zero initial guess with exact residual computation in one pass.
+void applyFusedScalarPreSmoothAndResidual(const ScalarMatrixView& matrix, std::span<const double> inverseDiagonals,
+                                          std::span<const double> rightHandSide, std::span<double> solutionOut,
+                                          std::span<double> residualOut, core::WorkQueue* workQueue);
+
+// Fuses one damped-Jacobi post-smooth sweep with the deterministic inner product <rightHandSide, smoothedSolution>.
+[[nodiscard]] double applyFusedScalarPostSmoothAndDotProduct(
+    const ScalarMatrixView& matrix, std::span<const double> inverseDiagonals, std::span<const double> rightHandSide,
+    std::span<const double> currentSolution, std::span<double> smoothedSolutionOut, std::vector<double>& chunkSums,
+    core::WorkQueue* workQueue);
+
+// Applies the SPD scalar V-cycle preconditioner and returns the deterministic inner product <rightHandSide, solution>.
+[[nodiscard]] double applyScalarMultigridPreconditionerAndDotProduct(
+    const ScalarMatrixView& finestMatrix, const ScalarMultigridHierarchy& hierarchy,
+    std::span<const double> rightHandSide, std::span<double> solutionOut, ScalarMultigridWorkspace& workspace,
+    std::vector<double>& chunkDotSums, core::WorkQueue* workQueue);
+
+// Factors the coarsest level of a scalar multigrid hierarchy with dense Cholesky decomposition.
+void factorCoarsestScalarHierarchyCholesky(ScalarMultigridHierarchy& hierarchy);
+
+// Builds a strictly SPD geometric 2D spherical Voronoi multigrid hierarchy with exact 5/6-neighbor coarse Laplacians
+// and barycentric P1^T restricted cell masses for screened Helmholtz operators.
+[[nodiscard]] ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(
+    const ScalarMatrixView& finestMatrix, std::uint32_t finestSubdivisionLevel, double lengthSquared,
+    std::span<const double> finestCellMassWeights);
 
 } // namespace derivean::simulation::sphericalMultigrid::detail

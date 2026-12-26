@@ -1,0 +1,245 @@
+#pragma once
+
+#include "SimulationTestSupport.hpp"
+
+#include "column-climate/fn/ApplySparseVoronoiMultigridCycle.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
+#include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
+#include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+namespace derivean::simulation::test::columnClimateMultigridDetail {
+
+using namespace columnClimate;
+
+inline void buildMaskedAdvectionDiffusionSystem(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                const VoronoiDualEdgeTopology& topology, double smoothingLengthMeters,
+                                                double advectionScale, double localMassScale,
+                                                SparseVoronoiLinearSystem& systemOut,
+                                                std::vector<double>& baseTransportDiagonalOut,
+                                                std::vector<double>& exactSolutionOut,
+                                                std::vector<std::uint8_t>& activeMaskOut) {
+    const std::uint32_t cellCount = grid.totalCellCount;
+    const double lengthSquared = smoothingLengthMeters * smoothingLengthMeters;
+    systemOut.rows.assign(cellCount, {});
+    systemOut.rightHandSide.assign(cellCount, 0.0);
+    baseTransportDiagonalOut.assign(cellCount, 0.0);
+    exactSolutionOut.assign(cellCount, 0.0);
+    activeMaskOut.assign(cellCount, 0U);
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const bool isActive = direction.coordinateX < 0.25;
+        activeMaskOut[cellIndex] = isActive ? 1U : 0U;
+        if (isActive) {
+            const double boundaryFade = 0.25 - direction.coordinateX;
+            exactSolutionOut[cellIndex] =
+                boundaryFade * (1.8 * direction.coordinateY + 0.9 * direction.coordinateZ + 0.6);
+        }
+    }
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        auto& row = systemOut.rows[cellIndex];
+        if (activeMaskOut[cellIndex] == 0U) {
+            row.neighborCount = 0U;
+            row.diagonalWeight = 1.0;
+            continue;
+        }
+        const double localMass = localMassScale * grid.cellAreasSquareMeters[cellIndex] *
+                                 (1.0 + 0.4 * std::abs(grid.cellDirections[cellIndex].coordinateY));
+        const std::uint8_t polygonNeighbors = grid.cellPolygonVertexCounts[cellIndex];
+        std::uint8_t activeSlot = 0U;
+        double transportDiagonal = 0.0;
+        for (std::uint8_t slot = 0U; slot < polygonNeighbors; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            const std::int8_t incidentSign = grid.cellIncidentEdgeSigns[cellIndex][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const auto& dualEdge = topology.edges[edgeIndex];
+            const std::uint32_t neighborIndex =
+                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+            const double diffusion = lengthSquared * dualEdge.edgeLengthOverCenterDistance;
+            const double advection =
+                static_cast<double>(incidentSign) * advectionScale * dualEdge.deltaSineLatitudeStartMinusEnd;
+            transportDiagonal += diffusion + std::max(advection, 0.0);
+            if (activeMaskOut[neighborIndex] != 0U) {
+                row.neighborCellIndices[activeSlot] = neighborIndex;
+                row.offDiagonalWeights[activeSlot] = -diffusion + std::min(advection, 0.0);
+                ++activeSlot;
+            }
+        }
+        row.neighborCount = activeSlot;
+        row.diagonalWeight = localMass + transportDiagonal;
+        baseTransportDiagonalOut[cellIndex] = transportDiagonal;
+        double rightHandSide = row.diagonalWeight * exactSolutionOut[cellIndex];
+        for (std::uint8_t slot = 0U; slot < activeSlot; ++slot) {
+            rightHandSide += row.offDiagonalWeights[slot] * exactSolutionOut[row.neighborCellIndices[slot]];
+        }
+        systemOut.rightHandSide[cellIndex] = rightHandSide;
+    }
+}
+
+[[nodiscard]] inline double computeMaximumRelativeError(const std::vector<double>& computedSolution,
+                                                        const std::vector<double>& exactSolution) noexcept {
+    double maximumAbsoluteError = 0.0;
+    double maximumReferenceMagnitude = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < exactSolution.size(); ++cellIndex) {
+        maximumAbsoluteError =
+            std::max(maximumAbsoluteError, std::abs(computedSolution[cellIndex] - exactSolution[cellIndex]));
+        maximumReferenceMagnitude = std::max(maximumReferenceMagnitude, std::abs(exactSolution[cellIndex]));
+    }
+    return maximumAbsoluteError / std::max(maximumReferenceMagnitude, 1.0e-12);
+}
+
+inline void verifyColumnClimateMultigrid(int& failures) {
+    constexpr double earthRadiusMeters = 6.371e6;
+    constexpr double smoothingLengthMeters = 1.6e6;
+    const double advectionScale = 0.45 * smoothingLengthMeters * smoothingLengthMeters / earthRadiusMeters;
+
+    // 1. L4 masked non-symmetric advection-diffusion: multigrid vs Jacobi convergence, exact zero on inactive cells,
+    //    and exact parity between fast diagonal-only Newton refresh and full hierarchy rebuild.
+    const auto gridLevelFour = world::voronoiSphere::buildVoronoiSphereGridForSubdivisionLevel(4U, earthRadiusMeters);
+    const auto topologyLevelFour = acquireVoronoiDualEdgeTopology(gridLevelFour);
+    SparseVoronoiLinearSystem maskedSystemFour{};
+    std::vector<double> baseTransportDiagonalFour;
+    std::vector<double> exactSolutionFour;
+    std::vector<std::uint8_t> activeMaskFour;
+    buildMaskedAdvectionDiffusionSystem(gridLevelFour, *topologyLevelFour, smoothingLengthMeters, advectionScale, 0.15,
+                                        maskedSystemFour, baseTransportDiagonalFour, exactSolutionFour, activeMaskFour);
+
+    SparseVoronoiMultigridHierarchy hierarchyFour{};
+    const bool builtLevelFour =
+        buildSparseVoronoiMultigridHierarchy(maskedSystemFour, 4U, hierarchyFour, 1.0, baseTransportDiagonalFour);
+
+    std::vector<double> solutionJacobiFour;
+    std::vector<double> solutionMultigridFour;
+    const auto jacobiResultFour =
+        solveSparseVoronoiLinearSystem(maskedSystemFour, solutionJacobiFour, false, nullptr, 1.0e-12, 600U, nullptr);
+    const auto multigridResultFour = solveSparseVoronoiLinearSystem(maskedSystemFour, solutionMultigridFour, false,
+                                                                    nullptr, 1.0e-12, 200U, &hierarchyFour);
+    const double multigridErrorFour = computeMaximumRelativeError(solutionMultigridFour, exactSolutionFour);
+    bool inactiveCellsExactZeroFour = true;
+    for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
+        if (activeMaskFour[cellIndex] == 0U && solutionMultigridFour[cellIndex] != 0.0) {
+            inactiveCellsExactZeroFour = false;
+        }
+    }
+
+    // Mutate only the local mass diagonal (like an EBM Newton step) and verify fast refresh matches full rebuild.
+    SparseVoronoiLinearSystem mutatedSystemFour{};
+    std::vector<double> mutatedBaseDiagonalFour;
+    std::vector<double> mutatedExactFour;
+    std::vector<std::uint8_t> mutatedMaskFour;
+    buildMaskedAdvectionDiffusionSystem(gridLevelFour, *topologyLevelFour, smoothingLengthMeters, advectionScale, 0.65,
+                                        mutatedSystemFour, mutatedBaseDiagonalFour, mutatedExactFour, mutatedMaskFour);
+    refreshSparseVoronoiMultigridDiagonals(mutatedSystemFour, mutatedBaseDiagonalFour, hierarchyFour);
+
+    SparseVoronoiMultigridHierarchy rebuiltHierarchyFour{};
+    const bool rebuiltLevelFour =
+        buildSparseVoronoiMultigridHierarchy(mutatedSystemFour, 4U, rebuiltHierarchyFour, 1.0, mutatedBaseDiagonalFour);
+    double maximumCoarseDiagonalMismatch = 0.0;
+    for (std::size_t levelIndex = 0U; levelIndex < hierarchyFour.coarseLevels.size(); ++levelIndex) {
+        const auto& refreshedLevel = hierarchyFour.coarseLevels[levelIndex];
+        const auto& rebuiltLevel = rebuiltHierarchyFour.coarseLevels[levelIndex];
+        for (std::uint32_t coarseIndex = 0U; coarseIndex < refreshedLevel.cellCount; ++coarseIndex) {
+            const double difference =
+                std::abs(refreshedLevel.diagonalWeights[coarseIndex] - rebuiltLevel.diagonalWeights[coarseIndex]);
+            const double scale = std::max(std::abs(rebuiltLevel.diagonalWeights[coarseIndex]), 1.0e-12);
+            maximumCoarseDiagonalMismatch = std::max(maximumCoarseDiagonalMismatch, difference / scale);
+        }
+    }
+    std::vector<double> refreshedSolutionFour;
+    const auto refreshedResultFour = solveSparseVoronoiLinearSystem(mutatedSystemFour, refreshedSolutionFour, false,
+                                                                    nullptr, 1.0e-12, 200U, &hierarchyFour);
+    const double refreshedErrorFour = computeMaximumRelativeError(refreshedSolutionFour, mutatedExactFour);
+
+    // 2. L5 (>= 4096 cells) parallel deterministic chunk-local Gauss-Seidel 1T == 4T bitwise parity.
+    const auto gridLevelFive = world::voronoiSphere::buildVoronoiSphereGridForSubdivisionLevel(5U, earthRadiusMeters);
+    const auto topologyLevelFive = acquireVoronoiDualEdgeTopology(gridLevelFive);
+    SparseVoronoiLinearSystem maskedSystemFive{};
+    std::vector<double> baseTransportDiagonalFive;
+    std::vector<double> exactSolutionFive;
+    std::vector<std::uint8_t> activeMaskFive;
+    buildMaskedAdvectionDiffusionSystem(gridLevelFive, *topologyLevelFive, smoothingLengthMeters, advectionScale, 0.12,
+                                        maskedSystemFive, baseTransportDiagonalFive, exactSolutionFive, activeMaskFive);
+
+    SparseVoronoiMultigridHierarchy hierarchyFiveSingle{};
+    SparseVoronoiMultigridHierarchy hierarchyFiveMulti{};
+    const bool builtLevelFive = buildSparseVoronoiMultigridHierarchy(maskedSystemFive, 5U, hierarchyFiveSingle, 1.0) &&
+                                buildSparseVoronoiMultigridHierarchy(maskedSystemFive, 5U, hierarchyFiveMulti, 1.0);
+    core::WorkQueue workQueue(4U);
+    std::vector<double> solutionFiveSingle;
+    std::vector<double> solutionFiveMulti;
+    const auto resultFiveSingle = solveSparseVoronoiLinearSystem(maskedSystemFive, solutionFiveSingle, false, nullptr,
+                                                                 1.0e-11, 200U, &hierarchyFiveSingle);
+    const auto resultFiveMulti = solveSparseVoronoiLinearSystem(maskedSystemFive, solutionFiveMulti, false, &workQueue,
+                                                                1.0e-11, 200U, &hierarchyFiveMulti);
+    const double errorFive = computeMaximumRelativeError(solutionFiveSingle, exactSolutionFive);
+    const bool bitwiseParityFive =
+        (solutionFiveSingle == solutionFiveMulti) && (resultFiveSingle.iterations == resultFiveMulti.iterations);
+
+    // 3. Degenerate all-inactive and zero-mass pure-Neumann fallback safety (finite output, no NaN/crash).
+    SparseVoronoiLinearSystem allInactiveSystem{};
+    allInactiveSystem.rows.assign(gridLevelFour.totalCellCount, {.diagonalWeight = 1.0, .neighborCount = 0U});
+    allInactiveSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 0.0);
+    SparseVoronoiMultigridHierarchy inactiveHierarchy{};
+    const bool builtInactive = buildSparseVoronoiMultigridHierarchy(allInactiveSystem, 4U, inactiveHierarchy, 1.0);
+    std::vector<double> inactiveSolution(gridLevelFour.totalCellCount, 3.0);
+    const auto inactiveResult = solveSparseVoronoiLinearSystem(allInactiveSystem, inactiveSolution, true, nullptr,
+                                                               1.0e-10, 50U, &inactiveHierarchy);
+    bool inactiveAllZero = inactiveResult.converged && inactiveResult.iterations == 0U;
+    for (double value : inactiveSolution) {
+        inactiveAllZero &= (value == 0.0);
+    }
+
+    // Exact zero-pivot coarsest level triggers the damped Gauss-Seidel fallback cleanly with finite output.
+    SparseVoronoiLinearSystem singularSystem{};
+    singularSystem.rows.resize(gridLevelFour.totalCellCount);
+    singularSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 1.0);
+    std::vector<double> singularInverseDiagonal(gridLevelFour.totalCellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
+        auto& row = singularSystem.rows[cellIndex];
+        row.neighborCount = 1U;
+        row.neighborCellIndices[0] = (cellIndex + 1U) % gridLevelFour.totalCellCount;
+        row.offDiagonalWeights[0] = 0.0;
+        row.diagonalWeight = 0.0;
+    }
+    SparseVoronoiMultigridHierarchy singularHierarchy{};
+    const bool builtSingular = buildSparseVoronoiMultigridHierarchy(singularSystem, 4U, singularHierarchy, 1.0);
+    std::vector<double> singularPreconditioned(gridLevelFour.totalCellCount, 0.0);
+    applySparseVoronoiMultigridCycle(singularSystem, singularHierarchy, singularInverseDiagonal,
+                                     singularSystem.rightHandSide, singularPreconditioned, 256U, nullptr);
+    bool singularFallbackClean = builtSingular && !singularHierarchy.coarsestFactorization.valid;
+    for (double value : singularPreconditioned) {
+        singularFallbackClean &= std::isfinite(value);
+    }
+
+    if (currentTest.verbose) {
+        std::printf("  [columnClimate-multigrid] L4 jacobiIters=%u mgIters=%u err=%.3e refreshMismatch=%.3e "
+                    "refreshIters=%u L5 mgIters=%u err=%.3e parity1T4T=%s singularLuValid=%s\n",
+                    jacobiResultFour.iterations, multigridResultFour.iterations, multigridErrorFour,
+                    maximumCoarseDiagonalMismatch, refreshedResultFour.iterations, resultFiveSingle.iterations,
+                    errorFive, bitwiseParityFive ? "PASS" : "FAIL",
+                    singularHierarchy.coarsestFactorization.valid ? "true" : "false");
+    }
+
+    requireSimulationCondition(
+        failures,
+        builtLevelFour && rebuiltLevelFour && builtLevelFive && builtInactive && jacobiResultFour.converged &&
+            multigridResultFour.converged && refreshedResultFour.converged && resultFiveSingle.converged &&
+            resultFiveMulti.converged && multigridResultFour.iterations * 3U <= jacobiResultFour.iterations &&
+            multigridErrorFour < 1.0e-10 && inactiveCellsExactZeroFour && maximumCoarseDiagonalMismatch < 1.0e-13 &&
+            refreshedErrorFour < 1.0e-10 && errorFive < 1.0e-9 && bitwiseParityFive && inactiveAllZero &&
+            singularFallbackClean,
+        "Non-symmetric spherical multigrid preconditioner converges >=3x faster than Jacobi on masked L4/L5 "
+        "advection-diffusion, preserves exact 0.0 on inactive cells, matches full rebuild after diagonal-only Newton "
+        "refresh (< 1e-13), achieves bitwise 1T == 4T parity on L5, and stays finite on degenerate/singular systems");
+}
+
+} // namespace derivean::simulation::test::columnClimateMultigridDetail

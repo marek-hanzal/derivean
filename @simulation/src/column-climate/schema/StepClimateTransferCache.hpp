@@ -16,6 +16,8 @@ struct StepClimateTransferCache {
     PlanetaryOceanCirculationField oceanCirculationField{};
     std::vector<double> normalizedPrecipitationWeights{};
     double windMeanSurfaceTemperatureKelvin = 0.0;
+    double windSurfacePressurePascals = 0.0;
+    std::uint32_t windActiveOceanCellCount = 0U;
     std::uint32_t oceanActiveCellCount = 0U;
     std::uint64_t oceanMaskHash = 0U;
     bool hasSurfaceWindField = false;

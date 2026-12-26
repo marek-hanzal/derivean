@@ -1,6 +1,7 @@
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/LateralClimateColumnSetup.hpp"
 #include "column-climate/fn/LateralClimateEdgeWeights.hpp"
@@ -128,6 +129,7 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
 
     double previousRightHandSideNorm = 0.0;
     double previousMaximumStepKelvin = 0.0;
+    bool hasMultigridHierarchy = false;
     for (std::uint32_t iteration = 0U; iteration < lateralClimateMaximumNewtonIterations; ++iteration) {
         detail::evaluateZeroSumEkmanUpwellingHeatFlux(
             grid, oceanCirculationField, columnParameters.potentialTemperatureKelvin,
@@ -195,12 +197,20 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                                            ? (totalRightHandSide / totalConductance)
                                            : 0.0;
         std::fill(newtonStepKelvin.begin(), newtonStepKelvin.end(), uniformMeanStep);
+        if (iteration == 0U) {
+            hasMultigridHierarchy = buildSparseVoronoiMultigridHierarchy(
+                newtonSystem, grid.subdivisionLevel, activeWorkspace.multigridHierarchy, 1.0, baseTransportDiagonal);
+        } else if (hasMultigridHierarchy) {
+            refreshSparseVoronoiMultigridDiagonals(newtonSystem, baseTransportDiagonal,
+                                                   activeWorkspace.multigridHierarchy);
+        }
 
         const double linearTolerance = detail::computeEisenstatWalkerLinearTolerance(
             iteration, currentRightHandSideNorm, previousRightHandSideNorm, previousMaximumStepKelvin);
         const SparseVoronoiSolveResult solveResult =
             solveSparseVoronoiLinearSystem(newtonSystem, newtonStepKelvin, solverWorkspace, true, activeWorkQueue,
-                                           linearTolerance, sparseVoronoiSolverDefaultMaximumIterations);
+                                           linearTolerance, sparseVoronoiSolverDefaultMaximumIterations,
+                                           hasMultigridHierarchy ? &activeWorkspace.multigridHierarchy : nullptr);
         if (!solveResult.converged) {
             return forcing;
         }

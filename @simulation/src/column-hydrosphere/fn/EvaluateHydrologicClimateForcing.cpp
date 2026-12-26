@@ -2,6 +2,7 @@
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
+#include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
@@ -119,8 +120,12 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     }
     if (computeStreamfunctionForStepCache && atmosphereActive &&
         surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
+        const auto windOceanSignature =
+            columnClimate::computeActiveOceanMaskSignature(columns, surfaceWindField.meanSurfaceTemperatureKelvin);
         stepClimateCache->surfaceWindField = surfaceWindField;
         stepClimateCache->windMeanSurfaceTemperatureKelvin = surfaceWindField.meanSurfaceTemperatureKelvin;
+        stepClimateCache->windSurfacePressurePascals = columns.atmosphere.surfacePressurePascals;
+        stepClimateCache->windActiveOceanCellCount = windOceanSignature.activeCellCount;
         stepClimateCache->hasSurfaceWindField = true;
     }
 

@@ -1,6 +1,7 @@
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-climate/fn/OceanEkmanAndHeatTransport.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
@@ -218,9 +219,13 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         }
     }
 
+    thread_local SparseVoronoiMultigridHierarchy threadLocalStommelMultigrid{};
+    const bool hasMultigrid =
+        buildSparseVoronoiMultigridHierarchy(stommelSystem, grid.subdivisionLevel, threadLocalStommelMultigrid, 1.0);
     static_cast<void>(solveSparseVoronoiLinearSystem(
         stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond, hasWarmStartStreamfunction, activeWorkQueue,
-        stommelOceanSolverRelativeTolerance, sparseVoronoiSolverDefaultMaximumIterations));
+        stommelOceanSolverRelativeTolerance, sparseVoronoiSolverDefaultMaximumIterations,
+        hasMultigrid ? &threadLocalStommelMultigrid : nullptr));
 
     detail::populateOceanEdgeFluxesAndVelocities(grid, *dualTopology, waterDepthMeters, field, activeWorkQueue);
     detail::evaluateOceanEkmanUpwellingAndHeatConvergence(
