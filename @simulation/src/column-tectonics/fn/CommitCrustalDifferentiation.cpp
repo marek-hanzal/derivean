@@ -126,7 +126,16 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
             std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
                      columns.felsicVolcanicEdificeThicknessMeters[selfCell] + 0.50 * addedArcFelsicMeters);
     }
-    planetColumns::clampColumnRockCycleBounds(columns, selfCell);
+    // Edifices are already clamped above and resurfacing attenuates all lithology fractions identically; only when
+    // basalt or felsic mass decreased can coarse + fine + soil exceed updated silicate mass.
+    if (commitInputs.basaltChangeKilograms < 0.0 || commitInputs.felsicChangeKilograms < 0.0) {
+        const double totalSiliciclastic = columns.coarseSiliciclasticMassKilograms[selfCell] +
+                                          columns.fineSiliciclasticMassKilograms[selfCell] +
+                                          columns.soilRegolithMassKilograms[selfCell];
+        if (totalSiliciclastic > columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) {
+            planetColumns::clampColumnSiliciclasticSubPartition(columns, selfCell);
+        }
+    }
 
     if (surfaceResurfacingOut != nullptr && selfCell < surfaceResurfacingOut->cellStepResurfacingFraction.size()) {
         const double substepSurvival = (1.0 - std::clamp(commitInputs.freshRidgeFraction, 0.0, 1.0)) *

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "column-tectonics/schema/CellAdvectionGradients.hpp"
+#include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -40,18 +42,15 @@ struct CrustalScalarGradients {
         }
     }
 
-    // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactColumnGridGeometry
-    // (zero 160 B VoronoiSphereEdge lookups; fixed 6-slot unroll with zero-weight slot 5 on pentagons).
-    // Across actively opening fractured rifts (edgeRiftOpeningFactor in (0, 1]; McKenzie 1978; Huismans & Beaumont
-    // 2011), upwelling 0 km-felsic asthenosphere separates the diverging margins so TVD reconstruction resolves the
-    // sharp passive-margin breakup interface without stretching symmetric rifts into an exponential ocean-wide film.
-    inline void computeSingleCellFused(std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                       const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                       std::span<const double> basaltMeters, std::span<const double> felsicMeters,
-                                       std::span<const double> keelMeters,
-                                       std::span<const double> edgeRiftOpeningFactor = {},
-                                       std::span<const double> lithosphereFabric = {},
-                                       std::span<const double> brittleDamage = {}) noexcept {
+    // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactColumnGridGeometry into
+    // contiguous packed scalar and gradient records (zero 160 B VoronoiSphereEdge lookups; fixed 6-slot unroll).
+    static inline void computeSingleCellFusedPacked(
+        std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
+        const planetColumns::CompactColumnGridGeometry& compactGeometry, std::span<const double> basaltMeters,
+        std::span<const double> felsicMeters, std::span<const double> keelMeters,
+        std::span<const double> edgeRiftOpeningFactor, std::span<const double> lithosphereFabric,
+        std::span<const double> brittleDamage, CellAdvectionScalars& scalarsOut,
+        CellAdvectionGradients& gradientsOut) noexcept {
         const double selfBasalt = basaltMeters[cellIndex];
         const double selfFelsic = felsicMeters[cellIndex];
         const double selfKeel = keelMeters[cellIndex];
@@ -59,6 +58,13 @@ struct CrustalScalarGradients {
         const double selfFabric = hasFabric ? lithosphereFabric[cellIndex] : 0.0;
         const bool hasDamage = !brittleDamage.empty();
         const double selfDamage = hasDamage ? brittleDamage[cellIndex] : 0.0;
+        scalarsOut = CellAdvectionScalars{
+            .basaltThicknessMeters = selfBasalt,
+            .felsicThicknessMeters = selfFelsic,
+            .cratonicKeelThicknessMeters = selfKeel,
+            .lithosphereFabric = selfFabric,
+            .brittleDamage = selfDamage,
+        };
         const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
         const std::size_t baseSlot = cellIndex * 6U;
         const std::uint32_t* neighborPointer = compactGeometry.cellIncidentNeighbors.data() + baseSlot;
@@ -83,15 +89,22 @@ struct CrustalScalarGradients {
         double damageGradientY = 0.0;
         double damageGradientZ = 0.0;
 
+        const double* const basaltPointer = basaltMeters.data();
+        const double* const felsicPointer = felsicMeters.data();
+        const double* const keelPointer = keelMeters.data();
+        const double* const fabricPointer = hasFabric ? lithosphereFabric.data() : nullptr;
+        const double* const damagePointer = hasDamage ? brittleDamage.data() : nullptr;
+        const double* const riftPointer = hasRiftOpening ? edgeRiftOpeningFactor.data() : nullptr;
+
         for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
             const std::uint32_t neighborIndex = neighborPointer[slot];
             const auto& halfLengthTangent = tangentPointer[slot];
-            const double riftRetention = (hasRiftOpening && slot < neighborCount)
-                                             ? std::clamp(1.0 - edgeRiftOpeningFactor[incidentEdges[slot]], 0.0, 1.0)
+            const double riftRetention = (riftPointer != nullptr && slot < neighborCount)
+                                             ? std::clamp(1.0 - riftPointer[incidentEdges[slot]], 0.0, 1.0)
                                              : 1.0;
-            const double basaltDifference = basaltMeters[neighborIndex] - selfBasalt;
-            const double felsicDifference = (riftRetention * felsicMeters[neighborIndex]) - selfFelsic;
-            const double keelDifference = (riftRetention * keelMeters[neighborIndex]) - selfKeel;
+            const double basaltDifference = basaltPointer[neighborIndex] - selfBasalt;
+            const double felsicDifference = (riftRetention * felsicPointer[neighborIndex]) - selfFelsic;
+            const double keelDifference = (riftRetention * keelPointer[neighborIndex]) - selfKeel;
             basaltGradientX += halfLengthTangent.coordinateX * basaltDifference;
             basaltGradientY += halfLengthTangent.coordinateY * basaltDifference;
             basaltGradientZ += halfLengthTangent.coordinateZ * basaltDifference;
@@ -101,14 +114,14 @@ struct CrustalScalarGradients {
             keelGradientX += halfLengthTangent.coordinateX * keelDifference;
             keelGradientY += halfLengthTangent.coordinateY * keelDifference;
             keelGradientZ += halfLengthTangent.coordinateZ * keelDifference;
-            if (hasFabric) {
-                const double fabricDifference = lithosphereFabric[neighborIndex] - selfFabric;
+            if (fabricPointer != nullptr) {
+                const double fabricDifference = fabricPointer[neighborIndex] - selfFabric;
                 fabricGradientX += halfLengthTangent.coordinateX * fabricDifference;
                 fabricGradientY += halfLengthTangent.coordinateY * fabricDifference;
                 fabricGradientZ += halfLengthTangent.coordinateZ * fabricDifference;
             }
-            if (hasDamage) {
-                const double damageDifference = (riftRetention * brittleDamage[neighborIndex]) - selfDamage;
+            if (damagePointer != nullptr) {
+                const double damageDifference = (riftRetention * damagePointer[neighborIndex]) - selfDamage;
                 damageGradientX += halfLengthTangent.coordinateX * damageDifference;
                 damageGradientY += halfLengthTangent.coordinateY * damageDifference;
                 damageGradientZ += halfLengthTangent.coordinateZ * damageDifference;
@@ -120,14 +133,38 @@ struct CrustalScalarGradients {
             const core::Vector3Double scaled{rawX * inverseArea, rawY * inverseArea, rawZ * inverseArea};
             return core::subtractVectors(scaled, core::scaleVector(normal, core::computeDotProduct(scaled, normal)));
         };
-        basaltGradientPerMeter[cellIndex] = projectTangent(basaltGradientX, basaltGradientY, basaltGradientZ);
-        felsicGradientPerMeter[cellIndex] = projectTangent(felsicGradientX, felsicGradientY, felsicGradientZ);
-        keelGradientPerMeter[cellIndex] = projectTangent(keelGradientX, keelGradientY, keelGradientZ);
-        if (hasFabric) {
-            fabricGradientPerMeter[cellIndex] = projectTangent(fabricGradientX, fabricGradientY, fabricGradientZ);
+        const bool hasKeelGradient = (keelGradientX != 0.0 || keelGradientY != 0.0 || keelGradientZ != 0.0);
+        gradientsOut = CellAdvectionGradients{
+            .basaltGradientPerMeter = projectTangent(basaltGradientX, basaltGradientY, basaltGradientZ),
+            .felsicGradientPerMeter = projectTangent(felsicGradientX, felsicGradientY, felsicGradientZ),
+            .keelGradientPerMeter =
+                hasKeelGradient ? projectTangent(keelGradientX, keelGradientY, keelGradientZ) : core::Vector3Double{},
+            .fabricGradientPerMeter =
+                hasFabric ? projectTangent(fabricGradientX, fabricGradientY, fabricGradientZ) : core::Vector3Double{},
+            .damageGradientPerMeter =
+                hasDamage ? projectTangent(damageGradientX, damageGradientY, damageGradientZ) : core::Vector3Double{},
+        };
+    }
+
+    inline void computeSingleCellFused(std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                       const planetColumns::CompactColumnGridGeometry& compactGeometry,
+                                       std::span<const double> basaltMeters, std::span<const double> felsicMeters,
+                                       std::span<const double> keelMeters,
+                                       std::span<const double> edgeRiftOpeningFactor = {},
+                                       std::span<const double> lithosphereFabric = {},
+                                       std::span<const double> brittleDamage = {}) noexcept {
+        CellAdvectionScalars unusedScalars{};
+        CellAdvectionGradients gradients{};
+        computeSingleCellFusedPacked(cellIndex, grid, compactGeometry, basaltMeters, felsicMeters, keelMeters,
+                                     edgeRiftOpeningFactor, lithosphereFabric, brittleDamage, unusedScalars, gradients);
+        basaltGradientPerMeter[cellIndex] = gradients.basaltGradientPerMeter;
+        felsicGradientPerMeter[cellIndex] = gradients.felsicGradientPerMeter;
+        keelGradientPerMeter[cellIndex] = gradients.keelGradientPerMeter;
+        if (!lithosphereFabric.empty()) {
+            fabricGradientPerMeter[cellIndex] = gradients.fabricGradientPerMeter;
         }
-        if (hasDamage) {
-            damageGradientPerMeter[cellIndex] = projectTangent(damageGradientX, damageGradientY, damageGradientZ);
+        if (!brittleDamage.empty()) {
+            damageGradientPerMeter[cellIndex] = gradients.damageGradientPerMeter;
         }
     }
 
@@ -151,9 +188,6 @@ struct CrustalScalarGradients {
     }
 
     // Division-free algebraically exact Darwish & Moukalled (2003) signed TVD face value for MC and Superbee limiters.
-    // Strictly bounded inside [min(upwindValue, downwindValue), max(upwindValue, downwindValue)] for any signed scalar:
-    //   0.5 * psi_MC(b/a) * Delta_+       = sign(Delta_+) * min(b, 0.25 * (a + b), a)
-    //   0.5 * psi_Superbee(b/a) * Delta_+ = sign(Delta_+) * max(min(b, 0.5 * a), min(0.5 * b, a))
     [[nodiscard]] static double evaluatePrecomputedSignedTvdFaceValue(double upwindValue, double downwindValue,
                                                                       const core::Vector3Double& upwindGradient,
                                                                       const core::Vector3Double& scaledUpwindTangent,

@@ -1,8 +1,8 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
-#include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -13,6 +13,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,41 +100,50 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            constexpr std::size_t tileCapacity = 64U;
+            std::array<double, tileCapacity> exponentScratch{};
+            std::array<double, tileCapacity> dragRateBatch{};
             std::uint8_t localHasMotion = 0U;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
-                const double solidFraction =
-                    1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
-                workspace.cellSolidFraction[columnIndex] = solidFraction;
-                workspace.cellBrittleThickness[columnIndex] = columnFracture::computeBrittleLithosphereThicknessMeters(
-                    columns.lithosphereThicknessMeters[columnIndex], columns.surfaceTemperatureKelvin[columnIndex],
-                    columns.mantleTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex]);
-                const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
-                    columns, columnIndex, referenceMantleTemperature);
-                workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
-                    potentialComponents.plumeGpeNewtonsPerMeter;
-                workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
-                    potentialComponents.crustAndLidGpeNewtonsPerMeter;
-                workspace.columnContinentalSupport[columnIndex] =
-                    potentialComponents.continentalSupportForceNewtonsPerMeter;
-                workspace.columnGravitationalPotentialEnergyStiffness[columnIndex] =
-                    planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
 
-                const double asthenosphereViscosity = columnMantle::computeAsthenosphereViscosityPascalSeconds(
-                    columns.mantleTemperatureKelvin[columnIndex]);
-                workspace.cellDragStiffness[columnIndex] =
-                    (asthenosphereViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
-                    grid.cellAreasSquareMeters[columnIndex];
+            for (std::size_t tileBegin = beginIndex; tileBegin < endIndex; tileBegin += tileCapacity) {
+                const std::size_t tileEnd = std::min(tileBegin + tileCapacity, endIndex);
+                const std::size_t tileCount = tileEnd - tileBegin;
+                evaluateAsthenosphereDragRateBatchHighway(columns.mantleTemperatureKelvin.data() + tileBegin,
+                                                          dragRateBatch.data(), exponentScratch.data(), tileCount);
+                for (std::size_t localIndex = 0U; localIndex < tileCount; ++localIndex) {
+                    const std::uint32_t columnIndex = static_cast<std::uint32_t>(tileBegin + localIndex);
+                    const double solidFraction =
+                        1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
+                    workspace.cellSolidFraction[columnIndex] = solidFraction;
+                    workspace.cellBrittleThickness[columnIndex] =
+                        columnFracture::computeBrittleLithosphereThicknessMeters(
+                            columns.lithosphereThicknessMeters[columnIndex],
+                            columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+                            columns.surfaceLiquidFraction[columnIndex]);
+                    const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
+                        columns, columnIndex, referenceMantleTemperature);
+                    workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
+                        potentialComponents.plumeGpeNewtonsPerMeter;
+                    workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
+                        potentialComponents.crustAndLidGpeNewtonsPerMeter;
+                    workspace.columnContinentalSupport[columnIndex] =
+                        potentialComponents.continentalSupportForceNewtonsPerMeter;
+                    workspace.columnGravitationalPotentialEnergyStiffness[columnIndex] =
+                        planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
 
-                const double velocityEast = columns.plateVelocityEastMetersPerSecond[columnIndex];
-                const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[columnIndex];
-                if (velocityEast != 0.0 || velocityNorth != 0.0) {
-                    localHasMotion = 1U;
+                    workspace.cellDragStiffness[columnIndex] =
+                        dragRateBatch[localIndex] * grid.cellAreasSquareMeters[columnIndex];
+
+                    const double velocityEast = columns.plateVelocityEastMetersPerSecond[columnIndex];
+                    const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[columnIndex];
+                    if (velocityEast != 0.0 || velocityNorth != 0.0) {
+                        localHasMotion = 1U;
+                    }
+                    const auto& east = grid.cellEastTangents[columnIndex];
+                    const auto& north = grid.cellNorthTangents[columnIndex];
+                    workspace.membraneWorkspace.displacementMeters[columnIndex] = core::addVectors(
+                        core::scaleVector(east, velocityEast), core::scaleVector(north, velocityNorth));
                 }
-                const auto& east = grid.cellEastTangents[columnIndex];
-                const auto& north = grid.cellNorthTangents[columnIndex];
-                workspace.membraneWorkspace.displacementMeters[columnIndex] =
-                    core::addVectors(core::scaleVector(east, velocityEast), core::scaleVector(north, velocityNorth));
             }
             chunkHasCommittedMotion[chunkIndex] = localHasMotion;
         });

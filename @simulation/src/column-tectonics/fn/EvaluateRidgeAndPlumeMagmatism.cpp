@@ -163,9 +163,11 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
                 : 0.0;
         if (missingDecompressionBasalt > 0.0 && solidFraction > 0.10) {
             const double remainingMantleMass = std::max(0.0, mantleMass + delta.mantleMassDeltaKilograms);
-            const double decompressionRetention =
-                std::clamp(1.0 - parameters.decompressionMeltRateFactor, 1.0e-12, 1.0);
-            const double effectiveDecompressionFraction = 1.0 - std::pow(decompressionRetention, solidFraction);
+            const double effectiveDecompressionFraction =
+                (solidFraction == 1.0)
+                    ? parameters.decompressionMeltRateFactor
+                    : (1.0 -
+                       std::pow(std::clamp(1.0 - parameters.decompressionMeltRateFactor, 1.0e-12, 1.0), solidFraction));
             const double emplacedMass =
                 std::min(effectiveDecompressionFraction * missingDecompressionBasalt * basaltDensity * area,
                          0.05 * remainingMantleMass);

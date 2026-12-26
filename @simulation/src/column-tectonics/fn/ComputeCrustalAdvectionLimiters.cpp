@@ -13,16 +13,23 @@ namespace derivean::simulation::columnTectonics::detail {
 std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& columns,
                                                     const CrustalAdvectionSubstepFlags& substepFlags,
                                                     std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
-                                                    core::WorkQueue* workQueue) {
+                                                    core::WorkQueue* workQueue, std::uint8_t candidateLithologyMask) {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
     auto* snapshotsPointer = workspace.cellSnapshots.data();
     auto* lithologySnapshotsPointer = workspace.cellLithologySnapshots.data();
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
+    const bool scanCoarseFine = (candidateLithologyMask & lithologyCoarseFineBit) != 0U;
+    const bool scanSoil = (candidateLithologyMask & lithologySoilBit) != 0U;
+    const bool scanVegetation = (candidateLithologyMask & lithologyVegetationBit) != 0U;
+    const bool scanCarbonate = (candidateLithologyMask & lithologyCarbonateBit) != 0U;
+    const bool scanBiogenic = (candidateLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
+    const bool scanEvaporite = (candidateLithologyMask & lithologyEvaporiteBit) != 0U;
+    const bool scanEdifice = (candidateLithologyMask & lithologyEdificeBit) != 0U;
+    const bool scanGlacial = (candidateLithologyMask & lithologyGlacialBit) != 0U;
 
     // Fused Cell Pass 3: Gather incident raw advection & spreading fluxes to compute positivity limiters, immutable
     // pre-commit column snapshots, and active trace-lithology bitmasks (skipping zero-field trace work in Pass 4).
@@ -46,7 +53,7 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     const std::uint32_t edgeIndex = incidentEdges[slot];
                     const double sign = static_cast<double>(incidentSigns[slot]);
                     const auto& raw = rawTransfersPointer[edgeIndex];
-                    const double signedDirection = sign * preparedCommitPointer[edgeIndex].directionSign;
+                    const double signedDirection = sign * static_cast<double>(raw.directionSign);
                     if (signedDirection > 0.0) {
                         outgoingBasalt += raw.rawBasaltMassKilograms;
                         outgoingFelsic += raw.rawFelsicMassKilograms;
@@ -77,16 +84,22 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
                 const double inverseSilicateMass = silicateMass > 0.0 ? (1.0 / silicateMass) : 0.0;
 
-                const double coarseMass = columns.coarseSiliciclasticMassKilograms[cellIndex];
-                const double fineMass = columns.fineSiliciclasticMassKilograms[cellIndex];
-                const double soilMass = columns.soilRegolithMassKilograms[cellIndex];
-                const double vegetationMass = columns.vegetationCarbonMassKilograms[cellIndex];
-                const double carbonateMass = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
-                const double biogenicCarbonateMass = columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex];
-                const double evaporiteMeters = columns.evaporiteThicknessMeters[cellIndex];
-                const double maficEdificeMeters = columns.maficVolcanicEdificeThicknessMeters[cellIndex];
-                const double felsicEdificeMeters = columns.felsicVolcanicEdificeThicknessMeters[cellIndex];
-                const double glacialErosionMeters = columns.glacialErosionDepthMeters[cellIndex];
+                const double coarseMass = scanCoarseFine ? columns.coarseSiliciclasticMassKilograms[cellIndex] : 0.0;
+                const double fineMass = scanCoarseFine ? columns.fineSiliciclasticMassKilograms[cellIndex] : 0.0;
+                const double soilMass = scanSoil ? columns.soilRegolithMassKilograms[cellIndex] : 0.0;
+                const double vegetationMass = scanVegetation ? columns.vegetationCarbonMassKilograms[cellIndex] : 0.0;
+                const double carbonateMass =
+                    scanCarbonate ? columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] : 0.0;
+                const double biogenicCarbonateMass =
+                    (scanBiogenic && carbonateMass > 0.0)
+                        ? columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex]
+                        : 0.0;
+                const double evaporiteMeters = scanEvaporite ? columns.evaporiteThicknessMeters[cellIndex] : 0.0;
+                const double maficEdificeMeters =
+                    scanEdifice ? columns.maficVolcanicEdificeThicknessMeters[cellIndex] : 0.0;
+                const double felsicEdificeMeters =
+                    scanEdifice ? columns.felsicVolcanicEdificeThicknessMeters[cellIndex] : 0.0;
+                const double glacialErosionMeters = scanGlacial ? columns.glacialErosionDepthMeters[cellIndex] : 0.0;
 
                 std::uint8_t cellLithologyMask = 0U;
                 if (coarseMass > 0.0 || fineMass > 0.0) {
@@ -188,7 +201,6 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
                     .brittleDamage = columns.brittleDamage[cellIndex],
                     .lithosphereFabric = columns.lithosphereFabric[cellIndex],
-                    .inverseAreaPerSquareMeter = 1.0 / cellArea,
                     .activeLithologyMask = cellLithologyMask,
                 };
             }

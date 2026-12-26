@@ -4,8 +4,8 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Immutable pre-commit column limiters and specific energies built in Fused Cell Pass 3 for zero-division Pass 4.
-struct CellTransferSnapshot {
+// Aligned 128-byte (exact 2 cache lines) pre-commit column limiters and specific energies built in Fused Cell Pass 3.
+struct alignas(64) CellTransferSnapshot {
     double basaltOutLimiter = 1.0;
     double felsicOutLimiter = 1.0;
     double surfaceIronOutLimiter = 1.0;
@@ -21,7 +21,6 @@ struct CellTransferSnapshot {
     double lithosphereThicknessMeters = 0.0;
     double brittleDamage = 0.0;
     double lithosphereFabric = 0.0;
-    double inverseAreaPerSquareMeter = 1.0;
     std::uint8_t activeLithologyMask = 0U;
 };
 

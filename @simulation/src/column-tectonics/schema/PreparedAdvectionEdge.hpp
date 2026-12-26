@@ -13,6 +13,7 @@ struct PreparedAdvectionEdge {
     double sweptAreaSquareMeters = 0.0;
     double riftRetention = 1.0;
     core::Vector3Double scaledUpwindTangent; // centerDistanceMeters * outwardTangentFromUpwind
+    std::int8_t directionSign = 0;           // +1 = first->second, -1 = second->first, 0 = stationary
 };
 
 } // namespace derivean::simulation::columnTectonics

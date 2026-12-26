@@ -47,6 +47,7 @@ void applyRigidPlateMultigridPreconditioner(
     const MembraneSolverWorkspace& membraneWorkspace, const RigidPlateMultigridHierarchy& hierarchy,
     std::span<const TangentVector2D> residual, std::span<TangentVector2D> preconditionedOut,
     RigidPlateMultigridWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
-    std::span<const TangentVector2D> projectionAction = {}, std::span<double> chunkProjectionSumsOut = {});
+    std::span<const TangentVector2D> projectionAction = {}, std::span<double> chunkProjectionSumsOut = {},
+    bool finePreSmoothAlreadyComputed = false);
 
 } // namespace derivean::simulation::columnFracture

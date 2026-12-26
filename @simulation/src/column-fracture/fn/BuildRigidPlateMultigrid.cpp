@@ -18,144 +18,150 @@ struct CoarseBlockEntry {
     SymmetricBlock3x3Double block{};
 };
 
-void packSortedBlockRows(std::uint32_t aggregateCount, std::vector<std::vector<CoarseBlockEntry>>& rowEntries,
-                         RigidPlateMultigridLevel& levelOut) {
-    levelOut.rowOffsets.resize(static_cast<std::size_t>(aggregateCount) + 1U, 0U);
-    for (std::uint32_t aggregateIndex = 0U; aggregateIndex < aggregateCount; ++aggregateIndex) {
-        levelOut.rowOffsets[static_cast<std::size_t>(aggregateIndex) + 1U] =
-            levelOut.rowOffsets[aggregateIndex] + static_cast<std::uint32_t>(rowEntries[aggregateIndex].size());
-    }
-    const std::uint32_t totalEntries = levelOut.rowOffsets.back();
-    levelOut.neighborAggregates.resize(totalEntries);
-    levelOut.offDiagonalBlocks.resize(totalEntries);
-    for (std::uint32_t aggregateIndex = 0U; aggregateIndex < aggregateCount; ++aggregateIndex) {
-        std::uint32_t writeCursor = levelOut.rowOffsets[aggregateIndex];
-        for (const auto& entry : rowEntries[aggregateIndex]) {
-            levelOut.neighborAggregates[writeCursor] = entry.neighborAggregate;
-            levelOut.offDiagonalBlocks[writeCursor] = entry.block;
-            ++writeCursor;
-        }
-    }
-}
+struct ChunkFirstLevelBuffer {
+    std::vector<CoarseBlockEntry> entries;
+    std::vector<RigidPlateBoundaryEdge> boundaryEdges;
+};
 
 [[nodiscard]] bool assembleFirstLevelGalerkin(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                               std::span<const double> cellBasalStiffnessNewtonsPerMeter,
                                               std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
-                                              const RigidPlateMultigridHierarchy& hierarchy,
-                                              std::uint32_t firstLevelCount, RigidPlateMultigridLevel& firstLevelOut,
-                                              core::WorkQueue* workQueue) {
+                                              RigidPlateMultigridHierarchy& hierarchy, std::uint32_t firstLevelCount,
+                                              RigidPlateMultigridLevel& firstLevelOut, core::WorkQueue* workQueue) {
     firstLevelOut = RigidPlateMultigridLevel{};
     firstLevelOut.aggregateCount = firstLevelCount;
     firstLevelOut.diagonalBlocks.assign(firstLevelCount, SymmetricBlock3x3Double{});
     firstLevelOut.inverseDiagonalBlocks.resize(firstLevelCount);
 
-    std::vector<std::vector<CoarseBlockEntry>> rowEntries(firstLevelCount);
+    const std::size_t chunkSize = detail::rigidPlateParallelAggregateChunkSize;
+    const std::size_t chunkCount = (static_cast<std::size_t>(firstLevelCount) + chunkSize - 1U) / chunkSize;
+    std::vector<ChunkFirstLevelBuffer> chunkBuffers(chunkCount);
+    std::vector<std::uint32_t> rowCounts(firstLevelCount, 0U);
+    std::vector<std::uint32_t> boundaryCounts(firstLevelCount, 0U);
     std::atomic<bool> hasSingularDiagonal{false};
-    detail::dispatchAggregateChunks(
-        firstLevelCount, detail::rigidPlateFirstLevelAssemblyThreshold, workQueue,
-        [&](std::uint32_t beginAggregate, std::uint32_t endAggregate) {
-            for (std::uint32_t aggregateIndex = beginAggregate; aggregateIndex < endAggregate; ++aggregateIndex) {
-                SymmetricBlock3x3Double diagonal{};
-                auto& row = rowEntries[aggregateIndex];
-                row.reserve(10U);
-                detail::accumulateFirstLevelAggregateGalerkin(
-                    grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, hierarchy,
-                    aggregateIndex, diagonal,
-                    [&](std::uint32_t neighborAggregate, const core::Vector3Double& selfLever,
-                        const core::Vector3Double& neighborLever, double stiffness) {
-                        for (auto& existing : row) {
-                            if (existing.neighborAggregate == neighborAggregate) {
-                                detail::accumulateOuterProduct3x3(existing.block, selfLever, neighborLever, stiffness);
-                                return;
-                            }
-                        }
-                        SymmetricBlock3x3Double offDiagonalBlock{};
-                        detail::accumulateOuterProduct3x3(offDiagonalBlock, selfLever, neighborLever, stiffness);
-                        row.push_back(
-                            CoarseBlockEntry{.neighborAggregate = neighborAggregate, .block = offDiagonalBlock});
+    std::atomic<bool> sawAnyZeroStiffnessBoundary{false};
+
+    const auto runChunkAssembly = [&](std::size_t chunkIndex) {
+        const std::uint32_t beginAggregate = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const std::uint32_t endAggregate = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginAggregate) + chunkSize, firstLevelCount));
+        auto& buffer = chunkBuffers[chunkIndex];
+        buffer.entries.reserve(static_cast<std::size_t>(endAggregate - beginAggregate) * 8U);
+        buffer.boundaryEdges.reserve(static_cast<std::size_t>(endAggregate - beginAggregate) * 16U);
+
+        std::vector<CoarseBlockEntry> localRow;
+        localRow.reserve(24U);
+        std::vector<RigidPlateBoundaryEdge> localBoundaries;
+        localBoundaries.reserve(48U);
+        bool localZeroStiffnessBoundary = false;
+
+        for (std::uint32_t aggregateIndex = beginAggregate; aggregateIndex < endAggregate; ++aggregateIndex) {
+            SymmetricBlock3x3Double diagonal{};
+            localRow.clear();
+            localBoundaries.clear();
+            detail::accumulateFirstLevelAggregateGalerkin(
+                grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, hierarchy, aggregateIndex,
+                diagonal,
+                [&](std::uint32_t edgeIndex, std::uint32_t neighborAggregate, const core::Vector3Double& selfLever,
+                    const core::Vector3Double& neighborLever, double stiffness) {
+                    localBoundaries.push_back(RigidPlateBoundaryEdge{
+                        .edgeIndex = edgeIndex,
+                        .offDiagonalSlot = neighborAggregate,
+                        .selfLever = selfLever,
+                        .neighborLever = neighborLever,
                     });
-                if (!detail::finalizeDiagonalBlock3x3(diagonal, firstLevelOut.inverseDiagonalBlocks[aggregateIndex])) {
-                    hasSingularDiagonal.store(true, std::memory_order_relaxed);
-                    return;
-                }
-                firstLevelOut.diagonalBlocks[aggregateIndex] = diagonal;
-                std::ranges::sort(row, {}, &CoarseBlockEntry::neighborAggregate);
+                    for (auto& existing : localRow) {
+                        if (existing.neighborAggregate == neighborAggregate) {
+                            detail::accumulateOuterProduct3x3(existing.block, selfLever, neighborLever, stiffness);
+                            return;
+                        }
+                    }
+                    SymmetricBlock3x3Double offDiagonalBlock{};
+                    detail::accumulateOuterProduct3x3(offDiagonalBlock, selfLever, neighborLever, stiffness);
+                    localRow.push_back(
+                        CoarseBlockEntry{.neighborAggregate = neighborAggregate, .block = offDiagonalBlock});
+                },
+                &localZeroStiffnessBoundary);
+            if (!detail::finalizeDiagonalBlock3x3(diagonal, firstLevelOut.inverseDiagonalBlocks[aggregateIndex])) {
+                hasSingularDiagonal.store(true, std::memory_order_relaxed);
+                return;
             }
-        });
+            firstLevelOut.diagonalBlocks[aggregateIndex] = diagonal;
+            std::ranges::sort(localRow, {}, &CoarseBlockEntry::neighborAggregate);
+            for (auto& boundary : localBoundaries) {
+                const std::uint32_t neighborAggregate = boundary.offDiagonalSlot;
+                for (std::uint32_t localSlot = 0U; localSlot < static_cast<std::uint32_t>(localRow.size());
+                     ++localSlot) {
+                    if (localRow[localSlot].neighborAggregate == neighborAggregate) {
+                        boundary.offDiagonalSlot = localSlot;
+                        break;
+                    }
+                }
+            }
+            rowCounts[aggregateIndex] = static_cast<std::uint32_t>(localRow.size());
+            boundaryCounts[aggregateIndex] = static_cast<std::uint32_t>(localBoundaries.size());
+            buffer.entries.insert(buffer.entries.end(), localRow.begin(), localRow.end());
+            buffer.boundaryEdges.insert(buffer.boundaryEdges.end(), localBoundaries.begin(), localBoundaries.end());
+        }
+        if (localZeroStiffnessBoundary) {
+            sawAnyZeroStiffnessBoundary.store(true, std::memory_order_relaxed);
+        }
+    };
+
+    if (workQueue != nullptr && firstLevelCount >= detail::rigidPlateFirstLevelAssemblyThreshold) {
+        workQueue->runBatch(chunkCount, runChunkAssembly);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            runChunkAssembly(chunkIndex);
+        }
+    }
     if (hasSingularDiagonal.load(std::memory_order_relaxed)) {
         return false;
     }
-    packSortedBlockRows(firstLevelCount, rowEntries, firstLevelOut);
-    return true;
-}
 
-[[nodiscard]] bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t coarseAggregateCount,
-                                          RigidPlateMultigridLevel& coarseLevelOut) {
-    coarseLevelOut = RigidPlateMultigridLevel{};
-    coarseLevelOut.aggregateCount = coarseAggregateCount;
-    coarseLevelOut.diagonalBlocks.assign(coarseAggregateCount, SymmetricBlock3x3Double{});
-    coarseLevelOut.inverseDiagonalBlocks.resize(coarseAggregateCount);
+    hierarchy.hasZeroStiffnessBoundaryEdge = sawAnyZeroStiffnessBoundary.load(std::memory_order_relaxed);
+    firstLevelOut.rowOffsets.resize(static_cast<std::size_t>(firstLevelCount) + 1U, 0U);
+    hierarchy.firstLevelBoundaryEdgeOffsets.resize(static_cast<std::size_t>(firstLevelCount) + 1U, 0U);
+    for (std::uint32_t aggregateIndex = 0U; aggregateIndex < firstLevelCount; ++aggregateIndex) {
+        firstLevelOut.rowOffsets[static_cast<std::size_t>(aggregateIndex) + 1U] =
+            firstLevelOut.rowOffsets[aggregateIndex] + rowCounts[aggregateIndex];
+        hierarchy.firstLevelBoundaryEdgeOffsets[static_cast<std::size_t>(aggregateIndex) + 1U] =
+            hierarchy.firstLevelBoundaryEdgeOffsets[aggregateIndex] + boundaryCounts[aggregateIndex];
+    }
+    firstLevelOut.neighborAggregates.resize(firstLevelOut.rowOffsets.back());
+    firstLevelOut.offDiagonalBlocks.resize(firstLevelOut.rowOffsets.back());
+    hierarchy.firstLevelBoundaryEdges.resize(hierarchy.firstLevelBoundaryEdgeOffsets.back());
 
-    std::vector<std::vector<CoarseBlockEntry>> rowEntries(coarseAggregateCount);
-    for (std::uint32_t fineNode = 0U; fineNode < fineLevel.aggregateCount; ++fineNode) {
-        const std::uint32_t parentNode = fineLevel.parentAggregateByChild[fineNode];
-        detail::accumulateBlock3x3(coarseLevelOut.diagonalBlocks[parentNode], fineLevel.diagonalBlocks[fineNode]);
-        const std::uint32_t rowBegin = fineLevel.rowOffsets[fineNode];
-        const std::uint32_t rowEnd = fineLevel.rowOffsets[static_cast<std::size_t>(fineNode) + 1U];
-        for (std::uint32_t slot = rowBegin; slot < rowEnd; ++slot) {
-            const std::uint32_t parentNeighbor = fineLevel.parentAggregateByChild[fineLevel.neighborAggregates[slot]];
-            if (parentNeighbor == parentNode) {
-                detail::accumulateBlock3x3(coarseLevelOut.diagonalBlocks[parentNode],
-                                           fineLevel.offDiagonalBlocks[slot]);
-                continue;
+    const auto packChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginAggregate = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const std::uint32_t endAggregate = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginAggregate) + chunkSize, firstLevelCount));
+        const auto& buffer = chunkBuffers[chunkIndex];
+        std::size_t entryCursor = 0U;
+        std::size_t boundaryCursor = 0U;
+        for (std::uint32_t aggregateIndex = beginAggregate; aggregateIndex < endAggregate; ++aggregateIndex) {
+            const std::uint32_t rowBegin = firstLevelOut.rowOffsets[aggregateIndex];
+            const std::uint32_t rowLength = rowCounts[aggregateIndex];
+            for (std::uint32_t offset = 0U; offset < rowLength; ++offset) {
+                const auto& entry = buffer.entries[entryCursor++];
+                firstLevelOut.neighborAggregates[rowBegin + offset] = entry.neighborAggregate;
+                firstLevelOut.offDiagonalBlocks[rowBegin + offset] = entry.block;
             }
-            auto& row = rowEntries[parentNode];
-            bool merged = false;
-            for (auto& existing : row) {
-                if (existing.neighborAggregate == parentNeighbor) {
-                    detail::accumulateBlock3x3(existing.block, fineLevel.offDiagonalBlocks[slot]);
-                    merged = true;
-                    break;
-                }
-            }
-            if (!merged) {
-                row.push_back(CoarseBlockEntry{
-                    .neighborAggregate = parentNeighbor,
-                    .block = fineLevel.offDiagonalBlocks[slot],
-                });
+            const std::uint32_t boundaryBegin = hierarchy.firstLevelBoundaryEdgeOffsets[aggregateIndex];
+            const std::uint32_t boundaryLength = boundaryCounts[aggregateIndex];
+            for (std::uint32_t offset = 0U; offset < boundaryLength; ++offset) {
+                RigidPlateBoundaryEdge boundary = buffer.boundaryEdges[boundaryCursor++];
+                boundary.offDiagonalSlot += rowBegin;
+                hierarchy.firstLevelBoundaryEdges[boundaryBegin + offset] = boundary;
             }
         }
-    }
+    };
 
-    for (std::uint32_t coarseNode = 0U; coarseNode < coarseAggregateCount; ++coarseNode) {
-        if (!detail::finalizeDiagonalBlock3x3(coarseLevelOut.diagonalBlocks[coarseNode],
-                                              coarseLevelOut.inverseDiagonalBlocks[coarseNode])) {
-            return false;
-        }
-        std::ranges::sort(rowEntries[coarseNode], {}, &CoarseBlockEntry::neighborAggregate);
-    }
-    packSortedBlockRows(coarseAggregateCount, rowEntries, coarseLevelOut);
-
-    fineLevel.fineOffDiagonalToCoarseSlot.assign(fineLevel.offDiagonalBlocks.size(),
-                                                 detail::rigidPlateCoarseSentinelSlot);
-    for (std::uint32_t fineNode = 0U; fineNode < fineLevel.aggregateCount; ++fineNode) {
-        const std::uint32_t parentNode = fineLevel.parentAggregateByChild[fineNode];
-        const std::uint32_t coarseBegin = coarseLevelOut.rowOffsets[parentNode];
-        const std::uint32_t coarseEnd = coarseLevelOut.rowOffsets[static_cast<std::size_t>(parentNode) + 1U];
-        const std::uint32_t fineBegin = fineLevel.rowOffsets[fineNode];
-        const std::uint32_t fineEnd = fineLevel.rowOffsets[static_cast<std::size_t>(fineNode) + 1U];
-        for (std::uint32_t fineSlot = fineBegin; fineSlot < fineEnd; ++fineSlot) {
-            const std::uint32_t parentNeighbor =
-                fineLevel.parentAggregateByChild[fineLevel.neighborAggregates[fineSlot]];
-            if (parentNeighbor == parentNode) {
-                continue;
-            }
-            for (std::uint32_t coarseSlot = coarseBegin; coarseSlot < coarseEnd; ++coarseSlot) {
-                if (coarseLevelOut.neighborAggregates[coarseSlot] == parentNeighbor) {
-                    fineLevel.fineOffDiagonalToCoarseSlot[fineSlot] = coarseSlot;
-                    break;
-                }
-            }
+    if (workQueue != nullptr && firstLevelCount >= detail::rigidPlateFirstLevelAssemblyThreshold) {
+        workQueue->runBatch(chunkCount, packChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            packChunk(chunkIndex);
         }
     }
     return true;
@@ -202,7 +208,6 @@ bool buildRigidPlateMultigridHierarchy(const world::voronoiSphere::VoronoiSphere
         std::uint32_t coarseCount = detail::aggregateCoarseLevelByStrength(
             fineLevel, detail::rigidPlateCoarseStrongConnectionThreshold, 12U, parentByAggregate);
         if (coarseCount >= static_cast<std::uint32_t>(static_cast<double>(fineLevel.aggregateCount) * 0.45)) {
-            // Once intact plates collapse into single aggregates, merge across weak boundaries to reach <= 64 nodes.
             coarseCount = detail::aggregateCoarseLevelByStrength(fineLevel, 0.0, 12U, parentByAggregate);
         }
         if (coarseCount == 0U ||
@@ -213,7 +218,7 @@ bool buildRigidPlateMultigridHierarchy(const world::voronoiSphere::VoronoiSphere
         detail::buildChildIndexRanges(fineLevel.parentAggregateByChild, coarseCount, fineLevel.childOffsetsByParent,
                                       fineLevel.childIndicesByParent);
         RigidPlateMultigridLevel nextLevel{};
-        if (!coarsenRigidPlateLevel(fineLevel, coarseCount, nextLevel)) {
+        if (!detail::coarsenRigidPlateLevel(fineLevel, coarseCount, nextLevel)) {
             return false;
         }
         hierarchyInOut.coarseLevels.push_back(std::move(nextLevel));

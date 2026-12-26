@@ -21,6 +21,9 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         edgeRawTransfers.resize(edgeCount);
     }
     if (cellSnapshots.size() != cellCount) {
+        cellAdvectionScalars.resize(cellCount);
+        cellAdvectionGradients.resize(cellCount);
+        cellHasActiveSpreading.resize(cellCount);
         cellSnapshots.resize(cellCount);
         cellLithologySnapshots.resize(cellCount);
         cellDenudationExcessMeters.resize(cellCount);
@@ -72,13 +75,14 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColu
     detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
                                          substepDuration, edgeChunkSize, workspace, workQueue);
 
+    std::uint8_t candidateLithologyMask = 0xFFU;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
             columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
             felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue);
 
-        const std::uint8_t globalActiveLithologyMask =
-            detail::computeCrustalAdvectionLimitersSubstep(columns, substepFlags, cellChunkSize, workspace, workQueue);
+        const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+            columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
 
         detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, cellChunkSize,
                                               workspace, workQueue);
@@ -88,6 +92,10 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColu
         differentiateCrustalColumnsSubstep(
             columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
             compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut);
+
+        // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
+        // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).
+        candidateLithologyMask = static_cast<std::uint8_t>(globalActiveLithologyMask | lithologyEdificeBit);
     }
 }
 

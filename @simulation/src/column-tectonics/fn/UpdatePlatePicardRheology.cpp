@@ -1,16 +1,30 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
+#include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics::detail {
+namespace {
+
+struct PicardEdgeTileEntry {
+    double edgeConvergenceMetersPerSecond = 0.0;
+    double normalStrainRatePerSecond = 0.0;
+    double strainRatePerSecond = 0.0;
+    double targetLogViscosity = 0.0;
+    double directTargetViscosity = 0.0;
+    bool hasDirectTargetViscosity = true;
+    std::uint8_t logBatchSlot = 0xFFU;
+};
+
+} // namespace
 
 PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
@@ -18,10 +32,6 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     bool usePreSlabRefreshUnderRelaxation, double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
     std::size_t edgeChunkCount, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
     constexpr double preSlabRefreshRelaxationWeight = 0.75;
-    constexpr double minimumSignFlipSecantWeight = 0.25;
-    constexpr double maximumSignFlipSecantWeight = 0.55;
-    constexpr double minimumMonotoneAitkenWeight = 0.50;
-    constexpr double maximumMonotoneAitkenWeight = 1.65;
 
     const std::size_t edgeCount = grid.edges.size();
     computeIntactWeightedCellVorticityPerSecond(grid, workspace.membraneWorkspace.displacementMeters,
@@ -42,124 +52,139 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     planetColumns::dispatchDeterministicChunks(
         edgeCount, adaptiveEdgeChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            if (isFinalPicardPass) {
+                double localMaximumLogChange = 0.0;
+                const double localMaximumTensileStress = evaluateFinalPicardEdgeChunk(
+                    beginEdge, endEdge, edgeShearEntries, velocityData, vorticityData, staticEdges, edgeStates,
+                    effectiveYieldPointer, stabilizationDurationSeconds, workspace, localMaximumLogChange);
+                workspace.chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
+                workspace.chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
+                workspace.chunkShiftedEdgeCount[chunkIndex] = 0U;
+                workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = 0U;
+                return;
+            }
+
+            constexpr std::size_t tileCapacity = 64U;
+            std::array<PicardEdgeTileEntry, tileCapacity> tileEntries{};
+            std::array<double, tileCapacity> logInputs{};
+            std::array<double, tileCapacity> logOutputs{};
+            std::array<double, tileCapacity> exponentialInputs{};
+            std::array<double, tileCapacity> exponentialOutputs{};
+            std::array<std::size_t, tileCapacity> exponentialEdgeIndices{};
+
             double localMaximumLogChange = 0.0;
-            double localMaximumTensileStress = 0.0;
             std::uint32_t localShiftedEdgeCount = 0U;
             std::uint32_t localTopologyShiftedEdgeCount = 0U;
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const PlateEdgeKinematics kinematics =
-                    evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, vorticityData);
-                const double velocityFromFirst = kinematics.velocityFromFirstMetersPerSecond;
-                const double velocityFromSecond = kinematics.velocityFromSecondMetersPerSecond;
-                const double edgeConvergence = kinematics.edgeConvergenceMetersPerSecond;
-                const double normalStrainRate = kinematics.normalStrainRatePerSecond;
-                const double strainRate = kinematics.strainRatePerSecond;
 
-                const auto& staticEdge = staticEdges[edgeIndex];
-                auto& edgeState = edgeStates[edgeIndex];
-                double targetLogViscosity = staticEdge.logDamagedViscosity;
-                double directTargetViscosity = staticEdge.damagedViscosityPascalSeconds;
-                bool hasDirectTargetViscosity = true;
-                bool isActivelyYielding = false;
+            for (std::size_t tileBegin = beginEdge; tileBegin < endEdge; tileBegin += tileCapacity) {
+                const std::size_t tileEnd = std::min(tileBegin + tileCapacity, endEdge);
+                const std::size_t tileCount = tileEnd - tileBegin;
+                std::size_t logBatchCount = 0U;
 
-                if (staticEdge.solidYieldGate > 0.0 && staticEdge.meanBrittleThicknessMeters > 1.0 &&
-                    strainRate > 1.0e-22) {
-                    const double damagedTrialStressPascals =
-                        staticEdge.damagedViscosityPascalSeconds * staticEdge.twoMeanSolid * strainRate;
-                    if (damagedTrialStressPascals > staticEdge.yieldStressPascals) {
-                        isActivelyYielding = true;
-                        const double yieldedViscosity = std::clamp(
-                            staticEdge.yieldStressPascals / (staticEdge.twoMeanSolid * strainRate),
-                            staticEdge.faultFloorViscosityPascalSeconds, staticEdge.damagedViscosityPascalSeconds);
-                        const double yieldedLogViscosity =
-                            (yieldedViscosity == staticEdge.faultFloorViscosityPascalSeconds)
-                                ? staticEdge.logFaultFloorViscosity
-                                : std::log(std::max(yieldedViscosity, 1.0));
-                        if (staticEdge.solidYieldGate >= 1.0) {
-                            targetLogViscosity = yieldedLogViscosity;
-                            directTargetViscosity = yieldedViscosity;
-                        } else {
-                            targetLogViscosity =
-                                staticEdge.logDamagedViscosity +
-                                staticEdge.solidYieldGate * (yieldedLogViscosity - staticEdge.logDamagedViscosity);
-                            hasDirectTargetViscosity = false;
-                        }
-                    }
-                }
-
-                const double currentLogViscosity = edgeState.logEffectiveViscosity;
-                const double residualLog = targetLogViscosity - currentLogViscosity;
-                if (residualLog != 0.0) {
-                    localMaximumLogChange = std::max(localMaximumLogChange, std::abs(residualLog));
-                }
-
-                if (!isFinalPicardPass) {
-                    double relaxationWeight = baseRelaxationWeight;
-                    if (useAitkenSecantOnThisPass) {
-                        const double previousStep = edgeState.previousStepLog;
-                        if (std::abs(previousStep) > 1.0e-9) {
-                            const double previousResidual = edgeState.previousResidualLog;
-                            const double deltaResidual = residualLog - previousResidual;
-                            if (residualLog * previousResidual < 0.0) {
-                                // Sign-flipping yield-cliff edge: exact local secant damping eliminates 2-cycle.
-                                relaxationWeight =
-                                    std::clamp(std::abs(previousStep) / (std::abs(deltaResidual) + 1.0e-12),
-                                               minimumSignFlipSecantWeight, maximumSignFlipSecantWeight);
-                            } else if (std::abs(deltaResidual) > 1.0e-6 && deltaResidual * previousStep < 0.0) {
-                                // Monotonically contracting fault edge: bounded Aitken/secant extrapolation.
-                                relaxationWeight = std::clamp(-previousStep / deltaResidual,
-                                                              minimumMonotoneAitkenWeight, maximumMonotoneAitkenWeight);
+                for (std::size_t localIndex = 0U; localIndex < tileCount; ++localIndex) {
+                    const std::size_t edgeIndex = tileBegin + localIndex;
+                    const PlateEdgeKinematics kinematics =
+                        evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, vorticityData);
+                    const auto& staticEdge = staticEdges[edgeIndex];
+                    PicardEdgeTileEntry entry{
+                        .edgeConvergenceMetersPerSecond = kinematics.edgeConvergenceMetersPerSecond,
+                        .normalStrainRatePerSecond = kinematics.normalStrainRatePerSecond,
+                        .strainRatePerSecond = kinematics.strainRatePerSecond,
+                        .targetLogViscosity = staticEdge.logDamagedViscosity,
+                        .directTargetViscosity = staticEdge.damagedViscosityPascalSeconds,
+                        .hasDirectTargetViscosity = true,
+                        .logBatchSlot = 0xFFU,
+                    };
+                    if (staticEdge.solidYieldGate > 0.0 && staticEdge.meanBrittleThicknessMeters > 1.0 &&
+                        kinematics.strainRatePerSecond > 1.0e-22) {
+                        const double damagedTrialStressPascals = staticEdge.damagedViscosityPascalSeconds *
+                                                                 staticEdge.twoMeanSolid *
+                                                                 kinematics.strainRatePerSecond;
+                        if (damagedTrialStressPascals > staticEdge.yieldStressPascals) {
+                            const double yieldedViscosity = std::clamp(
+                                staticEdge.yieldStressPascals /
+                                    (staticEdge.twoMeanSolid * kinematics.strainRatePerSecond),
+                                staticEdge.faultFloorViscosityPascalSeconds, staticEdge.damagedViscosityPascalSeconds);
+                            if (yieldedViscosity == staticEdge.faultFloorViscosityPascalSeconds) {
+                                entry.directTargetViscosity = yieldedViscosity;
+                                entry.hasDirectTargetViscosity = (staticEdge.solidYieldGate >= 1.0);
+                                entry.targetLogViscosity =
+                                    entry.hasDirectTargetViscosity
+                                        ? staticEdge.logFaultFloorViscosity
+                                        : (staticEdge.logDamagedViscosity +
+                                           staticEdge.solidYieldGate *
+                                               (staticEdge.logFaultFloorViscosity - staticEdge.logDamagedViscosity));
+                            } else {
+                                entry.directTargetViscosity = yieldedViscosity;
+                                entry.hasDirectTargetViscosity = (staticEdge.solidYieldGate >= 1.0);
+                                entry.logBatchSlot = static_cast<std::uint8_t>(logBatchCount);
+                                logInputs[logBatchCount++] = std::max(yieldedViscosity, 1.0);
                             }
                         }
                     }
+                    tileEntries[localIndex] = entry;
+                }
+
+                if (logBatchCount > 0U) {
+                    evaluateNaturalLogBatchHighway(logInputs.data(), logOutputs.data(), logBatchCount);
+                }
+
+                std::size_t exponentialBatchCount = 0U;
+                for (std::size_t localIndex = 0U; localIndex < tileCount; ++localIndex) {
+                    const std::size_t edgeIndex = tileBegin + localIndex;
+                    const auto& staticEdge = staticEdges[edgeIndex];
+                    auto& edgeState = edgeStates[edgeIndex];
+                    const auto& entry = tileEntries[localIndex];
+
+                    double targetLogViscosity = entry.targetLogViscosity;
+                    if (entry.logBatchSlot != 0xFFU) {
+                        const double yieldedLogViscosity = logOutputs[entry.logBatchSlot];
+                        targetLogViscosity =
+                            staticEdge.solidYieldGate >= 1.0
+                                ? yieldedLogViscosity
+                                : (staticEdge.logDamagedViscosity +
+                                   staticEdge.solidYieldGate * (yieldedLogViscosity - staticEdge.logDamagedViscosity));
+                    }
+
+                    const double currentLogViscosity = edgeState.logEffectiveViscosity;
+                    const double residualLog = targetLogViscosity - currentLogViscosity;
+                    if (residualLog != 0.0) {
+                        localMaximumLogChange = std::max(localMaximumLogChange, std::abs(residualLog));
+                    }
+
+                    const double relaxationWeight =
+                        useAitkenSecantOnThisPass
+                            ? computeEdgeAitkenRelaxationWeight(baseRelaxationWeight, edgeState.previousStepLog,
+                                                                edgeState.previousResidualLog, residualLog)
+                            : baseRelaxationWeight;
                     const double nextLogViscosity =
                         std::clamp(currentLogViscosity + relaxationWeight * residualLog,
                                    staticEdge.logFaultFloorViscosity, staticEdge.logDamagedViscosity);
                     edgeState.previousResidualLog = residualLog;
                     edgeState.previousStepLog = nextLogViscosity - currentLogViscosity;
 
-                    const double normalStrainFraction =
-                        (strainRate > 1.0e-30) ? std::clamp(normalStrainRate / strainRate, 0.0, 1.0) : 1.0;
-                    const double targetNormalStrainWeight = normalStrainFraction * normalStrainFraction;
-                    const double positiveConvergence = std::max(0.0, edgeConvergence);
-                    const double targetTrenchFactor =
-                        staticEdge.subductionTrenchContrast *
-                        (positiveConvergence / (positiveConvergence + activeCollisionVelocityScaleMetersPerSecond));
-                    const double previousNormalStrainWeight = edgeState.normalStrainWeight;
-                    const double previousTrenchFactor = edgeState.convergentTrenchFactor;
-                    const double nextNormalStrainWeight =
-                        previousNormalStrainWeight +
-                        stabilizationRelaxation * (targetNormalStrainWeight - previousNormalStrainWeight);
-                    const double nextTrenchFactor =
-                        previousTrenchFactor + stabilizationRelaxation * (targetTrenchFactor - previousTrenchFactor);
-                    edgeState.normalStrainWeight = nextNormalStrainWeight;
-                    edgeState.convergentTrenchFactor = nextTrenchFactor;
-
-                    const bool stabilizationWeightChanged =
-                        (std::abs(nextNormalStrainWeight - previousNormalStrainWeight) > 1.0e-3) ||
-                        (std::abs(nextTrenchFactor - previousTrenchFactor) > 1.0e-3);
+                    const bool stabilizationWeightChanged = updateEdgeStabilizationWeights(
+                        staticEdge, edgeState, entry.edgeConvergenceMetersPerSecond, entry.normalStrainRatePerSecond,
+                        entry.strainRatePerSecond, stabilizationRelaxation);
                     if (nextLogViscosity != currentLogViscosity) {
                         edgeState.logEffectiveViscosity = nextLogViscosity;
-                        double updatedViscosity = 0.0;
-                        if (nextLogViscosity == staticEdge.logDamagedViscosity) {
-                            updatedViscosity = staticEdge.damagedViscosityPascalSeconds;
-                        } else if (nextLogViscosity == staticEdge.logFaultFloorViscosity) {
-                            updatedViscosity = staticEdge.faultFloorViscosityPascalSeconds;
-                        } else if (hasDirectTargetViscosity && relaxationWeight == 1.0 &&
-                                   nextLogViscosity == targetLogViscosity) {
-                            updatedViscosity = directTargetViscosity;
+                        if (nextLogViscosity == staticEdge.logDamagedViscosity ||
+                            nextLogViscosity == staticEdge.logFaultFloorViscosity ||
+                            (entry.hasDirectTargetViscosity && relaxationWeight == 1.0 &&
+                             nextLogViscosity == targetLogViscosity)) {
+                            const double directViscosity =
+                                (nextLogViscosity == staticEdge.logDamagedViscosity)
+                                    ? staticEdge.damagedViscosityPascalSeconds
+                                    : ((nextLogViscosity == staticEdge.logFaultFloorViscosity)
+                                           ? staticEdge.faultFloorViscosityPascalSeconds
+                                           : entry.directTargetViscosity);
+                            commitUpdatedEdgeViscosity(staticEdge, edgeState, directViscosity,
+                                                       stabilizationDurationSeconds, effectiveYieldPointer[edgeIndex],
+                                                       viscousStiffnessPointer[edgeIndex]);
                         } else {
-                            updatedViscosity =
-                                std::clamp(std::exp(nextLogViscosity), staticEdge.faultFloorViscosityPascalSeconds,
-                                           staticEdge.damagedViscosityPascalSeconds);
+                            exponentialInputs[exponentialBatchCount] = nextLogViscosity;
+                            exponentialEdgeIndices[exponentialBatchCount++] = edgeIndex;
                         }
-                        edgeState.effectiveViscosityPascalSeconds = updatedViscosity;
-                        const double yieldedRatio = 1.0 - updatedViscosity * staticEdge.inverseIntactViscosity;
-                        const double effectiveYield = std::clamp(std::max(staticEdge.seedDamage, yieldedRatio), 0.0,
-                                                                 columnFracture::maximumDamageValue);
-                        effectiveYieldPointer[edgeIndex] = effectiveYield;
-                        viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
-                            staticEdge, edgeState, effectiveYield, stabilizationDurationSeconds);
                     } else if (stabilizationWeightChanged) {
                         viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
                             staticEdge, edgeState, effectiveYieldPointer[edgeIndex], stabilizationDurationSeconds);
@@ -170,56 +195,25 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                     if (std::abs(nextLogViscosity - edgeState.logViscosityAtLastTopologyBuild) > 0.75) {
                         ++localTopologyShiftedEdgeCount;
                     }
-                } else {
-                    workspace.edgeNormalVelocityMetersPerSecond[edgeIndex] =
-                        0.5 * (velocityFromFirst - velocityFromSecond);
-                    workspace.edgeStrainRatePerSecond[edgeIndex] = strainRate;
+                }
 
-                    const double currentViscosity = edgeState.effectiveViscosityPascalSeconds;
-                    const double actualStressPascals = currentViscosity * staticEdge.twoMeanSolid * strainRate;
-                    double plasticStrainRate = 0.0;
-                    if (isActivelyYielding) {
-                        const double currentStabilizationViscosityMeters =
-                            computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
-                                staticEdge, edgeState, effectiveYieldPointer[edgeIndex], stabilizationDurationSeconds);
-                        const double stabilizedSheetViscosity =
-                            currentViscosity +
-                            (staticEdge.fourMeanSolidLithosphere > 4.0e-4
-                                 ? (currentStabilizationViscosityMeters / staticEdge.fourMeanSolidLithosphere)
-                                 : 0.0);
-                        const double stabilizedStressPascals =
-                            stabilizedSheetViscosity * staticEdge.twoMeanSolid * strainRate;
-                        const double onsetRamp =
-                            std::clamp((stabilizedStressPascals - 0.85 * staticEdge.yieldStressPascals) /
-                                           std::max(0.15 * staticEdge.yieldStressPascals, 1.0),
-                                       0.0, 1.0);
-                        const double plasticOnsetWeight = onsetRamp * onsetRamp * (3.0 - 2.0 * onsetRamp);
-                        if (plasticOnsetWeight > 0.0) {
-                            plasticStrainRate =
-                                staticEdge.solidYieldGate * plasticOnsetWeight * strainRate *
-                                std::max(0.0, 1.0 - currentViscosity * staticEdge.inverseIntactViscosity);
-                        }
-                    }
-                    workspace.edgePlasticStrainRatePerSecond[edgeIndex] = plasticStrainRate;
-                    workspace.edgeEffectiveStressPascals[edgeIndex] = actualStressPascals;
-
-                    const double edgeDivergence = std::max(0.0, -edgeConvergence);
-                    if (edgeDivergence > 0.0) {
-                        localMaximumTensileStress = std::max(localMaximumTensileStress, actualStressPascals);
-                    }
-                    const double boundaryWeakness = effectiveYieldPointer[edgeIndex];
-                    if (edgeDivergence > 0.0 && boundaryWeakness > 0.1) {
-                        const double divergenceRatio =
-                            edgeDivergence / (edgeDivergence + activeCollisionVelocityScaleMetersPerSecond);
-                        workspace.edgeRiftOpeningFactor[edgeIndex] =
-                            std::clamp((boundaryWeakness * boundaryWeakness) * divergenceRatio, 0.0, 1.0);
-                    } else {
-                        workspace.edgeRiftOpeningFactor[edgeIndex] = 0.0;
+                if (exponentialBatchCount > 0U) {
+                    thermodynamics::evaluateExponentialBatchHighway(exponentialInputs.data(), exponentialOutputs.data(),
+                                                                    exponentialBatchCount);
+                    for (std::size_t batchIndex = 0U; batchIndex < exponentialBatchCount; ++batchIndex) {
+                        const std::size_t edgeIndex = exponentialEdgeIndices[batchIndex];
+                        const auto& staticEdge = staticEdges[edgeIndex];
+                        const double updatedViscosity =
+                            std::clamp(exponentialOutputs[batchIndex], staticEdge.faultFloorViscosityPascalSeconds,
+                                       staticEdge.damagedViscosityPascalSeconds);
+                        commitUpdatedEdgeViscosity(staticEdge, edgeStates[edgeIndex], updatedViscosity,
+                                                   stabilizationDurationSeconds, effectiveYieldPointer[edgeIndex],
+                                                   viscousStiffnessPointer[edgeIndex]);
                     }
                 }
             }
             workspace.chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
-            workspace.chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
+            workspace.chunkMaximumTensileStress[chunkIndex] = 0.0;
             workspace.chunkShiftedEdgeCount[chunkIndex] = localShiftedEdgeCount;
             workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = localTopologyShiftedEdgeCount;
         });

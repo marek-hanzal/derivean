@@ -103,11 +103,16 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                                      std::size_t adaptiveEdgeChunkSize, PlateVelocityWorkspace& workspace,
                                      core::WorkQueue* workQueue);
 
-void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                   const StaticStrainRateGeometry& strainRateGeometry, bool hasCommittedPlateVelocity,
-                                   double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
-                                   std::size_t cellChunkCount, std::size_t edgeChunkCount,
-                                   PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+struct InitializedPlateVelocitySystem {
+    bool canReuseTopology = false;
+    std::size_t initialTopologyShiftedEdgeCount = 0U;
+};
+
+[[nodiscard]] InitializedPlateVelocitySystem initializePlateVelocitySystem(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
+    bool hasCommittedPlateVelocity, bool reusePreviousHierarchyTopology, double stabilizationDurationSeconds,
+    std::size_t adaptiveEdgeChunkSize, std::size_t cellChunkCount, std::size_t edgeChunkCount,
+    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
 
 [[nodiscard]] PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
@@ -115,13 +120,15 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
     bool usePreSlabRefreshUnderRelaxation, double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
     std::size_t edgeChunkCount, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
 
-void clampAndProjectPlateVelocity(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                  std::size_t adaptiveCellChunkSize, PlateVelocityWorkspace& workspace,
-                                  core::WorkQueue* workQueue);
+[[nodiscard]] double evaluateFinalPicardEdgeChunk(
+    std::size_t beginEdge, std::size_t endEdge, const StaticEdgeShearEntry* edgeShearEntries,
+    const core::Vector3Double* velocityData, const double* vorticityData, const StaticPlateEdgeRheology* staticEdges,
+    const PicardPlateEdgeState* edgeStates, const double* effectiveYieldPointer, double stabilizationDurationSeconds,
+    PlateVelocityWorkspace& workspace, double& localMaximumLogChangeOut) noexcept;
 
-[[nodiscard]] double computeRelativePicardVelocityChange(std::uint32_t cellCount, std::size_t adaptiveCellChunkSize,
-                                                         std::size_t cellChunkCount, PlateVelocityWorkspace& workspace,
-                                                         core::WorkQueue* workQueue);
+[[nodiscard]] double clampProjectAndMeasurePicardVelocityChange(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
+    bool measureRelativeVelocityChange, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
 
 [[nodiscard]] columnFracture::MembraneSolveReport solvePlateVelocityLinearSystem(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t maximumIterations, double relativeTolerance,

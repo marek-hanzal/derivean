@@ -1,6 +1,8 @@
 #pragma once
 
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
+#include "column-tectonics/schema/CellAdvectionGradients.hpp"
+#include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "column-tectonics/schema/CellLithologyTransferSnapshot.hpp"
 #include "column-tectonics/schema/CellTransferSnapshot.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
@@ -18,6 +20,9 @@ namespace derivean::simulation::columnTectonics {
 struct CrustalAdvectionWorkspace {
     CrustalScalarGradients scalarGradients;
     CrustalDifferentiationWorkspace differentiationWorkspace;
+    std::vector<CellAdvectionScalars> cellAdvectionScalars;
+    std::vector<CellAdvectionGradients> cellAdvectionGradients;
+    std::vector<std::uint8_t> cellHasActiveSpreading;
     std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
     std::vector<PreparedCommitEdge> preparedCommitEdges;
     std::vector<EdgeRawTransferPacket> edgeRawTransfers;
