@@ -11,10 +11,16 @@
 
 namespace derivean::application {
 
+inline void retirePlanetMapCacheObject(PlanetMapCacheState& mapCache, std::shared_ptr<const void> object) noexcept {
+    if (object && mapCache.mapPreparationWorker) {
+        mapCache.mapPreparationWorker->retireObject(std::move(object));
+    }
+}
+
 inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
-    mapCache.surfaceMap.reset();
-    mapCache.selectionRelief.reset();
-    mapCache.pointOfInterestCatalog.reset();
+    retirePlanetMapCacheObject(mapCache, std::move(mapCache.surfaceMap));
+    retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
+    retirePlanetMapCacheObject(mapCache, std::move(mapCache.pointOfInterestCatalog));
     mapCache.mapRunIdentity = 0U;
     mapCache.mapRevision = 0U;
     mapCache.mapPublicationSerial = 0U;
@@ -29,7 +35,7 @@ inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const eng
     if (mapCache.surfaceMap && mapCache.surfaceMap->hasFullProcessRelief && mapCache.surfaceMap->authoritativeRelief &&
         mapCache.mapRunIdentity == snapshot.runIdentity && mapCache.mapRevision == revision) {
         // The live surfaceMap already pins the exact relief with spatial index; drop any redundant fallback reference.
-        mapCache.selectionRelief.reset();
+        retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
         mapCache.selectionReliefRunIdentity = 0U;
         mapCache.selectionReliefRevision = 0U;
         return;
@@ -38,13 +44,15 @@ inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const eng
         mapCache.selectionReliefRevision == revision) {
         return;
     }
+    retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
     mapCache.selectionRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
     mapCache.selectionReliefRunIdentity = snapshot.runIdentity;
     mapCache.selectionReliefRevision = revision;
 }
 
 inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engine::planetRun::Status& status,
-                                      const engine::planetView::View& view, bool allowAsynchronousPreparation) {
+                                      const engine::planetView::View& view, bool allowAsynchronousPreparation,
+                                      bool fastGenerationMode = false) {
     const std::uint64_t revision = status.snapshot->revision();
     if ((mapCache.mapRunIdentity != 0U && mapCache.mapRunIdentity != status.runIdentity) ||
         (mapCache.selectionReliefRunIdentity != 0U && mapCache.selectionReliefRunIdentity != status.runIdentity) ||
@@ -63,6 +71,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             (!mapCache.surfaceMap || completedRevision > mapCache.mapRevision ||
              (completedRevision == mapCache.mapRevision &&
               completedPublicationSerial > mapCache.mapPublicationSerial))) {
+            retirePlanetMapCacheObject(mapCache, std::move(mapCache.surfaceMap));
             mapCache.surfaceMap = std::move(completedSurfaceMap);
             mapCache.mapRunIdentity = status.runIdentity;
             mapCache.mapRevision = completedRevision;
@@ -70,13 +79,14 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             if (mapCache.surfaceMap && mapCache.surfaceMap->hasFullProcessRelief &&
                 mapCache.selectionReliefRunIdentity == status.runIdentity &&
                 mapCache.selectionReliefRevision <= completedRevision) {
-                mapCache.selectionRelief.reset();
+                retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
                 mapCache.selectionReliefRunIdentity = 0U;
                 mapCache.selectionReliefRevision = 0U;
             }
             if (completedCatalog && (completedCatalog != mapCache.pointOfInterestCatalog ||
                                      mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                                      mapCache.pointOfInterestRevision != completedPointOfInterestRevision)) {
+                retirePlanetMapCacheObject(mapCache, std::move(mapCache.pointOfInterestCatalog));
                 mapCache.pointOfInterestCatalog = std::move(completedCatalog);
                 mapCache.pointOfInterestRunIdentity = status.runIdentity;
                 mapCache.pointOfInterestRevision = completedPointOfInterestRevision;
@@ -87,10 +97,20 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     const bool isLiveStepping = engine::planetRun::isActivePlanetRunPhase(status.phase);
     const bool requireFullProcessRelief =
         !isLiveStepping || render::world::overlayRequiresFullProcessRelief(activeOverlayMode, view.vectorOverlay);
+    const bool hasCachedMapForRun = mapCache.surfaceMap != nullptr && mapCache.mapRunIdentity == status.runIdentity;
+    const bool activeOverlayReadyOnCachedMap =
+        hasCachedMapForRun && render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode,
+                                                                         view.vectorOverlay, requireFullProcessRelief);
+    if (isLiveStepping && fastGenerationMode && allowAsynchronousPreparation && activeOverlayReadyOnCachedMap) {
+        // Fast Generation mode holds the last committed orbital map static during active stepping so CPU and GPU
+        // stay dedicated to generation and smooth camera interaction; pause or layer switches refresh immediately.
+        if (mapCache.mapPreparationWorker) {
+            mapCache.mapPreparationWorker->cancelPendingLiveRequest();
+        }
+        return;
+    }
     const bool activeMapViewReady =
-        mapCache.surfaceMap && (isLiveStepping || mapCache.surfaceMap->allDiagnosticLayersBuilt) &&
-        render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode, view.vectorOverlay,
-                                                   requireFullProcessRelief);
+        activeOverlayReadyOnCachedMap && (isLiveStepping || mapCache.surfaceMap->allDiagnosticLayersBuilt);
     const bool needsPointsOfInterestNow =
         !isLiveStepping && (mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                             mapCache.pointOfInterestRevision != revision || !mapCache.pointOfInterestCatalog);
@@ -111,6 +131,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             .fastOrbitalLivePlayback = !requireFullProcessRelief,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
+            .showEdgeOverlay = view.showGrid,
         };
         mapCache.mapPreparationWorker->requestLatest(status.runIdentity, revision, status.configuration.seed,
                                                      status.snapshot, asynchronousBuildOptions);
@@ -120,16 +141,23 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             .fastOrbitalLivePlayback = false,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
+            .showEdgeOverlay = view.showGrid,
         };
         std::uint64_t exactPublicationSerial = 0U;
-        mapCache.mapPreparationWorker->waitForExact(
-            status.runIdentity, revision, status.configuration.seed, status.snapshot, mapCache.surfaceMap,
-            mapCache.pointOfInterestCatalog, &exactPublicationSerial, exactBuildOptions);
+        std::shared_ptr<const render::world::PlanetSurfaceMap> nextSurfaceMap;
+        std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> nextCatalog;
+        mapCache.mapPreparationWorker->waitForExact(status.runIdentity, revision, status.configuration.seed,
+                                                    status.snapshot, nextSurfaceMap, nextCatalog,
+                                                    &exactPublicationSerial, exactBuildOptions);
+        retirePlanetMapCacheObject(mapCache, std::move(mapCache.surfaceMap));
+        retirePlanetMapCacheObject(mapCache, std::move(mapCache.pointOfInterestCatalog));
+        mapCache.surfaceMap = std::move(nextSurfaceMap);
+        mapCache.pointOfInterestCatalog = std::move(nextCatalog);
         mapCache.mapRunIdentity = status.runIdentity;
         mapCache.mapRevision = revision;
         mapCache.mapPublicationSerial = exactPublicationSerial;
         if (mapCache.selectionReliefRunIdentity == status.runIdentity && mapCache.selectionReliefRevision <= revision) {
-            mapCache.selectionRelief.reset();
+            retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
             mapCache.selectionReliefRunIdentity = 0U;
             mapCache.selectionReliefRevision = 0U;
         }

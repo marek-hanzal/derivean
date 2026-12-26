@@ -29,12 +29,16 @@ class PresentedFrame {
                                           std::uint32_t height);
     [[nodiscard]] Presentation present(SDL_GPUCommandBuffer* commands, SDL_Window* window) const;
 
-    void publish(FrameIdentity identity) {
+    std::optional<FrameIdentity> publish(FrameIdentity identity) {
+        std::optional<FrameIdentity> previous = std::move(identity_);
         identity_ = std::move(identity);
+        return previous;
     }
 
-    void invalidate() {
+    std::optional<FrameIdentity> invalidate() {
+        std::optional<FrameIdentity> previous = std::move(identity_);
         identity_.reset();
+        return previous;
     }
 
     [[nodiscard]] const std::optional<FrameIdentity>& identity() const {

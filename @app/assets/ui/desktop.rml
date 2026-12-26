@@ -197,6 +197,7 @@
                 <button id="two" class="single number">+2</button>
                 <button id="five" class="single number">+5</button>
                 <button id="timeMode" class="single">Day Time</button>
+                <button id="fastGeneration" class="single chosen">Fast</button>
             </div>
         </div>
         <div class="timelineDivider"></div>
@@ -332,6 +333,7 @@
             <div class="split"><div>Load planet</div><span>F9</span></div>
             <div class="split"><div>Advance steps / Day Time</div><span>1 / 2 / 5</span></div>
             <div class="split"><div>Toggle Day / Deep Time</div><span>T</span></div>
+            <div class="split"><div>Fast generation (pause live map)</div><span>F</span></div>
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
             <div class="split"><div>Home menu / close</div><span>Esc</span></div>

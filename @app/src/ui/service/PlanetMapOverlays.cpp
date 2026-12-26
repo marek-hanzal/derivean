@@ -3,6 +3,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "surface-bolides/fn/ProjectBolideMapMarker.hpp"
 #include "ui/planet/fn/BolideMapOverlay.hpp"
+#include "ui/planet/fn/CaptureMapOverlaySignature.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/MapOverlays.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -55,6 +56,7 @@ void DiagnosticHud::closeAllMapOverlays() {
     mapOverlay_.openPopoverPointIdentifier.clear();
     mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
     mapOverlay_.bolidePopoverOpen = false;
+    mapOverlay_.hasRenderedSignature = false;
 }
 
 void DiagnosticHud::toggleLegendPanel() {
@@ -79,7 +81,13 @@ void DiagnosticHud::toggleAtlasLabels() {
 }
 
 void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
-    mapOverlay_.lastPointOfInterestCatalog = frame.pointOfInterestCatalog;
+    if (mapOverlay_.lastPointOfInterestCatalog != frame.pointOfInterestCatalog) {
+        if (planet_ != nullptr) {
+            planet_->retireOffMainThread(std::move(mapOverlay_.lastPointOfInterestCatalog));
+        }
+        mapOverlay_.lastPointOfInterestCatalog = frame.pointOfInterestCatalog;
+        ++mapOverlay_.catalogGeneration;
+    }
     mapOverlay_.lastOverlayView = frame.view;
     mapOverlay_.lastUpcomingBolide = frame.upcomingBolide;
     mapOverlay_.lastEffectiveBolideTimestamp = frame.effectivePhysicalTimestamp;
@@ -91,15 +99,21 @@ void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
     } else {
         mapOverlay_.lastSelectedColumnIndex.reset();
     }
-    refreshMapOverlays();
+    const auto nextSignature =
+        captureMapOverlaySignature(panelVisibility_, mapOverlay_, planetViewport(), displayDensityScale_);
+    if (mapOverlay_.hasRenderedSignature && nextSignature == mapOverlay_.lastRenderedSignature) {
+        return;
+    }
+    refreshMapOverlays(false);
 }
 
-void DiagnosticHud::refreshMapOverlays() {
+void DiagnosticHud::refreshMapOverlays(bool updateContext) {
     if (document_ == nullptr) {
         return;
     }
     const auto& visibility = panelVisibility_;
     auto& overlay = mapOverlay_;
+    const SDL_Rect viewport = planetViewport();
     const bool inMapOrOrbital = visibility.globeAvailable && !visibility.setupVisible &&
                                 (!visibility.surfaceModeActive || visibility.surfaceMapOverlayOpen);
     if (!inMapOrOrbital) {
@@ -115,10 +129,11 @@ void DiagnosticHud::refreshMapOverlays() {
                           overlay.bolideMarkersVisible, false, std::nullopt, false);
         renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                              overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours, false);
+        overlay.lastRenderedSignature = captureMapOverlaySignature(visibility, overlay, viewport, displayDensityScale_);
+        overlay.hasRenderedSignature = true;
         return;
     }
 
-    const SDL_Rect viewport = planetViewport();
     const double safeDensity = static_cast<double>(displayDensityScale_ > 0.0f ? displayDensityScale_ : 1.0f);
     const double stageWidthLogical = static_cast<double>(viewport.w) / safeDensity;
     const double stageHeightLogical = static_cast<double>(viewport.h) / safeDensity;
@@ -192,7 +207,9 @@ void DiagnosticHud::refreshMapOverlays() {
     renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                          overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours,
                          visibility.mapLayersPanelVisible);
-    if (context_ != nullptr) {
+    overlay.lastRenderedSignature = captureMapOverlaySignature(visibility, overlay, viewport, displayDensityScale_);
+    overlay.hasRenderedSignature = true;
+    if (updateContext && context_ != nullptr) {
         context_->Update();
     }
 }

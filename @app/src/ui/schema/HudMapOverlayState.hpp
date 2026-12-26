@@ -7,6 +7,7 @@
 #include "planet-view/schema/View.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "ui/schema/HudMapOverlaySignature.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,9 @@ struct HudMapOverlayState {
     bool bolideMarkersVisible = false;
     bool bolidePopoverOpen = false;
     std::uint64_t lastBolidePinClickNanoseconds = 0U;
+    std::uint64_t catalogGeneration = 0U;
+    bool hasRenderedSignature = false;
+    HudMapOverlaySignature lastRenderedSignature{};
 };
 
 } // namespace derivean::application::ui

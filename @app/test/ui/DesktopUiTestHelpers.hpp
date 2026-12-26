@@ -149,5 +149,6 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 [[nodiscard]] bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyMapPointOfInterestAndOverlayControls(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyPlanetaryClockHudAndPrimeMeridian(render::device::GraphicsDevice& graphicsDevice);
+[[nodiscard]] bool verifyFastGenerationDecoupling();
 
 } // namespace derivean::application::test

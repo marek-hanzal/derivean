@@ -6,6 +6,7 @@
 #include <chrono>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace derivean::application {
 namespace {
@@ -32,7 +33,7 @@ struct PrimaryPreparationJobResult {
 
 void PlanetMapPreparationWorker::runWorkerLoop() {
     core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
-    constexpr auto livePlaybackMinimumInterval = std::chrono::milliseconds(50);
+    constexpr auto livePlaybackMinimumInterval = std::chrono::milliseconds(500);
     std::chrono::steady_clock::time_point lastLiveMapCompletionTime{};
     bool hasLastLiveMapCompletion = false;
     std::uint64_t lastLiveMapGeneration = 0U;
@@ -63,27 +64,43 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
 
     for (;;) {
         PreparationRequest request{};
+        std::vector<std::shared_ptr<const void>> retiredBatch;
         {
             std::unique_lock lock(mutex_);
+            if (!retiredObjects_.empty()) {
+                retiredBatch.swap(retiredObjects_);
+                lock.unlock();
+                retiredBatch.clear();
+                continue;
+            }
             if (pendingRequest_.has_value()) {
                 if (const auto throttleDeadline = resolveLiveThrottleDeadline(); throttleDeadline.has_value()) {
-                    // Coalesce high-rate live Deep-Time steps at <= 20 Hz while waking immediately on pause,
-                    // overlay or relief-mode upgrades, waitForExact, run reset, or shutdown.
+                    // Coalesce live Deep-Time preview rebuilds at <= 2 Hz while waking immediately on pause,
+                    // overlay or relief-mode upgrades, waitForExact, run reset, object retirement, or shutdown.
                     wakeCondition_.wait_until(lock, *throttleDeadline, [&]() noexcept {
-                        return stopRequested_ || !pendingRequest_.has_value() ||
+                        return stopRequested_ || !retiredObjects_.empty() || !pendingRequest_.has_value() ||
                                !resolveLiveThrottleDeadline().has_value();
                     });
                     continue;
                 }
             } else {
                 wakeCondition_.wait(lock, [&]() noexcept {
-                    return stopRequested_ || pendingRequest_.has_value();
+                    return stopRequested_ || !retiredObjects_.empty() || pendingRequest_.has_value();
                 });
-                if (!stopRequested_ && pendingRequest_.has_value()) {
+                if (!stopRequested_ && (!retiredObjects_.empty() || pendingRequest_.has_value())) {
                     continue;
                 }
             }
             if (stopRequested_) {
+                retiredBatch.swap(retiredObjects_);
+                auto remainingPending = std::move(pendingRequest_);
+                auto remainingCompleted = std::move(completedResult_);
+                pendingRequest_.reset();
+                completedResult_.reset();
+                lock.unlock();
+                retiredBatch.clear();
+                remainingPending.reset();
+                remainingCompleted.reset();
                 return;
             }
             if (!pendingRequest_.has_value()) {
@@ -120,6 +137,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
             hasLastLiveMapCompletion = false;
         }
 
+        std::optional<CompletedPreparation> supersededCompleted;
         {
             const std::lock_guard lock(mutex_);
             busy_ = false;
@@ -132,6 +150,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     primary.pointOfInterestCatalog = completedResult_->pointOfInterestCatalog;
                     pointOfInterestRevision = completedResult_->pointOfInterestRevision;
                 }
+                supersededCompleted = std::move(completedResult_);
                 completedResult_ = CompletedPreparation{
                     .generation = request.generation,
                     .runIdentity = request.runIdentity,
@@ -143,6 +162,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 };
             }
         }
+        supersededCompleted.reset();
         completedCondition_.notify_all();
     }
 }

@@ -1,13 +1,14 @@
 #include "desktop/fn/RunDesktop.hpp"
 
+#include "desktop/fn/DesktopFramePacing.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/fn/HandleDesktopEvents.hpp"
+#include "desktop/fn/StepDesktopSurfaceMotion.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "mcp/service/McpSession.hpp"
-#include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -79,12 +80,17 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     bool retryPending = false;
     std::uint64_t sceneRunIdentity = 0U;
     auto lastMotionClock = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point lastRunningSnapshotRedrawClock{};
+    bool hasLastRunningSnapshotRedraw = false;
 
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
             sceneRunIdentity = runIdentity;
-            scene.prepared.reset();
-            frame.invalidate();
+            scene.planet.retireOffMainThread(std::move(scene.prepared));
+            if (auto previousIdentity = frame.invalidate(); previousIdentity) {
+                scene.planet.retireOffMainThread(std::move(previousIdentity->planet));
+            }
+            hasLastRunningSnapshotRedraw = false;
             redraw = window != nullptr;
         }
     };
@@ -149,40 +155,26 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         const double elapsedSeconds =
             std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.05);
         lastMotionClock = nowClock;
-        bool activeSurfaceMotion = false;
-        if (window && desktop && scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen() &&
-            !desktop->setupVisible() && !desktop->helpVisible() && !desktop->homeMenuVisible()) {
-            const auto motion = desktop->consumeSurfaceMotion();
-            const auto& explorer = scene.planet.surfaceState().explorer;
-            const bool driving = motion.forward != 0.0 || motion.lateral != 0.0 ||
-                                 (explorer.flying && motion.vertical != 0.0) || motion.jump;
-            const bool airborne =
-                !explorer.flying && (explorer.altitudeMeters > 0.0 || explorer.radialVelocityMetersPerSecond != 0.0);
-            const bool transitioning = engine::surfaceExplorer::hasActiveSurfaceExplorerTransition(explorer);
-            if ((driving || airborne || transitioning) && elapsedSeconds > 0.0) {
-                if (const auto moved = scene.planet.stepSurfaceMotion(motion, elapsedSeconds); moved) {
-                    activeSurfaceMotion = true;
-                    redraw = true;
-                }
-            }
-            if (scene.planet.surfaceState().liveTimePlaying && elapsedSeconds > 0.0) {
-                if (const auto steppedLive = scene.planet.stepSurfaceLiveTime(elapsedSeconds); steppedLive) {
-                    activeSurfaceMotion = true;
-                    redraw = true;
-                }
-            }
+        const bool activeSurfaceMotion = window && desktop && stepDesktopSurfaceMotion(scene, *desktop, elapsedSeconds);
+        if (activeSurfaceMotion) {
+            redraw = true;
         }
 
         const bool completedMapReady = scene.planet.hasCompletedMapPreparation();
-        const auto current = scene.planet.read();
-        if (window &&
-            (completedMapReady || !scene.prepared || scene.prepared->status.snapshot != current.snapshot ||
-             scene.prepared->status.phase != current.phase || scene.prepared->status.targetStep != current.targetStep ||
-             scene.prepared->status.error != current.error || scene.prepared->view != scene.planet.view() ||
-             scene.prepared->surface.surfaceRevision != scene.planet.surfaceState().surfaceRevision ||
-             scene.prepared->inspectorVisible != scene.planet.inspectorVisible() || hasPendingSurfaceStreaming() ||
-             hasPendingGlobeTileStreaming())) {
-            redraw = true;
+        auto current = scene.planet.read();
+        DesktopFramePacingDecision pacing{};
+        if (window) {
+            pacing = evaluateDesktopFramePacing(
+                scene.prepared.get(), current, scene.planet.view(), scene.planet.fastGenerationMode(),
+                scene.planet.surfaceState().surfaceRevision, scene.planet.inspectorVisible(), completedMapReady,
+                hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock, lastRunningSnapshotRedrawClock,
+                hasLastRunningSnapshotRedraw);
+            if (pacing.shouldRedraw) {
+                redraw = true;
+            }
+        }
+        if (current.snapshot && (!scene.prepared || current.snapshot != scene.prepared->status.snapshot)) {
+            scene.planet.retireOffMainThread(std::move(current.snapshot));
         }
 
         if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
@@ -191,6 +183,12 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
                 scene.releaseRenderResources();
                 return 1;
+            }
+            if (scene.prepared && scene.prepared->status.phase == engine::planetRun::Phase::running) {
+                lastRunningSnapshotRedrawClock = std::chrono::steady_clock::now();
+                hasLastRunningSnapshotRedraw = true;
+            } else {
+                hasLastRunningSnapshotRedraw = false;
             }
             const bool incomplete = outcome == DesktopFrameResult::Retry;
             redraw = incomplete || hasPendingSurfaceStreaming() || (SDL_GetWindowFlags(window) & concealedWindow);
@@ -213,6 +211,9 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 const bool backgroundWorkInFlight =
                     scene.planet.hasMapPreparationInFlight() || (!windowConcealed && hasPendingGlobeTileStreaming());
                 int waitMilliseconds = connection ? 2 : (backgroundWorkInFlight ? 4 : 16);
+                if (pacing.runningSnapshotDeferred) {
+                    waitMilliseconds = std::min(waitMilliseconds, pacing.deferredWaitMilliseconds);
+                }
                 if (desktop) {
                     waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
                 }

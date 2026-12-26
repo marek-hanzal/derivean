@@ -162,7 +162,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void landOrTeleportAtPlace(float horizontal, float vertical);
     void updateSurfaceStatus(const PlanetFrame& frame);
     void updateMapOverlays(const PlanetFrame& frame);
-    void refreshMapOverlays();
+    void refreshMapOverlays(bool updateContext = true);
     [[nodiscard]] bool handleMapOverlayAction(const std::string& action);
     void toggleLegendPanel();
     void toggleMapLayersPanel();

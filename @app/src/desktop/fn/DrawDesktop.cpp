@@ -36,6 +36,7 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, bool allowAsy
     if (*candidate == scene.prepared) {
         return true;
     }
+    scene.planet.retireOffMainThread(std::move(scene.prepared));
     scene.prepared = std::move(*candidate);
     desktop.updatePlanet(*scene.prepared);
     return true;
@@ -235,7 +236,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         identity.viewport = scene->prepared->viewport;
         identity.frameMilliseconds = std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
     }
-    frame.publish(std::move(identity));
+    if (auto previousIdentity = frame.publish(std::move(identity)); previousIdentity && scene) {
+        scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
+    }
     return DesktopFrameResult::Complete;
 }
 

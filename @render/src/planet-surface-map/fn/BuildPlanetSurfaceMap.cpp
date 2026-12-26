@@ -10,6 +10,7 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
@@ -195,9 +196,18 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->allDiagnosticLayersBuilt = buildOptions.buildAllDiagnosticLayers;
 
     if (!populatePlanetSurfaceMapDiagnosticLayers(*surfaceMap, columns, extracted, scalarBuffers, buildOptions,
-                                                  workQueue, shouldCancel)) {
+                                                  workQueue, shouldCancel) ||
+        isCancelled()) {
         return nullptr;
     }
+
+    auto prePackedVisuals = std::make_shared<PrePackedGlobeVisuals>();
+    prePackedVisuals->overlayMode = buildOptions.activeOverlayMode;
+    prePackedVisuals->vectorOverlayMode = buildOptions.activeVectorOverlayMode;
+    prePackedVisuals->showEdgeOverlay = buildOptions.showEdgeOverlay;
+    packGlobeVisualRecords(*surfaceMap, buildOptions.activeOverlayMode, buildOptions.activeVectorOverlayMode,
+                           buildOptions.showEdgeOverlay, prePackedVisuals->cellVisuals, prePackedVisuals->edgeOverlays);
+    surfaceMap->prePackedVisuals = std::move(prePackedVisuals);
     return surfaceMap;
 }
 

@@ -102,9 +102,33 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
         mapCache_.mapPreparationWorker->cancelAndReset();
     }
     resetSurfaceState();
-    presentation_.prepared.reset();
-    presentation_.submitted.reset();
+    retireOffMainThread(std::move(presentation_.prepared));
+    retireOffMainThread(std::move(presentation_.submitted));
+    retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
+    presentation_.cachedSelection.reset();
+    presentation_.cachedSelectionReading.reset();
+    presentation_.cachedSelectionUsedFullRelief = false;
     presentation_.planetVisible = false;
+}
+
+void PlanetControl::invalidatePreparedFrame() noexcept {
+    retireOffMainThread(std::move(presentation_.prepared));
+}
+
+void PlanetControl::retireOffMainThread(std::shared_ptr<const void> object) noexcept {
+    retirePlanetMapCacheObject(mapCache_, std::move(object));
+}
+
+PlanetControl::Result PlanetControl::setFastGenerationMode(bool enabled) {
+    if (viewport_.fastGenerationMode != enabled) {
+        viewport_.fastGenerationMode = enabled;
+        invalidatePreparedFrame();
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleFastGenerationMode() {
+    return setFastGenerationMode(!viewport_.fastGenerationMode);
 }
 
 engine::planetView::View PlanetControl::view() const {
@@ -114,7 +138,7 @@ engine::planetView::View PlanetControl::view() const {
 void PlanetControl::showInspector(bool visible) {
     if (viewport_.inspectorVisible != visible) {
         viewport_.inspectorVisible = visible;
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
 }
 

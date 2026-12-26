@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 namespace derivean::application {
 
@@ -58,6 +59,12 @@ class PlanetMapPreparationWorker final {
     // Discards any pending or stale completed results when resetting to a new planet run.
     void cancelAndReset();
 
+    // Drops any queued non-immediate live preview request when Fast Generation mode is active.
+    void cancelPendingLiveRequest() noexcept;
+
+    // Moves superseded heavy shared objects (snapshots, maps, frames) to the Utility worker thread for deallocation.
+    void retireObject(std::shared_ptr<const void> object) noexcept;
+
   private:
     struct PreparationRequest {
         std::uint64_t generation = 0U;
@@ -101,6 +108,7 @@ class PlanetMapPreparationWorker final {
     render::world::PlanetSurfaceMapBuildOptions activeBuildOptions_{};
     std::optional<PreparationRequest> pendingRequest_;
     std::optional<CompletedPreparation> completedResult_;
+    std::vector<std::shared_ptr<const void>> retiredObjects_;
     std::jthread workerThread_;
 };
 

@@ -6,6 +6,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
+#include "thermal-globe/schema/PrePackedGlobeVisuals.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
@@ -22,6 +23,8 @@ struct PlanetSurfaceMap {
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> grid;
     // Pre-packed GPU Voronoi topology + BVH cached per VoronoiSphereGrid on the background map worker.
     std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
+    // Background-packed per-cell visual and edge overlay buffers for the active build options.
+    std::shared_ptr<const PrePackedGlobeVisuals> prePackedVisuals;
     // Authoritative relief snapshot backing asynchronous cube-face quadtree LOD tile baking (null on synthetic maps).
     std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> authoritativeRelief;
     std::uint64_t visualRevision = 0U;

@@ -37,7 +37,7 @@ void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heig
         viewport_.pixelDensity = safeDensity;
         viewport_.guideVisible = guideVisible;
         viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
 }
 
@@ -70,7 +70,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
 
     const bool hasCommittedSnapshot = status.snapshot && status.snapshot->columns() != nullptr;
     if (hasCommittedSnapshot) {
-        synchronizePlanetMapCache(mapCache_, status, viewport_.view, allowAsynchronousPreparation);
+        synchronizePlanetMapCache(mapCache_, status, viewport_.view, allowAsynchronousPreparation,
+                                  viewport_.fastGenerationMode);
         // Skip 30-day local bolide bucket scans while Deep-Time is actively stepping (1 Myr/step) so rare post-Hadean
         // impact searches never stall the main UI render thread; forecast refreshes immediately upon pause.
         if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
@@ -105,7 +106,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->viewport.x == viewport.x && presentation_.prepared->viewport.y == viewport.y &&
                presentation_.prepared->viewport.w == viewport.w && presentation_.prepared->viewport.h == viewport.h &&
                presentation_.prepared->pixelDensity == viewport_.pixelDensity &&
-               presentation_.prepared->inspectorVisible == viewport_.inspectorVisible;
+               presentation_.prepared->inspectorVisible == viewport_.inspectorVisible &&
+               presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode;
     };
     if (samePrepared()) {
         return presentation_.prepared;
@@ -118,6 +120,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->pixelDensity = viewport_.pixelDensity;
     frame->aspectRatio = aspect;
     frame->inspectorVisible = viewport_.inspectorVisible;
+    frame->fastGenerationMode = viewport_.fastGenerationMode;
 
     if (hasCommittedSnapshot) {
         if (surfaceSession_.surface.active) {
@@ -150,20 +153,40 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             if (includeFullSelectionRelief) {
                 ensureActiveSelectionRelief(mapCache_, *status.snapshot);
             }
-            if (viewport_.view.selection->followsSurfaceDepth) {
-                // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
-                // topography never leaves the inspector floating above ground or shifted in depth, while preserving
-                // explicit fixed 3D position probes (including exterior vacuum coordinates).
-                const auto reprojectedSelection = engine::planetView::selectAtDepth(
-                    *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters,
-                    includeFullSelectionRelief);
-                if (reprojectedSelection) {
-                    viewport_.view.selection = *reprojectedSelection;
-                    frame->view.selection = *reprojectedSelection;
+            const bool canReuseCachedSelection =
+                presentation_.cachedSelectionReading.has_value() &&
+                presentation_.cachedSelectionSnapshot == status.snapshot &&
+                presentation_.cachedSelection == viewport_.view.selection &&
+                presentation_.cachedSelectionUsedFullRelief == includeFullSelectionRelief;
+            if (canReuseCachedSelection) {
+                frame->selection = presentation_.cachedSelectionReading;
+            } else {
+                if (viewport_.view.selection->followsSurfaceDepth) {
+                    // Re-project surface/depth-anchored selections against the latest committed surface radius so
+                    // evolving topography never leaves the inspector floating above ground or shifted in depth, while
+                    // preserving explicit fixed 3D position probes (including exterior vacuum coordinates).
+                    const auto reprojectedSelection = engine::planetView::selectAtDepth(
+                        *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters,
+                        includeFullSelectionRelief);
+                    if (reprojectedSelection) {
+                        viewport_.view.selection = *reprojectedSelection;
+                        frame->view.selection = *reprojectedSelection;
+                    }
                 }
+                frame->selection = engine::planetView::inspectPosition(
+                    *status.snapshot, viewport_.view.selection->positionMeters, includeFullSelectionRelief);
+                retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
+                presentation_.cachedSelectionSnapshot = status.snapshot;
+                presentation_.cachedSelection = viewport_.view.selection;
+                presentation_.cachedSelectionReading = frame->selection;
+                presentation_.cachedSelectionUsedFullRelief = includeFullSelectionRelief;
             }
-            frame->selection = engine::planetView::inspectPosition(
-                *status.snapshot, viewport_.view.selection->positionMeters, includeFullSelectionRelief);
+        } else if (presentation_.cachedSelectionSnapshot || presentation_.cachedSelection ||
+                   presentation_.cachedSelectionReading) {
+            retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
+            presentation_.cachedSelection.reset();
+            presentation_.cachedSelectionReading.reset();
+            presentation_.cachedSelectionUsedFullRelief = false;
         }
     } else {
         frame->surface = surfaceSession_.surface;
@@ -172,6 +195,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, viewport_.view, surfaceSession_.surface, 6.371e6, 0U, {});
     }
 
+    retireOffMainThread(std::move(presentation_.prepared));
     presentation_.prepared = frame;
     return frame;
 }

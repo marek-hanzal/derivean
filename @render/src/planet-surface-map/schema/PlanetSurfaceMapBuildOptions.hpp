@@ -15,6 +15,7 @@ struct PlanetSurfaceMapBuildOptions {
     engine::camera::OrbitalDiagnosticOverlayMode activeOverlayMode =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     engine::camera::VectorOverlayMode activeVectorOverlayMode = engine::camera::VectorOverlayMode::None;
+    bool showEdgeOverlay = false;
 
     bool operator==(const PlanetSurfaceMapBuildOptions&) const = default;
 };

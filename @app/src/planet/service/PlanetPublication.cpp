@@ -9,6 +9,7 @@ bool PlanetControl::authorizePresentation(const Frame& frame, bool) {
 }
 
 std::uint64_t PlanetControl::recordSubmission(Frame frame, bool visible) {
+    retireOffMainThread(std::move(presentation_.submitted));
     presentation_.submitted = std::move(frame);
     presentation_.planetVisible = visible;
     return ++presentation_.submittedFrameNumber;
@@ -26,7 +27,7 @@ std::optional<std::uint64_t> PlanetControl::presentedFrameNumber() const {
 
 void PlanetControl::invalidatePresentation() noexcept {
     presentation_.planetVisible = false;
-    presentation_.submitted.reset();
+    retireOffMainThread(std::move(presentation_.submitted));
 }
 
 } // namespace derivean::application

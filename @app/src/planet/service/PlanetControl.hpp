@@ -53,6 +53,14 @@ class PlanetControl final {
     void showInspector(bool visible);
     [[nodiscard]] bool inspectorVisible() const;
 
+    [[nodiscard]] bool fastGenerationMode() const noexcept {
+        return viewport_.fastGenerationMode;
+    }
+
+    [[nodiscard]] Result setFastGenerationMode(bool enabled);
+    [[nodiscard]] Result toggleFastGenerationMode();
+    void retireOffMainThread(std::shared_ptr<const void> object) noexcept;
+
     void resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
                         bool guideVisible = false);
 
@@ -180,6 +188,7 @@ class PlanetControl final {
     [[nodiscard]] SDL_Rect currentPlanetViewport() const noexcept;
     [[nodiscard]] double currentViewportAspectRatio() const noexcept;
     void resetView(std::uint64_t runIdentity);
+    void invalidatePreparedFrame() noexcept;
     void resetSurfaceState();
     void cancelAsynchronousSurfaceFlowCatchUp() noexcept;
     [[nodiscard]] bool pollAsynchronousSurfaceFlowCatchUp();

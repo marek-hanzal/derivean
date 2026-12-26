@@ -153,6 +153,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_T:
         activate("timeMode");
         break;
+    case SDLK_F:
+        if (!event.repeat) {
+            activate("fastGeneration");
+        }
+        break;
     case SDLK_G:
         activate("grid");
         break;

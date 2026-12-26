@@ -150,7 +150,12 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         mapOverlay_.pointOfInterestFilter.enabledCategories.fill(false);
         visibility.atlasLabelsVisible = false;
         mapOverlay_.bolideMarkersVisible = false;
-        mapOverlay_.lastPointOfInterestCatalog.reset();
+        if (planet_ != nullptr) {
+            planet_->retireOffMainThread(std::move(mapOverlay_.lastPointOfInterestCatalog));
+        } else {
+            mapOverlay_.lastPointOfInterestCatalog.reset();
+        }
+        ++mapOverlay_.catalogGeneration;
         mapOverlay_.lastUpcomingBolide.reset();
         showSetup(false);
     }

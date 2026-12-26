@@ -10,13 +10,13 @@ namespace derivean::application {
 namespace {
 
 [[nodiscard]] PlanetControl::Result commitSelectionResult(
-    PlanetViewportState& viewport, PlanetPresentationState& presentation,
+    PlanetViewportState& viewport, PlanetMapCacheState& mapCache, PlanetPresentationState& presentation,
     std::expected<engine::planetView::Selection, std::string> selected) {
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
     }
     viewport.view.selection = *selected;
-    presentation.prepared.reset();
+    retirePlanetMapCacheObject(mapCache, std::move(presentation.prepared));
     return {};
 }
 
@@ -39,7 +39,7 @@ PlanetControl::Result PlanetControl::rotate(double deltaHorizontalRadians, doubl
                                                    currentViewportAspectRatio());
     effectiveView.flatMap = savedOrbitalFlatMap;
     viewport_.view = effectiveView;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -55,7 +55,7 @@ PlanetControl::Result PlanetControl::panFlatMapPixels(double deltaHorizontalPixe
     const double verticalClipDelta = -2.0 * deltaVerticalPixels / viewportHeight;
     viewport_.view =
         engine::planetView::panFlatMapView(viewport_.view, aspectRatio, horizontalClipDelta, verticalClipDelta);
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -66,19 +66,19 @@ PlanetControl::Result PlanetControl::zoom(double factor) {
     effectiveView = engine::planetView::zoomView(effectiveView, factor, currentViewportAspectRatio());
     effectiveView.flatMap = savedOrbitalFlatMap;
     viewport_.view = effectiveView;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
 PlanetControl::Result PlanetControl::resetCamera() {
     viewport_.view = engine::planetView::resetViewCamera(viewport_.view);
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
 PlanetControl::Result PlanetControl::setDaylight(bool daylight) {
     viewport_.view.daylight = daylight;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -95,7 +95,7 @@ PlanetControl::Result PlanetControl::setFlatMap(bool enabled) {
         surfaceSession_.surface.flatMap = enabled;
         ++surfaceSession_.surfaceRevision;
     }
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -105,7 +105,7 @@ PlanetControl::Result PlanetControl::toggleFlatMap() {
 
 PlanetControl::Result PlanetControl::setShowGrid(bool showGrid) {
     viewport_.view.showGrid = showGrid;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -115,7 +115,7 @@ PlanetControl::Result PlanetControl::toggleShowGrid() {
 
 PlanetControl::Result PlanetControl::setShowContours(bool showContours) {
     viewport_.view.showContours = showContours;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -125,7 +125,7 @@ PlanetControl::Result PlanetControl::toggleShowContours() {
 
 PlanetControl::Result PlanetControl::setLayer(engine::planetView::Layer layer) {
     viewport_.view.layer = layer;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -140,7 +140,7 @@ PlanetControl::Result PlanetControl::cycleLayer() {
 
 PlanetControl::Result PlanetControl::setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay) {
     viewport_.view.vectorOverlay = vectorOverlay;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -159,7 +159,7 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
         return std::unexpected("Select a location on the planet first.");
     }
     const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
-    return commitSelectionResult(viewport_, presentation_,
+    return commitSelectionResult(viewport_, mapCache_, presentation_,
                                  engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection,
                                                                    depthMeters, includeFullProcessRelief));
 }
@@ -171,7 +171,7 @@ PlanetControl::Result PlanetControl::selectCenter() {
     }
     const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
     return commitSelectionResult(
-        viewport_, presentation_,
+        viewport_, mapCache_, presentation_,
         engine::planetView::selectAtCenter(*status.snapshot, *viewport_.view.selection, includeFullProcessRelief));
 }
 
@@ -182,7 +182,7 @@ PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double position
     }
     const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
     return commitSelectionResult(
-        viewport_, presentation_,
+        viewport_, mapCache_, presentation_,
         engine::planetView::selectAtPosition(*status.snapshot, positionMeters, includeFullProcessRelief));
 }
 
@@ -195,7 +195,7 @@ PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double no
     const double aspect = presentation_.prepared ? presentation_.prepared->aspectRatio : currentViewportAspectRatio();
     auto effectiveView = viewport_.view;
     effectiveView.flatMap = isFlatMapActive();
-    return commitSelectionResult(viewport_, presentation_,
+    return commitSelectionResult(viewport_, mapCache_, presentation_,
                                  engine::planetView::pickScreen(*status.snapshot, effectiveView, aspect,
                                                                 normalizedHorizontal, normalizedVertical,
                                                                 includeFullProcessRelief));
@@ -234,7 +234,7 @@ PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView
         surfaceSession_.surface.flatMap = viewport_.view.flatMap;
         ++surfaceSession_.surfaceRevision;
     }
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 

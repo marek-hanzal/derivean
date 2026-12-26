@@ -111,7 +111,7 @@ void DiagnosticHud::updateLayout() {
     if (!visibility.globeAvailable || inThreeDimensionalSurface) {
         show(document, "legend", false);
     }
-    refreshMapOverlays();
+    refreshMapOverlays(false);
     if (!inThreeDimensionalSurface || visibility.setupVisible || visibility.helpVisible || visibility.homeMenuVisible ||
         inspectorVisible()) {
         releaseSurfacePointerLock();

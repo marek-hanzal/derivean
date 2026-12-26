@@ -17,6 +17,7 @@ struct TimelineAnchors {
     ElementBounds playback{};
     ElementBounds stepOne{};
     ElementBounds timeMode{};
+    ElementBounds fastGeneration{};
     ElementBounds age{};
     ElementBounds progress{};
     ElementBounds runTo{};
@@ -28,6 +29,7 @@ TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
         .playback = readElementBoundsLogical(desktop, "playback"),
         .stepOne = readElementBoundsLogical(desktop, "one"),
         .timeMode = readElementBoundsLogical(desktop, "timeMode"),
+        .fastGeneration = readElementBoundsLogical(desktop, "fastGeneration"),
         .age = readElementBoundsLogical(desktop, "age"),
         .progress = readElementBoundsLogical(desktop, "progress"),
         .runTo = readElementBoundsLogical(desktop, "runTo"),
@@ -38,18 +40,21 @@ bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors
     const float oneDelta = std::abs(candidate.stepOne.left - reference.stepOne.left);
     const float modeDelta = std::abs(candidate.timeMode.left - reference.timeMode.left);
     const float modeWidthDelta = std::abs(candidate.timeMode.width - reference.timeMode.width);
+    const float fastDelta = std::abs(candidate.fastGeneration.left - reference.fastGeneration.left);
+    const float fastWidthDelta = std::abs(candidate.fastGeneration.width - reference.fastGeneration.width);
     const float ageDelta = std::abs(candidate.age.left - reference.age.left);
     const float progressDelta = std::abs(candidate.progress.left - reference.progress.left);
     const float runToDelta = std::abs(candidate.runTo.left - reference.runTo.left);
     const float playbackWidthDelta = std::abs(candidate.playback.width - reference.playback.width);
     const float phaseWidthDelta = std::abs(candidate.phaseBadge.width - reference.phaseBadge.width);
-    if (oneDelta > 1.0e-4f || modeDelta > 1.0e-4f || modeWidthDelta > 1.0e-4f || ageDelta > 1.0e-4f ||
-        progressDelta > 1.0e-4f || runToDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f || phaseWidthDelta > 1.0e-4f) {
+    if (oneDelta > 1.0e-4f || modeDelta > 1.0e-4f || modeWidthDelta > 1.0e-4f || fastDelta > 1.0e-4f ||
+        fastWidthDelta > 1.0e-4f || ageDelta > 1.0e-4f || progressDelta > 1.0e-4f || runToDelta > 1.0e-4f ||
+        playbackWidthDelta > 1.0e-4f || phaseWidthDelta > 1.0e-4f) {
         std::fprintf(stderr,
-                     "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dMode=%.4f dModeW=%.4f dAge=%.4f "
-                     "dProgress=%.4f dRunTo=%.4f dPlaybackW=%.4f dPhaseW=%.4f\n",
-                     stateLabel, oneDelta, modeDelta, modeWidthDelta, ageDelta, progressDelta, runToDelta,
-                     playbackWidthDelta, phaseWidthDelta);
+                     "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dMode=%.4f dModeW=%.4f dFast=%.4f "
+                     "dFastW=%.4f dAge=%.4f dProgress=%.4f dRunTo=%.4f dPlaybackW=%.4f dPhaseW=%.4f\n",
+                     stateLabel, oneDelta, modeDelta, modeWidthDelta, fastDelta, fastWidthDelta, ageDelta,
+                     progressDelta, runToDelta, playbackWidthDelta, phaseWidthDelta);
         return false;
     }
     return true;

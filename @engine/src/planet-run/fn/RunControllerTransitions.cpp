@@ -11,9 +11,12 @@ namespace derivean::engine::planetRun::detail {
 
 std::size_t computeDeepTimeWorkerThreadCount() noexcept {
     const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    // Reserve two hardware threads for the UI and Metal/render main loop while scaling Deep Time cleanly.
-    const std::size_t reservedCount = hardwareConcurrency > 2U ? (hardwareConcurrency - 2U) : 1U;
-    return std::clamp<std::size_t>(reservedCount, 2U, 10U);
+    // Reserve sufficient P-core headroom for the UI, Metal/render main loop, and WindowServer.
+    // Measured on 16-core Apple Silicon (12P+4E): L6 throughput saturates at 8 workers (548.7 ms/step vs
+    // 548.6 ms/step at 10) while freeing 2 additional P-cores for uninterrupted UI responsiveness.
+    const std::size_t reservedCount =
+        hardwareConcurrency > 4U ? (hardwareConcurrency - 4U) : (hardwareConcurrency > 2U ? 2U : 1U);
+    return std::clamp<std::size_t>(reservedCount, 2U, 8U);
 }
 
 core::threading::ThreadQualityOfService selectDeepTimeWorkerQualityOfService() noexcept {

@@ -85,6 +85,11 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
     modeButton.SetClass("chosen", dayTime && paused);
     modeButton.SetClass("inactive", !modeToggleReady);
 
+    auto& fastButton = element(document, "fastGeneration");
+    show(document, "fastGeneration", true);
+    fastButton.SetClass("chosen", available && frame.fastGenerationMode);
+    fastButton.SetClass("inactive", !available);
+
     const bool showTargetControls = interactive && available;
     show(document, "targetControls", showTargetControls);
     show(document, "targetDivider", showTargetControls);

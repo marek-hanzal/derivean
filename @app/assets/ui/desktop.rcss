@@ -315,6 +315,7 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 #transport #playback { width: 68dp; min-width: 68dp; padding: 0; text-align: center; }
 #transport button.number { width: 36dp; min-width: 36dp; padding: 0; font-size: 12dp; text-align: center; }
 #transport #timeMode { width: 76dp; min-width: 76dp; padding: 0; text-align: center; }
+#transport #fastGeneration { width: 46dp; min-width: 46dp; padding: 0; text-align: center; }
 .timelineDivider { width: 1dp; height: 18dp; background-color: #243440; flex-shrink: 0; }
 #clock { flex: 1; min-width: 0; gap: 8dp; }
 #step { width: 124dp; min-width: 124dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
@@ -397,6 +398,7 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .medium #transport { gap: 3dp; }
 .medium #transport button.number { width: 34dp; min-width: 34dp; }
 .medium #transport #timeMode { width: 72dp; min-width: 72dp; }
+.medium #transport #fastGeneration { width: 42dp; min-width: 42dp; }
 .medium #clock { gap: 6dp; }
 .medium #step { width: 112dp; min-width: 112dp; }
 .medium #age { width: 124dp; min-width: 124dp; }
@@ -431,7 +433,7 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #planetaryClockPill { padding: 4dp 10dp; font-size: 11dp; }
 .narrow #bolideCountdownPill { top: 40dp; margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }
 .narrow #feedback { top: 40dp; margin-left: -165dp; width: 330dp; }
-.narrow #timeline { height: 40dp; padding: 0 6dp; gap: 4dp; }
+.narrow #timeline { height: 40dp; padding: 0 5dp; gap: 3dp; }
 .narrow #timelineLeft { gap: 4dp; }
 .narrow #phaseBadge { width: 82dp; min-width: 82dp; padding: 0 6dp; gap: 5dp; }
 .narrow #phase { font-size: 11dp; }
@@ -440,13 +442,14 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #transport #playback { width: 60dp; min-width: 60dp; padding: 0; }
 .narrow #transport button.number { width: 26dp; min-width: 26dp; padding: 0; font-size: 10dp; }
 .narrow #transport #timeMode { width: 58dp; min-width: 58dp; padding: 0; font-size: 10dp; }
+.narrow #transport #fastGeneration { width: 34dp; min-width: 34dp; padding: 0; font-size: 10dp; }
 .narrow #clock { gap: 4dp; }
-.narrow #step { width: 98dp; min-width: 98dp; font-size: 10dp; }
-.narrow #age { width: 102dp; min-width: 102dp; font-size: 10dp; }
+.narrow #step { width: 88dp; min-width: 88dp; font-size: 10dp; }
+.narrow #age { width: 92dp; min-width: 92dp; font-size: 10dp; }
 .narrow #progress { min-width: 16dp; }
 .narrow #targetControls { gap: 3dp; }
-.narrow #destination { width: 44dp; font-size: 10dp; padding: 2dp 4dp; }
-.narrow #runTo { width: 28dp; min-width: 28dp; font-size: 10dp; padding: 0; }
+.narrow #destination { width: 40dp; font-size: 10dp; padding: 2dp 4dp; }
+.narrow #runTo { width: 26dp; min-width: 26dp; font-size: 10dp; padding: 0; }
 .narrow .panel .split { flex-wrap: wrap; row-gap: 1dp; }
 .narrow #legend { right: 4%; padding: 6dp; font-size: 10dp; }
 .narrow #layerValue { font-size: 12dp; }

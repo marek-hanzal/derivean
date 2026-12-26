@@ -24,6 +24,7 @@ struct PlanetFrame {
     float pixelDensity = 1.0f;
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
+    bool fastGenerationMode = true;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     engine::surfaceBolides::ExactBolideTimestamp effectivePhysicalTimestamp{};

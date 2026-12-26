@@ -1,8 +1,8 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
-#include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
+#include "thermal-globe/fn/ResolveGlobeVisualUploadSpan.hpp"
 #include "thermal-globe/schema/GlobeDelaunayTriangleRecord.hpp"
 #include "thermal-globe/schema/GlobeHierarchyNodeRecord.hpp"
 #include "thermal-globe/schema/GlobeVoronoiCellRecord.hpp"
@@ -139,12 +139,13 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     std::uint32_t cellVisualBytes = 0U;
     std::uint32_t edgeOverlayBytes = 0U;
     if (visualsChanged) {
-        packGlobeVisualRecords(*regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay, scratchCellVisuals_,
-                               scratchEdgeOverlays_);
-        cellVisualBytes = static_cast<std::uint32_t>(scratchCellVisuals_.size() * sizeof(GlobeCellVisualRecord));
-        edgeOverlayBytes = static_cast<std::uint32_t>(scratchEdgeOverlays_.size() * sizeof(GlobeEdgeOverlayRecord));
-        if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false) ||
-            !stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) {
+        const auto visualUpload = resolveGlobeVisualUploadView(
+            *regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay, scratchCellVisuals_, scratchEdgeOverlays_);
+        cellVisualBytes = static_cast<std::uint32_t>(visualUpload.cellVisuals.size() * sizeof(GlobeCellVisualRecord));
+        edgeOverlayBytes =
+            static_cast<std::uint32_t>(visualUpload.edgeOverlays.size() * sizeof(GlobeEdgeOverlayRecord));
+        if (!stageTrackedUpload(cellVisuals_, visualUpload.cellVisuals.data(), cellVisualBytes, false) ||
+            !stageTrackedUpload(edgeOverlays_, visualUpload.edgeOverlays.data(), edgeOverlayBytes, false)) {
             return abortPreparation();
         }
     }

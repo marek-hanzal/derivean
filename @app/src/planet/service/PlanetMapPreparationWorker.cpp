@@ -1,52 +1,10 @@
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet/fn/PlanetMapPreparationPredicates.hpp"
 
-#include <algorithm>
 #include <utility>
 
 namespace derivean::application {
-namespace {
-
-[[nodiscard]] std::size_t computePreparationWorkerThreadCount() noexcept {
-    const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    return std::clamp<std::size_t>(hardwareConcurrency / 4U, 1U, 2U);
-}
-
-[[nodiscard]] bool completedSatisfiesBuildOptions(
-    const render::world::PlanetSurfaceMap* surfaceMap,
-    const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
-    if (surfaceMap == nullptr) {
-        return false;
-    }
-    const bool requireFullRelief = render::world::buildOptionsRequireFullProcessRelief(required);
-    if (requireFullRelief && !surfaceMap->hasFullProcessRelief) {
-        return false;
-    }
-    if (required.buildAllDiagnosticLayers) {
-        return surfaceMap->allDiagnosticLayersBuilt;
-    }
-    return render::world::isPlanetSurfaceMapViewReady(*surfaceMap, required.activeOverlayMode,
-                                                      required.activeVectorOverlayMode, requireFullRelief);
-}
-
-[[nodiscard]] bool requestSatisfiesBuildOptions(const render::world::PlanetSurfaceMapBuildOptions& candidate,
-                                                const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
-    if (render::world::buildOptionsRequireFullProcessRelief(required) &&
-        !render::world::buildOptionsRequireFullProcessRelief(candidate)) {
-        return false;
-    }
-    if (candidate.buildAllDiagnosticLayers) {
-        return true;
-    }
-    if (required.buildAllDiagnosticLayers) {
-        return false;
-    }
-    return candidate.activeOverlayMode == required.activeOverlayMode &&
-           candidate.activeVectorOverlayMode == required.activeVectorOverlayMode;
-}
-
-} // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
     : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
@@ -60,7 +18,6 @@ PlanetMapPreparationWorker::~PlanetMapPreparationWorker() {
     {
         const std::lock_guard lock(mutex_);
         stopRequested_ = true;
-        pendingRequest_.reset();
     }
     wakeCondition_.notify_all();
     completedCondition_.notify_all();
@@ -111,6 +68,9 @@ std::uint64_t PlanetMapPreparationWorker::enqueueRequest(
                 wakeCondition_.notify_one();
             }
             return enqueuedGeneration;
+        }
+        if (pendingRequest_.has_value() && pendingRequest_->snapshot) {
+            retiredObjects_.push_back(std::move(pendingRequest_->snapshot));
         }
         pendingRequest_ = PreparationRequest{
             .generation = generation_,
@@ -196,11 +156,57 @@ void PlanetMapPreparationWorker::cancelAndReset() {
     {
         const std::lock_guard lock(mutex_);
         ++generation_;
+        if (pendingRequest_.has_value() && pendingRequest_->snapshot) {
+            retiredObjects_.push_back(std::move(pendingRequest_->snapshot));
+        }
         pendingRequest_.reset();
+        if (completedResult_.has_value()) {
+            if (completedResult_->surfaceMap) {
+                retiredObjects_.push_back(std::move(completedResult_->surfaceMap));
+            }
+            if (completedResult_->pointOfInterestCatalog) {
+                retiredObjects_.push_back(std::move(completedResult_->pointOfInterestCatalog));
+            }
+        }
         completedResult_.reset();
     }
     wakeCondition_.notify_all();
     completedCondition_.notify_all();
+}
+
+void PlanetMapPreparationWorker::cancelPendingLiveRequest() noexcept {
+    bool wakeForRetirement = false;
+    {
+        const std::lock_guard lock(mutex_);
+        if (pendingRequest_.has_value() && !pendingRequest_->immediate &&
+            !pendingRequest_->buildOptions.buildAllDiagnosticLayers) {
+            if (pendingRequest_->snapshot) {
+                retiredObjects_.push_back(std::move(pendingRequest_->snapshot));
+                wakeForRetirement = true;
+            }
+            pendingRequest_.reset();
+        }
+    }
+    if (wakeForRetirement) {
+        wakeCondition_.notify_one();
+    }
+}
+
+void PlanetMapPreparationWorker::retireObject(std::shared_ptr<const void> object) noexcept {
+    if (!object) {
+        return;
+    }
+    bool queued = false;
+    {
+        const std::lock_guard lock(mutex_);
+        if (!stopRequested_) {
+            retiredObjects_.push_back(std::move(object));
+            queued = true;
+        }
+    }
+    if (queued) {
+        wakeCondition_.notify_one();
+    }
 }
 
 } // namespace derivean::application

@@ -1,0 +1,44 @@
+#pragma once
+
+#include "ui/schema/HudMapOverlaySignature.hpp"
+#include "ui/schema/HudMapOverlayState.hpp"
+#include "ui/schema/HudPanelVisibilityState.hpp"
+
+#include <SDL3/SDL_rect.h>
+#include <optional>
+
+namespace derivean::application::ui {
+
+[[nodiscard]] inline HudMapOverlaySignature captureMapOverlaySignature(const HudPanelVisibilityState& visibility,
+                                                                       const HudMapOverlayState& overlay,
+                                                                       const SDL_Rect& viewport,
+                                                                       float displayDensityScale) {
+    const bool inMapOrOrbital = visibility.globeAvailable && !visibility.setupVisible &&
+                                (!visibility.surfaceModeActive || visibility.surfaceMapOverlayOpen);
+    const bool hasBolide = overlay.lastUpcomingBolide.has_value();
+    return HudMapOverlaySignature{
+        .inMapOrOrbital = inMapOrOrbital,
+        .surfaceModeActive = visibility.surfaceModeActive,
+        .legendPanelVisible = visibility.legendPanelVisible,
+        .mapLayersPanelVisible = visibility.mapLayersPanelVisible,
+        .atlasLabelsVisible = visibility.atlasLabelsVisible,
+        .bolideMarkersVisible = overlay.bolideMarkersVisible,
+        .bolidePopoverOpen = overlay.bolidePopoverOpen,
+        .viewportX = viewport.x,
+        .viewportY = viewport.y,
+        .viewportWidth = viewport.w,
+        .viewportHeight = viewport.h,
+        .displayDensityScale = displayDensityScale,
+        .catalogGeneration = overlay.catalogGeneration,
+        .enabledCategories = overlay.pointOfInterestFilter.enabledCategories,
+        .view = overlay.lastOverlayView,
+        .openPopoverPointIdentifier = overlay.openPopoverPointIdentifier,
+        .hasUpcomingBolide = hasBolide,
+        .upcomingBolideEventIdentifier = hasBolide ? overlay.lastUpcomingBolide->eventIdentifier : 0U,
+        .effectiveBolideTimestamp =
+            hasBolide ? overlay.lastEffectiveBolideTimestamp : engine::surfaceBolides::ExactBolideTimestamp{},
+        .legendSelectedColumnIndex = visibility.legendPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
+    };
+}
+
+} // namespace derivean::application::ui

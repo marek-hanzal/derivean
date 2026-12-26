@@ -122,6 +122,8 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = (phase == Phase::running || phase == Phase::initializing) ? planet_->pause() : planet_->resume();
     } else if (action == "timeMode") {
         outcome = dayTime ? planet_->returnToDeepTime() : planet_->enterDayTime();
+    } else if (action == "fastGeneration") {
+        outcome = planet_->toggleFastGenerationMode();
     } else if (action == "runTo") {
         const auto target =
             readClampedTargetStep(field(*document_, "destination").GetValue(), currentStatus.configuration.stepCount);
