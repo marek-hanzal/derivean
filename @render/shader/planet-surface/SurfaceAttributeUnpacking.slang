@@ -38,10 +38,11 @@ float unpackSurfaceMineralGrainScale(float packedTemperatureWord) {
     return float((asuint(packedTemperatureWord) >> 27u) & 3u) * (1.0 / 3.0);
 }
 
-// Decodes a chunk-corner safe-float layer cover word into (soil, vegetation, talusScree, glacialBlueIce) in [0..1].
+// Decodes a chunk-corner safe-float layer cover word (bit 30 = 1, bit 29 = 0) into
+// (soil, vegetation, talusScree, glacialBlueIce) in [0..1].
 float4 unpackSurfaceChunkCornerLayerCover(float packedWord) {
     const uint bits = asuint(packedWord);
-    if ((bits & 0x30000000u) != 0x30000000u) {
+    if ((bits & 0x60000000u) != 0x40000000u) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     const float inverseSevenBit = 1.0 / 127.0;
@@ -56,7 +57,7 @@ float4 unpackSurfaceChunkCornerLayerCover(float packedWord) {
 bool unpackSurfaceChunkLayerRegimes(float packedWord, out uint lithologyFamilyOut, out uint soilRegimeOut,
                                     out uint vegetationRegimeOut) {
     const uint bits = asuint(packedWord);
-    if ((bits & 0x30000000u) != 0x30000000u || ((bits >> 9u) & 1u) == 0u) {
+    if ((bits & 0x60000000u) != 0x40000000u || ((bits >> 9u) & 1u) == 0u) {
         lithologyFamilyOut = 0u;
         soilRegimeOut = 0u;
         vegetationRegimeOut = 0u;

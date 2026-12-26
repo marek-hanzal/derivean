@@ -109,7 +109,7 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         lerp(iceBlendedNormalReflectance, liquidWaterNormalFresnelReflectance, wetness);
 
     // Micro-porosity coherence suppresses unphysical mirror glare on dusty matte rock/turf while keeping wet/ice/puddle GGX.
-    const float specularCoherence = smoothstep(0.85, 0.22, perceptualRoughness);
+    const float specularCoherence = 1.0 - smoothstep(0.22, 0.85, perceptualRoughness);
     const float normalDotView = saturate(dot(shadingNormalUnit, viewDirectionUnit));
     const float directionalAlbedo = evaluateDielectricDirectionalAlbedo(normalDotView, perceptualRoughness);
     const float multiScatterSpecularGain = 1.0 + dielectricNormalReflectance * (1.0 / directionalAlbedo - 1.0);

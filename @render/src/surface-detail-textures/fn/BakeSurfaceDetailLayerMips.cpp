@@ -112,6 +112,9 @@ void bakeSurfaceDetailLayerMips(const SurfaceDetailHeightField& field, std::uint
                                 std::span<std::vector<std::uint8_t>> materialDetailSlicesOut) {
     std::vector<BakedSurfaceDetailTexel> currentLevel =
         computeSurfaceDetailBaseTexels(field, widthTexels, heightTexels);
+    if (currentLevel.empty()) {
+        return;
+    }
 
     std::uint32_t levelWidth = widthTexels;
     std::uint32_t levelHeight = heightTexels;

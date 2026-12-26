@@ -206,7 +206,10 @@ RockFormationTileMesh buildRockFormationTileMesh(
     }
     detail::pruneStrictlyUndergroundRockFormationTriangles(result.triangleIndices, vertexStrictlyBuried);
     if (result.triangleIndices.size() < 3U) {
-        return {};
+        const glm::dvec2 preservedTileOriginChartMeters = result.tileOriginChartMeters;
+        result = {};
+        result.tileOriginChartMeters = preservedTileOriginChartMeters;
+        return result;
     }
     result.minimumElevationMeters = std::isfinite(minimumElevation) ? minimumElevation : 0.0;
     result.maximumElevationMeters = std::isfinite(maximumElevation) ? maximumElevation : 0.0;

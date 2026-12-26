@@ -15,28 +15,28 @@ struct RockCleavageAccumulation {
     float creviceMask, slabAlbedoOffset, unresolvedVariance;
 };
 
-float3 resolveEdgePreservingRockMacroNormal(float3 interpolatedVertexNormalUnit) { return interpolatedVertexNormalUnit; }
-
 // Sharpens steep exposed bedrock creases where the geometric triangle face normal diverges sharply from the smooth
-// vertex normal (dot < 0.94), blending up to 45 percent toward the angular facet normal and fading beyond 60 m.
-// Strictly uniform control flow: screen-space derivatives execute unconditionally before any conditional return.
+// vertex normal (dot < 0.94), blending up to 45 percent toward the angular facet normal and fading beyond 75 m.
+// Uses caller-supplied uniform-flow screen-space position derivatives so ddx/ddy are never evaluated twice.
 float3 resolveEdgePreservingRockMacroNormal(
-    float3 interpolatedVertexNormalUnit, float3 surfaceOffsetFromEyeMeters, float exposedBedrockStrata,
-    bool layeredSurfaceEnabled
+    float3 interpolatedVertexNormalUnit, float3 positionDerivativeX, float3 positionDerivativeY,
+    float eyeDistanceMeters, float exposedBedrockStrata, bool layeredSurfaceEnabled
 ) {
-    const float3 positionDerivativeX = ddx(surfaceOffsetFromEyeMeters);
-    const float3 positionDerivativeY = ddy(surfaceOffsetFromEyeMeters);
     const float3 rawFaceNormal = cross(positionDerivativeX, positionDerivativeY);
     const float faceLengthSquared = dot(rawFaceNormal, rawFaceNormal);
     const float rockExposureGate = smoothstep(0.28, 0.65, saturate(exposedBedrockStrata));
-    const float distanceFade = 1.0 - smoothstep(45.0, 75.0, length(surfaceOffsetFromEyeMeters));
+    const float distanceFade = 1.0 - smoothstep(45.0, 75.0, eyeDistanceMeters);
     if (faceLengthSquared <= 1.0e-12 || rockExposureGate <= 1.0e-3 || distanceFade <= 1.0e-3) {
         return interpolatedVertexNormalUnit;
     }
     float3 geometricFaceNormalUnit = rawFaceNormal * rsqrt(faceLengthSquared);
-    if (dot(geometricFaceNormalUnit, interpolatedVertexNormalUnit) < 0.0) geometricFaceNormalUnit = -geometricFaceNormalUnit;
-    const float creaseDivergenceWeight = smoothstep(0.94, 0.72, dot(geometricFaceNormalUnit, interpolatedVertexNormalUnit));
-    const float blendStrength = (layeredSurfaceEnabled ? 0.45 : 0.42) * rockExposureGate * creaseDivergenceWeight * distanceFade;
+    if (dot(geometricFaceNormalUnit, interpolatedVertexNormalUnit) < 0.0) {
+        geometricFaceNormalUnit = -geometricFaceNormalUnit;
+    }
+    const float creaseDivergenceWeight =
+        1.0 - smoothstep(0.72, 0.94, dot(geometricFaceNormalUnit, interpolatedVertexNormalUnit));
+    const float blendStrength =
+        (layeredSurfaceEnabled ? 0.45 : 0.42) * rockExposureGate * creaseDivergenceWeight * distanceFade;
     return blendStrength > 1.0e-4 ? normalize(lerp(interpolatedVertexNormalUnit, geometricFaceNormalUnit, blendStrength))
                                   : interpolatedVertexNormalUnit;
 }

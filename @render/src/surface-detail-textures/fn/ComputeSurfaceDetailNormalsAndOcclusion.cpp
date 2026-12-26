@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <span>
@@ -18,28 +19,36 @@ struct HorizonDirectionStep {
     float inverseSoftDistance = 1.0f;
 };
 
+[[nodiscard]] float sanitizeFiniteDetailFloat(float value, float fallbackValue) noexcept {
+    return std::isfinite(value) ? value : fallbackValue;
+}
+
 [[nodiscard]] std::vector<float> normalizeReliefHeights(const SurfaceDetailHeightField& field) {
     const std::size_t texelCount = field.heightValues.size();
     std::vector<float> normalized(texelCount, 0.0f);
+    for (std::size_t index = 0U; index < texelCount; ++index) {
+        normalized[index] = sanitizeFiniteDetailFloat(field.heightValues[index], 0.0f);
+    }
     if (field.preserveAbsoluteHeightRange) {
-        for (std::size_t index = 0U; index < texelCount; ++index) {
-            normalized[index] = std::clamp(field.heightValues[index], 0.0f, 1.0f);
+        for (float& heightSample : normalized) {
+            heightSample = std::clamp(heightSample, 0.0f, 1.0f);
         }
         return normalized;
     }
 
-    auto [minimumIterator, maximumIterator] = std::minmax_element(field.heightValues.begin(), field.heightValues.end());
+    auto [minimumIterator, maximumIterator] = std::minmax_element(normalized.begin(), normalized.end());
     const float minimumValue = *minimumIterator;
     const float maximumValue = *maximumIterator;
-    const float fullSpan = std::max(maximumValue - minimumValue, 1.0e-5f);
+    const float rawSpan = maximumValue - minimumValue;
+    const float fullSpan = (std::isfinite(rawSpan) && rawSpan > 1.0e-5f) ? rawSpan : 1.0e-5f;
 
     constexpr std::size_t histogramBinCount = 256U;
     std::array<std::uint32_t, histogramBinCount> histogram{};
     const float inverseSpan = static_cast<float>(histogramBinCount - 1U) / fullSpan;
-    for (float heightSample : field.heightValues) {
-        const std::size_t binIndex =
-            std::min(static_cast<std::size_t>((heightSample - minimumValue) * inverseSpan), histogramBinCount - 1U);
-        ++histogram[binIndex];
+    for (float heightSample : normalized) {
+        const float scaledBin =
+            std::clamp((heightSample - minimumValue) * inverseSpan, 0.0f, static_cast<float>(histogramBinCount - 1U));
+        ++histogram[static_cast<std::size_t>(scaledBin)];
     }
 
     const std::uint32_t lowThreshold = static_cast<std::uint32_t>(texelCount / 333U);
@@ -64,8 +73,8 @@ struct HorizonDirectionStep {
     const float lowValue = minimumValue + static_cast<float>(lowBin) * binScale;
     const float highValue = minimumValue + static_cast<float>(highBin) * binScale;
     const float inversePercentileSpan = 1.0f / std::max(highValue - lowValue, 1.0e-5f);
-    for (std::size_t index = 0U; index < texelCount; ++index) {
-        normalized[index] = std::clamp((field.heightValues[index] - lowValue) * inversePercentileSpan, 0.0f, 1.0f);
+    for (float& heightSample : normalized) {
+        heightSample = std::clamp((heightSample - lowValue) * inversePercentileSpan, 0.0f, 1.0f);
     }
     return normalized;
 }
@@ -73,7 +82,7 @@ struct HorizonDirectionStep {
 [[nodiscard]] float computeMeanValue(std::span<const float> values) noexcept {
     double sum = 0.0;
     for (float sample : values) {
-        sum += static_cast<double>(sample);
+        sum += static_cast<double>(sanitizeFiniteDetailFloat(sample, surfaceDetailNeutralModulation));
     }
     return static_cast<float>(sum / static_cast<double>(std::max<std::size_t>(values.size(), 1U)));
 }
@@ -114,6 +123,17 @@ struct HorizonDirectionStep {
 std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const SurfaceDetailHeightField& field,
                                                                     std::uint32_t widthTexels,
                                                                     std::uint32_t heightTexels) {
+    if (widthTexels == 0U || widthTexels != heightTexels || !std::has_single_bit(widthTexels)) {
+        return {};
+    }
+    const std::size_t expectedTexelCount =
+        static_cast<std::size_t>(widthTexels) * static_cast<std::size_t>(heightTexels);
+    if (field.heightValues.size() != expectedTexelCount || field.albedoModulationValues.size() != expectedTexelCount ||
+        field.roughnessOffsetValues.size() != expectedTexelCount ||
+        field.extraEdgeWearValues.size() != expectedTexelCount ||
+        field.extraCreviceOcclusionValues.size() != expectedTexelCount) {
+        return {};
+    }
     const std::vector<float> normalizedHeights = normalizeReliefHeights(field);
     const float albedoMeanBias = computeMeanValue(field.albedoModulationValues) - surfaceDetailNeutralModulation;
     const auto horizonTable = buildHorizonDirectionTable();
@@ -196,11 +216,11 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
                         (neighborHeight - centerHeight) * field.horizonHeightScaleTexels * step.inverseSoftDistance;
                     maximumHorizonSlope = std::max(maximumHorizonSlope, candidateSlope);
                 }
-                const float excessSlope = std::max(0.0f, maximumHorizonSlope - tangentBaseline);
-                const float sineDifference =
-                    excessSlope / std::sqrt((1.0f + maximumHorizonSlope * maximumHorizonSlope) *
-                                            (1.0f + tangentBaseline * tangentBaseline));
-                visibilitySum += 1.0f - sineDifference;
+                const float sineHorizonAngle =
+                    maximumHorizonSlope / std::sqrt(1.0f + maximumHorizonSlope * maximumHorizonSlope);
+                const float sineTangentAngle = tangentBaseline / std::sqrt(1.0f + tangentBaseline * tangentBaseline);
+                const float horizonOcclusion = std::max(0.0f, sineHorizonAngle - sineTangentAngle);
+                visibilitySum += 1.0f - horizonOcclusion;
             }
             const float rawHorizonVisibility = std::clamp(visibilitySum * 0.125f, 0.0f, 1.0f);
             const float interreflectedVisibility =

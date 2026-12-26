@@ -63,7 +63,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float solidRockCreaseExposure =
         saturate(input.surfaceOpticalChannels.z) * (1.0 - saturate(input.surfaceOpticalChannels.w)) * (1.0 - waterWeight);
     const float3 solidMacroNormal = resolveEdgePreservingRockMacroNormal(
-        surfaceNormal, input.surfaceOffsetFromEyeMeters, solidRockCreaseExposure, layeredSurfaceEnabled);
+        surfaceNormal, positionDerivativeX, positionDerivativeY, eyeDistanceMeters, solidRockCreaseExposure,
+        layeredSurfaceEnabled);
 
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -167,11 +168,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             verticalFootprintMeters, solidMacroNormal, radialUp, viewDirectionUnit, eyeDistanceMeters,
             resolvedOpticalChannels, mineralGrainScale, input.geologicalStructure, evaluateLayeredStack);
         if (evaluateLayeredStack) {
-            const int lithologyCode = int(round(input.chunkLayerRegimesAndIce.x));
             const PreparedSurfaceDetailFrame detailFrame = prepareSurfaceDetailFrame(
                 voxelCoordinates, uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, materialDerivativeX,
-                materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, eyeDistanceMeters,
-                input.geologicalStructure, lithologyCode == 1 || lithologyCode == 4);
+                materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, eyeDistanceMeters);
             const SurfacePhysicalLayerResult layeredSurface = evaluatePhysicalSurfaceLayerStack(
                 surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, detailFrame, baseSurfaceAlbedo,
                 resolvedOpticalChannels, input.surfaceLayerCoverAndCurvature, input.chunkLayerRegimesAndIce, microRelief,

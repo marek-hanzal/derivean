@@ -1,6 +1,8 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/schema/SurfaceChunkLayerRegimeAccumulator.hpp"
+#include "regional-surface-geometry/schema/SurfaceChunkLayerSummary.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 
 #include <algorithm>
@@ -13,21 +15,31 @@
 
 namespace derivean::render::world {
 
-// Safe-float tag (bit 29 = 1, bits 30..31 = 0) and bit 28 valid sentinel: strictly finite positive normal float.
-inline constexpr std::uint32_t safeSurfaceLayerCoverExponentTagBits = 0x20000000U;
-inline constexpr std::uint32_t surfaceLayerCoverValidSentinelBit = 0x10000000U;
-inline constexpr std::uint32_t surfaceLayerCoverRequiredSentinelMask =
-    safeSurfaceLayerCoverExponentTagBits | surfaceLayerCoverValidSentinelBit;
+// Safe-float sentinel tag (bit 30 = 1, bit 29 = 0, bit 31 = 0): IEEE-754 biased exponent in [128, 191]
+// (strictly finite positive normal floats [2.0 .. 1.8e19]), disjoint from 0x20000000U temperature/albedo words.
+inline constexpr std::uint32_t surfaceLayerCoverSentinelTagBits = 0x40000000U;
+inline constexpr std::uint32_t surfaceLayerCoverSentinelMaskBits = 0x60000000U;
 inline constexpr std::uint32_t surfaceLayerCoverSevenBitMask = 127U;
 inline constexpr std::uint32_t surfaceLayerCoverThreeBitMask = 7U;
 inline constexpr std::uint32_t surfaceLayerRegimesEnabledBit = 1U << 9U;
 inline constexpr std::uint8_t maximumSurfaceLithologyFamilyCode = 5U, maximumSurfaceSoilRegimeCode = 6U,
                               maximumSurfaceVegetationRegimeCode = 5U;
+inline constexpr std::size_t heightfieldVertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
 inline constexpr std::size_t surfaceChunkCornerNorthWestTemperatureSlot = 289U;
 inline constexpr std::size_t surfaceChunkCornerNorthEastTemperatureSlot = 290U;
 inline constexpr std::size_t surfaceChunkCornerSouthWestTemperatureSlot = 291U;
 inline constexpr std::size_t surfaceChunkCornerSouthEastAlbedoSlot = 289U;
 inline constexpr std::size_t surfaceChunkLayerRegimesAlbedoSlot = 290U;
+
+[[nodiscard]] constexpr bool isValidHeightfieldPaddingSlot(std::size_t slotIndex) noexcept {
+    return slotIndex >= heightfieldVertexCount && slotIndex < heightfieldVertexCount + 3U;
+}
+
+static_assert(isValidHeightfieldPaddingSlot(surfaceChunkCornerNorthWestTemperatureSlot));
+static_assert(isValidHeightfieldPaddingSlot(surfaceChunkCornerNorthEastTemperatureSlot));
+static_assert(isValidHeightfieldPaddingSlot(surfaceChunkCornerSouthWestTemperatureSlot));
+static_assert(isValidHeightfieldPaddingSlot(surfaceChunkCornerSouthEastAlbedoSlot));
+static_assert(isValidHeightfieldPaddingSlot(surfaceChunkLayerRegimesAlbedoSlot));
 
 struct UnpackedSurfaceChunkCornerLayerCover {
     float soilCoverFraction = 0.0f, vegetationCoverFraction = 0.0f;
@@ -40,24 +52,11 @@ struct UnpackedSurfaceChunkLayerRegimes {
     bool layeredSurfaceEnabled = false, valid = false;
 };
 
-struct SurfaceChunkLayerSummary {
-    std::uint8_t dominantLithologyFamily = 0U, dominantSoilRegime = 0U, dominantVegetationRegime = 0U;
-    float averageGlacialBlueIceShare = 0.0f;
-    bool layeredSurfaceEnabled = false, rockRoofVegetationEnabled = false;
-};
-
 struct PackedSurfaceChunkLayerCoverWords {
     float northWestCornerWord = 0.0f, northEastCornerWord = 0.0f;
     float southWestCornerWord = 0.0f, southEastCornerWord = 0.0f;
     float chunkRegimesWord = 0.0f;
     bool enabled = false;
-};
-
-struct SurfaceChunkLayerRegimeAccumulator {
-    std::array<float, 6U> dryLithologyWeights{}, allVertexLithologyWeights{}, vegetationRegimeWeights{};
-    std::array<float, 7U> soilRegimeWeights{};
-    std::array<engine::surfaceExplorer::SurfaceMaterialLayerStack, 4U> cornerLayerStacks{};
-    std::uint32_t dryLandVertexCount = 0U;
 };
 
 struct ResolvedLayeredSurfaceVertexAlbedo {
@@ -89,7 +88,7 @@ struct ResolvedLayeredSurfaceVertexAlbedo {
 
 [[nodiscard]] inline float packSurfaceChunkCornerLayerCoverWord(
     const engine::surfaceExplorer::SurfaceMaterialLayerStack& layerStack) noexcept {
-    const std::uint32_t packedBits = surfaceLayerCoverRequiredSentinelMask |
+    const std::uint32_t packedBits = surfaceLayerCoverSentinelTagBits |
                                      quantizeSurfaceLayerCoverSevenBit(layerStack.soilCoverFraction) |
                                      (quantizeSurfaceLayerCoverSevenBit(layerStack.vegetationCoverFraction) << 7U) |
                                      (quantizeSurfaceLayerCoverSevenBit(layerStack.talusScreeCoverFraction) << 14U) |
@@ -100,7 +99,7 @@ struct ResolvedLayeredSurfaceVertexAlbedo {
 [[nodiscard]] inline UnpackedSurfaceChunkCornerLayerCover unpackSurfaceChunkCornerLayerCoverWord(
     float packedWord) noexcept {
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
-    if ((bits & surfaceLayerCoverRequiredSentinelMask) != surfaceLayerCoverRequiredSentinelMask) {
+    if ((bits & surfaceLayerCoverSentinelMaskBits) != surfaceLayerCoverSentinelTagBits) {
         return {};
     }
     constexpr float inverseSevenBit = 1.0f / 127.0f;
@@ -117,7 +116,7 @@ struct ResolvedLayeredSurfaceVertexAlbedo {
                                                             std::uint8_t vegetationRegime,
                                                             bool layeredSurfaceEnabled) noexcept {
     const std::uint32_t packedBits =
-        surfaceLayerCoverRequiredSentinelMask |
+        surfaceLayerCoverSentinelTagBits |
         (std::min(lithologyFamily, maximumSurfaceLithologyFamilyCode) & surfaceLayerCoverThreeBitMask) |
         ((std::min(soilRegime, maximumSurfaceSoilRegimeCode) & surfaceLayerCoverThreeBitMask) << 3U) |
         ((std::min(vegetationRegime, maximumSurfaceVegetationRegimeCode) & surfaceLayerCoverThreeBitMask) << 6U) |
@@ -127,7 +126,7 @@ struct ResolvedLayeredSurfaceVertexAlbedo {
 
 [[nodiscard]] inline UnpackedSurfaceChunkLayerRegimes unpackSurfaceChunkLayerRegimesWord(float packedWord) noexcept {
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
-    if ((bits & surfaceLayerCoverRequiredSentinelMask) != surfaceLayerCoverRequiredSentinelMask) {
+    if ((bits & surfaceLayerCoverSentinelMaskBits) != surfaceLayerCoverSentinelTagBits) {
         return {};
     }
     return {
@@ -228,8 +227,8 @@ inline void accumulateSurfaceChunkLayerVertex(SurfaceChunkLayerRegimeAccumulator
 
 inline void writeSurfaceChunkLayerCoverPadding(
     const PackedSurfaceChunkLayerCoverWords& packedWords,
-    std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U>& primaryTemperaturesInOut,
-    std::array<float, heightfieldVerticesPerSide * heightfieldVerticesPerSide + 3U>& primaryAlbedosInOut) noexcept {
+    std::array<float, heightfieldVertexCount + 3U>& primaryTemperaturesInOut,
+    std::array<float, heightfieldVertexCount + 3U>& primaryAlbedosInOut) noexcept {
     if (!packedWords.enabled) {
         return;
     }

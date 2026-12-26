@@ -80,7 +80,7 @@ struct RockFormationBasalColumnGrid {
     const double heightAboveFloorMeters = vertexElevationMeters - geometry.floorElevationMeters;
     const double localFloorSlope = std::hypot(geometry.floorSlopeEast, geometry.floorSlopeSouth);
     const double requiredBurialMeters = 1.10 + 3.40 * simulation::math::evaluateSmoothStep(0.10, 0.55, localFloorSlope);
-    return (heightAboveFloorMeters < -0.90 && upwardNormalComponent < -0.45f) ||
+    return (heightAboveFloorMeters < (-requiredBurialMeters + 0.55) && upwardNormalComponent < -0.45f) ||
            heightAboveFloorMeters < -requiredBurialMeters;
 }
 
@@ -91,12 +91,17 @@ inline void pruneStrictlyUndergroundRockFormationTriangles(std::vector<std::uint
     if (triangleIndicesInOut.size() < 3U || vertexStrictlyBuried.empty()) {
         return;
     }
+    const std::size_t vertexCount = vertexStrictlyBuried.size();
     std::size_t writeIndex = 0U;
     for (std::size_t triangleOffset = 0U; triangleOffset + 2U < triangleIndicesInOut.size(); triangleOffset += 3U) {
         const std::uint32_t firstIndex = triangleIndicesInOut[triangleOffset];
         const std::uint32_t secondIndex = triangleIndicesInOut[triangleOffset + 1U];
         const std::uint32_t thirdIndex = triangleIndicesInOut[triangleOffset + 2U];
-        if (vertexStrictlyBuried[firstIndex] && vertexStrictlyBuried[secondIndex] && vertexStrictlyBuried[thirdIndex]) {
+        const bool indicesInRange = static_cast<std::size_t>(firstIndex) < vertexCount &&
+                                    static_cast<std::size_t>(secondIndex) < vertexCount &&
+                                    static_cast<std::size_t>(thirdIndex) < vertexCount;
+        if (!indicesInRange || (vertexStrictlyBuried[firstIndex] && vertexStrictlyBuried[secondIndex] &&
+                                vertexStrictlyBuried[thirdIndex])) {
             continue;
         }
         triangleIndicesInOut[writeIndex] = firstIndex;
