@@ -63,16 +63,35 @@ inline void refreshSurfaceClutterCollisionBody(JPH::PhysicsSystem& world, JPH::T
     using namespace surfaceClutter;
     constexpr double macroTileSizeMeters = surfaceClutterTileSizesMeters[surfaceClutterMacroBoulderTier];
     const bool reliefPresent = relief != nullptr && relief->planetaryCells != nullptr;
-    const std::uint64_t observedClutterRevision = reliefPresent ? computeSurfaceClutterRevision(*relief) : 0U;
     const std::uint64_t observedPlanetSeed = reliefPresent ? relief->planetaryCells->planetSeed : 0U;
     const glm::ivec2 observedTile =
         glm::ivec2(glm::floor(glm::dvec2{feetMeters.x, feetMeters.z} / macroTileSizeMeters));
+    std::uint64_t observedClutterRevision = 0U;
+    if (reliefPresent) {
+        observedClutterRevision = computeSurfaceClutterBaseRevision(*relief);
+        if (doesLocalSurfaceFlowAffectClutter(relief->localFlow.get())) {
+            constexpr int reach = surfaceClutterCollisionNeighborhoodReachTiles;
+            const glm::dvec2 neighborhoodMin = glm::dvec2(observedTile - glm::ivec2{reach}) * macroTileSizeMeters - 4.0;
+            const glm::dvec2 neighborhoodMax =
+                glm::dvec2(observedTile + glm::ivec2{reach + 1}) * macroTileSizeMeters + 4.0;
+            if (chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters, neighborhoodMin,
+                                                   neighborhoodMax)) {
+                observedClutterRevision = surfaceClutter::detail::mixSurfaceClutterRevisionValue(
+                    observedClutterRevision, computeSurfaceClutterLavaRevision(*relief->localFlow));
+                if (observedClutterRevision == 0U) {
+                    observedClutterRevision = 1U;
+                }
+            }
+        }
+    }
     const bool frameMatches = !invalidated && state.matchesFrame(reliefPresent, observedClutterRevision,
                                                                  observedPlanetSeed, explorer, radiusMeters);
     if (frameMatches && observedTile == state.centerTile) {
         return;
     }
-    if (!frameMatches) {
+    if (!frameMatches &&
+        (!state.initialized || state.planetSeed != observedPlanetSeed || state.chartUp != explorer.up ||
+         state.chartEast != explorer.east || state.chartRadiusMeters != radiusMeters)) {
         state.cache.invalidate();
     }
 

@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
+#include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationDistancePrimitives.hpp"
 
 #include <algorithm>
@@ -109,12 +110,13 @@ struct RockFormationLatticeCellSample {
     return hashBitsToUnitDouble(cell.cellHash * multiplier);
 }
 
-template <typename CellDistanceEvaluator>
-[[nodiscard]] inline double evaluateRockFormationLatticeMinimumDistanceMeters(
-    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
-    glm::dvec2 strikeAxisChart, const RockFormationLatticeCellConfiguration& configuration,
-    double inactiveDistanceMeters, double smoothUnionRadiusMeters,
-    CellDistanceEvaluator&& evaluateCellDistanceMeters) noexcept {
+// Column-hoisted 2D lattice probe: runs warp + 3x3 cluster occupancy once per (chartX, chartZ) column and stores only
+// occupied cells within [maximumHalfStrike + pad, maximumHalfCross + pad] for O(1) reuse across all vertical Y slices.
+[[nodiscard]] inline PreparedRockFormationLatticeCells prepareRockFormationLatticeCells(
+    glm::dvec2 chartPositionMeters, glm::dvec2 strikeAxisChart,
+    const RockFormationLatticeCellConfiguration& configuration, double maximumHalfStrikeMeters,
+    double maximumHalfCrossMeters, double horizontalPaddingMeters = 4.0) noexcept {
+    PreparedRockFormationLatticeCells result{};
     const glm::dvec2 warpedChart =
         warpRockFormationChartPositionMeters(chartPositionMeters, configuration.warpSeed,
                                              configuration.warpAmplitudeMeters, configuration.warpSecondaryScale);
@@ -123,10 +125,9 @@ template <typename CellDistanceEvaluator>
         static_cast<std::int64_t>(std::floor(warpedChart.y / configuration.spacingSouthMeters));
     const glm::dvec2 strikeUnit = canonicalizeStrikeAxisChart(strikeAxisChart);
     const glm::dvec2 crossUnit{-strikeUnit.y, strikeUnit.x};
-    const double heightAboveFloorMeters = elevationMeters - localFloorElevationMeters;
-    const double burialFloorElevationMeters = localFloorElevationMeters - rockFormationBaseBurialMeters;
+    const double strikeLimit = maximumHalfStrikeMeters + horizontalPaddingMeters;
+    const double crossLimit = maximumHalfCrossMeters + horizontalPaddingMeters;
 
-    double minimumDistanceMeters = inactiveDistanceMeters;
     for (std::int64_t offsetSouth = -1; offsetSouth <= 1; ++offsetSouth) {
         for (std::int64_t offsetEast = -1; offsetEast <= 1; ++offsetEast) {
             const std::int64_t cellEast = centerCellEast + offsetEast;
@@ -149,19 +150,38 @@ template <typename CellDistanceEvaluator>
                                    configuration.centerJitterFraction * configuration.spacingSouthMeters,
             };
             const glm::dvec2 deltaChart = warpedChart - cellCenter;
-            const RockFormationLatticeCellSample cellSample{
-                .cellHash = cellHash,
-                .localStrikeMeters = glm::dot(deltaChart, strikeUnit),
-                .localCrossMeters = glm::dot(deltaChart, crossUnit),
-                .heightAboveFloorMeters = heightAboveFloorMeters,
-                .burialFloorElevationMeters = burialFloorElevationMeters,
-                .currentMinimumDistanceMeters = minimumDistanceMeters,
-            };
-            const double cellDistanceMeters = evaluateCellDistanceMeters(cellSample);
-            if (cellDistanceMeters < inactiveDistanceMeters) {
-                minimumDistanceMeters =
-                    smoothMinimumMeters(minimumDistanceMeters, cellDistanceMeters, smoothUnionRadiusMeters);
+            const double localStrike = glm::dot(deltaChart, strikeUnit);
+            const double localCross = glm::dot(deltaChart, crossUnit);
+            if (std::abs(localStrike) > strikeLimit || std::abs(localCross) > crossLimit) {
+                continue;
             }
+            result.cells[result.count++] = PreparedRockFormationLatticeCell{cellHash, localStrike, localCross};
+        }
+    }
+    return result;
+}
+
+template <typename CellDistanceEvaluator>
+[[nodiscard]] inline double evaluateRockFormationLatticeMinimumDistanceMeters(
+    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
+    glm::dvec2 strikeAxisChart, const RockFormationLatticeCellConfiguration& configuration,
+    double inactiveDistanceMeters, double smoothUnionRadiusMeters, CellDistanceEvaluator&& evaluateCellDistanceMeters,
+    const PreparedRockFormationLatticeCells* hoistedCells = nullptr) noexcept {
+    const double heightAboveFloorMeters = elevationMeters - localFloorElevationMeters;
+    const double burialFloorElevationMeters = localFloorElevationMeters - rockFormationBaseBurialMeters;
+    const PreparedRockFormationLatticeCells localCells =
+        hoistedCells != nullptr
+            ? *hoistedCells
+            : prepareRockFormationLatticeCells(chartPositionMeters, strikeAxisChart, configuration, 1.0e6, 1.0e6, 0.0);
+    double minimumDistanceMeters = inactiveDistanceMeters;
+    for (std::uint8_t index = 0U; index < localCells.count; ++index) {
+        const PreparedRockFormationLatticeCell& cell = localCells.cells[index];
+        const double cellDistanceMeters = evaluateCellDistanceMeters(
+            RockFormationLatticeCellSample{cell.cellHash, cell.localStrikeMeters, cell.localCrossMeters,
+                                           heightAboveFloorMeters, burialFloorElevationMeters, minimumDistanceMeters});
+        if (cellDistanceMeters < inactiveDistanceMeters) {
+            minimumDistanceMeters =
+                smoothMinimumMeters(minimumDistanceMeters, cellDistanceMeters, smoothUnionRadiusMeters);
         }
     }
     return minimumDistanceMeters;

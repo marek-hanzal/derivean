@@ -15,15 +15,28 @@
 
 namespace derivean::engine::surfaceRockFormations::detail {
 
+[[nodiscard]] inline RockFormationLatticeCellConfiguration makeBedrockOutcropTorLatticeConfiguration(
+    std::uint64_t planetSeed) noexcept {
+    return RockFormationLatticeCellConfiguration{26.0,
+                                                 27.0,
+                                                 planetSeed ^ 0x1F83D9ABFB41BD6BULL,
+                                                 2.60,
+                                                 0.65,
+                                                 planetSeed ^ 0x5BE0CD19137E2179ULL,
+                                                 110.0,
+                                                 planetSeed ^ 0x9B05688C2B3E6C1FULL,
+                                                 0.02,
+                                                 0.24,
+                                                 0.52};
+}
+
 // Sparse, low, broad asymmetric slanted bedrock outcrops (1.0-3.2 m high, 8-16 m wide) dipping organically out of
 // bare rocky hillslopes like exposed sedimentary/metamorphic strata rather than symmetric mounds (Twidale 1982;
 // Selby 1993).
-[[nodiscard]] inline double evaluateBedrockOutcropTorDistanceMeters(glm::dvec2 chartPositionMeters,
-                                                                    double elevationMeters,
-                                                                    double localFloorElevationMeters,
-                                                                    const RockFormationProvinceWeights& provinceWeights,
-                                                                    glm::dvec2 strikeAxisChart,
-                                                                    std::uint64_t planetSeed) noexcept {
+[[nodiscard]] inline double evaluateBedrockOutcropTorDistanceMeters(
+    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
+    const RockFormationProvinceWeights& provinceWeights, glm::dvec2 strikeAxisChart, std::uint64_t planetSeed,
+    const PreparedRockFormationLatticeCells* hoistedCells = nullptr) noexcept {
     constexpr double inactiveDistanceMeters = 100.0;
     const double weight = provinceWeights.bedrockOutcropTorWeight;
     if (weight < rockFormationMinimumActiveProvinceWeight) {
@@ -39,10 +52,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
     const glm::dvec2 crossUnit{-strikeUnit.y, strikeUnit.x};
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{26.0, 27.0, planetSeed ^ 0x1F83D9ABFB41BD6BULL, 2.60, 0.65,
-                                              planetSeed ^ 0x5BE0CD19137E2179ULL, 110.0,
-                                              planetSeed ^ 0x9B05688C2B3E6C1FULL, 0.02, 0.24, 0.52},
-        inactiveDistanceMeters, 0.14, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        makeBedrockOutcropTorLatticeConfiguration(planetSeed), inactiveDistanceMeters, 0.14,
+        [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const double rawTorHeightMeters =
                 std::min(bedrockOutcropMaximumHeightMeters,
                          targetMaximumHeightMeters * (0.45 + 0.55 * hashBitsToUnitDouble(cell.cellHash)));
@@ -114,7 +125,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
                 std::max(heightAboveFloorMeters - emergedHeightMeters, burialFloorElevationMeters - elevationMeters),
                 roofCleavage, 0.07);
             return smoothMaximumMeters(prismDistance, verticalEnvelope, 0.07);
-        });
+        },
+        hoistedCells);
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

@@ -72,6 +72,7 @@ void RockFormationRenderer::release() noexcept {
     vertexTransferBuffer_ = indexTransferBuffer_ = nullptr;
     vertexCapacityBytes_ = indexCapacityBytes_ = 0U;
     meshCache_.invalidate();
+    tileScreenCache_.clear();
     requestedTileKeys_.clear();
     clearActiveDraws();
     hasCachedFrameIdentity_ = false;
@@ -114,6 +115,7 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
     if (!hasCachedFrameIdentity_ || cachedPlanetRevision_ != planetRevision || cachedChartUp_ != explorer.up ||
         cachedChartEast_ != explorer.east || cachedRadiusMeters_ != radiusMeters) {
         meshCache_.invalidate();
+        tileScreenCache_.clear();
         clearActiveDraws();
         cachedPlanetRevision_ = planetRevision;
         cachedChartUp_ = explorer.up;
@@ -124,15 +126,15 @@ bool RockFormationRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
 
     const double tangentHalfAngle = std::tan(0.5 * rockFormationVerticalFieldOfViewRadians);
     selectVisibleRockFormationTileKeys(explorer, view, radiusMeters, static_cast<double>(aspectRatio), tangentHalfAngle,
-                                       planetary, planetRevision, meshCache_, meshCache_.capacity(),
-                                       requestedTileKeys_);
+                                       planetary, planetRevision, meshCache_, meshCache_.capacity(), requestedTileKeys_,
+                                       &tileScreenCache_);
     if (requestedTileKeys_.empty()) {
         clearActiveDraws();
         return true;
     }
 
-    const std::uint32_t buildBudget = allowProgressiveStreaming ? rockFormationMaximumAsynchronousBuildsPerFrame
-                                                                : static_cast<std::uint32_t>(requestedTileKeys_.size());
+    const std::uint32_t buildBudget =
+        computeRockFormationFrameBuildBudget(meshCache_, requestedTileKeys_, allowProgressiveStreaming);
     std::size_t remainingUnbuiltCount = 0U;
     auto residentMeshes =
         meshCache_.requestVisibleTiles(explorer, planetary, radiusMeters, planetRevision, requestedTileKeys_, workQueue,

@@ -102,7 +102,7 @@ bool SurfaceClutterRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
     }
 
     const PlanetarySurfaceRelief& planetary = *relief->planetaryCells;
-    const std::uint64_t planetRevision = computeSurfaceClutterRevision(*relief);
+    const std::uint64_t planetRevision = computeSurfaceClutterBaseRevision(*relief);
     if (!hasCachedFrameIdentity_ || cachedPlanetRevision_ != planetRevision || cachedChartUp_ != explorer.up ||
         cachedChartEast_ != explorer.east || cachedRadiusMeters_ != radiusMeters) {
         tileCache_.invalidate();

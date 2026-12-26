@@ -22,11 +22,25 @@ inline constexpr double buriedRootPlinthTopOffsetMeters = -0.35;
 // Broad, deeply-rooted tapering limestone mogote crags, clustered stepped cliff buttresses, and rare vaulted phreatic
 // through-arches (Guilin / Tsingy / Ha Long; Ford and Williams 2007). Uses wide conical taper, asymmetric pitched
 // summit facets, stepped strata ledges, and a broad 1.70 m flared bedrock root anchored into steep slopes.
-[[nodiscard]] inline double evaluateKarstTowerDistanceMeters(glm::dvec2 chartPositionMeters, double elevationMeters,
-                                                             double localFloorElevationMeters,
-                                                             const RockFormationProvinceWeights& provinceWeights,
-                                                             glm::dvec2 strikeAxisChart,
-                                                             std::uint64_t planetSeed) noexcept {
+[[nodiscard]] inline RockFormationLatticeCellConfiguration makeKarstTowerLatticeConfiguration(
+    std::uint64_t planetSeed) noexcept {
+    return RockFormationLatticeCellConfiguration{23.0,
+                                                 23.0,
+                                                 planetSeed ^ 0x2468ACE0ULL,
+                                                 2.80,
+                                                 0.75,
+                                                 planetSeed ^ 0x55AA55AAULL,
+                                                 88.0,
+                                                 planetSeed ^ 0x5A5A0F0FULL,
+                                                 0.10,
+                                                 0.48,
+                                                 0.50};
+}
+
+[[nodiscard]] inline double evaluateKarstTowerDistanceMeters(
+    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
+    const RockFormationProvinceWeights& provinceWeights, glm::dvec2 strikeAxisChart, std::uint64_t planetSeed,
+    const PreparedRockFormationLatticeCells* hoistedCells = nullptr) noexcept {
     const double weight = provinceWeights.karstTowerWeight;
     if (weight < rockFormationMinimumActiveProvinceWeight) {
         return inactiveRockFormationDistanceMeters;
@@ -37,15 +51,12 @@ inline constexpr double buriedRootPlinthTopOffsetMeters = -0.35;
         return inactiveRockFormationDistanceMeters;
     }
 
-    constexpr double buttressSpacingMeters = 23.0;
     const glm::dvec2 strikeUnit = canonicalizeStrikeAxisChart(strikeAxisChart);
     const glm::dvec2 crossUnit{-strikeUnit.y, strikeUnit.x};
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{buttressSpacingMeters, buttressSpacingMeters, planetSeed ^ 0x2468ACE0ULL,
-                                              2.80, 0.75, planetSeed ^ 0x55AA55AAULL, 88.0, planetSeed ^ 0x5A5A0F0FULL,
-                                              0.10, 0.48, 0.50},
-        inactiveRockFormationDistanceMeters, 0.16, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        makeKarstTowerLatticeConfiguration(planetSeed), inactiveRockFormationDistanceMeters, 0.16,
+        [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const auto hashUnit = [&cell](std::uint64_t multiplier) noexcept {
                 return rockFormationCellUnit(cell, multiplier);
             };
@@ -163,7 +174,8 @@ inline constexpr double buriedRootPlinthTopOffsetMeters = -0.35;
             }
 
             return mogoteDistance;
-        });
+        },
+        hoistedCells);
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

@@ -15,14 +15,27 @@
 
 namespace derivean::engine::surfaceRockFormations::detail {
 
+[[nodiscard]] inline RockFormationLatticeCellConfiguration makeEscarpmentLedgeLatticeConfiguration(
+    std::uint64_t planetSeed) noexcept {
+    return RockFormationLatticeCellConfiguration{22.5,
+                                                 23.5,
+                                                 planetSeed ^ 0xBB67AE8584CAA73BULL,
+                                                 2.35,
+                                                 0.60,
+                                                 planetSeed ^ 0xA54FF53A5F1D36F1ULL,
+                                                 85.0,
+                                                 planetSeed ^ 0x510E527FADE682D1ULL,
+                                                 0.08,
+                                                 0.44,
+                                                 0.44};
+}
+
 // Stepped angular overhanging caprock shelves and blocky fractured cliff walls for canyon walls, volcanic calderas,
 // and basalt/fault escarpments (Young, Wray and Young 2009; Selby 1993).
-[[nodiscard]] inline double evaluateEscarpmentLedgeDistanceMeters(glm::dvec2 chartPositionMeters,
-                                                                  double elevationMeters,
-                                                                  double localFloorElevationMeters,
-                                                                  const RockFormationProvinceWeights& provinceWeights,
-                                                                  glm::dvec2 strikeAxisChart,
-                                                                  std::uint64_t planetSeed) noexcept {
+[[nodiscard]] inline double evaluateEscarpmentLedgeDistanceMeters(
+    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
+    const RockFormationProvinceWeights& provinceWeights, glm::dvec2 strikeAxisChart, std::uint64_t planetSeed,
+    const PreparedRockFormationLatticeCells* hoistedCells = nullptr) noexcept {
     constexpr double inactiveDistanceMeters = 100.0;
     const double weight = provinceWeights.escarpmentLedgeWeight;
     if (weight < rockFormationMinimumActiveProvinceWeight) {
@@ -36,10 +49,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{22.5, 23.5, planetSeed ^ 0xBB67AE8584CAA73BULL, 2.35, 0.60,
-                                              planetSeed ^ 0xA54FF53A5F1D36F1ULL, 85.0,
-                                              planetSeed ^ 0x510E527FADE682D1ULL, 0.08, 0.44, 0.44},
-        inactiveDistanceMeters, 0.16, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        makeEscarpmentLedgeLatticeConfiguration(planetSeed), inactiveDistanceMeters, 0.16,
+        [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const double rawHeightMeters =
                 targetMaximumHeightMeters * (0.45 + 0.55 * hashBitsToUnitDouble(cell.cellHash));
             const double emergenceFraction = simulation::math::evaluateSmoothStep(0.0, 2.2, rawHeightMeters);
@@ -130,7 +141,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
             }
 
             return blockDistance;
-        });
+        },
+        hoistedCells);
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

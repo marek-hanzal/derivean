@@ -93,15 +93,17 @@ std::shared_ptr<const SurfaceClutterTileData> SurfaceClutterTileCache::acquireTi
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
     const SurfaceClutterTileKey& key) {
     const SurfaceClutterTileKey normalizedKey = normalizeSurfaceClutterTileKey(key);
-    const std::uint64_t revision = computeSurfaceClutterRevision(relief);
+    const std::uint64_t baseRevision = computeSurfaceClutterBaseRevision(relief);
+    const std::uint64_t tileRevision =
+        computeSurfaceClutterEffectiveTileRevision(relief, explorer, radiusMeters, normalizedKey, baseRevision);
     const std::uint64_t planetSeed = relief.planetaryCells != nullptr ? relief.planetaryCells->planetSeed : 0U;
 
     std::uint64_t observedGeneration = 0U;
     {
         const std::lock_guard lock{mutex_};
-        observedGeneration = ensureChartFrameLocked(revision, planetSeed, explorer, radiusMeters);
+        observedGeneration = ensureChartFrameLocked(baseRevision, planetSeed, explorer, radiusMeters);
         if (const auto found = entries_.find(normalizedKey);
-            found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
+            found != entries_.end() && found->second.revision == tileRevision && found->second.tileData != nullptr) {
             leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
                                              found->second.leastRecentlyUsedIterator);
             return found->second.tileData;
@@ -113,7 +115,7 @@ std::shared_ptr<const SurfaceClutterTileData> SurfaceClutterTileCache::acquireTi
     {
         const std::lock_guard lock{mutex_};
         if (frameGeneration_ == observedGeneration) {
-            insertLocked(normalizedKey, revision, generatedTile);
+            insertLocked(normalizedKey, tileRevision, generatedTile);
         }
     }
     return generatedTile;
@@ -128,7 +130,9 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
     visibleTiles.reserve(requestedKeys.size());
 
     std::vector<SurfaceClutterTileKey> pendingBuildKeys;
+    std::vector<std::uint64_t> pendingBuildRevisions;
     pendingBuildKeys.reserve(maximumBuildsPerCall);
+    pendingBuildRevisions.reserve(maximumBuildsPerCall);
 
     std::unordered_set<SurfaceClutterTileKey, SurfaceClutterTileKeyHash> deduplicatedKeys;
     deduplicatedKeys.reserve(requestedKeys.size());
@@ -143,8 +147,11 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
             if (!deduplicatedKeys.insert(normalizedKey).second) {
                 continue;
             }
-            if (const auto found = entries_.find(normalizedKey);
-                found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
+            const std::uint64_t tileRevision =
+                computeSurfaceClutterEffectiveTileRevision(relief, explorer, radiusMeters, normalizedKey, revision);
+            if (const auto found = entries_.find(normalizedKey); found != entries_.end() &&
+                                                                 found->second.revision == tileRevision &&
+                                                                 found->second.tileData != nullptr) {
                 leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
                                                  found->second.leastRecentlyUsedIterator);
                 if (!found->second.tileData->empty()) {
@@ -155,6 +162,7 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
             ++missingTileCount;
             if (pendingBuildKeys.size() < static_cast<std::size_t>(maximumBuildsPerCall)) {
                 pendingBuildKeys.push_back(normalizedKey);
+                pendingBuildRevisions.push_back(tileRevision);
             }
         }
     }
@@ -178,7 +186,7 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
             for (std::size_t slotIndex = 0U; slotIndex < pendingBuildKeys.size(); ++slotIndex) {
                 const SurfaceClutterTileKey& builtKey = pendingBuildKeys[slotIndex];
                 const std::shared_ptr<const SurfaceClutterTileData>& builtData = generatedTiles[slotIndex];
-                insertLocked(builtKey, revision, builtData);
+                insertLocked(builtKey, pendingBuildRevisions[slotIndex], builtData);
                 if (builtData != nullptr && !builtData->empty()) {
                     visibleTiles.push_back(builtData);
                 }

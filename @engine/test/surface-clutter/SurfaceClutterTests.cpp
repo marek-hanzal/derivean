@@ -1,5 +1,6 @@
-// Cohesive surface-clutter CPU unit-test suite (762 lines): keeps atlas geometry, determinism/cache thread-safety,
-// physical suppression, basal grounding, live bolide overlay re-grounding, and Jolt boulder collision fixtures together.
+// Cohesive surface-clutter CPU unit-test suite (779 lines): keeps atlas geometry, determinism/cache thread-safety,
+// physical suppression, basal grounding, live bolide overlay re-grounding, and Jolt boulder collision fixtures
+// together.
 #include "surface-clutter/SurfaceClutterTests.hpp"
 
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
@@ -191,12 +192,17 @@ struct ClutterTestPlanetConfiguration {
 }
 
 [[nodiscard]] std::shared_ptr<LocalSurfaceFlowSnapshot> buildMinimalValidFlowSnapshot(
-    SurfaceFlowFluidKind fluidKind, std::uint64_t patchRevision, double peakSolidifiedThicknessMeters) {
+    const SurfaceExplorer& explorer, SurfaceFlowFluidKind fluidKind, std::uint64_t patchRevision,
+    double peakSolidifiedThicknessMeters) {
     auto snapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    snapshot->centerDirectionUnit = explorer.up;
+    snapshot->eastAxisUnit = explorer.east;
+    snapshot->southAxisUnit = explorer.south;
     snapshot->planetRadiusMeters = clutterTestEarthRadiusMeters;
     snapshot->gridSideCells = 4U;
     snapshot->cellSpacingMeters = 2.0;
-    snapshot->halfExtentMeters = 4.0;
+    snapshot->halfExtentMeters = 12.0;
+    snapshot->minimumNormalDot = std::cos((12.0 + 32.0) / clutterTestEarthRadiusMeters);
     snapshot->patchRevision = patchRevision;
     snapshot->fluidKind = fluidKind;
     snapshot->peakSolidifiedThicknessMeters = peakSolidifiedThicknessMeters;
@@ -283,17 +289,28 @@ struct ClutterTestPlanetConfiguration {
         return false;
     }
 
-    const std::uint64_t baseRevision = computeSurfaceClutterRevision(rockyRelief);
+    const std::uint64_t baseRevision = computeSurfaceClutterBaseRevision(rockyRelief);
     SurfaceRelief waterFlowRelief = rockyRelief;
-    waterFlowRelief.localFlow = buildMinimalValidFlowSnapshot(SurfaceFlowFluidKind::Water, 11U, 0.0);
+    waterFlowRelief.localFlow = buildMinimalValidFlowSnapshot(explorer, SurfaceFlowFluidKind::Water, 11U, 0.0);
     SurfaceRelief magmaFlowRelief = rockyRelief;
-    magmaFlowRelief.localFlow = buildMinimalValidFlowSnapshot(SurfaceFlowFluidKind::Magma, 11U, 0.0);
-    SurfaceRelief nextMagmaFlowRelief = rockyRelief;
-    nextMagmaFlowRelief.localFlow = buildMinimalValidFlowSnapshot(SurfaceFlowFluidKind::Magma, 12U, 0.0);
+    magmaFlowRelief.localFlow = buildMinimalValidFlowSnapshot(explorer, SurfaceFlowFluidKind::Magma, 11U, 0.0);
+    SurfaceRelief sameLavaNextTickRelief = rockyRelief;
+    sameLavaNextTickRelief.localFlow = buildMinimalValidFlowSnapshot(explorer, SurfaceFlowFluidKind::Magma, 12U, 0.0);
+    SurfaceRelief solidifiedLavaRelief = rockyRelief;
+    auto solidifiedFlow = buildMinimalValidFlowSnapshot(explorer, SurfaceFlowFluidKind::Magma, 13U, 0.25);
+    solidifiedFlow->totalSolidifiedVolumeCubicMeters = 40.0;
+    solidifiedLavaRelief.localFlow = solidifiedFlow;
+    const SurfaceClutterTileKey overlappingKey{0, 0, surfaceClutterNearDetailTier};
+    const SurfaceClutterTileKey distantKey{40, 40, surfaceClutterMacroBoulderTier};
     if (computeSurfaceClutterRevision(waterFlowRelief) != baseRevision ||
         computeSurfaceClutterRevision(magmaFlowRelief) == baseRevision ||
-        computeSurfaceClutterRevision(nextMagmaFlowRelief) == computeSurfaceClutterRevision(magmaFlowRelief)) {
-        std::fprintf(stderr, "[FAIL] SurfaceClutterTests: localFlow revision gating failed\n");
+        computeSurfaceClutterRevision(sameLavaNextTickRelief) != computeSurfaceClutterRevision(magmaFlowRelief) ||
+        computeSurfaceClutterRevision(solidifiedLavaRelief) == computeSurfaceClutterRevision(magmaFlowRelief) ||
+        computeSurfaceClutterEffectiveTileRevision(magmaFlowRelief, explorer, clutterTestEarthRadiusMeters,
+                                                   overlappingKey, baseRevision) == baseRevision ||
+        computeSurfaceClutterEffectiveTileRevision(magmaFlowRelief, explorer, clutterTestEarthRadiusMeters, distantKey,
+                                                   baseRevision) != baseRevision) {
+        std::fprintf(stderr, "[FAIL] SurfaceClutterTests: localFlow coarse/spatial revision gating failed\n");
         return false;
     }
 

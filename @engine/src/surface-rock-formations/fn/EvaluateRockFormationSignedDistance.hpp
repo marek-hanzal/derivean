@@ -43,6 +43,17 @@ struct PreparedSandstoneBridgeColumn {
     double horizontalLowerBoundMeters = 100.0;
 };
 
+struct PreparedRockFormationLatticeCell {
+    std::uint64_t cellHash = 0U;
+    double localStrikeMeters = 0.0;
+    double localCrossMeters = 0.0;
+};
+
+struct PreparedRockFormationLatticeCells {
+    std::array<PreparedRockFormationLatticeCell, 9U> cells{};
+    std::uint8_t count = 0U;
+};
+
 struct PreparedRockFormationColumn {
     glm::dvec2 chartPositionMeters{};
     double basalFloorElevationMeters = 0.0;
@@ -60,6 +71,10 @@ struct PreparedRockFormationColumn {
     double minimumSandstoneHorizontalBoundMeters = 100.0;
     std::array<PreparedSandstonePillarColumn, 4U> sandstonePillars{};
     std::array<PreparedSandstoneBridgeColumn, 2U> sandstoneBridges{};
+    PreparedRockFormationLatticeCells karstCells{};
+    PreparedRockFormationLatticeCells alpineCragCells{};
+    PreparedRockFormationLatticeCells escarpmentLedgeCells{};
+    PreparedRockFormationLatticeCells bedrockOutcropTorCells{};
 
     [[nodiscard]] bool hasAnyActiveRegime() const noexcept {
         return sandstoneActive || karstActive || seaCliffActive || alpineCragActive || escarpmentLedgeActive ||

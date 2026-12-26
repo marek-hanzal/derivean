@@ -28,12 +28,31 @@ PreparedRockFormationColumn prepareRockFormationColumn(glm::dvec2 chartPositionM
         return column;
     }
 
-    column.karstActive = provinceWeights.karstTowerWeight >= rockFormationMinimumActiveProvinceWeight;
     column.seaCliffActive = provinceWeights.seaCliffArchWeight >= rockFormationMinimumActiveProvinceWeight;
-    column.alpineCragActive = provinceWeights.alpineCragWeight >= rockFormationMinimumActiveProvinceWeight;
-    column.escarpmentLedgeActive = provinceWeights.escarpmentLedgeWeight >= rockFormationMinimumActiveProvinceWeight;
-    column.bedrockOutcropTorActive =
-        provinceWeights.bedrockOutcropTorWeight >= rockFormationMinimumActiveProvinceWeight;
+    if (provinceWeights.karstTowerWeight >= rockFormationMinimumActiveProvinceWeight) {
+        column.karstCells = detail::prepareRockFormationLatticeCells(
+            chartPositionMeters, column.strikeAxisChart, detail::makeKarstTowerLatticeConfiguration(planetSeed), 13.5,
+            13.5);
+        column.karstActive = column.karstCells.count > 0U;
+    }
+    if (provinceWeights.alpineCragWeight >= rockFormationMinimumActiveProvinceWeight) {
+        column.alpineCragCells =
+            detail::prepareRockFormationLatticeCells(chartPositionMeters, column.strikeAxisChart,
+                                                     detail::makeAlpineCragLatticeConfiguration(planetSeed), 13.0, 7.0);
+        column.alpineCragActive = column.alpineCragCells.count > 0U;
+    }
+    if (provinceWeights.escarpmentLedgeWeight >= rockFormationMinimumActiveProvinceWeight) {
+        column.escarpmentLedgeCells = detail::prepareRockFormationLatticeCells(
+            chartPositionMeters, column.strikeAxisChart, detail::makeEscarpmentLedgeLatticeConfiguration(planetSeed),
+            14.0, 6.5);
+        column.escarpmentLedgeActive = column.escarpmentLedgeCells.count > 0U;
+    }
+    if (provinceWeights.bedrockOutcropTorWeight >= rockFormationMinimumActiveProvinceWeight) {
+        column.bedrockOutcropTorCells = detail::prepareRockFormationLatticeCells(
+            chartPositionMeters, column.strikeAxisChart, detail::makeBedrockOutcropTorLatticeConfiguration(planetSeed),
+            10.5, 7.5);
+        column.bedrockOutcropTorActive = column.bedrockOutcropTorCells.count > 0U;
+    }
     detail::populatePreparedSandstoneRockCityColumn(column, provinceWeights);
     return column;
 }
@@ -52,8 +71,12 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
         column.provinceWeights.maximumFormationHeightMeters + rockFormationVerticalGridMarginMeters) {
         return heightAboveFloorMeters - column.provinceWeights.maximumFormationHeightMeters;
     }
+    if (heightAboveFloorMeters < -(rockFormationBaseBurialMeters + 0.50)) {
+        return -(heightAboveFloorMeters + rockFormationBaseBurialMeters);
+    }
 
     const glm::dvec2 horizontalOffset{chartOffsetMeters.x, chartOffsetMeters.z};
+    const bool zeroHorizontalOffset = horizontalOffset.x == 0.0 && horizontalOffset.y == 0.0;
     const glm::dvec2 offsetChart = column.chartPositionMeters + horizontalOffset;
     constexpr double regimeUnionBevelMeters = 0.12;
 
@@ -69,7 +92,8 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
         combinedDistance = detail::smoothMinimumMeters(
             combinedDistance,
             detail::evaluateKarstTowerDistanceMeters(offsetChart, elevationMeters, localFloorElevationMeters,
-                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed),
+                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed,
+                                                     zeroHorizontalOffset ? &column.karstCells : nullptr),
             regimeUnionBevelMeters);
     }
     if (column.seaCliffActive) {
@@ -84,24 +108,25 @@ double evaluatePreparedRockFormationColumnOffsetDistanceMeters(const PreparedRoc
         combinedDistance = detail::smoothMinimumMeters(
             combinedDistance,
             detail::evaluateAlpineCragDistanceMeters(offsetChart, elevationMeters, localFloorElevationMeters,
-                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed),
+                                                     column.provinceWeights, column.strikeAxisChart, column.planetSeed,
+                                                     zeroHorizontalOffset ? &column.alpineCragCells : nullptr),
             regimeUnionBevelMeters);
     }
     if (column.escarpmentLedgeActive) {
-        combinedDistance =
-            detail::smoothMinimumMeters(combinedDistance,
-                                        detail::evaluateEscarpmentLedgeDistanceMeters(
-                                            offsetChart, elevationMeters, localFloorElevationMeters,
-                                            column.provinceWeights, column.strikeAxisChart, column.planetSeed),
-                                        regimeUnionBevelMeters);
+        combinedDistance = detail::smoothMinimumMeters(
+            combinedDistance,
+            detail::evaluateEscarpmentLedgeDistanceMeters(
+                offsetChart, elevationMeters, localFloorElevationMeters, column.provinceWeights, column.strikeAxisChart,
+                column.planetSeed, zeroHorizontalOffset ? &column.escarpmentLedgeCells : nullptr),
+            regimeUnionBevelMeters);
     }
     if (column.bedrockOutcropTorActive) {
-        combinedDistance =
-            detail::smoothMinimumMeters(combinedDistance,
-                                        detail::evaluateBedrockOutcropTorDistanceMeters(
-                                            offsetChart, elevationMeters, localFloorElevationMeters,
-                                            column.provinceWeights, column.strikeAxisChart, column.planetSeed),
-                                        regimeUnionBevelMeters);
+        combinedDistance = detail::smoothMinimumMeters(
+            combinedDistance,
+            detail::evaluateBedrockOutcropTorDistanceMeters(
+                offsetChart, elevationMeters, localFloorElevationMeters, column.provinceWeights, column.strikeAxisChart,
+                column.planetSeed, zeroHorizontalOffset ? &column.bedrockOutcropTorCells : nullptr),
+            regimeUnionBevelMeters);
     }
     return detail::smoothMaximumMeters(combinedDistance, -(heightAboveFloorMeters + rockFormationBaseBurialMeters),
                                        0.08);

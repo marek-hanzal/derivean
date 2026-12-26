@@ -15,13 +15,27 @@
 
 namespace derivean::engine::surfaceRockFormations::detail {
 
+[[nodiscard]] inline RockFormationLatticeCellConfiguration makeAlpineCragLatticeConfiguration(
+    std::uint64_t planetSeed) noexcept {
+    return RockFormationLatticeCellConfiguration{22.0,
+                                                 23.0,
+                                                 planetSeed ^ 0x61C8864680B583EBULL,
+                                                 2.40,
+                                                 0.65,
+                                                 planetSeed ^ 0x9E3779B97F4A7C15ULL,
+                                                 95.0,
+                                                 planetSeed ^ 0x3C6EF372FE94F82BULL,
+                                                 0.06,
+                                                 0.42,
+                                                 0.46};
+}
+
 // Angular strike-aligned alpine crystalline crags, granite/gneiss cliff fins, dihedral shoulders, and deeply grounded
 // ridge buttresses emerging from steep alpine slopes and glacial cirques (Selby 1993; Twidale 1982).
-[[nodiscard]] inline double evaluateAlpineCragDistanceMeters(glm::dvec2 chartPositionMeters, double elevationMeters,
-                                                             double localFloorElevationMeters,
-                                                             const RockFormationProvinceWeights& provinceWeights,
-                                                             glm::dvec2 strikeAxisChart,
-                                                             std::uint64_t planetSeed) noexcept {
+[[nodiscard]] inline double evaluateAlpineCragDistanceMeters(
+    glm::dvec2 chartPositionMeters, double elevationMeters, double localFloorElevationMeters,
+    const RockFormationProvinceWeights& provinceWeights, glm::dvec2 strikeAxisChart, std::uint64_t planetSeed,
+    const PreparedRockFormationLatticeCells* hoistedCells = nullptr) noexcept {
     constexpr double inactiveDistanceMeters = 100.0;
     const double weight = provinceWeights.alpineCragWeight;
     if (weight < rockFormationMinimumActiveProvinceWeight) {
@@ -35,10 +49,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
     return evaluateRockFormationLatticeMinimumDistanceMeters(
         chartPositionMeters, elevationMeters, localFloorElevationMeters, strikeAxisChart,
-        RockFormationLatticeCellConfiguration{22.0, 23.0, planetSeed ^ 0x61C8864680B583EBULL, 2.40, 0.65,
-                                              planetSeed ^ 0x9E3779B97F4A7C15ULL, 95.0,
-                                              planetSeed ^ 0x3C6EF372FE94F82BULL, 0.06, 0.42, 0.46},
-        inactiveDistanceMeters, 0.16, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
+        makeAlpineCragLatticeConfiguration(planetSeed), inactiveDistanceMeters, 0.16,
+        [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const auto hashUnit = [&cell](std::uint64_t multiplier) noexcept {
                 return rockFormationCellUnit(cell, multiplier);
             };
@@ -137,7 +149,8 @@ namespace derivean::engine::surfaceRockFormations::detail {
             }
 
             return cragDistance;
-        });
+        },
+        hoistedCells);
 }
 
 } // namespace derivean::engine::surfaceRockFormations::detail

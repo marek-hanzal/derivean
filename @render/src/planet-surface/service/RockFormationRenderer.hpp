@@ -3,6 +3,7 @@
 #include "planet-surface/fn/RockFormationGpuBufferHelpers.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/RockFormationTileDrawBatch.hpp"
+#include "planet-surface/schema/RockFormationTileScreenCache.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -85,6 +86,7 @@ class RockFormationRenderer final {
     std::uint32_t indexCapacityBytes_ = 0U;
 
     engine::surfaceRockFormations::RockFormationMeshCache meshCache_{maximumResidentCachedTiles};
+    RockFormationTileScreenCache tileScreenCache_{};
     std::vector<engine::surfaceRockFormations::RockFormationTileKey> requestedTileKeys_;
     std::vector<RockFormationUploadedTileBatch> uploadedTileBatches_;
     std::vector<RockFormationTileDrawBatch> activeDrawBatches_;

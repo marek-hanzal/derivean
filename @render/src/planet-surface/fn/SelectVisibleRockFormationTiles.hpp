@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-surface/fn/RockFormationTileBounds.hpp"
+#include "planet-surface/schema/RockFormationTileScreenCache.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -25,11 +27,10 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::render::world {
-
-using RockFormationFrustumPlanes = std::array<glm::dvec3, 5U>;
 
 [[nodiscard]] inline std::uint64_t computeRockFormationPlanetRevision(
     const engine::surfaceExplorer::SurfaceRelief& relief,
@@ -45,60 +46,6 @@ using RockFormationFrustumPlanes = std::array<glm::dvec3, 5U>;
     return combined == 0U ? 1U : combined;
 }
 
-[[nodiscard]] inline RockFormationFrustumPlanes buildRockFormationFrustumPlanes(
-    const engine::surfaceExplorer::SurfaceExplorerView& view, double tangentHalfVerticalFieldOfView,
-    double aspectRatio) noexcept {
-    const double safeAspectRatio = (std::isfinite(aspectRatio) && aspectRatio > 0.1) ? aspectRatio : 1.6;
-    const double tangentHorizontal = tangentHalfVerticalFieldOfView * safeAspectRatio;
-    const glm::dvec3 viewUp = glm::cross(view.right, view.look);
-    return RockFormationFrustumPlanes{
-        view.look,
-        view.look * tangentHorizontal + view.right,
-        view.look * tangentHorizontal - view.right,
-        view.look * tangentHalfVerticalFieldOfView + viewUp,
-        view.look * tangentHalfVerticalFieldOfView - viewUp,
-    };
-}
-
-[[nodiscard]] inline bool isRockFormationBoxInFrustum(const RockFormationFrustumPlanes& frustum,
-                                                      const glm::dvec3& eyeMeters, const glm::dvec3& boxCenterMeters,
-                                                      const glm::dvec3& boxHalfExtentsMeters) noexcept {
-    const glm::dvec3 relative = boxCenterMeters - eyeMeters;
-    for (const glm::dvec3& normal : frustum) {
-        const double supportRadius = std::abs(normal.x) * boxHalfExtentsMeters.x +
-                                     std::abs(normal.y) * boxHalfExtentsMeters.y +
-                                     std::abs(normal.z) * boxHalfExtentsMeters.z;
-        if (glm::dot(normal, relative) + supportRadius < 0.0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-inline void computeRockFormationResidentTileBounds(double radiusMeters,
-                                                   const engine::surfaceRockFormations::RockFormationTileMesh& tileMesh,
-                                                   glm::dvec3& boxCenterMetersOut,
-                                                   glm::dvec3& boxHalfExtentsMetersOut) noexcept {
-    using namespace engine::surfaceRockFormations;
-    const glm::dvec2 tileCenterChart = tileMesh.tileOriginChartMeters + glm::dvec2{0.5 * rockFormationTileSizeMeters};
-    const double centerElevationMeters = 0.5 * (tileMesh.minimumElevationMeters + tileMesh.maximumElevationMeters);
-    const double verticalHalfExtentMeters =
-        std::max(1.0, 0.5 * (tileMesh.maximumElevationMeters - tileMesh.minimumElevationMeters) + 1.0);
-    boxCenterMetersOut = engine::surfaceExplorer::projectSurfaceChart(tileCenterChart, radiusMeters) +
-                         engine::surfaceExplorer::surfaceChartUp(tileCenterChart, radiusMeters) * centerElevationMeters;
-    boxHalfExtentsMetersOut = {0.5 * rockFormationTileSizeMeters + 1.0, verticalHalfExtentMeters,
-                               0.5 * rockFormationTileSizeMeters + 1.0};
-}
-
-[[nodiscard]] inline bool isRockFormationResidentTileInFrustum(
-    const RockFormationFrustumPlanes& frustum, const glm::dvec3& eyeMeters, double radiusMeters,
-    const engine::surfaceRockFormations::RockFormationTileMesh& tileMesh) noexcept {
-    glm::dvec3 boxCenterMeters{};
-    glm::dvec3 boxHalfExtentsMeters{};
-    computeRockFormationResidentTileBounds(radiusMeters, tileMesh, boxCenterMeters, boxHalfExtentsMeters);
-    return isRockFormationBoxInFrustum(frustum, eyeMeters, boxCenterMeters, boxHalfExtentsMeters);
-}
-
 // Selects active 16 m rock-formation tile keys nearest-first within active LOD range. Resident in-range tiles stay
 // selected across camera rotations for zero-upload draw-time culling; unbuilt tiles frustum-cull before building.
 inline void selectVisibleRockFormationTileKeys(
@@ -106,7 +53,8 @@ inline void selectVisibleRockFormationTileKeys(
     double radiusMeters, double aspectRatio, double tangentHalfVerticalFieldOfView,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, std::uint64_t planetRevision,
     const engine::surfaceRockFormations::RockFormationMeshCache& meshCache, std::size_t maximumTileCount,
-    std::vector<engine::surfaceRockFormations::RockFormationTileKey>& selectedKeysOut) {
+    std::vector<engine::surfaceRockFormations::RockFormationTileKey>& selectedKeysOut,
+    RockFormationTileScreenCache* screenCache = nullptr) {
     using namespace engine::surfaceExplorer;
     using namespace engine::surfaceRockFormations;
     selectedKeysOut.clear();
@@ -210,20 +158,33 @@ inline void selectVisibleRockFormationTileKeys(
                 continue;
             }
             if (!residentTile) {
-                const glm::dvec2 slope = tileCenterChart / radiusMeters;
-                double localCenterElevationMeters = 0.0;
-                static_cast<void>(samplePlanetarySurfaceWithHint(
-                    planetary, glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y})),
-                    hintTriangleIndex, &localCenterElevationMeters, nullptr, nullptr, true, activeSingleTriangle));
+                ScreenedRockFormationTile screened{};
+                if (const auto* cached = screenCache != nullptr ? screenCache->find(tileIndexX, tileIndexZ) : nullptr;
+                    cached != nullptr) {
+                    screened = *cached;
+                } else {
+                    const glm::dvec2 slope = tileCenterChart / radiusMeters;
+                    static_cast<void>(samplePlanetarySurfaceWithHint(
+                        planetary, glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y})),
+                        hintTriangleIndex, &screened.centerElevationMeters, nullptr, nullptr, true,
+                        activeSingleTriangle));
+                    screened.activates =
+                        doesRockFormationTileActivate(explorer, planetary, radiusMeters, {originX, originZ},
+                                                      &hintTriangleIndex, activeSingleTriangle);
+                    if (screenCache != nullptr) {
+                        screenCache->insert(tileIndexX, tileIndexZ, screened);
+                    }
+                }
+                if (!screened.activates) {
+                    continue;
+                }
                 // Conservative [-24 m, +48 m] vertical envelope around local tile-center terrain before first build.
                 const glm::dvec3 boxCenterMeters =
                     projectSurfaceChart(tileCenterChart, radiusMeters) +
-                    surfaceChartUp(tileCenterChart, radiusMeters) * (localCenterElevationMeters + 12.0);
+                    surfaceChartUp(tileCenterChart, radiusMeters) * (screened.centerElevationMeters + 12.0);
                 if (!isRockFormationBoxInFrustum(
                         frustum, view.eyeMeters, boxCenterMeters,
-                        {0.5 * rockFormationTileSizeMeters + 1.0, 36.0, 0.5 * rockFormationTileSizeMeters + 1.0}) ||
-                    !doesRockFormationTileActivate(explorer, planetary, radiusMeters, {originX, originZ},
-                                                   &hintTriangleIndex, activeSingleTriangle)) {
+                        {0.5 * rockFormationTileSizeMeters + 1.0, 36.0, 0.5 * rockFormationTileSizeMeters + 1.0})) {
                     continue;
                 }
             }
@@ -244,6 +205,23 @@ inline void selectVisibleRockFormationTileKeys(
     for (std::size_t index = 0U; index < emittedCount; ++index) {
         selectedKeysOut.push_back(candidates[index].key);
     }
+}
+
+[[nodiscard]] inline std::uint32_t computeRockFormationFrameBuildBudget(
+    const engine::surfaceRockFormations::RockFormationMeshCache& meshCache,
+    std::span<const engine::surfaceRockFormations::RockFormationTileKey> requestedTileKeys,
+    bool allowProgressiveStreaming) noexcept {
+    if (!allowProgressiveStreaming) {
+        return static_cast<std::uint32_t>(requestedTileKeys.size());
+    }
+    for (const auto& candidateKey : requestedTileKeys) {
+        if (meshCache.findResidentTile(candidateKey) == nullptr) {
+            return candidateKey.levelOfDetail == 0U
+                       ? 1U
+                       : engine::surfaceRockFormations::rockFormationMaximumAsynchronousBuildsPerFrame;
+        }
+    }
+    return engine::surfaceRockFormations::rockFormationMaximumAsynchronousBuildsPerFrame;
 }
 
 } // namespace derivean::render::world

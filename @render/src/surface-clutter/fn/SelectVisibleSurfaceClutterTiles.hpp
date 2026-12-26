@@ -37,7 +37,7 @@ inline constexpr double surfaceClutterNearTierMaximumAltitudeMeters = 70.0;
            surfaceClutterLevelOfDetailBucketSizeMeters;
 }
 
-// Selects planet-fixed tier 0 (16 m, radius <= 58 m) and tier 1 (32 m, radius <= 210 m) clutter tiles around the
+// Selects planet-fixed tier 0 (16 m, radius <= 64 m) and tier 1 (32 m, radius <= 216 m) clutter tiles around the
 // quantized 8 m LOD bucket center so 360-degree camera rotations and small walks select the exact same tile set
 // (zero GPU upload). Skips completely when altitude > 260 m so high-altitude flight and orbit pay 0.00 ms.
 inline void selectVisibleSurfaceClutterTileKeys(

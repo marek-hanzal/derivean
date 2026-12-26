@@ -28,7 +28,7 @@ inline constexpr double rockFormationCreaseSplitAngleDegrees = 26.0;
 inline constexpr double rockFormationNormalFiniteDifferenceStepMeters = 0.05;
 
 inline constexpr std::size_t rockFormationCacheMaximumResidentTiles = 256U;
-inline constexpr std::uint32_t rockFormationMaximumAsynchronousBuildsPerFrame = 6U;
+inline constexpr std::uint32_t rockFormationMaximumAsynchronousBuildsPerFrame = 3U;
 inline constexpr int rockFormationCollisionNeighborhoodReachTiles = 1;
 
 inline constexpr double rockFormationMinimumActiveProvinceWeight = 0.05;
