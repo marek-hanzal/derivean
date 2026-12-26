@@ -20,6 +20,7 @@
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -182,6 +183,7 @@ class PlanetSurfaceRenderer {
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
     OceanWaveFieldTextures oceanWaveFieldTextures_{};
     AtmosphereLookupTextures atmosphereLookupTextures_{};
+    SurfaceDetailTextures surfaceDetailTextures_{};
     PlanetWaterSurfaceRenderer waterSurfaceRenderer_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};

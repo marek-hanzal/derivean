@@ -144,8 +144,10 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
         }
         glm::vec4 blended{0.0f};
         for (glm::length_t lane = 0; lane < 4; ++lane) {
-            if (wordOffset * 4U + static_cast<std::size_t>(lane) >= vertexCount) {
-                break;
+            const std::size_t scalarIndex = wordOffset * 4U + static_cast<std::size_t>(lane);
+            if (scalarIndex >= vertexCount) {
+                blended[lane] = blendWeight >= 0.5f ? target[lane] : source[lane];
+                continue;
             }
             blended[lane] = blendPackedSurfaceTemperatureAndAttributes(source[lane], target[lane], blendWeight);
         }
@@ -160,8 +162,10 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
         }
         glm::vec4 blended{0.0f};
         for (glm::length_t lane = 0; lane < 4; ++lane) {
-            if (wordOffset * 4U + static_cast<std::size_t>(lane) >= vertexCount) {
-                break;
+            const std::size_t scalarIndex = wordOffset * 4U + static_cast<std::size_t>(lane);
+            if (scalarIndex >= vertexCount) {
+                blended[lane] = blendWeight >= 0.5f ? target[lane] : source[lane];
+                continue;
             }
             if (source[lane] == target[lane]) {
                 blended[lane] = source[lane];

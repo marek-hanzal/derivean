@@ -29,7 +29,7 @@ inline constexpr std::uint32_t snowSastrugiSandRipplesDetailLayerIndex = 6U;
 inline constexpr float surfaceDetailCavityOcclusionMinimum = 0.15f;
 inline constexpr float surfaceDetailCavityOcclusionMaximum = 1.0f;
 inline constexpr float surfaceDetailNeutralModulation = 0.5f;
-inline constexpr float surfaceDetailSamplerMaximumAnisotropy = 8.0f;
+inline constexpr float surfaceDetailSamplerMaximumAnisotropy = 4.0f;
 inline constexpr std::uint32_t surfaceDetailDefaultFirstFragmentSlot = 10U;
 
 } // namespace derivean::render::world

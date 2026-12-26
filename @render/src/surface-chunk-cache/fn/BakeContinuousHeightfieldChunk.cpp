@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-surface-geometry/fn/SampleSurfaceChunkGeologicalStructure.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -12,6 +13,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -75,6 +77,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     bool appliedAnyMagmaCrust = false;
+    const bool layeredSurfaceEnabled = planetary.processFields.valid;
+    SurfaceChunkLayerRegimeAccumulator layerAccumulator{};
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
     const double spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     const glm::dvec2 origin{chunk.x, chunk.y};
@@ -91,10 +95,12 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                                           static_cast<double>(gridRow) * spacingMeters};
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         double primaryElevationMeters = 0.0;
+        bool vertexAppliedMagmaCrust = false;
         const SurfaceMaterialSample primarySample = sampleStaticPlanetaryWithMagmaCrust(
             relief, planetary, direction, hintTriangleIndex, usesLocalFlow, crustContext, spacingMeters,
-            includeDepositedBolideVoxels, appliedAnyMagmaCrust, primaryElevationMeters, activeRegionalCraters,
+            includeDepositedBolideVoxels, vertexAppliedMagmaCrust, primaryElevationMeters, activeRegionalCraters,
             ghostBorderOnly, activeSingleTriangle);
+        appliedAnyMagmaCrust = appliedAnyMagmaCrust || vertexAppliedMagmaCrust;
         const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
         const auto& ocean = primarySample.oceanSurfaceDecomposition;
         if (separateTranslucentWater && !ghostBorderOnly && isFloatingSeaIceHeightfieldSample(ocean)) {
@@ -118,21 +124,41 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            const bool isDrySolidLand =
+                !waterSample.hasWater && !vertexAppliedMagmaCrust && primarySample.surfaceTemperatureKelvin < 700.0f;
             primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
             primaryTemperatures[vertexIndex] = packSampledCellTemperatureWord(opaqueCell);
-            primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
+            if (layeredSurfaceEnabled && isDrySolidLand) {
+                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
+                    primarySample.layerStack.mineralSubstrateAlbedoRgb, 0.0f,
+                    std::max(opaqueCell.opticalProperties.snowIceCover, primarySample.layerStack.snowBlanketFraction));
+            } else {
+                primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
+            }
+            if (layeredSurfaceEnabled) {
+                accumulateSurfaceChunkLayerVertex(layerAccumulator, gridRow, gridColumn, primarySample.layerStack,
+                                                  isDrySolidLand);
+            }
             return;
         }
         primaryElevations[paddedIndex] = static_cast<float>(primaryElevationMeters);
         if (interiorRow && interiorColumn) {
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            const float liquidWaterFraction =
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(primarySample);
+            const ResolvedLayeredSurfaceVertexAlbedo resolvedVertexAlbedo = resolveLayeredSurfaceVertexAlbedo(
+                primarySample.matteAlbedoRgb, primarySample.opticalProperties.snowIceCover, primarySample.layerStack,
+                layeredSurfaceEnabled, ocean.hasWater, liquidWaterFraction, vertexAppliedMagmaCrust,
+                primarySample.surfaceTemperatureKelvin);
             primaryTemperatures[vertexIndex] = packSurfaceTemperatureAndAttributesToSafeFloat(
                 primarySample.surfaceTemperatureKelvin, primarySample.opticalProperties);
             primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
-                primarySample.matteAlbedoRgb,
-                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(primarySample),
-                primarySample.opticalProperties.snowIceCover);
+                resolvedVertexAlbedo.albedoRgb, liquidWaterFraction, resolvedVertexAlbedo.snowIceCover);
+            if (layeredSurfaceEnabled) {
+                accumulateSurfaceChunkLayerVertex(layerAccumulator, gridRow, gridColumn, primarySample.layerStack,
+                                                  resolvedVertexAlbedo.isDrySolidLand);
+            }
         }
     };
 
@@ -183,8 +209,12 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         return;
     }
 
-    const glm::vec4 geologicalStructureWord =
-        buildSurfaceChunkGeologicalStructureWord(chunk, planetary, explorer, radiusMeters, hintTriangleIndex);
+    SurfaceChunkLayerSummary layerSummary{};
+    const PackedSurfaceChunkLayerCoverWords packedLayerCoverWords =
+        finalizeSurfaceChunkLayerCoverWords(layerAccumulator, layeredSurfaceEnabled, &layerSummary);
+    writeSurfaceChunkLayerCoverPadding(packedLayerCoverWords, primaryTemperatures, primaryAlbedos);
+    const glm::vec4 geologicalStructureWord = buildSurfaceChunkGeologicalStructureWord(
+        chunk, planetary, explorer, radiusMeters, hintTriangleIndex, layeredSurfaceEnabled ? &layerSummary : nullptr);
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
                                          geologicalStructureWord);
     if (initializedWaterGrid) {

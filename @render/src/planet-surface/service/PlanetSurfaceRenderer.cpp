@@ -25,6 +25,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 
 void PlanetSurfaceRenderer::release() noexcept {
     waterSurfaceRenderer_.release();
+    surfaceDetailTextures_.release();
     atmosphereLookupTextures_.release();
     skyRenderer_.release();
     oceanWaveFieldTextures_.release();
@@ -66,9 +67,7 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
     dynamicCandidates_.clear();
     resolvedDynamicStaticOpaqueEntries_.clear();
     resolvedDynamicEntries_.clear();
-    lastRemeshedStaticChunkCount_ = 0U;
-    lastRemeshedDynamicChunkCount_ = 0U;
-
+    lastRemeshedStaticChunkCount_ = lastRemeshedDynamicChunkCount_ = 0U;
     const LocalSurfaceFlowSnapshot* activeFlow =
         (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
          !relief->localFlow->ambientOnly)
@@ -130,15 +129,15 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGridWithSkirts();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
-    if (!workQueue_) {
-        workQueue_ = createPlanetSurfaceWorkQueue();
-    }
+    workQueue_ = workQueue_ ? std::move(workQueue_) : createPlanetSurfaceWorkQueue();
     if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
         !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !hdrBloom_.initialize(graphicsDevice) || !rockFormationRenderer_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
-        !atmosphereLookupTextures_.initialize(graphicsDevice) || !waterSurfaceRenderer_.initialize(graphicsDevice)) {
+        !atmosphereLookupTextures_.initialize(graphicsDevice) ||
+        !surfaceDetailTextures_.initialize(device_, workQueue_.get()) ||
+        !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -153,7 +152,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (device_ == nullptr || surfacePipeline_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
-
     PlanetSurfacePreparedFrame preparedFrame{};
     if (!preparePlanetSurfaceFrame(
             commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, workQueue_.get(),
@@ -162,13 +160,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             lastTargetCameraExposureScale_, lastCameraExposureScale_, visibleChunks_, preparedFrame)) {
         return false;
     }
-
-    bool staticUploadRequired = false;
-    bool dynamicUploadRequired = false;
+    bool staticUploadRequired = false, dynamicUploadRequired = false;
     prepareSurfaceGeometry(explorer, radiusMeters, relief, preparedFrame.displayTimeSeconds,
                            options.allowProgressiveChunkStreaming, options.waterRenderingVisible, staticUploadRequired,
                            dynamicUploadRequired);
-
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
     if (staticUploadRequired) {
@@ -185,34 +180,33 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         finishSubmission(false);
         return false;
     }
-
-    const PlanetSurfacePassInputs passInputs{
-        .graphicsDevice = graphicsDevice_,
-        .commandBuffer = commands,
-        .colorTarget = colorTarget,
-        .depthTarget = depthTarget,
-        .swapchainFormat = swapchainFormat_,
-        .surfacePipeline = surfacePipeline_,
-        .sdrSurfacePipeline = sdrSurfacePipeline_,
-        .skyRenderer = &skyRenderer_,
-        .indexBuffer = indices_,
-        .staticGeometryBuffer = &staticBuffer_,
-        .dynamicGeometryBuffer = &dynamicBuffer_,
-        .surfaceClipmap = &surfaceClipmap_,
-        .skyTextures = &skyTextures,
-        .volumetricCloudNoise = &volumetricCloudNoise_,
-        .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
-        .atmosphereLookupTextures = &atmosphereLookupTextures_,
-        .waterSurfaceRenderer = &waterSurfaceRenderer_,
-        .rockFormationRenderer = &rockFormationRenderer_,
-        .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
-        .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
-        .hdrBloomPostProcess = &hdrBloom_,
-        .preparedFrame = &preparedFrame,
-        .relief = relief,
-        .drawOptions = &options,
-    };
-    if (!recordPlanetSurfaceRenderPasses(passInputs)) {
+    if (!recordPlanetSurfaceRenderPasses(PlanetSurfacePassInputs{
+            .graphicsDevice = graphicsDevice_,
+            .commandBuffer = commands,
+            .colorTarget = colorTarget,
+            .depthTarget = depthTarget,
+            .swapchainFormat = swapchainFormat_,
+            .surfacePipeline = surfacePipeline_,
+            .sdrSurfacePipeline = sdrSurfacePipeline_,
+            .skyRenderer = &skyRenderer_,
+            .indexBuffer = indices_,
+            .staticGeometryBuffer = &staticBuffer_,
+            .dynamicGeometryBuffer = &dynamicBuffer_,
+            .surfaceClipmap = &surfaceClipmap_,
+            .skyTextures = &skyTextures,
+            .volumetricCloudNoise = &volumetricCloudNoise_,
+            .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
+            .atmosphereLookupTextures = &atmosphereLookupTextures_,
+            .surfaceDetailTextures = &surfaceDetailTextures_,
+            .waterSurfaceRenderer = &waterSurfaceRenderer_,
+            .rockFormationRenderer = &rockFormationRenderer_,
+            .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
+            .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
+            .hdrBloomPostProcess = &hdrBloom_,
+            .preparedFrame = &preparedFrame,
+            .relief = relief,
+            .drawOptions = &options,
+        })) {
         finishSubmission(false);
         return false;
     }

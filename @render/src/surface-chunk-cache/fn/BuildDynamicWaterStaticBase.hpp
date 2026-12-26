@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -96,6 +97,8 @@ inline void buildStaticWaterHeightfieldOpaquePassIfEligible(
             }
         }
     }
+    writeSurfaceChunkLayerCoverPadding(baseInOut.chunkLayerCoverWords, staticPass->seabedTemperatures,
+                                       staticPass->seabedAlbedos);
     resetContinuousHeightfieldChunkOutput(staticPass->opaqueGeometry);
     commitContinuousHeightfieldRoofWords(staticPass->opaqueGeometry, chunk, staticPass->seabedElevations,
                                          staticPass->seabedTemperatures, staticPass->seabedAlbedos,

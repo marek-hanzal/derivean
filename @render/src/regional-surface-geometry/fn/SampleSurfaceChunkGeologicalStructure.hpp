@@ -2,8 +2,10 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
@@ -20,11 +22,33 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] inline std::uint8_t classifyChunkCenterLithologyFamily(
+    const engine::surfaceExplorer::SurfaceProcessPointSample& process, double sedimentaryWeight, double columnarWeight,
+    double evaporiteWeight) noexcept {
+    using namespace engine::surfaceExplorer;
+    if (evaporiteWeight >= 0.35) {
+        return surfaceLithologyFamilyEvaporite;
+    }
+    if (sedimentaryWeight >= 0.35) {
+        const double carbonateMeters = std::max<double>(0.0, process.carbonateThicknessMeters);
+        const double coarseMeters = std::max<double>(0.0, process.coarseSiliciclasticThicknessMeters);
+        const double fineMeters = std::max<double>(0.0, process.fineSiliciclasticThicknessMeters);
+        if (carbonateMeters >= coarseMeters && carbonateMeters >= fineMeters) {
+            return surfaceLithologyFamilyLimestoneCarbonate;
+        }
+        return fineMeters > coarseMeters ? surfaceLithologyFamilyShaleFine : surfaceLithologyFamilySandstoneSedimentary;
+    }
+    if (columnarWeight >= 0.35 || process.felsicSilicateFraction < 0.40f) {
+        return surfaceLithologyFamilyBasaltMafic;
+    }
+    return surfaceLithologyFamilyGraniteFelsic;
+}
+
 // Evaluates chunk-center chart-space geological strike and the 4 physical rock micro-fabric weights into Word 1.
 [[nodiscard]] inline glm::vec4 buildSurfaceChunkGeologicalStructureWord(
     glm::vec4 chunk, const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    std::uint32_t& hintTriangleIndex) noexcept {
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, std::uint32_t& hintTriangleIndex,
+    const SurfaceChunkLayerSummary* layerSummary = nullptr) noexcept {
     if (!planetary.processFields.valid || !planetary.grid || !(radiusMeters > 0.0)) {
         return neutralPackedGeologicalStructureWord();
     }
@@ -71,6 +95,17 @@ namespace derivean::render::world {
             0.35 * std::clamp<double>(process.brittleDamage, 0.0, 1.0) +
             0.25 * simulation::math::evaluateSmoothStep(0.0, 1.0e-15, std::abs(process.signedConvergencePerSecond)),
         0.0, 0.5 * std::numbers::pi);
+    const std::uint8_t resolvedLithologyFamily =
+        layerSummary != nullptr ? layerSummary->dominantLithologyFamily
+                                : classifyChunkCenterLithologyFamily(process, sedimentary, columnar, evaporite);
+    const float resolvedGlacialBlueIceShare = layerSummary != nullptr
+                                                  ? layerSummary->averageGlacialBlueIceShare
+                                                  : std::clamp(process.equilibriumGlacierFraction, 0.0f, 1.0f);
+    const std::uint8_t resolvedSoilRegime = layerSummary != nullptr ? layerSummary->dominantSoilRegime : 0U;
+    const bool resolvedLayeredSurfaceEnabled = layerSummary != nullptr ? layerSummary->layeredSurfaceEnabled : true;
+    const bool resolvedRockRoofVegetationEnabled = layerSummary != nullptr
+                                                       ? layerSummary->rockRoofVegetationEnabled
+                                                       : (process.vegetationBiomassKilogramsPerSquareMeter > 0.05f);
     return packSurfaceChunkGeologicalStructureWord({
         .strikeEastSouthChart = {static_cast<float>(glm::dot(worldStrike, eastWorld)),
                                  static_cast<float>(glm::dot(worldStrike, southWorld))},
@@ -80,6 +115,11 @@ namespace derivean::render::world {
         .evaporitePolygonsWeight = static_cast<float>(evaporite),
         .strikeCoherence = std::clamp(process.principalStrikeCoherence, 0.0f, 1.0f),
         .beddingDipRadians = static_cast<float>(dipRadians),
+        .dominantLithologyFamily = resolvedLithologyFamily,
+        .glacialBlueIceShare = resolvedGlacialBlueIceShare,
+        .soilRegime = resolvedSoilRegime,
+        .layeredSurfaceEnabled = resolvedLayeredSurfaceEnabled,
+        .rockRoofVegetationEnabled = resolvedRockRoofVegetationEnabled,
     });
 }
 

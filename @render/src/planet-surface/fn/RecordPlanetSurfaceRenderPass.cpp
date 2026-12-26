@@ -16,6 +16,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 
 #include <array>
 #include <cstdint>
@@ -91,9 +92,7 @@ bool uploadPlanetSurfaceFrameResources(
 bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept {
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
-
-    std::uint32_t resolvedDepthWidthPixels = 0U;
-    std::uint32_t resolvedDepthHeightPixels = 0U;
+    std::uint32_t resolvedDepthWidthPixels = 0U, resolvedDepthHeightPixels = 0U;
     const bool hdrTargetEligible =
         resolveDepthTargetExtent(inputs.graphicsDevice, options, resolvedDepthWidthPixels, resolvedDepthHeightPixels);
     SDL_GPUTexture* hdrSceneTarget =
@@ -101,14 +100,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             ? inputs.hdrBloomPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
             : nullptr;
     const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
-
     PlanetSurfaceUniforms surfaceUniforms = preparedFrame.surfaceUniforms;
     PlanetSurfaceSkyUniforms skyUniforms = preparedFrame.skyUniforms;
     if (useLinearHdrPipeline) {
         surfaceUniforms.linearHdrOutput = 1.0f;
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
-
     const bool hasCustomViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const std::uint32_t skyViewportWidthPixels = hasCustomViewport
@@ -122,19 +119,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hasRockFormations =
         inputs.rockFormationRenderer != nullptr && inputs.rockFormationRenderer->visibleTileCount() != 0U;
     const bool hasSurfaceGeometry = hasTerrainGeometry || hasRockFormations;
-    if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f) {
-        if (!inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
-                                                        skyViewportWidthPixels, skyViewportHeightPixels,
-                                                        hasSurfaceGeometry)) {
-            return false;
-        }
+    if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
+        !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
+                                                    skyViewportWidthPixels, skyViewportHeightPixels,
+                                                    hasSurfaceGeometry)) {
+        return false;
     }
-    if (inputs.atmosphereLookupTextures != nullptr) {
-        if (!inputs.atmosphereLookupTextures->prepareFrame(
-                inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
-                resolvedDepthHeightPixels, options.viewport, hasSurfaceGeometry)) {
-            return false;
-        }
+    if (inputs.atmosphereLookupTextures != nullptr &&
+        !inputs.atmosphereLookupTextures->prepareFrame(
+            inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
+            resolvedDepthHeightPixels, options.viewport, hasSurfaceGeometry)) {
+        return false;
     }
 
     const bool hasTranslucentWater = options.waterRenderingVisible && inputs.waterSurfaceRenderer != nullptr &&
@@ -179,6 +174,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             const AtmosphereLookupSamplingUniforms lookupUniforms = inputs.atmosphereLookupTextures->samplingUniforms();
             SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 1U, &lookupUniforms, sizeof(lookupUniforms));
         }
+        if (inputs.surfaceDetailTextures != nullptr) {
+            inputs.surfaceDetailTextures->bind(renderPass, 10U);
+        }
         if (hasTerrainGeometry) {
             SDL_BindGPUGraphicsPipeline(renderPass,
                                         useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
@@ -197,13 +195,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
     }
-
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
                                           useLinearHdrPipeline);
     }
     SDL_EndGPURenderPass(renderPass);
-
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     if (hasTranslucentWater) {
         const auto& staticCounts = inputs.staticGeometryBuffer->drawCounts;
@@ -228,13 +224,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
-    if (hasVolumetricPlumes) {
-        if (!inputs.volumetricPlumeRenderer->drawPass(
-                inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
-                resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView, 0.06f,
-                farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
-            return false;
-        }
+    if (hasVolumetricPlumes &&
+        !inputs.volumetricPlumeRenderer->drawPass(
+            inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
+            resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView, 0.06f,
+            farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
+        return false;
     }
 
     if (useLinearHdrPipeline &&

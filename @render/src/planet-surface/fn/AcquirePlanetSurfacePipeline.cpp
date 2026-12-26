@@ -22,7 +22,7 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
     };
     const char* fragmentResourcePath = "shader/planet-surface/PlanetSurface.frag";
     const char* pipelineLabel = "planet-surface";
-    std::uint32_t fragmentSamplerCount = 10U;
+    std::uint32_t fragmentSamplerCount = 12U;
     std::uint32_t fragmentUniformBufferCount = 2U;
     if (isVacuumSkyPipeline) {
         fragmentResourcePath = "shader/planet-surface/PlanetSurfaceVacuumSky.frag";

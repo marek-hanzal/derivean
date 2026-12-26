@@ -44,7 +44,7 @@ struct RockFormationUploadedTileBatch {
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = "shader/planet-surface/PlanetSurface.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 10U,
+        .samplerCount = 12U,
         .uniformBufferCount = 2U,
     };
     return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-rock-formations", requestedColorFormat,

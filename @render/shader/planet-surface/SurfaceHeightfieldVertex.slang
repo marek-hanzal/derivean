@@ -11,6 +11,12 @@ struct HeightfieldStageLayout {
     float spacing;
     float radius;
     float4 geologicalStructure;
+    float4 northWestCornerLayerCover;
+    float4 northEastCornerLayerCover;
+    float4 southWestCornerLayerCover;
+    float4 southEastCornerLayerCover;
+    float4 chunkLayerRegimesAndIce;
+    bool layeredSurfaceEnabled;
 };
 
 struct HeightfieldCornerSample {
@@ -20,6 +26,8 @@ struct HeightfieldCornerSample {
     float liquidWaterFraction;
     float4 surfaceOpticalChannels;
     float mineralGrainScale;
+    float3 surfaceLayerCover;
+    float macroCurvature;
     float3 point;
     float3 radialNormal;
 };
@@ -30,12 +38,16 @@ float evaluateHeightfieldElevation(int2 corner, HeightfieldStageLayout layout) {
 }
 
 // Angular-kink-gated van Leer (1974) harmonic slope limiter over the 5-point cardinal stencil in the 19x19 padded grid
-// preserves equal-size border normal continuity while sharpening cliff escarpment lips (docs/credits.md).
-float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, HeightfieldStageLayout layout) {
+// preserves equal-size border normal continuity while sharpening cliff escarpment lips (docs/credits.md) and yields
+// free signed Laplacian macro-curvature (+ concave pocket, - convex ridge).
+float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, HeightfieldStageLayout layout,
+                                       out float macroCurvatureOut) {
     const float leftElevation = evaluateHeightfieldElevation(int2(corner.x - 1, corner.y), layout);
     const float rightElevation = evaluateHeightfieldElevation(int2(corner.x + 1, corner.y), layout);
     const float northElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y - 1), layout);
     const float southElevation = evaluateHeightfieldElevation(int2(corner.x, corner.y + 1), layout);
+    macroCurvatureOut = clamp(((leftElevation + rightElevation + northElevation + southElevation) * 0.25 -
+                               centerElevation) / max(layout.spacing, 0.25), -1.0, 1.0);
     const float inverseSpacing = 1.0 / layout.spacing;
     const float slopeEast =
         evaluateEdgePreservingAxisSlope(leftElevation, centerElevation, rightElevation, inverseSpacing);
@@ -45,9 +57,24 @@ float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, Heigh
                                      layout.radius);
 }
 
+float3 evaluateHeightfieldCornerLayerCover(int2 corner, HeightfieldStageLayout layout) {
+    if (!layout.layeredSurfaceEnabled) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float inverseCellsPerSide = 1.0 / max(float(layout.verticesPerSide - 1), 1.0);
+    const float normalizedEast = saturate(float(corner.x) * inverseCellsPerSide);
+    const float normalizedSouth = saturate(float(corner.y) * inverseCellsPerSide);
+    const float3 northEdgeCover =
+        lerp(layout.northWestCornerLayerCover.xyz, layout.northEastCornerLayerCover.xyz, normalizedEast);
+    const float3 southEdgeCover =
+        lerp(layout.southWestCornerLayerCover.xyz, layout.southEastCornerLayerCover.xyz, normalizedEast);
+    return lerp(northEdgeCover, southEdgeCover, normalizedSouth);
+}
+
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,
     float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
-    float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure) {
+    float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure,
+    float4 surfaceLayerCoverAndCurvature, float4 chunkLayerRegimesAndIce) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -58,6 +85,8 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.liquidWaterAndGrainScale = float2(liquidWaterFraction, mineralGrainScale);
     output.surfaceOpticalChannels = surfaceOpticalChannels;
     output.geologicalStructure = geologicalStructure;
+    output.surfaceLayerCoverAndCurvature = surfaceLayerCoverAndCurvature;
+    output.chunkLayerRegimesAndIce = chunkLayerRegimesAndIce;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(temperatureKelvin), temperatureKelvin);
     return output;
@@ -75,6 +104,8 @@ HeightfieldCornerSample sampleHeightfieldCornerAttributes(int2 corner, Heightfie
     sample.liquidWaterFraction = unpackSurfaceLiquidWaterFraction(albedoWord);
     sample.surfaceOpticalChannels = unpackSurfaceOpticalChannels(temperatureWord, albedoWord);
     sample.mineralGrainScale = unpackSurfaceMineralGrainScale(temperatureWord);
+    sample.surfaceLayerCover = evaluateHeightfieldCornerLayerCover(corner, layout);
+    sample.macroCurvature = 0.0;
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
     sample.radialNormal = float3(0.0, 1.0, 0.0);
     return sample;
@@ -82,7 +113,7 @@ HeightfieldCornerSample sampleHeightfieldCornerAttributes(int2 corner, Heightfie
 
 HeightfieldCornerSample sampleHeightfieldCorner(int2 corner, HeightfieldStageLayout layout) {
     HeightfieldCornerSample sample = sampleHeightfieldCornerAttributes(corner, layout);
-    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout);
+    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout, sample.macroCurvature);
     return sample;
 }
 
@@ -102,6 +133,31 @@ HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, in
     layout.spacing = chunk.z / float(cellsPerChunkSide);
     layout.radius = radius;
     layout.geologicalStructure = loadSurfaceGeometryWord(record + 1u);
+    layout.northWestCornerLayerCover = float4(0.0, 0.0, 0.0, 0.0);
+    layout.northEastCornerLayerCover = float4(0.0, 0.0, 0.0, 0.0);
+    layout.southWestCornerLayerCover = float4(0.0, 0.0, 0.0, 0.0);
+    layout.southEastCornerLayerCover = float4(0.0, 0.0, 0.0, 0.0);
+    layout.chunkLayerRegimesAndIce = float4(0.0, 0.0, 0.0, 0.0);
+    layout.layeredSurfaceEnabled = false;
+    if (verticesPerSide == 17) {
+        const float4 albedoTailWord = loadSurfaceGeometryWord(layout.albedoBase + 72u);
+        uint lithologyFamily = 0u;
+        uint soilRegime = 0u;
+        uint vegetationRegime = 0u;
+        if (unpackSurfaceChunkLayerRegimes(albedoTailWord.z, lithologyFamily, soilRegime, vegetationRegime)) {
+            const float4 temperatureTailWord = loadSurfaceGeometryWord(layout.temperatureBase + 72u);
+            layout.northWestCornerLayerCover = unpackSurfaceChunkCornerLayerCover(temperatureTailWord.y);
+            layout.northEastCornerLayerCover = unpackSurfaceChunkCornerLayerCover(temperatureTailWord.z);
+            layout.southWestCornerLayerCover = unpackSurfaceChunkCornerLayerCover(temperatureTailWord.w);
+            layout.southEastCornerLayerCover = unpackSurfaceChunkCornerLayerCover(albedoTailWord.y);
+            const float averageGlacialBlueIce =
+                0.25 * (layout.northWestCornerLayerCover.w + layout.northEastCornerLayerCover.w +
+                        layout.southWestCornerLayerCover.w + layout.southEastCornerLayerCover.w);
+            layout.chunkLayerRegimesAndIce = float4(float(lithologyFamily), float(soilRegime), float(vegetationRegime),
+                                                    1.0 + saturate(averageGlacialBlueIce));
+            layout.layeredSurfaceEnabled = true;
+        }
+    }
     return layout;
 }
 

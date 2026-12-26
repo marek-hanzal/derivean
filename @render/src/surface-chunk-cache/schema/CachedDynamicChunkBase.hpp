@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
 #include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
@@ -37,6 +38,7 @@ struct CachedDynamicMagmaHeightfieldVertex {
 struct CachedDynamicChunkBase {
     glm::vec4 chunk{};
     glm::vec4 geologicalStructureWord{};
+    PackedSurfaceChunkLayerCoverWords chunkLayerCoverWords{};
     // 2x2 tangent-basis rotation mapping SWE patch (east, south) velocity to chart (east, south) velocity:
     // (dot(patchEast, explorer.east), dot(patchSouth, explorer.east),
     //  dot(patchEast, explorer.south), dot(patchSouth, explorer.south)).

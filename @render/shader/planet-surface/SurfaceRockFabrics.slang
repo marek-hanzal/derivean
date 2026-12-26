@@ -12,6 +12,11 @@ struct UnpackedGeologicalStructure {
     float evaporitePolygonsWeight;
     float strikeCoherence;
     float beddingDipRadians;
+    uint dominantLithologyFamily;
+    float glacialBlueIceShare;
+    uint soilRegime;
+    bool layeredSurfaceEnabled;
+    bool rockRoofVegetationEnabled;
 };
 
 struct StrikeAzimuthSectorBlend {
@@ -55,6 +60,11 @@ UnpackedGeologicalStructure unpackGeologicalStructure(float4 packedWord) {
     result.evaporitePolygonsWeight = 0.0;
     result.strikeCoherence = 0.0;
     result.beddingDipRadians = 0.0;
+    result.dominantLithologyFamily = 0u;
+    result.glacialBlueIceShare = 0.0;
+    result.soilRegime = 0u;
+    result.layeredSurfaceEnabled = false;
+    result.rockRoofVegetationEnabled = false;
     const uint fabricBits = asuint(packedWord.z);
     const uint coherenceDipBits = asuint(packedWord.w);
     if ((fabricBits & 0x20000000u) == 0u || (coherenceDipBits & 0x20000000u) == 0u) {
@@ -72,6 +82,11 @@ UnpackedGeologicalStructure unpackGeologicalStructure(float4 packedWord) {
     result.evaporitePolygonsWeight = float((fabricBits >> 18u) & 63u) * inverseSixBit;
     result.strikeCoherence = float(coherenceDipBits & 4095u) * inverseTwelveBit;
     result.beddingDipRadians = float((coherenceDipBits >> 12u) & 4095u) * inverseTwelveBit * 1.5707963;
+    result.dominantLithologyFamily = min((fabricBits >> 24u) & 7u, 5u);
+    result.glacialBlueIceShare = float((fabricBits >> 27u) & 3u) * (1.0 / 3.0);
+    result.soilRegime = min((coherenceDipBits >> 24u) & 7u, 6u);
+    result.layeredSurfaceEnabled = ((coherenceDipBits >> 27u) & 1u) != 0u;
+    result.rockRoofVegetationEnabled = ((coherenceDipBits >> 28u) & 1u) != 0u;
     return result;
 }
 

@@ -87,6 +87,8 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.liquidWaterAndGrainScale = float2(0.0, unpackSurfaceMineralGrainScale(packedTemperatureWord));
     output.surfaceOpticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
     output.geologicalStructure = batchUniforms.geologicalStructure;
+    output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
+    output.chunkLayerRegimesAndIce = unpackGeologicalLayerRegimesAndIce(batchUniforms.geologicalStructure);
     output.emissionRadianceAndTemperature = float4(emissionRadiance, surfaceTemperatureKelvin);
     return output;
 }

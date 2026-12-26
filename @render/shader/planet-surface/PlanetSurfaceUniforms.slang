@@ -58,6 +58,8 @@ struct PlanetSurfaceVertexOutput {
     float3 planetCenteredPosition : TEXCOORD6;
     float4 surfaceOpticalChannels : TEXCOORD7;
     nointerpolation float4 geologicalStructure : TEXCOORD8;
+    float4 surfaceLayerCoverAndCurvature : TEXCOORD9;
+    nointerpolation float4 chunkLayerRegimesAndIce : TEXCOORD10;
 };
 
 struct PlanetSurfaceSkyUniforms {

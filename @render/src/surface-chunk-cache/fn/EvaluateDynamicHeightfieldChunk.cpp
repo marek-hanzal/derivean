@@ -1,7 +1,7 @@
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkLayerCover.hpp"
 #include "regional-surface-geometry/fn/SampleSurfaceChunkGeologicalStructure.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
@@ -19,9 +19,9 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,8 +34,7 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
 [[nodiscard]] bool isActiveHeightfieldPaddedVertex(std::size_t paddedRow, std::size_t paddedColumn,
                                                    bool& interiorRowOut, bool& interiorColumnOut) noexcept {
-    const int gridRow = static_cast<int>(paddedRow) - 1;
-    const int gridColumn = static_cast<int>(paddedColumn) - 1;
+    const int gridRow = static_cast<int>(paddedRow) - 1, gridColumn = static_cast<int>(paddedColumn) - 1;
     interiorRowOut = gridRow >= 0 && gridRow <= cellsPerSide;
     interiorColumnOut = gridColumn >= 0 && gridColumn <= cellsPerSide;
     return interiorRowOut || interiorColumnOut;
@@ -46,11 +45,11 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 bool continuousHeightfieldChunkOverlapsFlow(glm::vec4 chunk, const LocalSurfaceFlowSnapshot& localFlow,
                                             const SurfaceExplorer& explorer, double radiusMeters) noexcept {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
-    const glm::dvec2 minimumChart{static_cast<double>(chunk.x) - spacingMeters,
-                                  static_cast<double>(chunk.y) - spacingMeters};
-    const glm::dvec2 maximumChart{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + spacingMeters,
-                                  static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + spacingMeters};
-    return chartBoundsOverlapLocalSurfaceFlow(localFlow, explorer, radiusMeters, minimumChart, maximumChart);
+    const double westMeters = static_cast<double>(chunk.x), northMeters = static_cast<double>(chunk.y);
+    const double edgeMeters = static_cast<double>(chunk.z);
+    return chartBoundsOverlapLocalSurfaceFlow(
+        localFlow, explorer, radiusMeters, {westMeters - spacingMeters, northMeters - spacingMeters},
+        {westMeters + edgeMeters + spacingMeters, northMeters + edgeMeters + spacingMeters});
 }
 
 bool canCacheDynamicContinuousHeightfield(const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
@@ -80,50 +79,55 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
     baseOutput.continuousHeightfieldMagmaVertices.assign(isMagmaFlow ? continuousHeightfieldPaddedElevationCount : 0U,
                                                          CachedDynamicMagmaHeightfieldVertex{});
     baseOutput.hasAnyBlendedCell = false;
-
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
     PreparedHeightfieldRegionContext regionContext{};
     regionContext.spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     regionContext.originMeters = glm::dvec2{chunk.x, chunk.y};
     baseOutput.geologicalStructureWord = neutralPackedGeologicalStructureWord();
+    baseOutput.chunkLayerCoverWords = {};
     if (planetary != nullptr) {
         regionContext = prepareContinuousHeightfieldRegionContext(chunk, invalidDelaunayTriangleHint, *planetary,
                                                                   explorer, radiusMeters, regionalImpactCraters);
-        baseOutput.geologicalStructureWord = buildSurfaceChunkGeologicalStructureWord(
-            chunk, *planetary, explorer, radiusMeters, regionContext.hintTriangleIndex);
     }
-
+    const bool layeredSurfaceEnabled = !isMagmaFlow && planetary != nullptr && planetary->processFields.valid;
+    SurfaceChunkLayerRegimeAccumulator layerAccumulator{};
     const bool includeDiagonalGhostCorners = !isMagmaFlow && (chunk.z <= maximumTranslucentWaterChunkMeters);
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
-            bool interiorRow = false;
-            bool interiorColumn = false;
+            bool interiorRow = false, interiorColumn = false;
             if (!isActiveHeightfieldPaddedVertex(paddedRow, paddedColumn, interiorRow, interiorColumn) &&
                 !includeDiagonalGhostCorners) {
                 continue;
             }
             const bool ghostBorderOnly = !(interiorRow && interiorColumn);
-            const int gridRow = static_cast<int>(paddedRow) - 1;
-            const int gridColumn = static_cast<int>(paddedColumn) - 1;
+            const int gridRow = static_cast<int>(paddedRow) - 1, gridColumn = static_cast<int>(paddedColumn) - 1;
             const glm::dvec2 chartPoint =
                 regionContext.originMeters + glm::dvec2{static_cast<double>(gridColumn) * regionContext.spacingMeters,
                                                         static_cast<double>(gridRow) * regionContext.spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             double primaryElevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
-            SurfaceMaterialSample primarySample{
-                .column = relief.reference,
-                .matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb,
-            };
+            SurfaceMaterialSample primarySample{.column = relief.reference,
+                                                .matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb};
             if (planetary != nullptr) {
                 primarySample = samplePlanetarySurfaceWithHint(
                     *planetary, direction, regionContext.hintTriangleIndex, &primaryElevationMeters, nullptr,
                     regionContext.activeRegionalCraters, ghostBorderOnly, regionContext.activeSingleTrianglePointer(),
                     regionContext.spacingMeters);
             }
+            const ResolvedLayeredSurfaceVertexAlbedo resolvedVertexAlbedo = resolveLayeredSurfaceVertexAlbedo(
+                primarySample.matteAlbedoRgb, primarySample.opticalProperties.snowIceCover, primarySample.layerStack,
+                layeredSurfaceEnabled, primarySample.oceanSurfaceDecomposition.hasWater, 0.0f, false,
+                primarySample.surfaceTemperatureKelvin);
+            SurfaceOpticalProperties templateBaseOptical = primarySample.opticalProperties;
+            templateBaseOptical.snowIceCover = resolvedVertexAlbedo.snowIceCover;
+            if (layeredSurfaceEnabled && !ghostBorderOnly) {
+                accumulateSurfaceChunkLayerVertex(layerAccumulator, gridRow, gridColumn, primarySample.layerStack,
+                                                  resolvedVertexAlbedo.isDrySolidLand);
+            }
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             DynamicFlowCellTemplate vertexTemplate = buildDynamicFlowCellTemplate(
                 localFlow, direction, primaryElevationMeters, primarySample.surfaceTemperatureKelvin,
-                primarySample.matteAlbedoRgb, baseOutput.hasAnyBlendedCell, primarySample.opticalProperties);
+                resolvedVertexAlbedo.albedoRgb, baseOutput.hasAnyBlendedCell, templateBaseOptical);
             vertexTemplate.oceanSurfaceDecomposition = primarySample.oceanSurfaceDecomposition;
             baseOutput.continuousHeightfieldTemplates[paddedIndex] = vertexTemplate;
             if (isMagmaFlow) {
@@ -131,6 +135,14 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
                     primarySample, localFlow, direction, regionContext.spacingMeters, planetaryCrustSeed);
             }
         }
+    }
+    SurfaceChunkLayerSummary layerSummary{};
+    baseOutput.chunkLayerCoverWords =
+        finalizeSurfaceChunkLayerCoverWords(layerAccumulator, layeredSurfaceEnabled, &layerSummary);
+    if (planetary != nullptr) {
+        baseOutput.geologicalStructureWord = buildSurfaceChunkGeologicalStructureWord(
+            chunk, *planetary, explorer, radiusMeters, regionContext.hintTriangleIndex,
+            layeredSurfaceEnabled ? &layerSummary : nullptr);
     }
     refreshDynamicChunkBaseWaterBounds(baseOutput, localFlow.gridSideCells);
     if (baseOutput.hasAnyBlendedCell) {
@@ -146,8 +158,7 @@ void reprojectDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseInOut
     const bool includeDiagonalGhostCorners = (baseInOut.chunk.z <= maximumTranslucentWaterChunkMeters);
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
-            bool interiorRow = false;
-            bool interiorColumn = false;
+            bool interiorRow = false, interiorColumn = false;
             if (!isActiveHeightfieldPaddedVertex(paddedRow, paddedColumn, interiorRow, interiorColumn) &&
                 !includeDiagonalGhostCorners) {
                 continue;
@@ -166,7 +177,6 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                                               const PlanetarySurfaceRelief* planetary, double radiusMeters,
                                               bool omitCachedStaticOpaquePass) {
     resetContinuousHeightfieldChunkOutput(output);
-
     if (localFlow.fluidKind == SurfaceFlowFluidKind::Magma && !base.continuousHeightfieldMagmaVertices.empty()) {
         bakeDynamicMagmaHeightfieldFromStaticBase(output, base, localFlow, planetary, radiusMeters);
         return;
@@ -182,7 +192,6 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
         bakeDynamicWaterHeightfieldFromStaticBase(output, base, localFlow, omitCachedStaticOpaquePass);
         return;
     }
-
     const bool separateTranslucentWater =
         hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
         base.chunk.z <= maximumTranslucentWaterChunkMeters &&
@@ -193,11 +202,9 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
     thread_local TranslucentWaterChunkGrid waterGrid{};
     bool initializedWaterGrid = false;
     PackedAlbedoCache albedoCache{};
-
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
-            bool interiorRow = false;
-            bool interiorColumn = false;
+            bool interiorRow = false, interiorColumn = false;
             if (!isActiveHeightfieldPaddedVertex(paddedRow, paddedColumn, interiorRow, interiorColumn) &&
                 !separateTranslucentWater) {
                 continue;
@@ -225,7 +232,7 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                                                      primaryAlbedos, base.patchToChartVelocityBasis);
         }
     }
-
+    writeSurfaceChunkLayerCoverPadding(base.chunkLayerCoverWords, primaryTemperatures, primaryAlbedos);
     commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos,
                                          base.geologicalStructureWord);
     if (initializedWaterGrid) {

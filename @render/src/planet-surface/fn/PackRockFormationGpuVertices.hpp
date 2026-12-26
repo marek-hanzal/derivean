@@ -4,6 +4,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
 #include "surface-rock-formations/schema/RockFormationTileMesh.hpp"
 
@@ -63,6 +64,29 @@ inline void sortResidentRockFormationMeshesCanonical(
     return {encodedEast, encodedSouth};
 }
 
+[[nodiscard]] inline std::uint8_t resolveRockFormationDominantLithologyFamily(
+    const engine::surfaceRockFormations::RockFormationTileMesh& mesh) noexcept {
+    using namespace engine::surfaceExplorer;
+    if (mesh.evaporitePolygonsWeight >= 0.35f && mesh.evaporitePolygonsWeight >= mesh.sedimentaryBeddingWeight &&
+        mesh.evaporitePolygonsWeight >= mesh.columnarBasaltWeight) {
+        return surfaceLithologyFamilyEvaporite;
+    }
+    if (mesh.sedimentaryBeddingWeight >= 0.35f && mesh.sedimentaryBeddingWeight >= mesh.columnarBasaltWeight) {
+        if (!mesh.matteAlbedoRgb.empty()) {
+            const glm::vec3 representativeAlbedo = mesh.matteAlbedoRgb[mesh.matteAlbedoRgb.size() / 2U];
+            if (representativeAlbedo.r >= 0.36f && representativeAlbedo.g >= 0.36f &&
+                representativeAlbedo.b >= 0.80f * representativeAlbedo.r) {
+                return surfaceLithologyFamilyLimestoneCarbonate;
+            }
+        }
+        return surfaceLithologyFamilySandstoneSedimentary;
+    }
+    if (mesh.columnarBasaltWeight >= 0.35f && mesh.columnarBasaltWeight >= mesh.metamorphicFoliationWeight) {
+        return surfaceLithologyFamilyBasaltMafic;
+    }
+    return surfaceLithologyFamilyGraniteFelsic;
+}
+
 [[nodiscard]] inline glm::vec4 packRockFormationTileGeologicalStructure(
     const engine::surfaceRockFormations::RockFormationTileMesh& mesh) noexcept {
     return packSurfaceChunkGeologicalStructureWord(UnpackedSurfaceChunkGeologicalStructure{
@@ -73,6 +97,8 @@ inline void sortResidentRockFormationMeshesCanonical(
         .evaporitePolygonsWeight = mesh.evaporitePolygonsWeight,
         .strikeCoherence = mesh.strikeCoherence,
         .beddingDipRadians = mesh.beddingDipRadians,
+        .dominantLithologyFamily = resolveRockFormationDominantLithologyFamily(mesh),
+        .layeredSurfaceEnabled = true,
     });
 }
 

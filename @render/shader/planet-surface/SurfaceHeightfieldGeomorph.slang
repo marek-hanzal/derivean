@@ -3,7 +3,8 @@
 // Continuous radial CDLOD geomorphing (Strugar 2009; docs/credits.md) — position, elevation, fine-to-coarse 2s-stencil
 // normal interpolation, and vertex attributes — plus fail-safe perimeter downward skirts for Pass 1 heightfield chunks.
 
-float3 evaluateHeightfieldCoarseNormal(int2 evenCorner, float centerElevation, HeightfieldStageLayout layout) {
+float3 evaluateHeightfieldCoarseNormal(int2 evenCorner, float centerElevation, HeightfieldStageLayout layout,
+                                       out float macroCurvatureOut) {
     const int lastGridIndex = layout.verticesPerSide - 1;
     const float leftElevation = evenCorner.x >= 2
         ? evaluateHeightfieldElevation(int2(evenCorner.x - 2, evenCorner.y), layout)
@@ -17,6 +18,8 @@ float3 evaluateHeightfieldCoarseNormal(int2 evenCorner, float centerElevation, H
     const float southElevation = evenCorner.y <= lastGridIndex - 2
         ? evaluateHeightfieldElevation(int2(evenCorner.x, evenCorner.y + 2), layout)
         : (2.0 * evaluateHeightfieldElevation(int2(evenCorner.x, evenCorner.y + 1), layout) - centerElevation);
+    macroCurvatureOut = clamp(((leftElevation + rightElevation + northElevation + southElevation) * 0.25 -
+                               centerElevation) / max(2.0 * layout.spacing, 0.25), -1.0, 1.0);
     const float inverseCoarseSpacing = 0.5 / layout.spacing;
     const float slopeEast =
         evaluateEdgePreservingAxisSlope(leftElevation, centerElevation, rightElevation, inverseCoarseSpacing);
@@ -30,13 +33,16 @@ HeightfieldCornerSample sampleHeightfieldCornerWithMorph(int2 corner, Heightfiel
                                                          float normalMorphWeight) {
     HeightfieldCornerSample sample = sampleHeightfieldCornerAttributes(corner, layout);
     if (normalMorphWeight >= 0.9999) {
-        sample.radialNormal = evaluateHeightfieldCoarseNormal(corner, sample.elevation, layout);
+        sample.radialNormal = evaluateHeightfieldCoarseNormal(corner, sample.elevation, layout, sample.macroCurvature);
         return sample;
     }
-    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout);
+    sample.radialNormal = evaluateHeightfieldCornerNormal(corner, sample.elevation, layout, sample.macroCurvature);
     if (normalMorphWeight > 1.0e-4) {
-        const float3 coarseNormal = evaluateHeightfieldCoarseNormal(corner, sample.elevation, layout);
+        float coarseMacroCurvature = 0.0;
+        const float3 coarseNormal =
+            evaluateHeightfieldCoarseNormal(corner, sample.elevation, layout, coarseMacroCurvature);
         sample.radialNormal = normalize(lerp(sample.radialNormal, coarseNormal, normalMorphWeight));
+        sample.macroCurvature = lerp(sample.macroCurvature, coarseMacroCurvature, normalMorphWeight);
     }
     return sample;
 }
@@ -46,6 +52,9 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
     const HeightfieldCornerSample firstSample = sampleHeightfieldCornerWithMorph(firstCorner, layout, normalMorphWeight);
     const HeightfieldCornerSample secondSample =
         sampleHeightfieldCornerWithMorph(secondCorner, layout, normalMorphWeight);
+    const float4 stitchedLayerCoverAndCurvature = float4(
+        0.5 * (firstSample.surfaceLayerCover + secondSample.surfaceLayerCover),
+        0.5 * (firstSample.macroCurvature + secondSample.macroCurvature));
     return buildHeightfieldVertexOutput(
         0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
         normalize(firstSample.radialNormal + secondSample.radialNormal),
@@ -55,7 +64,8 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
         0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), layout.radius,
         0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction),
         0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels),
-        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale), layout.geologicalStructure);
+        0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale), layout.geologicalStructure,
+        stitchedLayerCoverAndCurvature, layout.chunkLayerRegimesAndIce);
 }
 
 PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner, int2 firstCorner, int2 secondCorner,
@@ -69,6 +79,10 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
     const float4 coarseClip = 0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point));
     const float3 coarseNormal = normalize(firstSample.radialNormal + secondSample.radialNormal);
     const float3 coarsePoint = 0.5 * (firstSample.point + secondSample.point);
+    const float4 morphedLayerCoverAndCurvature = float4(
+        lerp(fineSample.surfaceLayerCover, 0.5 * (firstSample.surfaceLayerCover + secondSample.surfaceLayerCover),
+             morphFactor),
+        lerp(fineSample.macroCurvature, 0.5 * (firstSample.macroCurvature + secondSample.macroCurvature), morphFactor));
     return buildHeightfieldVertexOutput(
         lerp(projectSurfaceClip(fineSample.point), coarseClip, morphFactor),
         normalize(lerp(fineSample.radialNormal, coarseNormal, morphFactor)),
@@ -84,7 +98,7 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
              0.5 * (firstSample.surfaceOpticalChannels + secondSample.surfaceOpticalChannels), morphFactor),
         lerp(fineSample.mineralGrainScale, 0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale),
              morphFactor),
-        layout.geologicalStructure);
+        layout.geologicalStructure, morphedLayerCoverAndCurvature, layout.chunkLayerRegimesAndIce);
 }
 
 PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, uint coarseEdges,
@@ -123,7 +137,8 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
         layout.radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels,
-        cornerSample.mineralGrainScale, layout.geologicalStructure);
+        cornerSample.mineralGrainScale, layout.geologicalStructure,
+        float4(cornerSample.surfaceLayerCover, cornerSample.macroCurvature), layout.chunkLayerRegimesAndIce);
 }
 
 bool isFinerWaterClosingSkirtEdge(float chunkEdgeMeters, uint coarseEdges, uint skirtSide,
@@ -143,6 +158,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
         output.liquidWaterAndGrainScale.x = 0.0;
         output.surfaceOpticalChannels.y = 1.0;
         output.surfaceOpticalChannels.w = 0.0;
+        output.surfaceLayerCoverAndCurvature.xyz = float3(0.0, 0.0, 0.0);
     }
     if (!isSkirtBottom) {
         return;

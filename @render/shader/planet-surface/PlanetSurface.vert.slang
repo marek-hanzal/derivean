@@ -107,6 +107,8 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.liquidWaterAndGrainScale = float2(liquidWaterFraction, mineralGrainScale);
     output.surfaceOpticalChannels = surfaceOpticalChannels;
     output.geologicalStructure = float4(1.0, 0.0, asfloat(0x20000000u), asfloat(0x20000000u));
+    output.surfaceLayerCoverAndCurvature = float4(0.0, 0.0, 0.0, 0.0);
+    output.chunkLayerRegimesAndIce = float4(0.0, 0.0, 0.0, 0.0);
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin), surfaceTemperatureKelvin);
     return output;
