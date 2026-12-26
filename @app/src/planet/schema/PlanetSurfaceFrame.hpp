@@ -11,7 +11,6 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -53,7 +52,6 @@ struct PlanetSurfaceFrame {
     std::size_t activeVolumetricPlumeCount = 0U;
     std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
     std::optional<engine::seismicMechanics::ActiveFaultForecast> nearestActiveFault{};
-    render::world::PlanetAtmosphericRenderingState atmosphericRendering{};
 };
 
 } // namespace derivean::application

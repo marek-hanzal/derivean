@@ -1,6 +1,5 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
-#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"

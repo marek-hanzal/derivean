@@ -6,6 +6,7 @@
 #include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace derivean::application {
@@ -101,7 +102,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->view == viewport_.view &&
                presentation_.prepared->surfaceMap == mapCache_.surfaceMap &&
                presentation_.prepared->pointOfInterestCatalog == mapCache_.pointOfInterestCatalog &&
-               sameBolideForecast &&
+               sameBolideForecast && presentation_.prepared->surface.active == surfaceSession_.surface.active &&
                presentation_.prepared->surface.surfaceRevision == surfaceSession_.surfaceRevision &&
                presentation_.prepared->surface.surfaceLandingGeneration == surfaceSession_.surfaceLandingGeneration &&
                presentation_.prepared->viewport.x == viewport.x && presentation_.prepared->viewport.y == viewport.y &&
@@ -134,12 +135,13 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
+        const double balanceMeanSurfaceTemperatureKelvin = status.snapshot->balance.meanSurfaceTemperatureKelvin;
         const double meanSurfaceTemperatureKelvin =
-            status.snapshot->balance.meanSurfaceTemperatureKelvin > 0.0
-                ? status.snapshot->balance.meanSurfaceTemperatureKelvin
+            (std::isfinite(balanceMeanSurfaceTemperatureKelvin) && balanceMeanSurfaceTemperatureKelvin > 0.0)
+                ? balanceMeanSurfaceTemperatureKelvin
                 : sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get());
         if (surfaceSession_.surface.active) {
-            frame->surface.atmosphericRendering = render::world::extractPlanetAtmosphericRenderingState(
+            frame->surfaceAtmosphericRendering = render::world::extractPlanetAtmosphericRenderingState(
                 *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
         }
         const std::uint64_t astronomySeed =

@@ -15,10 +15,13 @@ namespace derivean::application {
         return false;
     }
     const auto& frame = *scene.prepared;
+    if (!frame.status.snapshot && !frame.surfaceMap) {
+        return false;
+    }
     const bool landingGenerationChanged =
         !scene.surfaceRenderer.matchesCommittedLandingGeneration(frame.surface.surfaceLandingGeneration);
     scene.surfaceRenderer.setSurfaceLandingGeneration(frame.surface.surfaceLandingGeneration);
-    const auto& atmosphere = frame.surface.atmosphericRendering;
+    const auto& atmosphere = frame.surfaceAtmosphericRendering;
     // 3D surface rendering always uses physical solar, lunar, and atmospheric optics; frame.view.daylight
     // controls only orbital/flat-map solar vs. flat inspection lighting.
     const render::world::PlanetSurfaceDrawOptions options{

@@ -8,6 +8,7 @@
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
 #include <SDL3/SDL_rect.h>
 #include <memory>
@@ -30,6 +31,7 @@ struct PlanetFrame {
     engine::surfaceBolides::ExactBolideTimestamp effectivePhysicalTimestamp{};
     std::optional<engine::surfaceBolides::UpcomingBolideForecast> upcomingBolide{};
     render::world::SpaceSkyLayout spaceSky{};
+    render::world::PlanetAtmosphericRenderingState surfaceAtmosphericRendering{};
     PlanetSurfaceFrame surface{};
 };
 

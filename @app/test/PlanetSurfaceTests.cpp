@@ -4,6 +4,7 @@
 #include "GpuContractTests.hpp"
 #include "SurfaceStreamingAndSeamRegressionTests.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
@@ -1240,6 +1241,17 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
             nightSite = core::Vector3Double{-sunDirection.x, -sunDirection.y, -sunDirection.z};
         }
         passed &= scene.planet.enterLocalSurface(sunlitSite, true, 120.0, 0.45, -0.20).has_value();
+        if (const auto preparedLanded = scene.planet.prepare(false);
+            preparedLanded && (*preparedLanded)->status.snapshot && (*preparedLanded)->status.snapshot->columns()) {
+            const double expectedPressureScale =
+                (*preparedLanded)->status.snapshot->columns()->atmosphere.surfacePressurePascals /
+                simulation::columnAtmosphere::standardAtmospherePascals;
+            passed &= expectedPressureScale > 0.0 &&
+                      std::abs((*preparedLanded)->surfaceAtmosphericRendering.surfaceAtmosphericPressureScale -
+                               expectedPressureScale) < 1.0e-9;
+        } else {
+            passed = false;
+        }
         passed &= verifyWorkQueueBatchDeterminism(scene.planet);
         const auto renderStart = std::chrono::steady_clock::now();
         const auto landed = renderFrame("surface-landing");
