@@ -1,5 +1,7 @@
 #pragma once
 
+#include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -14,6 +16,7 @@ struct HydrosphereErosionClimateContext {
     std::vector<float> equilibriumSnowIceFraction;
     std::vector<float> equilibriumGlacierFraction;
     std::vector<double> snowfallMassBalanceMetersPerSecond;
+    columnClimate::TwoDimensionalSurfaceWindField surfaceWindField{};
     bool valid = false;
 };
 

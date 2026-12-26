@@ -89,8 +89,17 @@ inline constexpr double oceanBasalHeatFluxMaximumWattsPerSquareMeter = 60.0;
 inline constexpr std::uint32_t lateralClimateMaximumNewtonIterations = 12U;
 inline constexpr double lateralClimateNewtonStepToleranceKelvin = 1.0e-3;
 inline constexpr double lateralClimateNewtonLinearRelativeTolerance = 1.0e-5;
+// Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) inexact Newton linear-solver forcing bounds.
+inline constexpr double lateralClimateEisenstatWalkerMaximumTolerance = 1.0e-2;
+inline constexpr double lateralClimateEisenstatWalkerMinimumTolerance = 1.0e-3;
 inline constexpr double lateralClimateMaximumRelativeCoolingStepFraction = 0.5;
 inline constexpr double atmosphericMoistureDiffusivitySquareMetersPerSecond = 1.2e6;
+// Extratropical baroclinic transient-eddy moisture diffusivity enhancement (Hartmann 2016 Ch. 6; Vallis 2017 Ch. 13):
+// K_moist stays 1.2e6 m^2/s across tropics/subtropics (<= 32 deg) and rises smoothly to 3.0e6 m^2/s in high-latitude
+// baroclinic storm tracks (>= 58 deg) so synoptic cyclones transport snowfall into polar caps against polar easterlies.
+inline constexpr double baroclinicExtratropicalEddyDiffusivityBoost = 1.5;
+inline constexpr double baroclinicEddyLatitudeLowerDegrees = 32.0;
+inline constexpr double baroclinicEddyLatitudeUpperDegrees = 58.0;
 inline constexpr double atmosphericMoistureResidenceTimeSeconds =
     columnHydrosphere::atmosphericMoistureResidenceTimeSeconds;
 

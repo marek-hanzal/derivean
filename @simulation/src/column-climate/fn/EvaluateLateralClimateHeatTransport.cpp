@@ -1,10 +1,12 @@
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/LateralClimateColumnSetup.hpp"
 #include "column-climate/fn/LateralClimateEdgeWeights.hpp"
 #include "column-climate/fn/LateralClimateEkmanUpwelling.hpp"
+#include "column-climate/fn/LateralClimateNewtonHelpers.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
@@ -49,40 +51,57 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
         return forcing;
     }
 
+    core::WorkQueue* activeWorkQueue =
+        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
+    thread_local LateralClimateSurfaceScan scratchSurfaceScan{};
+    const LateralClimateSurfaceScan* surfaceScanPointer = nullptr;
+    if (inputs.precomputedSurfaceScan != nullptr &&
+        inputs.precomputedSurfaceScan->waterDepthMeters.size() == cellCount &&
+        inputs.precomputedSurfaceScan->surfaceBoundaryHeightMeters.size() == cellCount) {
+        surfaceScanPointer = inputs.precomputedSurfaceScan;
+    }
     if (inputs.precomputedTerrestrialSnowCoverFraction.size() == cellCount) {
         forcing.terrestrialSnowCoverFraction.assign(inputs.precomputedTerrestrialSnowCoverFraction.begin(),
                                                     inputs.precomputedTerrestrialSnowCoverFraction.end());
     } else {
         static_cast<void>(evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
             columns, inputs.latitudeInsolationFactors, inputs.atmosphereActive,
-            inputs.totalSpatialSurfaceWaterMassKilograms, forcing.terrestrialSnowCoverFraction, workQueue));
+            inputs.totalSpatialSurfaceWaterMassKilograms, forcing.terrestrialSnowCoverFraction, workQueue,
+            surfaceScanPointer == nullptr ? &scratchSurfaceScan : nullptr, inputs.meanSurfaceTemperatureKelvin));
+        if (surfaceScanPointer == nullptr) {
+            surfaceScanPointer = &scratchSurfaceScan;
+        }
     }
+    if (surfaceScanPointer == nullptr) {
+        detail::scanLateralClimateSurfaceStateInto(
+            columns, inputs.atmosphereActive, inputs.meanSurfaceTemperatureKelvin,
+            inputs.totalSpatialSurfaceWaterMassKilograms, scratchSurfaceScan, activeWorkQueue);
+        surfaceScanPointer = &scratchSurfaceScan;
+    }
+    const LateralClimateSurfaceScan& surfaceScan = *surfaceScanPointer;
 
-    core::WorkQueue* activeWorkQueue =
-        (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
-    const auto surfaceScan =
-        detail::scanLateralClimateSurfaceState(columns, inputs.atmosphereActive, inputs.meanSurfaceTemperatureKelvin,
-                                               inputs.totalSpatialSurfaceWaterMassKilograms, activeWorkQueue);
     const double specificHeatAir = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
-    detail::LateralClimateColumnParameters columnParameters{};
-    const std::span<const double> warmStartPotential =
-        workspace != nullptr ? std::span<const double>(workspace->warmStartPotentialTemperatureKelvin)
-                             : std::span<const double>{};
+    thread_local detail::LateralClimateColumnParameters threadLocalColumnParameters{};
+    auto& columnParameters = threadLocalColumnParameters;
+    thread_local std::vector<double> scratchCommittedWarmStart{};
+    std::span<const double> warmStartPotential{};
+    static_cast<void>(detail::resolveWarmStartPotentialTemperature(columns, workspace, scratchCommittedWarmStart,
+                                                                   warmStartPotential));
     detail::prepareLateralClimateColumnParameters(
         columns, surfaceScan, inputs, specificHeatAir, forcing.terrestrialSnowCoverFraction, warmStartPotential,
         forcing.localGreenhouseFactor, forcing.elevationLapseCoolingKelvin, columnParameters, activeWorkQueue);
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
-    const auto edgeWeights = detail::prepareLateralClimateEdgeTransportWeights(
-        columns, *dualTopology, surfaceWindField, oceanCirculationField, surfaceScan, hasAtmosphereTransport,
-        specificHeatAir, activeWorkQueue);
+    thread_local detail::LateralClimateEdgeTransportWeights edgeWeights{};
+    detail::prepareLateralClimateEdgeTransportWeightsInto(columns, *dualTopology, surfaceWindField,
+                                                          oceanCirculationField, surfaceScan, hasAtmosphereTransport,
+                                                          specificHeatAir, edgeWeights, activeWorkQueue);
 
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
 
-    LateralClimateHeatTransportWorkspace localWorkspace{};
-    LateralClimateHeatTransportWorkspace& activeWorkspace = workspace != nullptr ? *workspace : localWorkspace;
-    activeWorkspace.newtonSystem.rows.resize(cellCount);
+    thread_local LateralClimateHeatTransportWorkspace threadLocalWorkspace{};
+    LateralClimateHeatTransportWorkspace& activeWorkspace = workspace != nullptr ? *workspace : threadLocalWorkspace;
     activeWorkspace.newtonSystem.rightHandSide.assign(cellCount, 0.0);
     activeWorkspace.newtonStepKelvin.assign(cellCount, 0.0);
     activeWorkspace.atmosphericEdgeFluxWatts.assign(edgeCount, 0.0);
@@ -90,19 +109,27 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
     activeWorkspace.upwellingHeatFlux.assign(cellCount, 0.0);
     activeWorkspace.upwellingDamping.assign(cellCount, 0.0);
     auto& newtonSystem = activeWorkspace.newtonSystem;
+    auto& baseTransportDiagonal = activeWorkspace.baseTransportDiagonal;
     auto& solverWorkspace = activeWorkspace.solverWorkspace;
     auto& newtonStepKelvin = activeWorkspace.newtonStepKelvin;
     auto& atmosphericEdgeFluxWatts = activeWorkspace.atmosphericEdgeFluxWatts;
     auto& oceanEdgeFluxWatts = activeWorkspace.oceanEdgeFluxWatts;
     auto& upwellingHeatFlux = activeWorkspace.upwellingHeatFlux;
     auto& upwellingDamping = activeWorkspace.upwellingDamping;
+
+    detail::assembleInvariantLateralHeatMatrixRows(grid, edgeWeights, newtonSystem, baseTransportDiagonal,
+                                                   cellChunkSize, activeWorkQueue);
+
     planetColumns::DeterministicChunkBuffer<double> chunkPrimary(cellChunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkSecondary(cellChunkCount, 0.0);
-
+    planetColumns::DeterministicChunkBuffer<double> chunkRightHandSideNormSquared(cellChunkCount, 0.0);
     constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     constexpr double cosmicBackground = material::cosmicMicrowaveBackgroundTemperatureKelvin;
     constexpr double cosmicBackgroundFourth = cosmicBackground * cosmicBackground * cosmicBackground * cosmicBackground;
 
+    double previousRightHandSideNorm = 0.0;
+    double previousMaximumStepKelvin = 0.0;
+    bool hasMultigridHierarchy = false;
     for (std::uint32_t iteration = 0U; iteration < lateralClimateMaximumNewtonIterations; ++iteration) {
         detail::evaluateZeroSumEkmanUpwellingHeatFlux(
             grid, oceanCirculationField, columnParameters.potentialTemperatureKelvin,
@@ -114,11 +141,13 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
 
         double* chunkRightHandSideSum = chunkPrimary.data();
         double* chunkConductanceSum = chunkSecondary.data();
+        double* chunkNormSquaredSum = chunkRightHandSideNormSquared.data();
         planetColumns::dispatchDeterministicChunks(
             cellCount, cellChunkSize, activeWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localRightHandSideSum{};
                 world::CompensatedSum localConductanceSum{};
+                world::CompensatedSum localNormSquaredSum{};
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
                     const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
                     const double temperature =
@@ -132,33 +161,18 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                     const double geothermalConductance =
                         columnParameters.geothermalConductanceWattsPerSquareMeterKelvin[index];
 
-                    auto& row = newtonSystem.rows[index];
-                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
-                    row.neighborCount = neighborCount;
                     const double localConductance =
                         area * (radiativeDerivative + geothermalConductance + upwellingDamping[index]);
-                    double diagonalSum = localConductance;
+                    newtonSystem.rows[index].diagonalWeight = localConductance + baseTransportDiagonal[index];
+
+                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
                     double netOutwardEdgeFluxWatts = 0.0;
                     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                         const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[index][slot];
                         const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[index][slot]);
-                        const auto& edge = grid.edges[edgeIndex];
-                        const std::uint32_t neighborIndex =
-                            (edge.firstCellIndex == index) ? edge.secondCellIndex : edge.firstCellIndex;
-                        const double totalDiffusion = edgeWeights.atmosphericDiffusionWattsPerKelvin[edgeIndex] +
-                                                      edgeWeights.oceanDiffusionWattsPerKelvin[edgeIndex];
-                        const double outwardAtmosphericAdvection =
-                            sign * edgeWeights.atmosphericAdvectionWattsPerKelvin[edgeIndex];
-                        const double outwardOceanAdvection = sign * edgeWeights.oceanAdvectionWattsPerKelvin[edgeIndex];
-                        diagonalSum += totalDiffusion + std::max(0.0, outwardAtmosphericAdvection) +
-                                       std::max(0.0, outwardOceanAdvection);
-                        row.neighborCellIndices[slot] = neighborIndex;
-                        row.offDiagonalWeights[slot] = -totalDiffusion + std::min(0.0, outwardAtmosphericAdvection) +
-                                                       std::min(0.0, outwardOceanAdvection);
                         netOutwardEdgeFluxWatts +=
                             sign * (atmosphericEdgeFluxWatts[edgeIndex] + oceanEdgeFluxWatts[edgeIndex]);
                     }
-                    row.diagonalWeight = diagonalSum;
                     const double rightHandSide = -(
                         area *
                             (outgoingRadiation +
@@ -168,23 +182,35 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                     newtonSystem.rightHandSide[index] = rightHandSide;
                     world::accumulate(localRightHandSideSum, rightHandSide);
                     world::accumulate(localConductanceSum, localConductance);
+                    world::accumulate(localNormSquaredSum, rightHandSide * rightHandSide);
                 }
                 chunkRightHandSideSum[chunkIndex] = world::combined(localRightHandSideSum);
                 chunkConductanceSum[chunkIndex] = world::combined(localConductanceSum);
+                chunkNormSquaredSum[chunkIndex] = world::combined(localNormSquaredSum);
             });
 
-        // Analytical Y_0^0 mean-mode shift eliminates the ill-conditioned near-nullspace constant mode on thick
-        // high-pressure atmospheres (Venus / early steam) before BiCGSTAB iteration 1 without changing the solution.
         const double totalRightHandSide = planetColumns::sumDeterministicChunkTotals(chunkPrimary.span());
         const double totalConductance = planetColumns::sumDeterministicChunkTotals(chunkSecondary.span());
+        const double currentRightHandSideNorm =
+            std::sqrt(std::max(planetColumns::sumDeterministicChunkTotals(chunkRightHandSideNormSquared.span()), 0.0));
         const double uniformMeanStep = (totalConductance > 0.0 && std::isfinite(totalRightHandSide))
                                            ? (totalRightHandSide / totalConductance)
                                            : 0.0;
         std::fill(newtonStepKelvin.begin(), newtonStepKelvin.end(), uniformMeanStep);
+        if (iteration == 0U) {
+            hasMultigridHierarchy = buildSparseVoronoiMultigridHierarchy(
+                newtonSystem, grid.subdivisionLevel, activeWorkspace.multigridHierarchy, 1.0, baseTransportDiagonal);
+        } else if (hasMultigridHierarchy) {
+            refreshSparseVoronoiMultigridDiagonals(newtonSystem, baseTransportDiagonal,
+                                                   activeWorkspace.multigridHierarchy);
+        }
 
-        const SparseVoronoiSolveResult solveResult = solveSparseVoronoiLinearSystem(
-            newtonSystem, newtonStepKelvin, solverWorkspace, true, activeWorkQueue,
-            lateralClimateNewtonLinearRelativeTolerance, sparseVoronoiSolverDefaultMaximumIterations);
+        const double linearTolerance = detail::computeEisenstatWalkerLinearTolerance(
+            iteration, currentRightHandSideNorm, previousRightHandSideNorm, previousMaximumStepKelvin);
+        const SparseVoronoiSolveResult solveResult =
+            solveSparseVoronoiLinearSystem(newtonSystem, newtonStepKelvin, solverWorkspace, true, activeWorkQueue,
+                                           linearTolerance, sparseVoronoiSolverDefaultMaximumIterations,
+                                           hasMultigridHierarchy ? &activeWorkspace.multigridHierarchy : nullptr);
         if (!solveResult.converged) {
             return forcing;
         }
@@ -192,6 +218,8 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
         const double maximumStep = detail::applyDampedClimateNewtonStep(
             cellCount, cellChunkSize, cellChunkCount, newtonStepKelvin, forcing.elevationLapseCoolingKelvin,
             columnParameters.potentialTemperatureKelvin, chunkPrimary, chunkSecondary, activeWorkQueue);
+        previousRightHandSideNorm = currentRightHandSideNorm;
+        previousMaximumStepKelvin = maximumStep;
         if (maximumStep <= lateralClimateNewtonStepToleranceKelvin) {
             break;
         }
@@ -207,41 +235,9 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
     detail::populateAllEdgeHeatFluxes(grid, edgeWeights, columnParameters.potentialTemperatureKelvin,
                                       forcing.elevationLapseCoolingKelvin, atmosphericEdgeFluxWatts, oceanEdgeFluxWatts,
                                       activeWorkQueue);
-
-    planetColumns::DeterministicChunkBuffer<double> chunkResidualPower(cellChunkCount, 0.0);
-    double* residualPowerPointer = chunkResidualPower.data();
-    const bool hasActiveOceanMask =
-        oceanCirculationField.hasActiveOceanCirculation && oceanCirculationField.activeOceanMask.size() == cellCount;
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, activeWorkQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localSignedPowerSum{};
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
-                double totalOutwardWatts = 0.0;
-                double oceanOutwardWatts = 0.0;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[index][slot];
-                    const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[index][slot]);
-                    totalOutwardWatts += sign * (atmosphericEdgeFluxWatts[edgeIndex] + oceanEdgeFluxWatts[edgeIndex]);
-                    oceanOutwardWatts += sign * oceanEdgeFluxWatts[edgeIndex];
-                }
-                const double lateralHeatFlux = -(totalOutwardWatts / area) + upwellingHeatFlux[index];
-                forcing.lateralHeatFluxWattsPerSquareMeter[index] = lateralHeatFlux;
-                world::accumulate(localSignedPowerSum, area * lateralHeatFlux);
-
-                if (hasActiveOceanMask && oceanCirculationField.activeOceanMask[index] != 0U) {
-                    const double oceanHeatConvergence = -(oceanOutwardWatts / area) + upwellingHeatFlux[index];
-                    forcing.oceanBasalHeatFluxWattsPerSquareMeter[index] =
-                        computeOceanBasalHeatFluxWattsPerSquareMeter(oceanHeatConvergence);
-                }
-            }
-            residualPowerPointer[chunkIndex] = world::combined(localSignedPowerSum);
-        });
-
-    forcing.edgeHeatFluxCheckResidualWatts = planetColumns::sumDeterministicChunkTotals(chunkResidualPower.span());
+    detail::finalizeLateralClimateHeatFluxes(grid, oceanCirculationField, atmosphericEdgeFluxWatts, oceanEdgeFluxWatts,
+                                             upwellingHeatFlux, cellChunkSize, cellChunkCount, forcing,
+                                             activeWorkQueue);
     return forcing;
 }
 

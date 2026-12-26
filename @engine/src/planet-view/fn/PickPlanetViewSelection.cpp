@@ -24,9 +24,11 @@ namespace {
 
 [[nodiscard]] Selection buildSurfacePickSelection(const planetRun::Snapshot& snapshot,
                                                   const simulation::planetColumns::PlanetColumns& columns,
-                                                  const core::Vector3Double& unitDirection) noexcept {
+                                                  const core::Vector3Double& unitDirection,
+                                                  bool includeFullProcessRelief) noexcept {
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns.grid, unitDirection);
-    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
     return Selection{
         .positionMeters = surfaceContactPosition(unitDirection, surfaceRadius),
         .surfaceDirectionUnit = unitDirection,
@@ -39,7 +41,8 @@ namespace {
 } // namespace
 
 std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
-                                                       const core::Vector3Double& positionMeters) {
+                                                       const core::Vector3Double& positionMeters,
+                                                       bool includeFullProcessRelief) {
     if (!core::finitePosition(positionMeters)) {
         return std::unexpected("Selection position must be finite");
     }
@@ -52,7 +55,8 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
                                                   ? core::scaleVector(positionMeters, 1.0 / radiusMeters)
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
     return Selection{
         .positionMeters = positionMeters,
         .surfaceDirectionUnit = unitDirection,
@@ -63,7 +67,7 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
 }
 
 std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& snapshot, const Selection& selection,
-                                                    double depthMeters) {
+                                                    double depthMeters, bool includeFullProcessRelief) {
     if (!std::isfinite(depthMeters) || depthMeters < 0.0) {
         return std::unexpected("Depth below surface must be finite and nonnegative");
     }
@@ -73,7 +77,8 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     }
     const core::Vector3Double unitDirection = core::normalizeVector(selection.surfaceDirectionUnit);
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
     if (depthMeters > surfaceRadius) {
         return std::unexpected("Depth exceeds the local radius to the planet center");
     }
@@ -88,9 +93,28 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     };
 }
 
+std::expected<Selection, std::string> selectAtCenter(const planetRun::Snapshot& snapshot, const Selection& selection,
+                                                     bool includeFullProcessRelief) {
+    const auto* columns = snapshot.columns();
+    if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
+        return std::unexpected("No committed planet available");
+    }
+    const core::Vector3Double unitDirection = core::normalizeVector(selection.surfaceDirectionUnit);
+    const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
+    const double surfaceRadius =
+        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
+    return Selection{
+        .positionMeters = core::Vector3Double{0.0, 0.0, 0.0},
+        .surfaceDirectionUnit = unitDirection,
+        .columnIndex = columnIndex,
+        .depthMeters = surfaceRadius,
+        .followsSurfaceDepth = true,
+    };
+}
+
 std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snapshot, const View& view,
                                                  double aspectRatio, double normalizedHorizontal,
-                                                 double normalizedVertical) {
+                                                 double normalizedVertical, bool includeFullProcessRelief) {
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
         return std::unexpected("No committed planet available");
@@ -120,7 +144,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         const auto direction = simulation::sphere::computeDirectionFromGeographicDegrees(
             std::clamp(latitudeDegrees, -90.0, 90.0), longitudeDegrees);
         const core::Vector3Double unitDirection{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
-        return buildSurfacePickSelection(snapshot, *columns, unitDirection);
+        return buildSurfacePickSelection(snapshot, *columns, unitDirection, includeFullProcessRelief);
     }
 
     const auto ray = camera::computeCameraRayFromNormalizedScreen(cameraState, static_cast<float>(aspectRatio),
@@ -149,7 +173,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         return std::unexpected("No planet surface under the selected screen coordinate");
     }
     const core::Vector3Double hitPoint = core::addVectors(originMeters, core::scaleVector(rayDirection, hitDistance));
-    return buildSurfacePickSelection(snapshot, *columns, core::normalizeVector(hitPoint));
+    return buildSurfacePickSelection(snapshot, *columns, core::normalizeVector(hitPoint), includeFullProcessRelief);
 }
 
 } // namespace derivean::engine::planetView

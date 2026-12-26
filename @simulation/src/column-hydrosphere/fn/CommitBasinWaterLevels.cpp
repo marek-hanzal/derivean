@@ -33,7 +33,7 @@ ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
     std::vector<std::uint32_t>& activeOwner, std::span<const double> nodeEffectiveWaterVolume,
     std::span<const double> basinMinimumElevationMeters, std::span<const double> resolvedRelativeLevelMeters,
     double targetTotalWaterMass, double effectiveLoadFactor, double effectiveVolumeFactor,
-    bool applyCoupledWaterLoadIsostasy, core::WorkQueue* workQueue) {
+    bool applyCoupledWaterLoadIsostasy, BasinFillSpillMergeWorkspace& workspace, core::WorkQueue* workQueue) {
     ColumnHydrosphereStepSummary summary{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -46,7 +46,8 @@ ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
         activeOwner[nodeIndex] = findActiveBasinOwner(activeOwner, nodeIndex);
     }
 
-    std::vector<world::CompensatedSum> rawBasinMassSums(nodeCount);
+    workspace.rawBasinMassSums.assign(nodeCount, world::CompensatedSum{});
+    auto& rawBasinMassSums = workspace.rawBasinMassSums;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const std::uint32_t ownerNode = mergeTree.cellOwnerNodeIndices[cellIndex];
         if (ownerNode != invalidDepressionNodeIndex && targetTotalWaterMass > 0.0) {
@@ -69,7 +70,8 @@ ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
     }
 
     // Normalize residual ~1e-15 rounding strictly within each independent active basin (never across continents).
-    std::vector<double> basinNormalizationScale(nodeCount, 0.0);
+    workspace.basinNormalizationScale.assign(nodeCount, 0.0);
+    auto& basinNormalizationScale = workspace.basinNormalizationScale;
     for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         if (activeOwner[nodeIndex] == nodeIndex && nodeEffectiveWaterVolume[nodeIndex] > 0.0) {
             const double rawBasinMass = world::combined(rawBasinMassSums[nodeIndex]);
@@ -86,7 +88,8 @@ ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
     planetColumns::DeterministicChunkBuffer<double> chunkSolidAngleBuffer(chunkCount, 0.0);
     double* chunkWeightedElevation = chunkWeightedElevationBuffer.data();
     double* chunkSolidAngle = chunkSolidAngleBuffer.data();
-    std::vector<double> unshiftedLoadedElevations(applyCoupledWaterLoadIsostasy ? cellCount : 0U, 0.0);
+    workspace.unshiftedLoadedElevations.assign(applyCoupledWaterLoadIsostasy ? cellCount : 0U, 0.0);
+    auto& unshiftedLoadedElevations = workspace.unshiftedLoadedElevations;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
@@ -132,7 +135,8 @@ ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
             });
     }
 
-    std::vector<std::uint8_t> basinCounted(nodeCount, 0U);
+    workspace.basinCounted.assign(nodeCount, 0U);
+    auto& basinCounted = workspace.basinCounted;
     world::CompensatedSum finalMassSum{};
     world::CompensatedSum wetAreaSum{};
     world::CompensatedSum totalAreaSum{};

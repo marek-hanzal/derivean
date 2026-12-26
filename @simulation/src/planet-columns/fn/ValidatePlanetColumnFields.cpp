@@ -127,6 +127,11 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(columns.plateVelocityEastMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.plateVelocityNorthMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.mantleBuoyancyPotentialKelvin[columnIndex]) &&
+        std::isfinite(columns.climatePotentialTemperatureWarmStartKelvin[columnIndex]) &&
+        columns.climatePotentialTemperatureWarmStartKelvin[columnIndex] >= 0.0F &&
+        std::isfinite(columns.oceanStreamfunctionWarmStartCubicMetersPerSecond[columnIndex]) &&
+        std::isfinite(columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[columnIndex]) &&
+        columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[columnIndex] >= 0.0F &&
         std::isfinite(columns.mantleVelocityEastMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.mantleVelocityNorthMetersPerSecond[columnIndex]) &&
         std::isfinite(columns.surfaceLiquidFraction[columnIndex]) &&

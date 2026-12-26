@@ -2,6 +2,7 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "spherical-multigrid/fn/ScalarConjugateGradientKernelsInternal.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
 
@@ -38,13 +39,11 @@ struct CachedScalarHelmholtzMultigrid {
            cache.workspace.multigridHierarchy.has_value();
 }
 
-[[nodiscard]] std::uint32_t solveCachedScalarMultigrid(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                       const CompactScalarLaplacianGeometry& geometry,
-                                                       double smoothingLengthMeters, double lengthSquared,
-                                                       double relativeTolerance, double rightHandSideNormSquared,
-                                                       bool operatorMatches, bool useWarmStart,
-                                                       CachedScalarHelmholtzMultigrid& multigridCache,
-                                                       std::vector<double>& solution, core::WorkQueue* workQueue) {
+[[nodiscard]] std::uint32_t solveCachedScalarMultigrid(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const CompactScalarLaplacianGeometry& geometry,
+    std::span<const double> cellMassWeightsSquareMeters, double smoothingLengthMeters, double lengthSquared,
+    double relativeTolerance, double rightHandSideNormSquared, bool operatorMatches, bool useWarmStart,
+    CachedScalarHelmholtzMultigrid& multigridCache, std::vector<double>& solution, core::WorkQueue* workQueue) {
     if (!operatorMatches) {
         multigridCache.workspace.multigridHierarchy.reset();
         multigridCache.cellCount = 0U;
@@ -66,10 +65,13 @@ struct CachedScalarHelmholtzMultigrid {
         .neighborCells = geometry.csrNeighborCells,
         .neighborConductances = geometry.csrNeighborConductances,
     };
+    if (!operatorMatches && grid.subdivisionLevel >= 2U) {
+        multigridCache.workspace.multigridHierarchy = buildGeometricScalarHelmholtzHierarchy(
+            matrixView, grid.subdivisionLevel, lengthSquared, cellMassWeightsSquareMeters);
+    }
     const std::uint32_t iterations = solveScalarMultigridConjugateGradient(
         matrixView, grid.subdivisionLevel, multigridCache.weightedRightHandSide, solution, relativeTolerance,
-        maximumHelmholtzSolverIterations, !operatorMatches, multigridCache.workspace, workQueue, !useWarmStart,
-        !operatorMatches);
+        maximumHelmholtzSolverIterations, false, multigridCache.workspace, workQueue, !useWarmStart, false);
     if (!operatorMatches) {
         if (multigridCache.workspace.multigridHierarchy.has_value()) {
             multigridCache.subdivisionLevel = grid.subdivisionLevel;
@@ -89,16 +91,18 @@ struct CachedScalarHelmholtzMultigrid {
 std::uint32_t solveAreaWeightedHelmholtzMultigrid(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                   const CompactScalarLaplacianGeometry& geometry,
                                                   double smoothingLengthMeters, double lengthSquared,
-                                                  std::span<const double> rightHandSide, std::vector<double>& solution,
-                                                  bool useWarmStart, core::WorkQueue* workQueue) {
+                                                  double relativeTolerance, std::span<const double> rightHandSide,
+                                                  std::vector<double>& solution, bool useWarmStart,
+                                                  core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
     const auto* cells = geometry.cells.data();
     const std::size_t helmholtzChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
 
-    // 2-slot LRU cached spherical geometric multigrid V-cycle PCG solver so flexure smoothing never evicts the
-    // constant whole-mantle l_conv hierarchy.
-    thread_local std::array<CachedScalarHelmholtzMultigrid, 2U> multigridCacheSlots{};
-    thread_local std::size_t nextEvictionSlot = 0U;
+    // 3-slot LRU cached spherical geometric multigrid V-cycle PCG solver so mantle l_conv, flexure l_0, and
+    // regional wind thermal smoothing (1,800 km) never evict each other.
+    thread_local std::array<CachedScalarHelmholtzMultigrid, 3U> multigridCacheSlots{};
+    thread_local std::array<std::uint64_t, 3U> slotLastUsedSequence{};
+    thread_local std::uint64_t accessSequenceCounter = 0U;
     std::size_t selectedSlot = multigridCacheSlots.size();
     for (std::size_t slot = 0U; slot < multigridCacheSlots.size(); ++slot) {
         if (matchesCachedHelmholtzMetadata(multigridCacheSlots[slot], grid, cellCount, smoothingLengthMeters)) {
@@ -108,11 +112,14 @@ std::uint32_t solveAreaWeightedHelmholtzMultigrid(const world::voronoiSphere::Vo
     }
     const bool operatorMatches = (selectedSlot < multigridCacheSlots.size());
     if (!operatorMatches) {
-        selectedSlot = nextEvictionSlot;
-        nextEvictionSlot = 1U - nextEvictionSlot;
-    } else {
-        nextEvictionSlot = 1U - selectedSlot;
+        selectedSlot = 0U;
+        for (std::size_t slot = 1U; slot < multigridCacheSlots.size(); ++slot) {
+            if (slotLastUsedSequence[slot] < slotLastUsedSequence[selectedSlot]) {
+                selectedSlot = slot;
+            }
+        }
     }
+    slotLastUsedSequence[selectedSlot] = ++accessSequenceCounter;
     auto& multigridCache = multigridCacheSlots[selectedSlot];
 
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, helmholtzChunkSize);
@@ -141,9 +148,9 @@ std::uint32_t solveAreaWeightedHelmholtzMultigrid(const world::voronoiSphere::Vo
         });
     const double rightHandSideNormSquared = planetColumns::sumDeterministicChunkTotals(chunkRightHandSideNormSums);
 
-    return solveCachedScalarMultigrid(grid, geometry, smoothingLengthMeters, lengthSquared,
-                                      helmholtzSolverRelativeTolerance, rightHandSideNormSquared, operatorMatches,
-                                      useWarmStart, multigridCache, solution, workQueue);
+    return solveCachedScalarMultigrid(grid, geometry, grid.cellAreasSquareMeters, smoothingLengthMeters, lengthSquared,
+                                      relativeTolerance, rightHandSideNormSquared, operatorMatches, useWarmStart,
+                                      multigridCache, solution, workQueue);
 }
 
 std::uint32_t solveMassWeightedHelmholtzMultigrid(const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -208,9 +215,9 @@ std::uint32_t solveMassWeightedHelmholtzMultigrid(const world::voronoiSphere::Vo
         diagonalEntries.swap(candidateDiagonalEntries);
     }
 
-    return solveCachedScalarMultigrid(grid, geometry, smoothingLengthMeters, lengthSquared, relativeTolerance,
-                                      rightHandSideNormSquared, operatorMatches, useWarmStart, diffusionMultigridCache,
-                                      solution, workQueue);
+    return solveCachedScalarMultigrid(grid, geometry, cellMassWeightsSquareMeters, smoothingLengthMeters, lengthSquared,
+                                      relativeTolerance, rightHandSideNormSquared, operatorMatches, useWarmStart,
+                                      diffusionMultigridCache, solution, workQueue);
 }
 
 } // namespace derivean::simulation::sphericalMultigrid::detail

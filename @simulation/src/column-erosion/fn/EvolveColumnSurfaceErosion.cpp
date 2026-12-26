@@ -100,9 +100,13 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
 
     if (atmosphereActive && edgeCount > 0U) {
         const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
+        const columnClimate::TwoDimensionalSurfaceWindField* cachedWindField =
+            (climateContext.valid && climateContext.surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount)
+                ? &climateContext.surfaceWindField
+                : nullptr;
         const CoastalAbrasionStepResult coastal =
             evaluateCoastalWaveAbrasion(columns, *compactGeometry, midpointElapsedSeconds, durationSeconds,
-                                        cellChunkSize, edgeChunkSize, workspace, workQueue);
+                                        cellChunkSize, edgeChunkSize, workspace, workQueue, cachedWindField);
         summary.coastalTransportedCrustMassKilograms = coastal.transportedCrustMassKilograms;
         summary.maximumCoastalRetreatMeters = coastal.maximumCoastalRetreatMeters;
         summary.activeCoastalEdgeCount = coastal.activeCoastalEdgeCount;

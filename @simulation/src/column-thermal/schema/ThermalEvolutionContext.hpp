@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-climate/schema/LateralClimateHeatTransportWorkspace.hpp"
+#include "column-climate/schema/LateralClimateSurfaceScan.hpp"
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
@@ -27,6 +28,7 @@ struct ThermalEvolutionContext {
     double coreHeatCapacityJoulesPerKelvin = 0.0;
     columnClimate::TwoDimensionalSurfaceWindField surfaceWindField{};
     columnClimate::PlanetaryOceanCirculationField oceanCirculationField{};
+    columnClimate::LateralClimateSurfaceScan surfaceScan{};
     columnClimate::LateralClimateHeatTransportWorkspace lateralClimateWorkspace{};
     columnClimate::LateralClimateThermalForcing cachedLateralForcing{};
     bool hasCachedLateralForcing = false;

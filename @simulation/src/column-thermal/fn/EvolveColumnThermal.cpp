@@ -1,5 +1,6 @@
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 
+#include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -12,9 +13,28 @@
 
 namespace derivean::simulation::columnThermal {
 
+namespace {
+
+void commitThermalClimateWarmStarts(const ThermalEvolutionContext& context, planetColumns::PlanetColumns& columns) {
+    const std::uint32_t count = columns.columnCount();
+    if (context.oceanCirculationField.hasActiveOceanCirculation &&
+        context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond.size() == count) {
+        columnClimate::commitFloatWarmStartVector(
+            context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond,
+            columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
+    }
+    if (context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin.size() == count) {
+        columnClimate::commitFloatWarmStartVector(context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin,
+                                                  columns.climatePotentialTemperatureWarmStartKelvin, true);
+    }
+}
+
+} // namespace
+
 std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumns& columns,
                                                      const time::PhysicalInterval& interval,
-                                                     std::stop_token cancellation, core::WorkQueue* workQueue) {
+                                                     std::stop_token cancellation, core::WorkQueue* workQueue,
+                                                     columnClimate::StepClimateTransferCache* stepClimateCache) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column thermal evolution requires initialized PlanetColumns");
     }
@@ -27,7 +47,7 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const double beginSeconds = interval.beginSeconds.toDouble();
     thread_local std::vector<double> scratchLatitudeFactors;
     ThermalEvolutionContext context = detail::prepareThermalColumnRadiativeInputs(
-        columns, beginSeconds, durationSeconds, scratchLatitudeFactors, workQueue);
+        columns, beginSeconds, durationSeconds, scratchLatitudeFactors, workQueue, stepClimateCache);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
@@ -54,8 +74,9 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
             const ThermalSubstepForcing substep =
                 detail::buildSingleThermalSubstepForcing(beginSeconds + elapsedOffsetSeconds, substepDuration,
                                                          columns.parameters.presentSolarConstantWattsPerSquareMeter);
-            const auto substepGreenhouse = detail::advanceThermalColumnSubstep(
-                columns, context, substep, scratchLatitudeFactors, chunkSize, chunkTotals, cancellation, workQueue);
+            const auto substepGreenhouse =
+                detail::advanceThermalColumnSubstep(columns, context, substep, scratchLatitudeFactors, chunkSize,
+                                                    chunkTotals, cancellation, workQueue, stepClimateCache);
             if (!substepGreenhouse) {
                 return std::unexpected(substepGreenhouse.error());
             }
@@ -71,6 +92,7 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
             candidateStepSeconds = std::min(maximumStepSeconds, substepDuration * growthFactor);
             ++hotSubstepIndex;
         }
+        commitThermalClimateWarmStarts(context, columns);
         return {};
     }
 
@@ -78,12 +100,14 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
         beginSeconds, durationSeconds, columns.parameters.presentSolarConstantWattsPerSquareMeter,
         context.needsThinLidResolution, context.hasActiveFluidLidMelt, context.initialGreenhouseBlanketingFactor);
     for (const auto& substep : substeps) {
-        const auto executed = detail::advanceThermalColumnSubstep(columns, context, substep, scratchLatitudeFactors,
-                                                                  chunkSize, chunkTotals, cancellation, workQueue);
+        const auto executed =
+            detail::advanceThermalColumnSubstep(columns, context, substep, scratchLatitudeFactors, chunkSize,
+                                                chunkTotals, cancellation, workQueue, stepClimateCache);
         if (!executed) {
             return std::unexpected(executed.error());
         }
     }
+    commitThermalClimateWarmStarts(context, columns);
     return {};
 }
 

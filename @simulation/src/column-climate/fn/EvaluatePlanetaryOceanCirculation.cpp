@@ -1,6 +1,7 @@
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-climate/fn/OceanEkmanAndHeatTransport.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
@@ -64,8 +65,12 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     planetColumns::DeterministicChunkBuffer<std::uint32_t> chunkActiveOceanCounts(cellChunkCount, 0U);
     std::uint32_t* activeCountPointer = chunkActiveOceanCounts.data();
-    std::vector<double> waterDepthMeters(cellCount, 0.0);
-    std::vector<core::Vector3Double> surfaceWindStressPascals(cellCount, core::Vector3Double{});
+    thread_local std::vector<double> threadLocalWaterDepthMeters;
+    thread_local std::vector<core::Vector3Double> threadLocalSurfaceWindStressPascals;
+    auto& waterDepthMeters = threadLocalWaterDepthMeters;
+    auto& surfaceWindStressPascals = threadLocalSurfaceWindStressPascals;
+    waterDepthMeters.assign(cellCount, 0.0);
+    surfaceWindStressPascals.assign(cellCount, core::Vector3Double{});
 
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     planetColumns::dispatchDeterministicChunks(
@@ -134,7 +139,8 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     const double aquaplanetRegularization =
         (stommelAquaplanetRegularizationRatio * stommelFrictionPerSecond) / (planetRadiusMeters * planetRadiusMeters);
 
-    SparseVoronoiLinearSystem stommelSystem{};
+    thread_local SparseVoronoiLinearSystem threadLocalStommelSystem{};
+    auto& stommelSystem = threadLocalStommelSystem;
     stommelSystem.rows.resize(cellCount);
     stommelSystem.rightHandSide.assign(cellCount, 0.0);
 
@@ -199,9 +205,27 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
             }
         });
 
-    static_cast<void>(solveSparseVoronoiLinearSystem(stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond,
-                                                     false, activeWorkQueue, stommelOceanSolverRelativeTolerance,
-                                                     sparseVoronoiSolverDefaultMaximumIterations));
+    bool hasWarmStartStreamfunction = false;
+    if (columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.size() == cellCount) {
+        const float* warmStartData = columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.data();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (field.activeOceanMask[cellIndex] != 0U) {
+                const float candidate = warmStartData[cellIndex];
+                if (std::isfinite(candidate) && candidate != 0.0F) {
+                    field.barotropicStreamfunctionCubicMetersPerSecond[cellIndex] = static_cast<double>(candidate);
+                    hasWarmStartStreamfunction = true;
+                }
+            }
+        }
+    }
+
+    thread_local SparseVoronoiMultigridHierarchy threadLocalStommelMultigrid{};
+    const bool hasMultigrid =
+        buildSparseVoronoiMultigridHierarchy(stommelSystem, grid.subdivisionLevel, threadLocalStommelMultigrid, 1.0);
+    static_cast<void>(solveSparseVoronoiLinearSystem(
+        stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond, hasWarmStartStreamfunction, activeWorkQueue,
+        stommelOceanSolverRelativeTolerance, sparseVoronoiSolverDefaultMaximumIterations,
+        hasMultigrid ? &threadLocalStommelMultigrid : nullptr));
 
     detail::populateOceanEdgeFluxesAndVelocities(grid, *dualTopology, waterDepthMeters, field, activeWorkQueue);
     detail::evaluateOceanEkmanUpwellingAndHeatConvergence(

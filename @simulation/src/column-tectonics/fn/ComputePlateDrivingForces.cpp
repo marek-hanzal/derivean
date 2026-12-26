@@ -1,17 +1,19 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
-#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
-#include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,20 +28,55 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
 
-    // 1. Common-depth Pratt mantle temperature reference for exact positive GPE (Turcotte & Schubert Eq. 6.382) and
-    //    deterministic solid-angle-weighted planetary mean surface temperature for unified dry-vs-wet hydrothermal
-    //    fault stiffening matching columnFlexure::computeEffectiveElasticThicknessMeters identically.
-    const double referenceMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
+    // 1. Fuse solid-angle-weighted mean mantle temperature, planetary mean surface temperature, and total surface
+    //    water mass into one deterministic chunked pass (1T == NT bitwise identical, 2 fewer WorkQueue barriers).
+    const bool enableAtmosphere = columns.parameters.enableAtmosphere;
+    planetColumns::DeterministicChunkBuffer<double> chunkSolidAngleBuffer(cellChunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkMantleWeightedBuffer(cellChunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkSurfaceWeightedBuffer(cellChunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkWaterMassBuffer(cellChunkCount, 0.0);
+    double* chunkSolidAngle = chunkSolidAngleBuffer.data();
+    double* chunkMantleWeighted = chunkMantleWeightedBuffer.data();
+    double* chunkSurfaceWeighted = chunkSurfaceWeightedBuffer.data();
+    double* chunkWaterMass = chunkWaterMassBuffer.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, adaptiveCellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localSolidAngle{};
+            world::CompensatedSum localMantleWeighted{};
+            world::CompensatedSum localSurfaceWeighted{};
+            world::CompensatedSum localWaterMass{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                world::accumulate(localSolidAngle, solidAngle);
+                world::accumulate(localMantleWeighted, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
+                if (enableAtmosphere) {
+                    world::accumulate(localSurfaceWeighted, solidAngle * columns.surfaceTemperatureKelvin[cellIndex]);
+                    world::accumulate(localWaterMass, std::max(0.0, columns.waterMassKilograms[cellIndex]));
+                }
+            }
+            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+            chunkMantleWeighted[chunkIndex] = world::combined(localMantleWeighted);
+            chunkSurfaceWeighted[chunkIndex] = world::combined(localSurfaceWeighted);
+            chunkWaterMass[chunkIndex] = world::combined(localWaterMass);
+        });
+    const double totalSolidAngle =
+        planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, cellChunkCount));
+    const double referenceMantleTemperature = totalSolidAngle > 0.0
+                                                  ? (planetColumns::sumDeterministicChunkTotals(
+                                                         std::span<const double>(chunkMantleWeighted, cellChunkCount)) /
+                                                     totalSolidAngle)
+                                                  : 1600.0;
     const double planetaryMeanSurfaceTemperatureKelvin =
-        columns.parameters.enableAtmosphere
-            ? planetColumns::computeSolidAngleWeightedMean(
-                  grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin,
-                  cellCount > 0U ? columns.surfaceTemperatureKelvin[0U] : 288.0, workQueue)
-            : 288.0;
+        enableAtmosphere ? (totalSolidAngle > 0.0 ? (planetColumns::sumDeterministicChunkTotals(std::span<const double>(
+                                                         chunkSurfaceWeighted, cellChunkCount)) /
+                                                     totalSolidAngle)
+                                                  : (cellCount > 0U ? columns.surfaceTemperatureKelvin[0U] : 288.0))
+                         : 288.0;
     const double totalSpatialSurfaceWaterMassKilograms =
-        columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
-                                            : 0.0;
+        enableAtmosphere
+            ? planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkWaterMass, cellChunkCount))
+            : 0.0;
     const double planetaryHydrationFraction = planetColumns::computePlanetarySurfaceHydrationFraction(
         columns, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
     const double dryYieldStiffeningMultiplier =
@@ -63,41 +100,50 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            constexpr std::size_t tileCapacity = 64U;
+            std::array<double, tileCapacity> exponentScratch{};
+            std::array<double, tileCapacity> dragRateBatch{};
             std::uint8_t localHasMotion = 0U;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
-                const double solidFraction =
-                    1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
-                workspace.cellSolidFraction[columnIndex] = solidFraction;
-                workspace.cellBrittleThickness[columnIndex] = columnFracture::computeBrittleLithosphereThicknessMeters(
-                    columns.lithosphereThicknessMeters[columnIndex], columns.surfaceTemperatureKelvin[columnIndex],
-                    columns.mantleTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex]);
-                const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
-                    columns, columnIndex, referenceMantleTemperature);
-                workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
-                    potentialComponents.plumeGpeNewtonsPerMeter;
-                workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
-                    potentialComponents.crustAndLidGpeNewtonsPerMeter;
-                workspace.columnContinentalSupport[columnIndex] =
-                    potentialComponents.continentalSupportForceNewtonsPerMeter;
-                workspace.columnGravitationalPotentialEnergyStiffness[columnIndex] =
-                    planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
 
-                const double asthenosphereViscosity = columnMantle::computeAsthenosphereViscosityPascalSeconds(
-                    columns.mantleTemperatureKelvin[columnIndex]);
-                workspace.cellDragStiffness[columnIndex] =
-                    (asthenosphereViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
-                    grid.cellAreasSquareMeters[columnIndex];
+            for (std::size_t tileBegin = beginIndex; tileBegin < endIndex; tileBegin += tileCapacity) {
+                const std::size_t tileEnd = std::min(tileBegin + tileCapacity, endIndex);
+                const std::size_t tileCount = tileEnd - tileBegin;
+                evaluateAsthenosphereDragRateBatchHighway(columns.mantleTemperatureKelvin.data() + tileBegin,
+                                                          dragRateBatch.data(), exponentScratch.data(), tileCount);
+                for (std::size_t localIndex = 0U; localIndex < tileCount; ++localIndex) {
+                    const std::uint32_t columnIndex = static_cast<std::uint32_t>(tileBegin + localIndex);
+                    const double solidFraction =
+                        1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
+                    workspace.cellSolidFraction[columnIndex] = solidFraction;
+                    workspace.cellBrittleThickness[columnIndex] =
+                        columnFracture::computeBrittleLithosphereThicknessMeters(
+                            columns.lithosphereThicknessMeters[columnIndex],
+                            columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+                            columns.surfaceLiquidFraction[columnIndex]);
+                    const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
+                        columns, columnIndex, referenceMantleTemperature);
+                    workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
+                        potentialComponents.plumeGpeNewtonsPerMeter;
+                    workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
+                        potentialComponents.crustAndLidGpeNewtonsPerMeter;
+                    workspace.columnContinentalSupport[columnIndex] =
+                        potentialComponents.continentalSupportForceNewtonsPerMeter;
+                    workspace.columnGravitationalPotentialEnergyStiffness[columnIndex] =
+                        planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
 
-                const double velocityEast = columns.plateVelocityEastMetersPerSecond[columnIndex];
-                const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[columnIndex];
-                if (velocityEast != 0.0 || velocityNorth != 0.0) {
-                    localHasMotion = 1U;
+                    workspace.cellDragStiffness[columnIndex] =
+                        dragRateBatch[localIndex] * grid.cellAreasSquareMeters[columnIndex];
+
+                    const double velocityEast = columns.plateVelocityEastMetersPerSecond[columnIndex];
+                    const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[columnIndex];
+                    if (velocityEast != 0.0 || velocityNorth != 0.0) {
+                        localHasMotion = 1U;
+                    }
+                    const auto& east = grid.cellEastTangents[columnIndex];
+                    const auto& north = grid.cellNorthTangents[columnIndex];
+                    workspace.membraneWorkspace.displacementMeters[columnIndex] = core::addVectors(
+                        core::scaleVector(east, velocityEast), core::scaleVector(north, velocityNorth));
                 }
-                const auto& east = grid.cellEastTangents[columnIndex];
-                const auto& north = grid.cellNorthTangents[columnIndex];
-                workspace.membraneWorkspace.displacementMeters[columnIndex] =
-                    core::addVectors(core::scaleVector(east, velocityEast), core::scaleVector(north, velocityNorth));
             }
             chunkHasCommittedMotion[chunkIndex] = localHasMotion;
         });
@@ -110,8 +156,15 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
         }
     }
 
-    // Assemble basal mantle drag + solid-weighted gravitational potential energy gradient once (constant across Picard
-    // iterations).
+    // Assemble basal mantle drag + solid-weighted gravitational potential energy gradient once using
+    // CompactColumnGridGeometry (eliminating scattered 160 B VoronoiSphereEdge lookups across all 6 incident slots).
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const std::uint32_t* incidentNeighbors = compactGeometry->cellIncidentNeighbors.data();
+    const core::Vector3Double* halfLengthTangents = compactGeometry->cellGradientHalfLengthTangents.data();
+    const double* solidFractionPointer = workspace.cellSolidFraction.data();
+    const double* plumePotentialPointer = workspace.columnPlumeGravitationalPotentialEnergy.data();
+    const double* crustAndLidPotentialPointer = workspace.columnCrustAndLidGravitationalPotentialEnergy.data();
+    const double* continentalSupportPointer = workspace.columnContinentalSupport.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -127,32 +180,25 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                 // continental margin resistance guarantee exact local action-reaction across every edge, zero phantom
                 // +grad(F_support) forces, zero reversed ridge-into-continent push, and 100% un-damped oceanic ridge &
                 // mantle plume GPE driving forces.
-                const double selfSolid = workspace.cellSolidFraction[cellIndex];
-                const double selfPlumePotential = workspace.columnPlumeGravitationalPotentialEnergy[cellIndex];
-                const double selfCrustAndLidPotential =
-                    workspace.columnCrustAndLidGravitationalPotentialEnergy[cellIndex];
-                const double selfContinentalSupport = workspace.columnContinentalSupport[cellIndex];
+                const double selfSolid = solidFractionPointer[cellIndex];
+                const double selfPlumePotential = plumePotentialPointer[cellIndex];
+                const double selfCrustAndLidPotential = crustAndLidPotentialPointer[cellIndex];
+                const double selfContinentalSupport = continentalSupportPointer[cellIndex];
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                const std::size_t baseSlot = cellIndex * 6U;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    const auto& edge = grid.edges[edgeIndex];
-                    const bool isFirst = (edge.firstCellIndex == cellIndex);
-                    const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-                    const double edgeSolidWeight = 0.5 * (selfSolid + workspace.cellSolidFraction[neighborIndex]);
+                    const std::uint32_t neighborIndex = incidentNeighbors[baseSlot + slot];
+                    const double edgeSolidWeight = 0.5 * (selfSolid + solidFractionPointer[neighborIndex]);
                     if (!(edgeSolidWeight > 1.0e-4)) {
                         continue;
                     }
-                    const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-                    const double plumeDelta =
-                        selfPlumePotential - workspace.columnPlumeGravitationalPotentialEnergy[neighborIndex];
+                    const double plumeDelta = selfPlumePotential - plumePotentialPointer[neighborIndex];
                     const double crustAndLidDelta =
-                        selfCrustAndLidPotential -
-                        workspace.columnCrustAndLidGravitationalPotentialEnergy[neighborIndex];
+                        selfCrustAndLidPotential - crustAndLidPotentialPointer[neighborIndex];
                     double effectiveCrustAndLidDelta = crustAndLidDelta;
                     if (crustAndLidDelta != 0.0) {
-                        const double higherContinentalSupport = crustAndLidDelta > 0.0
-                                                                    ? selfContinentalSupport
-                                                                    : workspace.columnContinentalSupport[neighborIndex];
+                        const double higherContinentalSupport =
+                            crustAndLidDelta > 0.0 ? selfContinentalSupport : continentalSupportPointer[neighborIndex];
                         if (higherContinentalSupport > 0.0) {
                             const double absoluteDelta = std::abs(crustAndLidDelta);
                             const double excessMagnitude = planetColumns::smoothExcessAboveThreshold(
@@ -161,9 +207,9 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                             effectiveCrustAndLidDelta = crustAndLidDelta > 0.0 ? boundedExcess : -boundedExcess;
                         }
                     }
-                    const double potentialPushNewtons =
-                        0.5 * edgeSolidWeight * (plumeDelta + effectiveCrustAndLidDelta) * edge.edgeLengthMeters;
-                    force = core::addVectors(force, core::scaleVector(tangent, potentialPushNewtons));
+                    const double potentialPushFactor = edgeSolidWeight * (plumeDelta + effectiveCrustAndLidDelta);
+                    force = core::addVectors(
+                        force, core::scaleVector(halfLengthTangents[baseSlot + slot], potentialPushFactor));
                 }
                 workspace.baseRightHandSideNoSlab[cellIndex] = force;
             }

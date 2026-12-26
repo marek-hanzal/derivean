@@ -26,7 +26,7 @@ inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
 
 inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const engine::planetRun::Snapshot& snapshot) {
     const std::uint64_t revision = snapshot.revision();
-    if (mapCache.surfaceMap && mapCache.surfaceMap->authoritativeRelief &&
+    if (mapCache.surfaceMap && mapCache.surfaceMap->hasFullProcessRelief && mapCache.surfaceMap->authoritativeRelief &&
         mapCache.mapRunIdentity == snapshot.runIdentity && mapCache.mapRevision == revision) {
         // The live surfaceMap already pins the exact relief with spatial index; drop any redundant fallback reference.
         mapCache.selectionRelief.reset();
@@ -54,11 +54,12 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     if (mapCache.mapPreparationWorker) {
         std::uint64_t completedRevision = 0U;
         std::uint64_t completedPublicationSerial = 0U;
+        std::uint64_t completedPointOfInterestRevision = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
         if (mapCache.mapPreparationWorker->pollCompleted(status.runIdentity, completedRevision,
                                                          completedPublicationSerial, completedSurfaceMap,
-                                                         completedCatalog) &&
+                                                         completedCatalog, completedPointOfInterestRevision) &&
             (!mapCache.surfaceMap || completedRevision > mapCache.mapRevision ||
              (completedRevision == mapCache.mapRevision &&
               completedPublicationSerial > mapCache.mapPublicationSerial))) {
@@ -66,24 +67,30 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
             mapCache.mapRunIdentity = status.runIdentity;
             mapCache.mapRevision = completedRevision;
             mapCache.mapPublicationSerial = completedPublicationSerial;
-            if (mapCache.selectionReliefRunIdentity == status.runIdentity &&
+            if (mapCache.surfaceMap && mapCache.surfaceMap->hasFullProcessRelief &&
+                mapCache.selectionReliefRunIdentity == status.runIdentity &&
                 mapCache.selectionReliefRevision <= completedRevision) {
                 mapCache.selectionRelief.reset();
                 mapCache.selectionReliefRunIdentity = 0U;
                 mapCache.selectionReliefRevision = 0U;
             }
-            if (completedCatalog && completedCatalog != mapCache.pointOfInterestCatalog) {
+            if (completedCatalog && (completedCatalog != mapCache.pointOfInterestCatalog ||
+                                     mapCache.pointOfInterestRunIdentity != status.runIdentity ||
+                                     mapCache.pointOfInterestRevision != completedPointOfInterestRevision)) {
                 mapCache.pointOfInterestCatalog = std::move(completedCatalog);
                 mapCache.pointOfInterestRunIdentity = status.runIdentity;
-                mapCache.pointOfInterestRevision = completedRevision;
+                mapCache.pointOfInterestRevision = completedPointOfInterestRevision;
             }
         }
     }
     const auto activeOverlayMode = engine::planetView::toOverlayMode(view.layer);
+    const bool isLiveStepping = engine::planetRun::isActivePlanetRunPhase(status.phase);
+    const bool requireFullProcessRelief =
+        !isLiveStepping || render::world::overlayRequiresFullProcessRelief(activeOverlayMode, view.vectorOverlay);
     const bool activeMapViewReady =
-        mapCache.surfaceMap &&
-        render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode, view.vectorOverlay);
-    const bool isLiveStepping = status.phase == engine::planetRun::Phase::running;
+        mapCache.surfaceMap && (isLiveStepping || mapCache.surfaceMap->allDiagnosticLayersBuilt) &&
+        render::world::isPlanetSurfaceMapViewReady(*mapCache.surfaceMap, activeOverlayMode, view.vectorOverlay,
+                                                   requireFullProcessRelief);
     const bool needsPointsOfInterestNow =
         !isLiveStepping && (mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                             mapCache.pointOfInterestRevision != revision || !mapCache.pointOfInterestCatalog);
@@ -96,11 +103,12 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         mapCache.mapPreparationWorker = std::make_unique<PlanetMapPreparationWorker>();
     }
     if (allowAsynchronousPreparation || isLiveStepping) {
-        // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay so map updates stay
-        // fluid on every Deep-Time step. Once paused, build all layers and POIs immediately on the background worker
-        // without waiting for an idle refinement delay.
+        // During live Deep-Time stepping, build ONLY the active overlay in fast orbital mode (skipping climate/wave/
+        // drainage PDE solves and crater indexing unless Precipitation/Aridity is viewed). Once paused, immediately
+        // upgrade to full process relief, all diagnostic layers, and POIs on the background worker.
         const render::world::PlanetSurfaceMapBuildOptions asynchronousBuildOptions{
             .buildAllDiagnosticLayers = !isLiveStepping,
+            .fastOrbitalLivePlayback = !requireFullProcessRelief,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
         };
@@ -109,6 +117,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     } else {
         const render::world::PlanetSurfaceMapBuildOptions exactBuildOptions{
             .buildAllDiagnosticLayers = true,
+            .fastOrbitalLivePlayback = false,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
         };

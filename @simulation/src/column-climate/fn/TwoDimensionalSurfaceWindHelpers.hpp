@@ -177,33 +177,8 @@ inline void populateAtmosphericEdgeFluxesFromStreamfunction(const world::voronoi
                                                             std::span<const double> streamfunctionSquareMetersPerSecond,
                                                             std::vector<double>& edgeFluxOut,
                                                             core::WorkQueue* workQueue) {
-    const std::size_t triangleCount = grid.triangles.size();
-    std::vector<double> triangleStreamfunction(triangleCount, 0.0);
-    const std::size_t triangleChunkSize = planetColumns::chooseDeterministicColumnChunkSize(triangleCount);
-    planetColumns::dispatchDeterministicChunks(
-        triangleCount, triangleChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t triangleIndex = beginIndex; triangleIndex < endIndex; ++triangleIndex) {
-                const auto& vertices = grid.triangles[triangleIndex].vertexIndices;
-                triangleStreamfunction[triangleIndex] = (streamfunctionSquareMetersPerSecond[vertices[0U]] +
-                                                         streamfunctionSquareMetersPerSecond[vertices[1U]] +
-                                                         streamfunctionSquareMetersPerSecond[vertices[2U]]) /
-                                                        3.0;
-            }
-        });
-
-    const std::size_t edgeCount = grid.edges.size();
-    edgeFluxOut.resize(edgeCount);
-    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t edgeIndex = beginIndex; edgeIndex < endIndex; ++edgeIndex) {
-                const auto& dualEdge = topology.edges[edgeIndex];
-                edgeFluxOut[edgeIndex] = atmosphericTroposphereAdvectionScaleHeightMeters *
-                                         (triangleStreamfunction[dualEdge.counterClockwiseStartTriangleIndex] -
-                                          triangleStreamfunction[dualEdge.counterClockwiseEndTriangleIndex]);
-            }
-        });
+    populateDualEdgeFluxesFromStreamfunction(grid, topology, streamfunctionSquareMetersPerSecond, {},
+                                             atmosphericTroposphereAdvectionScaleHeightMeters, edgeFluxOut, workQueue);
 }
 
 } // namespace derivean::simulation::columnClimate::detail

@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/NoNetRotationProjection.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -13,50 +14,96 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
-void clampAndProjectPlateVelocity(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                  std::size_t adaptiveCellChunkSize, PlateVelocityWorkspace& workspace,
-                                  core::WorkQueue* workQueue) {
-    // Guard CFL overflow and project into exact area-weighted NNR frame before evaluating Killing-invariant strain.
+double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                  std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
+                                                  bool measureRelativeVelocityChange, PlateVelocityWorkspace& workspace,
+                                                  core::WorkQueue* workQueue) {
+    // Fused CFL speed clamp + exact area-weighted NNR angular momentum reduction (Pass 1) and NNR subtraction +
+    // Picard relative velocity change measurement (Pass 2): halves full-grid passes and WorkQueue barriers per Picard
+    // step while staying 100% bitwise identical to separate clamp + NNR + norm passes.
     const std::uint32_t cellCount = grid.totalCellCount;
+    const auto cachedInertia = acquireCachedAreaRigidInertia(grid);
+    const double* cellAreas = grid.cellAreasSquareMeters.data();
+    const auto* cellDirections = grid.cellDirections.data();
+    auto* velocities = workspace.membraneWorkspace.displacementMeters.data();
+
+    planetColumns::DeterministicChunkBuffer<std::array<double, 3U>> chunkMomentsBuffer(cellChunkCount,
+                                                                                       std::array<double, 3U>{});
+    auto* chunkMoments = chunkMomentsBuffer.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            std::array<world::CompensatedSum, 3U> localSums{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                auto& velocity = workspace.membraneWorkspace.displacementMeters[cellIndex];
-                const double speed = core::computeVectorLength(velocity);
-                if (speed > maximumNumericalPlateSpeedMetersPerSecond) {
-                    velocity = core::scaleVector(velocity, maximumNumericalPlateSpeedMetersPerSecond / speed);
+                core::Vector3Double velocity = velocities[cellIndex];
+                const double speedSquared = core::computeDotProduct(velocity, velocity);
+                constexpr double maximumSpeedSquared =
+                    maximumNumericalPlateSpeedMetersPerSecond * maximumNumericalPlateSpeedMetersPerSecond;
+                if (speedSquared > maximumSpeedSquared) {
+                    velocity = core::scaleVector(velocity,
+                                                 maximumNumericalPlateSpeedMetersPerSecond / std::sqrt(speedSquared));
+                    velocities[cellIndex] = velocity;
+                }
+                const double weight = cellAreas[cellIndex];
+                if (weight > 0.0) {
+                    const core::Vector3Double cross = core::computeCrossProduct(cellDirections[cellIndex], velocity);
+                    world::accumulate(localSums[0U], weight * cross.coordinateX);
+                    world::accumulate(localSums[1U], weight * cross.coordinateY);
+                    world::accumulate(localSums[2U], weight * cross.coordinateZ);
                 }
             }
+            chunkMoments[chunkIndex] = {world::combined(localSums[0U]), world::combined(localSums[1U]),
+                                        world::combined(localSums[2U])};
         });
-    removeNetRigidRotationOnSphere(grid, grid.cellAreasSquareMeters, workspace.membraneWorkspace.displacementMeters,
-                                   false, workQueue);
-}
 
-double computeRelativePicardVelocityChange(std::uint32_t cellCount, std::size_t adaptiveCellChunkSize,
-                                           std::size_t cellChunkCount, PlateVelocityWorkspace& workspace,
-                                           core::WorkQueue* workQueue) {
+    std::array<world::CompensatedSum, 3U> totalMoments{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        world::accumulate(totalMoments[0U], chunkMoments[chunkIndex][0U]);
+        world::accumulate(totalMoments[1U], chunkMoments[chunkIndex][1U]);
+        world::accumulate(totalMoments[2U], chunkMoments[chunkIndex][2U]);
+    }
+    const core::Vector3Double netAngularMomentum{
+        world::combined(totalMoments[0U]),
+        world::combined(totalMoments[1U]),
+        world::combined(totalMoments[2U]),
+    };
+    const core::Vector3Double angularVelocity =
+        solveSymmetricRigidInertiaSystem(cachedInertia->inertiaUpperTriangle, netAngularMomentum);
+
+    auto* previousVelocities = workspace.previousPicardVelocity.data();
+    double* chunkDifferenceSquared = workspace.chunkVelocityDifferenceSquared.data();
+    double* chunkNormSquared = workspace.chunkVelocityNormSquared.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localDifferenceSquared = 0.0;
             double localNormSquared = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const auto& current = workspace.membraneWorkspace.displacementMeters[cellIndex];
-                const auto& previous = workspace.previousPicardVelocity[cellIndex];
-                const auto difference = core::subtractVectors(current, previous);
-                localDifferenceSquared += core::computeDotProduct(difference, difference);
-                localNormSquared += core::computeDotProduct(current, current);
-                workspace.previousPicardVelocity[cellIndex] = current;
+                const auto& normal = cellDirections[cellIndex];
+                const core::Vector3Double rigidMotion = core::computeCrossProduct(angularVelocity, normal);
+                const core::Vector3Double projected = core::subtractVectors(velocities[cellIndex], rigidMotion);
+                velocities[cellIndex] = projected;
+                if (measureRelativeVelocityChange) {
+                    const auto difference = core::subtractVectors(projected, previousVelocities[cellIndex]);
+                    localDifferenceSquared += core::computeDotProduct(difference, difference);
+                    localNormSquared += core::computeDotProduct(projected, projected);
+                    previousVelocities[cellIndex] = projected;
+                }
             }
-            workspace.chunkVelocityDifferenceSquared[chunkIndex] = localDifferenceSquared;
-            workspace.chunkVelocityNormSquared[chunkIndex] = localNormSquared;
+            if (measureRelativeVelocityChange) {
+                chunkDifferenceSquared[chunkIndex] = localDifferenceSquared;
+                chunkNormSquared[chunkIndex] = localNormSquared;
+            }
         });
+
+    if (!measureRelativeVelocityChange) {
+        return 0.0;
+    }
     double totalVelocityDifferenceSquared = 0.0;
     double totalVelocityNormSquared = 0.0;
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        totalVelocityDifferenceSquared += workspace.chunkVelocityDifferenceSquared[chunkIndex];
-        totalVelocityNormSquared += workspace.chunkVelocityNormSquared[chunkIndex];
+        totalVelocityDifferenceSquared += chunkDifferenceSquared[chunkIndex];
+        totalVelocityNormSquared += chunkNormSquared[chunkIndex];
     }
     return totalVelocityNormSquared > 0.0 ? std::sqrt(totalVelocityDifferenceSquared / totalVelocityNormSquared) : 0.0;
 }
@@ -68,6 +115,8 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
                                  PlateVelocitySolveOutput& output, core::WorkQueue* workQueue) {
     // 4. Gather maximum plate speed and exact per-cell CFL outflow/inflow flux rates in deterministic chunk order.
     const std::uint32_t cellCount = grid.totalCellCount;
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     workspace.chunkMaximumSpeed.resize(cellChunkCount);
     workspace.chunkMaximumFluxRate.resize(cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
@@ -88,7 +137,7 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
                     const double signedVelocity = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]) *
                                                   workspace.edgeNormalVelocityMetersPerSecond[edgeIndex];
-                    const double fluxAreaRate = signedVelocity * grid.edges[edgeIndex].edgeLengthMeters;
+                    const double fluxAreaRate = signedVelocity * edgeMetricsPointer[edgeIndex].edgeLengthMeters;
                     if (fluxAreaRate > 0.0) {
                         outflowAreaRate += fluxAreaRate;
                     } else if (fluxAreaRate < 0.0) {

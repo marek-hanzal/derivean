@@ -155,7 +155,8 @@ double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
     std::span<const double> cellDenudationDiffusivitySquareMetersPerSecond,
     std::span<const double> cellLowerCrustExcessMeters,
     std::span<const double> cellLowerCrustDiffusivitySquareMetersPerSecond, double substepDuration,
-    std::span<const double> cellTrappedBasinEnclosureWeight) noexcept {
+    std::span<const double> cellTrappedBasinEnclosureWeight,
+    const planetColumns::CompactColumnGridGeometry* compactGeometryForLazyEnclosure) noexcept {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const std::uint32_t first = edgeMetrics.firstCellIndex;
     const std::uint32_t second = edgeMetrics.secondCellIndex;
@@ -172,10 +173,14 @@ double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
     if (!(denudationDiffusivity > 0.0) && !(lowerCrustDiffusivity > 0.0)) {
         return 0.0;
     }
-    const double enclosureWeight =
-        receiver < cellTrappedBasinEnclosureWeight.size() ? cellTrappedBasinEnclosureWeight[receiver] : 0.0;
-    const double continentalConfinement =
-        computeReceiverContinentalConfinement(columns.felsicThicknessMeters[receiver], enclosureWeight);
+    const double receiverFelsic = columns.felsicThicknessMeters[receiver];
+    double enclosureWeight = 0.0;
+    if (receiver < cellTrappedBasinEnclosureWeight.size()) {
+        enclosureWeight = cellTrappedBasinEnclosureWeight[receiver];
+    } else if (compactGeometryForLazyEnclosure != nullptr) {
+        enclosureWeight = computeColumnContinentalEnclosureWeight(columns, *compactGeometryForLazyEnclosure, receiver);
+    }
+    const double continentalConfinement = computeReceiverContinentalConfinement(receiverFelsic, enclosureWeight);
     if (!(continentalConfinement > 0.0)) {
         return 0.0;
     }

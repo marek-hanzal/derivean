@@ -2,25 +2,76 @@
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
+#include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere {
+namespace {
+
+struct EvaporationChunkTotals {
+    double evaporatedMassKilograms = 0.0;
+    double steadyWetEvaporationVolumeRate = 0.0;
+    double weightedPotentialEvaporation = 0.0;
+    double potentialEvaporationArea = 0.0;
+};
+
+[[nodiscard]] bool tryDistributeCondensateWithCachedWeights(
+    std::uint32_t cellCount, std::span<const std::uint8_t> subBoilingMask,
+    const columnClimate::StepClimateTransferCache& stepClimateCache, double globalCondensateMassKilograms,
+    std::vector<double>& routedColumnWaterMassInOut) noexcept {
+    if (!stepClimateCache.hasNormalizedPrecipitationWeights ||
+        stepClimateCache.normalizedPrecipitationWeights.size() != cellCount || subBoilingMask.size() != cellCount) {
+        return false;
+    }
+    const auto subBoilingSignature = columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask);
+    if (subBoilingSignature.activeCellCount != stepClimateCache.precipitationSubBoilingCellCount ||
+        subBoilingSignature.maskHash != stepClimateCache.precipitationSubBoilingMaskHash) {
+        return false;
+    }
+    world::CompensatedSum activeWeightSum{};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (subBoilingMask[cellIndex] != 0U) {
+            const double weight = stepClimateCache.normalizedPrecipitationWeights[cellIndex];
+            if (weight > 0.0) {
+                world::accumulate(activeWeightSum, weight);
+            }
+        }
+    }
+    const double totalActiveWeight = world::combined(activeWeightSum);
+    if (!(totalActiveWeight > 0.0) || !std::isfinite(totalActiveWeight)) {
+        return false;
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (subBoilingMask[cellIndex] != 0U) {
+            const double weight = stepClimateCache.normalizedPrecipitationWeights[cellIndex];
+            if (weight > 0.0) {
+                routedColumnWaterMassInOut[cellIndex] += globalCondensateMassKilograms * (weight / totalActiveWeight);
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
     double elapsedSeconds, double durationSeconds, bool applyClimateWeatherCycle,
     std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
     core::WorkQueue* workQueue, HydrosphereErosionClimateContext* erosionClimateOut,
-    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut) {
+    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut,
+    columnClimate::StepClimateTransferCache* stepClimateCache) {
     HydrologicClimateForcingResult result{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -43,6 +94,20 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         return result;
     }
 
+    const double globalCondensateMass = boiling.drainedBufferMassKilograms + boiling.localFlashBoiledMassKilograms;
+    // Post-flexure fast path: drain incremental thermal-half-2 condensate directly with Hydrosphere #1's exact
+    // Budyko-filtered precipitation weights without re-solving Wind + Moisture BiCGSTAB.
+    if (!applyClimateWeatherCycle && hasPendingCondensate && stepClimateCache != nullptr) {
+        if (tryDistributeCondensateWithCachedWeights(cellCount, subBoilingMaskOut, *stepClimateCache,
+                                                     globalCondensateMass, routedColumnWaterMassOut)) {
+            if (columns.parameters.enableAtmosphere && boiling.drainedBufferMassKilograms > 0.0) {
+                columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            }
+            result.precipitatedWaterMassKilograms = globalCondensateMass;
+            return result;
+        }
+    }
+
     // 2. Physical Clausius-Clapeyron evaporation strictly from wet sub-boiling columns (0.0 on dry cells), coupled to
     //    local 2D surface wind speed when not in uniformInsolationControl.
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
@@ -50,57 +115,99 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         columnAtmosphere::computeWaterSaturationVaporPressurePascals(referenceEvaporationTemperatureKelvin);
     const double baseAerodynamicWindFactor =
         detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
+    const bool computeStreamfunctionForStepCache = (stepClimateCache != nullptr) && applyClimateWeatherCycle;
     columnClimate::TwoDimensionalSurfaceWindField surfaceWindField =
-        atmosphereActive ? columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false)
+        atmosphereActive ? columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue,
+                                                                            computeStreamfunctionForStepCache)
                          : columnClimate::TwoDimensionalSurfaceWindField{};
     if (surfaceWindFieldOut != nullptr) {
         *surfaceWindFieldOut = surfaceWindField;
     }
+    if (computeStreamfunctionForStepCache && atmosphereActive &&
+        surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
+        const auto windOceanSignature =
+            columnClimate::computeActiveOceanMaskSignature(columns, surfaceWindField.meanSurfaceTemperatureKelvin);
+        columnClimate::recordCachedSurfaceWind(*stepClimateCache, surfaceWindField, windOceanSignature,
+                                               surfaceWindField.meanSurfaceTemperatureKelvin,
+                                               columns.atmosphere.surfacePressurePascals);
+    }
 
-    std::vector<double> potentialEvaporationMetersPerSecond(cellCount, 0.0);
-    std::vector<double> evaporativeFluxKilogramsPerSquareMeter(cellCount, 0.0);
+    thread_local std::vector<double> potentialEvaporationMetersPerSecond;
+    thread_local std::vector<double> evaporativeFluxKilogramsPerSquareMeter;
+    potentialEvaporationMetersPerSecond.assign(cellCount, 0.0);
+    evaporativeFluxKilogramsPerSquareMeter.assign(cellCount, 0.0);
+    double* potentialEvaporationData = potentialEvaporationMetersPerSecond.data();
+    double* evaporativeFluxData = evaporativeFluxKilogramsPerSquareMeter.data();
+
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<EvaporationChunkTotals> chunkTotalsBuffer(chunkCount);
+    EvaporationChunkTotals* chunkTotals = chunkTotalsBuffer.data();
+    const bool extractEvaporation = applyClimateWeatherCycle && atmosphereActive && (durationSeconds > 0.0);
+    const bool uniformInsolation = columns.parameters.uniformInsolationControl;
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localEvaporatedMass{};
+            world::CompensatedSum localSteadyWetVolumeRate{};
+            world::CompensatedSum localWeightedPotential{};
+            world::CompensatedSum localPotentialArea{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                if (subBoilingMaskOut[cellIndex] == 0U) {
+                    continue;
+                }
+                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
+                    baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
+                    uniformInsolation);
+                const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
+                    columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceIceFraction[cellIndex],
+                    localAerodynamicWindFactor, referenceSaturationPressure);
+                potentialEvaporationData[cellIndex] = potentialRate;
+                world::accumulate(localWeightedPotential, area * potentialRate);
+                world::accumulate(localPotentialArea, area);
+                if (!extractEvaporation) {
+                    continue;
+                }
+                const double columnWaterMass = routedColumnWaterMassOut[cellIndex];
+                if (!(columnWaterMass > 0.0)) {
+                    continue;
+                }
+                world::accumulate(localSteadyWetVolumeRate, area * potentialRate);
+                const double workingDepthMeters = columnWaterMass / (area * waterDensity);
+                const double rawFraction = -std::expm1(-(potentialRate * durationSeconds) / workingDepthMeters);
+                const double deepOceanCap = minimumDeepOceanTurnoverCapFraction +
+                                            (1.0 - minimumDeepOceanTurnoverCapFraction) *
+                                                std::exp(-workingDepthMeters / deepOceanTurnoverScaleDepthMeters);
+                const double evaporatedMass = columnWaterMass * std::min(rawFraction, deepOceanCap);
+                if (evaporatedMass > 0.0) {
+                    routedColumnWaterMassOut[cellIndex] = std::max(0.0, columnWaterMass - evaporatedMass);
+                    evaporativeFluxData[cellIndex] = evaporatedMass / area;
+                    world::accumulate(localEvaporatedMass, evaporatedMass);
+                }
+            }
+            chunkTotals[chunkIndex] = EvaporationChunkTotals{
+                .evaporatedMassKilograms = world::combined(localEvaporatedMass),
+                .steadyWetEvaporationVolumeRate = world::combined(localSteadyWetVolumeRate),
+                .weightedPotentialEvaporation = world::combined(localWeightedPotential),
+                .potentialEvaporationArea = world::combined(localPotentialArea),
+            };
+        });
+
     world::CompensatedSum totalEvaporatedMassSum{};
     world::CompensatedSum steadyWetEvaporationVolumeRateSum{};
     world::CompensatedSum weightedPotentialEvaporationSum{};
     world::CompensatedSum potentialEvaporationAreaSum{};
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (subBoilingMaskOut[cellIndex] == 0U) {
-            continue;
-        }
-        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        const double localAerodynamicWindFactor = detail::resolveColumnEvaporationAerodynamicFactor(
-            baseAerodynamicWindFactor, surfaceWindField, cellIndex, columns.waterMassKilograms[cellIndex] > 0.0,
-            columns.parameters.uniformInsolationControl);
-        const double potentialRate = detail::evaluatePotentialEvaporationMetersPerSecond(
-            columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceIceFraction[cellIndex],
-            localAerodynamicWindFactor, referenceSaturationPressure);
-        potentialEvaporationMetersPerSecond[cellIndex] = potentialRate;
-        world::accumulate(weightedPotentialEvaporationSum, area * potentialRate);
-        world::accumulate(potentialEvaporationAreaSum, area);
-        if (!applyClimateWeatherCycle || !atmosphereActive || !(durationSeconds > 0.0)) {
-            continue;
-        }
-        const double columnWaterMass = routedColumnWaterMassOut[cellIndex];
-        if (!(columnWaterMass > 0.0)) {
-            continue;
-        }
-        world::accumulate(steadyWetEvaporationVolumeRateSum, area * potentialRate);
-        const double workingDepthMeters = columnWaterMass / (area * waterDensity);
-        const double rawFraction = -std::expm1(-(potentialRate * durationSeconds) / workingDepthMeters);
-        const double deepOceanCap =
-            minimumDeepOceanTurnoverCapFraction + (1.0 - minimumDeepOceanTurnoverCapFraction) *
-                                                      std::exp(-workingDepthMeters / deepOceanTurnoverScaleDepthMeters);
-        const double evaporatedMass = columnWaterMass * std::min(rawFraction, deepOceanCap);
-        if (evaporatedMass > 0.0) {
-            routedColumnWaterMassOut[cellIndex] = std::max(0.0, columnWaterMass - evaporatedMass);
-            evaporativeFluxKilogramsPerSquareMeter[cellIndex] = evaporatedMass / area;
-            world::accumulate(totalEvaporatedMassSum, evaporatedMass);
-        }
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        world::accumulate(totalEvaporatedMassSum, chunkTotals[chunkIndex].evaporatedMassKilograms);
+        world::accumulate(steadyWetEvaporationVolumeRateSum, chunkTotals[chunkIndex].steadyWetEvaporationVolumeRate);
+        world::accumulate(weightedPotentialEvaporationSum, chunkTotals[chunkIndex].weightedPotentialEvaporation);
+        world::accumulate(potentialEvaporationAreaSum, chunkTotals[chunkIndex].potentialEvaporationArea);
     }
 
     const double totalEvaporatedMass = world::combined(totalEvaporatedMassSum);
     result.evaporatedWaterMassKilograms = totalEvaporatedMass;
-    const double globalCondensateMass = boiling.drainedBufferMassKilograms + boiling.localFlashBoiledMassKilograms;
     const double totalPrecipitableWaterMass = globalCondensateMass + totalEvaporatedMass;
     if (columns.parameters.enableAtmosphere && boiling.drainedBufferMassKilograms > 0.0) {
         columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
@@ -128,8 +235,8 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMaskOut,
         evaporativeFluxKilogramsPerSquareMeter, potentialEvaporationMetersPerSecond, meanPotentialRate,
         boiling.totalSubBoilingAreaSquareMeters, totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass,
-        routedColumnWaterMassOut, workQueue, steadyPrecipitationVolumeRateCubicMetersPerSecond,
-        activeErosionClimateOut);
+        routedColumnWaterMassOut, workQueue, steadyPrecipitationVolumeRateCubicMetersPerSecond, activeErosionClimateOut,
+        stepClimateCache);
     result.precipitatedWaterMassKilograms = totalPrecipitableWaterMass;
     return result;
 }

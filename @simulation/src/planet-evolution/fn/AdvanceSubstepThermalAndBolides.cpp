@@ -92,7 +92,7 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
     const planetColumns::PlanetColumnBalance& substepStartBalance, const PlanetStepInputs& inputs,
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
-    std::vector<double>& newlyCreatedArrivalTimesInOut) {
+    std::vector<double>& newlyCreatedArrivalTimesInOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
     const time::ExactSeconds substepEnd = substepInterval.beginSeconds + substepInterval.durationSeconds;
     const time::ExactSeconds substepHalfDuration =
         time::scaleExactSecondsByFraction(substepInterval.durationSeconds, 1U, 2U);
@@ -106,7 +106,7 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
                 .durationSeconds = substepHalfDuration,
             };
             if (auto thermalFirst = columnThermal::evolveColumnThermal(columns, firstThermalHalf, inputs.cancellation,
-                                                                       inputs.workQueue);
+                                                                       inputs.workQueue, stepClimateCache);
                 !thermalFirst) {
                 return std::unexpected("Column thermal (first half): " + thermalFirst.error());
             }
@@ -129,8 +129,8 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
             deferredSecondThermalHalf = secondHalfInterval;
         } else if (secondHalfInterval.durationSeconds > time::ExactSeconds{0}) {
             // Airless control runs complete the second thermal half immediately (exact pre-A1 operator order).
-            if (auto thermalSecond = columnThermal::evolveColumnThermal(columns, secondHalfInterval,
-                                                                        inputs.cancellation, inputs.workQueue);
+            if (auto thermalSecond = columnThermal::evolveColumnThermal(
+                    columns, secondHalfInterval, inputs.cancellation, inputs.workQueue, stepClimateCache);
                 !thermalSecond) {
                 return std::unexpected("Column thermal (second half): " + thermalSecond.error());
             }

@@ -40,10 +40,12 @@ inline void recomputeColumnCrustAndMantleTemperaturesWithInverseArea(planetColum
         (felsicMass * inverseAreaPerSquareMeter) / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 
     if (crustMass > 0.0) {
-        const double felsicFraction = std::clamp(felsicMass / crustMass, 0.0, 1.0);
-        const double ironFraction = std::clamp(surfaceIronMass / crustMass, 0.0, 1.0);
+        const double inverseCrustMass = 1.0 / crustMass;
+        const double felsicFraction = std::clamp(felsicMass * inverseCrustMass, 0.0, 1.0);
+        const double ironFraction =
+            surfaceIronMass > 0.0 ? std::clamp(surfaceIronMass * inverseCrustMass, 0.0, 1.0) : 0.0;
         const auto state = planetColumns::invertCrustSpecificEnthalpy(
-            columns.crustInternalEnergyJoules[cellIndex] / crustMass, felsicFraction, ironFraction);
+            columns.crustInternalEnergyJoules[cellIndex] * inverseCrustMass, felsicFraction, ironFraction);
         columns.crustTemperatureKelvin[cellIndex] = state.temperatureKelvin;
         columns.surfaceLiquidFraction[cellIndex] = state.liquidFraction;
     }

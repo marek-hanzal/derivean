@@ -22,11 +22,11 @@
 
 namespace derivean::simulation::columnErosion {
 
-CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(planetColumns::PlanetColumns& columns,
-                                                      const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                                      double midpointElapsedSeconds, double durationSeconds,
-                                                      std::size_t cellChunkSize, std::size_t edgeChunkSize,
-                                                      ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue) {
+CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
+    planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
+    double midpointElapsedSeconds, double durationSeconds, std::size_t cellChunkSize, std::size_t edgeChunkSize,
+    ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue,
+    const columnClimate::TwoDimensionalSurfaceWindField* precomputedSurfaceWindField) {
     CoastalAbrasionStepResult result{};
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -36,8 +36,12 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(planetColumns::PlanetColum
         return result;
     }
 
+    const bool hasPrecomputedWind = precomputedSurfaceWindField != nullptr &&
+                                    precomputedSurfaceWindField->windSpeedTenMetersPerSecond.size() == cellCount;
     const auto coastalWaves =
-        columnHydrosphere::evaluateCoastalOceanWindAndFetch(columns, midpointElapsedSeconds, workQueue);
+        hasPrecomputedWind
+            ? columnHydrosphere::evaluateCoastalOceanWindAndFetch(columns, *precomputedSurfaceWindField, workQueue)
+            : columnHydrosphere::evaluateCoastalOceanWindAndFetch(columns, midpointElapsedSeconds, workQueue);
     if (!coastalWaves.hasAnyWindWaves || coastalWaves.columnSamples.size() != cellCount) {
         return result;
     }

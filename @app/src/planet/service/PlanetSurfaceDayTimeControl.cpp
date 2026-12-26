@@ -10,13 +10,6 @@
 #include <thread>
 
 namespace derivean::application {
-namespace {
-
-[[nodiscard]] constexpr bool isActivePlanetRunPhase(engine::planetRun::Phase phase) noexcept {
-    return phase == engine::planetRun::Phase::running || phase == engine::planetRun::Phase::pauseRequested;
-}
-
-} // namespace
 
 PlanetControl::Result PlanetControl::stepSurfaceDayTimeJumpPreset(int deltaSteps) {
     auto& surface = surfaceSession_.surface;
@@ -49,7 +42,7 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
     }
     const std::uint64_t initialRunIdentity = status.runIdentity;
 
-    if (isActivePlanetRunPhase(status.phase)) {
+    if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
         if (status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime) {
             return std::unexpected("Wait for the current Day Time jump to finish.");
         }
@@ -59,7 +52,7 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
         const auto pauseDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
         do {
             status = read();
-            if (status.runIdentity != initialRunIdentity || !isActivePlanetRunPhase(status.phase)) {
+            if (status.runIdentity != initialRunIdentity || !engine::planetRun::isActivePlanetRunPhase(status.phase)) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -67,7 +60,7 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
         if (status.runIdentity != initialRunIdentity) {
             return std::unexpected("Planet run changed before Day Time jump.");
         }
-        if (isActivePlanetRunPhase(status.phase)) {
+        if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
             return std::unexpected("Could not pause planet calculation before Day Time jump.");
         }
         if (status.phase == engine::planetRun::Phase::failed) {

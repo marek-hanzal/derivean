@@ -40,7 +40,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], minimumPossibleTotalCrust);
         double remainingExcessMeters = excessThickness;
         if (std::abs(endMobility - startMobility) <= 1.0e-12) {
-            remainingExcessMeters *= std::pow(baseRetention, startMobility * delta.solidFraction);
+            const double exponent = startMobility * delta.solidFraction;
+            remainingExcessMeters *= (exponent == 1.0) ? baseRetention : std::pow(baseRetention, exponent);
         } else {
             // 4-stage 2nd-order exponential-midpoint sub-integration across the 24-34 km deep-Moho mobility ramp
             // keeps 1x5 Myr vs 4x1.25 Myr substep drift below ~30 m (~3 m isostatic).
@@ -117,7 +118,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     if (delta.needsFelsicDelamination) {
         const double excessDelaminationMeters = felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;
         const double normalizedExcess = excessDelaminationMeters / lowerCrustDelaminationNonlinearExcessScaleMeters;
-        const double decayFactor = std::pow(baseRetention, delta.solidFraction);
+        const double decayFactor =
+            (delta.solidFraction == 1.0) ? baseRetention : std::pow(baseRetention, delta.solidFraction);
         const double decayFactorSquared = decayFactor * decayFactor;
         const double remainingExcessMeters =
             (excessDelaminationMeters * decayFactor) /

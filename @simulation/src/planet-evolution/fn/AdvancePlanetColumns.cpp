@@ -1,6 +1,7 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
@@ -82,10 +83,11 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         // Pre-generate the substep's deterministic bolide stream ONCE and slice contiguous arrival spans by cursor.
         const auto substepBolides =
             columnImpacts::generateColumnBolideEventsInInterval(result.columns, substepInterval);
+        columnClimate::StepClimateTransferCache stepClimateCache{};
 
         auto deferredSecondThermalHalf = detail::advanceSubstepThermalAndBolides(
             result.columns, substepInterval, substepBolides, atmospherePathActiveAtStart, substepStartBalance, inputs,
-            result.impacts, result.atmosphere, newlyCreatedMacroCraters.arrivalTimesSeconds);
+            result.impacts, result.atmosphere, newlyCreatedMacroCraters.arrivalTimesSeconds, &stepClimateCache);
         if (!deferredSecondThermalHalf) {
             return std::unexpected(std::move(deferredSecondThermalHalf.error()));
         }
@@ -120,8 +122,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             .arcFelsicProducedKilograms = tectonics->arcFelsicProducedKilograms,
             .subductedBasaltRecycledKilograms = tectonics->subductedBasaltRecycledKilograms,
         };
-        auto surfaceEvolution =
-            detail::advanceSubstepSurfaceEvolution(result.columns, substepInterval, volcanicForcing, inputs, result);
+        auto surfaceEvolution = detail::advanceSubstepSurfaceEvolution(result.columns, substepInterval, volcanicForcing,
+                                                                       inputs, result, &stepClimateCache);
         if (!surfaceEvolution) {
             return std::unexpected(std::move(surfaceEvolution.error()));
         }
@@ -143,7 +145,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         if (auto postCatalogSynchronized = detail::completePostCatalogThermalAndParitySynchronization(
                 result.columns, substepInterval, *deferredSecondThermalHalf,
-                surfaceEvolution->surfaceTransportedCrustMassKilograms, inputs, result.atmosphere);
+                surfaceEvolution->surfaceTransportedCrustMassKilograms, inputs, result.atmosphere, &stepClimateCache);
             !postCatalogSynchronized) {
             return std::unexpected(std::move(postCatalogSynchronized.error()));
         }
@@ -162,7 +164,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         // flexed trenches/forebulges without re-applying climate P-E duration.
         auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
             result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false, nullptr,
-            &surfaceEvolution->substepOceanBasalHeatFlux);
+            &surfaceEvolution->substepOceanBasalHeatFlux, &stepClimateCache);
         if (!postFlexureHydrosphere) {
             return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
         }

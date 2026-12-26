@@ -24,12 +24,10 @@ inline constexpr double conservativeDiffusionRelativeTolerance = 1.0e-6;
 // Matrix-free parallel solver for area-weighted scalar screened Helmholtz equation on VoronoiSphereGrid:
 //   (A_i + sum_{e=(i,j)} l_conv^2 * (L_e / d_e)) * phi_i - sum_{e=(i,j)} l_conv^2 * (L_e / d_e) * phi_j = A_i * rhs_i
 // Strictly SPD, exact zero-mean preservation, optional warm-start, bitwise 1T == NT deterministic.
-[[nodiscard]] std::uint32_t solveScreenedHelmholtzScalar(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                         double smoothingLengthMeters,
-                                                         std::span<const double> rightHandSide,
-                                                         std::vector<double>& solution,
-                                                         bool warmStartFromSolution = false,
-                                                         core::WorkQueue* workQueue = nullptr);
+[[nodiscard]] std::uint32_t solveScreenedHelmholtzScalar(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, double smoothingLengthMeters,
+    std::span<const double> rightHandSide, std::vector<double>& solution, bool warmStartFromSolution = false,
+    core::WorkQueue* workQueue = nullptr, double relativeTolerance = helmholtzSolverRelativeTolerance);
 
 // Matrix-free parallel solver for conservative mass-weighted implicit spherical diffusion:
 //   (w_i + l_diff^2 * sum_{e=(i,j)} (L_e / d_e)) * e_i - l_diff^2 * sum_{e=(i,j)} (L_e / d_e) * e_j = w_i * rhs_i,

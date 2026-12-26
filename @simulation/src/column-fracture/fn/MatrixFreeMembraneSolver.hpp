@@ -45,6 +45,7 @@ namespace derivean::simulation::columnFracture {
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, MembraneSolverWorkspace& workspace,
     std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue = nullptr,
     std::span<const double> edgeDamageForCoarsePlates = {}, bool enableRigidPlateCoarsePreconditioner = true,
-    bool rebuildPreconditioner = true, bool rebuildPreconditionerTopology = true);
+    bool rebuildPreconditioner = true, bool rebuildPreconditionerTopology = true,
+    std::uint32_t minimumRigidPlateMultigridSubdivisionLevel = 5U);
 
 } // namespace derivean::simulation::columnFracture

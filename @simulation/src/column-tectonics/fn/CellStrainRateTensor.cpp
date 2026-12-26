@@ -94,17 +94,18 @@ void computeIntactWeightedCellVorticityPerSecond(
                 const double selfEast = core::computeDotProduct(velocitySelf, east);
                 const double selfNorth = core::computeDotProduct(velocitySelf, north);
 
-                bool anyDamagedIncidentEdge = false;
-                if (damageData != nullptr) {
-                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        if (damageData[stencil.edgeIndices[slot]] > 0.0) {
-                            anyDamagedIncidentEdge = true;
+                bool uniformIncidentEdgeDamage = true;
+                if (damageData != nullptr && neighborCount > 0U) {
+                    const double firstEdgeDamage = damageData[stencil.edgeIndices[0U]];
+                    for (std::uint8_t slot = 1U; slot < neighborCount; ++slot) {
+                        if (damageData[stencil.edgeIndices[slot]] != firstEdgeDamage) {
+                            uniformIncidentEdgeDamage = false;
                             break;
                         }
                     }
                 }
 
-                if (!anyDamagedIncidentEdge) {
+                if (uniformIncidentEdgeDamage) {
                     if (stencil.unweightedValid == 0U) {
                         vorticityOutputPointer[cellIndex] = 0.0;
                         continue;

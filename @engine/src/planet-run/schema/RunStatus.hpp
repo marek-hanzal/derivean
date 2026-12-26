@@ -9,6 +9,10 @@
 namespace derivean::engine::planetRun {
 enum class Phase { empty, initializing, running, pauseRequested, paused, failed };
 
+[[nodiscard]] constexpr bool isActivePlanetRunPhase(Phase phase) noexcept {
+    return phase == Phase::running || phase == Phase::pauseRequested;
+}
+
 template <class State> struct RunStatus {
     std::uint64_t runIdentity = 0;
     Configuration configuration{};

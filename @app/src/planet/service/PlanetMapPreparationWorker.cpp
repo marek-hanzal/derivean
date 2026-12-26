@@ -19,15 +19,23 @@ namespace {
     if (surfaceMap == nullptr) {
         return false;
     }
+    const bool requireFullRelief = render::world::buildOptionsRequireFullProcessRelief(required);
+    if (requireFullRelief && !surfaceMap->hasFullProcessRelief) {
+        return false;
+    }
     if (required.buildAllDiagnosticLayers) {
         return surfaceMap->allDiagnosticLayersBuilt;
     }
     return render::world::isPlanetSurfaceMapViewReady(*surfaceMap, required.activeOverlayMode,
-                                                      required.activeVectorOverlayMode);
+                                                      required.activeVectorOverlayMode, requireFullRelief);
 }
 
 [[nodiscard]] bool requestSatisfiesBuildOptions(const render::world::PlanetSurfaceMapBuildOptions& candidate,
                                                 const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
+    if (render::world::buildOptionsRequireFullProcessRelief(required) &&
+        !render::world::buildOptionsRequireFullProcessRelief(candidate)) {
+        return false;
+    }
     if (candidate.buildAllDiagnosticLayers) {
         return true;
     }
@@ -41,8 +49,8 @@ namespace {
 } // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(
-          computePreparationWorkerThreadCount(), core::threading::ThreadQualityOfService::PerformanceCore)),
+    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
+                                                              core::threading::ThreadQualityOfService::Utility)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {
@@ -65,30 +73,44 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
                                                std::uint64_t planetSeed,
                                                std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
                                                const render::world::PlanetSurfaceMapBuildOptions& buildOptions) {
+    static_cast<void>(enqueueRequest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions, false));
+}
+
+std::uint64_t PlanetMapPreparationWorker::enqueueRequest(
+    std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
+    std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+    const render::world::PlanetSurfaceMapBuildOptions& buildOptions, bool immediate) {
     if (!snapshot) {
-        return;
+        return 0U;
     }
+    std::uint64_t enqueuedGeneration = 0U;
     {
         const std::lock_guard lock(mutex_);
+        enqueuedGeneration = generation_;
         if (stopRequested_) {
-            return;
+            return enqueuedGeneration;
         }
         if (completedResult_.has_value() && completedResult_->generation == generation_ &&
             completedResult_->runIdentity == runIdentity && completedResult_->revision == revision &&
             completedSatisfiesBuildOptions(completedResult_->surfaceMap.get(), buildOptions)) {
-            return;
+            return enqueuedGeneration;
         }
-        if (busy_ && activeRunIdentity_ == runIdentity && activeRevision_ == revision &&
-            requestSatisfiesBuildOptions(activeBuildOptions_, buildOptions) &&
+        if (busy_ && activeGeneration_ == generation_ && activeRunIdentity_ == runIdentity &&
+            activeRevision_ == revision && requestSatisfiesBuildOptions(activeBuildOptions_, buildOptions) &&
             (!pendingRequest_.has_value() ||
-             (pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision &&
+             (pendingRequest_->generation == generation_ && pendingRequest_->runIdentity == runIdentity &&
+              pendingRequest_->revision == revision &&
               requestSatisfiesBuildOptions(pendingRequest_->buildOptions, buildOptions)))) {
-            return;
+            return enqueuedGeneration;
         }
         if (pendingRequest_.has_value() && pendingRequest_->generation == generation_ &&
             pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision &&
             requestSatisfiesBuildOptions(pendingRequest_->buildOptions, buildOptions)) {
-            return;
+            if (immediate && !pendingRequest_->immediate) {
+                pendingRequest_->immediate = true;
+                wakeCondition_.notify_one();
+            }
+            return enqueuedGeneration;
         }
         pendingRequest_ = PreparationRequest{
             .generation = generation_,
@@ -97,15 +119,18 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
             .planetSeed = planetSeed,
             .snapshot = std::move(snapshot),
             .buildOptions = buildOptions,
+            .immediate = immediate,
         };
     }
     wakeCondition_.notify_one();
+    return enqueuedGeneration;
 }
 
 bool PlanetMapPreparationWorker::pollCompleted(
     std::uint64_t runIdentity, std::uint64_t& revisionOut, std::uint64_t& publicationSerialOut,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
-    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut) {
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
+    std::uint64_t& pointOfInterestRevisionOut) {
     const std::lock_guard lock(mutex_);
     if (!completedResult_.has_value() || completedResult_->generation != generation_ ||
         completedResult_->runIdentity != runIdentity) {
@@ -115,6 +140,7 @@ bool PlanetMapPreparationWorker::pollCompleted(
     publicationSerialOut = completedResult_->publicationSerial;
     surfaceMapOut = completedResult_->surfaceMap;
     catalogOut = completedResult_->pointOfInterestCatalog;
+    pointOfInterestRevisionOut = completedResult_->pointOfInterestRevision;
     return true;
 }
 
@@ -132,7 +158,7 @@ bool PlanetMapPreparationWorker::hasCompletedNewerThan(std::uint64_t runIdentity
 
 bool PlanetMapPreparationWorker::isWorkInFlight() const noexcept {
     const std::lock_guard lock(mutex_);
-    return busy_ || refining_ || pendingRequest_.has_value();
+    return busy_ || pendingRequest_.has_value();
 }
 
 void PlanetMapPreparationWorker::waitForExact(
@@ -144,9 +170,9 @@ void PlanetMapPreparationWorker::waitForExact(
     if (!snapshot) {
         return;
     }
-    requestLatest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions);
+    const std::uint64_t expectedGeneration =
+        enqueueRequest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions, true);
     std::unique_lock lock(mutex_);
-    const std::uint64_t expectedGeneration = generation_;
     completedCondition_.wait(lock, [&]() noexcept {
         if (stopRequested_ || generation_ != expectedGeneration) {
             return true;

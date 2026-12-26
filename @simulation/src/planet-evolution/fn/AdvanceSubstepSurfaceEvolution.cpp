@@ -16,7 +16,7 @@ namespace derivean::simulation::planetEvolution::detail {
 std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
-    PlanetStepResult& resultInOut) {
+    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
     SubstepSurfaceEvolutionOutput output{};
 
     // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
@@ -39,7 +39,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
-        needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux);
+        needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
+        stepClimateCache);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }

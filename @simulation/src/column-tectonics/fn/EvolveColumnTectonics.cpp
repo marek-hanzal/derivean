@@ -72,11 +72,24 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     double remainingDurationSeconds = durationSeconds;
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
-        // 1. Evaluate Archimedes negative-buoyancy slab pull & channel hinge viscous drag on mature oceanic trenches
-        //    (deferring trench flexural slabPullForce*/Direction* writes until Picard & transport complete cleanly).
+        // 1. Refresh Archimedes negative-buoyancy slab loads; skip the redundant pre-Picard trench-force pass when a
+        //    committed plate velocity already exists, because solveThinViscousSheetPlateVelocityInto warm-seeds trench
+        //    pull and hinge drag directly from the committed velocity and yield surface.
+        bool hasCommittedPlateVelocity = false;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (columns.plateVelocityEastMetersPerSecond[cellIndex] != 0.0 ||
+                columns.plateVelocityNorthMetersPerSecond[cellIndex] != 0.0) {
+                hasCommittedPlateVelocity = true;
+                break;
+            }
+        }
         double subcycleMaximumSlabLoad = 0.0;
-        detail::evaluateSlabPullForces(columns, slabPullForcesNewtons, subcycleMaximumSlabLoad, workQueue, {},
-                                       &slabDragStiffnessNewtonsSecondsPerMeter, true, {}, &columns, false);
+        if (hasCommittedPlateVelocity) {
+            subcycleMaximumSlabLoad = detail::recomputeColumnSlabPullBuoyancyLoads(columns, workQueue);
+        } else {
+            detail::evaluateSlabPullForces(columns, slabPullForcesNewtons, subcycleMaximumSlabLoad, workQueue, {},
+                                           &slabDragStiffnessNewtonsSecondsPerMeter, true, {}, &columns, false);
+        }
         summary.maximumSlabPullLoadKilogramsPerSquareMeter =
             std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, subcycleMaximumSlabLoad);
 
@@ -86,8 +99,14 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         //    L-stability always holds without period-2 gravity-current ringing).
         const double stabilizationStepSeconds =
             std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds);
-        solveThinViscousSheetPlateVelocityInto(columns, slabPullForcesNewtons, velocityOutput, stabilizationStepSeconds,
-                                               workQueue, true, slabDragStiffnessNewtonsSecondsPerMeter);
+        const std::span<const core::Vector3Double> initialSlabPullSpan =
+            hasCommittedPlateVelocity ? std::span<const core::Vector3Double>{}
+                                      : std::span<const core::Vector3Double>(slabPullForcesNewtons);
+        const std::span<const double> initialSlabDragSpan =
+            hasCommittedPlateVelocity ? std::span<const double>{}
+                                      : std::span<const double>(slabDragStiffnessNewtonsSecondsPerMeter);
+        solveThinViscousSheetPlateVelocityInto(columns, initialSlabPullSpan, velocityOutput, stabilizationStepSeconds,
+                                               workQueue, true, initialSlabDragSpan, subcycle > 0U);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);

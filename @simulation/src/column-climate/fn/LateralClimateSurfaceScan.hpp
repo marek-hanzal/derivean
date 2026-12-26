@@ -3,6 +3,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
+#include "column-climate/schema/LateralClimateSurfaceScan.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -20,16 +21,6 @@
 
 namespace derivean::simulation::columnClimate::detail {
 
-struct LateralClimateSurfaceScan {
-    std::vector<double> waterDepthMeters;
-    std::vector<double> surfaceBoundaryHeightMeters;
-    double seaLevelReferenceMeters = 0.0;
-    double surfaceLiquidWaterAreaFraction = 0.0;
-    double meanLiquidWaterTemperatureKelvin = 288.0;
-    double boilingThresholdKelvin = 0.0;
-    bool hasCondensedSurfaceWater = false;
-};
-
 struct SurfaceScanChunkTotals {
     double totalAreaSquareMeters = 0.0;
     double liquidWaterAreaSquareMeters = 0.0;
@@ -38,10 +29,10 @@ struct SurfaceScanChunkTotals {
     double weightedOceanSurfaceElevation = 0.0;
 };
 
-[[nodiscard]] inline LateralClimateSurfaceScan scanLateralClimateSurfaceState(
-    const planetColumns::PlanetColumns& columns, bool atmosphereActive, double meanSurfaceTemperatureKelvin,
-    double totalSpatialSurfaceWaterMassKilograms, core::WorkQueue* workQueue) {
-    LateralClimateSurfaceScan scan{};
+inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumns& columns, bool atmosphereActive,
+                                               double meanSurfaceTemperatureKelvin,
+                                               double totalSpatialSurfaceWaterMassKilograms,
+                                               LateralClimateSurfaceScan& scan, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::size_t cellCount = columns.columnCount();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -123,6 +114,14 @@ struct SurfaceScanChunkTotals {
         liquidArea > 0.0 ? (world::combined(weightedLiquidTemperatureSum) / liquidArea) : meanSurfaceTemperatureKelvin;
     scan.seaLevelReferenceMeters =
         deepOceanSolidAngle > 0.0 ? (world::combined(weightedOceanLevelSum) / deepOceanSolidAngle) : 0.0;
+}
+
+[[nodiscard]] inline LateralClimateSurfaceScan scanLateralClimateSurfaceState(
+    const planetColumns::PlanetColumns& columns, bool atmosphereActive, double meanSurfaceTemperatureKelvin,
+    double totalSpatialSurfaceWaterMassKilograms, core::WorkQueue* workQueue) {
+    LateralClimateSurfaceScan scan{};
+    scanLateralClimateSurfaceStateInto(columns, atmosphereActive, meanSurfaceTemperatureKelvin,
+                                       totalSpatialSurfaceWaterMassKilograms, scan, workQueue);
     return scan;
 }
 

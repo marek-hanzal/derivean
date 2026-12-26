@@ -70,8 +70,11 @@ namespace derivean::engine::surfaceExplorer::detail {
     const bool hasCrustAge = columns.crustAgeSeconds.size() == cellCount;
     const bool hasPrecipitation =
         reliefInOut.processFields.drainage.grossPrecipitationMetersPerSecond.size() == cellCount;
-    const bool hasAtmosphere = reliefInOut.processFields.hasAtmosphere;
-    const bool hasSurfaceHydrosphere = reliefInOut.processFields.hasSurfaceHydrosphere;
+    const bool hasAtmosphere = reliefInOut.processFields.valid ? reliefInOut.processFields.hasAtmosphere
+                                                               : (columns.parameters.enableAtmosphere &&
+                                                                  columns.atmosphere.surfacePressurePascals > 0.0);
+    const bool hasSurfaceHydrosphere = reliefInOut.processFields.valid ? reliefInOut.processFields.hasSurfaceHydrosphere
+                                                                       : reliefInOut.hasAuthoritativeSurfaceWater;
     const double surfacePressurePascals = columns.atmosphere.surfacePressurePascals;
     const double moltenPercolationOnset =
         std::max(0.0, simulation::planetColumns::crustMeltPercolationThreshold - 0.02);

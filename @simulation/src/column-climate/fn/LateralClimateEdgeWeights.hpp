@@ -6,6 +6,7 @@
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
+#include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -27,16 +28,15 @@ struct LateralClimateEdgeTransportWeights {
     std::vector<double> oceanAdvectionWattsPerKelvin;
 };
 
-[[nodiscard]] inline LateralClimateEdgeTransportWeights prepareLateralClimateEdgeTransportWeights(
+inline void prepareLateralClimateEdgeTransportWeightsInto(
     const planetColumns::PlanetColumns& columns, const VoronoiDualEdgeTopology& dualTopology,
     const TwoDimensionalSurfaceWindField& surfaceWindField, const PlanetaryOceanCirculationField& oceanCirculationField,
     const LateralClimateSurfaceScan& surfaceScan, bool atmosphereActive, double specificHeatAirJoulesPerKilogramKelvin,
-    core::WorkQueue* workQueue) {
+    LateralClimateEdgeTransportWeights& weights, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::size_t edgeCount = grid.edges.size();
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
 
-    LateralClimateEdgeTransportWeights weights{};
     weights.atmosphericDiffusionWattsPerKelvin.assign(edgeCount, 0.0);
     weights.atmosphericAdvectionWattsPerKelvin.assign(edgeCount, 0.0);
     weights.oceanDiffusionWattsPerKelvin.assign(edgeCount, 0.0);
@@ -157,7 +157,45 @@ struct LateralClimateEdgeTransportWeights {
                 }
             }
         });
-    return weights;
+}
+
+// Assembles invariant advection-diffusion off-diagonal matrix entries and base transport diagonal once before the
+// Newton loop so inner Newton iterations only refresh the local radiative/geothermal/upwelling diagonal and RHS.
+inline void assembleInvariantLateralHeatMatrixRows(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                   const LateralClimateEdgeTransportWeights& edgeWeights,
+                                                   SparseVoronoiLinearSystem& newtonSystem,
+                                                   std::vector<double>& baseTransportDiagonalOut,
+                                                   std::size_t cellChunkSize, core::WorkQueue* workQueue) {
+    const std::size_t cellCount = grid.totalCellCount;
+    newtonSystem.rows.resize(cellCount);
+    baseTransportDiagonalOut.resize(cellCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                auto& row = newtonSystem.rows[index];
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
+                row.neighborCount = neighborCount;
+                double transportDiagonal = 0.0;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[index][slot];
+                    const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[index][slot]);
+                    const auto& edge = grid.edges[edgeIndex];
+                    const std::uint32_t neighborIndex =
+                        (edge.firstCellIndex == index) ? edge.secondCellIndex : edge.firstCellIndex;
+                    const double totalDiffusion = edgeWeights.atmosphericDiffusionWattsPerKelvin[edgeIndex] +
+                                                  edgeWeights.oceanDiffusionWattsPerKelvin[edgeIndex];
+                    const double outwardAtmosphericAdvection =
+                        sign * edgeWeights.atmosphericAdvectionWattsPerKelvin[edgeIndex];
+                    const double outwardOceanAdvection = sign * edgeWeights.oceanAdvectionWattsPerKelvin[edgeIndex];
+                    transportDiagonal += totalDiffusion + std::max(0.0, outwardAtmosphericAdvection) +
+                                         std::max(0.0, outwardOceanAdvection);
+                    row.neighborCellIndices[slot] = neighborIndex;
+                    row.offDiagonalWeights[slot] = -totalDiffusion + std::min(0.0, outwardAtmosphericAdvection) +
+                                                   std::min(0.0, outwardOceanAdvection);
+                }
+                baseTransportDiagonalOut[index] = transportDiagonal;
+            }
+        });
 }
 
 inline void evaluateEdgeHeatFluxPair(const world::voronoiSphere::VoronoiSphereEdge& edge,

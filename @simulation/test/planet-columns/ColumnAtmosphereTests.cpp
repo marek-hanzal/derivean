@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (1,650 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,656 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -1360,9 +1360,9 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
 
     // Verify 1T == 4T exact full-state bitwise parity across EVERY field of PlanetColumns AND 1 Myr vs 5 Myr
     // step-size convergence ending at exact 4.568 Gyr (4558 Myr -> 4568 Myr).
-    const auto bitwiseVectorEqual = [](const std::vector<double>& left, const std::vector<double>& right) noexcept {
+    const auto bitwiseVectorEqual = [](const auto& left, const auto& right) noexcept {
         return left.size() == right.size() &&
-               (left.empty() || std::memcmp(left.data(), right.data(), left.size() * sizeof(double)) == 0);
+               (left.empty() || std::memcmp(left.data(), right.data(), left.size() * sizeof(left[0])) == 0);
     };
     const auto bitwiseDoubleEqual = [](double left, double right) noexcept {
         return std::memcmp(&left, &right, sizeof(double)) == 0;
@@ -1406,6 +1406,12 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.flexuralDeflectionMeters, right.flexuralDeflectionMeters) &&
                bitwiseVectorEqual(left.elevationMeters, right.elevationMeters) &&
                bitwiseVectorEqual(left.mantleBuoyancyPotentialKelvin, right.mantleBuoyancyPotentialKelvin) &&
+               bitwiseVectorEqual(left.climatePotentialTemperatureWarmStartKelvin,
+                                  right.climatePotentialTemperatureWarmStartKelvin) &&
+               bitwiseVectorEqual(left.oceanStreamfunctionWarmStartCubicMetersPerSecond,
+                                  right.oceanStreamfunctionWarmStartCubicMetersPerSecond) &&
+               bitwiseVectorEqual(left.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter,
+                                  right.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter) &&
                bitwiseVectorEqual(left.mantleVelocityEastMetersPerSecond, right.mantleVelocityEastMetersPerSecond) &&
                bitwiseVectorEqual(left.mantleVelocityNorthMetersPerSecond, right.mantleVelocityNorthMetersPerSecond) &&
                bitwiseVectorEqual(left.plateVelocityEastMetersPerSecond, right.plateVelocityEastMetersPerSecond) &&

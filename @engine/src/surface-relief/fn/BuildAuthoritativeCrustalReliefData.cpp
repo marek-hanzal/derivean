@@ -3,12 +3,14 @@
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/InternalFastOrbitalLiveAlbedo.hpp"
 #include "surface-relief/fn/InternalReliefBufferLifecycle.hpp"
 #include "surface-relief/fn/InternalSolidifiedBasaltRetention.hpp"
 #include "surface-relief/fn/PopulateHydrosphereWindWaveFields.hpp"
@@ -26,10 +28,27 @@
 #include <utility>
 
 namespace derivean::engine::surfaceExplorer {
+namespace {
+
+[[nodiscard]] bool hasAnyCatalogCratersOrFluence(const simulation::crustalImpacts::ImpactCraterCatalog& catalog,
+                                                 std::uint32_t cellCount) noexcept {
+    if (!catalog.macroCraters.empty()) {
+        return true;
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (simulation::crustalImpacts::readCellMaximumActiveFluence(catalog, cellIndex) > 0.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
                                                                    core::WorkQueue* workQueue,
-                                                                   bool buildImpactSpatialIndex) {
+                                                                   bool buildImpactSpatialIndex,
+                                                                   bool includeProcessReliefFields) {
     AuthoritativeCrustalReliefData data{};
     if (!hasValidSurfaceSnapshot(snapshot)) {
         return data;
@@ -169,15 +188,21 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     relief.hasAuthoritativeSurfaceWater = anySurfaceWater;
     relief.hasAuthoritativeSeaIce = anySeaIce;
 
-    const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
-    const bool hasAtmosphere = columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    const simulation::columnClimate::TwoDimensionalSurfaceWindField sharedSurfaceWindField =
-        hasAtmosphere
-            ? simulation::columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false)
-            : simulation::columnClimate::TwoDimensionalSurfaceWindField{};
+    if (includeProcessReliefFields) {
+        const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
+        const bool hasAtmosphere =
+            columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+        const simulation::columnClimate::TwoDimensionalSurfaceWindField sharedSurfaceWindField =
+            hasAtmosphere ? simulation::columnClimate::evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds,
+                                                                                         workQueue, false)
+                          : simulation::columnClimate::TwoDimensionalSurfaceWindField{};
 
-    populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, relief.hydrosphere);
-    populateSurfaceProcessReliefFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, data);
+        populateHydrosphereWindWaveFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue,
+                                          relief.hydrosphere);
+        populateSurfaceProcessReliefFields(snapshot, anySurfaceWater, sharedSurfaceWindField, workQueue, data);
+    } else {
+        detail::populateFastOrbitalLivePlaybackAlbedo(columns, anySurfaceWater, chunkSize, workQueue, relief);
+    }
     relief.hasSolidifiedBasaltCrust =
         detail::populateSolidifiedBasaltCrustWeights(columns, chunkSize, workQueue, relief);
 
@@ -192,6 +217,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             relief.impactSpatialIndex =
                 std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(std::move(spatialIndex));
         }
+        data.hasImpactSpatialIndex = true;
+    } else {
+        data.hasImpactSpatialIndex = !hasAnyCatalogCratersOrFluence(columns.impactCraters, count);
     }
     refreshPlanetarySurfaceReliefBounds(relief);
     return data;

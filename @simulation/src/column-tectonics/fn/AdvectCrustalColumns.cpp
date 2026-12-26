@@ -13,27 +13,28 @@
 namespace derivean::simulation::columnTectonics {
 
 void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
-    scalarGradients.resize(cellCount);
     differentiationWorkspace.resize(cellCount, cellChunkCount);
     if (preparedAdvectionEdges.size() != edgeCount) {
         preparedAdvectionEdges.resize(edgeCount);
         preparedCommitEdges.resize(edgeCount);
         edgeRawTransfers.resize(edgeCount);
-        edgeFaceFabric.resize(edgeCount);
-        edgeFaceDamage.resize(edgeCount);
     }
     if (cellSnapshots.size() != cellCount) {
+        cellAdvectionScalars.resize(cellCount);
+        cellAdvectionGradients.resize(cellCount);
+        cellHasActiveSpreading.resize(cellCount);
         cellSnapshots.resize(cellCount);
+        cellLithologySnapshots.resize(cellCount);
         cellDenudationExcessMeters.resize(cellCount);
         cellDenudationDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellLowerCrustExcessMeters.resize(cellCount);
         cellLowerCrustDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellEffectiveExcessOrogenMeters.resize(cellCount);
-        cellTrappedBasinEnclosureWeight.resize(cellCount);
     }
     if (chunkHasActiveOrogen.size() != cellChunkCount) {
         chunkHasActiveOrogen.resize(cellChunkCount);
         chunkHasSurfaceIron.resize(cellChunkCount);
+        chunkActiveLithologyMask.resize(cellChunkCount);
     }
 }
 
@@ -70,24 +71,30 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColu
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicPotentialFactor = 0.5 * gravity * felsicBuoyancyDensity;
 
-    detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, substepDuration, edgeChunkSize,
-                                         workspace, workQueue);
+    detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
+                                         substepDuration, edgeChunkSize, workspace, workQueue);
 
+    std::uint8_t candidateLithologyMask = 0xFFU;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        const bool hasAnyActiveOrogen = detail::computeCrustalAdvectionFluxesSubstep(
+        const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
             columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
             felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue);
 
-        detail::computeCrustalAdvectionLimitersSubstep(columns, hasAnyActiveOrogen, cellChunkSize, workspace,
-                                                       workQueue);
+        const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+            columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
 
-        detail::commitCrustalAdvectionSubstep(columns, edgeRiftOpeningFactor, cellChunkSize, workspace, workQueue);
+        detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, cellChunkSize,
+                                              workspace, workQueue);
 
         // Sparse differentiation pass (ridge basalt, adiabatic decompression melt, subduction recycling,
         // Rayleigh-Taylor delamination, Archean proto-craton nucleation).
         differentiateCrustalColumnsSubstep(
             columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
             compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut);
+
+        // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
+        // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).
+        candidateLithologyMask = static_cast<std::uint8_t>(globalActiveLithologyMask | lithologyEdificeBit);
     }
 }
 

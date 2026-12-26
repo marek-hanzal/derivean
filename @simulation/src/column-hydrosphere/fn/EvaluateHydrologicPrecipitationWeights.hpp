@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -38,19 +39,20 @@ namespace derivean::simulation::columnHydrosphere::detail {
     std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
     std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
     std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue,
-    double* grossToEvaporationRatioOut = nullptr);
+    double* grossToEvaporationRatioOut = nullptr, std::vector<float>* moistureWarmStartOut = nullptr);
 
 // Distributes totalPrecipitableWaterMassKilograms across cool sub-boiling columns using conservative 2D advective
 // atmospheric moisture transport and dimensionless Budyko P_gross - E_pot aridity closure so arid subtropical and
 // rain-shadow basins remain dry while conserving 100% of H2O mass.
 void distributeAtmosphericPrecipitationMass(
-    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
     std::span<const double> unloadedBedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
     std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
     core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond = 0.0,
-    HydrosphereErosionClimateContext* erosionClimateOut = nullptr);
+    HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere::detail

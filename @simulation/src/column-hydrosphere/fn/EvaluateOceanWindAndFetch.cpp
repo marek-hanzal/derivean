@@ -195,6 +195,12 @@ PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(const planetColum
     return evaluateOceanWindAndFetchInternal(columns, nullptr, elapsedSeconds, false, workQueue);
 }
 
+PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue) {
+    return evaluateOceanWindAndFetchInternal(columns, &surfaceWindField, 0.0, true, workQueue);
+}
+
 PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(const planetColumns::PlanetColumns& columns,
                                                              double elapsedSeconds, core::WorkQueue* workQueue) {
     return evaluateOceanWindAndFetchInternal(columns, nullptr, elapsedSeconds, true, workQueue);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 #include "column-hydrosphere/schema/HydrologicClimateForcingResult.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
@@ -24,12 +25,15 @@ namespace derivean::simulation::columnHydrosphere {
 //    strictly from wet sub-boiling columns (Held & Soden 2006; Trenberth et al. 2007), diffuses moisture over
 //    L_moist = 2,500 km (Trenberth 1998), applies Hadley/Ferrel/Polar belts and zonal orographic uplift/rain shadow
 //    (Roe 2005), and closes dimensionless Budyko (1974) aridity so arid basins stay dry while conserving 100% of H2O.
-// 3. Drains atmosphere.condensedSurfaceWaterMassKilograms into routedColumnWaterMassOut whenever cool columns exist.
+// 3. Drains atmosphere.condensedSurfaceWaterMassKilograms into routedColumnWaterMassOut whenever cool columns exist,
+//    reusing normalized step precipitation weights when applyClimateWeatherCycle is false and stepClimateCache is
+//    valid.
 [[nodiscard]] HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     planetColumns::PlanetColumns& columns, std::span<const double> unloadedBedrockElevationMeters,
     double elapsedSeconds, double durationSeconds, bool applyClimateWeatherCycle,
     std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
     core::WorkQueue* workQueue = nullptr, HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
-    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut = nullptr);
+    columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut = nullptr,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 } // namespace derivean::simulation::columnHydrosphere

@@ -16,13 +16,15 @@ namespace derivean::engine::surfaceExplorer {
 struct AuthoritativeCrustalReliefData {
     PlanetarySurfaceRelief relief{};
     bool hasAnyPartialMelt = false;
+    bool hasImpactSpatialIndex = false;
 };
 
-[[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
-                                                                                 core::WorkQueue* workQueue = nullptr,
-                                                                                 bool buildImpactSpatialIndex = true);
+[[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(
+    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr, bool buildImpactSpatialIndex = true,
+    bool includeProcessReliefFields = true);
 
 [[nodiscard]] std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrustalReliefData(
-    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr, bool requireImpactSpatialIndex = true);
+    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr, bool requireImpactSpatialIndex = true,
+    bool requireFullProcessRelief = true);
 
 } // namespace derivean::engine::surfaceExplorer

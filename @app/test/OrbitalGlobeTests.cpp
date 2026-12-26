@@ -1,7 +1,7 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (757 lines): verifies daylight/flat inspection,
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (1034 lines): verifies daylight/flat inspection,
 // volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, all 20 layers + 5 vectors,
 // Milestone 2 equiangular cubed-sphere LOD tile atlas convergence, transactional rollback, bake-worker invalidation,
-// and adaptive Swisstopo contours on both 3D Globe and 2:1 Flat Map.
+// adaptive Swisstopo contours on both 3D Globe and 2:1 Flat Map, and fast live-playback orbital map upgrade.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -14,20 +14,27 @@
 #include "globe-tiles/service/GlobeTileBakeWorker.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-run/schema/PlanetModel.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet/service/PlanetMapPreparationWorker.hpp"
 #include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
+#include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <stop_token>
 #include <string>
 #include <thread>
+#include <type_traits>
 
 namespace derivean::application::test {
 namespace {
@@ -63,6 +70,267 @@ double sampleMeanLuminance(const SDL_Surface& surface, int startX, int startY, i
         }
     }
     return count > 0U ? (sum / static_cast<double>(count)) : 0.0;
+}
+
+[[nodiscard]] bool verifyFastOrbitalLivePlaybackSurfaceMap() {
+    core::WorkQueue workQueue(4U);
+    bool allPassed = true;
+    for (const std::uint32_t subdivisionLevel : {4U, 5U}) {
+        engine::planetRun::Configuration configuration{};
+        configuration.seed = 42U;
+        configuration.surfaceRefinements = subdivisionLevel;
+        configuration.stepCount = 4568U;
+        configuration.targetStep = 0U;
+        const auto initialized = engine::planetRun::PlanetModel::initialize(configuration, 900U + subdivisionLevel,
+                                                                            std::stop_token{}, workQueue);
+        if (!initialized || !*initialized || !(*initialized)->columns()) {
+            std::fprintf(stderr, "[orbital-globe-test] L%u PlanetModel::initialize failed.\n", subdivisionLevel);
+            return false;
+        }
+        const auto& baseSnapshot = **initialized;
+        auto columns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.columns());
+        columns->revision += 1U;
+        columns->parameters.enableAtmosphere = true;
+        columns->atmosphere.surfacePressurePascals = 101'325.0;
+        columns->atmosphere.scaleHeightMeters = 8'400.0;
+        columns->atmosphere.atmosphericNitrogenMassKilograms = 4.0e18;
+        columns->atmosphere.atmosphericOxygenMassKilograms = 1.15e18;
+        columns->atmosphere.atmosphericCarbonDioxideMassKilograms = 2.0e15;
+        columns->atmosphere.atmosphericWaterVaporMassKilograms = 1.2e16;
+        columns->atmosphere.oxygenPartialPressurePascals = 21'223.0;
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const bool isOcean = direction.coordinateX < 0.25;
+            const double temperature = 290.0 - 42.0 * direction.coordinateY * direction.coordinateY;
+            columns->elevationMeters[cellIndex] = isOcean ? -1'900.0 : 700.0;
+            columns->surfaceTemperatureKelvin[cellIndex] = temperature;
+            columns->crustTemperatureKelvin[cellIndex] = temperature;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->waterMassKilograms[cellIndex] =
+                isOcean ? (1'900.0 * area * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                        : 0.0;
+            columns->coarseSiliciclasticMassKilograms[cellIndex] =
+                isOcean ? 0.0
+                        : (120.0 * area * simulation::planetColumns::coarseSiliciclasticDensityKilogramsPerCubicMeter);
+            columns->vegetationCarbonMassKilograms[cellIndex] = (!isOcean && temperature > 274.0) ? (5.0 * area) : 0.0;
+            columns->impactCraters.cellImpactFluencePerSquareKilometer[cellIndex] = 0.5f;
+        }
+        auto liveSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        liveSample->columns = columns;
+        auto liveSnapshot = std::make_shared<engine::planetRun::Snapshot>(baseSnapshot);
+        liveSnapshot->sample = liveSample;
+
+        // Warm packed topology cache once (persistent across all Deep-Time steps on a given VoronoiSphereGrid).
+        static_cast<void>(render::world::acquirePackedGlobeVoronoiTopology(columns->grid));
+
+        const render::world::PlanetSurfaceMapBuildOptions fastOptions{
+            .buildAllDiagnosticLayers = false,
+            .fastOrbitalLivePlayback = true,
+            .activeOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+            .activeVectorOverlayMode = engine::camera::VectorOverlayMode::None,
+        };
+        const auto fastStart = std::chrono::steady_clock::now();
+        const auto fastMap = render::world::buildPlanetSurfaceMap(*liveSnapshot, &workQueue, fastOptions);
+        const double fastMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fastStart).count();
+
+        // Measure 1-thread Utility-equivalent live bake on a fresh uncached revision.
+        auto serialColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*columns);
+        serialColumns->revision += 1U;
+        auto serialSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*liveSample);
+        serialSample->columns = serialColumns;
+        engine::planetRun::Snapshot serialSnapshot = *liveSnapshot;
+        serialSnapshot.sample = serialSample;
+        const auto fastSerialStart = std::chrono::steady_clock::now();
+        const auto fastSerialMap = render::world::buildPlanetSurfaceMap(serialSnapshot, nullptr, fastOptions);
+        const double fastSerialMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fastSerialStart).count();
+
+        const render::world::PlanetSurfaceMapBuildOptions sedimentFastOptions{
+            .buildAllDiagnosticLayers = false,
+            .fastOrbitalLivePlayback = true,
+            .activeOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::SedimentCover,
+            .activeVectorOverlayMode = engine::camera::VectorOverlayMode::None,
+        };
+        const auto sedimentFastMap = render::world::buildPlanetSurfaceMap(serialSnapshot, nullptr, sedimentFastOptions);
+        const render::world::PlanetSurfaceMapBuildOptions vegetationFastOptions{
+            .buildAllDiagnosticLayers = false,
+            .fastOrbitalLivePlayback = true,
+            .activeOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::VegetationBiomass,
+            .activeVectorOverlayMode = engine::camera::VectorOverlayMode::None,
+        };
+        const auto vegetationFastMap =
+            render::world::buildPlanetSurfaceMap(serialSnapshot, nullptr, vegetationFastOptions);
+
+        const render::world::PlanetSurfaceMapBuildOptions fullLiveOptions{
+            .buildAllDiagnosticLayers = false,
+            .fastOrbitalLivePlayback = false,
+            .activeOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+            .activeVectorOverlayMode = engine::camera::VectorOverlayMode::None,
+        };
+        const auto fullStart = std::chrono::steady_clock::now();
+        const auto upgradedMap = render::world::buildPlanetSurfaceMap(*liveSnapshot, &workQueue, fullLiveOptions);
+        const double fullMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fullStart).count();
+
+        const bool fastMapValid =
+            fastMap != nullptr && fastSerialMap != nullptr && !fastMap->hasFullProcessRelief &&
+            fastMap->authoritativeRelief != nullptr && !fastMap->authoritativeRelief->relief.processFields.valid &&
+            fastMap->authoritativeRelief->relief.impactSpatialIndex == nullptr && sedimentFastMap != nullptr &&
+            !sedimentFastMap->hasFullProcessRelief &&
+            sedimentFastMap->sedimentCoverLayer.colorsAndScalars.size() == cellCount &&
+            sedimentFastMap->sedimentCoverLayer.maximumValue > 100.0 && vegetationFastMap != nullptr &&
+            !vegetationFastMap->hasFullProcessRelief &&
+            vegetationFastMap->vegetationBiomassLayer.colorsAndScalars.size() == cellCount &&
+            vegetationFastMap->vegetationBiomassLayer.maximumValue > 4.0 &&
+            !render::world::isPlanetSurfaceMapViewReady(*fastMap,
+                                                        engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+                                                        engine::camera::VectorOverlayMode::None, true) &&
+            !render::world::isPlanetSurfaceMapViewReady(*fastMap,
+                                                        engine::camera::OrbitalDiagnosticOverlayMode::Precipitation,
+                                                        engine::camera::VectorOverlayMode::None, false);
+        const bool upgradeValid = upgradedMap != nullptr && upgradedMap->hasFullProcessRelief &&
+                                  upgradedMap->authoritativeRelief != nullptr &&
+                                  upgradedMap->authoritativeRelief.get() != fastMap->authoritativeRelief.get() &&
+                                  upgradedMap->authoritativeRelief->relief.processFields.valid &&
+                                  upgradedMap->authoritativeRelief->relief.impactSpatialIndex != nullptr;
+
+        // Verify PlanetMapPreparationWorker live-playback isolation (no 400 ms silent upgrade), explicit POI revision
+        // carry-forward, immediate pause upgrade, and cancelAndReset + waitForExact deadlock freedom.
+        bool workerUpgradeValid = true;
+        if (subdivisionLevel == 4U) {
+            PlanetMapPreparationWorker worker;
+            const auto serialSnapshotShared = std::make_shared<const engine::planetRun::Snapshot>(serialSnapshot);
+            worker.requestLatest(serialSnapshot.runIdentity, serialColumns->revision, configuration.seed,
+                                 serialSnapshotShared, fastOptions);
+            const auto waitCompletedRevision =
+                [&](std::uint64_t expectedRevision, std::uint64_t& publicationSerialOut,
+                    std::uint64_t& pointOfInterestRevisionOut,
+                    std::shared_ptr<const render::world::PlanetSurfaceMap>& mapOut,
+                    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut) {
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    while (std::chrono::steady_clock::now() < deadline) {
+                        std::uint64_t polledRevision = 0U;
+                        if (worker.pollCompleted(serialSnapshot.runIdentity, polledRevision, publicationSerialOut,
+                                                 mapOut, catalogOut, pointOfInterestRevisionOut) &&
+                            polledRevision == expectedRevision && !worker.isWorkInFlight()) {
+                            return true;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    }
+                    return false;
+                };
+
+            std::shared_ptr<const render::world::PlanetSurfaceMap> workerFastMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> workerFastCatalog;
+            std::uint64_t fastPublicationSerial = 0U;
+            std::uint64_t fastPointOfInterestRevision = 999U;
+            const bool fastCompleted =
+                waitCompletedRevision(serialColumns->revision, fastPublicationSerial, fastPointOfInterestRevision,
+                                      workerFastMap, workerFastCatalog);
+
+            // Sleep > 450 ms after a fast live-playback request: worker must NOT silently upgrade to full relief.
+            std::this_thread::sleep_for(std::chrono::milliseconds(480));
+            std::uint64_t afterIdleRevision = 0U;
+            std::uint64_t afterIdleSerial = 0U;
+            std::uint64_t afterIdlePointOfInterestRevision = 999U;
+            std::shared_ptr<const render::world::PlanetSurfaceMap> afterIdleMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> afterIdleCatalog;
+            const bool stillPolled =
+                worker.pollCompleted(serialSnapshot.runIdentity, afterIdleRevision, afterIdleSerial, afterIdleMap,
+                                     afterIdleCatalog, afterIdlePointOfInterestRevision);
+            const bool noSilentUpgradeAfterIdle =
+                fastCompleted && stillPolled && !worker.isWorkInFlight() &&
+                !worker.hasCompletedNewerThan(serialSnapshot.runIdentity, serialColumns->revision,
+                                              fastPublicationSerial, true) &&
+                afterIdleRevision == serialColumns->revision && afterIdleSerial == fastPublicationSerial &&
+                afterIdlePointOfInterestRevision == 0U && afterIdleMap != nullptr &&
+                !afterIdleMap->hasFullProcessRelief && !afterIdleMap->allDiagnosticLayersBuilt;
+
+            std::shared_ptr<const render::world::PlanetSurfaceMap> workerPausedMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> workerPausedCatalog;
+            std::uint64_t pausedPublicationSerial = 0U;
+            const render::world::PlanetSurfaceMapBuildOptions pausedOptions{
+                .buildAllDiagnosticLayers = true,
+                .fastOrbitalLivePlayback = false,
+                .activeOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+                .activeVectorOverlayMode = engine::camera::VectorOverlayMode::None,
+            };
+            worker.waitForExact(serialSnapshot.runIdentity, serialColumns->revision, configuration.seed,
+                                serialSnapshotShared, workerPausedMap, workerPausedCatalog, &pausedPublicationSerial,
+                                pausedOptions);
+            std::uint64_t pausedRevisionCheck = 0U;
+            std::uint64_t pausedSerialCheck = 0U;
+            std::uint64_t pausedPointOfInterestRevision = 0U;
+            std::shared_ptr<const render::world::PlanetSurfaceMap> pausedPolledMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pausedPolledCatalog;
+            const bool pausedPolled =
+                worker.pollCompleted(serialSnapshot.runIdentity, pausedRevisionCheck, pausedSerialCheck,
+                                     pausedPolledMap, pausedPolledCatalog, pausedPointOfInterestRevision);
+
+            // Carry-forward POI check: a subsequent fast live step at revision + 1 must preserve the older POI
+            // revision rather than stamping revision + 1 onto the carried-forward catalog.
+            auto nextLiveColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*serialColumns);
+            nextLiveColumns->revision += 1U;
+            auto nextLiveSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*serialSample);
+            nextLiveSample->columns = nextLiveColumns;
+            auto nextLiveSnapshot = std::make_shared<engine::planetRun::Snapshot>(serialSnapshot);
+            nextLiveSnapshot->sample = nextLiveSample;
+            worker.requestLatest(serialSnapshot.runIdentity, nextLiveColumns->revision, configuration.seed,
+                                 nextLiveSnapshot, fastOptions);
+            std::uint64_t carriedSerial = 0U;
+            std::uint64_t carriedPointOfInterestRevision = 0U;
+            std::shared_ptr<const render::world::PlanetSurfaceMap> carriedMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> carriedCatalog;
+            const bool carriedCompleted = waitCompletedRevision(
+                nextLiveColumns->revision, carriedSerial, carriedPointOfInterestRevision, carriedMap, carriedCatalog);
+            const bool carriedPointOfInterestRevisionValid =
+                carriedCompleted && carriedMap != nullptr && !carriedMap->hasFullProcessRelief &&
+                carriedCatalog == workerPausedCatalog && carriedPointOfInterestRevision == serialColumns->revision;
+
+            // Cancel-and-reset concurrency test: cancelling while a primary full build is in flight and immediately
+            // calling waitForExact on the exact same (runIdentity, revision) must never deadlock.
+            bool cancelResetDeadlockFree = true;
+            for (std::uint64_t attempt = 0U; attempt < 4U; ++attempt) {
+                auto raceColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*serialColumns);
+                raceColumns->revision += 10U + attempt;
+                auto raceSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*serialSample);
+                raceSample->columns = raceColumns;
+                auto raceSnapshot = std::make_shared<engine::planetRun::Snapshot>(serialSnapshot);
+                raceSnapshot->sample = raceSample;
+                worker.requestLatest(serialSnapshot.runIdentity, raceColumns->revision, configuration.seed,
+                                     raceSnapshot, pausedOptions);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                worker.cancelAndReset();
+                std::shared_ptr<const render::world::PlanetSurfaceMap> recoveredMap;
+                std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> recoveredCatalog;
+                std::uint64_t recoveredSerial = 0U;
+                worker.waitForExact(serialSnapshot.runIdentity, raceColumns->revision, configuration.seed, raceSnapshot,
+                                    recoveredMap, recoveredCatalog, &recoveredSerial, pausedOptions);
+                cancelResetDeadlockFree &= (recoveredMap != nullptr && recoveredMap->hasFullProcessRelief &&
+                                            recoveredMap->allDiagnosticLayersBuilt && recoveredCatalog != nullptr);
+            }
+
+            workerUpgradeValid = noSilentUpgradeAfterIdle && pausedPolled &&
+                                 pausedPointOfInterestRevision == serialColumns->revision && workerFastMap != nullptr &&
+                                 !workerFastMap->hasFullProcessRelief && workerPausedMap != nullptr &&
+                                 workerPausedMap->hasFullProcessRelief && workerPausedMap->allDiagnosticLayersBuilt &&
+                                 workerPausedCatalog != nullptr && pausedPublicationSerial > fastPublicationSerial &&
+                                 carriedPointOfInterestRevisionValid && cancelResetDeadlockFree;
+        }
+
+        const double speedupRatio = fullMilliseconds / std::max(fastMilliseconds, 1.0e-3);
+        std::printf("[live-surface-map-bench] L%u (%u cells) full(4T)=%.2f ms fast(4T)=%.2f ms fast(1T)=%.2f ms "
+                    "speedup=%.1fx valid=%d upgrade=%d worker=%d\n",
+                    subdivisionLevel, cellCount, fullMilliseconds, fastMilliseconds, fastSerialMilliseconds,
+                    speedupRatio, fastMapValid ? 1 : 0, upgradeValid ? 1 : 0, workerUpgradeValid ? 1 : 0);
+        allPassed &= fastMapValid && upgradeValid && workerUpgradeValid &&
+                     (fastMilliseconds * 5.0 < fullMilliseconds) && (fastMilliseconds < 15.0);
+    }
+    return allPassed;
 }
 
 } // namespace
@@ -692,6 +960,13 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                     render::world::GlobeTileSelectionRequest rootRequest{};
                     rootRequest.flatMapEnabled = true;
                     rootRequest.maximumDesiredTiles = render::world::globeTileCubeFaceCount;
+                    // Verify live-stepping full-relief overlay maps (allDiagnosticLayersBuilt == false, e.g.
+                    // Precipitation/Aridity during playback) never wake GlobeTileBakeWorker.
+                    render::world::PlanetSurfaceMap livePartialLayerMap = continentalSurfaceMap;
+                    livePartialLayerMap.allDiagnosticLayersBuilt = false;
+                    const bool livePartialSkipped =
+                        !rollbackAtlas.stageFrameUpdates(&livePartialLayerMap, rootRequest) &&
+                        !rollbackAtlas.hasPendingTiles();
                     (void)rollbackAtlas.stageFrameUpdates(&continentalSurfaceMap, rootRequest);
                     rollbackAtlas.waitForPendingTiles();
                     const bool stagedBatch = rollbackAtlas.stageFrameUpdates(&continentalSurfaceMap, rootRequest);
@@ -712,8 +987,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                         }
                     }
                     rollbackAtlas.finishSubmission(copyPassSubmitted);
-                    atlasRollbackVerified = stagedBatch && notReadyAfterRollback && restagedBatch &&
-                                            copyPassSubmitted && rollbackAtlas.isReady() &&
+                    atlasRollbackVerified = livePartialSkipped && stagedBatch && notReadyAfterRollback &&
+                                            restagedBatch && copyPassSubmitted && rollbackAtlas.isReady() &&
                                             !rollbackAtlas.hasPendingTiles();
                     rollbackAtlas.release();
                 }
@@ -747,6 +1022,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                       (deepFlatContourDifferingPixels >= 250U) && (zoomedElevationGlobe != nullptr) &&
                       atlasRollbackVerified && bakeWorkerGenerationVerified;
         }
+
+        passed &= verifyFastOrbitalLivePlaybackSurfaceMap();
 
         scene.releaseRenderResources();
     }

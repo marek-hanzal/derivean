@@ -3,8 +3,6 @@
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
-#include <hwy/highway.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -44,26 +42,24 @@ inline void dispatchBlockSmootherChunks(std::size_t cellCount, core::WorkQueue* 
 inline void computeBlockRowProduct(std::size_t cell, const Block2x2Float* diagonals, const std::uint32_t* rowOffsets,
                                    const std::uint32_t* neighbors, const Block2x2Float* offDiagonals,
                                    const float* solutionData, float& productEastOut, float& productNorthOut) noexcept {
-    const hwy::HWY_NAMESPACE::FixedTag<float, 4> float4Tag;
-    const hwy::HWY_NAMESPACE::FixedTag<float, 2> float2Tag;
-    const auto selfHalf = hwy::HWY_NAMESPACE::LoadU(float2Tag, solutionData + cell * 2U);
-    const auto selfVelocity = hwy::HWY_NAMESPACE::Combine(float4Tag, selfHalf, selfHalf);
-    auto accumulator =
-        hwy::HWY_NAMESPACE::Mul(hwy::HWY_NAMESPACE::LoadU(float4Tag, diagonals[cell].data()), selfVelocity);
+    const float selfEast = solutionData[cell * 2U];
+    const float selfNorth = solutionData[cell * 2U + 1U];
+    const Block2x2Float& diagonal = diagonals[cell];
+    float productEast = diagonal[0] * selfEast + diagonal[1] * selfNorth;
+    float productNorth = diagonal[2] * selfEast + diagonal[3] * selfNorth;
 
     const std::uint32_t begin = rowOffsets[cell];
     const std::uint32_t end = rowOffsets[cell + 1U];
     for (std::uint32_t slot = begin; slot < end; ++slot) {
-        const auto neighborHalf =
-            hwy::HWY_NAMESPACE::LoadU(float2Tag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
-        const auto neighborVelocity = hwy::HWY_NAMESPACE::Combine(float4Tag, neighborHalf, neighborHalf);
-        accumulator = hwy::HWY_NAMESPACE::MulAdd(hwy::HWY_NAMESPACE::LoadU(float4Tag, offDiagonals[slot].data()),
-                                                 neighborVelocity, accumulator);
+        const std::size_t neighborOffset = static_cast<std::size_t>(neighbors[slot]) * 2U;
+        const float neighborEast = solutionData[neighborOffset];
+        const float neighborNorth = solutionData[neighborOffset + 1U];
+        const Block2x2Float& block = offDiagonals[slot];
+        productEast += block[0] * neighborEast + block[1] * neighborNorth;
+        productNorth += block[2] * neighborEast + block[3] * neighborNorth;
     }
-    // Register-only pairwise lane sum: lane 0 = a0 + a1 (east), lane 2 = a2 + a3 (north), zero stack stall.
-    const auto pairSummed = hwy::HWY_NAMESPACE::Add(accumulator, hwy::HWY_NAMESPACE::Reverse2(float4Tag, accumulator));
-    productEastOut = hwy::HWY_NAMESPACE::ExtractLane(pairSummed, 0);
-    productNorthOut = hwy::HWY_NAMESPACE::ExtractLane(pairSummed, 2);
+    productEastOut = productEast;
+    productNorthOut = productNorth;
 }
 
 inline void computeDampedBlockJacobiCellUpdate(std::size_t cell, const Block2x2Float* diagonals,

@@ -2,7 +2,9 @@
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -27,8 +29,46 @@ namespace derivean::simulation::columnTectonics {
 // (Cloos 1993; Ito & Kennedy 1971; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
 //   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L + (rho_ecl - rho_m)*H_b_ecl
 //                   - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
-[[nodiscard]] double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(const planetColumns::PlanetColumns& columns,
-                                                                          std::uint32_t columnIndex) noexcept;
+[[nodiscard]] inline double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(
+    const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double thermalExpansionCoefficient = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
+    const double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
+    const double coolingContrast =
+        std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
+    const double thermalExcessLoad =
+        0.5 * mantleDensity * thermalExpansionCoefficient * coolingContrast * lithosphereThickness;
+    // Cloos (1993, GSA Bull. 105:715-737, Table 1 & Fig. 4): normal <= 7 km oceanic MORB crust subducts past 60 km and
+    // transforms to dense eclogite, whereas excess overthickened plateau/arc basalt (> 7 km) stays positively buoyant
+    // at shallow trench depths and resists whole-plate subduction.
+    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
+    const double subductableOceanicBasaltMeters = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
+    const double excessPlateauBasaltMeters = std::max(0.0, basaltThickness - subductableOceanicBasaltMeters);
+    const double eclogitizedFraction = computeEclogitizationMaturityFraction(lithosphereThickness);
+    const double buoyantBasaltThickness =
+        subductableOceanicBasaltMeters * (1.0 - eclogitizedFraction) + excessPlateauBasaltMeters;
+    const double eclogitizedBasaltThickness = subductableOceanicBasaltMeters * eclogitizedFraction;
+    const double basaltBuoyancy =
+        (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) * buoyantBasaltThickness;
+    const double eclogiteExcessLoad =
+        std::max(0.0, thermodynamics::eclogiteEquationOfState.referenceDensityKilogramsPerCubicMeter - mantleDensity) *
+        eclogitizedBasaltThickness;
+    const double felsicBuoyancy = (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
+                                  columns.felsicThicknessMeters[columnIndex];
+    const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
+    double ironExcessLoad = 0.0;
+    if (surfaceIronMass > 0.0) {
+        const double area = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
+        const double ironThickness =
+            surfaceIronMass / (planetColumns::referenceIronDensityKilogramsPerCubicMeter * area);
+        ironExcessLoad =
+            std::max(0.0, planetColumns::referenceIronDensityKilogramsPerCubicMeter - mantleDensity) * ironThickness;
+    }
+    const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
+                                columns.cratonicKeelThicknessMeters[columnIndex];
+    return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad + ironExcessLoad - basaltBuoyancy - felsicBuoyancy -
+                             keelBuoyancy);
+}
 
 namespace detail {
 
@@ -42,6 +82,10 @@ namespace detail {
                                                          const core::Vector3Double& mantleVelocitySecond,
                                                          const core::Vector3Double& outwardTangentFromFirst,
                                                          const core::Vector3Double& outwardTangentFromSecond) noexcept;
+
+// Recomputes authoritative per-column negative slab buoyancy loads [kg/m^2] in place and returns the global maximum.
+[[nodiscard]] double recomputeColumnSlabPullBuoyancyLoads(planetColumns::PlanetColumns& columns,
+                                                          core::WorkQueue* workQueue = nullptr);
 
 // Internal read-only-capable subduction pull and channel hinge-drag evaluator for zero-mutation mid-Picard refresh.
 void evaluateSlabPullForces(

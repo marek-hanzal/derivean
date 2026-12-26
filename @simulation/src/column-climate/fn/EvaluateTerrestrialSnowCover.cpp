@@ -25,12 +25,11 @@ struct AlbedoChunkTotals {
 
 } // namespace
 
-double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(const planetColumns::PlanetColumns& columns,
-                                                     std::span<const double> latitudeInsolationFactors,
-                                                     bool atmosphereActive,
-                                                     double totalSpatialSurfaceWaterMassKilograms,
-                                                     std::vector<double>& terrestrialSnowCoverFractionOut,
-                                                     core::WorkQueue* workQueue) {
+double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
+    const planetColumns::PlanetColumns& columns, std::span<const double> latitudeInsolationFactors,
+    bool atmosphereActive, double totalSpatialSurfaceWaterMassKilograms,
+    std::vector<double>& terrestrialSnowCoverFractionOut, core::WorkQueue* workQueue,
+    LateralClimateSurfaceScan* surfaceScanOut, double precomputedMeanSurfaceTemperatureKelvin) {
     if (!columns.grid || columns.columnCount() == 0U) {
         terrestrialSnowCoverFractionOut.clear();
         return 0.0;
@@ -43,10 +42,15 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(const planetColumns::Planet
         (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     terrestrialSnowCoverFractionOut.assign(cellCount, 0.0);
 
-    const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, activeWorkQueue);
-    const auto surfaceScan = detail::scanLateralClimateSurfaceState(
-        columns, atmosphereActive, meanSurfaceTemperature, totalSpatialSurfaceWaterMassKilograms, activeWorkQueue);
+    const double meanSurfaceTemperature =
+        (precomputedMeanSurfaceTemperatureKelvin > 0.0 && std::isfinite(precomputedMeanSurfaceTemperatureKelvin))
+            ? precomputedMeanSurfaceTemperatureKelvin
+            : planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
+                                                           columns.surfaceTemperatureKelvin, 288.0, activeWorkQueue);
+    thread_local LateralClimateSurfaceScan scratchSurfaceScan{};
+    LateralClimateSurfaceScan& surfaceScan = surfaceScanOut != nullptr ? *surfaceScanOut : scratchSurfaceScan;
+    detail::scanLateralClimateSurfaceStateInto(columns, atmosphereActive, meanSurfaceTemperature,
+                                               totalSpatialSurfaceWaterMassKilograms, surfaceScan, activeWorkQueue);
     const double surfacePressurePascals =
         atmosphereActive ? std::max(0.0, columns.atmosphere.surfacePressurePascals) : 0.0;
     const double pressureActivation =

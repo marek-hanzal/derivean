@@ -20,9 +20,9 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::uint32_t* incidentNeighbors = compactGeometry.cellIncidentNeighbors.data();
-    const std::uint8_t* incidentReverseSlots = compactGeometry.cellIncidentReverseSlots.data();
     const std::uint8_t* baseFlagsPointer = workspace.cellBaseActivityFlags.data();
     const std::uint8_t* hasArcPointer = workspace.cellHasOverridingArc.data();
+    const double* incomingArcMassPointer = workspace.cellIncomingArcMass.data();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
@@ -34,37 +34,25 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
                 const std::uint8_t baseFlag = baseFlagsPointer[selfCell];
+                const double incomingArcMass = hasAnyActiveArc ? incomingArcMassPointer[selfCell] : 0.0;
+                if (baseFlag == 0U && !(incomingArcMass > 0.0)) {
+                    continue;
+                }
 
                 CellDifferentiationCommitInputs commitInputs{};
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[selfCell];
                 const std::size_t baseSlot = cellIndex * 6U;
 
-                // Gather finalized incoming overriding arc shares FIRST so local anatexis shares the same remaining
-                // magmatic ceiling capacity without double-counting receiverCapacity.
-                if (hasAnyActiveArc) {
-                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        const std::uint32_t sender = incidentNeighbors[baseSlot + slot];
-                        if (hasArcPointer[sender] == 0U) {
-                            continue;
-                        }
-                        const std::uint8_t reverseSlot = incidentReverseSlots[baseSlot + slot];
-                        const double rawShare = workspace.cellRawOverridingShare[sender][reverseSlot];
-                        if (!(rawShare > 0.0)) {
-                            continue;
-                        }
-                        const double share = rawShare * workspace.cellIncomingArcLimiter[selfCell];
-                        if (share > 0.0) {
-                            // Credit overriding-plate volcanic arc felsic magma with hot mantle-wedge magmatic
-                            // enthalpy (drawn conservatively from receiver's mantle reservoir: deltaCrustE +
-                            // deltaMantleE == 0 identically) rather than cold ~400 K subducted slab crust enthalpy.
-                            const double magmaticArcEnergyJoules = share * workspace.cellMantleSpecificEnergy[selfCell];
-                            commitInputs.incomingArcFelsicMassKilograms += share;
-                            commitInputs.felsicChangeKilograms += share;
-                            commitInputs.mantleChangeKilograms -= share;
-                            commitInputs.crustEnergyChangeJoules += magmaticArcEnergyJoules;
-                            commitInputs.mantleEnergyChangeJoules -= magmaticArcEnergyJoules;
-                        }
-                    }
+                // Apply pre-summed limited incoming overriding arc mass FIRST so local anatexis shares the remaining
+                // magmatic ceiling capacity without scanning 6 incident neighbors on inactive columns.
+                if (incomingArcMass > 0.0) {
+                    const double magmaticArcEnergyJoules =
+                        incomingArcMass * workspace.cellMantleSpecificEnergy[selfCell];
+                    commitInputs.incomingArcFelsicMassKilograms = incomingArcMass;
+                    commitInputs.felsicChangeKilograms = incomingArcMass;
+                    commitInputs.mantleChangeKilograms = -incomingArcMass;
+                    commitInputs.crustEnergyChangeJoules = magmaticArcEnergyJoules;
+                    commitInputs.mantleEnergyChangeJoules = -magmaticArcEnergyJoules;
                 }
 
                 if (baseFlag != 0U) {

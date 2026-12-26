@@ -14,6 +14,11 @@ namespace derivean::simulation::columnHydrosphere {
 // resolve with zero cancellation, zero cycles, and bitwise determinism. When allowedCellMask is non-empty, cells with
 // allowedCellMask[cellIndex] == 0U (e.g. molten or superheated boiling pits) are excluded from holding or routing
 // liquid water while preserving unloadedElevationMeters for planetary isostatic datum closure.
+// Populates treeOut in place using thread-local build scratch buffers to avoid per-step heap allocation churn.
+void buildDepressionMergeTreeInto(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                  std::span<const double> unloadedBedrockElevationMeters,
+                                  std::span<const std::uint8_t> allowedCellMask, DepressionMergeTree& treeOut);
+
 [[nodiscard]] DepressionMergeTree buildDepressionMergeTree(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                            std::span<const double> unloadedBedrockElevationMeters,
                                                            std::span<const std::uint8_t> allowedCellMask = {});

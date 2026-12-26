@@ -64,7 +64,8 @@ void packTangentBlockMultigridEntries(const world::voronoiSphere::VoronoiSphereG
                                                  std::span<const double> edgeDamageForCoarsePlates,
                                                  bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner,
                                                  bool rebuildPreconditionerTopology, std::size_t chunkCount,
-                                                 MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue);
+                                                 MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue,
+                                                 std::uint32_t minimumRigidPlateMultigridSubdivisionLevel = 5U);
 
 [[nodiscard]] MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t maximumIterations, double relativeTolerance,

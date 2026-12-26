@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-fracture/schema/RigidPlateBoundaryEdge.hpp"
 #include "column-fracture/schema/RigidPlateMultigridLevel.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 
@@ -15,14 +16,20 @@ struct RigidPlateMultigridHierarchy {
     std::vector<std::uint32_t> fineCellToFirstLevelAggregate;
     std::vector<std::uint32_t> firstLevelChildOffsets;
     std::vector<std::uint32_t> firstLevelChildCells;
+    std::vector<std::uint32_t> firstLevelBoundaryEdgeOffsets;
+    std::vector<RigidPlateBoundaryEdge> firstLevelBoundaryEdges;
     std::vector<RigidPlateMultigridLevel> coarseLevels;
     sphericalMultigrid::DenseCholeskyFactor coarsestCholesky;
+    bool hasZeroStiffnessBoundaryEdge = false;
     bool hasCoarsestCholesky = false;
     bool isValid = false;
 
     void reset() noexcept {
         fineCellCount = 0U;
         coarseLevels.clear();
+        firstLevelBoundaryEdgeOffsets.clear();
+        firstLevelBoundaryEdges.clear();
+        hasZeroStiffnessBoundaryEdge = false;
         hasCoarsestCholesky = false;
         isValid = false;
     }

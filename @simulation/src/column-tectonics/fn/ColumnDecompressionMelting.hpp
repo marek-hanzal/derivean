@@ -1,12 +1,11 @@
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/ColumnDecompressionMeltingInternal.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
-#include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace derivean::simulation::columnTectonics {
@@ -48,22 +47,22 @@ namespace derivean::simulation::columnTectonics {
     if (!(depthMeters > 0.0) || !(surfaceGravityMetersPerSecondSquared > 0.0)) {
         return 0.0;
     }
-    const double felsicColumn = std::min(depthMeters, std::max(0.0, felsicThicknessMeters));
-    const double remainingAfterFelsic = std::max(0.0, depthMeters - felsicColumn);
-    const double basaltColumn = std::min(remainingAfterFelsic, std::max(0.0, basaltThicknessMeters));
-    const double mantleColumn = std::max(0.0, remainingAfterFelsic - basaltColumn);
-    const double columnMassPerArea = felsicColumn * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter +
-                                     basaltColumn * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
-                                     mantleColumn * planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    return columnMassPerArea * surfaceGravityMetersPerSecondSquared;
+    return detail::evaluateLithostaticPressureAndGradient(depthMeters, std::max(0.0, felsicThicknessMeters),
+                                                          std::max(0.0, basaltThicknessMeters),
+                                                          surfaceGravityMetersPerSecondSquared)
+        .first;
+}
+
+[[nodiscard]] inline double computeMaximumDecompressionSearchDepthMeters(
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    return std::min(1'500'000.0,
+                    decompressionMeltMaximumPressurePascals /
+                        (mantleEquation.referenceDensityKilogramsPerCubicMeter * surfaceGravityMetersPerSecondSquared));
 }
 
 // Local anhydrous peridotite adiabatic decompression melt column thickness [m] (McKenzie & Bickle 1988; White &
-// McKenzie 1995; Katz, Spiegelman & Langmuir 2003 Table 2 via catalog forsteriteEquationOfState; Stolper, Walker,
-// Hager & Hays 1981 3.5 GPa basalt-melt neutral buoyancy): integrates partial melt fraction
-// F(z) = min(F_cpx_max, (T_ad(z) - T_sol(P(z))) / ((T_liq(P(z)) - T_sol(P(z))) + L/c_p)) strictly over the
-// super-solidus upwelling interval [H_lid, min(z_sol, z_3.5GPa)]. Returns exact 0.0 m whenever T_ad(H_lid) <=
-// T_sol(P(H_lid)) (sub-solidus).
+// McKenzie 1995; Katz, Spiegelman & Langmuir 2003; Stolper, Walker, Hager & Hays 1981 3.5 GPa neutral buoyancy).
 [[nodiscard]] inline double computeAdiabaticDecompressionMeltMeters(
     double mantlePotentialTemperatureKelvin, double effectiveThermalLidMeters, double basaltThicknessMeters,
     double felsicThicknessMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
@@ -71,132 +70,134 @@ namespace derivean::simulation::columnTectonics {
         !(effectiveThermalLidMeters >= 0.0)) {
         return 0.0;
     }
-
     const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    const double maximumSearchDepthMeters =
+        computeMaximumDecompressionSearchDepthMeters(surfaceGravityMetersPerSecondSquared);
+    if (!(effectiveThermalLidMeters < maximumSearchDepthMeters)) {
+        return 0.0;
+    }
     const double adiabatExponentPerMeter =
         (mantleEquation.thermalExpansionCoefficientPerKelvin * surfaceGravityMetersPerSecondSquared) /
         mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
-    const double latentTemperatureShiftKelvin =
-        mantleEquation.latentHeatOfFusionJoulesPerKilogram / mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
-
-    const auto evaluateTemperatureDifferenceKelvin = [&](double depthMeters) noexcept -> double {
-        const double pressurePascals = computeLithostaticPressurePascals(
-            depthMeters, basaltThicknessMeters, felsicThicknessMeters, surfaceGravityMetersPerSecondSquared);
-        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(mantleEquation, pressurePascals);
-        const double adiabaticKelvin =
-            mantlePotentialTemperatureKelvin * std::exp(adiabatExponentPerMeter * depthMeters);
-        return solidusKelvin - adiabaticKelvin;
-    };
-
-    // Strict local solidus check at the base of the thermal lithospheric lid (zero sub-solidus melting).
-    const double lowValueStart = evaluateTemperatureDifferenceKelvin(effectiveThermalLidMeters);
-    if (!(lowValueStart < 0.0)) {
+    const auto& solidus = mantleEquation.solidus;
+    const double inversePressureScale = 1.0 / solidus.pressureScalePascals;
+    const double clampedFelsic = std::max(0.0, felsicThicknessMeters);
+    const double clampedBasalt = std::max(0.0, basaltThicknessMeters);
+    const double logRatio = std::log(mantlePotentialTemperatureKelvin / solidus.referenceTemperatureKelvin);
+    const double lidPressure =
+        detail::evaluateLithostaticPressureAndGradient(effectiveThermalLidMeters, clampedFelsic, clampedBasalt,
+                                                       surfaceGravityMetersPerSecondSquared)
+            .first;
+    const double lidLogCurve = solidus.exponent * std::log1p(lidPressure * inversePressureScale) -
+                               adiabatExponentPerMeter * effectiveThermalLidMeters;
+    if (!(lidLogCurve < logRatio)) {
         return 0.0;
     }
-
-    // Basalt-melt neutral-buoyancy pressure ceiling (3.5 GPa, ~108 km on Earth; Stolper, Walker, Hager & Hays 1981),
-    // scaled automatically by local planetary gravity.
-    const double maximumSearchDepthMeters = std::min(
-        1'500'000.0, std::max(effectiveThermalLidMeters, decompressionMeltMaximumPressurePascals /
-                                                             (mantleEquation.referenceDensityKilogramsPerCubicMeter *
-                                                              surfaceGravityMetersPerSecondSquared)));
-
-    double solidusDepthMeters = maximumSearchDepthMeters;
-    const double highValueStart = evaluateTemperatureDifferenceKelvin(maximumSearchDepthMeters);
-    if (highValueStart > 0.0) {
-        // Safeguarded Illinois / secant-bisection root finder on the smooth monotonic solidus-adiabat crossing:
-        // reaches < 1e-2 m precision in ~5-6 evaluations instead of 24 bisections.
-        double lowDepth = effectiveThermalLidMeters;
-        double highDepth = maximumSearchDepthMeters;
-        double lowValue = lowValueStart;
-        double highValue = highValueStart;
-        for (int iteration = 0; iteration < 16; ++iteration) {
-            if ((highDepth - lowDepth) <= 1.0e-2) {
-                break;
-            }
-            const double spanValue = highValue - lowValue;
-            double candidate = 0.5 * (lowDepth + highDepth);
-            if (spanValue > 1.0e-12) {
-                const double secantDepth = lowDepth - lowValue * ((highDepth - lowDepth) / spanValue);
-                const double margin = 0.05 * (highDepth - lowDepth);
-                if (secantDepth > lowDepth + margin && secantDepth < highDepth - margin) {
-                    candidate = secantDepth;
-                }
-            }
-            const double candidateValue = evaluateTemperatureDifferenceKelvin(candidate);
-            if (std::abs(candidateValue) <= 1.0e-6) {
-                lowDepth = candidate;
-                highDepth = candidate;
-                break;
-            }
-            if (candidateValue < 0.0) {
-                lowDepth = candidate;
-                lowValue = candidateValue;
-            } else {
-                highDepth = candidate;
-                highValue = candidateValue;
-            }
-        }
-        solidusDepthMeters = 0.5 * (lowDepth + highDepth);
-    }
-
-    const double meltingColumnMeters = solidusDepthMeters - effectiveThermalLidMeters;
-    if (!(meltingColumnMeters > 0.0)) {
+    const double maximumDepthPressure =
+        detail::evaluateLithostaticPressureAndGradient(maximumSearchDepthMeters, clampedFelsic, clampedBasalt,
+                                                       surfaceGravityMetersPerSecondSquared)
+            .first;
+    const double maximumDepthLogCurve = solidus.exponent * std::log1p(maximumDepthPressure * inversePressureScale) -
+                                        adiabatExponentPerMeter * maximumSearchDepthMeters;
+    const double solidusDepthMeters = detail::solveLogSpaceSolidusCrossingDepthMeters(
+        logRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve, clampedFelsic,
+        clampedBasalt, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter);
+    if (!(solidusDepthMeters > effectiveThermalLidMeters)) {
         return 0.0;
     }
-
-    // 3-point Gauss-Legendre quadrature over [effectiveThermalLidMeters, solidusDepthMeters].
-    constexpr double gaussNodeOffset = 0.77459666924148337704; // sqrt(3 / 5)
-    constexpr std::array<double, 3U> gaussNodes{-gaussNodeOffset, 0.0, gaussNodeOffset};
-    constexpr std::array<double, 3U> gaussWeights{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
-
-    const double midpoint = 0.5 * (effectiveThermalLidMeters + solidusDepthMeters);
-    const double halfSpan = 0.5 * meltingColumnMeters;
-    double integratedMeltFractionMeters = 0.0;
-    for (std::size_t nodeIndex = 0U; nodeIndex < 3U; ++nodeIndex) {
-        const double depthMeters = midpoint + halfSpan * gaussNodes[nodeIndex];
-        const double pressurePascals = computeLithostaticPressurePascals(
-            depthMeters, basaltThicknessMeters, felsicThicknessMeters, surfaceGravityMetersPerSecondSquared);
-        const auto [solidusKelvin, liquidusKelvin] =
-            thermodynamics::solidusAndLiquidusTemperaturesKelvin(mantleEquation, pressurePascals);
-        const double adiabaticKelvin =
-            mantlePotentialTemperatureKelvin * std::exp(adiabatExponentPerMeter * depthMeters);
-        const double superSolidusKelvin = std::max(0.0, adiabaticKelvin - solidusKelvin);
-        const double effectiveTemperatureSpan =
-            std::max(1.0, (liquidusKelvin - solidusKelvin) + latentTemperatureShiftKelvin);
-        // Clinopyroxene-out peridotite basaltic melt fertility bound F <= 0.22 (Katz, Spiegelman & Langmuir 2003).
-        const double meltFraction =
-            std::clamp(superSolidusKelvin / effectiveTemperatureSpan, 0.0, maximumMantleBasaltMeltFertilityFraction);
-        integratedMeltFractionMeters += gaussWeights[nodeIndex] * meltFraction;
-    }
-
-    constexpr double mantleToBasaltDensityRatio = planetColumns::referenceMantleDensityKilogramsPerCubicMeter /
-                                                  planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    return mantleToBasaltDensityRatio * halfSpan * integratedMeltFractionMeters;
+    return detail::integrateDecompressionColumnPairMeters(
+        mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, solidusDepthMeters, clampedBasalt,
+        clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U];
 }
 
 // Excess adiabatic decompression mafic melt [m] generated by buoyantly upwelling mantle above the passive ambient
 // convective scatter band (T_baseline = T_ambient + 25 K; Dalton, Langmuir & Gale 2014; Farnetani 1997; White &
-// McKenzie 1995; McKenzie & Bickle 1988). C^0-continuous (piecewise smooth) everywhere, strictly zero when sub-solidus
-// or within the ambient convective band (T_m <= T_baseline), and bounded by
-// maximumDecompressionMeltExcessThicknessMeters.
+// McKenzie 1995; McKenzie & Bickle 1988). C^0-continuous everywhere, strictly zero when sub-solidus or within the
+// ambient convective band (T_m <= T_baseline), and bounded by maximumDecompressionMeltExcessThicknessMeters.
 [[nodiscard]] inline double computeBuoyantDecompressionMeltExcessMeters(
     double mantlePotentialTemperatureKelvin, double ambientReferenceTemperatureKelvin, double effectiveThermalLidMeters,
     double basaltThicknessMeters, double felsicThicknessMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
     const double baselineTemperatureKelvin =
         ambientReferenceTemperatureKelvin + decompressionMeltAmbientScatterBandKelvin;
-    if (!(mantlePotentialTemperatureKelvin > baselineTemperatureKelvin)) {
+    if (!(mantlePotentialTemperatureKelvin > baselineTemperatureKelvin) ||
+        !(surfaceGravityMetersPerSecondSquared > 0.0) || !(effectiveThermalLidMeters >= 0.0)) {
         return 0.0;
     }
-    const double localMeltMeters = computeAdiabaticDecompressionMeltMeters(
-        mantlePotentialTemperatureKelvin, effectiveThermalLidMeters, basaltThicknessMeters, felsicThicknessMeters,
-        surfaceGravityMetersPerSecondSquared);
+    const double maximumSearchDepthMeters =
+        computeMaximumDecompressionSearchDepthMeters(surfaceGravityMetersPerSecondSquared);
+    if (!(effectiveThermalLidMeters < maximumSearchDepthMeters)) {
+        return 0.0;
+    }
+    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    const auto& solidus = mantleEquation.solidus;
+    const double adiabatExponentPerMeter =
+        (mantleEquation.thermalExpansionCoefficientPerKelvin * surfaceGravityMetersPerSecondSquared) /
+        mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double inversePressureScale = 1.0 / solidus.pressureScalePascals;
+    const double inverseReferenceTemperature = 1.0 / solidus.referenceTemperatureKelvin;
+    const double clampedFelsic = std::max(0.0, felsicThicknessMeters);
+    const double clampedBasalt = std::max(0.0, basaltThicknessMeters);
+
+    const double lidPressure =
+        detail::evaluateLithostaticPressureAndGradient(effectiveThermalLidMeters, clampedFelsic, clampedBasalt,
+                                                       surfaceGravityMetersPerSecondSquared)
+            .first;
+    const double lidLogCurve = solidus.exponent * std::log1p(lidPressure * inversePressureScale) -
+                               adiabatExponentPerMeter * effectiveThermalLidMeters;
+    const double localLogRatio = std::log(mantlePotentialTemperatureKelvin * inverseReferenceTemperature);
+    if (!(lidLogCurve < localLogRatio)) {
+        return 0.0;
+    }
+    const double maximumDepthPressure =
+        detail::evaluateLithostaticPressureAndGradient(maximumSearchDepthMeters, clampedFelsic, clampedBasalt,
+                                                       surfaceGravityMetersPerSecondSquared)
+            .first;
+    const double maximumDepthLogCurve = solidus.exponent * std::log1p(maximumDepthPressure * inversePressureScale) -
+                                        adiabatExponentPerMeter * maximumSearchDepthMeters;
+    const double baselineLogRatio =
+        baselineTemperatureKelvin > 0.0 ? std::log(baselineTemperatureKelvin * inverseReferenceTemperature) : -1.0e30;
+
+    if (!(lidLogCurve < baselineLogRatio)) {
+        const double localSolidusDepth = detail::solveLogSpaceSolidusCrossingDepthMeters(
+            localLogRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve,
+            clampedFelsic, clampedBasalt, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter);
+        if (!(localSolidusDepth > effectiveThermalLidMeters)) {
+            return 0.0;
+        }
+        const double localMeltMeters = detail::integrateDecompressionColumnPairMeters(
+            mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, localSolidusDepth, clampedBasalt,
+            clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U];
+        return std::clamp(localMeltMeters, 0.0, maximumDecompressionMeltExcessThicknessMeters);
+    }
+    if (!(maximumDepthLogCurve > baselineLogRatio)) {
+        const auto pairMeltMeters = detail::integrateDecompressionColumnPairMeters(
+            mantlePotentialTemperatureKelvin, baselineTemperatureKelvin, effectiveThermalLidMeters,
+            maximumSearchDepthMeters, clampedBasalt, clampedFelsic, surfaceGravityMetersPerSecondSquared,
+            adiabatExponentPerMeter);
+        return std::clamp(pairMeltMeters[0U] - pairMeltMeters[1U], 0.0, maximumDecompressionMeltExcessThicknessMeters);
+    }
+
+    const double localSolidusDepth = detail::solveLogSpaceSolidusCrossingDepthMeters(
+        localLogRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve,
+        clampedFelsic, clampedBasalt, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter);
+    const double localMeltMeters =
+        localSolidusDepth > effectiveThermalLidMeters
+            ? detail::integrateDecompressionColumnPairMeters(
+                  mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, localSolidusDepth, clampedBasalt,
+                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U]
+            : 0.0;
     if (!(localMeltMeters > 0.0)) {
         return 0.0;
     }
-    const double baselineMeltMeters = computeAdiabaticDecompressionMeltMeters(
-        baselineTemperatureKelvin, effectiveThermalLidMeters, basaltThicknessMeters, felsicThicknessMeters,
-        surfaceGravityMetersPerSecondSquared);
+    const double baselineSolidusDepth = detail::solveLogSpaceSolidusCrossingDepthMeters(
+        baselineLogRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve,
+        clampedFelsic, clampedBasalt, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter);
+    const double baselineMeltMeters =
+        baselineSolidusDepth > effectiveThermalLidMeters
+            ? detail::integrateDecompressionColumnPairMeters(
+                  baselineTemperatureKelvin, 0.0, effectiveThermalLidMeters, baselineSolidusDepth, clampedBasalt,
+                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U]
+            : 0.0;
     return std::clamp(localMeltMeters - baselineMeltMeters, 0.0, maximumDecompressionMeltExcessThicknessMeters);
 }
 

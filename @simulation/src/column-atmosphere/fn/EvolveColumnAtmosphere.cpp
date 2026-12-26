@@ -48,15 +48,12 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
                                            outgassingResult.subductedMantleReturnCarbonDioxideKilograms,
                                            meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin, workQueue);
 
-    // 4 & 5. Pre-escape coupled Dalton H2O/silicate phase equilibration so weathering and space escape act on exact
-    //        self-consistent gas phases and buffered surface temperature.
-    detail::runCoupledSurfacePhaseClosure(columns, workingSurface, summary, gravityMetersPerSecondSquared, workQueue,
-                                          outgassingResult.stepCarbonDioxideSupplyKilograms, 4);
-
-    // 6. Coupled carbonate-silicate weathering thermostat & 7. Secular atmospheric escape to space.
-    // Space escape may withdraw from spatial surface water columns, so refresh totalSpatialSurfaceWaterMassKilograms
-    // before step 8 whenever escape occurs on a wet planet.
+    // 4-7. When secular weathering and escape are active, close coupled Dalton H2O/silicate vapor phases before
+    //      weathering/escape so both act on self-consistent gas phases and buffered surface temperature. When secular
+    //      weathering/escape are disabled (Strang phase sync), step 8 below performs the single full phase closure.
     if (applySecularWeatheringAndEscape) {
+        detail::runCoupledSurfacePhaseClosure(columns, workingSurface, summary, gravityMetersPerSecondSquared,
+                                              workQueue, outgassingResult.stepCarbonDioxideSupplyKilograms, 4);
         summary.weatheredCarbonDioxideMassKilograms = solveCoupledCarbonateSilicateWeathering(
             columns, workingSurface, interval, outgassingResult.stepCarbonDioxideSupplyKilograms);
         summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, workingSurface, interval, workQueue);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "column-climate/schema/LateralClimateSurfaceScan.hpp"
+
 #include <span>
 
 namespace derivean::simulation::columnClimate {
@@ -16,6 +18,7 @@ struct LateralClimateHeatTransportInputs {
     double totalSpatialSurfaceWaterMassKilograms = 0.0;
     std::span<const double> latitudeInsolationFactors{};
     std::span<const double> precomputedTerrestrialSnowCoverFraction{};
+    const LateralClimateSurfaceScan* precomputedSurfaceScan = nullptr;
     bool atmosphereActive = false;
 };
 

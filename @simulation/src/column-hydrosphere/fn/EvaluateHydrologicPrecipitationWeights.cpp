@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
+#include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -59,16 +60,20 @@ double evaluatePotentialEvaporationMetersPerSecond(double surfaceTemperatureKelv
            std::min(temperaturePhaseFactor, seaIceCoverFactor) * aerodynamicWindFactor;
 }
 
-double computeGrossPrecipitationWeights(
-    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
-    std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
-    std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
-    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue, double* grossToEvaporationRatioOut) {
+double computeGrossPrecipitationWeights(const planetColumns::PlanetColumns& columns,
+                                        const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+                                        std::span<const double> bedrockElevationMeters,
+                                        std::span<const std::uint8_t> subBoilingMask,
+                                        std::span<const double> evaporativeSourceField,
+                                        bool hasSpatialEvaporativeSource, double globalCondensateFlux,
+                                        std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue,
+                                        double* grossToEvaporationRatioOut, std::vector<float>* moistureWarmStartOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double inverseResidenceTime = 1.0 / atmosphericMoistureResidenceTimeSeconds;
 
-    std::vector<double> evaporativeMassFlux(cellCount, 0.0);
+    thread_local std::vector<double> evaporativeMassFlux;
+    evaporativeMassFlux.assign(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (subBoilingMask[cellIndex] == 0U) {
             continue;
@@ -81,6 +86,11 @@ double computeGrossPrecipitationWeights(
 
     const auto moistureTransport = columnClimate::evaluateAdvectiveMoistureTransport(
         columns, surfaceWindField, bedrockElevationMeters, subBoilingMask, evaporativeMassFlux, workQueue);
+    if (moistureWarmStartOut != nullptr &&
+        moistureTransport.columnPrecipitableWaterKilogramsPerSquareMeter.size() == cellCount) {
+        columnClimate::commitFloatWarmStartVector(moistureTransport.columnPrecipitableWaterKilogramsPerSquareMeter,
+                                                  *moistureWarmStartOut, true);
+    }
 
     grossPrecipitationWeightOut.assign(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -106,24 +116,25 @@ double computeGrossPrecipitationWeights(
 }
 
 void distributeAtmosphericPrecipitationMass(
-    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
     std::span<const double> unloadedBedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
     std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
     core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond,
-    HydrosphereErosionClimateContext* erosionClimateOut) {
+    HydrosphereErosionClimateContext* erosionClimateOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double globalCondensateFlux = globalCondensateMassKilograms / std::max(totalSubBoilingArea, 1.0);
 
-    std::vector<double> grossPrecipitationWeight;
+    thread_local std::vector<double> grossPrecipitationWeight;
     double grossToEvaporationRatio = 1.0;
     const double totalGrossWeight = computeGrossPrecipitationWeights(
         columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMask,
         evaporativeFluxKilogramsPerSquareMeter, totalEvaporatedMassKilograms > 0.0, globalCondensateFlux,
-        grossPrecipitationWeight, workQueue, &grossToEvaporationRatio);
+        grossPrecipitationWeight, workQueue, &grossToEvaporationRatio,
+        &columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter);
     if (erosionClimateOut != nullptr && steadyPrecipitationVolumeRateCubicMetersPerSecond > 0.0 &&
         totalSubBoilingArea > 0.0) {
         const double recycledSteadyGrossVolumeRate =
@@ -137,6 +148,7 @@ void distributeAtmosphericPrecipitationMass(
         erosionClimateOut->equilibriumSnowIceFraction.assign(cellCount, 0.0F);
         erosionClimateOut->equilibriumGlacierFraction.assign(cellCount, 0.0F);
         erosionClimateOut->snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+        erosionClimateOut->surfaceWindField = surfaceWindField;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] == 0U) {
                 continue;
@@ -162,11 +174,23 @@ void distributeAtmosphericPrecipitationMass(
         }
         erosionClimateOut->valid = true;
     }
+    const auto subBoilingSignature = stepClimateCache != nullptr
+                                         ? columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask)
+                                         : columnClimate::ActiveOceanMaskSignature{};
     if (!(totalGrossWeight > 0.0)) {
+        if (stepClimateCache != nullptr) {
+            stepClimateCache->normalizedPrecipitationWeights.assign(cellCount, 0.0);
+            stepClimateCache->precipitationSubBoilingCellCount = subBoilingSignature.activeCellCount;
+            stepClimateCache->precipitationSubBoilingMaskHash = subBoilingSignature.maskHash;
+            stepClimateCache->hasNormalizedPrecipitationWeights = true;
+        }
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] != 0U) {
                 const double share = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0) / totalSubBoilingArea;
                 routedColumnWaterMassInOut[cellIndex] += totalPrecipitableWaterMassKilograms * share;
+                if (stepClimateCache != nullptr) {
+                    stepClimateCache->normalizedPrecipitationWeights[cellIndex] = share;
+                }
             }
         }
         return;
@@ -176,7 +200,8 @@ void distributeAtmosphericPrecipitationMass(
     // sources (0.0 net rain), leaving arid sub-zero basins bone dry while conserving 100% of condensed water mass.
     const bool uniformInsolation = columns.parameters.uniformInsolationControl;
     const double meanPrecipitationFlux = totalPrecipitableWaterMassKilograms / totalSubBoilingArea;
-    std::vector<double> netPrecipitationWeight(cellCount, 0.0);
+    thread_local std::vector<double> netPrecipitationWeight;
+    netPrecipitationWeight.assign(cellCount, 0.0);
     world::CompensatedSum netWeightSum{};
     if (!uniformInsolation && meanPotentialEvaporationMetersPerSecond > 0.0) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -202,10 +227,19 @@ void distributeAtmosphericPrecipitationMass(
     const bool useAridityFilteredWeights = totalNetWeight > 0.0;
     const double denominator = useAridityFilteredWeights ? totalNetWeight : totalGrossWeight;
     const auto& finalWeights = useAridityFilteredWeights ? netPrecipitationWeight : grossPrecipitationWeight;
+    if (stepClimateCache != nullptr) {
+        stepClimateCache->normalizedPrecipitationWeights.assign(cellCount, 0.0);
+        stepClimateCache->precipitationSubBoilingCellCount = subBoilingSignature.activeCellCount;
+        stepClimateCache->precipitationSubBoilingMaskHash = subBoilingSignature.maskHash;
+        stepClimateCache->hasNormalizedPrecipitationWeights = true;
+    }
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (finalWeights[cellIndex] > 0.0) {
-            routedColumnWaterMassInOut[cellIndex] +=
-                totalPrecipitableWaterMassKilograms * (finalWeights[cellIndex] / denominator);
+            const double normalizedWeight = finalWeights[cellIndex] / denominator;
+            routedColumnWaterMassInOut[cellIndex] += totalPrecipitableWaterMassKilograms * normalizedWeight;
+            if (stepClimateCache != nullptr) {
+                stepClimateCache->normalizedPrecipitationWeights[cellIndex] = normalizedWeight;
+            }
         }
     }
 }

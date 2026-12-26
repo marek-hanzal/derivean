@@ -17,12 +17,16 @@
 
 namespace derivean::simulation::columnFracture::detail {
 
-inline constexpr std::uint32_t rigidPlateParallelAggregateThreshold = 3000U;
+inline constexpr std::uint32_t rigidPlateParallelAggregateThreshold = 1024U;
 inline constexpr std::uint32_t rigidPlateFirstLevelAssemblyThreshold = 1024U;
+inline constexpr std::uint32_t rigidPlateParallelProlongationThreshold = 4096U;
 inline constexpr std::uint32_t rigidPlateParallelAggregateChunkSize = 128U;
+inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelChunkSize = 16U;
+inline constexpr double rigidPlateFineSmootherDampingFactor = 0.78;
+inline constexpr double rigidPlateCoarseJacobiDampingFactor = 0.78;
 inline constexpr double rigidPlateStrongConnectionThreshold = 0.20;
 inline constexpr double rigidPlateCoarseStrongConnectionThreshold = 0.05;
-inline constexpr std::uint32_t rigidPlateCoarsestDirectAggregateLimit = 64U;
+inline constexpr std::uint32_t rigidPlateCoarsestDirectAggregateLimit = 36U;
 inline constexpr std::size_t rigidPlateCoarsestDirectDimensionLimit = 384U;
 inline constexpr std::uint32_t rigidPlateMaximumCoarseLevelCount = 6U;
 inline constexpr std::uint32_t rigidPlateCoarseSentinelSlot = 0xFFFFFFFFU;
@@ -124,7 +128,8 @@ inline void accumulateFirstLevelAggregateGalerkin(const world::voronoiSphere::Vo
                                                   std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
                                                   const RigidPlateMultigridHierarchy& hierarchy,
                                                   std::uint32_t aggregateIndex, SymmetricBlock3x3Double& diagonalOut,
-                                                  OnOffDiagonalEdge&& onOffDiagonalEdge) {
+                                                  OnOffDiagonalEdge&& onOffDiagonalEdge,
+                                                  bool* sawZeroStiffnessBoundaryEdge = nullptr) {
     diagonalOut = SymmetricBlock3x3Double{};
     const auto* neighborCounts = grid.cellPolygonVertexCounts.data();
     const auto* incidentEdges = grid.cellIncidentEdgeIndices.data();
@@ -149,6 +154,9 @@ inline void accumulateFirstLevelAggregateGalerkin(const world::voronoiSphere::Vo
             }
             const double stiffness = edgeSpringStiffnessNewtonsPerMeter[edgeIndex];
             if (!(stiffness > 0.0)) {
+                if (sawZeroStiffnessBoundaryEdge != nullptr) {
+                    *sawZeroStiffnessBoundaryEdge = true;
+                }
                 continue;
             }
             const auto& selfTangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
@@ -157,7 +165,7 @@ inline void accumulateFirstLevelAggregateGalerkin(const world::voronoiSphere::Vo
             const core::Vector3Double neighborLever =
                 core::computeCrossProduct(cellDirections[neighborCell], neighborTangent);
             accumulateOuterProduct3x3(diagonalOut, selfLever, selfLever, stiffness);
-            onOffDiagonalEdge(neighborAggregate, selfLever, neighborLever, stiffness);
+            onOffDiagonalEdge(edgeIndex, neighborAggregate, selfLever, neighborLever, stiffness);
         }
     }
 }
@@ -178,6 +186,12 @@ inline void buildChildIndexRanges(std::span<const std::uint32_t> parentByChild, 
         childIndicesOut[writeCursors[parentByChild[childIndex]]++] = childIndex;
     }
 }
+
+[[nodiscard]] bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t coarseAggregateCount,
+                                          RigidPlateMultigridLevel& coarseLevelOut);
+
+[[nodiscard]] bool refreshCoarseRigidPlateLevels(RigidPlateMultigridHierarchy& hierarchyInOut,
+                                                 core::WorkQueue* workQueue);
 
 void finalizeRigidPlateCoarsestFactorAndWorkspace(RigidPlateMultigridHierarchy& hierarchyInOut,
                                                   RigidPlateMultigridWorkspace& workspaceInOut);

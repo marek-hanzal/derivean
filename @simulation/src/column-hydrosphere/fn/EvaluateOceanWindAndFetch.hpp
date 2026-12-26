@@ -18,8 +18,13 @@ namespace derivean::simulation::columnHydrosphere {
 [[nodiscard]] PlanetaryOceanWindWaveField evaluatePlanetaryOceanWindAndFetch(
     const planetColumns::PlanetColumns& columns, double elapsedSeconds, core::WorkQueue* workQueue = nullptr);
 
-// Evaluates surface wind, 48-step upwind Voronoi fetch across all open water, and JONSWAP / Pierson-Moskowitz sea
-// state strictly on coastal open-water cells adjacent to dry land (skipping interior ocean and pack-ice swell).
+// Evaluates 48-step upwind Voronoi fetch across all open water and JONSWAP / Pierson-Moskowitz sea state strictly on
+// coastal open-water cells adjacent to dry land using a precomputed 2D planetary surface wind field.
+[[nodiscard]] PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(
+    const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
+    core::WorkQueue* workQueue = nullptr);
+
+// Convenience overload computing the 2D planetary surface wind field at elapsedSeconds before evaluating coastal waves.
 [[nodiscard]] PlanetaryOceanWindWaveField evaluateCoastalOceanWindAndFetch(const planetColumns::PlanetColumns& columns,
                                                                            double elapsedSeconds,
                                                                            core::WorkQueue* workQueue = nullptr);
