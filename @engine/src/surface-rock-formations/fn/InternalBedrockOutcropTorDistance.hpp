@@ -25,13 +25,12 @@ namespace derivean::engine::surfaceRockFormations::detail {
                                                                     glm::dvec2 strikeAxisChart,
                                                                     std::uint64_t planetSeed) noexcept {
     constexpr double inactiveDistanceMeters = 100.0;
-    constexpr double maximumOutcropHeightMeters = 3.2;
     const double weight = provinceWeights.bedrockOutcropTorWeight;
     if (weight < rockFormationMinimumActiveProvinceWeight) {
         return inactiveDistanceMeters;
     }
     const double targetMaximumHeightMeters =
-        resolveRelativeProvinceTargetHeightMeters(provinceWeights, weight, maximumOutcropHeightMeters);
+        resolveRelativeProvinceTargetHeightMeters(provinceWeights, weight, bedrockOutcropMaximumHeightMeters);
     if (!(targetMaximumHeightMeters > rockFormationMinimumActiveHeightMeters)) {
         return inactiveDistanceMeters;
     }
@@ -45,7 +44,7 @@ namespace derivean::engine::surfaceRockFormations::detail {
                                               planetSeed ^ 0x9B05688C2B3E6C1FULL, 0.02, 0.24, 0.52},
         inactiveDistanceMeters, 0.14, [&](const RockFormationLatticeCellSample& cell) noexcept -> double {
             const double rawTorHeightMeters =
-                std::min(maximumOutcropHeightMeters,
+                std::min(bedrockOutcropMaximumHeightMeters,
                          targetMaximumHeightMeters * (0.45 + 0.55 * hashBitsToUnitDouble(cell.cellHash)));
             const double emergenceFraction = simulation::math::evaluateSmoothStep(0.0, 1.35, rawTorHeightMeters);
             const double emergedHeightMeters = -rockFormationBaseBurialMeters +

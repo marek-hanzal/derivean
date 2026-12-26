@@ -163,7 +163,7 @@ SurfaceDetailHeightField generateSoilLoamTurfDetailField() {
         const float earthCrumbRidges = samplePeriodicRidgedNoise2d(
             normalizedX + warpX * 0.5f, normalizedY + warpY * 0.5f, soilCrumbLow, soilCrumbMiddle, soilCrumbHigh);
         const float microHumus = samplePeriodicGradientNoise2d(humusMicroGrain, normalizedX, normalizedY);
-        const float humusCrevice = smoothstepRange(-0.08f, -0.52f, earthClumpNoise);
+        const float humusCrevice = 1.0f - smoothstepRange(-0.52f, -0.08f, earthClumpNoise);
         const float soilElevation = std::clamp(0.19f + earthClumpNoise * 0.13f + (earthCrumbRidges - 0.5f) * 0.16f +
                                                    microHumus * 0.036f - humusCrevice * 0.06f,
                                                0.04f, 0.38f);

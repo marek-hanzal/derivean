@@ -70,12 +70,18 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         effectiveBaseRingIndex == 0 ? lerp(90.0, 23.0, ringCrossFadeWeight) : 23.0;
 
     float maximumHorizonTangent = -1.0e5;
-    if (effectiveBaseRingIndex == 0 && minimumStartDistanceMeters < 3.0) {
+    float nearRockLightVisibility = 1.0;
+    const float nearRockShadowWeight = 1.0 - smoothstep(0.65, 0.98, ringCrossFadeWeight);
+    if (effectiveBaseRingIndex == 0 && minimumStartDistanceMeters < 3.0 && nearRockShadowWeight > 1.0e-4) {
         bool nearValid = false; float nearSpacingMeters = 0.0;
         const float4 nearSample = sampleHeightAndEmissionClipmap(surfaceLightingClipmap, clipmap, chartMeters + lightChartStepPerMeter * 3.0, 0, nearValid, nearSpacingMeters);
         if (nearValid) {
-            maximumHorizonTangent = max(maximumHorizonTangent, (nearSample.r - surfaceElevationMeters - 1.65) * (1.0 / 3.0));
-            if (maximumHorizonTangent >= fullOcclusionCutoffTangent) return 1.0 - outerFadeWeight;
+            const float nearTangent = (nearSample.r - surfaceElevationMeters - 1.65) * (1.0 / 3.0);
+            const float rawNearVisibility = (minimumShadowTangent > 0.0 && nearTangent <= minimumShadowTangent)
+                ? 1.0
+                : smoothstep(atan(nearTangent) - effectiveAngularRadiusRadians, atan(nearTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+            nearRockLightVisibility = lerp(1.0, rawNearVisibility, nearRockShadowWeight);
+            if (nearRockLightVisibility <= 1.0e-4) return 1.0 - outerFadeWeight;
         }
     }
     for (int stepIndex = 0; stepIndex < maximumHorizonSteps; ++stepIndex) {
@@ -102,22 +108,16 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         }
         const float spacingBiasMeters = min(0.12 * sampledSpacingMeters, 0.08 * stepDistanceMeters);
         const float selfShadowBiasMeters = 0.35 + 0.002 * stepDistanceMeters + spacingBiasMeters;
-        const float horizonTangent =
-            (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) /
-            stepDistanceMeters;
+        const float horizonTangent = (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) / stepDistanceMeters;
         maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
-        if (maximumHorizonTangent >= fullOcclusionCutoffTangent) {
-            return 1.0 - outerFadeWeight;
-        }
+        if (maximumHorizonTangent >= fullOcclusionCutoffTangent) return 1.0 - outerFadeWeight;
         stepDistanceMeters *= 2.5198421;
     }
 
-    const float lightVisibility = (maximumHorizonTangent <= -1.0e4 ||
-                                   (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
+    const float farLightVisibility = (maximumHorizonTangent <= -1.0e4 || (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
         ? 1.0
-        : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians,
-                     atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
-    return lerp(1.0, lightVisibility, outerFadeWeight);
+        : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians, atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+    return lerp(1.0, min(nearRockLightVisibility, farLightVisibility), outerFadeWeight);
 }
 void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLayer, float4 selectedMetrics,
                                            float3 radialUp, float3 surfaceNormal, float normalUpAlignment,

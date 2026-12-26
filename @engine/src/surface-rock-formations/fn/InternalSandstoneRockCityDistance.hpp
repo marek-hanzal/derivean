@@ -1,5 +1,6 @@
 #pragma once
 
+#include "math/fn/Smoothstep.hpp"
 #include "surface-rock-formations/constant/RockFormationConstants.hpp"
 #include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 #include "surface-rock-formations/fn/InternalRockFormationCleavagePrimitives.hpp"
@@ -75,12 +76,15 @@ namespace derivean::engine::surfaceRockFormations::detail {
         }
 
         const double overhangBaseElevation = localFloorElevationMeters + overhangUndersideHeightMeters;
-        if (pillar.roofElevationMeters > overhangBaseElevation + 0.35) {
-            const double capHalfStrikeBlended =
-                pillar.waistHalfStrikeMeters +
-                pillar.overhangStrength * (pillar.capHalfStrikeMeters - pillar.waistHalfStrikeMeters) +
-                strataStepMeters;
-            const double capHalfCrossBlended = pillar.capHalfCrossMeters + strataStepMeters;
+        const double capProtrusionBlend =
+            simulation::math::evaluateSmoothStep(0.15, 0.85, pillar.roofElevationMeters - overhangBaseElevation);
+        if (capProtrusionBlend > 0.0) {
+            const double capHalfStrikeBlended = pillar.waistHalfStrikeMeters +
+                                                pillar.overhangStrength * capProtrusionBlend *
+                                                    (pillar.capHalfStrikeMeters - pillar.waistHalfStrikeMeters) +
+                                                strataStepMeters;
+            const double capHalfCrossBlended =
+                (pillar.capHalfCrossMeters - 0.12 * (1.0 - capProtrusionBlend)) + strataStepMeters;
             const double capHorizontal = evaluateFacetedCleavagePrismDistanceMeters(
                 localStrike, localCross, capHalfStrikeBlended, capHalfCrossBlended, pillar.firstDiagonalCosine,
                 pillar.firstDiagonalSine, pillar.firstDiagonalFraction, pillar.secondDiagonalCosine,
@@ -88,7 +92,9 @@ namespace derivean::engine::surfaceRockFormations::detail {
             const double capVertical =
                 std::max(elevationMeters - pillar.roofElevationMeters, overhangBaseElevation - elevationMeters);
             const double capDistance = smoothMaximumMeters(capHorizontal, capVertical, 0.08);
-            pillarDistance = smoothMinimumMeters(pillarDistance, capDistance, 0.09);
+            const double fusedPillarDistance =
+                smoothMinimumMeters(pillarDistance, capDistance, 0.09 * capProtrusionBlend);
+            pillarDistance += capProtrusionBlend * (fusedPillarDistance - pillarDistance);
         }
 
         minimumDistanceMeters = smoothMinimumMeters(minimumDistanceMeters, pillarDistance, pillarSmoothRadiusMeters);
@@ -108,15 +114,19 @@ namespace derivean::engine::surfaceRockFormations::detail {
         }
         const double archUndersideElevation =
             bridge.archBaseElevationMeters + 4.35 - 0.08 * std::min(localAlong * localAlong, 16.0);
-        if (bridge.deckElevationMeters <= archUndersideElevation + 0.20) {
+        const double bridgeThicknessMeters = bridge.deckElevationMeters - archUndersideElevation;
+        const double bridgeBlend = simulation::math::evaluateSmoothStep(0.10, 0.65, bridgeThicknessMeters);
+        if (bridgeBlend <= 0.0) {
             continue;
         }
         const double bridgeCenterY = 0.5 * (archUndersideElevation + bridge.deckElevationMeters);
-        const double bridgeHalfY = 0.5 * (bridge.deckElevationMeters - archUndersideElevation);
+        const double bridgeHalfY = 0.5 * bridgeThicknessMeters;
         const double bridgeDistance = evaluateRoundedBoxSignedDistanceMeters(
             {localAlong, elevationMeters - bridgeCenterY, localAcross},
             {bridge.halfLengthMeters, bridgeHalfY, bridge.halfWidthMeters}, 0.10);
-        minimumDistanceMeters = smoothMinimumMeters(minimumDistanceMeters, bridgeDistance, bridgeSmoothRadiusMeters);
+        const double fusedBridgeDistance =
+            smoothMinimumMeters(minimumDistanceMeters, bridgeDistance, bridgeSmoothRadiusMeters * bridgeBlend);
+        minimumDistanceMeters += bridgeBlend * (fusedBridgeDistance - minimumDistanceMeters);
     }
     return minimumDistanceMeters;
 }

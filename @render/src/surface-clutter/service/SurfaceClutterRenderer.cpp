@@ -2,8 +2,8 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "planet-surface/fn/SelectVisibleRockFormationTiles.hpp"
 #include "surface-clutter/fn/BuildSurfaceClutterArchetypeAtlas.hpp"
+#include "surface-clutter/fn/ComputeSurfaceClutterRevision.hpp"
 #include "surface-clutter/fn/PackSurfaceClutterGpuInstances.hpp"
 #include "surface-clutter/fn/SelectVisibleSurfaceClutterTiles.hpp"
 #include "surface-clutter/fn/SurfaceClutterGpuPipelineHelpers.hpp"
@@ -102,7 +102,7 @@ bool SurfaceClutterRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
     }
 
     const PlanetarySurfaceRelief& planetary = *relief->planetaryCells;
-    const std::uint64_t planetRevision = computeRockFormationPlanetRevision(*relief, planetary);
+    const std::uint64_t planetRevision = computeSurfaceClutterRevision(*relief);
     if (!hasCachedFrameIdentity_ || cachedPlanetRevision_ != planetRevision || cachedChartUp_ != explorer.up ||
         cachedChartEast_ != explorer.east || cachedRadiusMeters_ != radiusMeters) {
         tileCache_.invalidate();
@@ -125,7 +125,7 @@ bool SurfaceClutterRenderer::prepareAndUpload(SDL_GPUCommandBuffer* commands,
                                                                 : static_cast<std::uint32_t>(requestedTileKeys_.size());
     std::size_t remainingUnbuiltCount = 0U;
     auto residentTiles =
-        tileCache_.requestVisibleTiles(explorer, planetary, radiusMeters, planetRevision, requestedTileKeys_, workQueue,
+        tileCache_.requestVisibleTiles(explorer, *relief, radiusMeters, planetRevision, requestedTileKeys_, workQueue,
                                        buildBudget, &remainingUnbuiltCount);
     pendingProgressiveTileCount_ = remainingUnbuiltCount;
     sortResidentSurfaceClutterTilesCanonical(residentTiles);

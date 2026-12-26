@@ -139,10 +139,15 @@ struct ClutterCandidateEnvironment {
     const double aridLagSignal =
         bareGroundGate * std::max({ariditySignal, 0.72 * exposedBedrock, 0.55 * brittleDamage});
 
-    const bool isLushVegetatedMeadow =
-        vegetationCover > 0.35 && environment.slopeGradient < 0.28 && exposedBedrock < 0.28 && talusCover < 0.18;
-    const bool isDeadFlatPlain =
-        !isLushVegetatedMeadow && environment.slopeGradient < 0.06 && talusCover < 0.15 && exposedBedrock < 0.35;
+    const double meadowSuppressionWeight =
+        simulation::math::evaluateSmoothStep(0.30, 0.52, vegetationCover) *
+        (1.0 - simulation::math::evaluateSmoothStep(0.20, 0.36, environment.slopeGradient)) *
+        (1.0 - simulation::math::evaluateSmoothStep(0.20, 0.42, exposedBedrock)) *
+        (1.0 - simulation::math::evaluateSmoothStep(0.12, 0.32, talusCover));
+    const double flatPlainWeight = (1.0 - meadowSuppressionWeight) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.04, 0.10, environment.slopeGradient)) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.10, 0.26, talusCover)) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.24, 0.48, exposedBedrock));
     const double snowCover = std::clamp(std::max(static_cast<double>(environment.layerStack.snowBlanketFraction),
                                                  static_cast<double>(environment.opticalProperties.snowIceCover)),
                                         0.0, 1.0);
@@ -159,7 +164,7 @@ struct ClutterCandidateEnvironment {
         evaluateSurfaceClutterClusterField(environment.chartPointMeters, environment.planetSeed);
     const double spawnProbability = evaluateClusteredClutterSpawnProbability(
         baseProbability, clusterField, vegetationCover, environment.slopeGradient, exposedBedrock, talusCover,
-        talusSignal, slopeFactor, snowAttenuation, isLushVegetatedMeadow, isDeadFlatPlain, isMacroTier);
+        talusSignal, slopeFactor, snowAttenuation, meadowSuppressionWeight, flatPlainWeight, isMacroTier);
 
     if (sampleUnitInterval(generatorState) >= spawnProbability) {
         return decision;
@@ -168,51 +173,65 @@ struct ClutterCandidateEnvironment {
     const double familyRoll = sampleUnitInterval(generatorState);
     const auto variantOffset =
         static_cast<std::uint32_t>(advanceSplitMix64(generatorState) % surfaceClutterVariantsPerFamily);
+    const double scaleRoll = sampleUnitInterval(generatorState);
     const bool beddedSedimentary =
         environment.layerStack.lithologyFamily == surfaceLithologyFamilySandstoneSedimentary ||
         environment.layerStack.lithologyFamily == surfaceLithologyFamilyLimestoneCarbonate ||
         environment.layerStack.lithologyFamily == surfaceLithologyFamilyShaleFine;
 
-    std::uint32_t familyBase = surfaceClutterTalusBlockBaseArchetype;
-    if (isLushVegetatedMeadow) {
-        familyBase =
-            familyRoll < 0.65 ? surfaceClutterWaterCobbleBaseArchetype : surfaceClutterPebbleClusterBaseArchetype;
-        decision.uniformScaleMeters = isMacroTier ? sampleUniformRange(generatorState, 0.66, 1.15)
-                                                  : sampleUniformRange(generatorState, 0.16, 0.38);
-    } else if (waterCobbleSignal >= talusSignal && waterCobbleSignal >= aridLagSignal) {
+    double cobbleShare = 0.0;
+    double pebbleShare = 0.0;
+    double slabShare = 0.0;
+    double nonMeadowScaleMeters = 0.30;
+    if (waterCobbleSignal >= talusSignal && waterCobbleSignal >= aridLagSignal) {
         if (isMacroTier) {
-            familyBase = (familyRoll < 0.62 || shoreWeight < 0.35) ? surfaceClutterWaterCobbleBaseArchetype
-                                                                   : surfaceClutterCliffSlabBaseArchetype;
-            decision.uniformScaleMeters = sampleUniformRange(generatorState, 0.68, isDeadFlatPlain ? 1.25 : 1.85);
+            slabShare = 0.38 * simulation::math::evaluateSmoothStep(0.25, 0.45, shoreWeight);
+            cobbleShare = 1.0 - slabShare;
+            const double maximumScaleMeters = 1.85 - 0.60 * flatPlainWeight;
+            nonMeadowScaleMeters = 0.68 + (maximumScaleMeters - 0.68) * scaleRoll;
         } else {
-            familyBase =
-                familyRoll < 0.56 ? surfaceClutterWaterCobbleBaseArchetype : surfaceClutterPebbleClusterBaseArchetype;
-            decision.uniformScaleMeters = sampleUniformRange(generatorState, 0.16, 0.44);
+            cobbleShare = 0.56;
+            pebbleShare = 0.44;
+            nonMeadowScaleMeters = 0.16 + (0.44 - 0.16) * scaleRoll;
         }
     } else if (aridLagSignal > talusSignal) {
         if (isMacroTier) {
-            familyBase =
-                familyRoll < 0.58 ? surfaceClutterCliffSlabBaseArchetype : surfaceClutterTalusBlockBaseArchetype;
-            decision.uniformScaleMeters = sampleUniformRange(generatorState, 0.68, isDeadFlatPlain ? 1.35 : 2.05);
+            slabShare = 0.58;
+            const double maximumScaleMeters = 2.05 - 0.70 * flatPlainWeight;
+            nonMeadowScaleMeters = 0.68 + (maximumScaleMeters - 0.68) * scaleRoll;
         } else {
-            familyBase =
-                familyRoll < 0.50 ? surfaceClutterCliffSlabBaseArchetype : surfaceClutterPebbleClusterBaseArchetype;
-            decision.uniformScaleMeters = sampleUniformRange(generatorState, 0.17, 0.45);
+            slabShare = 0.50;
+            pebbleShare = 0.50;
+            nonMeadowScaleMeters = 0.17 + (0.45 - 0.17) * scaleRoll;
         }
     } else {
         if (isMacroTier) {
-            const double slabShare = beddedSedimentary ? 0.48 : 0.30;
-            familyBase =
-                familyRoll < slabShare ? surfaceClutterCliffSlabBaseArchetype : surfaceClutterTalusBlockBaseArchetype;
-            const double sizeDistribution = std::pow(sampleUnitInterval(generatorState), 1.35 - 0.55 * slopeFactor);
-            decision.uniformScaleMeters = 0.72 + (0.65 + 0.35 * slopeFactor) * sizeDistribution * 1.65;
+            slabShare = beddedSedimentary ? 0.48 : 0.30;
+            const double sizeDistribution = std::pow(scaleRoll, 1.35 - 0.55 * slopeFactor);
+            const double rawTalusScaleMeters = 0.72 + (0.65 + 0.35 * slopeFactor) * sizeDistribution * 1.65;
+            nonMeadowScaleMeters = 0.72 + (rawTalusScaleMeters - 0.72) * (1.0 - 0.35 * flatPlainWeight);
         } else {
-            familyBase = familyRoll < 0.46 ? surfaceClutterPebbleClusterBaseArchetype
-                                           : (familyRoll < 0.80 ? surfaceClutterTalusBlockBaseArchetype
-                                                                : surfaceClutterCliffSlabBaseArchetype);
-            decision.uniformScaleMeters = sampleUniformRange(generatorState, 0.18, 0.46);
+            pebbleShare = 0.46;
+            slabShare = 0.20;
+            nonMeadowScaleMeters = 0.18 + (0.46 - 0.18) * scaleRoll;
         }
     }
+
+    const double blendedCobbleShare = cobbleShare + meadowSuppressionWeight * (0.65 - cobbleShare);
+    const double blendedPebbleShare = pebbleShare + meadowSuppressionWeight * (0.35 - pebbleShare);
+    const double blendedSlabShare = slabShare * (1.0 - meadowSuppressionWeight);
+    std::uint32_t familyBase = surfaceClutterTalusBlockBaseArchetype;
+    if (familyRoll < blendedCobbleShare) {
+        familyBase = surfaceClutterWaterCobbleBaseArchetype;
+    } else if (familyRoll < blendedCobbleShare + blendedPebbleShare) {
+        familyBase = surfaceClutterPebbleClusterBaseArchetype;
+    } else if (familyRoll < blendedCobbleShare + blendedPebbleShare + blendedSlabShare) {
+        familyBase = surfaceClutterCliffSlabBaseArchetype;
+    }
+    const double meadowScaleMeters =
+        isMacroTier ? (0.66 + (1.15 - 0.66) * scaleRoll) : (0.16 + (0.38 - 0.16) * scaleRoll);
+    decision.uniformScaleMeters =
+        nonMeadowScaleMeters + meadowSuppressionWeight * (meadowScaleMeters - nonMeadowScaleMeters);
 
     decision.shouldSpawn = true;
     decision.archetypeIndex = static_cast<std::uint8_t>(familyBase + variantOffset);

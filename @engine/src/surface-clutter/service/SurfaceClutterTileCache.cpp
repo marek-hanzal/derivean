@@ -1,5 +1,6 @@
 #include "surface-clutter/service/SurfaceClutterTileCache.hpp"
 
+#include "surface-clutter/fn/ComputeSurfaceClutterRevision.hpp"
 #include "surface-clutter/fn/GenerateSurfaceClutterTile.hpp"
 
 #include <algorithm>
@@ -7,6 +8,15 @@
 #include <utility>
 
 namespace derivean::engine::surfaceClutter {
+namespace {
+
+[[nodiscard]] SurfaceClutterTileKey normalizeSurfaceClutterTileKey(const SurfaceClutterTileKey& key) noexcept {
+    SurfaceClutterTileKey normalized = key;
+    normalized.tier = key.tier > 0U ? surfaceClutterMacroBoulderTier : surfaceClutterNearDetailTier;
+    return normalized;
+}
+
+} // namespace
 
 SurfaceClutterTileCache::SurfaceClutterTileCache(std::size_t maximumResidentTiles)
     : maximumResidentTiles_(std::max<std::size_t>(maximumResidentTiles, 1U)) {
@@ -14,56 +24,106 @@ SurfaceClutterTileCache::SurfaceClutterTileCache(std::size_t maximumResidentTile
 }
 
 void SurfaceClutterTileCache::invalidate() noexcept {
+    const std::lock_guard lock{mutex_};
     entries_.clear();
-    lruOrder_.clear();
+    leastRecentlyUsedEntries_.clear();
+    frameIdentity_.initialized = false;
+    ++frameGeneration_;
+}
+
+std::size_t SurfaceClutterTileCache::residentTileCount() const noexcept {
+    const std::lock_guard lock{mutex_};
+    return entries_.size();
 }
 
 bool SurfaceClutterTileCache::containsTile(const SurfaceClutterTileKey& key, std::uint64_t revision) const noexcept {
-    const auto found = entries_.find(key);
-    return found != entries_.end() && found->second.revision == revision;
+    const SurfaceClutterTileKey normalizedKey = normalizeSurfaceClutterTileKey(key);
+    const std::lock_guard lock{mutex_};
+    const auto found = entries_.find(normalizedKey);
+    return found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr;
 }
 
-void SurfaceClutterTileCache::evictExcessEntries() noexcept {
-    while (entries_.size() > maximumResidentTiles_ && !lruOrder_.empty()) {
-        const SurfaceClutterTileKey evictedKey = lruOrder_.back();
-        lruOrder_.pop_back();
+std::uint64_t SurfaceClutterTileCache::ensureChartFrameLocked(std::uint64_t revision, std::uint64_t planetSeed,
+                                                              const surfaceExplorer::SurfaceExplorer& explorer,
+                                                              double radiusMeters) noexcept {
+    if (!frameIdentity_.matches(revision, planetSeed, explorer, radiusMeters)) {
+        entries_.clear();
+        leastRecentlyUsedEntries_.clear();
+        frameIdentity_ = ChartFrameIdentity{
+            .revision = revision,
+            .planetSeed = planetSeed,
+            .chartUp = explorer.up,
+            .chartEast = explorer.east,
+            .radiusMeters = radiusMeters,
+            .initialized = true,
+        };
+        ++frameGeneration_;
+    }
+    return frameGeneration_;
+}
+
+void SurfaceClutterTileCache::insertLocked(const SurfaceClutterTileKey& normalizedKey, std::uint64_t revision,
+                                           std::shared_ptr<const SurfaceClutterTileData> tileData) {
+    if (const auto existing = entries_.find(normalizedKey); existing != entries_.end()) {
+        existing->second.revision = revision;
+        existing->second.tileData = std::move(tileData);
+        leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
+                                         existing->second.leastRecentlyUsedIterator);
+        return;
+    }
+    leastRecentlyUsedEntries_.push_front(normalizedKey);
+    entries_.emplace(normalizedKey, Entry{
+                                        .key = normalizedKey,
+                                        .revision = revision,
+                                        .tileData = std::move(tileData),
+                                        .leastRecentlyUsedIterator = leastRecentlyUsedEntries_.begin(),
+                                    });
+    evictExcessEntriesLocked();
+}
+
+void SurfaceClutterTileCache::evictExcessEntriesLocked() noexcept {
+    while (entries_.size() > maximumResidentTiles_ && !leastRecentlyUsedEntries_.empty()) {
+        const SurfaceClutterTileKey evictedKey = leastRecentlyUsedEntries_.back();
+        leastRecentlyUsedEntries_.pop_back();
         entries_.erase(evictedKey);
     }
 }
 
 std::shared_ptr<const SurfaceClutterTileData> SurfaceClutterTileCache::acquireTileSynchronously(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const SurfaceClutterTileKey& key) {
-    const std::uint64_t revision = planetary.sourceMatterRevision;
-    if (const auto found = entries_.find(key);
-        found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
-        lruOrder_.splice(lruOrder_.begin(), lruOrder_, found->second.lruIterator);
-        return found->second.tileData;
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
+    const SurfaceClutterTileKey& key) {
+    const SurfaceClutterTileKey normalizedKey = normalizeSurfaceClutterTileKey(key);
+    const std::uint64_t revision = computeSurfaceClutterRevision(relief);
+    const std::uint64_t planetSeed = relief.planetaryCells != nullptr ? relief.planetaryCells->planetSeed : 0U;
+
+    std::uint64_t observedGeneration = 0U;
+    {
+        const std::lock_guard lock{mutex_};
+        observedGeneration = ensureChartFrameLocked(revision, planetSeed, explorer, radiusMeters);
+        if (const auto found = entries_.find(normalizedKey);
+            found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
+            leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
+                                             found->second.leastRecentlyUsedIterator);
+            return found->second.tileData;
+        }
     }
 
-    auto generatedTile =
-        std::make_shared<SurfaceClutterTileData>(generateSurfaceClutterTile(explorer, planetary, radiusMeters, key));
-    if (const auto existing = entries_.find(key); existing != entries_.end()) {
-        existing->second.revision = revision;
-        existing->second.tileData = generatedTile;
-        lruOrder_.splice(lruOrder_.begin(), lruOrder_, existing->second.lruIterator);
-    } else {
-        lruOrder_.push_front(key);
-        entries_.emplace(key, Entry{
-                                  .key = key,
-                                  .revision = revision,
-                                  .tileData = generatedTile,
-                                  .lruIterator = lruOrder_.begin(),
-                              });
-        evictExcessEntries();
+    auto generatedTile = std::make_shared<SurfaceClutterTileData>(
+        generateSurfaceClutterTile(explorer, relief, radiusMeters, normalizedKey));
+    {
+        const std::lock_guard lock{mutex_};
+        if (frameGeneration_ == observedGeneration) {
+            insertLocked(normalizedKey, revision, generatedTile);
+        }
     }
     return generatedTile;
 }
 
 std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCache::requestVisibleTiles(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, std::uint64_t revision, std::span<const SurfaceClutterTileKey> requestedKeys,
-    core::WorkQueue* workQueue, std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut) {
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
+    std::uint64_t revision, std::span<const SurfaceClutterTileKey> requestedKeys, core::WorkQueue* workQueue,
+    std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut) {
+    const std::uint64_t planetSeed = relief.planetaryCells != nullptr ? relief.planetaryCells->planetSeed : 0U;
     std::vector<std::shared_ptr<const SurfaceClutterTileData>> visibleTiles;
     visibleTiles.reserve(requestedKeys.size());
 
@@ -73,22 +133,29 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
     std::unordered_set<SurfaceClutterTileKey, SurfaceClutterTileKeyHash> deduplicatedKeys;
     deduplicatedKeys.reserve(requestedKeys.size());
 
+    std::uint64_t observedGeneration = 0U;
     std::size_t missingTileCount = 0U;
-    for (const SurfaceClutterTileKey& key : requestedKeys) {
-        if (!deduplicatedKeys.insert(key).second) {
-            continue;
-        }
-        if (const auto found = entries_.find(key);
-            found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
-            lruOrder_.splice(lruOrder_.begin(), lruOrder_, found->second.lruIterator);
-            if (!found->second.tileData->empty()) {
-                visibleTiles.push_back(found->second.tileData);
+    {
+        const std::lock_guard lock{mutex_};
+        observedGeneration = ensureChartFrameLocked(revision, planetSeed, explorer, radiusMeters);
+        for (const SurfaceClutterTileKey& rawKey : requestedKeys) {
+            const SurfaceClutterTileKey normalizedKey = normalizeSurfaceClutterTileKey(rawKey);
+            if (!deduplicatedKeys.insert(normalizedKey).second) {
+                continue;
             }
-            continue;
-        }
-        ++missingTileCount;
-        if (pendingBuildKeys.size() < static_cast<std::size_t>(maximumBuildsPerCall)) {
-            pendingBuildKeys.push_back(key);
+            if (const auto found = entries_.find(normalizedKey);
+                found != entries_.end() && found->second.revision == revision && found->second.tileData != nullptr) {
+                leastRecentlyUsedEntries_.splice(leastRecentlyUsedEntries_.begin(), leastRecentlyUsedEntries_,
+                                                 found->second.leastRecentlyUsedIterator);
+                if (!found->second.tileData->empty()) {
+                    visibleTiles.push_back(found->second.tileData);
+                }
+                continue;
+            }
+            ++missingTileCount;
+            if (pendingBuildKeys.size() < static_cast<std::size_t>(maximumBuildsPerCall)) {
+                pendingBuildKeys.push_back(normalizedKey);
+            }
         }
     }
 
@@ -96,7 +163,7 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
         std::vector<std::shared_ptr<const SurfaceClutterTileData>> generatedTiles(pendingBuildKeys.size());
         const auto generateSlot = [&](std::size_t slotIndex) {
             generatedTiles[slotIndex] = std::make_shared<SurfaceClutterTileData>(
-                generateSurfaceClutterTile(explorer, planetary, radiusMeters, pendingBuildKeys[slotIndex]));
+                generateSurfaceClutterTile(explorer, relief, radiusMeters, pendingBuildKeys[slotIndex]));
         };
         if (workQueue != nullptr && pendingBuildKeys.size() >= 2U) {
             workQueue->runBatch(pendingBuildKeys.size(), generateSlot);
@@ -106,27 +173,17 @@ std::vector<std::shared_ptr<const SurfaceClutterTileData>> SurfaceClutterTileCac
             }
         }
 
-        for (std::size_t slotIndex = 0U; slotIndex < pendingBuildKeys.size(); ++slotIndex) {
-            const SurfaceClutterTileKey& builtKey = pendingBuildKeys[slotIndex];
-            const std::shared_ptr<const SurfaceClutterTileData>& builtData = generatedTiles[slotIndex];
-            if (const auto existing = entries_.find(builtKey); existing != entries_.end()) {
-                existing->second.revision = revision;
-                existing->second.tileData = builtData;
-                lruOrder_.splice(lruOrder_.begin(), lruOrder_, existing->second.lruIterator);
-            } else {
-                lruOrder_.push_front(builtKey);
-                entries_.emplace(builtKey, Entry{
-                                               .key = builtKey,
-                                               .revision = revision,
-                                               .tileData = builtData,
-                                               .lruIterator = lruOrder_.begin(),
-                                           });
-            }
-            if (builtData != nullptr && !builtData->empty()) {
-                visibleTiles.push_back(builtData);
+        const std::lock_guard lock{mutex_};
+        if (frameGeneration_ == observedGeneration) {
+            for (std::size_t slotIndex = 0U; slotIndex < pendingBuildKeys.size(); ++slotIndex) {
+                const SurfaceClutterTileKey& builtKey = pendingBuildKeys[slotIndex];
+                const std::shared_ptr<const SurfaceClutterTileData>& builtData = generatedTiles[slotIndex];
+                insertLocked(builtKey, revision, builtData);
+                if (builtData != nullptr && !builtData->empty()) {
+                    visibleTiles.push_back(builtData);
+                }
             }
         }
-        evictExcessEntries();
     }
 
     if (remainingUnbuiltCountOut != nullptr) {

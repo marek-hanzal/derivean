@@ -111,8 +111,8 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
         ramp(280.0, 290.0, surfaceTemperatureKelvin) * ramp(karstMacroSlopeLower, karstMacroSlopeUpper, macroSlope);
     const double karstRelief = std::max({
         ramp(0.28, 0.62, localSlope),
-        ramp(0.28, 0.62, canyonExposure),
-        ramp(0.58, 0.88, exposedBedrock),
+        ramp(karstCanyonExposureLower, karstCanyonExposureUpper, canyonExposure),
+        ramp(karstBedrockExposureLower, karstBedrockExposureUpper, exposedBedrock),
         bareWarmKarstPlateauRelief,
     });
     const double karstSoilSuppression =
@@ -152,8 +152,9 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
         ramp(0.015, 0.055, std::max(macroSlope, reliefSlope)),
         ramp(38'000.0, 48'000.0, static_cast<double>(processSample.crustalThicknessMeters)),
     });
-    const double alpineSteepSlopeGate = ramp(0.45, 0.85, localSlope);
-    const double alpineExposedBedrockGate = ramp(0.45, 0.80, exposedBedrock);
+    const double alpineSteepSlopeGate = ramp(alpineCragSlopeLower, alpineCragSlopeUpper, localSlope);
+    const double alpineExposedBedrockGate =
+        ramp(alpineCragBedrockExposureLower, alpineCragBedrockExposureUpper, exposedBedrock);
     const double alpineReliefContext = std::max({
         highReliefSignal,
         ramp(alpineCragCirqueLowerWeight, alpineCragCirqueUpperWeight, cirqueWallWeight),
@@ -170,8 +171,9 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
     result.alpineCragWeight = alpineDriver * terrestrialUniversalGate * alpineIceBlanketGate * alpineSoilGate;
 
     // 5. Stratified canyon caprock ledges & basalt/fault escarpment walls (strictly steep exposed cliff faces).
-    const double escarpmentSteepSlopeGate = ramp(0.38, 0.75, localSlope);
-    const double escarpmentExposedBedrockGate = ramp(0.45, 0.78, exposedBedrock);
+    const double escarpmentSteepSlopeGate = ramp(escarpmentSlopeLower, escarpmentSlopeUpper, localSlope);
+    const double escarpmentExposedBedrockGate =
+        ramp(escarpmentBedrockExposureLower, escarpmentBedrockExposureUpper, exposedBedrock);
     const double volcanicEdificeSignal =
         std::max(ramp(80.0, 450.0, static_cast<double>(processSample.maficVolcanicEdificeThicknessMeters)),
                  ramp(0.35, 0.75, volcanicConeWeight));
@@ -188,9 +190,10 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
 
     // 6. Sparse grounded bedrock outcrops & low hillslope slabs (bare rocky knolls with low soil, low snow, and
     //    moderate hillslope gradient [0.24, 0.68], capped <= 0.65 as subtle organic rocky accents).
-    const double outcropExposureGate = ramp(0.62, 0.88, exposedBedrock);
+    const double outcropExposureGate = ramp(bedrockOutcropExposureLower, bedrockOutcropExposureUpper, exposedBedrock);
     const double outcropSlopeWindow = ramp(0.24, 0.38, localSlope) * (1.0 - ramp(0.54, 0.68, localSlope));
-    const double lowSoilGate = 1.0 - ramp(0.08, 0.25, soilThicknessMeters);
+    const double lowSoilGate =
+        1.0 - ramp(bedrockOutcropSoilLowerMeters, bedrockOutcropSoilUpperMeters, soilThicknessMeters);
     const double lowSnowGate = 1.0 - ramp(0.18, 0.45, snowIceCover);
     const double nonSteeperRegimeMask =
         1.0 - ramp(0.35, 0.80, std::max(result.alpineCragWeight, result.escarpmentLedgeWeight));
@@ -222,11 +225,9 @@ RockFormationProvinceWeights evaluateRockFormationProvinceWeights(
     const double escarpmentHeight = computeScaledHeight(
         result.escarpmentLedgeWeight, escarpmentMinimumHeightMeters, escarpmentMaximumHeightMeters,
         std::max({canyonExposure, volcanicCalderaWeight, fractureBrecciaWeight, ramp(0.60, 1.15, localSlope)}));
-    constexpr double outcropMinimumHeightMeters = 1.0;
-    constexpr double outcropMaximumHeightMeters = 3.2;
-    const double outcropHeight =
-        computeScaledHeight(result.bedrockOutcropTorWeight, outcropMinimumHeightMeters, outcropMaximumHeightMeters,
-                            0.55 * exposedBedrock + 0.45 * ramp(0.24, 0.68, localSlope));
+    const double outcropHeight = computeScaledHeight(result.bedrockOutcropTorWeight, bedrockOutcropMinimumHeightMeters,
+                                                     bedrockOutcropMaximumHeightMeters,
+                                                     0.55 * exposedBedrock + 0.45 * ramp(0.24, 0.68, localSlope));
     result.maximumFormationHeightMeters = std::min(
         rockFormationMaximumHeightMeters,
         std::max({sandstoneHeight, karstHeight, seaCliffHeight, alpineHeight, escarpmentHeight, outcropHeight}));

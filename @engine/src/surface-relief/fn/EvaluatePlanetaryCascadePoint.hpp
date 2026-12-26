@@ -6,6 +6,7 @@
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
+#include "surface-relief/fn/InternalPlanetaryOverlayLayerStack.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
@@ -176,9 +177,14 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                                           relief.planetSeed, evaluationInOut.elevationMeters,
                                           elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb, filterWidthMeters,
                                           relief.cellLiquidMassFractions);
-        if (!elevationOnly && evaluationInOut.opticalProperties.snowIceCover > 0.0f) {
-            evaluationInOut.matteAlbedoRgb = glm::mix(evaluationInOut.matteAlbedoRgb, preBasaltAlbedo,
-                                                      evaluationInOut.opticalProperties.snowIceCover);
+        if (!elevationOnly) {
+            evaluationInOut.layerStack = applySolidifiedBasaltOverlayToSurfaceMaterialLayerStack(
+                evaluationInOut.layerStack, relief.cellSolidifiedBasaltCrustWeight, *vertexCellIndices,
+                barycentricWeights, preBasaltAlbedo, evaluationInOut.matteAlbedoRgb);
+            if (evaluationInOut.opticalProperties.snowIceCover > 0.0f) {
+                evaluationInOut.matteAlbedoRgb = glm::mix(evaluationInOut.matteAlbedoRgb, preBasaltAlbedo,
+                                                          evaluationInOut.opticalProperties.snowIceCover);
+            }
         }
     }
     if (!appliedCratersDuringProbe) {
@@ -195,6 +201,9 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
     if (!elevationOnly) {
         evaluationInOut.opticalProperties = sanitizeSurfaceOpticalProperties(
             evaluationInOut.opticalProperties, evaluationInOut.effectiveTemperatureKelvin);
+        evaluationInOut.layerStack = finalizePlanetaryOverlaySurfaceMaterialLayerStack(
+            evaluationInOut.layerStack, appliedCratersDuringProbe, evaluationInOut.impactCraterOptical,
+            evaluationInOut.oceanSurfaceDecomposition, evaluationInOut.opticalProperties);
     }
 }
 
@@ -218,24 +227,19 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
 
 [[nodiscard]] inline DualStagePlanetaryPointEvaluation evaluatePlanetarySurfaceDualStagePoint(
     const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
-    const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& /*vertexDamages*/,
-    const std::array<double, 3U>& /*vertexSlopes*/, const std::array<double, 3U>& barycentricWeights,
+    const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& vertexDamages,
+    const std::array<double, 3U>& vertexSlopes, const std::array<double, 3U>& barycentricWeights,
     float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo, PlanetaryCascadeEvaluationMode /*evaluationMode*/,
     bool /*cacheOnlyNonBlocking*/, PlanetaryCascadeTileFootprint* /*footprint*/ = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false,
     double filterWidthMeters = 0.25,
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr) noexcept {
-    auto primary = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
-                                                    fallbackAlbedo);
-    applyPlanetaryCrustCratersAndHydrosphere(relief, direction, nearestCellIndex, barycentricWeights,
-                                             surfaceTemperatureKelvin, regionalImpactCraters, vertexCellIndices,
-                                             elevationOnly, filterWidthMeters, primary, cachedProcessCorners);
-    return DualStagePlanetaryPointEvaluation{
-        .primary = primary,
-        .secondary = primary,
-        .hasDistinctSecondary = false,
-    };
+    const auto primary = evaluatePlanetarySurfacePointWithCascade(
+        relief, direction, nearestCellIndex, vertexElevations, vertexDamages, vertexSlopes, barycentricWeights,
+        surfaceTemperatureKelvin, fallbackAlbedo, nullptr, regionalImpactCraters, vertexCellIndices, elevationOnly,
+        filterWidthMeters, cachedProcessCorners);
+    return {.primary = primary, .secondary = primary, .hasDistinctSecondary = false};
 }
 
 } // namespace derivean::engine::surfaceExplorer

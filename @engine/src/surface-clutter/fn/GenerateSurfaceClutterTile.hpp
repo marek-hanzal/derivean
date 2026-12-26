@@ -4,8 +4,8 @@
 #include "surface-clutter/schema/SurfaceClutterTileData.hpp"
 #include "surface-clutter/schema/SurfaceClutterTileKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SingleDelaunayTriangleRegion.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 
 namespace derivean::engine::surfaceClutter {
 
@@ -14,8 +14,8 @@ namespace derivean::engine::surfaceClutter {
 // Guarantees 22-34% normal-aligned basal burial, zero placement inside active 3D rock formations, deep oceans, molten
 // surfaces, steep > 42 deg walls, or pure sand/glacier sheets, and strict bit-exact determinism from planetSeed.
 [[nodiscard]] SurfaceClutterTileData generateSurfaceClutterTile(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const SurfaceClutterTileKey& tileKey,
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
+    const SurfaceClutterTileKey& tileKey,
     const surfaceExplorer::SingleDelaunayTriangleRegion* sharedSingleTriangle = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters = nullptr);
 

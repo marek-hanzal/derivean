@@ -88,16 +88,8 @@ struct HorizonDirectionStep {
 }
 
 [[nodiscard]] std::array<std::array<HorizonDirectionStep, 8U>, 8U> buildHorizonDirectionTable() noexcept {
-    constexpr std::array<std::array<int, 2U>, 8U> compassDirections{{
-        {1, 0},
-        {-1, 0},
-        {0, 1},
-        {0, -1},
-        {1, 1},
-        {-1, -1},
-        {1, -1},
-        {-1, 1},
-    }};
+    constexpr std::array<std::array<int, 2U>, 8U> compassDirections{
+        {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}}};
     // Softened radius denominator prevents single-texel gradient spikes from drawing dark outlines on gentle slopes.
     constexpr std::array<int, 8U> sampleRadii{1, 2, 3, 5, 8, 12, 17, 24};
     constexpr float distanceSofteningTexels = 0.50f;
@@ -175,6 +167,7 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
             const float bottomMiddle = sampleHeightAt(integerX, integerY + 1);
             const float bottomRight = sampleHeightAt(integerX + 1, integerY + 1);
 
+            // 3x3 Scharr gradient kernel (Scharr 2000; docs/credits.md).
             const float derivativeX = ((3.0f * topRight + 10.0f * middleRight + 3.0f * bottomRight) -
                                        (3.0f * topLeft + 10.0f * middleLeft + 3.0f * bottomLeft)) *
                                       (1.0f / 32.0f);
@@ -198,9 +191,9 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
                 0.125f;
             const float convexity = (centerHeight - meanRingOne) * 0.58f + (centerHeight - meanRingThree) * 0.42f;
             const float ridgeGate = smoothstepRange(-0.010f, 0.014f, convexity);
-            const float edgeWear = std::clamp(std::max(0.0f, convexity) * field.curvatureEdgeWearScale +
-                                                  field.extraEdgeWearValues[texelIndex] * ridgeGate,
-                                              0.0f, 1.0f);
+            const float extraEdgeWear = sanitizeFiniteDetailFloat(field.extraEdgeWearValues[texelIndex], 0.0f);
+            const float edgeWear = std::clamp(
+                std::max(0.0f, convexity) * field.curvatureEdgeWearScale + extraEdgeWear * ridgeGate, 0.0f, 1.0f);
 
             float visibilitySum = 0.0f;
             for (std::size_t directionIndex = 0U; directionIndex < 8U; ++directionIndex) {
@@ -227,20 +220,26 @@ std::vector<BakedSurfaceDetailTexel> computeSurfaceDetailBaseTexels(const Surfac
                 rawHorizonVisibility + multiBounceMidtoneLift * rawHorizonVisibility * (1.0f - rawHorizonVisibility);
             const float bouncedHorizonVisibility =
                 multiBounceAmbientFloor + multiBounceDirectSpan * interreflectedVisibility;
-            const float combinedOcclusion = bouncedHorizonVisibility * field.extraCreviceOcclusionValues[texelIndex];
+            const float combinedOcclusion =
+                bouncedHorizonVisibility *
+                sanitizeFiniteDetailFloat(field.extraCreviceOcclusionValues[texelIndex], 1.0f);
 
-            BakedSurfaceDetailTexel texel{};
-            texel.normalX = scaledSlopeX * inverseNormalLength;
-            texel.normalY = scaledSlopeY * inverseNormalLength;
-            texel.normalZ = inverseNormalLength;
-            texel.height = centerHeight;
-            texel.cavityOcclusion =
-                std::clamp(combinedOcclusion, surfaceDetailCavityOcclusionMinimum, surfaceDetailCavityOcclusionMaximum);
-            texel.albedoModulation = std::clamp(field.albedoModulationValues[texelIndex] - albedoMeanBias, 0.0f, 1.0f);
-            texel.roughnessOffset = std::clamp(field.roughnessOffsetValues[texelIndex], 0.0f, 1.0f);
-            texel.toksvigVariance = 0.0f;
-            texel.edgeWear = edgeWear;
-            baseTexels[texelIndex] = texel;
+            const float sanitizedAlbedo =
+                sanitizeFiniteDetailFloat(field.albedoModulationValues[texelIndex], surfaceDetailNeutralModulation);
+            const float sanitizedRoughness =
+                sanitizeFiniteDetailFloat(field.roughnessOffsetValues[texelIndex], surfaceDetailNeutralModulation);
+            baseTexels[texelIndex] = BakedSurfaceDetailTexel{
+                .normalX = scaledSlopeX * inverseNormalLength,
+                .normalY = scaledSlopeY * inverseNormalLength,
+                .normalZ = inverseNormalLength,
+                .height = centerHeight,
+                .cavityOcclusion = std::clamp(combinedOcclusion, surfaceDetailCavityOcclusionMinimum,
+                                              surfaceDetailCavityOcclusionMaximum),
+                .albedoModulation = std::clamp(sanitizedAlbedo - albedoMeanBias, 0.0f, 1.0f),
+                .roughnessOffset = std::clamp(sanitizedRoughness, 0.0f, 1.0f),
+                .toksvigVariance = 0.0f,
+                .edgeWear = edgeWear,
+            };
         }
     }
     return baseTexels;

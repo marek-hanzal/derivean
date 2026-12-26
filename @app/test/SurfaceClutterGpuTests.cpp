@@ -1,8 +1,7 @@
-// Cohesive GPU contract verification suite for GPU-instanced geological surface clutter (boulders, talus blocks,
-// river cobbles, cliff slabs, and rooted pebble clusters): verifies 32-byte safe-float packing, activation with
-// <= 48 instanced draw batches, visible rendering delta vs bare terrain, high-altitude zero-cost early-out,
-// 360-degree camera-rotation zero GPU upload, failed-submission rollback with pixel-exact recovery, and < 0.75 ms
-// median GPU overhead at 1280x720.
+// Cohesive GPU contract verification suite for GPU-instanced geological surface clutter (558 lines): verifies 32-byte
+// safe-float packing, activation with <= 48 instanced draw batches, visible rendering delta vs bare terrain,
+// high-altitude zero-cost early-out, 360-degree camera-rotation zero GPU upload, failed-submission rollback with
+// pixel-exact recovery, and < 0.75 ms median GPU overhead at 1280x720 across boulders, talus, cobbles, slabs, pebbles.
 #include "GpuContractTests.hpp"
 #include "OffscreenGpuReadbackTarget.hpp"
 #include "SurfaceLightingFixtures.hpp"

@@ -101,23 +101,32 @@ namespace derivean::engine::surfaceRockFormations::detail {
 
             // Projecting angular overhanging caprock shelf above the recessed shale/fracture tier.
             const double shelfBaseElevation = localFloorElevationMeters + 2.85;
-            if (roofElevationMeters > shelfBaseElevation + 0.35) {
+            const double shelfProtrusionBlend =
+                simulation::math::evaluateSmoothStep(0.15, 0.85, roofElevationMeters - shelfBaseElevation);
+            if (shelfProtrusionBlend > 0.0) {
+                const double recessedFraction = 1.0 - shelfProtrusionBlend;
                 const double shelfHorizontal = evaluateFacetedCleavagePrismDistanceMeters(
-                    localStrike, localCross, capHalfStrikeMeters + strataStepMeters,
-                    capHalfCrossMeters + strataStepMeters, firstCosine, firstSine, firstFraction, secondCosine,
-                    secondSine, secondFraction, 0.07);
+                    localStrike, localCross,
+                    capHalfStrikeMeters - 0.45 * recessedFraction * shelfOverhangMeters + strataStepMeters,
+                    capHalfCrossMeters - recessedFraction * shelfOverhangMeters + strataStepMeters, firstCosine,
+                    firstSine, firstFraction, secondCosine, secondSine, secondFraction, 0.07);
                 const double shelfVertical =
                     std::max(elevationMeters - roofElevationMeters, shelfBaseElevation - elevationMeters);
                 const double shelfDistance = smoothMaximumMeters(shelfHorizontal, shelfVertical, 0.07);
-                blockDistance = smoothMinimumMeters(blockDistance, shelfDistance, 0.08);
+                const double fusedBlockDistance =
+                    smoothMinimumMeters(blockDistance, shelfDistance, 0.08 * shelfProtrusionBlend);
+                blockDistance += shelfProtrusionBlend * (fusedBlockDistance - blockDistance);
             }
 
             // Vertical fracture joint cleft cutting across tall escarpment blocks above the root zone.
-            if (rawHeightMeters > 5.5 && hashUnit(0xCAFEBABEULL) < 0.60) {
+            const double crackBlend = simulation::math::evaluateSmoothStep(4.5, 7.0, rawHeightMeters);
+            if (crackBlend > 0.0 && hashUnit(0xCAFEBABEULL) < 0.60) {
                 const double crackDistance = evaluateDihedralJointCrackDistanceMeters(
                     localStrike, localCross, heightAboveFloorMeters, firstCosine, firstSine, 0.42 * capHalfStrikeMeters,
-                    0.16, 1.25);
-                blockDistance = smoothMaximumMeters(blockDistance, -crackDistance, 0.05);
+                    0.16 * crackBlend, 1.25);
+                const double carvedBlockDistance =
+                    smoothMaximumMeters(blockDistance, -crackDistance, 0.05 * crackBlend);
+                blockDistance += crackBlend * (carvedBlockDistance - blockDistance);
             }
 
             return blockDistance;

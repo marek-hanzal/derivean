@@ -43,10 +43,13 @@ namespace derivean::engine::surfaceClutter::detail {
     if (cosine > 0.99999f) {
         return glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
     }
+    if (cosine < -0.99999f) {
+        return glm::quat{0.0f, 1.0f, 0.0f, 0.0f};
+    }
     const glm::vec3 crossAxis = glm::cross(worldUp, unitNormal);
     const float axisLength = glm::length(crossAxis);
     if (axisLength <= 1.0e-6f) {
-        return glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
+        return cosine < 0.0f ? glm::quat{0.0f, 1.0f, 0.0f, 0.0f} : glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
     }
     return glm::angleAxis(std::acos(cosine), crossAxis / axisLength);
 }
@@ -75,8 +78,10 @@ namespace derivean::engine::surfaceClutter::detail {
     const double minimumVerticalBurialMeters = (0.18 * decision.uniformScaleMeters) / std::max(surfaceNormal.y, 0.70);
     const double targetBurialMeters =
         decision.burialFraction * 2.0 * halfHeightMeters + 0.12 * effectiveSlopeGradient * horizontalExtentMeters;
-    const double burialDepthMeters = std::clamp(std::max(targetBurialMeters, minimumVerticalBurialMeters),
-                                                0.18 * decision.uniformScaleMeters, 0.84 * halfHeightMeters);
+    const double minimumBurialMeters = 0.18 * decision.uniformScaleMeters;
+    const double maximumBurialMeters = std::max(minimumBurialMeters, 0.84 * halfHeightMeters);
+    const double burialDepthMeters =
+        std::clamp(std::max(targetBurialMeters, minimumVerticalBurialMeters), minimumBurialMeters, maximumBurialMeters);
     const glm::dvec3 chartPositionMeters = glm::dvec3{chartPointMeters.x, groundElevationMeters, chartPointMeters.y} +
                                            surfaceNormal * (halfHeightMeters - burialDepthMeters);
 

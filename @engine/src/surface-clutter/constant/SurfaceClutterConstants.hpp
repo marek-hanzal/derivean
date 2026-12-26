@@ -25,7 +25,7 @@ inline constexpr std::uint32_t surfaceClutterVariantsPerFamily = 4U;
 inline constexpr std::uint8_t surfaceClutterNearDetailTier = 0U;
 inline constexpr std::uint8_t surfaceClutterMacroBoulderTier = 1U;
 inline constexpr std::array<double, 2U> surfaceClutterTileSizesMeters{16.0, 32.0};
-inline constexpr std::array<double, 2U> surfaceClutterVisibilityRadiiMeters{58.0, 210.0};
+inline constexpr std::array<double, 2U> surfaceClutterVisibilityRadiiMeters{64.0, 216.0};
 inline constexpr std::array<std::uint32_t, 2U> surfaceClutterMaximumInstancesPerTile{72U, 48U};
 
 // Distance thresholds transitioning each clutter instance from LOD0 -> LOD1 -> LOD2 on CPU draw binning.

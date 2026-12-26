@@ -71,7 +71,7 @@ void applyFallbackPlanetaryMagmaOceanCrust(const PlanetarySurfaceRelief& planeta
             sample.opticalProperties, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
             sample.surfaceTemperatureKelvin);
         sample.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
-            sample.layerStack, crust.matteAlbedoRgb, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
+            sample.layerStack, crust.unblendedCrustAlbedoRgb, std::clamp(crust.crustActivityWeight, 0.0f, 1.0f),
             sample.surfaceTemperatureKelvin);
         clearSurfaceSampleOceanWaterState(sample);
         if (sample.impactCraterOptical.active) {
@@ -131,6 +131,7 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         float blendedTemperature = sampleInOut.surfaceTemperatureKelvin;
         float crustActivityWeight = 0.0f;
         glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb;
+        glm::vec3 unblendedCrustAlbedo{0.048f, 0.045f, 0.043f};
         if (applyLocalSurfaceFlowOverlayToSurfaceSample(*relief.localFlow, surfaceDirection, 0.25,
                                                         usePhotometricAreaAverage, sampleInOut, elevationMetersInOut)) {
         } else if (applyMagmaOceanCrustToFlowOverlay(
@@ -142,14 +143,16 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
                        blendedAlbedo, sampleInOut.hasNearbyMoltenFluid, usePhotometricAreaAverage,
                        static_cast<double>(sampleInOut.solidusTemperatureKelvin),
                        static_cast<double>(sampleInOut.liquidusTemperatureKelvin),
-                       static_cast<double>(sampleInOut.meltPercolationThreshold), &crustActivityWeight)) {
+                       static_cast<double>(sampleInOut.meltPercolationThreshold), &crustActivityWeight,
+                       &unblendedCrustAlbedo)) {
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
             sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
                 sampleInOut.opticalProperties, std::clamp(crustActivityWeight, 0.0f, 1.0f), blendedTemperature);
             sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
-                sampleInOut.layerStack, blendedAlbedo, std::clamp(crustActivityWeight, 0.0f, 1.0f), blendedTemperature);
+                sampleInOut.layerStack, unblendedCrustAlbedo, std::clamp(crustActivityWeight, 0.0f, 1.0f),
+                blendedTemperature);
             clearSurfaceSampleOceanWaterState(sampleInOut);
             if (sampleInOut.impactCraterOptical.active) {
                 sampleInOut.impactCraterOptical.overlayBlendWeight = std::clamp(crustActivityWeight, 0.0f, 1.0f);

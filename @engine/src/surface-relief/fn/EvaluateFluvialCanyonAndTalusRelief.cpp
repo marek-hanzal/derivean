@@ -141,7 +141,7 @@ FluvialCanyonSample evaluateFluvialCanyonAndTalusRelief(const FluvialCanyonQuery
                                             channelActivation * rawDepthHead.slope};
             const DualScalar activeDepth{depthHead.value, depthHead.slope * gradient};
 
-            const auto hillslope = evaluateVegetatedHillslopeSmoothingContext(process, 0.0, 0.0, unaggradedWallSlope);
+            const auto hillslope = evaluateVegetatedHillslopeSmoothingContext(process);
             const DualScalar trunkProfile =
                 evaluateValleyProfile(trunkDistance, aridRatio, humid, glacial, hillslope.valleyShoulderRoundingWeight);
             const double tributaryRegimeGate = std::clamp(

@@ -10,6 +10,7 @@ struct MagmaOceanCrustSample {
     glm::vec3 matteAlbedoRgb{0.052f, 0.048f, 0.045f};
     float crustActivityWeight = 0.0f;
     float exposedMagmaFraction = 0.0f;
+    glm::vec3 unblendedCrustAlbedoRgb{0.048f, 0.045f, 0.043f};
 };
 
 } // namespace derivean::engine::surfaceExplorer

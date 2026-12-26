@@ -63,11 +63,11 @@ SurfaceClutterVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint 
     const float instanceEyeDistanceMeters =
         length(projectedInstanceCenterMeters - uniforms.eyeMetersAndRadius.xyz);
 
-    // Smooth horizon scale fade eliminates circular tile-cutoff seams while collapsing faded geometry cleanly.
-    const float nearFadeFactor = 1.0 - smoothstep(38.0, 56.0, instanceEyeDistanceMeters);
-    const float macroFadeFactor = 1.0 - smoothstep(130.0, 200.0, instanceEyeDistanceMeters);
+    // Smooth horizon sink-fade strictly inside guaranteed resident tile reach (Tier 0: 47.03 m, Tier 1: 187.72 m).
+    const float nearFadeFactor = 1.0 - smoothstep(30.0, 45.0, instanceEyeDistanceMeters);
+    const float macroFadeFactor = 1.0 - smoothstep(125.0, 184.0, instanceEyeDistanceMeters);
     const float scaleFadeFactor =
-        lerp(nearFadeFactor, macroFadeFactor, smoothstep(0.45, 0.65, uniformScaleMeters));
+        lerp(nearFadeFactor, macroFadeFactor, smoothstep(0.48, 0.64, uniformScaleMeters));
     const float effectiveScaleMeters = uniformScaleMeters * scaleFadeFactor;
     if (effectiveScaleMeters <= 1.0e-3) {
         SurfaceClutterVertexOutput collapsedOutput;
@@ -82,10 +82,16 @@ SurfaceClutterVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint 
         return collapsedOutput;
     }
 
+    // Scale about a basal contact anchor plus downward sink so fading rocks sink into terrain and never lift at any fade.
     const float3 referenceLocalPositionMeters = localPositionAndBasalContact.xyz * uniformScaleMeters;
+    const float basalAnchorLocalY = -0.35;
+    const float3 anchoredLocalPosition = float3(
+        localPositionAndBasalContact.x * scaleFadeFactor,
+        basalAnchorLocalY + (localPositionAndBasalContact.y - basalAnchorLocalY) * scaleFadeFactor,
+        localPositionAndBasalContact.z * scaleFadeFactor);
     const float basalSinkMeters = (1.0 - scaleFadeFactor) * 0.35 * uniformScaleMeters;
     const float3 scaledLocalPositionMeters =
-        localPositionAndBasalContact.xyz * effectiveScaleMeters - float3(0.0, basalSinkMeters, 0.0);
+        anchoredLocalPosition * uniformScaleMeters - float3(0.0, basalSinkMeters, 0.0);
     const float3 rotatedOffsetChartMeters =
         rotateClutterVectorByQuaternion(orientationQuaternion, scaledLocalPositionMeters);
     const float3 rotatedNormalChartUnit =

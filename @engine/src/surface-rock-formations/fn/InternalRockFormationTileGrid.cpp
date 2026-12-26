@@ -37,6 +37,24 @@ struct BilinearGridStencil {
     template <typename Extractor> [[nodiscard]] float blendFloat(Extractor&& extract) const noexcept {
         return static_cast<float>(blend(extract));
     }
+
+    [[nodiscard]] double blendValidWaterSurfaceElevation() const noexcept {
+        constexpr double validThresholdMeters = -1.0e5;
+        double weightedSum = 0.0;
+        double weightTotal = 0.0;
+        const auto accumulate = [&](const RockFormationColumnNode* corner, double cornerWeight) noexcept {
+            const double waterElevation = corner->provinceWeights.waterSurfaceElevationMeters;
+            if (std::isfinite(waterElevation) && waterElevation > validThresholdMeters) {
+                weightedSum += cornerWeight * waterElevation;
+                weightTotal += cornerWeight;
+            }
+        };
+        accumulate(corner00, weight00);
+        accumulate(corner10, weight10);
+        accumulate(corner01, weight01);
+        accumulate(corner11, weight11);
+        return weightTotal > 1.0e-12 ? (weightedSum / weightTotal) : -1.0e6;
+    }
 };
 
 [[nodiscard]] BilinearGridStencil resolveBilinearStencil(const RockFormationBasalColumnGrid& grid,
@@ -78,8 +96,10 @@ RockFormationBasalColumnGrid sampleRockFormationBasalColumnGrid(
     constexpr double spacingMeters = rockFormationBasalGridSpacingMeters;
     const auto interiorIntervals =
         static_cast<std::uint32_t>(std::llround(rockFormationTileSizeMeters / spacingMeters));
-    const auto borderRings = static_cast<std::uint32_t>(
-        std::max(1.0, std::ceil(std::max(horizontalGhostMarginMeters, spacingMeters) / spacingMeters)));
+    const auto borderRings =
+        static_cast<std::uint32_t>(std::max(1.0, std::ceil((std::max(horizontalGhostMarginMeters, spacingMeters) +
+                                                            rockFormationNormalFiniteDifferenceStepMeters) /
+                                                           spacingMeters)));
     const double borderExtentMeters = static_cast<double>(borderRings) * spacingMeters;
     grid.gridOriginChartMeters = tileOriginChartMeters - glm::dvec2{borderExtentMeters, borderExtentMeters};
     grid.nodeSpacingMeters = spacingMeters;
@@ -170,31 +190,20 @@ RockFormationBasalGeometrySample interpolateRockFormationBasalGeometry(const Roc
         ((1.0 - stencil.fractionZ) * (floor10 - floor00) + stencil.fractionZ * (floor11 - floor01)) * inverseSpacing;
     output.floorSlopeSouth =
         ((1.0 - stencil.fractionX) * (floor01 - floor00) + stencil.fractionX * (floor11 - floor10)) * inverseSpacing;
+    const auto blendProvince = [&stencil](double RockFormationProvinceWeights::* member) noexcept {
+        return stencil.blend([member](const auto& node) noexcept {
+            return node.provinceWeights.*member;
+        });
+    };
     auto& weights = output.provinceWeights;
-    weights.sandstoneRockCityWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.sandstoneRockCityWeight;
-    });
-    weights.karstTowerWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.karstTowerWeight;
-    });
-    weights.seaCliffArchWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.seaCliffArchWeight;
-    });
-    weights.alpineCragWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.alpineCragWeight;
-    });
-    weights.escarpmentLedgeWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.escarpmentLedgeWeight;
-    });
-    weights.bedrockOutcropTorWeight = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.bedrockOutcropTorWeight;
-    });
-    weights.maximumFormationHeightMeters = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.maximumFormationHeightMeters;
-    });
-    weights.waterSurfaceElevationMeters = stencil.blend([](const auto& node) noexcept {
-        return node.provinceWeights.waterSurfaceElevationMeters;
-    });
+    weights.sandstoneRockCityWeight = blendProvince(&RockFormationProvinceWeights::sandstoneRockCityWeight);
+    weights.karstTowerWeight = blendProvince(&RockFormationProvinceWeights::karstTowerWeight);
+    weights.seaCliffArchWeight = blendProvince(&RockFormationProvinceWeights::seaCliffArchWeight);
+    weights.alpineCragWeight = blendProvince(&RockFormationProvinceWeights::alpineCragWeight);
+    weights.escarpmentLedgeWeight = blendProvince(&RockFormationProvinceWeights::escarpmentLedgeWeight);
+    weights.bedrockOutcropTorWeight = blendProvince(&RockFormationProvinceWeights::bedrockOutcropTorWeight);
+    weights.maximumFormationHeightMeters = blendProvince(&RockFormationProvinceWeights::maximumFormationHeightMeters);
+    weights.waterSurfaceElevationMeters = stencil.blendValidWaterSurfaceElevation();
     const glm::dvec2 baseStrike = stencil.corner00->strikeAxisChart;
     const auto alignCornerStrike = [baseStrike](glm::dvec2 cornerStrike) noexcept {
         return glm::dot(cornerStrike, baseStrike) < 0.0 ? -cornerStrike : cornerStrike;
@@ -210,6 +219,11 @@ RockFormationBasalGeometrySample interpolateRockFormationBasalGeometry(const Roc
 RockFormationBasalOpticsSample interpolateRockFormationBasalOptics(const RockFormationBasalColumnGrid& grid,
                                                                    glm::dvec2 chartPositionMeters) noexcept {
     const BilinearGridStencil stencil = resolveBilinearStencil(grid, chartPositionMeters);
+    const auto blendOptics = [&stencil](float surfaceExplorer::SurfaceOpticalProperties::* member) noexcept {
+        return stencil.blendFloat([member](const auto& node) noexcept {
+            return node.opticalProperties.*member;
+        });
+    };
     return RockFormationBasalOpticsSample{
         .floorElevationMeters = stencil.blend([](const auto& node) noexcept {
             return node.floorElevationMeters;
@@ -223,21 +237,11 @@ RockFormationBasalOpticsSample interpolateRockFormationBasalOptics(const RockFor
         }),
         .opticalProperties =
             {
-                .roughness = stencil.blendFloat([](const auto& node) noexcept {
-                    return node.opticalProperties.roughness;
-                }),
-                .wetness = stencil.blendFloat([](const auto& node) noexcept {
-                    return node.opticalProperties.wetness;
-                }),
-                .exposedBedrockStrata = stencil.blendFloat([](const auto& node) noexcept {
-                    return node.opticalProperties.exposedBedrockStrata;
-                }),
-                .snowIceCover = stencil.blendFloat([](const auto& node) noexcept {
-                    return node.opticalProperties.snowIceCover;
-                }),
-                .mineralGrainScale = stencil.blendFloat([](const auto& node) noexcept {
-                    return node.opticalProperties.mineralGrainScale;
-                }),
+                .roughness = blendOptics(&surfaceExplorer::SurfaceOpticalProperties::roughness),
+                .wetness = blendOptics(&surfaceExplorer::SurfaceOpticalProperties::wetness),
+                .exposedBedrockStrata = blendOptics(&surfaceExplorer::SurfaceOpticalProperties::exposedBedrockStrata),
+                .snowIceCover = blendOptics(&surfaceExplorer::SurfaceOpticalProperties::snowIceCover),
+                .mineralGrainScale = blendOptics(&surfaceExplorer::SurfaceOpticalProperties::mineralGrainScale),
             },
     };
 }

@@ -18,7 +18,7 @@ namespace derivean::render::world {
 // Safe-float sentinel tag (bit 30 = 1, bit 29 = 0, bit 31 = 0): IEEE-754 biased exponent in [128, 191]
 // (strictly finite positive normal floats [2.0 .. 1.8e19]), disjoint from 0x20000000U temperature/albedo words.
 inline constexpr std::uint32_t surfaceLayerCoverSentinelTagBits = 0x40000000U;
-inline constexpr std::uint32_t surfaceLayerCoverSentinelMaskBits = 0x60000000U;
+inline constexpr std::uint32_t surfaceLayerCoverSentinelMaskBits = 0xE0000000U;
 inline constexpr std::uint32_t surfaceLayerCoverSevenBitMask = 127U;
 inline constexpr std::uint32_t surfaceLayerCoverThreeBitMask = 7U;
 inline constexpr std::uint32_t surfaceLayerRegimesEnabledBit = 1U << 9U;

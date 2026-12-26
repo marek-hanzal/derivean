@@ -119,12 +119,14 @@ inline constexpr double buriedRootPlinthTopOffsetMeters = -0.35;
                 smoothMaximumMeters(smoothMaximumMeters(horizontalDistance, verticalClip, 0.10), summitCleavage, 0.12);
 
             // Clustered stepped lower limestone buttress shoulder fused organically into taller mogote massifs.
-            if (rawHeightMeters > 9.5) {
+            const double shoulderBlend = simulation::math::evaluateSmoothStep(8.5, 11.5, rawHeightMeters);
+            if (shoulderBlend > 0.0) {
                 const double shoulderHeightMeters = emergedHeightMeters * (0.42 + 0.20 * hashUnit(0x24681357ULL));
                 const double shoulderHeightFraction =
                     std::clamp(heightAboveFloorMeters / std::max(shoulderHeightMeters, 1.0), 0.0, 1.0);
                 const double shoulderTaper = 1.0 - 0.36 * shoulderHeightFraction;
-                const double shoulderOffsetMeters = 0.42 * std::min(baseHalfStrikeMeters, baseHalfCrossMeters);
+                const double shoulderOffsetMeters =
+                    0.42 * (0.40 + 0.60 * shoulderBlend) * std::min(baseHalfStrikeMeters, baseHalfCrossMeters);
                 const glm::dvec2 shoulderDeltaChart{deltaChart.x - shoulderOffsetMeters * azimuthCosine,
                                                     deltaChart.y - shoulderOffsetMeters * azimuthSine};
                 const double shoulderPrism = evaluateFacetedCleavagePrismDistanceMeters(
@@ -140,7 +142,9 @@ inline constexpr double buriedRootPlinthTopOffsetMeters = -0.35;
                     std::cos(primaryTiltRadians) * (heightAboveFloorMeters - shoulderHeightMeters);
                 const double shoulderDistance = smoothMaximumMeters(
                     smoothMaximumMeters(shoulderPrism, shoulderVertical, 0.10), shoulderBevel, 0.12);
-                mogoteDistance = smoothMinimumMeters(mogoteDistance, shoulderDistance, 0.24);
+                const double fusedMogoteDistance =
+                    smoothMinimumMeters(mogoteDistance, shoulderDistance, 0.24 * shoulderBlend);
+                mogoteDistance += shoulderBlend * (fusedMogoteDistance - mogoteDistance);
             }
 
             // Rare geological landmark vaulted phreatic through-arch (< 14% of taller mogotes only).

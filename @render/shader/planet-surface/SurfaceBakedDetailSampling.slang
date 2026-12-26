@@ -1,5 +1,5 @@
-// Metal TBDR-optimized sampling, smooth fine-to-macro distance handoff, depth-free 3-step micro-parallax, and 2-tap
-// height micro-shadowing for the 7-layer 512x512 baked geological detail Texture2DArray pairs.
+// Metal TBDR-optimized symmetric biplanar sampling, smooth fine-to-macro distance handoff, depth-free 3-step
+// micro-parallax, and 2-tap height micro-shadowing for the 7-layer 512x512 baked geological detail Texture2DArray pairs.
 #pragma once
 
 #include "planet-surface/SurfaceDetailCoordinateFrame.slang"
@@ -52,16 +52,32 @@ BakedSurfaceDetailSample sampleDetailLayerAtLevel(
         tangentHorizontal, tangentVertical, rotationCosine, rotationSine, orientation);
 }
 
+BakedSurfaceDetailSample sampleDetailLayerWithDerivatives(
+    Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray, float2 coordinate, float layerIndex,
+    float2 derivativeX, float2 derivativeY, float3 tangentHorizontal, float3 tangentVertical, float rotationCosine,
+    float rotationSine, uint orientation
+) {
+    return decodePreparedDetailSample(
+        normalHeightCavityArray.SampleGrad(float3(coordinate, layerIndex), derivativeX, derivativeY),
+        materialDetailArray.SampleGrad(float3(coordinate, layerIndex), derivativeX, derivativeY),
+        tangentHorizontal, tangentVertical, rotationCosine, rotationSine, orientation);
+}
+
 void blendPreparedDetailSampleChannels(inout BakedSurfaceDetailSample destination, BakedSurfaceDetailSample source,
                                        float weight, float contrastGain) {
-    destination.normalTiltChart = lerp(destination.normalTiltChart, source.normalTiltChart, weight) * contrastGain;
-    destination.height = saturate(0.5 + (lerp(destination.height, source.height, weight) - 0.5) * contrastGain);
-    destination.albedoModulation =
-        saturate(0.5 + (lerp(destination.albedoModulation, source.albedoModulation, weight) - 0.5) * contrastGain);
-    destination.cavityAmbientOcclusion = lerp(destination.cavityAmbientOcclusion, source.cavityAmbientOcclusion, weight);
-    destination.roughnessOffset = lerp(destination.roughnessOffset, source.roughnessOffset, weight);
-    destination.toksvigVariance = lerp(destination.toksvigVariance, source.toksvigVariance, weight);
-    destination.edgeWear = lerp(destination.edgeWear, source.edgeWear, weight);
+    const float destinationWeight = 1.0 - weight;
+    destination.normalTiltChart =
+        (destination.normalTiltChart * destinationWeight + source.normalTiltChart * weight) * contrastGain;
+    destination.height =
+        saturate(0.5 + ((destination.height * destinationWeight + source.height * weight) - 0.5) * contrastGain);
+    destination.albedoModulation = saturate(
+        0.5 + ((destination.albedoModulation * destinationWeight + source.albedoModulation * weight) - 0.5) *
+                  contrastGain);
+    destination.cavityAmbientOcclusion =
+        destination.cavityAmbientOcclusion * destinationWeight + source.cavityAmbientOcclusion * weight;
+    destination.roughnessOffset = destination.roughnessOffset * destinationWeight + source.roughnessOffset * weight;
+    destination.toksvigVariance = destination.toksvigVariance * destinationWeight + source.toksvigVariance * weight;
+    destination.edgeWear = destination.edgeWear * destinationWeight + source.edgeWear * weight;
 }
 
 BakedSurfaceDetailSample fadeMacroDetailSampleToNeutral(BakedSurfaceDetailSample macroSample, float macroWeight) {
@@ -77,66 +93,53 @@ BakedSurfaceDetailSample fadeMacroDetailSampleToNeutral(BakedSurfaceDetailSample
     return faded;
 }
 
-BakedSurfaceDetailSample samplePreparedDetailLayer(
-    Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray, PreparedSurfaceDetailFrame frame,
-    float layerIndex, float2 phaseOffsetCoordinate, float2 parallaxOffsetCoordinate
+BakedSurfaceDetailSample sampleSingleAxisDetailPlane(
+    Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray, PreparedAxisDetailPlane plane,
+    PreparedSurfaceDetailFrame frame, float layerIndex, float2 phaseOffsetCoordinate,
+    float2 primaryParallaxOffsetCoordinate
 ) {
     if (frame.fineStochasticFade <= 1.0e-4) {
-        if (frame.macroBlendWeight <= 0.005) {
-            return makeNeutralBakedSurfaceDetailSample();
-        }
         const BakedSurfaceDetailSample macroSample = sampleDetailLayerAtLevel(
-            normalHeightCavityArray, materialDetailArray, frac(frame.majorMacroCoordinate + phaseOffsetCoordinate),
-            layerIndex, frame.majorMacroMipLevel, frame.majorTangentHorizontal, frame.majorTangentVertical,
-            frame.macroCosine, frame.macroSine, 0u);
+            normalHeightCavityArray, materialDetailArray, frac(plane.macroCoordinate + phaseOffsetCoordinate),
+            layerIndex, plane.macroMipLevel, plane.tangentHorizontal, plane.tangentVertical, plane.macroCosine,
+            plane.macroSine, 0u);
         return fadeMacroDetailSampleToNeutral(macroSample, frame.macroBlendWeight);
     }
 
-    const uint primaryOrientation = frame.packedStochasticOrientations & 7u;
-    const float2 fineCoordinate = frac(frame.majorFineCoordinate + phaseOffsetCoordinate + parallaxOffsetCoordinate);
-    BakedSurfaceDetailSample result;
-    if (frame.eyeDistanceMeters < 42.0) {
-        result = decodePreparedDetailSample(
-            normalHeightCavityArray.SampleGrad(float3(fineCoordinate, layerIndex), frame.majorFineDerivativeX,
-                                               frame.majorFineDerivativeY),
-            materialDetailArray.SampleGrad(float3(fineCoordinate, layerIndex), frame.majorFineDerivativeX,
-                                           frame.majorFineDerivativeY),
-            frame.majorTangentHorizontal, frame.majorTangentVertical, 1.0, 0.0, primaryOrientation);
-    } else {
-        result = sampleDetailLayerAtLevel(
-            normalHeightCavityArray, materialDetailArray, fineCoordinate, layerIndex, frame.majorFineMipLevel,
-            frame.majorTangentHorizontal, frame.majorTangentVertical, 1.0, 0.0, primaryOrientation);
-    }
+    const uint primaryOrientation = plane.packedStochasticOrientations & 7u;
+    const float2 primaryDerivativeX = applyStochasticOrientation(plane.fineDerivativeX, primaryOrientation, false);
+    const float2 primaryDerivativeY = applyStochasticOrientation(plane.fineDerivativeY, primaryOrientation, false);
+    const float2 fineCoordinate =
+        frac(plane.primaryFineCoordinate + phaseOffsetCoordinate + primaryParallaxOffsetCoordinate);
+    BakedSurfaceDetailSample result = sampleDetailLayerWithDerivatives(
+        normalHeightCavityArray, materialDetailArray, fineCoordinate, layerIndex, primaryDerivativeX,
+        primaryDerivativeY, plane.tangentHorizontal, plane.tangentVertical, 1.0, 0.0, primaryOrientation);
 
-    if (frame.stochasticSecondaryWeight > 0.06) {
-        const uint secondaryOrientation = (frame.packedStochasticOrientations >> 3u) & 7u;
+    if (plane.stochasticSecondaryWeight > 0.06) {
+        const uint secondaryOrientation = (plane.packedStochasticOrientations >> 3u) & 7u;
         const float2 secondaryParallax = applyStochasticOrientation(
-            applyStochasticOrientation(parallaxOffsetCoordinate, primaryOrientation, true),
+            applyStochasticOrientation(primaryParallaxOffsetCoordinate, primaryOrientation, true),
             secondaryOrientation, false);
-        const float blendWeight = saturate((frame.stochasticSecondaryWeight - 0.06) * (1.0 / 0.88));
+        const float2 secondaryDerivativeX =
+            applyStochasticOrientation(plane.fineDerivativeX, secondaryOrientation, false);
+        const float2 secondaryDerivativeY =
+            applyStochasticOrientation(plane.fineDerivativeY, secondaryOrientation, false);
+        const float blendWeight = saturate((plane.stochasticSecondaryWeight - 0.06) * (1.0 / 0.88));
         const float contrastGain =
             min(rsqrt(max((1.0 - blendWeight) * (1.0 - blendWeight) + blendWeight * blendWeight, 0.5)), 1.28);
-        const BakedSurfaceDetailSample secondarySample = sampleDetailLayerAtLevel(
+        const BakedSurfaceDetailSample secondarySample = sampleDetailLayerWithDerivatives(
             normalHeightCavityArray, materialDetailArray,
-            frac(frame.secondaryFineCoordinate + phaseOffsetCoordinate + secondaryParallax), layerIndex,
-            frame.majorFineMipLevel, frame.majorTangentHorizontal, frame.majorTangentVertical, 1.0, 0.0,
+            frac(plane.secondaryFineCoordinate + phaseOffsetCoordinate + secondaryParallax), layerIndex,
+            secondaryDerivativeX, secondaryDerivativeY, plane.tangentHorizontal, plane.tangentVertical, 1.0, 0.0,
             secondaryOrientation);
         blendPreparedDetailSampleChannels(result, secondarySample, blendWeight, contrastGain);
     }
 
-    if (frame.minorPlaneWeight > 0.001) {
-        const BakedSurfaceDetailSample minorSample = sampleDetailLayerAtLevel(
-            normalHeightCavityArray, materialDetailArray, frac(frame.minorFineCoordinate + phaseOffsetCoordinate),
-            layerIndex, frame.minorFineMipLevel, frame.minorTangentHorizontal, frame.minorTangentVertical,
-            1.0, 0.0, 0u);
-        blendPreparedDetailSampleChannels(result, minorSample, frame.minorPlaneWeight, 1.0);
-    }
-
     if (frame.macroBlendWeight > 0.005) {
         const BakedSurfaceDetailSample macroSample = sampleDetailLayerAtLevel(
-            normalHeightCavityArray, materialDetailArray, frac(frame.majorMacroCoordinate + phaseOffsetCoordinate),
-            layerIndex, frame.majorMacroMipLevel, frame.majorTangentHorizontal, frame.majorTangentVertical,
-            frame.macroCosine, frame.macroSine, 0u);
+            normalHeightCavityArray, materialDetailArray, frac(plane.macroCoordinate + phaseOffsetCoordinate),
+            layerIndex, plane.macroMipLevel, plane.tangentHorizontal, plane.tangentVertical, plane.macroCosine,
+            plane.macroSine, 0u);
         const float macroWeight = frame.macroBlendWeight;
         const float transitionToMacro = 1.0 - frame.fineStochasticFade;
         const float fineNormalRetention = max(1.0 - 0.35 * macroWeight - 0.65 * transitionToMacro, 0.0);
@@ -158,18 +161,37 @@ BakedSurfaceDetailSample samplePreparedDetailLayer(
     return result;
 }
 
+BakedSurfaceDetailSample samplePreparedDetailLayer(
+    Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray, PreparedSurfaceDetailFrame frame,
+    float layerIndex, float2 phaseOffsetCoordinate, float2 parallaxOffsetCoordinate
+) {
+    if (frame.fineStochasticFade <= 1.0e-4 && frame.macroBlendWeight <= 0.005) {
+        return makeNeutralBakedSurfaceDetailSample();
+    }
+    BakedSurfaceDetailSample result = sampleSingleAxisDetailPlane(
+        normalHeightCavityArray, materialDetailArray, frame.majorPlane, frame, layerIndex, phaseOffsetCoordinate,
+        parallaxOffsetCoordinate);
+    if (frame.minorPlaneWeight > 0.005) {
+        const BakedSurfaceDetailSample minorResult = sampleSingleAxisDetailPlane(
+            normalHeightCavityArray, materialDetailArray, frame.minorPlane, frame, layerIndex, phaseOffsetCoordinate,
+            float2(0.0, 0.0));
+        blendPreparedDetailSampleChannels(result, minorResult, frame.minorPlaneWeight, 1.0);
+    }
+    return result;
+}
+
 float2 evaluateSingleDominantMicroParallax(Sampler2DArray normalHeightCavityArray, PreparedSurfaceDetailFrame frame,
                                            float layerIndex, float2 phaseOffsetCoordinate) {
     if (dot(frame.majorParallaxStepCoordinate, frame.majorParallaxStepCoordinate) <= 1.0e-10) {
         return float2(0.0, 0.0);
     }
-    const float2 baseCoordinate = frac(frame.majorFineCoordinate + phaseOffsetCoordinate);
+    const float2 baseCoordinate = frac(frame.majorPlane.primaryFineCoordinate + phaseOffsetCoordinate);
     const float heightOne = normalHeightCavityArray.SampleLevel(
-        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.28, layerIndex), frame.majorFineMipLevel).b;
+        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.28, layerIndex), frame.majorPlane.fineMipLevel).b;
     const float heightTwo = normalHeightCavityArray.SampleLevel(
-        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.62, layerIndex), frame.majorFineMipLevel).b;
+        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.62, layerIndex), frame.majorPlane.fineMipLevel).b;
     const float heightThree = normalHeightCavityArray.SampleLevel(
-        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.94, layerIndex), frame.majorFineMipLevel).b;
+        float3(baseCoordinate + frame.majorParallaxStepCoordinate * 0.94, layerIndex), frame.majorPlane.fineMipLevel).b;
     float hitFraction = 0.94;
     if (heightOne >= 0.72) {
         hitFraction = 0.28 * saturate((1.0 - heightOne) / 0.28);
@@ -189,11 +211,12 @@ float evaluateSingleDominantHeightMicroShadow(Sampler2DArray normalHeightCavityA
     if (frame.microShadowFade <= 1.0e-3) {
         return 1.0;
     }
-    const float2 centerCoordinate = frac(frame.majorFineCoordinate + phaseOffsetCoordinate + parallaxOffsetCoordinate);
+    const float2 centerCoordinate =
+        frac(frame.majorPlane.primaryFineCoordinate + phaseOffsetCoordinate + parallaxOffsetCoordinate);
     const float nearSampleHeight = normalHeightCavityArray.SampleLevel(
-        float3(centerCoordinate + frame.majorSunRateCoordinate * 0.025, layerIndex), frame.majorFineMipLevel).b;
+        float3(centerCoordinate + frame.majorSunRateCoordinate * 0.025, layerIndex), frame.majorPlane.fineMipLevel).b;
     const float farSampleHeight = normalHeightCavityArray.SampleLevel(
-        float3(centerCoordinate + frame.majorSunRateCoordinate * 0.070, layerIndex), frame.majorFineMipLevel).b;
+        float3(centerCoordinate + frame.majorSunRateCoordinate * 0.070, layerIndex), frame.majorPlane.fineMipLevel).b;
     const float nearOcclusion = saturate((nearSampleHeight - centerHeight - 0.025 * frame.sunHeightRisePerMeter) * 4.5);
     const float farOcclusion = saturate((farSampleHeight - centerHeight - 0.070 * frame.sunHeightRisePerMeter) * 3.2);
     return clamp(1.0 - max(nearOcclusion, farOcclusion * 0.85) * 0.82 * frame.microShadowFade, 0.18, 1.0);

@@ -105,11 +105,12 @@ namespace derivean::engine::surfaceRockFormations::detail {
             double cragDistance = smoothMaximumMeters(prismDistance, roofEnvelope, 0.07);
 
             // Stepped lower granite shoulder buttress broadens tall arête spurs cleanly into the steep cliff face.
-            if (rawCragHeightMeters > 6.5) {
+            const double detailBlend = simulation::math::evaluateSmoothStep(5.5, 8.5, rawCragHeightMeters);
+            if (detailBlend > 0.0) {
                 const double shoulderHeightMeters = emergedHeightMeters * (0.44 + 0.14 * hashUnit(0xCAFEBABEULL));
                 const double shoulderPrism = evaluateFacetedCleavagePrismDistanceMeters(
-                    localStrike, localCross, baseHalfStrikeMeters * 0.78 + rootFlareMeters,
-                    baseHalfCrossMeters * 1.22 + rootFlareMeters, std::cos(secondAngleRadians),
+                    localStrike, localCross, baseHalfStrikeMeters * (0.55 + 0.23 * detailBlend) + rootFlareMeters,
+                    baseHalfCrossMeters * (0.85 + 0.37 * detailBlend) + rootFlareMeters, std::cos(secondAngleRadians),
                     std::sin(secondAngleRadians), 0.80, std::cos(firstAngleRadians), std::sin(firstAngleRadians), 0.84,
                     0.07);
                 const double shoulderRoof = evaluatePitchedRidgeCleavageDistanceMeters(
@@ -120,16 +121,19 @@ namespace derivean::engine::surfaceRockFormations::detail {
                                                          burialFloorElevationMeters - elevationMeters);
                 const double shoulderDistance =
                     smoothMaximumMeters(shoulderPrism, smoothMaximumMeters(shoulderVertical, shoulderRoof, 0.06), 0.07);
-                cragDistance = smoothMinimumMeters(cragDistance, shoulderDistance, 0.12);
+                const double fusedShoulderDistance =
+                    smoothMinimumMeters(cragDistance, shoulderDistance, 0.12 * detailBlend);
+                cragDistance += detailBlend * (fusedShoulderDistance - cragDistance);
             }
 
             // Crisp vertical dihedral joint crack on taller alpine fins (active strictly above the flared root).
-            if (rawCragHeightMeters > 6.5 && hashUnit(0x13579BDFULL) < 0.65) {
+            if (detailBlend > 0.0 && hashUnit(0x13579BDFULL) < 0.65) {
                 const double crackAngle = firstAngleRadians + 0.5 * std::numbers::pi;
                 const double crackDistance = evaluateDihedralJointCrackDistanceMeters(
                     localStrike, localCross, heightAboveFloorMeters, std::cos(crackAngle), std::sin(crackAngle),
-                    0.38 * baseHalfStrikeMeters, 0.17, 1.35);
-                cragDistance = smoothMaximumMeters(cragDistance, -crackDistance, 0.05);
+                    0.38 * baseHalfStrikeMeters, 0.17 * detailBlend, 1.35);
+                const double carvedDistance = smoothMaximumMeters(cragDistance, -crackDistance, 0.05 * detailBlend);
+                cragDistance += detailBlend * (carvedDistance - cragDistance);
             }
 
             return cragDistance;

@@ -5,13 +5,13 @@
 #include "surface-clutter/fn/BuildSurfaceClutterArchetypeAtlas.hpp"
 #include "surface-clutter/fn/InternalSurfaceClutterInstanceAssembly.hpp"
 #include "surface-clutter/fn/InternalSurfaceClutterPlacement.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-clutter/fn/InternalSurfaceClutterReliefSampling.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
-#include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,58 +20,12 @@
 #include <limits>
 
 namespace derivean::engine::surfaceClutter {
-namespace {
-
-[[nodiscard]] glm::dvec3 chartPointToUnitDirection(const surfaceExplorer::SurfaceExplorer& explorer,
-                                                   double radiusMeters, glm::dvec2 chartMeters) noexcept {
-    const glm::dvec2 tangentSlope = chartMeters / radiusMeters;
-    return glm::normalize(surfaceExplorer::surfaceDirectionToWorld(explorer, {tangentSlope.x, 1.0, tangentSlope.y}));
-}
-
-[[nodiscard]] double sampleSolidGroundElevationMeters(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 chartMeters, std::uint32_t& triangleHintInOut,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters,
-    const surfaceExplorer::SingleDelaunayTriangleRegion* activeSingleTriangle) noexcept {
-    const glm::dvec3 directionUnit = chartPointToUnitDirection(explorer, radiusMeters, chartMeters);
-    double sampledElevationMeters = 0.0;
-    const auto sample = surfaceExplorer::samplePlanetarySurfaceWithHint(
-        planetary, directionUnit, triangleHintInOut, &sampledElevationMeters, nullptr, activeRegionalCraters, true,
-        activeSingleTriangle, 0.25);
-    return sample.oceanSurfaceDecomposition.hasWater ? sample.oceanSurfaceDecomposition.solidBedElevationMeters
-                                                     : sampledElevationMeters;
-}
-
-[[nodiscard]] bool doesCandidateClipRockFormation(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 chartPointMeters, const glm::dvec3& directionUnit, double groundElevationMeters,
-    double clearanceRadiusMeters,
-    const surfaceRockFormations::RockFormationPointLandformContext& pointContext) noexcept {
-    if (!pointContext.provinceWeights.hasActiveFormation()) {
-        return false;
-    }
-    const glm::dvec2 strikeAxisChart = surfaceRockFormations::projectStrikeDirectionToChartBasis(
-        explorer, radiusMeters, chartPointMeters, directionUnit, pointContext.provinceWeights.strikeEast,
-        pointContext.provinceWeights.strikeNorth);
-    const auto column = surfaceRockFormations::prepareRockFormationColumn(
-        chartPointMeters, groundElevationMeters, pointContext.provinceWeights, strikeAxisChart, planetary.planetSeed);
-    const double minimumClearanceMeters = 0.35 + clearanceRadiusMeters;
-    const double baseDistance = surfaceRockFormations::evaluatePreparedRockFormationColumnSignedDistanceMeters(
-        column, groundElevationMeters + 0.25);
-    const double midpointDistance = surfaceRockFormations::evaluatePreparedRockFormationColumnSignedDistanceMeters(
-        column, groundElevationMeters + std::max(0.50, clearanceRadiusMeters));
-    return std::min(baseDistance, midpointDistance) < minimumClearanceMeters;
-}
-
-} // namespace
 
 SurfaceClutterTileData generateSurfaceClutterTile(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const SurfaceClutterTileKey& tileKey,
-    const surfaceExplorer::SingleDelaunayTriangleRegion* sharedSingleTriangle,
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
+    const SurfaceClutterTileKey& tileKey, const surfaceExplorer::SingleDelaunayTriangleRegion* sharedSingleTriangle,
     const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters) {
-    const std::uint8_t clampedTier =
-        tileKey.tier == surfaceClutterMacroBoulderTier ? surfaceClutterMacroBoulderTier : surfaceClutterNearDetailTier;
+    const std::uint8_t clampedTier = tileKey.tier > 0U ? surfaceClutterMacroBoulderTier : surfaceClutterNearDetailTier;
     const double tileSizeMeters = surfaceClutterTileSizesMeters[clampedTier];
     const glm::dvec2 tileOriginChartMeters{
         static_cast<double>(tileKey.tileIndexX) * tileSizeMeters,
@@ -87,10 +41,13 @@ SurfaceClutterTileData generateSurfaceClutterTile(
     tileData.tileOriginChartMeters = tileOriginChartMeters;
     tileData.tileSizeMeters = tileSizeMeters;
 
-    if (!surfaceExplorer::hasValidPlanetarySurfaceRelief(planetary) || !planetary.processFields.valid ||
-        !(radiusMeters > 0.0)) {
+    if (!relief.planetaryCells || !surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells) ||
+        !relief.planetaryCells->processFields.valid || !(radiusMeters > 0.0)) {
         return tileData;
     }
+    const surfaceExplorer::PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
+    const detail::ActiveClutterOverlayContext overlayContext =
+        detail::buildActiveClutterOverlayContext(explorer, relief, radiusMeters, tileOriginChartMeters, tileSizeMeters);
 
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet localRegionalCraters{};
     surfaceExplorer::SingleDelaunayTriangleRegion localSingleTriangle{};
@@ -131,7 +88,8 @@ SurfaceClutterTileData generateSurfaceClutterTile(
                 tileOriginChartMeters +
                 glm::dvec2{static_cast<double>(cellX) + jitterX, static_cast<double>(cellZ) + jitterZ} *
                     cellStrideMeters;
-            const glm::dvec3 directionUnit = chartPointToUnitDirection(explorer, radiusMeters, chartPointMeters);
+            const glm::dvec3 directionUnit =
+                detail::chartPointToUnitDirection(explorer, radiusMeters, chartPointMeters);
 
             const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
                 planetary, directionUnit, triangleHint, false, activeSingleTriangle);
@@ -142,10 +100,14 @@ SurfaceClutterTileData generateSurfaceClutterTile(
             }
 
             double sampledElevationMeters = 0.0;
-            const auto materialSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            auto materialSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
                 planetary, directionUnit, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters, false,
                 activeSingleTriangle, 0.25);
-            if (!std::isfinite(sampledElevationMeters) ||
+            if (overlayContext.hasActiveOverlay) {
+                surfaceExplorer::compositeSurfaceReliefOverlays(overlayContext.overlayRelief, directionUnit, false,
+                                                                true, materialSample, sampledElevationMeters);
+            }
+            if (!std::isfinite(sampledElevationMeters) || !std::isfinite(materialSample.surfaceTemperatureKelvin) ||
                 static_cast<double>(materialSample.surfaceTemperatureKelvin) >=
                     surfaceClutterMoltenTemperatureCeilingKelvin ||
                 static_cast<double>(materialSample.liquidMassFraction) >= surfaceClutterMoltenLiquidFractionCeiling) {
@@ -161,25 +123,27 @@ SurfaceClutterTileData generateSurfaceClutterTile(
             const double groundElevationMeters =
                 ocean.hasWater ? ocean.solidBedElevationMeters : sampledElevationMeters;
 
-            surfaceRockFormations::RockFormationPointLandformContext pointContext{};
-            if (planetary.processFields.valid) {
-                pointContext = surfaceRockFormations::evaluateRockFormationPointContext(
-                    planetary, located, directionUnit, groundElevationMeters);
-            }
+            const surfaceRockFormations::RockFormationPointLandformContext pointContext =
+                surfaceRockFormations::evaluateRockFormationPointContext(planetary, located, directionUnit,
+                                                                         groundElevationMeters);
 
             constexpr double finiteDifferenceStepMeters = 0.45;
-            const double elevationEastPlus = sampleSolidGroundElevationMeters(
-                explorer, planetary, radiusMeters, chartPointMeters + glm::dvec2{finiteDifferenceStepMeters, 0.0},
-                triangleHint, activeRegionalCraters, activeSingleTriangle);
-            const double elevationEastMinus = sampleSolidGroundElevationMeters(
-                explorer, planetary, radiusMeters, chartPointMeters - glm::dvec2{finiteDifferenceStepMeters, 0.0},
-                triangleHint, activeRegionalCraters, activeSingleTriangle);
-            const double elevationSouthPlus = sampleSolidGroundElevationMeters(
-                explorer, planetary, radiusMeters, chartPointMeters + glm::dvec2{0.0, finiteDifferenceStepMeters},
-                triangleHint, activeRegionalCraters, activeSingleTriangle);
-            const double elevationSouthMinus = sampleSolidGroundElevationMeters(
-                explorer, planetary, radiusMeters, chartPointMeters - glm::dvec2{0.0, finiteDifferenceStepMeters},
-                triangleHint, activeRegionalCraters, activeSingleTriangle);
+            const double elevationEastPlus =
+                detail::sampleSolidGroundElevationMeters(explorer, planetary, overlayContext, radiusMeters,
+                                                         chartPointMeters + glm::dvec2{finiteDifferenceStepMeters, 0.0},
+                                                         triangleHint, activeRegionalCraters, activeSingleTriangle);
+            const double elevationEastMinus =
+                detail::sampleSolidGroundElevationMeters(explorer, planetary, overlayContext, radiusMeters,
+                                                         chartPointMeters - glm::dvec2{finiteDifferenceStepMeters, 0.0},
+                                                         triangleHint, activeRegionalCraters, activeSingleTriangle);
+            const double elevationSouthPlus =
+                detail::sampleSolidGroundElevationMeters(explorer, planetary, overlayContext, radiusMeters,
+                                                         chartPointMeters + glm::dvec2{0.0, finiteDifferenceStepMeters},
+                                                         triangleHint, activeRegionalCraters, activeSingleTriangle);
+            const double elevationSouthMinus =
+                detail::sampleSolidGroundElevationMeters(explorer, planetary, overlayContext, radiusMeters,
+                                                         chartPointMeters - glm::dvec2{0.0, finiteDifferenceStepMeters},
+                                                         triangleHint, activeRegionalCraters, activeSingleTriangle);
 
             const double slopeEast = (elevationEastPlus - elevationEastMinus) / (2.0 * finiteDifferenceStepMeters);
             const double slopeSouth = (elevationSouthPlus - elevationSouthMinus) / (2.0 * finiteDifferenceStepMeters);
@@ -219,8 +183,9 @@ SurfaceClutterTileData generateSurfaceClutterTile(
             const SurfaceClutterArchetypeLevelSlice& slice = archetypeAtlas.slices[decision.archetypeIndex][0U];
             const double boundingRadiusMeters =
                 static_cast<double>(slice.boundingRadiusUnit) * decision.uniformScaleMeters;
-            if (doesCandidateClipRockFormation(explorer, planetary, radiusMeters, chartPointMeters, directionUnit,
-                                               groundElevationMeters, boundingRadiusMeters, pointContext)) {
+            if (detail::doesCandidateClipRockFormation(explorer, planetary, radiusMeters, chartPointMeters,
+                                                       directionUnit, groundElevationMeters, boundingRadiusMeters,
+                                                       pointContext)) {
                 continue;
             }
 

@@ -78,6 +78,7 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     if (!(crustWeight > 0.0)) {
         if (quenchedCollarWeight > 0.0) {
             result.surfaceTemperatureKelvin = static_cast<float>(std::max(1.0, baseBeforeCrustKelvin));
+            result.unblendedCrustAlbedoRgb = chilledBasaltAlbedoRgb;
             result.matteAlbedoRgb =
                 glm::mix(baseMatteAlbedoRgb, chilledBasaltAlbedoRgb, static_cast<float>(0.65 * quenchedCollarWeight));
             result.crustActivityWeight = static_cast<float>(quenchedCollarWeight);
@@ -118,10 +119,10 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
         result.surfaceTemperatureKelvin = static_cast<float>(
             std::max(1.0, baseBeforeCrustKelvin + crustWeight * (photometricMeanKelvin - baseBeforeCrustKelvin)));
-        result.matteAlbedoRgb =
-            glm::mix(baseMatteAlbedoRgb,
-                     glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, static_cast<float>(exposedArea)),
-                     crustWeightFloat);
+        const glm::vec3 unblendedCrustAlbedoRgb =
+            glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, static_cast<float>(exposedArea));
+        result.unblendedCrustAlbedoRgb = unblendedCrustAlbedoRgb;
+        result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, unblendedCrustAlbedoRgb, crustWeightFloat);
         result.crustActivityWeight = crustWeightFloat;
         result.exposedMagmaFraction = static_cast<float>(exposedArea);
         return result;
@@ -182,8 +183,9 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
     result.elevationDeltaMeters = crustWeight * platePersistenceWeight * totalElevationDelta;
     result.surfaceTemperatureKelvin = static_cast<float>(std::max(1.0, finalTemperatureKelvin));
-    result.matteAlbedoRgb = glm::mix(
-        baseMatteAlbedoRgb, glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, exposedMagma), crustWeightFloat);
+    const glm::vec3 unblendedCrustAlbedoRgb = glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, exposedMagma);
+    result.unblendedCrustAlbedoRgb = unblendedCrustAlbedoRgb;
+    result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, unblendedCrustAlbedoRgb, crustWeightFloat);
     result.crustActivityWeight = crustWeightFloat;
     result.exposedMagmaFraction = exposedMagma;
     return result;

@@ -16,14 +16,7 @@ inline constexpr std::uint32_t rockFormationHorizontalGhostCellMargin = 1U;
 inline constexpr double rockFormationLevelOfDetailZeroCellSpacingMeters = 0.5;
 inline constexpr std::uint32_t rockFormationLevelOfDetailZeroInteriorCellsPerSide = 32U;
 inline constexpr double rockFormationLevelOfDetailZeroMaximumDistanceMeters = 96.0;
-
-inline constexpr double rockFormationLevelOfDetailOneCellSpacingMeters = 1.0;
-inline constexpr std::uint32_t rockFormationLevelOfDetailOneInteriorCellsPerSide = 16U;
 inline constexpr double rockFormationLevelOfDetailOneMaximumDistanceMeters = 320.0;
-
-inline constexpr double rockFormationLevelOfDetailTwoCellSpacingMeters = 2.0;
-inline constexpr std::uint32_t rockFormationLevelOfDetailTwoInteriorCellsPerSide = 8U;
-inline constexpr double rockFormationLevelOfDetailTwoMaximumDistanceMeters = 320.0;
 
 inline constexpr double rockFormationBaseBurialMeters = 4.5;
 inline constexpr double rockFormationMaximumHeightMeters = 30.0;
@@ -87,10 +80,10 @@ inline constexpr double karstTemperatureLowerKelvin = 273.0;
 inline constexpr double karstTemperatureUpperKelvin = 285.0;
 inline constexpr double karstMacroSlopeLower = 0.012;
 inline constexpr double karstMacroSlopeUpper = 0.035;
-inline constexpr double karstCanyonExposureLower = 0.15;
-inline constexpr double karstCanyonExposureUpper = 0.50;
-inline constexpr double karstBedrockExposureLower = 0.20;
-inline constexpr double karstBedrockExposureUpper = 0.55;
+inline constexpr double karstCanyonExposureLower = 0.28;
+inline constexpr double karstCanyonExposureUpper = 0.62;
+inline constexpr double karstBedrockExposureLower = 0.58;
+inline constexpr double karstBedrockExposureUpper = 0.88;
 inline constexpr double karstMinimumTowerHeightMeters = 12.0;
 inline constexpr double karstMaximumTowerHeightMeters = 24.0;
 
@@ -111,32 +104,34 @@ inline constexpr double seaCliffMaximumHeightMeters = 22.0;
 inline constexpr double terrestrialSubaerialHeightLowerMeters = 1.0;
 inline constexpr double terrestrialSubaerialHeightUpperMeters = 5.0;
 
-inline constexpr double alpineCragSlopeLower = 0.42;
-inline constexpr double alpineCragSlopeUpper = 0.78;
+inline constexpr double alpineCragSlopeLower = 0.45;
+inline constexpr double alpineCragSlopeUpper = 0.85;
 inline constexpr double alpineCragCirqueLowerWeight = 0.18;
 inline constexpr double alpineCragCirqueUpperWeight = 0.55;
-inline constexpr double alpineCragBedrockExposureLower = 0.50;
-inline constexpr double alpineCragBedrockExposureUpper = 0.85;
+inline constexpr double alpineCragBedrockExposureLower = 0.45;
+inline constexpr double alpineCragBedrockExposureUpper = 0.80;
 inline constexpr double alpineCragMinimumHeightMeters = 4.5;
 inline constexpr double alpineCragMaximumHeightMeters = 16.0;
 
+inline constexpr double escarpmentSlopeLower = 0.38;
+inline constexpr double escarpmentSlopeUpper = 0.75;
+inline constexpr double escarpmentBedrockExposureLower = 0.45;
+inline constexpr double escarpmentBedrockExposureUpper = 0.78;
 inline constexpr double escarpmentCanyonExposureLower = 0.16;
 inline constexpr double escarpmentCanyonExposureUpper = 0.52;
 inline constexpr double escarpmentCalderaLowerWeight = 0.18;
 inline constexpr double escarpmentCalderaUpperWeight = 0.55;
 inline constexpr double escarpmentBrecciaLowerWeight = 0.22;
 inline constexpr double escarpmentBrecciaUpperWeight = 0.58;
-inline constexpr double escarpmentBrecciaSlopeLower = 0.18;
-inline constexpr double escarpmentBrecciaSlopeUpper = 0.48;
 inline constexpr double escarpmentMinimumHeightMeters = 4.0;
 inline constexpr double escarpmentMaximumHeightMeters = 14.0;
 
-inline constexpr double bedrockOutcropExposureLower = 0.35;
-inline constexpr double bedrockOutcropExposureUpper = 0.72;
-inline constexpr double bedrockOutcropSoilLowerMeters = 0.25;
-inline constexpr double bedrockOutcropSoilUpperMeters = 0.45;
-inline constexpr double bedrockOutcropMinimumHeightMeters = 1.5;
-inline constexpr double bedrockOutcropMaximumHeightMeters = 6.0;
+inline constexpr double bedrockOutcropExposureLower = 0.62;
+inline constexpr double bedrockOutcropExposureUpper = 0.88;
+inline constexpr double bedrockOutcropSoilLowerMeters = 0.08;
+inline constexpr double bedrockOutcropSoilUpperMeters = 0.25;
+inline constexpr double bedrockOutcropMinimumHeightMeters = 1.0;
+inline constexpr double bedrockOutcropMaximumHeightMeters = 3.2;
 
 // Analytical overhang, crevice, and basal contact ambient occlusion parameters.
 inline constexpr std::array<double, 3U> rockFormationOcclusionTapDistancesMeters{1.2, 3.2, 6.8};

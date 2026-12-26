@@ -1,3 +1,6 @@
+// Cohesive headless GPU visual-audit suite for multi-biome 4.568 Gyr Earth terrain (499 lines): evolves an L3 planet,
+// selects six representative sunlit geological sites (alpine, canyon, coastal cliff, vegetated hillslope, arid ridge,
+// and snow/glacier), renders converged aerial and close-up offscreen PNG captures, and measures median frame timings.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"

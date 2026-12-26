@@ -1,30 +1,34 @@
-// Seam-free rebase-invariant dual-scale biplanar coordinate frame (Quilez 2020) shared once per fragment across all
-// layered surface detail taps. Fine coordinates stay globally axis-aligned across every chunk edge and CDLOD split;
-// macro coordinates use a fixed global 37-degree horizontal rotation and upright vertical alignment.
+// Seam-free rebase-invariant symmetric dual-scale biplanar coordinate frame (Quilez 2020) shared once per fragment
+// across all layered surface detail taps. Major and minor planes execute the identical axis-canonical projection rule:
+// horizontal XZ uses the 37-degree macro rotation while vertical XY/ZY planes stay upright at 0 degrees.
 #pragma once
 
 #include "planet-surface/SurfaceStochasticLattice.slang"
 
-struct PreparedSurfaceDetailFrame {
-    float2 majorFineCoordinate;
-    float2 majorFineDerivativeX;
-    float2 majorFineDerivativeY;
+struct PreparedAxisDetailPlane {
+    float2 primaryFineCoordinate;
     float2 secondaryFineCoordinate;
-    float2 majorMacroCoordinate;
-    float2 minorFineCoordinate;
+    float2 fineDerivativeX;
+    float2 fineDerivativeY;
+    float2 macroCoordinate;
+    float3 tangentHorizontal;
+    float3 tangentVertical;
+    float fineMipLevel;
+    float macroMipLevel;
+    float stochasticSecondaryWeight;
+    float macroCosine;
+    float macroSine;
+    uint packedStochasticOrientations;
+};
+
+struct PreparedSurfaceDetailFrame {
+    PreparedAxisDetailPlane majorPlane;
+    PreparedAxisDetailPlane minorPlane;
     float2 majorParallaxStepCoordinate;
     float2 majorSunRateCoordinate;
-    float3 majorTangentHorizontal;
-    float3 majorTangentVertical;
-    float3 minorTangentHorizontal;
-    float3 minorTangentVertical;
     float3 eastTangentUnit;
     float3 radialUpUnit;
     float3 southTangentUnit;
-    float majorFineMipLevel;
-    float majorMacroMipLevel;
-    float minorFineMipLevel;
-    float stochasticSecondaryWeight;
     float fineStochasticFade;
     float macroBlendWeight;
     float minorPlaneWeight;
@@ -33,14 +37,38 @@ struct PreparedSurfaceDetailFrame {
     float eyeDistanceMeters;
     float sunHeightRisePerMeter;
     float microShadowFade;
-    float macroCosine;
-    float macroSine;
-    uint packedStochasticOrientations;
 };
 
 float computeDetailMipLevel(float2 derivativeX, float2 derivativeY) {
     const float maximumLengthSquared = max(dot(derivativeX, derivativeX), dot(derivativeY, derivativeY));
     return max(0.5 * log2(max(maximumLengthSquared * 262144.0, 1.0)), 0.0);
+}
+
+// Smoothly blends oriented footprint derivatives into a matched-radius isotropic frame across [36, 48 m] so
+// anisotropic filtering fades continuously with zero hard threshold switch and consistent primary/secondary LOD.
+void isotropizeDetailDerivatives(
+    float2 derivativeX, float2 derivativeY, float isotropicBlendWeight,
+    out float2 filteredDerivativeXOut, out float2 filteredDerivativeYOut
+) {
+    filteredDerivativeXOut = derivativeX;
+    filteredDerivativeYOut = derivativeY;
+    if (isotropicBlendWeight <= 1.0e-4) {
+        return;
+    }
+    const float lengthSquaredX = dot(derivativeX, derivativeX);
+    const float lengthSquaredY = dot(derivativeY, derivativeY);
+    if (max(lengthSquaredX, lengthSquaredY) <= 1.0e-14) {
+        return;
+    }
+    const bool horizontalDominant = lengthSquaredX >= lengthSquaredY;
+    const float2 dominantVector = horizontalDominant ? derivativeX : derivativeY;
+    const float2 secondaryVector = horizontalDominant ? derivativeY : derivativeX;
+    const float2 rawPerpendicular = float2(-dominantVector.y, dominantVector.x);
+    const float2 alignedPerpendicular =
+        dot(secondaryVector, rawPerpendicular) >= 0.0 ? rawPerpendicular : -rawPerpendicular;
+    const float2 blendedSecondary = lerp(secondaryVector, alignedPerpendicular, isotropicBlendWeight);
+    filteredDerivativeXOut = horizontalDominant ? derivativeX : blendedSecondary;
+    filteredDerivativeYOut = horizontalDominant ? blendedSecondary : derivativeY;
 }
 
 void resolveAxisPlaneData(
@@ -60,6 +88,56 @@ void resolveAxisPlaneData(
         horizontalOut ? materialDerivativeY.xz : (axisIndex == 0 ? materialDerivativeY.zy : materialDerivativeY.xy);
     tangentHorizontalOut = (axisIndex == 0) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
     tangentVerticalOut = horizontalOut ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+}
+
+void prepareAxisDetailPlane(
+    int axisIndex, uint3 biasedVoxelCell, float3 voxelFraction, float inverseCellsPerMeter, float cellsPerMeter,
+    float3 materialDerivativeX, float3 materialDerivativeY, float2 patchNoiseLocal, float fineStochasticFade,
+    float macroBlendWeight, float isotropicBlendWeight, out PreparedAxisDetailPlane planeOut,
+    out float2 fineRowHorizontalOut, out float2 fineRowVerticalOut
+) {
+    planeOut = (PreparedAxisDetailPlane)0;
+    fineRowHorizontalOut = float2(0.0, 0.0);
+    fineRowVerticalOut = float2(0.0, 0.0);
+
+    uint2 planeCells;
+    float2 planeLocal, planeDerivativeX, planeDerivativeY;
+    bool isHorizontal;
+    resolveAxisPlaneData(axisIndex, biasedVoxelCell, voxelFraction, inverseCellsPerMeter, materialDerivativeX,
+                         materialDerivativeY, planeCells, planeLocal, planeDerivativeX, planeDerivativeY,
+                         planeOut.tangentHorizontal, planeOut.tangentVertical, isHorizontal);
+    planeOut.macroCosine = isHorizontal ? 0.7986355 : 1.0;
+    planeOut.macroSine = isHorizontal ? 0.6018150 : 0.0;
+
+    float2 unusedHorizontal, unusedVertical;
+    if (fineStochasticFade > 1.0e-4) {
+        float2 rawFineCoordinate, rawFineDerivativeX, rawFineDerivativeY;
+        float2 primaryOffset, secondaryOffset;
+        projectRebaseInvariantPlaneCoordinate(
+            planeCells, planeLocal, planeDerivativeX, planeDerivativeY, cellsPerMeter, 1.0 / 2.80, 1.0, 0.0,
+            patchNoiseLocal * (isHorizontal ? 0.26 : 0.047), rawFineCoordinate, rawFineDerivativeX,
+            rawFineDerivativeY, fineRowHorizontalOut, fineRowVerticalOut);
+        planeOut.packedStochasticOrientations = evaluateRebaseInvariantSimplexStochasticPair(
+            planeCells, planeLocal, cellsPerMeter, uint(axisIndex) * 97u + 31u, isHorizontal ? 7u : 1u,
+            primaryOffset, secondaryOffset, planeOut.stochasticSecondaryWeight);
+        const uint primaryOrientation = planeOut.packedStochasticOrientations & 7u;
+        const uint secondaryOrientation = (planeOut.packedStochasticOrientations >> 3u) & 7u;
+        planeOut.primaryFineCoordinate =
+            frac(applyStochasticOrientation(rawFineCoordinate, primaryOrientation, false) + primaryOffset);
+        planeOut.secondaryFineCoordinate =
+            frac(applyStochasticOrientation(rawFineCoordinate, secondaryOrientation, false) + secondaryOffset);
+        planeOut.fineMipLevel = computeDetailMipLevel(rawFineDerivativeX, rawFineDerivativeY);
+        isotropizeDetailDerivatives(rawFineDerivativeX, rawFineDerivativeY, isotropicBlendWeight,
+                                    planeOut.fineDerivativeX, planeOut.fineDerivativeY);
+    }
+    if (macroBlendWeight > 0.005) {
+        float2 macroDerivativeX, macroDerivativeY;
+        projectRebaseInvariantPlaneCoordinate(
+            planeCells, planeLocal, planeDerivativeX, planeDerivativeY, cellsPerMeter, 1.0 / 14.0,
+            planeOut.macroCosine, planeOut.macroSine, float2(0.0, 0.0), planeOut.macroCoordinate, macroDerivativeX,
+            macroDerivativeY, unusedHorizontal, unusedVertical);
+        planeOut.macroMipLevel = computeDetailMipLevel(macroDerivativeX, macroDerivativeY);
+    }
 }
 
 PreparedSurfaceDetailFrame prepareSurfaceDetailFrame(
@@ -119,86 +197,53 @@ PreparedSurfaceDetailFrame prepareSurfaceDetailFrame(
     const float baseMacroWeight = clamp(lerp(0.24, 0.52, 0.5 + 0.5 * frame.macroPatchVariation), 0.20, 0.65);
     const float macroFarFade = 1.0 - smoothstep(110.0, 175.0, eyeDistanceMeters);
     frame.macroBlendWeight = lerp(baseMacroWeight, 1.0, transitionToMacro) * macroFarFade;
-    frame.minorPlaneWeight = smoothstep(0.16, 0.50, rawMinorWeight) * 0.50 * frame.fineStochasticFade;
+    frame.minorPlaneWeight = smoothstep(0.16, 0.50, rawMinorWeight) * 0.50;
+    const float isotropicBlendWeight = smoothstep(36.0, 48.0, eyeDistanceMeters);
 
-    uint2 majorCells;
-    float2 majorLocal, majorDerivativeX, majorDerivativeY;
-    bool majorHorizontal;
-    resolveAxisPlaneData(majorAxis, biasedVoxelCell, voxelFraction, inverseCellsPerMeter, materialDerivativeX,
-                         materialDerivativeY, majorCells, majorLocal, majorDerivativeX, majorDerivativeY,
-                         frame.majorTangentHorizontal, frame.majorTangentVertical, majorHorizontal);
-    frame.minorTangentHorizontal = frame.majorTangentHorizontal;
-    frame.minorTangentVertical = frame.majorTangentVertical;
-    frame.macroCosine = majorHorizontal ? 0.7986355 : 1.0;
-    frame.macroSine = majorHorizontal ? 0.6018150 : 0.0;
-
-    float2 unusedHorizontal, unusedVertical;
-    if (frame.fineStochasticFade > 1.0e-4) {
-        float2 rawFineCoordinate, rawFineDerivativeX, rawFineDerivativeY, majorRowHorizontal, majorRowVertical;
-        float2 primaryOffset, secondaryOffset;
-        projectRebaseInvariantPlaneCoordinate(
-            majorCells, majorLocal, majorDerivativeX, majorDerivativeY, cellsPerMeter, 1.0 / 2.80, 1.0, 0.0,
-            patchNoiseLocal * (majorHorizontal ? 0.26 : 0.047), rawFineCoordinate, rawFineDerivativeX,
-            rawFineDerivativeY, majorRowHorizontal, majorRowVertical);
-        frame.packedStochasticOrientations = evaluateRebaseInvariantSimplexStochasticPair(
-            majorCells, majorLocal, cellsPerMeter, uint(majorAxis) * 97u + 31u, majorHorizontal ? 7u : 1u,
-            primaryOffset, secondaryOffset, frame.stochasticSecondaryWeight);
-        const uint primaryOrientation = frame.packedStochasticOrientations & 7u;
-        const uint secondaryOrientation = (frame.packedStochasticOrientations >> 3u) & 7u;
-        frame.majorFineCoordinate =
-            frac(applyStochasticOrientation(rawFineCoordinate, primaryOrientation, false) + primaryOffset);
-        frame.majorFineDerivativeX = applyStochasticOrientation(rawFineDerivativeX, primaryOrientation, false);
-        frame.majorFineDerivativeY = applyStochasticOrientation(rawFineDerivativeY, primaryOrientation, false);
-        frame.secondaryFineCoordinate =
-            frac(applyStochasticOrientation(rawFineCoordinate, secondaryOrientation, false) + secondaryOffset);
-        frame.majorFineMipLevel = computeDetailMipLevel(rawFineDerivativeX, rawFineDerivativeY);
-
-        const float normalDotView = saturate(dot(solidMacroNormalUnit, viewDirectionUnit));
-        const float parallaxDepth =
-            0.042 * (1.0 - smoothstep(13.0, 21.0, eyeDistanceMeters)) * smoothstep(0.10, 0.30, normalDotView);
-        if (parallaxDepth > 1.0e-3) {
-            const float2 viewPlane =
-                -float2(dot(viewDirectionChart, frame.majorTangentHorizontal),
-                        dot(viewDirectionChart, frame.majorTangentVertical)) *
-                (parallaxDepth / max(normalDotView, 0.25));
-            frame.majorParallaxStepCoordinate = applyStochasticOrientation(
-                float2(dot(majorRowHorizontal, viewPlane), dot(majorRowVertical, viewPlane)), primaryOrientation, false);
+    if (frame.fineStochasticFade > 1.0e-4 || frame.macroBlendWeight > 0.005) {
+        float2 majorRowHorizontal, majorRowVertical;
+        prepareAxisDetailPlane(
+            majorAxis, biasedVoxelCell, voxelFraction, inverseCellsPerMeter, cellsPerMeter, materialDerivativeX,
+            materialDerivativeY, patchNoiseLocal, frame.fineStochasticFade, frame.macroBlendWeight,
+            isotropicBlendWeight, frame.majorPlane, majorRowHorizontal, majorRowVertical);
+        if (frame.minorPlaneWeight > 0.005) {
+            float2 unusedMinorRowHorizontal, unusedMinorRowVertical;
+            prepareAxisDetailPlane(
+                minorAxis, biasedVoxelCell, voxelFraction, inverseCellsPerMeter, cellsPerMeter, materialDerivativeX,
+                materialDerivativeY, patchNoiseLocal, frame.fineStochasticFade, frame.macroBlendWeight,
+                isotropicBlendWeight, frame.minorPlane, unusedMinorRowHorizontal, unusedMinorRowVertical);
         }
-        const float normalDotSun = dot(solidMacroNormalUnit, sunDirectionUnit);
-        const float2 sunPlane = float2(dot(sunDirectionChart, frame.majorTangentHorizontal),
-                                       dot(sunDirectionChart, frame.majorTangentVertical));
-        const float sunPlaneLength = length(sunPlane);
-        frame.microShadowFade = (normalDotSun > 0.04 && sunPlaneLength > 1.0e-3)
-            ? ((1.0 - smoothstep(18.0, 28.0, eyeDistanceMeters)) * (1.0 - frame.stochasticSecondaryWeight))
-            : 0.0;
-        if (frame.microShadowFade > 1.0e-3) {
-            const float2 sunPlaneUnit = sunPlane / sunPlaneLength;
-            frame.majorSunRateCoordinate = applyStochasticOrientation(
-                float2(dot(majorRowHorizontal, sunPlaneUnit), dot(majorRowVertical, sunPlaneUnit)), primaryOrientation,
-                false);
-            frame.sunHeightRisePerMeter = normalDotSun / (max(sunPlaneLength, 0.08) * 0.042);
+        if (frame.fineStochasticFade > 1.0e-4) {
+            const float biplanarBisectorFade = saturate(1.0 - 2.0 * frame.minorPlaneWeight);
+            const uint majorPrimaryOrientation = frame.majorPlane.packedStochasticOrientations & 7u;
+            const float normalDotView = saturate(dot(solidMacroNormalUnit, viewDirectionUnit));
+            const float parallaxDepth = 0.042 * (1.0 - smoothstep(13.0, 21.0, eyeDistanceMeters)) *
+                                        smoothstep(0.10, 0.30, normalDotView) * biplanarBisectorFade;
+            if (parallaxDepth > 1.0e-3) {
+                const float2 viewPlane =
+                    -float2(dot(viewDirectionChart, frame.majorPlane.tangentHorizontal),
+                            dot(viewDirectionChart, frame.majorPlane.tangentVertical)) *
+                    (parallaxDepth / max(normalDotView, 0.25));
+                frame.majorParallaxStepCoordinate = applyStochasticOrientation(
+                    float2(dot(majorRowHorizontal, viewPlane), dot(majorRowVertical, viewPlane)),
+                    majorPrimaryOrientation, false);
+            }
+            const float normalDotSun = dot(solidMacroNormalUnit, sunDirectionUnit);
+            const float2 sunPlane = float2(dot(sunDirectionChart, frame.majorPlane.tangentHorizontal),
+                                           dot(sunDirectionChart, frame.majorPlane.tangentVertical));
+            const float sunPlaneLength = length(sunPlane);
+            const float simplexBisectorFade = saturate(1.0 - 2.0 * frame.majorPlane.stochasticSecondaryWeight);
+            frame.microShadowFade = (normalDotSun > 0.04 && sunPlaneLength > 1.0e-3)
+                ? ((1.0 - smoothstep(18.0, 28.0, eyeDistanceMeters)) * simplexBisectorFade * biplanarBisectorFade)
+                : 0.0;
+            if (frame.microShadowFade > 1.0e-3) {
+                const float2 sunPlaneUnit = sunPlane / sunPlaneLength;
+                frame.majorSunRateCoordinate = applyStochasticOrientation(
+                    float2(dot(majorRowHorizontal, sunPlaneUnit), dot(majorRowVertical, sunPlaneUnit)),
+                    majorPrimaryOrientation, false);
+                frame.sunHeightRisePerMeter = normalDotSun / (max(sunPlaneLength, 0.08) * 0.042);
+            }
         }
-    }
-    if (frame.macroBlendWeight > 0.005) {
-        float2 macroDerivativeX, macroDerivativeY;
-        projectRebaseInvariantPlaneCoordinate(
-            majorCells, majorLocal, majorDerivativeX, majorDerivativeY, cellsPerMeter, 1.0 / 14.0, frame.macroCosine,
-            frame.macroSine, float2(0.0, 0.0), frame.majorMacroCoordinate, macroDerivativeX, macroDerivativeY,
-            unusedHorizontal, unusedVertical);
-        frame.majorMacroMipLevel = computeDetailMipLevel(macroDerivativeX, macroDerivativeY);
-    }
-    if (frame.minorPlaneWeight > 0.001) {
-        uint2 minorCells;
-        float2 minorLocal, minorDerivativeX, minorDerivativeY, minorTileDerivativeX, minorTileDerivativeY;
-        bool minorHorizontal;
-        resolveAxisPlaneData(minorAxis, biasedVoxelCell, voxelFraction, inverseCellsPerMeter, materialDerivativeX,
-                             materialDerivativeY, minorCells, minorLocal, minorDerivativeX, minorDerivativeY,
-                             frame.minorTangentHorizontal, frame.minorTangentVertical, minorHorizontal);
-        projectRebaseInvariantPlaneCoordinate(
-            minorCells, minorLocal, minorDerivativeX, minorDerivativeY, cellsPerMeter, 1.0 / 2.80, 1.0, 0.0,
-            float2(0.0, 0.0), frame.minorFineCoordinate, minorTileDerivativeX, minorTileDerivativeY,
-            unusedHorizontal, unusedVertical);
-        frame.minorFineMipLevel = computeDetailMipLevel(minorTileDerivativeX, minorTileDerivativeY);
     }
     return frame;
 }

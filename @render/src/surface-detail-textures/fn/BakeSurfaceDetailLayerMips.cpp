@@ -12,7 +12,8 @@ namespace derivean::render::world {
 namespace {
 
 [[nodiscard]] std::uint8_t quantizeUnitChannel(float unitValue) noexcept {
-    const float clamped = std::clamp(unitValue, 0.0f, 1.0f);
+    const float safeUnitValue = std::isfinite(unitValue) ? unitValue : 0.0f;
+    const float clamped = std::clamp(safeUnitValue, 0.0f, 1.0f);
     return static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(clamped * 255.0f)), 0, 255));
 }
 

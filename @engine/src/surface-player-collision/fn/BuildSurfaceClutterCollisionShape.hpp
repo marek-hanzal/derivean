@@ -30,7 +30,6 @@ namespace derivean::engine::surfaceExplorer {
         return nullptr;
     }
 
-    const PlanetarySurfaceRelief& planetary = *relief->planetaryCells;
     const SurfaceClutterArchetypeAtlas& archetypeAtlas = acquireSharedSurfaceClutterArchetypeAtlas();
     constexpr double macroTileSizeMeters = surfaceClutterTileSizesMeters[surfaceClutterMacroBoulderTier];
     constexpr int neighborhoodReach = surfaceClutterCollisionNeighborhoodReachTiles;
@@ -46,7 +45,7 @@ namespace derivean::engine::surfaceExplorer {
                 .tileIndexZ = static_cast<std::int64_t>(centerTile.y + offsetZ),
                 .tier = surfaceClutterMacroBoulderTier,
             };
-            const auto tileData = cache.acquireTileSynchronously(explorer, planetary, radiusMeters, tileKey);
+            const auto tileData = cache.acquireTileSynchronously(explorer, *relief, radiusMeters, tileKey);
             if (tileData == nullptr || tileData->empty()) {
                 continue;
             }

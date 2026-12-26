@@ -61,43 +61,41 @@ namespace derivean::engine::surfaceClutter::detail {
     return 0.58 * primaryOctave + 0.42 * secondaryOctave;
 }
 
-[[nodiscard]] inline double evaluateClusteredClutterSpawnProbability(double baseProbability, double clusterField,
-                                                                     double vegetationCover, double slopeGradient,
-                                                                     double exposedBedrock, double talusCover,
-                                                                     double talusSignal, double slopeFactor,
-                                                                     double snowAttenuation, bool isLushVegetatedMeadow,
-                                                                     bool isDeadFlatPlain, bool isMacroTier) noexcept {
-    if (isLushVegetatedMeadow) {
-        const double meadowClusterPeak = simulation::math::evaluateSmoothStep(0.42, 0.70, clusterField);
-        const double meadowReferenceProbability = std::max(baseProbability, isMacroTier ? 0.18 : 0.20);
-        const double suppressionScale = isMacroTier ? 0.05 : 0.15;
-        const double clusteredProbability =
-            meadowReferenceProbability * suppressionScale * (0.12 + 1.30 * meadowClusterPeak * meadowClusterPeak);
-        return std::min(clusteredProbability, isMacroTier ? 0.025 : 0.075) * snowAttenuation;
-    }
+[[nodiscard]] inline double evaluateClusteredClutterSpawnProbability(
+    double baseProbability, double clusterField, double vegetationCover, double slopeGradient, double exposedBedrock,
+    double talusCover, double talusSignal, double slopeFactor, double snowAttenuation, double meadowSuppressionWeight,
+    double flatPlainWeight, bool isMacroTier) noexcept {
+    const double meadowClusterPeak = simulation::math::evaluateSmoothStep(0.42, 0.70, clusterField);
+    const double meadowReferenceProbability = std::max(baseProbability, isMacroTier ? 0.18 : 0.20);
+    const double meadowSuppressionScale = isMacroTier ? 0.05 : 0.15;
+    const double meadowProbability = std::min(meadowReferenceProbability * meadowSuppressionScale *
+                                                  (0.12 + 1.30 * meadowClusterPeak * meadowClusterPeak),
+                                              isMacroTier ? 0.025 : 0.075);
 
-    if (isDeadFlatPlain) {
-        const double plainClusterPeak = simulation::math::evaluateSmoothStep(0.46, 0.72, clusterField);
-        const double plainSuppressionScale = isMacroTier ? 0.22 : 0.36;
-        const double plainClusterMultiplier = 0.04 + 1.70 * plainClusterPeak * plainClusterPeak;
-        return std::clamp(baseProbability * plainSuppressionScale * plainClusterMultiplier, 0.0,
-                          isMacroTier ? 0.26 : 0.44) *
-               snowAttenuation;
-    }
+    const double plainClusterPeak = simulation::math::evaluateSmoothStep(0.46, 0.72, clusterField);
+    const double plainSuppressionScale = isMacroTier ? 0.22 : 0.36;
+    const double plainClusterMultiplier = 0.04 + 1.70 * plainClusterPeak * plainClusterPeak;
+    const double plainProbability =
+        std::clamp(baseProbability * plainSuppressionScale * plainClusterMultiplier, 0.0, isMacroTier ? 0.26 : 0.44);
 
-    // Smooth vegetation transition above the 0.28 meadow slope ceiling prevents contour-line boulder rings on green
-    // hills.
-    const double grassySlopeMask = simulation::math::evaluateSmoothStep(0.35, 0.72, vegetationCover) *
-                                   (1.0 - simulation::math::evaluateSmoothStep(0.28, 0.52, slopeGradient)) *
-                                   (1.0 - simulation::math::evaluateSmoothStep(0.28, 0.55, exposedBedrock)) *
-                                   (1.0 - simulation::math::evaluateSmoothStep(0.18, 0.45, talusCover));
+    // Smooth vegetation transition above the meadow slope ceiling prevents contour-line boulder rings on green hills.
+    const double grassySlopeMask = simulation::math::evaluateSmoothStep(0.30, 0.70, vegetationCover) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.24, 0.52, slopeGradient)) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.24, 0.55, exposedBedrock)) *
+                                   (1.0 - simulation::math::evaluateSmoothStep(0.16, 0.45, talusCover));
     const double vegetationAttenuation = 1.0 - (isMacroTier ? 0.90 : 0.75) * grassySlopeMask;
     const double rockyClusterGate = simulation::math::evaluateSmoothStep(0.34, 0.68, clusterField);
     const double clearingFloor = 0.06 + 0.18 * talusSignal * slopeFactor;
     const double rockyClusterMultiplier = clearingFloor + 1.65 * rockyClusterGate * rockyClusterGate;
-    return std::clamp(baseProbability * rockyClusterMultiplier * vegetationAttenuation, 0.0,
-                      isMacroTier ? 0.85 : 0.90) *
-           snowAttenuation;
+    const double rockyProbability =
+        std::clamp(baseProbability * rockyClusterMultiplier * vegetationAttenuation, 0.0, isMacroTier ? 0.85 : 0.90);
+
+    const double clampedMeadowWeight = std::clamp(meadowSuppressionWeight, 0.0, 1.0);
+    const double clampedPlainWeight = std::clamp(flatPlainWeight, 0.0, 1.0 - clampedMeadowWeight);
+    const double rockyWeight = 1.0 - clampedMeadowWeight - clampedPlainWeight;
+    const double blendedProbability = clampedMeadowWeight * meadowProbability + clampedPlainWeight * plainProbability +
+                                      rockyWeight * rockyProbability;
+    return blendedProbability * snowAttenuation;
 }
 
 } // namespace derivean::engine::surfaceClutter::detail
