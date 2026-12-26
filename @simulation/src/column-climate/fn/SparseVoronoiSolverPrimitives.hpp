@@ -18,6 +18,10 @@ inline constexpr double minimumDiagonalMagnitude = 1.0e-300;
 // overhead on L2-L4 grids (<= 2,562 cells) while preserving exact 1T == NT bitwise chunk reduction parity.
 inline constexpr std::size_t sparseVoronoiParallelDispatchMinimumCells = 4096U;
 
+[[nodiscard]] inline double computeSafeInverseDiagonal(double diagonal) noexcept {
+    return (std::abs(diagonal) > minimumDiagonalMagnitude && std::isfinite(diagonal)) ? (1.0 / diagonal) : 0.0;
+}
+
 [[nodiscard]] inline double evaluateSparseRowAction(const SparseVoronoiMatrixRow& row, std::size_t cellIndex,
                                                     const double* inputVector) noexcept {
     double sum = row.diagonalWeight * inputVector[cellIndex];
@@ -60,8 +64,7 @@ inline void resizeSolverWorkspace(SparseVoronoiSolverWorkspace& workspace, std::
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localNormSquared{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double diagonal = rows[cellIndex].diagonalWeight;
-                inverseDiagonal[cellIndex] = (std::abs(diagonal) > minimumDiagonalMagnitude) ? (1.0 / diagonal) : 0.0;
+                inverseDiagonal[cellIndex] = computeSafeInverseDiagonal(rows[cellIndex].diagonalWeight);
                 const double value = rightHandSide[cellIndex];
                 if (copyRightHandSideToResidual) {
                     residualData[cellIndex] = value;
@@ -198,6 +201,47 @@ inline void applyPreconditionedActionAndOmegaDots(const SparseVoronoiLinearSyste
         });
     omegaNumeratorOut = planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
     omegaDenominatorOut = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+}
+
+// Verifies finite multigrid preconditioner output; on any non-finite entry overwrites with diagonal Jacobi and returns
+// false so the caller disables multigrid permanently for the remainder of the solve.
+[[nodiscard]] inline bool verifyFinitePreconditionerOrFallbackJacobi(std::span<const double> inputVector,
+                                                                     std::span<const double> inverseDiagonal,
+                                                                     std::span<double> outputVector) noexcept {
+    const std::size_t cellCount = outputVector.size();
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(outputVector[cellIndex])) {
+            for (std::size_t fillIndex = 0U; fillIndex < cellCount; ++fillIndex) {
+                outputVector[fillIndex] = inverseDiagonal[fillIndex] * inputVector[fillIndex];
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline double runPostSolveJacobiRecovery(const SparseVoronoiLinearSystem& linearSystem,
+                                                       std::vector<double>& solution,
+                                                       SparseVoronoiSolverWorkspace& workspace,
+                                                       double rightHandSideNormSquared, double toleranceNormSquared,
+                                                       std::uint32_t maximumIterations, std::size_t chunkSize,
+                                                       core::WorkQueue* activeWorkQueue) {
+    double trueResidualNormSquared =
+        computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+    if (!std::isfinite(trueResidualNormSquared) || trueResidualNormSquared > toleranceNormSquared) {
+        if (!std::isfinite(trueResidualNormSquared)) {
+            std::fill(solution.begin(), solution.end(), 0.0);
+            trueResidualNormSquared = rightHandSideNormSquared;
+        }
+        const std::uint32_t fallbackSweeps = std::min<std::uint32_t>(maximumIterations, 128U);
+        for (std::uint32_t sweep = 0U; sweep < fallbackSweeps && trueResidualNormSquared > toleranceNormSquared;
+             ++sweep) {
+            applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+            trueResidualNormSquared =
+                computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+        }
+    }
+    return trueResidualNormSquared;
 }
 
 } // namespace derivean::simulation::columnClimate::detail

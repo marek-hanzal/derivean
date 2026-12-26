@@ -206,8 +206,8 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         });
 
     bool hasWarmStartStreamfunction = false;
-    if (columns.oceanStreamfunctionWarmStartSquareMetersPerSecond.size() == cellCount) {
-        const float* warmStartData = columns.oceanStreamfunctionWarmStartSquareMetersPerSecond.data();
+    if (columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.size() == cellCount) {
+        const float* warmStartData = columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.data();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (field.activeOceanMask[cellIndex] != 0U) {
                 const float candidate = warmStartData[cellIndex];

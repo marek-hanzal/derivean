@@ -21,7 +21,7 @@ void commitThermalClimateWarmStarts(const ThermalEvolutionContext& context, plan
         context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond.size() == count) {
         columnClimate::commitFloatWarmStartVector(
             context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond,
-            columns.oceanStreamfunctionWarmStartSquareMetersPerSecond, false);
+            columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
     }
     if (context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin.size() == count) {
         columnClimate::commitFloatWarmStartVector(context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin,

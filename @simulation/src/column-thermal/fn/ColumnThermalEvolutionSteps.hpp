@@ -22,6 +22,7 @@ namespace derivean::simulation::columnThermal::detail {
 
 inline constexpr double initialHotAtmosphericSkinSubstepSeconds = 15.0;
 inline constexpr double maximumSolidThermalSubstepSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+inline constexpr double postSolidificationSteamResolutionTemperatureKelvin = 340.0;
 
 [[nodiscard]] ThermalSubstepForcing buildSingleThermalSubstepForcing(
     double substepBeginSeconds, double substepDurationSeconds, double presentSolarConstantWattsPerSquareMeter) noexcept;

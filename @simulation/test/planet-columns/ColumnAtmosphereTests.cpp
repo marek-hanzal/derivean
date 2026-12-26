@@ -1408,8 +1408,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.mantleBuoyancyPotentialKelvin, right.mantleBuoyancyPotentialKelvin) &&
                bitwiseVectorEqual(left.climatePotentialTemperatureWarmStartKelvin,
                                   right.climatePotentialTemperatureWarmStartKelvin) &&
-               bitwiseVectorEqual(left.oceanStreamfunctionWarmStartSquareMetersPerSecond,
-                                  right.oceanStreamfunctionWarmStartSquareMetersPerSecond) &&
+               bitwiseVectorEqual(left.oceanStreamfunctionWarmStartCubicMetersPerSecond,
+                                  right.oceanStreamfunctionWarmStartCubicMetersPerSecond) &&
                bitwiseVectorEqual(left.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter,
                                   right.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter) &&
                bitwiseVectorEqual(left.mantleVelocityEastMetersPerSecond, right.mantleVelocityEastMetersPerSecond) &&

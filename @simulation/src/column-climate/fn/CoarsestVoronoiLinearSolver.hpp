@@ -16,6 +16,6 @@ void factorCoarsestVoronoiLevelPartialPivot(const SparseVoronoiCoarseMatrixLevel
 // factorCoarsestVoronoiLevelPartialPivot.
 void solveCoarsestVoronoiLevelPartialPivot(const DensePartialPivotFactorization& factorization,
                                            std::span<const double> rightHandSide, std::span<double> solutionOut,
-                                           std::vector<double>& permutedRightHandSideScratch) noexcept;
+                                           std::vector<double>& permutedRightHandSideScratch);
 
 } // namespace derivean::simulation::columnClimate

@@ -29,7 +29,6 @@ constexpr double fluidLidThermalGrowthRatio = 1.25;
 constexpr double solidThinLidSteamThermalGrowthRatio = 1.50;
 constexpr double hotAtmosphericSkinThresholdTemperatureKelvin = 2000.0;
 constexpr double hotAtmosphericSilicateVaporPressureThresholdPascals = 100.0;
-constexpr double postSolidificationSteamResolutionTemperatureKelvin = 340.0;
 
 } // namespace
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
-#include "column-fracture/schema/MembraneSolveReport.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/schema/PicardPlateEdgeState.hpp"
 #include "column-tectonics/schema/PlateDrivingForcePreparation.hpp"
@@ -129,11 +128,6 @@ struct InitializedPlateVelocitySystem {
 [[nodiscard]] double clampProjectAndMeasurePicardVelocityChange(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
     bool measureRelativeVelocityChange, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
-
-[[nodiscard]] columnFracture::MembraneSolveReport solvePlateVelocityLinearSystem(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t maximumIterations, double relativeTolerance,
-    bool shouldRefreshPreconditioner, bool shouldRebuildTopology, PlateVelocityWorkspace& workspace,
-    core::WorkQueue* linearSolverWorkQueue);
 
 void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize,
                                  std::size_t cellChunkCount, std::uint32_t totalSolverIterations,

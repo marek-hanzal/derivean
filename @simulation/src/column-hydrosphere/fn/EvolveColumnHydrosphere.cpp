@@ -161,18 +161,17 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
                                                                    columns.surfaceTemperatureKelvin, 288.0, workQueue);
             const auto currentOceanMask =
                 columnClimate::computeActiveOceanMaskSignature(columns, meanSurfaceTemperature);
-            const bool canReuseStepOcean =
-                stepClimateCache != nullptr && stepClimateCache->hasOceanCirculationField &&
-                stepClimateCache->oceanCirculationField.activeOceanMask.size() == cellCount &&
-                currentOceanMask.activeCellCount == stepClimateCache->oceanActiveCellCount &&
-                currentOceanMask.maskHash == stepClimateCache->oceanMaskHash;
+            const bool canReuseStepOcean = columnClimate::canReuseCachedOceanCirculation(
+                stepClimateCache, cellCount, currentOceanMask, meanSurfaceTemperature,
+                columns.atmosphere.surfacePressurePascals);
             columnClimate::PlanetaryOceanCirculationField computedOceanCirculation{};
             const columnClimate::PlanetaryOceanCirculationField* activeOceanCirculation = nullptr;
             if (canReuseStepOcean) {
                 activeOceanCirculation = &stepClimateCache->oceanCirculationField;
             } else {
+                const bool hasCachedStepWind = cachedSurfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount;
                 computedOceanCirculation =
-                    cachedSurfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount
+                    hasCachedStepWind
                         ? columnClimate::evaluatePlanetaryOceanCirculation(columns, cachedSurfaceWindField, workQueue)
                         : columnClimate::evaluatePlanetaryOceanCirculation(columns, midpointElapsedSeconds, workQueue);
                 activeOceanCirculation = &computedOceanCirculation;
@@ -180,13 +179,14 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
                     computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond.size() == cellCount) {
                     columnClimate::commitFloatWarmStartVector(
                         computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond,
-                        columns.oceanStreamfunctionWarmStartSquareMetersPerSecond, false);
+                        columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
                 }
                 if (stepClimateCache != nullptr) {
-                    stepClimateCache->oceanCirculationField = computedOceanCirculation;
-                    stepClimateCache->oceanActiveCellCount = currentOceanMask.activeCellCount;
-                    stepClimateCache->oceanMaskHash = currentOceanMask.maskHash;
-                    stepClimateCache->hasOceanCirculationField = true;
+                    const bool pairedWithCachedWind =
+                        applyClimateWeatherCycle && hasCachedStepWind && stepClimateCache->hasSurfaceWindField;
+                    columnClimate::recordCachedOceanCirculation(
+                        *stepClimateCache, computedOceanCirculation, currentOceanMask, meanSurfaceTemperature,
+                        columns.atmosphere.surfacePressurePascals, pairedWithCachedWind);
                 }
             }
             if (activeOceanCirculation->hasActiveOceanCirculation &&

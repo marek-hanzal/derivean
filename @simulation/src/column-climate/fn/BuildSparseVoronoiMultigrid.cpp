@@ -1,5 +1,6 @@
 #include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 
+#include "column-climate/fn/ApplySparseVoronoiMultigridCycle.hpp"
 #include "column-climate/fn/CoarsestVoronoiLinearSolver.hpp"
 #include "column-climate/fn/RescaleSparseVoronoiCoarseDiffusion.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
@@ -51,9 +52,7 @@ void finalizeCoarseRow(SparseVoronoiCoarseMatrixLevel& coarseLevel, std::uint32_
     coarseLevel.activeCellMask[coarseCellIndex] = 1U;
     coarseLevel.diagonalWeights[coarseCellIndex] = diagonalSum;
     coarseLevel.baseTransportDiagonalWeights[coarseCellIndex] = baseTransportDiagonalSum;
-    coarseLevel.inverseDiagonalWeights[coarseCellIndex] =
-        (std::abs(diagonalSum) > detail::minimumDiagonalMagnitude && std::isfinite(diagonalSum)) ? (1.0 / diagonalSum)
-                                                                                                 : 0.0;
+    coarseLevel.inverseDiagonalWeights[coarseCellIndex] = detail::computeSafeInverseDiagonal(diagonalSum);
 }
 
 template <typename IsActiveFunction, typename GetDiagonalFunction, typename GetBaseDiagonalFunction,
@@ -126,6 +125,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
                                           double coarseCorrectionOverrelaxation,
                                           std::span<const double> finestBaseTransportDiagonal) {
     hierarchyOut.topologyReady = false;
+    hierarchyOut.hasBaseTransportDiagonal = false;
     if (finestSubdivisionLevel < 2U || finestSystem.rows.empty()) {
         return false;
     }
@@ -187,6 +187,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
             });
     }
     factorCoarsestVoronoiLevelPartialPivot(hierarchyOut.coarseLevels.front(), hierarchyOut.coarsestFactorization);
+    hierarchyOut.hasBaseTransportDiagonal = trackBaseTransport;
     hierarchyOut.topologyReady = true;
     return true;
 }
@@ -194,7 +195,8 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
 void refreshSparseVoronoiMultigridDiagonals(const SparseVoronoiLinearSystem& finestSystem,
                                             std::span<const double> finestBaseTransportDiagonal,
                                             SparseVoronoiMultigridHierarchy& hierarchyInOut) {
-    if (!hierarchyInOut.topologyReady || hierarchyInOut.coarseLevels.empty() ||
+    if (!hierarchyInOut.hasBaseTransportDiagonal ||
+        !isSparseVoronoiMultigridCompatible(&hierarchyInOut, finestSystem.rows.size()) ||
         finestBaseTransportDiagonal.size() != finestSystem.rows.size()) {
         return;
     }
@@ -220,8 +222,7 @@ void refreshSparseVoronoiMultigridDiagonals(const SparseVoronoiLinearSystem& fin
             }
             const double updatedDiagonal = coarseLevel.baseTransportDiagonalWeights[coarseCell] + localSum;
             coarseLevel.diagonalWeights[coarseCell] = updatedDiagonal;
-            coarseLevel.inverseDiagonalWeights[coarseCell] =
-                (std::abs(updatedDiagonal) > detail::minimumDiagonalMagnitude) ? (1.0 / updatedDiagonal) : 0.0;
+            coarseLevel.inverseDiagonalWeights[coarseCell] = detail::computeSafeInverseDiagonal(updatedDiagonal);
             outputLocalConductance[coarseCell] = localSum;
         }
     };

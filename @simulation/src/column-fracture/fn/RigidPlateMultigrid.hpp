@@ -32,13 +32,15 @@ namespace derivean::simulation::columnFracture {
                                                     RigidPlateMultigridWorkspace& workspaceInOut,
                                                     core::WorkQueue* workQueue = nullptr);
 
-// Decides deterministically whether L5+ fractured multi-plate regime warrants 3-DOF rigid-body algebraic multigrid
-// and builds or refreshes the cached hierarchy in place without cross-run state leakage.
+// Decides deterministically whether a fractured multi-plate mesh at or above minimumRigidPlateMultigridSubdivisionLevel
+// (default L5+) warrants 3-DOF rigid-body algebraic multigrid and builds or refreshes the cached hierarchy in place
+// without cross-run state leakage.
 [[nodiscard]] bool tryPrepareRigidPlateMultigridPreconditioner(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> cellBasalStiffnessNewtonsPerMeter,
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, std::span<const double> edgeDamageForCoarsePlates,
     bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner, bool rebuildPreconditionerTopology,
-    MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue = nullptr);
+    MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
+    std::uint32_t minimumRigidPlateMultigridSubdivisionLevel = 5U);
 
 // Applies one symmetric fine-level damped block-Jacobi + coarse 3-DOF Euler-pole K-cycle (Notay & Vassilevski 2008)
 // preconditioner sweep mapping fine 2D-tangent residual to preconditioned correction. Optionally fuses the inner

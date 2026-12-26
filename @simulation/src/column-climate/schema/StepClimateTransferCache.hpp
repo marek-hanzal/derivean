@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-climate/schema/ActiveOceanMaskSignature.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 
@@ -15,11 +16,16 @@ struct StepClimateTransferCache {
     TwoDimensionalSurfaceWindField surfaceWindField{};
     PlanetaryOceanCirculationField oceanCirculationField{};
     std::vector<double> normalizedPrecipitationWeights{};
+    ActiveOceanMaskSignature windOceanSignature{};
+    ActiveOceanMaskSignature oceanSignature{};
     double windMeanSurfaceTemperatureKelvin = 0.0;
     double windSurfacePressurePascals = 0.0;
-    std::uint32_t windActiveOceanCellCount = 0U;
-    std::uint32_t oceanActiveCellCount = 0U;
-    std::uint64_t oceanMaskHash = 0U;
+    double oceanMeanSurfaceTemperatureKelvin = 0.0;
+    double oceanSurfacePressurePascals = 0.0;
+    std::uint64_t windGeneration = 0U;
+    std::uint64_t oceanWindGeneration = 0U;
+    std::uint32_t precipitationSubBoilingCellCount = 0U;
+    std::uint64_t precipitationSubBoilingMaskHash = 0U;
     bool hasSurfaceWindField = false;
     bool hasOceanCirculationField = false;
     bool hasNormalizedPrecipitationWeights = false;

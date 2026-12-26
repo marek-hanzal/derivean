@@ -71,8 +71,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         return result;
     }
 
-    const bool useMultigrid = (multigridHierarchy != nullptr) && multigridHierarchy->topologyReady &&
-                              !multigridHierarchy->coarseLevels.empty();
+    bool useMultigrid = isSparseVoronoiMultigridCompatible(multigridHierarchy, cellCount);
     const double* inverseDiagonal = workspace.inverseDiagonal.data();
     double* residualData = workspace.residual.data();
     double* shadowData = workspace.shadowResidual.data();
@@ -86,9 +85,13 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     double* chunkSecondary = workspace.chunkSecondarySums.data();
 
     const auto applyMultigridIfActive = [&](std::span<const double> inputVector, std::span<double> outputVector) {
-        if (useMultigrid) {
-            applySparseVoronoiMultigridCycle(linearSystem, *multigridHierarchy, workspace.inverseDiagonal, inputVector,
-                                             outputVector, chunkSize, activeWorkQueue);
+        if (!useMultigrid) {
+            return;
+        }
+        applySparseVoronoiMultigridCycle(linearSystem, *multigridHierarchy, workspace.inverseDiagonal, inputVector,
+                                         outputVector, chunkSize, activeWorkQueue);
+        if (!detail::verifyFinitePreconditionerOrFallbackJacobi(inputVector, workspace.inverseDiagonal, outputVector)) {
+            useMultigrid = false;
         }
     };
 
@@ -96,12 +99,17 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
 
     auto restartWithJacobi = [&]() {
+        useMultigrid = false;
         detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
         residualNormSquared =
             detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
+        if (!std::isfinite(residualNormSquared)) {
+            std::fill(solution.begin(), solution.end(), 0.0);
+            std::copy(linearSystem.rightHandSide.begin(), linearSystem.rightHandSide.end(), workspace.residual.begin());
+            residualNormSquared = rightHandSideNormSquared;
+        }
         previousShadowDot = detail::initializeBiConjugateRestart(workspace, cellCount, chunkSize, activeWorkQueue);
-        applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
     };
 
     for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
@@ -213,21 +221,9 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         applyMultigridIfActive(workspace.searchDirection, workspace.preconditionedDirection);
     }
 
-    double trueResidualNormSquared =
-        detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
-    if (!std::isfinite(trueResidualNormSquared) || trueResidualNormSquared > toleranceNormSquared) {
-        if (!std::isfinite(trueResidualNormSquared)) {
-            std::fill(solution.begin(), solution.end(), 0.0);
-            trueResidualNormSquared = rightHandSideNormSquared;
-        }
-        const std::uint32_t fallbackSweeps = std::min<std::uint32_t>(maximumIterations, 128U);
-        for (std::uint32_t sweep = 0U; sweep < fallbackSweeps && trueResidualNormSquared > toleranceNormSquared;
-             ++sweep) {
-            detail::applyDampedJacobiSweep(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
-            trueResidualNormSquared =
-                detail::computeExactResidualNormSquared(linearSystem, solution, workspace, chunkSize, activeWorkQueue);
-        }
-    }
+    const double trueResidualNormSquared =
+        detail::runPostSolveJacobiRecovery(linearSystem, solution, workspace, rightHandSideNormSquared,
+                                           toleranceNormSquared, maximumIterations, chunkSize, activeWorkQueue);
 
     result.finalResidualNorm = std::sqrt(std::max(trueResidualNormSquared, 0.0));
     result.relativeResidual = result.finalResidualNorm / rightHandSideNorm;

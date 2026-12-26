@@ -19,7 +19,8 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, MembraneSolverWorkspace& workspace,
     std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue,
     std::span<const double> edgeDamageForCoarsePlates, bool enableRigidPlateCoarsePreconditioner,
-    bool rebuildPreconditioner, bool rebuildPreconditionerTopology) {
+    bool rebuildPreconditioner, bool rebuildPreconditionerTopology,
+    std::uint32_t minimumRigidPlateMultigridSubdivisionLevel) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U) {
         return {};
@@ -68,7 +69,7 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
     const bool hasValidMultigrid = detail::prepareMembranePreconditioner(
         grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, edgeDamageForCoarsePlates,
         enableRigidPlateCoarsePreconditioner, rebuildPreconditioner, rebuildPreconditionerTopology, chunkCount,
-        workspace, workQueue);
+        workspace, workQueue, minimumRigidPlateMultigridSubdivisionLevel);
 
     std::uint32_t completedIterations = 0U;
     double finalRelativeResidual = 0.0;

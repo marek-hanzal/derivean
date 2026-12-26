@@ -1,3 +1,5 @@
+// Cohesive non-symmetric spherical Voronoi multigrid solver verification header (312 lines): L4/L5 convergence,
+// diagonal-only Newton refresh parity, 1T == 4T determinism, pure-Neumann singularity fallback, and grid-size guards.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -220,13 +222,76 @@ inline void verifyColumnClimateMultigrid(int& failures) {
         singularFallbackClean &= std::isfinite(value);
     }
 
+    // 4. Pure-Neumann zero-mass L4 singularity (constant null-mode on full closed S^2): the 1e-12 relative pivot floor
+    //    rejects the rank-deficient roundoff pivot at L1 cleanly, falling back to finite damped Gauss-Seidel/Jacobi,
+    //    and a mismatched L4 hierarchy passed to an L5 system falls back cleanly to Jacobi without crashing.
+    SparseVoronoiLinearSystem neumannSystem{};
+    neumannSystem.rows.resize(gridLevelFour.totalCellCount);
+    neumannSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 0.0);
+    std::vector<double> neumannExact(gridLevelFour.totalCellCount, 0.0);
+    double neumannMean = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
+        const auto& direction = gridLevelFour.cellDirections[cellIndex];
+        neumannExact[cellIndex] =
+            1.5 * direction.coordinateY - 0.7 * direction.coordinateX + 0.4 * direction.coordinateZ;
+        neumannMean += neumannExact[cellIndex];
+    }
+    neumannMean /= static_cast<double>(gridLevelFour.totalCellCount);
+    for (double& value : neumannExact) {
+        value -= neumannMean;
+    }
+    const double neumannLengthSquared = smoothingLengthMeters * smoothingLengthMeters;
+    for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
+        auto& row = neumannSystem.rows[cellIndex];
+        const std::uint8_t neighborCount = gridLevelFour.cellPolygonVertexCounts[cellIndex];
+        double diagonal = 0.0;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = gridLevelFour.cellIncidentEdgeIndices[cellIndex][slot];
+            const auto& edge = gridLevelFour.edges[edgeIndex];
+            const auto& dualEdge = topologyLevelFour->edges[edgeIndex];
+            const std::uint32_t neighborIndex =
+                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+            const double diffusion = neumannLengthSquared * dualEdge.edgeLengthOverCenterDistance;
+            diagonal += diffusion;
+            row.neighborCellIndices[slot] = neighborIndex;
+            row.offDiagonalWeights[slot] = -diffusion;
+        }
+        row.neighborCount = neighborCount;
+        row.diagonalWeight = diagonal;
+        double rightHandSide = diagonal * neumannExact[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            rightHandSide += row.offDiagonalWeights[slot] * neumannExact[row.neighborCellIndices[slot]];
+        }
+        neumannSystem.rightHandSide[cellIndex] = rightHandSide;
+    }
+    SparseVoronoiMultigridHierarchy neumannHierarchy{};
+    const bool builtNeumann = buildSparseVoronoiMultigridHierarchy(neumannSystem, 4U, neumannHierarchy, 1.0);
+    std::vector<double> neumannSolution;
+    const auto neumannResult =
+        solveSparseVoronoiLinearSystem(neumannSystem, neumannSolution, false, nullptr, 1.0e-7, 250U, &neumannHierarchy);
+    bool neumannFallbackClean = builtNeumann && !neumannHierarchy.coarsestFactorization.valid &&
+                                std::isfinite(neumannResult.relativeResidual) &&
+                                neumannResult.relativeResidual < 1.0e-6;
+    for (double value : neumannSolution) {
+        neumannFallbackClean &= std::isfinite(value);
+    }
+
+    // Mismatched L4 hierarchy passed to L5 solve must gracefully ignore MG and solve via Jacobi without crash.
+    std::vector<double> mismatchedHierarchySolution;
+    const auto mismatchedHierarchyResult = solveSparseVoronoiLinearSystem(maskedSystemFive, mismatchedHierarchySolution,
+                                                                          false, nullptr, 1.0e-8, 600U, &hierarchyFour);
+    const double mismatchedHierarchyError = computeMaximumRelativeError(mismatchedHierarchySolution, exactSolutionFive);
+
     if (currentTest.verbose) {
         std::printf("  [columnClimate-multigrid] L4 jacobiIters=%u mgIters=%u err=%.3e refreshMismatch=%.3e "
-                    "refreshIters=%u L5 mgIters=%u err=%.3e parity1T4T=%s singularLuValid=%s\n",
+                    "refreshIters=%u L5 mgIters=%u err=%.3e parity1T4T=%s singularLuValid=%s "
+                    "neumannLuValid=%s neumannRelRes=%.3e mismatchErr=%.3e\n",
                     jacobiResultFour.iterations, multigridResultFour.iterations, multigridErrorFour,
                     maximumCoarseDiagonalMismatch, refreshedResultFour.iterations, resultFiveSingle.iterations,
                     errorFive, bitwiseParityFive ? "PASS" : "FAIL",
-                    singularHierarchy.coarsestFactorization.valid ? "true" : "false");
+                    singularHierarchy.coarsestFactorization.valid ? "true" : "false",
+                    neumannHierarchy.coarsestFactorization.valid ? "true" : "false", neumannResult.relativeResidual,
+                    mismatchedHierarchyError);
     }
 
     requireSimulationCondition(
@@ -236,10 +301,12 @@ inline void verifyColumnClimateMultigrid(int& failures) {
             resultFiveMulti.converged && multigridResultFour.iterations * 3U <= jacobiResultFour.iterations &&
             multigridErrorFour < 1.0e-10 && inactiveCellsExactZeroFour && maximumCoarseDiagonalMismatch < 1.0e-13 &&
             refreshedErrorFour < 1.0e-10 && errorFive < 1.0e-9 && bitwiseParityFive && inactiveAllZero &&
-            singularFallbackClean,
+            singularFallbackClean && neumannFallbackClean && mismatchedHierarchyResult.converged &&
+            mismatchedHierarchyError < 1.0e-6,
         "Non-symmetric spherical multigrid preconditioner converges >=3x faster than Jacobi on masked L4/L5 "
         "advection-diffusion, preserves exact 0.0 on inactive cells, matches full rebuild after diagonal-only Newton "
-        "refresh (< 1e-13), achieves bitwise 1T == 4T parity on L5, and stays finite on degenerate/singular systems");
+        "refresh (< 1e-13), achieves bitwise 1T == 4T parity on L5, rejects pure-Neumann L4 singularity cleanly, and "
+        "guards grid-size mismatches");
 }
 
 } // namespace derivean::simulation::test::columnClimateMultigridDetail
