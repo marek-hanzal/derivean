@@ -7,6 +7,7 @@
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace derivean::simulation::columnThermal {
 
@@ -18,6 +19,7 @@ struct ThermalEvolutionContext {
     double meanBareBondAlbedo = 0.0;
     double currentMeanSurfaceTemperatureKelvin = 0.0;
     double initialGreenhouseBlanketingFactor = 1.0;
+    bool hasAnyMoltenSurfaceColumn = false;
     bool hasActiveFluidLidMelt = false;
     bool needsThinLidResolution = false;
     bool hasHotAtmosphericMagmaSkin = false;
@@ -37,6 +39,9 @@ struct ThermalEvolutionContext {
     double cachedLateralSolarConstantWattsPerSquareMeter = 0.0;
     double cachedLateralBareBondAlbedo = 0.0;
     std::uint32_t substepsSinceLateralForcingRefresh = 0U;
+    std::vector<double> magmaOceanAbsorbedSolarFluxScratch{};
+    std::vector<double> magmaOceanRedistributionEfficiencyScratch{};
+    std::vector<double> magmaOceanLateralHeatFluxWattsPerSquareMeter{};
 };
 
 } // namespace derivean::simulation::columnThermal

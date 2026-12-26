@@ -4,6 +4,7 @@
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
+#include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -121,16 +122,29 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         (activeLateralForcing != nullptr && activeLateralForcing->localGreenhouseFactor.size() == count)
             ? activeLateralForcing->localGreenhouseFactor.data()
             : nullptr;
-    const double* lateralHeatFluxData =
-        (activeLateralForcing != nullptr && activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.size() == count)
-            ? activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.data()
-            : nullptr;
     const double* snowCoverData =
         terrestrialSnowCoverFraction.size() == count
             ? terrestrialSnowCoverFraction.data()
             : ((activeLateralForcing != nullptr && activeLateralForcing->terrestrialSnowCoverFraction.size() == count)
                    ? activeLateralForcing->terrestrialSnowCoverFraction.data()
                    : nullptr);
+    const double* lateralHeatFluxData = nullptr;
+    if (activeLateralForcing != nullptr && activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.size() == count) {
+        lateralHeatFluxData = activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.data();
+    } else if (!hasLateralClimateTransport && !columns.parameters.uniformInsolationControl &&
+               (context.atmosphereActive || context.hasAnyMoltenSurfaceColumn)) {
+        const std::span<const double> activeSnowCover =
+            snowCoverData != nullptr ? std::span<const double>(snowCoverData, count) : std::span<const double>{};
+        evaluateMagmaOceanLateralHeatFlux(
+            columns, context.atmosphereActive, context.mantleDepthMeters, substep.solarConstantWattsPerSquareMeter,
+            substepGreenhouseBlanketing, substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo,
+            context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo, latitudeFactors, activeSnowCover,
+            context.magmaOceanAbsorbedSolarFluxScratch, context.magmaOceanRedistributionEfficiencyScratch,
+            context.magmaOceanLateralHeatFluxWattsPerSquareMeter, workQueue);
+        if (context.magmaOceanLateralHeatFluxWattsPerSquareMeter.size() == count) {
+            lateralHeatFluxData = context.magmaOceanLateralHeatFluxWattsPerSquareMeter.data();
+        }
+    }
 
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,

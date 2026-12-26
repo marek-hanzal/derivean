@@ -14,6 +14,10 @@ inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
 // Solomatov (2000) / Lebrun et al. (2013) Eq. 8 turbulent soft-convection Nusselt prefactor (Nu = 0.089 * Ra^(1/3))
 // and Karki & Stixrude (2010) / Lebrun et al. (2013) Eq. 12 Vogel-Fulcher-Tammann liquid silicate melt viscosity.
 inline constexpr double turbulentMagmaConvectionNusseltPrefactor = 0.089;
+inline constexpr double turbulentMagmaConvectiveVelocityPrefactor = 0.6;
+inline constexpr double turbulentMagmaMixingLengthEddyCoefficient = 0.1;
+inline constexpr double turbulentMagmaEddyCriticalReynoldsNumber = 1000.0;
+inline constexpr double degreeTwoSphericalLaplacianEigenvalue = 6.0;
 inline constexpr double liquidSilicateViscosityPrefactorPascalSeconds = 0.00024;
 inline constexpr double liquidSilicateViscosityActivationTemperatureKelvin = 4600.0;
 inline constexpr double liquidSilicateViscosityOffsetTemperatureKelvin = 1000.0;

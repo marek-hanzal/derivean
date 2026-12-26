@@ -122,6 +122,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     // composition-weighted bare Bond albedo.
     std::uint32_t thinLidColumnCount = 0U;
     std::uint32_t activeFluidLidColumnCount = 0U;
+    bool hasAnyMoltenSurfaceColumn = false;
     double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
     double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
     world::CompensatedSum totalSolidAngleSum{};
@@ -137,6 +138,11 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
         if (liquidFraction > planetColumns::crustMeltPercolationThreshold || lithosphereMeters < 2000.0) {
             ++thinLidColumnCount;
+        }
+        if (liquidFraction > 0.0 ||
+            columns.crustTemperatureKelvin[columnIndex] > planetColumns::basaltSolidusTemperatureKelvin ||
+            surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
+            hasAnyMoltenSurfaceColumn = true;
         }
         if (smoothMeltMobilityFactor(liquidFraction) > 0.05 ||
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
@@ -202,6 +208,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         .meanBareBondAlbedo = meanBareBondAlbedo,
         .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,
         .initialGreenhouseBlanketingFactor = initialGreenhouseBlanketing,
+        .hasAnyMoltenSurfaceColumn = hasAnyMoltenSurfaceColumn,
         .hasActiveFluidLidMelt = hasActiveFluidLidMelt,
         .needsThinLidResolution = (thinLidColumnCount * 100U >= count) || needsSteamCondensationResolution,
         .hasHotAtmosphericMagmaSkin = hasHotAtmosphericMagmaSkin,
