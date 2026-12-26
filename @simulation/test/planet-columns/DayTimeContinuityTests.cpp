@@ -1,4 +1,4 @@
-// Cohesive Day-Time jump continuity and finite-duration phase/relaxation regression suite (~525 lines): verifies
+// Cohesive Day-Time jump continuity and finite-duration phase/relaxation regression suite (~590 lines): verifies
 // mature 500 Myr L4 +900 s / +1h / +6h / +1d continuity, 1T == 4T bitwise parity, 18 d vs 20 d smooth Pratt+flexure
 // asthenospheric relaxation across the flexure fast-path horizon, zero-flexure solid-planet continuity, Stefan/Hibler
 // open-water sea-ice freeze-up refinement convergence (1x1d vs 24x1h vs 96x15m vs 1440x1m) and temperature
@@ -400,6 +400,73 @@ void checkSeaIceFiniteDurationRefinementAndMonotonicity(int& failures) {
                                        1.0e-12 * equilibrium.iceMassKilograms &&
                                    std::abs(deepTimeFreeze.iceFraction - equilibrium.iceFraction) <= 1.0e-12,
                                "Deep-Time 1 Myr sea-ice step from open water recovers exact conductive equilibrium");
+
+    // Partial-cover sea-ice melting (Hibler 1979 Section 4, Eq. 6): verify exact semigroup refinement convergence
+    // (1x2d vs 48x1h vs 2880x1m), smooth 2.06d..2.08d continuation, monotone floe thinning, and Deep-Time recovery.
+    constexpr double warmMeltTemperatureKelvin = 283.15;
+    const auto integratePartialMelt = [&](double totalDays, int substepCount) noexcept -> ColumnSeaIceSample {
+        ColumnSeaIceSample state = oneDaySingle;
+        const double substepDurationSeconds = (totalDays * oneDaySeconds) / static_cast<double>(substepCount);
+        for (int stepIndex = 0; stepIndex < substepCount; ++stepIndex) {
+            state = detail::evaluateColumnSeaIceOverDuration(
+                waterMassKilograms, cellAreaSquareMeters, false, warmMeltTemperatureKelvin,
+                basalHeatFluxWattsPerSquareMeter, temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter,
+                state.iceMassKilograms, state.iceFraction, substepDurationSeconds);
+        }
+        return state;
+    };
+    const auto meltTwoDaySingle = integratePartialMelt(2.0, 1);
+    const auto meltTwoDayHourly = integratePartialMelt(2.0, 48);
+    const auto meltTwoDayPerMinute = integratePartialMelt(2.0, 2880);
+    const auto meltTwoPointZeroSixDays = integratePartialMelt(2.06, 1);
+    const auto meltTwoPointZeroEightDays = integratePartialMelt(2.08, 1);
+    const double initialFloeThicknessMeters =
+        oneDaySingle.iceMassKilograms / (oneDaySingle.iceFraction * iceMassPerMeter);
+    const double meltedFloeThicknessMeters =
+        meltTwoDaySingle.iceMassKilograms / (meltTwoDaySingle.iceFraction * iceMassPerMeter);
+    const double meltMassRefinementRelativeDifference =
+        std::abs(meltTwoDayPerMinute.iceMassKilograms - meltTwoDaySingle.iceMassKilograms) /
+        std::max(meltTwoDayPerMinute.iceMassKilograms, 1.0);
+    const double meltFractionRefinementDifference =
+        std::abs(meltTwoDayPerMinute.iceFraction - meltTwoDaySingle.iceFraction);
+    const double meltHourlyRefinementDifference = std::abs(meltTwoDayHourly.iceFraction - meltTwoDaySingle.iceFraction);
+    const double meltContinuationFractionDelta =
+        std::abs(meltTwoPointZeroEightDays.iceFraction - meltTwoPointZeroSixDays.iceFraction);
+    if (currentTest.verbose) {
+        std::printf("  [SeaIce 283.15K 2d melt] h_floe=%.4f->%.4f m | A(1x2d)=%.6f A(48x1h)=%.6f A(2880x1m)=%.6f | "
+                    "massRelDiff=%.3e | dA(2.06..2.08d)=%.6f\n",
+                    initialFloeThicknessMeters, meltedFloeThicknessMeters, meltTwoDaySingle.iceFraction,
+                    meltTwoDayHourly.iceFraction, meltTwoDayPerMinute.iceFraction, meltMassRefinementRelativeDifference,
+                    meltContinuationFractionDelta);
+    }
+    requireSimulationCondition(
+        failures,
+        meltedFloeThicknessMeters < initialFloeThicknessMeters && meltMassRefinementRelativeDifference < 1.0e-10 &&
+            meltFractionRefinementDifference < 1.0e-10 && meltHourlyRefinementDifference < 1.0e-10 &&
+            meltContinuationFractionDelta < 0.005,
+        "Partial-cover sea-ice melting follows Hibler Eq. 6 semigroup: monotone floe thinning, < 1e-10 refinement "
+        "invariance across 1x2d..2880x1m, and smooth 2.06d..2.08d continuation");
+
+    // Deep-Time 1 Myr thaw from partial ice reaches exact 0.0, and partial warming of thin full cover reaches exact
+    // 270 K equilibrium cover and mass.
+    const auto deepTimeFullThaw = detail::evaluateColumnSeaIceOverDuration(
+        waterMassKilograms, cellAreaSquareMeters, false, warmMeltTemperatureKelvin, basalHeatFluxWattsPerSquareMeter,
+        temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter, oneDaySingle.iceMassKilograms,
+        oneDaySingle.iceFraction, 1.0e6 * chronology::secondsPerJulianYear);
+    const auto equilibriumMargin = detail::evaluateColumnSeaIceAtTemperature(
+        waterMassKilograms, cellAreaSquareMeters, false, 270.0, basalHeatFluxWattsPerSquareMeter,
+        temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter);
+    const auto deepTimePartialWarm = detail::evaluateColumnSeaIceOverDuration(
+        waterMassKilograms, cellAreaSquareMeters, false, 270.0, basalHeatFluxWattsPerSquareMeter,
+        temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter, 0.50 * iceMassPerMeter, 1.0,
+        1.0e6 * chronology::secondsPerJulianYear);
+    requireSimulationCondition(
+        failures,
+        deepTimeFullThaw.iceMassKilograms == 0.0 && deepTimeFullThaw.iceFraction == 0.0 &&
+            std::abs(deepTimePartialWarm.iceMassKilograms - equilibriumMargin.iceMassKilograms) <=
+                1.0e-12 * equilibriumMargin.iceMassKilograms &&
+            std::abs(deepTimePartialWarm.iceFraction - equilibriumMargin.iceFraction) <= 1.0e-12,
+        "Deep-Time 1 Myr thaw and partial warming recover exact Maykut-Untersteiner equilibrium");
 
     // Verify strict non-increasing monotonicity in surfaceTemperatureKelvin for coupled fusion bisection.
     bool monotonicMass = true;

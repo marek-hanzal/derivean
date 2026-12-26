@@ -163,13 +163,9 @@ void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame&
         label(document, "planetaryClockPill", "");
         return;
     }
-    if (!visible) {
-        show(document, "planetaryClockBar", false);
-        return;
-    }
     const auto reading = evaluatePlanetaryClockHud(frame);
     label(document, "planetaryClockPill", reading.hudPillLabel);
-    show(document, "planetaryClockBar", true);
+    show(document, "planetaryClockBar", visible);
 }
 
 } // namespace derivean::application::ui

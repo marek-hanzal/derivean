@@ -1,4 +1,4 @@
-// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (553 lines): verifies zero-sum
+// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (564 lines): verifies zero-sum
 // lateral energy conservation, non-negative downwelling forcing, solid airless invariance, partial melt pool isolation,
 // uniform-insolation control invariance, 1T == 4T bitwise parity, and elimination of the early magma-ocean polar
 // mantle imprint and polar continent lock-in.

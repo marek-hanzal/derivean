@@ -41,7 +41,7 @@ float3 drawGlobePrimeMeridian(
     const float hemisphereGradientLength = max(length(float2(rightDirectionStep.x, downDirectionStep.x)), 1.0e-6);
     const float primeHemisphereMask = smoothstep(-0.5, 0.5, surfaceNormal.x / hemisphereGradientLength);
     // Softly fade near the exact pole pinch so the meridian meets the pole cleanly without shimmering.
-    const float poleCapMask = smoothstep(0.99985, 0.9992, abs(surfaceNormal.y));
+    const float poleCapMask = 1.0 - smoothstep(0.9992, 0.99985, abs(surfaceNormal.y));
     return compositePrimeMeridianStroke(displayColor, distancePixels, surfaceCoverage * primeHemisphereMask * poleCapMask);
 }
 

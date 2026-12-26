@@ -121,9 +121,16 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
         effectiveBaseHeatFlux + seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin * warmingDeltaKelvin;
     const double maximumMeltThicknessMeters =
         maximumMeltingFluxWattsPerSquareMeter * durationSeconds * inverseVolumetricFusionLatentHeat;
-    const double maximumMeltMassKilograms = currentIceFraction * maximumMeltThicknessMeters * iceMassPerMeterThickness;
 
-    const double lowerMassBoundKilograms = std::max(0.0, currentIceMass - maximumMeltMassKilograms);
+    // Exact closed-form Hibler (1979, Section 4, Eq. 6) coupled melting semigroup for dH/dt = -A * f_melt and
+    // dA/dt = (A / (2 * H)) * (dH/dt): sqrt(M / M_c) = max(0, 1 - dh_melt / (2 * h_c)), guaranteeing monotone floe
+    // thinning, exact step-refinement invariance, and strict non-increasing monotonicity in surfaceTemperatureKelvin.
+    double lowerMassBoundKilograms = 0.0;
+    if (currentIceMass > 0.0 && currentFloeThicknessMeters > 0.0) {
+        const double meltRetentionRatio =
+            std::max(0.0, 1.0 - maximumMeltThicknessMeters / (2.0 * currentFloeThicknessMeters));
+        lowerMassBoundKilograms = currentIceMass * meltRetentionRatio * meltRetentionRatio;
+    }
     const double upperMassBoundKilograms = std::min(waterMassKilograms, currentIceMass + maximumFreezeMassKilograms);
     const double nextIceMassKilograms =
         std::clamp(equilibrium.iceMassKilograms, lowerMassBoundKilograms, upperMassBoundKilograms);
@@ -137,9 +144,14 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
     } else {
         const double meltCoverScaleThicknessMeters =
             std::max(currentFloeThicknessMeters, seaIceCoverConsolidationThicknessMeters);
-        const double maximumFractionReduction = maximumMeltThicknessMeters / meltCoverScaleThicknessMeters;
-        nextIceFraction =
-            std::clamp(std::max(equilibrium.iceFraction, currentIceFraction - maximumFractionReduction), 0.0, 1.0);
+        const double exponentialCoverDecayFraction =
+            currentIceFraction * std::exp(-maximumMeltThicknessMeters / (2.0 * meltCoverScaleThicknessMeters));
+        double decayedFraction = exponentialCoverDecayFraction;
+        if (nextIceMassKilograms < currentIceMass && currentIceMass > 0.0) {
+            const double hiblerMeltFraction = currentIceFraction * std::sqrt(nextIceMassKilograms / currentIceMass);
+            decayedFraction = std::min(hiblerMeltFraction, exponentialCoverDecayFraction);
+        }
+        nextIceFraction = std::clamp(std::max(equilibrium.iceFraction, decayedFraction), 0.0, 1.0);
     }
     if (!(nextIceFraction > 0.0)) {
         nextIceFraction = std::clamp(
