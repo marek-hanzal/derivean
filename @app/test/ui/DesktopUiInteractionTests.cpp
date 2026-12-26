@@ -301,10 +301,13 @@ bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice)
     const bool surfaceAndMap = verifySurfaceControlsAndMapInteractions(graphicsDevice);
     const bool timelineLocked = verifyTimelineLayoutInvariance(graphicsDevice);
     const bool mapPointsOfInterestAndOverlays = verifyMapPointOfInterestAndOverlayControls(graphicsDevice);
+    const bool planetaryClockAndMeridian = verifyPlanetaryClockHudAndPrimeMeridian(graphicsDevice);
     std::printf("Single-click jitter & orbital drag %d, disabled states & notices %d, surface controls & 2:1 map %d, "
-                "non-jumping timeline %d, map POI & overlays %d\n",
-                clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked, mapPointsOfInterestAndOverlays);
-    return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked && mapPointsOfInterestAndOverlays;
+                "non-jumping timeline %d, map POI & overlays %d, clock HUD & meridian %d\n",
+                clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked, mapPointsOfInterestAndOverlays,
+                planetaryClockAndMeridian);
+    return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked && mapPointsOfInterestAndOverlays &&
+           planetaryClockAndMeridian;
 }
 
 } // namespace derivean::application::test

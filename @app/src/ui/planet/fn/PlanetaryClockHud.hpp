@@ -1,0 +1,22 @@
+#pragma once
+
+#include "planet-calendar/schema/PlanetCalendarDate.hpp"
+#include "planet/schema/PlanetFrame.hpp"
+#include "time/schema/SimulationClock.hpp"
+#include "ui/schema/PlanetaryClockHudReading.hpp"
+
+#include <RmlUi/Core/ElementDocument.h>
+#include <string>
+
+namespace derivean::application::ui {
+
+[[nodiscard]] std::string formatUtcOffsetLabel(int utcOffsetHours);
+[[nodiscard]] std::string formatPlanetaryCalendarDate(const simulation::chronology::PlanetCalendarDate& date);
+[[nodiscard]] simulation::time::SimulationClock resolveEffectiveSimulationClock(const PlanetFrame& frame) noexcept;
+[[nodiscard]] double resolveClockObserverLongitudeDegrees(const PlanetFrame& frame) noexcept;
+[[nodiscard]] PlanetaryClockHudReading buildPlanetaryClockReading(
+    const simulation::time::SimulationClock& confirmedClock, double observerLongitudeDegrees);
+[[nodiscard]] PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame);
+void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame& frame, bool visible);
+
+} // namespace derivean::application::ui

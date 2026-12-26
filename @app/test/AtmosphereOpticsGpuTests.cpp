@@ -81,7 +81,9 @@ namespace {
     using namespace simulation::astronomy;
     using namespace simulation::math;
     constexpr double planetRadiusMeters = 6'371'000.0;
-    const auto configuration = makeInitialOrbitConfiguration();
+    auto configuration = makeInitialOrbitConfiguration();
+    // Pin celestial starfield spin phase for a reproducible vacuum background behind the synthetic limb probe.
+    configuration.initialSpinPhaseRadians = 0.0;
     const double modernSeconds = 4.568e9 * simulation::chronology::secondsPerJulianYear;
     auto sky = evaluatePlanetSkyAstronomy(configuration, {modernSeconds, 0.0});
     const glm::dvec3 normalizedSun = glm::normalize(sunDirectionUnit);

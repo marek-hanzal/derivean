@@ -9,6 +9,7 @@
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "ui/planet/fn/PlanetaryClockHud.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <algorithm>
@@ -201,11 +202,13 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
     displayTimeline(document, frame, visibility.interactive);
     if (!available) {
+        updatePlanetaryClockPill(document, frame, false);
         label(document, "status", phaseLabel(status));
         label(document, "reason", "Building Voronoi planet…");
         return;
     }
 
+    updatePlanetaryClockPill(document, frame, !visibility.setupVisible);
     updateSurfaceStatus(frame);
     if (frame.surface.active && !frame.surface.mapOverlayOpen) {
         show(document, "legend", false);
