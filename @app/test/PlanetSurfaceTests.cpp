@@ -1233,9 +1233,11 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
         passed = scene.planet.view().daylight;
         const auto preparedOrbital = scene.planet.prepare();
         std::optional<core::Vector3Double> sunlitSite{};
+        std::optional<core::Vector3Double> nightSite{};
         if (preparedOrbital) {
             const auto sunDirection = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
             sunlitSite = core::Vector3Double{sunDirection.x, sunDirection.y, sunDirection.z};
+            nightSite = core::Vector3Double{-sunDirection.x, -sunDirection.y, -sunDirection.z};
         }
         passed &= scene.planet.enterLocalSurface(sunlitSite, true, 120.0, 0.45, -0.20).has_value();
         passed &= verifyWorkQueueBatchDeterminism(scene.planet);
@@ -1243,19 +1245,34 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
         const auto landed = renderFrame("surface-landing");
         const double landedMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count();
+        // Toggling orbital/flat-map daylight OFF must preserve full 3D sunlight and atmospheric sky.
         passed &= scene.planet.setDaylight(false).has_value();
-        const auto landedNoDaylight = renderFrame("surface-landing-no-daylight");
+        const auto landedWithFlatMapDaylight = renderFrame("surface-landing-flat-map-daylight");
+        passed &= !scene.planet.view().daylight;
         passed &= scene.planet.setDaylight(true).has_value();
-        if (landed != nullptr && landedNoDaylight != nullptr) {
+        // Landing on the antisolar night hemisphere must darken the surface relative to the sunlit hemisphere.
+        passed &= scene.planet.enterLocalSurface(nightSite, true, 120.0, 0.45, -0.20).has_value();
+        const auto landedNightSide = renderFrame("surface-landing-night-side");
+        passed &= scene.planet.enterLocalSurface(sunlitSite, true, 120.0, 0.45, -0.20).has_value();
+        if (landed != nullptr && landedWithFlatMapDaylight != nullptr && landedNightSide != nullptr) {
             const double groundLuminance = sampleMeanLuminance(*landed, 160, 210, 320, 120);
-            const double groundNoDaylightLuminance = sampleMeanLuminance(*landedNoDaylight, 160, 210, 320, 120);
+            const double skyLuminance = sampleMeanLuminance(*landed, 160, 20, 320, 80);
+            const double flatMapDaylightGroundLuminance =
+                sampleMeanLuminance(*landedWithFlatMapDaylight, 160, 210, 320, 120);
+            const double flatMapDaylightSkyLuminance =
+                sampleMeanLuminance(*landedWithFlatMapDaylight, 160, 20, 320, 80);
+            const double nightGroundLuminance = sampleMeanLuminance(*landedNightSide, 160, 210, 320, 120);
             const std::size_t visibleChunks = scene.planet.surfaceVisibleChunkCount();
-            std::printf("[planet-surface-test] landed %.1fms groundLum=%.2f noDaylightLum=%.2f visibleChunks=%zu "
-                        "heightfields=%u\n",
-                        landedMs, groundLuminance, groundNoDaylightLuminance, visibleChunks,
+            std::printf("[planet-surface-test] landed %.1fms groundLum=%.2f skyLum=%.2f mapFlatOffGround=%.2f "
+                        "mapFlatOffSky=%.2f nightGroundLum=%.2f visibleChunks=%zu heightfields=%u\n",
+                        landedMs, groundLuminance, skyLuminance, flatMapDaylightGroundLuminance,
+                        flatMapDaylightSkyLuminance, nightGroundLuminance, visibleChunks,
                         scene.planet.surfaceHeightfieldChunkCount());
-            passed &= (visibleChunks > 20U) && (groundLuminance > 15.0) &&
-                      (groundLuminance > groundNoDaylightLuminance + 8.0);
+            passed &= (visibleChunks > 20U) && (groundLuminance > 15.0) && (skyLuminance > 15.0) &&
+                      (flatMapDaylightGroundLuminance > 15.0) && (flatMapDaylightSkyLuminance > 15.0) &&
+                      (std::abs(flatMapDaylightGroundLuminance - groundLuminance) < 2.0) &&
+                      (std::abs(flatMapDaylightSkyLuminance - skyLuminance) < 2.0) &&
+                      (groundLuminance > nightGroundLuminance + 8.0);
         } else {
             passed = false;
         }

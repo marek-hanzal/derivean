@@ -71,13 +71,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
-    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
         uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels,
         baseClipmapRingIndex);
     const HorizonShadowStartParameters horizonShadowStart = resolveHorizonShadowStartParameters(
         isRockFormationSurface, chartPositionMeters, shadowOriginElevationMeters, radialUp, solidMacroNormal);
-    if (daylightEnabled && directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
+    if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
         directSolarVisibility *= evaluateSurfaceHorizonShadow(
             uniforms.surfaceClipmap, horizonShadowStart.chartMeters, horizonShadowStart.elevationMeters, radialUp,
             sunDirection, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
@@ -99,7 +98,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
     const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
-    if (daylightEnabled && lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
+    if (lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
         moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
         const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit));
         const float rawMoonFacing = dot(solidMacroNormal, moonDirectionUnit);
@@ -136,10 +135,10 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    const float atmosphericWhiteFloorScale = daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float atmosphericWhiteFloorScale = lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor);
     const float baseAmbientIrradiance = (0.020 + 0.016 * upwardFacing) * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion) * atmosphericWhiteFloorScale;
     const float skyDomeOcclusionFactor = effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion);
-    const float daylightSkyDomeIrradiance = daylightEnabled ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x * skyDomeOcclusionFactor) : 0.0;
+    const float daylightSkyDomeIrradiance = 0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x * skyDomeOcclusionFactor;
     const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
@@ -147,17 +146,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, solidMacroNormal,
         sunDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
-        solarElevationFactor, horizonSkyVisibility, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
+        solarElevationFactor, horizonSkyVisibility, skyDomeOcclusionFactor, uniforms.atmosphericOptics,
         directSunTransmittance, atmosphericSkyDomeBoost);
     const float3 diffuseSkyAndBounceIrradiance =
-        (daylightEnabled
-             ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost)
-             : float3(baseAmbientIrradiance)) +
-        unifiedBounceIrradiance;
-    const float3 directSolarIrradianceOverPi = daylightEnabled
-        ? (directSunTransmittance *
-           (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x))
-        : float3(0.0, 0.0, 0.0);
+        float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost + unifiedBounceIrradiance;
+    const float3 directSolarIrradianceOverPi = directSunTransmittance *
+        (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
@@ -177,7 +171,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             solidSurfaceAlbedo, microRelief.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
             resolvedOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
             diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
-            directMoonIrradianceOverPi, flashlightSample, daylightEnabled);
+            directMoonIrradianceOverPi, flashlightSample);
     }
     if (waterWeight > 0.0) {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
@@ -204,20 +198,18 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             uniforms.solarIrradianceAndLightingOptions.x, solarEclipseVisibility, horizonFraction,
             directSunTransmittance, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
             directLunarLightTint, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-            atmospherePressureScale, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
+            atmospherePressureScale, skyDomeOcclusionFactor, uniforms.atmosphericOptics,
             directMoonTransmittance);
         waterEnvironmentDome.skyDomeDiffuseIrradianceRgb = diffuseSkyAndBounceIrradiance;
         waterEnvironmentDome.emissiveSkyPhenomenaRadianceRgb = float3(0.0, 0.0, 0.0);
 
         WaterSurfaceLightAccumulator waterLights = makeEmptyWaterSurfaceLightAccumulator();
-        if (daylightEnabled) {
-            accumulateWaterDirectionalLight(
-                waterLights, makeWaterDirectionalLight(sunDirection, directSolarIrradianceOverPi, 0.0),
-                waterNormal, viewDirectionUnit, waterEffectiveRoughness);
-            accumulateWaterDirectionalLight(
-                waterLights, makeWaterDirectionalLight(moonDirectionUnit, directMoonIrradianceOverPi, 0.0),
-                waterNormal, viewDirectionUnit, waterEffectiveRoughness);
-        }
+        accumulateWaterDirectionalLight(
+            waterLights, makeWaterDirectionalLight(sunDirection, directSolarIrradianceOverPi, 0.0),
+            waterNormal, viewDirectionUnit, waterEffectiveRoughness);
+        accumulateWaterDirectionalLight(
+            waterLights, makeWaterDirectionalLight(moonDirectionUnit, directMoonIrradianceOverPi, 0.0),
+            waterNormal, viewDirectionUnit, waterEffectiveRoughness);
         if (flashlightSample.valid > 0.0) {
             accumulateWaterDirectionalLight(
                 waterLights,
@@ -239,7 +231,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,
         uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
-        uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
+        uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         uniforms.cascadeAnchorSurfacePointAndReserved.w);
     return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);

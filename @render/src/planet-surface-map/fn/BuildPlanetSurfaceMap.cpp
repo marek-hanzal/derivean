@@ -13,7 +13,7 @@
 #include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
-#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
+#include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
 #include <algorithm>
 #include <array>
@@ -163,18 +163,11 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     }
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 288.0;
 
-    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
-        surfaceMap->surfaceAtmosphericPressureScale =
-            columns.atmosphere.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals;
-        surfaceMap->atmosphericScaleHeightMeters = std::clamp(columns.atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
-        surfaceMap->atmosphericOptics = computeAtmosphericOpticalUniformsFromPlanet(
-            columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
-            surfaceMap->meanSurfaceTemperatureKelvin);
-    } else {
-        surfaceMap->surfaceAtmosphericPressureScale = 0.0;
-        surfaceMap->atmosphericScaleHeightMeters = 8400.0;
-        surfaceMap->atmosphericOptics = AtmosphericOpticalUniforms{};
-    }
+    const auto atmosphericRendering =
+        extractPlanetAtmosphericRenderingState(columns, surfaceMap->meanSurfaceTemperatureKelvin);
+    surfaceMap->surfaceAtmosphericPressureScale = atmosphericRendering.surfaceAtmosphericPressureScale;
+    surfaceMap->atmosphericScaleHeightMeters = atmosphericRendering.atmosphericScaleHeightMeters;
+    surfaceMap->atmosphericOptics = atmosphericRendering.atmosphericOptics;
 
     const auto& reliefElevationsForGradients = relief.hasAuthoritativeSurfaceWater
                                                    ? relief.hydrosphere.cellWaterSurfaceElevationMeters

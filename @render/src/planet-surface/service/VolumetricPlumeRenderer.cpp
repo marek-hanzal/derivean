@@ -148,9 +148,8 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
         .cameraLookAndReserved = glm::vec4(glm::normalize(glm::vec3(view.look)), 0.0f),
         .localSunDirectionAndIrradiance = glm::vec4(glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
                                                     surfaceUniforms.solarIrradianceAndLightingOptions.x),
-        .projectionNearFarExposureDaylight =
-            glm::vec4(nearPlaneMeters, farPlaneMeters, surfaceUniforms.cameraExposureScale,
-                      surfaceUniforms.solarIrradianceAndLightingOptions.y),
+        .projectionNearFarExposureReserved =
+            glm::vec4(nearPlaneMeters, farPlaneMeters, surfaceUniforms.cameraExposureScale, 0.0f),
         .depthViewportOriginAndInverseSize = glm::vec4(
             viewport ? static_cast<float>(viewport->x) : 0.0f, viewport ? static_cast<float>(viewport->y) : 0.0f,
             1.0f / static_cast<float>(depthWidthPixels), 1.0f / static_cast<float>(depthHeightPixels)),

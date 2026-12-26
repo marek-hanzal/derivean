@@ -101,7 +101,6 @@ namespace derivean::application::test {
         SurfaceChunkStream stream{};
         updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions options{};
-        options.daylightEnabled = true;
         options.exposureAdaptationDeltaSeconds = 0.0f;
         options.surfaceAtmosphericPressureScale = 1.0f;
         options.atmosphericScaleHeightMeters = static_cast<float>(earthOneBarState.scaleHeightMeters);

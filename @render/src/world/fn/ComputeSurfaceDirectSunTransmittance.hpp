@@ -71,7 +71,7 @@ namespace detail {
 
 // Evaluates three-scale-height Beer-Lambert spectral direct solar transmittance RGB (Rayleigh, upper Mie/absorption,
 // and boundary-layer volumetric ground fog) matching SkyAtmosphericShell.slang:atmosphericShellSunTransmittance
-// (returns exact {1,1,1,0} in vacuum or when daylight is disabled).
+// (returns exact {1,1,1,0} in vacuum).
 // References: Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
 [[nodiscard]] inline glm::vec4 computeSurfaceDirectSunTransmittanceRgb(
     const glm::dvec3& surfacePositionMeters, const glm::dvec3& sunDirectionUnit, double planetRadiusMeters,

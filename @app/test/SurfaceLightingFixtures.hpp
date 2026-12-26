@@ -177,12 +177,11 @@ inline void savePhaseProofImage(const PresentedFrame::Surface& surface, const st
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
-    const render::world::SpaceSkyLayout& skyLayout, bool daylightEnabled, std::uint32_t widthPixels = 320U,
+    const render::world::SpaceSkyLayout& skyLayout, std::uint32_t widthPixels = 320U,
     std::uint32_t heightPixels = 200U) {
     engine::surfaceExplorer::SurfaceChunkStream stream{};
     engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = daylightEnabled;
     options.exposureAdaptationDeltaSeconds = 0.0f;
 
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);

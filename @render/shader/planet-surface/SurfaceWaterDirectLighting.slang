@@ -49,7 +49,6 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
-    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
 
     const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
@@ -64,7 +63,7 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
             : 1.0;
 
     float directSolarVisibility = solarHorizonFraction * solarEclipseVisibility;
-    if (daylightEnabled && directSolarVisibility > 0.0) {
+    if (directSolarVisibility > 0.0) {
         directSolarVisibility *= evaluateWaterShadowVisibility(
             uniforms, chartPositionMeters, waterElevationMeters, radialUpUnit, sunDirectionUnit, planetRadiusMeters,
             uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight, baseClipmapRingIndex,
@@ -76,7 +75,7 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
     float3 directMoonTransmittanceRgb = float3(-1.0, -1.0, -1.0);
     float3 directMoonIrradianceOverPiRgb = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
-    if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
+    if (lunarIrradianceScale > 1.0e-5) {
         const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
         if (moonDirectionLength > 1.0e-5) {
             moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
@@ -114,14 +113,12 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
     const float solarElevationFactor =
         smoothstep(-0.14, 0.22, dot(radialUpUnit, sunDirectionUnit)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    const float atmosphericWhiteFloorScale =
-        daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float atmosphericWhiteFloorScale = lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor);
     const float baseAmbientIrradiance =
         (0.020 + 0.016 * upwardFacing) * skyDomeOcclusionFactor * atmosphericWhiteFloorScale;
-    const float daylightSkyDomeIrradiance = daylightEnabled
-        ? (0.020 * (1.0 - atmosphericPresence) * solarHorizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
-           skyDomeOcclusionFactor)
-        : 0.0;
+    const float daylightSkyDomeIrradiance =
+        0.020 * (1.0 - atmosphericPresence) * solarHorizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
+        skyDomeOcclusionFactor;
 
     float3 directSunTransmittanceRgb = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoostRgb = float3(0.0, 0.0, 0.0);
@@ -130,7 +127,7 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
         planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, terrainSkyVisibility * terrainSkyVisibility, skyDomeOcclusionFactor,
-        uniforms.atmosphericOptics, daylightEnabled, directSunTransmittanceRgb, atmosphericSkyDomeBoostRgb
+        uniforms.atmosphericOptics, directSunTransmittanceRgb, atmosphericSkyDomeBoostRgb
     );
 
     WaterIncidentLightingState lighting;
@@ -138,15 +135,11 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
     lighting.moonDirectionUnit = moonDirectionUnit;
     lighting.directSunTransmittanceRgb = directSunTransmittanceRgb;
     lighting.directMoonTransmittanceRgb = directMoonTransmittanceRgb;
-    lighting.directSolarIrradianceOverPiRgb = daylightEnabled
-        ? (directSunTransmittanceRgb *
-           (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x))
-        : float3(0.0, 0.0, 0.0);
+    lighting.directSolarIrradianceOverPiRgb = directSunTransmittanceRgb *
+        (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x);
     lighting.directMoonIrradianceOverPiRgb = directMoonIrradianceOverPiRgb;
     lighting.diffuseSkyAndBounceIrradianceRgb =
-        (daylightEnabled
-             ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoostRgb)
-             : float3(baseAmbientIrradiance)) +
+        float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoostRgb +
         unifiedBounceIrradianceRgb;
     lighting.solarHorizonFraction = solarHorizonFraction;
     lighting.solarEclipseVisibility = solarEclipseVisibility;

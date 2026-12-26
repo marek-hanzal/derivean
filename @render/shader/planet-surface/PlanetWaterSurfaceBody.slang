@@ -51,7 +51,6 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
     const float3 surfacePointChartMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
     const float eyeDistanceMeters = max(length(input.surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / eyeDistanceMeters;
-    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
 
@@ -107,7 +106,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         uniforms.solarIrradianceAndLightingOptions.x, lighting.solarEclipseVisibility, lighting.solarHorizonFraction,
         lighting.directSunTransmittanceRgb, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
         lunarLightTintRgb, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-        atmospherePressureScale, effectiveSkyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
+        atmospherePressureScale, effectiveSkyDomeOcclusionFactor, uniforms.atmosphericOptics,
         lighting.directMoonTransmittanceRgb);
     waterEnvironmentDome.skyDomeDiffuseIrradianceRgb =
         lighting.diffuseSkyAndBounceIrradianceRgb * contactAmbientVisibility;
@@ -115,7 +114,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
 
     const WaterColumnDirectLightingState columnLighting = evaluateWaterColumnDirectLighting(
         lighting, flashlightSample, waterEnvironmentDome.skyDomeDiffuseIrradianceRgb, waterNormalUnit, radialUpUnit,
-        viewDirectionUnit, waterEffectiveRoughness, daylightEnabled);
+        viewDirectionUnit, waterEffectiveRoughness);
 
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -127,7 +126,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,
         uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
-        uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
+        uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w);
 
@@ -156,7 +155,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
         waterVelocityChartMetersPerSecond);
     if (totalFoamCoverage > 1.0e-4) {
         const float waveNormalDirectionalModulation =
-            daylightEnabled ? (0.72 + 0.28 * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit))) : 0.85;
+            0.72 + 0.28 * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit));
         waterSurfacePreFogRadianceRgb = lerp(
             cleanWaterRadianceRgb,
             koepkeBreakingWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb *

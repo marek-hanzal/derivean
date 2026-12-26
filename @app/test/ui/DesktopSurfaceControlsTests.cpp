@@ -236,6 +236,15 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (!scene.planet.surfaceMapOverlayOpen() || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed to open Tab map overlay to test T mode toggle.");
     }
+    // Key-repeat D/G held across Tab from 3D strafe/flight must never flip orbital map toggles.
+    const bool mapDaylightBeforeRepeat = scene.planet.view().daylight;
+    const bool mapGridBeforeRepeat = scene.planet.view().showGrid;
+    sendKeyDown(desktop, SDLK_D, SDL_KMOD_NONE, SDL_SCANCODE_D, 0U, true);
+    sendKeyDown(desktop, SDLK_G, SDL_KMOD_NONE, SDL_SCANCODE_G, 0U, true);
+    if (scene.planet.view().daylight != mapDaylightBeforeRepeat ||
+        scene.planet.view().showGrid != mapGridBeforeRepeat) {
+        return fail("Key-repeat D or G unexpectedly toggled map daylight or grid in Tab map overlay.");
+    }
     sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
     sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
     if (!waitPlanetReady(scene.planet)) {

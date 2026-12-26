@@ -41,8 +41,7 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     float3 surfaceAlbedoRgb, float3 shadingNormalUnit, float3 geometricNormalUnit, float3 viewDirectionUnit,
     float4 surfaceOpticalChannels, float unresolvedMicroNormalVariance, float snowCrystalSparkle,
     float3 diffuseSkyAndBounceIrradianceRgb, float3 sunDirectionUnit, float3 directSolarIrradianceOverPiRgb,
-    float3 moonDirectionUnit, float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample,
-    bool daylightEnabled
+    float3 moonDirectionUnit, float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample
 ) {
     const float baseRoughness = clamp(surfaceOpticalChannels.x, 0.08, 0.98);
     const float wetness = saturate(surfaceOpticalChannels.y);
@@ -69,16 +68,14 @@ float3 evaluateDielectricSolidSurfaceRadiance(
 
     float3 directDiffuseIrradiance = float3(0.0, 0.0, 0.0);
     float3 directSpecularRadiance = float3(0.0, 0.0, 0.0);
-    if (daylightEnabled) {
-        accumulateDielectricSolidDirectLight(
-            shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, sunDirectionUnit, directSolarIrradianceOverPiRgb,
-            microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, directDiffuseIrradiance,
-            directSpecularRadiance);
-        accumulateDielectricSolidDirectLight(
-            shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, moonDirectionUnit, directMoonIrradianceOverPiRgb,
-            microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, directDiffuseIrradiance,
-            directSpecularRadiance);
-    }
+    accumulateDielectricSolidDirectLight(
+        shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, sunDirectionUnit, directSolarIrradianceOverPiRgb,
+        microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, directDiffuseIrradiance,
+        directSpecularRadiance);
+    accumulateDielectricSolidDirectLight(
+        shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, moonDirectionUnit, directMoonIrradianceOverPiRgb,
+        microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, directDiffuseIrradiance,
+        directSpecularRadiance);
     if (flashlightSample.valid > 0.0) {
         accumulateDielectricSolidDirectLight(
             shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, flashlightSample.directionToLightUnit,
@@ -87,7 +84,7 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     }
 
     // Subtle snow/ice crystalline forward-scatter micro-glint under direct sunlight (band-limited via snowCrystalSparkle).
-    if (daylightEnabled && snowIceCover > 0.01 && snowCrystalSparkle > 1.0e-4) {
+    if (snowIceCover > 0.01 && snowCrystalSparkle > 1.0e-4) {
         const float sunGeometricGate = smoothstep(0.0, 0.08, dot(geometricNormalUnit, sunDirectionUnit));
         const float3 sunHalfVector = viewDirectionUnit + sunDirectionUnit;
         const float halfLengthSquared = dot(sunHalfVector, sunHalfVector);

@@ -1,5 +1,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 
+#include "desktop/fn/DrawDesktopSurfaceScene.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -71,43 +72,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
     const auto& frame = *scene.prepared;
     const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
     if (drawPlanetGlobe && frame.surface.active && !frame.surface.mapOverlayOpen) {
-        SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(width, height);
-        if (depthTarget == nullptr) {
-            return false;
-        }
-        const bool landingGenerationChanged =
-            !scene.surfaceRenderer.matchesCommittedLandingGeneration(frame.surface.surfaceLandingGeneration);
-        scene.surfaceRenderer.setSurfaceLandingGeneration(frame.surface.surfaceLandingGeneration);
-        const render::world::PlanetSurfaceDrawOptions options{
-            .daylightEnabled = frame.view.daylight,
-            .waterRenderingVisible = frame.surface.waterRenderingVisible,
-            .allowProgressiveChunkStreaming = true,
-            .allowStaggeredClipmapReset = !landingGenerationChanged,
-            .flashlightMode = frame.surface.flashlightMode,
-            .surfaceAtmosphericPressureScale = static_cast<float>(frame.surfaceMap->surfaceAtmosphericPressureScale),
-            .atmosphericScaleHeightMeters = static_cast<float>(frame.surfaceMap->atmosphericScaleHeightMeters),
-            .atmosphericOptics = frame.surfaceMap->atmosphericOptics,
-            .viewport = frame.viewport,
-            .dynamicVoxels =
-                frame.surface.dynamicVoxels
-                    ? std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{*frame.surface.dynamicVoxels}
-                    : std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{},
-            .volumetricPlumes =
-                frame.surface.volumetricPlumes
-                    ? std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{*frame.surface
-                                                                                              .volumetricPlumes}
-                    : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
-            .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
-        };
-        const bool drawn = scene.surfaceRenderer.draw(
-            commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, frame.surface.chunkStream,
-            frame.surfaceMap->meanSurfaceRadiusMeters, static_cast<float>(frame.aspectRatio), frame.spaceSky,
-            frame.surface.relief.get(), options);
-        if (drawn) {
-            scene.planet.recordSurfaceRenderStats(scene.surfaceRenderer.visibleChunkCount(),
-                                                  scene.surfaceRenderer.heightfieldChunkCount());
-        }
-        return drawn;
+        return drawDesktopSurfaceScene(graphicsDevice, commands, screen, width, height, scene);
     }
 
     const auto& effectiveView = frame.view;

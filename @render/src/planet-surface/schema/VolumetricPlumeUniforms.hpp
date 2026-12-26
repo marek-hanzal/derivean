@@ -13,7 +13,7 @@ struct alignas(16) VolumetricPlumeFrameUniforms {
     glm::mat4 viewProjection{1.0f};
     glm::vec4 cameraLookAndReserved{0.0f, 0.0f, -1.0f, 0.0f};
     glm::vec4 localSunDirectionAndIrradiance{0.0f, 1.0f, 0.0f, 1.0f};
-    glm::vec4 projectionNearFarExposureDaylight{0.06f, 262'144.0f, 0.94f, 1.0f};
+    glm::vec4 projectionNearFarExposureReserved{0.06f, 262'144.0f, 0.94f, 0.0f};
     glm::vec4 depthViewportOriginAndInverseSize{0.0f, 0.0f, 1.0f / 1440.0f, 1.0f / 900.0f};
     glm::vec4 atmosphereLunarAndHdrOutput{0.0f, 0.0f, 1.0f, 0.0f};
     // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).

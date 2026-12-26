@@ -201,8 +201,7 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     const std::uint64_t sourceRunIdentity = relief != nullptr ? relief->sourceRunIdentity : 0U;
     const std::uint64_t sourceMatterRevision = relief != nullptr ? relief->sourceMatterRevision : 0U;
     return advanceAdaptedCameraExposureScale(adaptationState, targetExposureScaleOut, frameDeltaSeconds,
-                                             sourceRunIdentity, sourceMatterRevision, observerWorldPositionMeters,
-                                             options.daylightEnabled,
+                                             sourceRunIdentity, sourceMatterRevision, observerWorldPositionMeters, true,
                                              defaultCameraExposureAdaptationTimeConstantSeconds, maximumExposureScale);
 }
 

@@ -94,12 +94,11 @@ bool preparePlanetSurfaceFrame(
         buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, radiusMeters, aspectRatio, verticalFieldOfView,
                                    skyLayout, options, lastCameraExposureScaleOut);
     const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
-                               options.daylightEnabled ? surfaceUniforms.solarIrradianceAndLightingOptions.x : 0.0f};
+                               surfaceUniforms.solarIrradianceAndLightingOptions.x};
     const glm::vec4 clipmapMoon{glm::vec3(surfaceUniforms.localMoonDirectionAndIrradianceScale),
-                                options.daylightEnabled ? surfaceUniforms.localMoonDirectionAndIrradianceScale.w
-                                                        : 0.0f};
+                                surfaceUniforms.localMoonDirectionAndIrradianceScale.w};
     const glm::vec4 clipmapAtmosphericShellParameters{
-        options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f,
+        options.surfaceAtmosphericPressureScale,
         surfaceUniforms.solarIrradianceAndLightingOptions.w,
         surfaceUniforms.localObserverAndSolarRadiusRadians.w,
         surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w,

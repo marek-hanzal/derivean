@@ -391,7 +391,6 @@ namespace derivean::application::test {
             SurfaceChunkStream stream{};
             updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
-            options.daylightEnabled = true;
             options.flashlightMode = flashlightMode;
             options.exposureAdaptationDeltaSeconds = 0.0f;
             options.surfaceAtmosphericPressureScale =
@@ -499,7 +498,6 @@ namespace derivean::application::test {
         SurfaceChunkStream subViewportStream{};
         updateSurfaceChunkStream(subViewportStream, steepNadirExplorer.chartMeters, steepNadirExplorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions subViewportOptions{};
-        subViewportOptions.daylightEnabled = true;
         subViewportOptions.exposureAdaptationDeltaSeconds = 0.0f;
         subViewportOptions.surfaceAtmosphericPressureScale = 1.0f;
         subViewportOptions.atmosphericScaleHeightMeters = static_cast<float>(earthOneBarState.scaleHeightMeters);

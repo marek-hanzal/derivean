@@ -1231,7 +1231,6 @@ struct SharedEdgeAuditMetrics {
     }
 
     PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = false;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.depthTargetWidthPixels = widthPixels;
     options.depthTargetHeightPixels = heightPixels;

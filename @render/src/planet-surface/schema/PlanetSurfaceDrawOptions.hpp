@@ -15,7 +15,6 @@ namespace derivean::render::world {
 
 // Per-frame rendering options consumed by PlanetSurfaceRenderer::draw and its render passes.
 struct PlanetSurfaceDrawOptions {
-    bool daylightEnabled = true;
     bool waterRenderingVisible = true;
     bool allowProgressiveChunkStreaming = false;
     bool allowStaggeredClipmapReset = true;

@@ -10,12 +10,11 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
     float3 surfacePointMeters, float3 surfaceNormalUnit, float3 sunDirectionUnit, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
     float solarIrradianceScale, float solarElevationFactor, float horizonSkyVisibility, float skyDomeOcclusionFactor,
-    AtmosphericOpticalUniforms optics, bool daylightEnabled, out float3 directSunTransmittanceOut,
-    out float3 atmosphericSkyDomeBoostOut
+    AtmosphericOpticalUniforms optics, out float3 directSunTransmittanceOut, out float3 atmosphericSkyDomeBoostOut
 ) {
     directSunTransmittanceOut = float3(1.0, 1.0, 1.0);
     atmosphericSkyDomeBoostOut = float3(0.0, 0.0, 0.0);
-    if (!daylightEnabled || atmospherePressureScale <= 0.0) {
+    if (atmospherePressureScale <= 0.0) {
         return;
     }
     float3 atmosphericSkyDomeTint = float3(0.0, 0.0, 0.0);
@@ -36,19 +35,18 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
     float3 surfaceNormalUnit, float3 sunDirectionUnit, float planetRadiusMeters, float densityScaleHeightMeters,
     float atmospherePressureScale, float solarAngularRadiusRadians, float solarIrradianceScale,
     float solarElevationFactor, float horizonSkyVisibility, float skyDomeOcclusionFactor,
-    AtmosphericOpticalUniforms optics, bool daylightEnabled, out float3 directSunTransmittanceOut,
-    out float3 atmosphericSkyDomeBoostOut
+    AtmosphericOpticalUniforms optics, out float3 directSunTransmittanceOut, out float3 atmosphericSkyDomeBoostOut
 ) {
     directSunTransmittanceOut = float3(1.0, 1.0, 1.0);
     atmosphericSkyDomeBoostOut = float3(0.0, 0.0, 0.0);
-    if (!daylightEnabled || atmospherePressureScale <= 0.0) {
+    if (atmospherePressureScale <= 0.0) {
         return;
     }
     if (lookupUniforms.aerialRangeAndLookupFlags.w <= 0.5) {
         evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
             surfacePointMeters, surfaceNormalUnit, sunDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
             atmospherePressureScale, solarAngularRadiusRadians, solarIrradianceScale, solarElevationFactor,
-            horizonSkyVisibility, skyDomeOcclusionFactor, optics, daylightEnabled, directSunTransmittanceOut,
+            horizonSkyVisibility, skyDomeOcclusionFactor, optics, directSunTransmittanceOut,
             atmosphericSkyDomeBoostOut
         );
         return;
@@ -127,9 +125,9 @@ float3 applySurfaceAtmosphericAerialPerspective(
     float3 surfaceRadiance, float3 surfacePointMeters, float3 observerPositionMeters, float3 sunDirectionUnit,
     float solarLuminosityScale, float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, EclipseGeometry eclipseGeometry,
-    bool enableLunarEclipse, bool daylightEnabled
+    bool enableLunarEclipse
 ) {
-    if (atmospherePressureScale <= 0.0 || !daylightEnabled) {
+    if (atmospherePressureScale <= 0.0) {
         return surfaceRadiance;
     }
     const float3 viewOffsetMeters = surfacePointMeters - observerPositionMeters;
@@ -150,9 +148,9 @@ float3 applyPremultipliedAtmosphericAerialPerspective(
     float3 premultipliedRadiance, float alpha, float3 viewDirectionUnit, float opticalDistanceMeters,
     float3 observerPositionMeters, float3 sunDirectionUnit, float solarLuminosityScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
-    AtmosphericOpticalUniforms optics, EclipseGeometry eclipseGeometry, bool enableLunarEclipse, bool daylightEnabled
+    AtmosphericOpticalUniforms optics, EclipseGeometry eclipseGeometry, bool enableLunarEclipse
 ) {
-    if (!daylightEnabled || atmospherePressureScale <= 0.0 || opticalDistanceMeters <= 1.0e-3) {
+    if (atmospherePressureScale <= 0.0 || opticalDistanceMeters <= 1.0e-3) {
         return premultipliedRadiance;
     }
     if (alpha <= 1.0e-5 &&

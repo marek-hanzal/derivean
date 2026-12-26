@@ -9,9 +9,9 @@ struct SurfaceClipmapBakeUniforms {
     int4 ringOriginAndIndex;
     // x = planetRadiusMeters, y = spacingMeters, z = ringBaseElevationMeters, w = inverseResolution.
     float4 planetAndSpacingMeters;
-    // xyz = local Sun unit direction, w = effective solar irradiance scale (0.0 when daylight disabled).
+    // xyz = local Sun unit direction, w = solar irradiance scale.
     float4 localSunDirectionAndIrradiance;
-    // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
+    // xyz = local Moon unit direction, w = dark-adapted lunar irradiance scale.
     float4 localMoonDirectionAndIrradiance;
     // x = surfaceAtmosphericPressureScale (0 in vacuum), y = atmosphericScaleHeightMeters,
     // z = solarAngularRadiusRadians, w = lunarEclipseUmbraDepth in [0.0, 1.0].

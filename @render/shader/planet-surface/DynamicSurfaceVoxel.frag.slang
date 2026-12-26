@@ -55,9 +55,8 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
 
     const float3 boulderWorldMeters = input.planetCenteredPosition * planetRadiusMeters;
-    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
-    if (daylightEnabled && directSolarVisibility > 0.0 && sunFacing > 0.0 && atmospherePressureScale > 0.0) {
+    if (directSolarVisibility > 0.0 && sunFacing > 0.0 && atmospherePressureScale > 0.0) {
         const float boulderAltitudeMeters = length(boulderWorldMeters) - planetRadiusMeters;
         directSolarVisibility *= evaluateSurfaceChartCloudShadow(
             radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -68,7 +67,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
-    if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
+    if (lunarIrradianceScale > 1.0e-5) {
         const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
         if (moonDirectionLength > 1.0e-5) {
             moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
@@ -85,28 +84,23 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    const float atmosphericWhiteFloorScale =
-        daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float atmosphericWhiteFloorScale = lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor);
     const float baseAmbientIrradiance = (0.022 + 0.018 * upwardFacing) * atmosphericWhiteFloorScale;
-    const float daylightSkyDomeIrradiance = daylightEnabled
-        ? (0.024 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x)
-        : 0.0;
+    const float daylightSkyDomeIrradiance =
+        0.024 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x;
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
     evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
         boulderWorldMeters, surfaceNormal, sunDirection, planetRadiusMeters,
         uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
-        solarElevationFactor, 1.0, 1.0, uniforms.atmosphericOptics, daylightEnabled, directSunTransmittance,
+        solarElevationFactor, 1.0, 1.0, uniforms.atmosphericOptics, directSunTransmittance,
         atmosphericSkyDomeBoost);
 
-    const float3 skyDomeIrradiance = daylightEnabled
-        ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost)
-        : float3(baseAmbientIrradiance);
-    const float3 directSolarIrradianceOverPi = daylightEnabled
-        ? (directSunTransmittance *
-           (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x))
-        : float3(0.0, 0.0, 0.0);
+    const float3 skyDomeIrradiance =
+        float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost;
+    const float3 directSolarIrradianceOverPi = directSunTransmittance *
+        (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
@@ -143,15 +137,13 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
 
     float3 directDiffuseIrradiance = float3(0.0, 0.0, 0.0);
     float3 directSpecularRadiance = float3(0.0, 0.0, 0.0);
-    if (daylightEnabled) {
+    accumulateBoulderDirectLight(
+        surfaceNormal, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi, rockMicrofacetAlpha, 0.0,
+        rockNormalReflectance, rockSpecularCoherence, directDiffuseIrradiance, directSpecularRadiance);
+    if (lunarIrradianceScale > 1.0e-5) {
         accumulateBoulderDirectLight(
-            surfaceNormal, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi, rockMicrofacetAlpha, 0.0,
-            rockNormalReflectance, rockSpecularCoherence, directDiffuseIrradiance, directSpecularRadiance);
-        if (lunarIrradianceScale > 1.0e-5) {
-            accumulateBoulderDirectLight(
-                surfaceNormal, viewDirectionUnit, moonDirectionUnit, directMoonIrradianceOverPi, rockMicrofacetAlpha,
-                0.0, rockNormalReflectance, rockSpecularCoherence, directDiffuseIrradiance, directSpecularRadiance);
-        }
+            surfaceNormal, viewDirectionUnit, moonDirectionUnit, directMoonIrradianceOverPi, rockMicrofacetAlpha,
+            0.0, rockNormalReflectance, rockSpecularCoherence, directDiffuseIrradiance, directSpecularRadiance);
     }
     if (flashlightSample.valid > 0.0) {
         accumulateBoulderDirectLight(
@@ -173,7 +165,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         uniforms.localObserverAndSolarRadiusRadians.xyz, uniforms.localSunAndCellsPerSide.xyz,
         uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
         atmospherePressureScale, uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics,
-        uniforms.localEclipseGeometry, uniforms.regionalGeometry.y != 0u, daylightEnabled);
+        uniforms.localEclipseGeometry, uniforms.regionalGeometry.y != 0u);
 
     return resolveSurfaceDisplayOutput(
         boulderRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);

@@ -37,7 +37,6 @@ struct CachedSurfaceExposureMetering {
     double planetRadiusMeters = 0.0;
     float tangentHalfFieldOfView = 0.0f;
     float aspectRatio = 0.0f;
-    bool daylightEnabled = true;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 0.0f;
     glm::vec4 sunDirectionAndIrradianceScale{};
@@ -83,7 +82,6 @@ struct CachedSurfaceExposureMetering {
         .planetRadiusMeters = planetRadiusMeters,
         .tangentHalfFieldOfView = tangentHalfFieldOfView,
         .aspectRatio = aspectRatio,
-        .daylightEnabled = options.daylightEnabled,
         .surfaceAtmosphericPressureScale = options.surfaceAtmosphericPressureScale,
         .atmosphericScaleHeightMeters = options.atmosphericScaleHeightMeters,
         .sunDirectionAndIrradianceScale = skyLayout.sunDirectionAndIrradianceScale,
@@ -121,7 +119,7 @@ struct CachedSurfaceExposureMetering {
                steadyExposureAmbientTemperatureToleranceKelvin &&
            cached.planetRadiusMeters == current.planetRadiusMeters &&
            cached.tangentHalfFieldOfView == current.tangentHalfFieldOfView &&
-           cached.aspectRatio == current.aspectRatio && cached.daylightEnabled == current.daylightEnabled &&
+           cached.aspectRatio == current.aspectRatio &&
            cached.surfaceAtmosphericPressureScale == current.surfaceAtmosphericPressureScale &&
            cached.atmosphericScaleHeightMeters == current.atmosphericScaleHeightMeters &&
            cached.sunDirectionAndIrradianceScale == current.sunDirectionAndIrradianceScale &&

@@ -14,9 +14,9 @@ struct alignas(16) SurfaceClipmapBakeUniforms {
     glm::ivec4 ringOriginAndIndex{0, 0, 0, 0};
     // x = planetRadiusMeters, y = spacingMeters, z = ringBaseElevationMeters, w = inverseResolution (1/128).
     glm::vec4 planetAndSpacingMeters{0.0f, 0.0f, 0.0f, 0.0f};
-    // xyz = local Sun unit direction, w = effective solar irradiance scale (0.0 when daylight disabled).
+    // xyz = local Sun unit direction, w = solar irradiance scale.
     glm::vec4 localSunDirectionAndIrradiance{0.0f, 1.0f, 0.0f, 0.0f};
-    // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
+    // xyz = local Moon unit direction, w = dark-adapted lunar irradiance scale.
     glm::vec4 localMoonDirectionAndIrradiance{0.0f, 1.0f, 0.0f, 0.0f};
     // x = surfaceAtmosphericPressureScale (0 in vacuum), y = atmosphericScaleHeightMeters,
     // z = solarAngularRadiusRadians, w = lunarEclipseUmbraDepth in [0.0, 1.0].

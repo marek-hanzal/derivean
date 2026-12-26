@@ -44,7 +44,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         .solarIrradianceAndLightingOptions =
             {
                 skyLayout.sunDirectionAndIrradianceScale.w,
-                options.daylightEnabled ? 1.0f : 0.0f,
+                0.0f,
                 options.surfaceAtmosphericPressureScale,
                 options.atmosphericScaleHeightMeters,
             },
@@ -79,7 +79,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     const glm::dvec3 cascadeAnchorSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
     surface.cascadeAnchorSurfacePointAndReserved = {
         glm::vec3(cascadeAnchorSurfacePoint),
-        options.daylightEnabled ? lunarIllumination.eclipseUmbraDepth : 0.0f,
+        lunarIllumination.eclipseUmbraDepth,
     };
     surface.atmosphericOptics =
         resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
@@ -99,9 +99,6 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale,
     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
-    // Match ThermalGlobe, PlanetSurface, and EvaluatePlanetSurfaceExposure: inspection floodlight mode
-    // (daylightEnabled == false) disables atmospheric shell scattering, clouds, and thermal underglow consistently.
-    const float effectiveSkyPressureScale = options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f;
     // Track the lowest authoritative terrain elevation so sub-datum ocean basins and craters on the horizon never
     // trigger premature mean-radius sky clipping above the actual terrain silhouette.
     double minimumTerrainElevationMeters = 0.0;
@@ -136,8 +133,7 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const double minimumSurfaceOccluderRadiusMeters = std::clamp(
         safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);
     const LocalLunarIlluminationState lunarIllumination =
-        options.daylightEnabled ? evaluateLocalLunarIllumination(skyLayout, explorer, effectiveSkyPressureScale)
-                                : LocalLunarIlluminationState{};
+        evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
@@ -149,10 +145,11 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
         .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
                                                                                               localObserverFromCenter)),
                                    static_cast<float>(minimumSurfaceOccluderRadiusMeters)},
-        .atmosphericShellParameters = {effectiveSkyPressureScale, options.atmosphericScaleHeightMeters,
+        .atmosphericShellParameters = {options.surfaceAtmosphericPressureScale, options.atmosphericScaleHeightMeters,
                                        static_cast<float>(radiusMeters), 0.0f},
         .layout = skyLayout,
-        .atmosphericOptics = resolveAtmosphericOpticalUniforms(effectiveSkyPressureScale, options.atmosphericOptics),
+        .atmosphericOptics =
+            resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics),
     };
 }
 

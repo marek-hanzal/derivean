@@ -20,33 +20,27 @@ struct WaterColumnDirectLightingState {
 WaterColumnDirectLightingState evaluateWaterColumnDirectLighting(
     WaterIncidentLightingState lighting, SurfaceFlashlightLightSample flashlightSample,
     float3 skyDomeDiffuseIrradianceRgb, float3 waterNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float waterEffectiveRoughness, bool daylightEnabled
+    float waterEffectiveRoughness
 ) {
     WaterSurfaceLightAccumulator waterLights = makeEmptyWaterSurfaceLightAccumulator();
-    float sunSubsurfaceWeight = 0.0;
-    float moonSubsurfaceWeight = 0.0;
     float flashlightSubsurfaceWeight = 0.0;
-    const float3 directMoonEffectiveIrradianceOverPiRgb =
-        daylightEnabled ? lighting.directMoonIrradianceOverPiRgb : float3(0.0, 0.0, 0.0);
 
-    if (daylightEnabled) {
-        const float3 beforeSunIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
-        accumulateWaterDirectionalLight(
-            waterLights, makeWaterDirectionalLight(lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPiRgb, 0.0),
-            waterNormalUnit, viewDirectionUnit, waterEffectiveRoughness
-        );
-        sunSubsurfaceWeight = dot(waterLights.transmittedSubsurfaceIrradianceRgb - beforeSunIrradiance,
-                                  waterRelativeLuminanceWeightsRgb);
+    const float3 beforeSunIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
+    accumulateWaterDirectionalLight(
+        waterLights, makeWaterDirectionalLight(lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPiRgb, 0.0),
+        waterNormalUnit, viewDirectionUnit, waterEffectiveRoughness
+    );
+    const float sunSubsurfaceWeight = dot(waterLights.transmittedSubsurfaceIrradianceRgb - beforeSunIrradiance,
+                                          waterRelativeLuminanceWeightsRgb);
 
-        const float3 beforeMoonIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
-        accumulateWaterDirectionalLight(
-            waterLights,
-            makeWaterDirectionalLight(lighting.moonDirectionUnit, directMoonEffectiveIrradianceOverPiRgb, 0.0),
-            waterNormalUnit, viewDirectionUnit, waterEffectiveRoughness
-        );
-        moonSubsurfaceWeight = dot(waterLights.transmittedSubsurfaceIrradianceRgb - beforeMoonIrradiance,
-                                   waterRelativeLuminanceWeightsRgb);
-    }
+    const float3 beforeMoonIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
+    accumulateWaterDirectionalLight(
+        waterLights,
+        makeWaterDirectionalLight(lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPiRgb, 0.0),
+        waterNormalUnit, viewDirectionUnit, waterEffectiveRoughness
+    );
+    const float moonSubsurfaceWeight = dot(waterLights.transmittedSubsurfaceIrradianceRgb - beforeMoonIrradiance,
+                                           waterRelativeLuminanceWeightsRgb);
     if (flashlightSample.valid > 0.0) {
         const float3 beforeFlashlightIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
         accumulateWaterDirectionalLight(
@@ -71,12 +65,8 @@ WaterColumnDirectLightingState evaluateWaterColumnDirectLighting(
         flashlightSubsurfaceWeight / max(celestialWeightSum + flashlightSubsurfaceWeight, 1.0e-5);
     const float3 airIncidentIrradianceRgb =
         skyDomeDiffuseIrradianceRgb +
-        (daylightEnabled
-             ? (lighting.directSolarIrradianceOverPiRgb *
-                    saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
-                directMoonEffectiveIrradianceOverPiRgb *
-                    saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)))
-             : float3(0.0, 0.0, 0.0)) +
+        lighting.directSolarIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
+        lighting.directMoonIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)) +
         (flashlightSample.valid > 0.0
              ? (flashlightSample.incidentIrradianceRgb *
                 saturate(dot(waterNormalUnit, flashlightSample.directionToLightUnit)))

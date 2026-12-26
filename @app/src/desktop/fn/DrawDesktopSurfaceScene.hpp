@@ -1,0 +1,56 @@
+#pragma once
+
+#include "desktop/schema/DesktopScene.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <span>
+
+namespace derivean::application {
+
+[[nodiscard]] inline bool drawDesktopSurfaceScene(render::device::GraphicsDevice& graphicsDevice,
+                                                  SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
+                                                  std::uint32_t width, std::uint32_t height, DesktopScene& scene) {
+    SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(width, height);
+    if (depthTarget == nullptr) {
+        return false;
+    }
+    const auto& frame = *scene.prepared;
+    const bool landingGenerationChanged =
+        !scene.surfaceRenderer.matchesCommittedLandingGeneration(frame.surface.surfaceLandingGeneration);
+    scene.surfaceRenderer.setSurfaceLandingGeneration(frame.surface.surfaceLandingGeneration);
+    const auto& atmosphere = frame.surface.atmosphericRendering;
+    // 3D surface rendering always uses physical solar, lunar, and atmospheric optics; frame.view.daylight
+    // controls only orbital/flat-map solar vs. flat inspection lighting.
+    const render::world::PlanetSurfaceDrawOptions options{
+        .waterRenderingVisible = frame.surface.waterRenderingVisible,
+        .allowProgressiveChunkStreaming = true,
+        .allowStaggeredClipmapReset = !landingGenerationChanged,
+        .flashlightMode = frame.surface.flashlightMode,
+        .surfaceAtmosphericPressureScale = static_cast<float>(atmosphere.surfaceAtmosphericPressureScale),
+        .atmosphericScaleHeightMeters = static_cast<float>(atmosphere.atmosphericScaleHeightMeters),
+        .atmosphericOptics = atmosphere.atmosphericOptics,
+        .viewport = frame.viewport,
+        .dynamicVoxels =
+            frame.surface.dynamicVoxels
+                ? std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{*frame.surface.dynamicVoxels}
+                : std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{},
+        .volumetricPlumes =
+            frame.surface.volumetricPlumes
+                ? std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{*frame.surface.volumetricPlumes}
+                : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
+        .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
+    };
+    const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
+                                                             : frame.surfaceMap->meanSurfaceRadiusMeters;
+    const bool drawn = scene.surfaceRenderer.draw(commands, screen, depthTarget, scene.skyTextures,
+                                                  frame.surface.explorer, frame.surface.chunkStream,
+                                                  surfaceRadiusMeters, static_cast<float>(frame.aspectRatio),
+                                                  frame.spaceSky, frame.surface.relief.get(), options);
+    if (drawn) {
+        scene.planet.recordSurfaceRenderStats(scene.surfaceRenderer.visibleChunkCount(),
+                                              scene.surfaceRenderer.heightfieldChunkCount());
+    }
+    return drawn;
+}
+
+} // namespace derivean::application

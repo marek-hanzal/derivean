@@ -148,10 +148,14 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         activate("five");
         break;
     case SDLK_SPACE:
-        activate("playback");
+        if (!event.repeat) {
+            activate("playback");
+        }
         break;
     case SDLK_T:
-        activate("timeMode");
+        if (!event.repeat) {
+            activate("timeMode");
+        }
         break;
     case SDLK_F:
         if (!event.repeat) {
@@ -159,7 +163,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         break;
     case SDLK_G:
-        activate("grid");
+        if (!event.repeat) {
+            activate("grid");
+        }
         break;
     case SDLK_C:
         if (!event.repeat) {
@@ -195,7 +201,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         activate("resetView");
         break;
     case SDLK_D:
-        activate("daylight");
+        if (!event.repeat) {
+            activate("daylight");
+        }
         break;
     case SDLK_LEFT:
         rotate(-turnRadians, 0.0);

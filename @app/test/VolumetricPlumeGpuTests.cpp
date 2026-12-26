@@ -43,13 +43,11 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
 [[nodiscard]] PresentedFrame::Surface renderSurfaceWithPlumes(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures, const SurfaceExplorer& explorer, const SurfaceRelief& relief,
-    const render::world::SpaceSkyLayout& skyLayout, bool daylightEnabled,
-    std::span<const VolumetricPlumeInstance> plumes,
+    const render::world::SpaceSkyLayout& skyLayout, std::span<const VolumetricPlumeInstance> plumes,
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels = {}) {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = daylightEnabled;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.volumetricPlumes = plumes;
     options.dynamicVoxels = dynamicVoxels;
@@ -184,7 +182,8 @@ struct BoulderShadingSpreadStatistics {
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     const render::world::SpaceSkyTextures& skyTextures, const SurfaceExplorer& explorer,
     const SurfaceRelief& flatRelief, const SurfaceRelief& wallRelief, const render::world::SpaceSkyLayout& sunlitSky,
-    const SDL_Surface& daylightBaseline, const SDL_Surface& nightBaseline, const SDL_Surface& wallNightBaseline) {
+    const render::world::SpaceSkyLayout& nightSky, const SDL_Surface& daylightBaseline,
+    const SDL_Surface& nightBaseline, const SDL_Surface& wallNightBaseline) {
     const render::world::DynamicBoulderAtlasData& atlas = render::world::acquireSharedDynamicBoulderAtlas();
     bool atlasValid = atlas.totalVertexCount > 0U &&
                       atlas.totalVertexCount < std::numeric_limits<std::uint16_t>::max() &&
@@ -208,7 +207,7 @@ struct BoulderShadingSpreadStatistics {
                                 0.45f * static_cast<float>(boulderIndex), 0.31f * static_cast<float>(boulderIndex)));
     }
     const auto daylightBoulderFrame = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
-                                                              flatRelief, sunlitSky, true, {}, daylightBoulders);
+                                                              flatRelief, sunlitSky, {}, daylightBoulders);
     if (!daylightBoulderFrame) {
         return false;
     }
@@ -222,7 +221,7 @@ struct BoulderShadingSpreadStatistics {
         boulder.materialSeed += 16U;
     }
     const auto nightHotBoulderFrame = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
-                                                              flatRelief, sunlitSky, false, {}, hotEjectaBoulders);
+                                                              flatRelief, nightSky, {}, hotEjectaBoulders);
     if (!nightHotBoulderFrame) {
         return false;
     }
@@ -232,9 +231,8 @@ struct BoulderShadingSpreadStatistics {
     // Depth occlusion check: a hot glowing boulder behind the +28 m rock wall must stay occluded.
     const auto occludedBoulder =
         makeTestRockBoulder(explorer, 42.0, 8.0, 0.0, 4.0f, 1'800.0f, {0.35f, 0.32f, 0.30f}, 3U, 0.2f, 0.4f);
-    const auto wallOccludedBoulderFrame =
-        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, wallRelief, sunlitSky, false, {},
-                                std::span{&occludedBoulder, 1U});
+    const auto wallOccludedBoulderFrame = renderSurfaceWithPlumes(
+        graphicsDevice, renderer, skyTextures, explorer, wallRelief, nightSky, {}, std::span{&occludedBoulder, 1U});
     if (!wallOccludedBoulderFrame) {
         return false;
     }
@@ -255,9 +253,8 @@ struct BoulderShadingSpreadStatistics {
     for (std::size_t seedIndex = 0U; seedIndex < trickyMaterialSeeds.size(); ++seedIndex) {
         const auto testBoulder = makeTestRockBoulder(explorer, 7.2, 9.6, 0.0, 3.8f, 290.0f, {0.42f, 0.39f, 0.35f},
                                                      trickyMaterialSeeds[seedIndex], 0.35f, 0.25f);
-        trickySeedFrames[seedIndex] =
-            renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, flatRelief, sunlitSky, true, {},
-                                    std::span{&testBoulder, 1U});
+        trickySeedFrames[seedIndex] = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
+                                                              flatRelief, sunlitSky, {}, std::span{&testBoulder, 1U});
         if (!trickySeedFrames[seedIndex]) {
             return false;
         }
@@ -296,7 +293,6 @@ struct BoulderShadingSpreadStatistics {
                 SurfaceChunkStream rollbackStream{};
                 updateSurfaceChunkStream(rollbackStream, explorer.chartMeters, explorer.altitudeMeters);
                 render::world::PlanetSurfaceDrawOptions rollbackOptions{};
-                rollbackOptions.daylightEnabled = true;
                 rollbackOptions.exposureAdaptationDeltaSeconds = 0.0f;
                 rollbackOptions.dynamicVoxels = daylightBoulders;
                 SDL_GPUCommandBuffer* cancelledCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -313,7 +309,7 @@ struct BoulderShadingSpreadStatistics {
 
                 const auto recoveredFrame =
                     renderSurfaceWithPlumes(graphicsDevice, rollbackRenderer, skyTextures, explorer, flatRelief,
-                                            sunlitSky, true, {}, daylightBoulders);
+                                            sunlitSky, {}, daylightBoulders);
                 const std::size_t recoveredBaselineDifference =
                     recoveredFrame ? countDifferingPixels(*daylightBoulderFrame, *recoveredFrame) : 999'999U;
                 rollbackRecovered = cancelledDrawn && recoveredFrame && recoveredBaselineDifference == 0U;
@@ -383,7 +379,6 @@ struct BoulderShadingSpreadStatistics {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = true;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.volumetricPlumes = plumes;
     const auto submitOne = [&](bool waitFence) {
@@ -439,11 +434,11 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
     const SurfaceRelief flatRelief = buildTestRelief(501U, false);
     const SurfaceRelief wallRelief = buildTestRelief(502U, true);
     const auto sunlitSky = makeDirectionalSunSkyLayout(glm::normalize(explorer.up * 0.7 + explorer.south * 0.6));
+    const auto nightSky = makeDirectionalSunSkyLayout(-explorer.up);
 
-    const auto render = [&](const SurfaceRelief& relief, bool daylight,
-                            std::span<const VolumetricPlumeInstance> plumes) {
-        return renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, relief, sunlitSky, daylight,
-                                       plumes);
+    const auto render = [&](const SurfaceRelief& relief, bool sunlit, std::span<const VolumetricPlumeInstance> plumes) {
+        return renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, relief,
+                                       sunlit ? sunlitSky : nightSky, plumes);
     };
 
     // 1. Idle zero-leakage invariance: empty list & expired plume must be bit-exact with baseline.
@@ -507,13 +502,12 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
     coldFissurePlume.emergentMeltGlowTemperatureKelvin = 0.0f;
     coldFissurePlume.peakTemperatureKelvin = 275.0f;
 
-    const auto insideNightIdle = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer,
-                                                         flatRelief, sunlitSky, false, {});
-    const auto insideNightHotFissure =
-        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer, flatRelief, sunlitSky, false,
-                                std::span{&hotFissurePlume, 1U});
+    const auto insideNightIdle =
+        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer, flatRelief, nightSky, {});
+    const auto insideNightHotFissure = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer,
+                                                               flatRelief, nightSky, std::span{&hotFissurePlume, 1U});
     const auto insideNightColdFissure =
-        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer, flatRelief, sunlitSky, false,
+        renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, insideBoxExplorer, flatRelief, nightSky,
                                 std::span{&coldFissurePlume, 1U});
     if (!insideNightIdle || !insideNightHotFissure || !insideNightColdFissure) {
         return false;
@@ -604,7 +598,7 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
     // 3d. Dual-contoured 8-archetype faceted rock boulders (daylight faceted shading, 1800 K hot ejecta, occlusion).
     const bool facetedBouldersPassed =
         verifyFacetedRockBouldersGpu(graphicsDevice, renderer, skyTextures, explorer, flatRelief, wallRelief, sunlitSky,
-                                     *idleBaseline, *nightIdle, *wallIdle);
+                                     nightSky, *idleBaseline, *nightIdle, *wallIdle);
 
     // 4. Incremental GPU render budget for an active impact plume (< 0.5 ms target on warm shared target).
     const VolumetricPlumeInstance benchmarkPlume =

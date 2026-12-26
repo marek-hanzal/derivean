@@ -117,13 +117,12 @@ namespace {
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
     const render::world::AtmosphericOpticalUniforms& atmosphericOptics, std::uint32_t widthPixels,
-    std::uint32_t heightPixels, bool daylightEnabled = true, std::optional<SDL_Rect> customViewport = std::nullopt) {
+    std::uint32_t heightPixels, std::optional<SDL_Rect> customViewport = std::nullopt) {
     constexpr double planetRadiusMeters = 6'371'000.0;
 
     engine::surfaceExplorer::SurfaceChunkStream stream{};
     engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = daylightEnabled;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.surfaceAtmosphericPressureScale = static_cast<float>(
         atmosphereState.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals);
@@ -153,10 +152,9 @@ namespace {
     const render::world::SpaceSkyTextures& skyTextures, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
-    const render::world::AtmosphericOpticalUniforms& atmosphericOptics, bool daylightEnabled = true) {
+    const render::world::AtmosphericOpticalUniforms& atmosphericOptics) {
     return renderSurfaceSkyWithAtmosphereAtResolution(graphicsDevice, renderer, skyTextures, explorer, relief,
-                                                      skyLayout, atmosphereState, atmosphericOptics, 320U, 200U,
-                                                      daylightEnabled);
+                                                      skyLayout, atmosphereState, atmosphericOptics, 320U, 200U);
 }
 
 [[nodiscard]] double measureCloudySkyFrameMilliseconds(
@@ -181,7 +179,6 @@ namespace {
 
     engine::surfaceExplorer::SurfaceChunkStream emptySkyStream{};
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = true;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.surfaceAtmosphericPressureScale = static_cast<float>(
         atmosphereState.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals);
@@ -396,9 +393,6 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto magmaOceanNightSky =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, nightSunLayout,
                                                magmaOcean2405KelvinState, magmaOcean2405KelvinOptics);
-            const auto magmaOceanFloodlightSky =
-                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
-                                               magmaOcean2405KelvinState, magmaOcean2405KelvinOptics, false);
             const auto silicateSky =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
                                                silicateVaporState, silicateOptics);
@@ -872,7 +866,6 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 makeTestSurfaceExplorer(true, 150'000.0, 0.5 * std::numbers::pi, -1.20);
             engine::surfaceExplorer::SurfaceChunkStream emptyChunkStream{};
             render::world::PlanetSurfaceDrawOptions vacuumOccluderOptions{};
-            vacuumOccluderOptions.daylightEnabled = true;
             vacuumOccluderOptions.exposureAdaptationDeltaSeconds = 0.0f;
             vacuumOccluderOptions.surfaceAtmosphericPressureScale = 0.0f;
             vacuumOccluderOptions.atmosphericScaleHeightMeters = 8500.0f;
@@ -1167,28 +1160,27 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
 
             if (vacuumSky && modernSky && clearModernSky && eclipsedModernSky && pureCarbonDioxideSky &&
                 pureCarbonDioxideHorizonSky && pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky &&
-                magmaOceanNightSky && magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain &&
-                hadeanBelowTopTerrain && hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame &&
-                magmaMidDistanceFrame && carbonDioxideMidDistanceFrame && vacuumGlobe && modernGlobe &&
-                modernBrightGlobe && hadeanGlobe && vacuumFlatSurface && pureCarbonDioxideFlatSurface &&
-                flatUmbraSurface && backSlopeUmbraSurface && boundaryVacuumTerrain && boundaryModernTerrain &&
-                fullUmbraModernTerrain && sunsetModernTerrain && sunsetHorizonFrame && sunsetPitchZeroFrame &&
-                sunsetUpperSkyFrame && sunsetFaintCloudFrame && hadeanSunsetMistFrame && cervankyClearFrame &&
-                cervankyCirrusFrame && cloudBaseTangentFrame && terminatorAboveFrame && terminatorBelowFrame &&
-                cirrusBelowCrossingFrame && cirrusAboveCrossingFrame && zeroDiscRadiusFrame &&
-                cirrusOuterTangentFrame && cirrusInnerClearFrame && cirrusInnerAboveFrame && cirrusInnerBelowFrame &&
-                dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame && hadeanPitchZeroFrame &&
-                sparseCloudClearFrame && sparseCloudHaloFrame && horizonCloudClearFrame && horizonCloudSamplingFrame &&
-                opaqueOvercastNightFrame && opaqueOvercastSunFrame && cloudTopBelowFrame && cloudTopAboveFrame &&
-                elevatedSecondSpanOnsetFrame && cloudInnerClearFrame && cloudInnerAboveFrame && cloudInnerBelowFrame &&
-                lowOrbitAntiSolarLimbFrame && fourteenKilometerLimbFrame && climbBelowFifteenFrame &&
-                climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame && overheadCumulusDayFrame &&
-                moonlessNightCloudsFrame && moonlitNightCloudsFrame && eclipsedMoonNightCloudsFrame &&
-                mountainHorizonCloudyFrame && mountainHorizonClearFrame && mountainValleyCloudyFrame &&
-                mountainValleyClearFrame && dualCrossingOpaqueSunFrame && dualCrossingTaperClearFrame &&
-                dualCrossingTaperAboveFrame && dualCrossingTaperBelowFrame && cloudDeckGrazingBelowZeroFrame &&
-                cloudDeckGrazingAboveZeroFrame && cloudDeckGrazingClearFrame && cirrusHorizonCloudyFrame &&
-                cirrusHorizonClearFrame && antiTilingCloudyFrame && antiTilingClearFrame &&
+                magmaOceanNightSky && silicateSky && highAltitudeModernTerrain && hadeanBelowTopTerrain &&
+                hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame && magmaMidDistanceFrame &&
+                carbonDioxideMidDistanceFrame && vacuumGlobe && modernGlobe && modernBrightGlobe && hadeanGlobe &&
+                vacuumFlatSurface && pureCarbonDioxideFlatSurface && flatUmbraSurface && backSlopeUmbraSurface &&
+                boundaryVacuumTerrain && boundaryModernTerrain && fullUmbraModernTerrain && sunsetModernTerrain &&
+                sunsetHorizonFrame && sunsetPitchZeroFrame && sunsetUpperSkyFrame && sunsetFaintCloudFrame &&
+                hadeanSunsetMistFrame && cervankyClearFrame && cervankyCirrusFrame && cloudBaseTangentFrame &&
+                terminatorAboveFrame && terminatorBelowFrame && cirrusBelowCrossingFrame && cirrusAboveCrossingFrame &&
+                zeroDiscRadiusFrame && cirrusOuterTangentFrame && cirrusInnerClearFrame && cirrusInnerAboveFrame &&
+                cirrusInnerBelowFrame && dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame &&
+                hadeanPitchZeroFrame && sparseCloudClearFrame && sparseCloudHaloFrame && horizonCloudClearFrame &&
+                horizonCloudSamplingFrame && opaqueOvercastNightFrame && opaqueOvercastSunFrame && cloudTopBelowFrame &&
+                cloudTopAboveFrame && elevatedSecondSpanOnsetFrame && cloudInnerClearFrame && cloudInnerAboveFrame &&
+                cloudInnerBelowFrame && lowOrbitAntiSolarLimbFrame && fourteenKilometerLimbFrame &&
+                climbBelowFifteenFrame && climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame &&
+                overheadCumulusDayFrame && moonlessNightCloudsFrame && moonlitNightCloudsFrame &&
+                eclipsedMoonNightCloudsFrame && mountainHorizonCloudyFrame && mountainHorizonClearFrame &&
+                mountainValleyCloudyFrame && mountainValleyClearFrame && dualCrossingOpaqueSunFrame &&
+                dualCrossingTaperClearFrame && dualCrossingTaperAboveFrame && dualCrossingTaperBelowFrame &&
+                cloudDeckGrazingBelowZeroFrame && cloudDeckGrazingAboveZeroFrame && cloudDeckGrazingClearFrame &&
+                cirrusHorizonCloudyFrame && cirrusHorizonClearFrame && antiTilingCloudyFrame && antiTilingClearFrame &&
                 halfResolutionMountainCloudyFrame && halfResolutionMountainClearFrame && halfResolutionPitchZeroFrame &&
                 halfResolutionOpaqueSunFrame && halfResolutionDualCrossingSunFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
@@ -1202,7 +1194,6 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const auto hadeanPatch = measureSurfacePatchColor(*hadeanSky, 100, 40, 120, 80);
                 const auto magmaDayPatch = measureSurfacePatchColor(*magmaOceanDaySky, 100, 40, 120, 80);
                 const auto magmaNightPatch = measureSurfacePatchColor(*magmaOceanNightSky, 100, 40, 120, 80);
-                const auto magmaFloodlightPatch = measureSurfacePatchColor(*magmaOceanFloodlightSky, 100, 40, 120, 80);
                 const auto silicatePatch = measureSurfacePatchColor(*silicateSky, 100, 40, 120, 80);
                 const auto highAltitudeTerrainPatch =
                     measureSurfacePatchColor(*highAltitudeModernTerrain, 100, 90, 120, 80);
@@ -1730,22 +1721,22 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                             vacuumSpace.meanLuminance, modernLimb.meanRed, modernLimb.meanGreen, modernLimb.meanBlue,
                             modernLimb.meanLuminance, hadeanLimb.meanRed, hadeanLimb.meanGreen, hadeanLimb.meanBlue,
                             hadeanLimb.meanLuminance);
-                std::printf(
-                    "[atmosphere-optics] orbital-attenuation vacuumSubsolarL=%.1f pureCO2SubsolarL=%.1f "
-                    "flatUmbraL=%.1f backSlopeUmbraL=%.1f | disc modernDarkL=%.1f modernBrightL=%.1f "
-                    "hadeanDiscL=%.1f alt115kmL=%.1f hadean110kmL=%.1f hadean120kmL=%.1f "
-                    "hadeanHorSkyL=%.1f hadeanHorTer=(R=%.1f B=%.1f L=%.1f) flightHor=(above=%.1f below=%.1f) "
-                    "floodlight2405KL=%.1f | eclipse-boundary terrainVacL=%.1f "
-                    "fullUmbraL=%.1f sunlitPathL=%.1f (R=%.1f B=%.1f)\n",
-                    vacuumSubsolar.meanLuminance, pureCarbonDioxideSubsolar.meanLuminance, flatUmbraPatch.meanLuminance,
-                    backSlopeUmbraPatch.meanLuminance, modernDarkDisc.meanLuminance, modernBrightDisc.meanLuminance,
-                    hadeanDisc.meanLuminance, highAltitudeTerrainPatch.meanLuminance, hadeanBelowTopPatch.meanLuminance,
-                    hadeanAboveTopPatch.meanLuminance, hadeanHorizonSkyPatch.meanLuminance,
-                    hadeanHorizonTerrainPatch.meanRed, hadeanHorizonTerrainPatch.meanBlue,
-                    hadeanHorizonTerrainPatch.meanLuminance, hadeanFlightAboveZeroPatch.meanLuminance,
-                    hadeanFlightBelowZeroPatch.meanLuminance, magmaFloodlightPatch.meanLuminance,
-                    boundaryVacuumPatch.meanLuminance, fullUmbraModernPatch.meanLuminance,
-                    boundaryModernPatch.meanLuminance, boundaryModernPatch.meanRed, boundaryModernPatch.meanBlue);
+                std::printf("[atmosphere-optics] orbital-attenuation vacuumSubsolarL=%.1f pureCO2SubsolarL=%.1f "
+                            "flatUmbraL=%.1f backSlopeUmbraL=%.1f | disc modernDarkL=%.1f modernBrightL=%.1f "
+                            "hadeanDiscL=%.1f alt115kmL=%.1f hadean110kmL=%.1f hadean120kmL=%.1f "
+                            "hadeanHorSkyL=%.1f hadeanHorTer=(R=%.1f B=%.1f L=%.1f) flightHor=(above=%.1f below=%.1f) "
+                            "| eclipse-boundary terrainVacL=%.1f "
+                            "fullUmbraL=%.1f sunlitPathL=%.1f (R=%.1f B=%.1f)\n",
+                            vacuumSubsolar.meanLuminance, pureCarbonDioxideSubsolar.meanLuminance,
+                            flatUmbraPatch.meanLuminance, backSlopeUmbraPatch.meanLuminance,
+                            modernDarkDisc.meanLuminance, modernBrightDisc.meanLuminance, hadeanDisc.meanLuminance,
+                            highAltitudeTerrainPatch.meanLuminance, hadeanBelowTopPatch.meanLuminance,
+                            hadeanAboveTopPatch.meanLuminance, hadeanHorizonSkyPatch.meanLuminance,
+                            hadeanHorizonTerrainPatch.meanRed, hadeanHorizonTerrainPatch.meanBlue,
+                            hadeanHorizonTerrainPatch.meanLuminance, hadeanFlightAboveZeroPatch.meanLuminance,
+                            hadeanFlightBelowZeroPatch.meanLuminance, boundaryVacuumPatch.meanLuminance,
+                            fullUmbraModernPatch.meanLuminance, boundaryModernPatch.meanLuminance,
+                            boundaryModernPatch.meanRed, boundaryModernPatch.meanBlue);
                 std::printf(
                     "[atmosphere-optics] sunset-optics terrain=(R=%.1f G=%.1f B=%.1f) "
                     "horGlow=(R=%.1f B=%.1f) upperSky=(R=%.1f B=%.1f) "
@@ -1869,8 +1860,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                                     hadeanOptics.lowerBoundaryThermalRadianceAndFogExtinction.w > 0.0f;
                 const bool magmaOceanWarmUnderglow =
                     magmaDayPatch.meanLuminance > 20.0 && magmaDayPatch.meanRed > magmaDayPatch.meanBlue * 1.40 &&
-                    magmaNightPatch.meanLuminance > 20.0 && magmaNightPatch.meanRed > magmaNightPatch.meanBlue * 1.40 &&
-                    magmaFloodlightPatch.meanLuminance < 4.0;
+                    magmaNightPatch.meanLuminance > 20.0 && magmaNightPatch.meanRed > magmaNightPatch.meanBlue * 1.40;
                 const bool silicateWarmCondensateSky =
                     silicatePatch.meanLuminance > 40.0 && silicatePatch.meanRed > silicatePatch.meanBlue * 1.20 &&
                     silicateOptics.cloudDeckAltitudeCoverageAndExtinction.z > 0.30f &&
@@ -2014,10 +2004,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 // a full 240x150 render of golden-hour atmospheric terrain with zero froxel coordinate shift.
                 const auto fullViewportSunsetFrame = renderSurfaceSkyWithAtmosphereAtResolution(
                     headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, sunsetSunLayout,
-                    modernEarthState, clearModernOptics, 240U, 150U, true);
+                    modernEarthState, clearModernOptics, 240U, 150U);
                 const auto offsetSubViewportSunsetFrame = renderSurfaceSkyWithAtmosphereAtResolution(
                     headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, sunsetSunLayout,
-                    modernEarthState, clearModernOptics, 320U, 200U, true, SDL_Rect{40, 25, 240, 150});
+                    modernEarthState, clearModernOptics, 320U, 200U, SDL_Rect{40, 25, 240, 150});
                 bool froxelSubViewportAligned = false;
                 if (fullViewportSunsetFrame && offsetSubViewportSunsetFrame) {
                     const auto fullPatch = measureSurfacePatchColor(*fullViewportSunsetFrame, 80, 60, 80, 50);

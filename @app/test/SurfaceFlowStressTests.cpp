@@ -328,9 +328,7 @@ struct PerimeterContinuityMetrics {
     const float aspectRatio = static_cast<float>(prepared->aspectRatio);
     constexpr float verticalFieldOfViewRadians = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfFieldOfView = std::tan(0.5f * verticalFieldOfViewRadians);
-    const render::world::PlanetSurfaceDrawOptions options{
-        .daylightEnabled = prepared->view.daylight,
-    };
+    const render::world::PlanetSurfaceDrawOptions options{};
 
     engine::surfaceExplorer::SurfaceExplorer probeExplorer = prepared->surface.explorer;
     probeExplorer.altitudeMeters = 4.0;

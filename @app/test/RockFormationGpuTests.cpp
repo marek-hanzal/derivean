@@ -190,7 +190,6 @@ struct SandstoneColumnProbe {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = true;
     options.allowProgressiveChunkStreaming = allowProgressiveStreaming;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.depthTargetWidthPixels = target.widthPixels();
@@ -548,7 +547,6 @@ struct SandstoneColumnProbe {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, viewExplorer.chartMeters, viewExplorer.altitudeMeters);
     PlanetSurfaceDrawOptions synchronousOptions{};
-    synchronousOptions.daylightEnabled = true;
     synchronousOptions.allowProgressiveChunkStreaming = false;
     synchronousOptions.exposureAdaptationDeltaSeconds = 0.0f;
     synchronousOptions.depthTargetWidthPixels = target.widthPixels();
@@ -740,7 +738,6 @@ bool verifyRockFormationsGpu(render::device::GraphicsDevice& graphicsDevice) {
     SurfaceChunkStream benchmarkStream{};
     updateSurfaceChunkStream(benchmarkStream, obliqueExplorer.chartMeters, obliqueExplorer.altitudeMeters);
     PlanetSurfaceDrawOptions benchmarkOptions{};
-    benchmarkOptions.daylightEnabled = true;
     benchmarkOptions.allowProgressiveChunkStreaming = false;
     benchmarkOptions.exposureAdaptationDeltaSeconds = 0.0f;
     benchmarkOptions.depthTargetWidthPixels = benchmarkTarget.widthPixels();

@@ -3,6 +3,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -133,10 +134,18 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
+        const double meanSurfaceTemperatureKelvin =
+            status.snapshot->balance.meanSurfaceTemperatureKelvin > 0.0
+                ? status.snapshot->balance.meanSurfaceTemperatureKelvin
+                : sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get());
+        if (surfaceSession_.surface.active) {
+            frame->surface.atmosphericRendering = render::world::extractPlanetAtmosphericRenderingState(
+                *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
+        }
         const std::uint64_t astronomySeed =
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
-        const auto earthshineState = render::world::extractPlanetEarthshineState(
-            mapCache_.surfaceMap.get(), sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get()));
+        const auto earthshineState =
+            render::world::extractPlanetEarthshineState(mapCache_.surfaceMap.get(), meanSurfaceTemperatureKelvin);
         frame->spaceSky = evaluatePlanetSpaceSkyLayout(
             status.snapshot->sample->time, viewport_.view, surfaceSession_.surface,
             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);

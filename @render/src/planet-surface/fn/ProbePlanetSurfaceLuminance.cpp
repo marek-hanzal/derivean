@@ -41,7 +41,7 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
     double atmosphericDirectSunTransmission = 1.0;
     double atmosphericDiffuseSkyIrradiance = 0.0;
     float maximumCameraExposureScale = nominalCameraExposureScale;
-    if (options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
+    if (options.surfaceAtmosphericPressureScale > 0.0f) {
         const auto resolvedOptics =
             resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
         const glm::vec3 rayleigh =
@@ -162,15 +162,13 @@ double evaluateSurfaceExposureGroundRayLuminance(
     const double renderedTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin);
     const double sunCosine = std::max(0.0, glm::dot(hitWorldDirection, sunDirectionUnit));
     const double reflectedIrradiance =
-        options.daylightEnabled
-            ? (0.036 + 1.15 * sunCosine * solarIrradianceScale * atmosphereProbe.atmosphericDirectSunTransmission +
-               atmosphereProbe.atmosphericDiffuseSkyIrradiance)
-            : 0.036;
+        0.036 + 1.15 * sunCosine * solarIrradianceScale * atmosphereProbe.atmosphericDirectSunTransmission +
+        atmosphereProbe.atmosphericDiffuseSkyIrradiance;
     double reflectedLuminance = computeRec709LinearLuminance(sample.matteAlbedoRgb) * reflectedIrradiance;
     const float liquidWaterFraction = computeLiquidWaterSurfaceFraction(
         sample.oceanSurfaceDecomposition.hasWater, sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters,
         sample.oceanSurfaceDecomposition.seaIceBlendWeight, sample.breakingWaveFoamFraction);
-    if (liquidWaterFraction > 0.0f && options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
+    if (liquidWaterFraction > 0.0f && options.surfaceAtmosphericPressureScale > 0.0f) {
         const glm::dvec3 localHitUpUnit =
             glm::normalize(observerFromCenter + localRayDirectionUnit * hitDistanceMeters);
         const double normalDotView = std::clamp(glm::dot(localHitUpUnit, -localRayDirectionUnit), 0.0, 1.0);

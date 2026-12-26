@@ -199,7 +199,6 @@ namespace derivean::application::test {
         constexpr std::uint32_t heightPixels = 160U;
         SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
         PlanetSurfaceDrawOptions drawOptions{};
-        drawOptions.daylightEnabled = true;
         drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
         const auto drawFrameWithStream = [&](const SurfaceChunkStream& targetStream) {
             auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},

@@ -40,8 +40,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     const float boxEnter = max(max(slabNear.x, slabNear.y), slabNear.z);
     const float boxExit = min(min(slabFar.x, slabFar.y), slabFar.z);
 
-    const float nearPlane = max(uniforms.projectionNearFarExposureDaylight.x, 0.01);
-    const float farPlane = max(uniforms.projectionNearFarExposureDaylight.y, nearPlane + 1.0);
+    const float nearPlane = max(uniforms.projectionNearFarExposureReserved.x, 0.01);
+    const float farPlane = max(uniforms.projectionNearFarExposureReserved.y, nearPlane + 1.0);
     const float2 depthCoordinate =
         clamp(input.clipPosition.xy * uniforms.depthViewportOriginAndInverseSize.zw, float2(0.0, 0.0), float2(1.0, 1.0));
     const float sceneDepthReversedZ = sceneDepthTexture.SampleLevel(depthCoordinate, 0.0).r;
@@ -70,27 +70,24 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     const float3 sunDirectionChart = normalize(uniforms.localSunDirectionAndIrradiance.xyz);
     const float3 localSunDirection =
         float3(dot(sunDirectionChart, localEast), dot(sunDirectionChart, localUp), dot(sunDirectionChart, localSouth));
-    const bool daylightEnabled = uniforms.projectionNearFarExposureDaylight.w > 0.5;
     const float atmospherePressureScale = uniforms.atmosphereLunarAndHdrOutput.x;
     const float planetRadiusMeters = max(uniforms.planetRadiusScaleHeightAndEclipseFlag.x, 1.0);
     const float densityScaleHeightMeters = max(uniforms.planetRadiusScaleHeightAndEclipseFlag.y, 1.0);
     const float solarAngularRadiusRadians = uniforms.localObserverAndSolarRadiusRadians.w;
     const float sunUpCosine = smoothstep(-0.04, 0.14, localSunDirection.y);
-    const float sunIrradiance = daylightEnabled ? (uniforms.localSunDirectionAndIrradiance.w * sunUpCosine) : 0.0;
+    const float sunIrradiance = uniforms.localSunDirectionAndIrradiance.w * sunUpCosine;
     const float phaseValue = evaluateHenyeyGreensteinPhase(dot(rayDirectionChart, sunDirectionChart), 0.35);
     // Strictly 1/(4*pi)-normalized phase (spherical integral == 1.0) paired with referenceSolarIrradianceScale.
     const float plumePhase = lerp(atmosphericInverseFourPi, phaseValue, 0.55);
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     const float ambientIrradiance =
-        0.030 + (daylightEnabled
-                     ? 0.032 * (1.0 - 0.78 * atmosphericPresence) * sunUpCosine * uniforms.localSunDirectionAndIrradiance.w
-                     : 0.0);
+        0.030 + 0.032 * (1.0 - 0.78 * atmosphericPresence) * sunUpCosine * uniforms.localSunDirectionAndIrradiance.w;
 
     // Physical atmospheric solar transmittance & sky-dome irradiance at the plume midpoint (exact no-op in vacuum).
     float3 atmosphericDirectSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeIrradiance = float3(0.0, 0.0, 0.0);
     const float meanPlumeDistanceMeters = 0.5 * (marchStart + marchEnd);
-    if (daylightEnabled && atmospherePressureScale > 0.0) {
+    if (atmospherePressureScale > 0.0) {
         const float3 plumeMidpointMeters =
             uniforms.localObserverAndSolarRadiusRadians.xyz + rayDirectionChart * meanPlumeDistanceMeters;
         const float3 plumeUpUnit = normalize(plumeMidpointMeters);
@@ -98,7 +95,7 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
             plumeMidpointMeters, plumeUpUnit, sunDirectionChart, planetRadiusMeters, densityScaleHeightMeters,
             atmospherePressureScale, solarAngularRadiusRadians, uniforms.localSunDirectionAndIrradiance.w,
             smoothstep(-0.14, 0.22, dot(plumeUpUnit, sunDirectionChart)), 1.0, 1.0, uniforms.atmosphericOptics,
-            daylightEnabled, atmosphericDirectSunTransmittance, atmosphericSkyDomeIrradiance
+            atmosphericDirectSunTransmittance, atmosphericSkyDomeIrradiance
         );
     }
 
@@ -175,10 +172,10 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
         uniforms.localObserverAndSolarRadiusRadians.xyz, sunDirectionChart, uniforms.localSunDirectionAndIrradiance.w,
         planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
         uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
-        uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5, daylightEnabled
+        uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5
     );
     return resolveSurfaceDisplayOutput(
-        accumulatedRadiance, alpha, uniforms.projectionNearFarExposureDaylight.z,
+        accumulatedRadiance, alpha, uniforms.projectionNearFarExposureReserved.z,
         uniforms.atmosphereLunarAndHdrOutput.z > 0.5
     );
 }

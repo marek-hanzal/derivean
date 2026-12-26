@@ -88,12 +88,12 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
-    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
+    float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
     out float3 airTransmittanceOut, out float3 airInscatterOut, float lunarEclipseUmbraDepth = 0.0
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
-    if (atmospherePressureScale <= 0.0 || !daylightEnabled) {
+    if (atmospherePressureScale <= 0.0) {
         return;
     }
     const float viewDistanceMeters = length(surfaceOffsetFromEyeMeters);
@@ -187,7 +187,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     float3 localSunDirectionUnit, float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale,
     float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry,
-    bool enableLunarEclipse, bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
+    bool enableLunarEclipse, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
     float2 clipPositionPixels, float lunarEclipseUmbraDepth = 0.0
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
@@ -197,7 +197,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
         solarLuminosityScale, localMoonDirectionUnit, lunarIrradianceScale, planetRadiusMeters,
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, localEclipseGeometry,
-        enableLunarEclipse, daylightEnabled, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
+        enableLunarEclipse, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
         airTransmittance, airInscatter, lunarEclipseUmbraDepth
     );
     return surfaceRadiance * airTransmittance + airInscatter;

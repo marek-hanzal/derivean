@@ -144,13 +144,12 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
         hasCustomViewport ? static_cast<std::uint32_t>(viewport->h) : targetHeightPixels;
 
     const PlanetSurfaceUniforms& surfaceUniforms = preparedFrame.surfaceUniforms;
-    const bool daylightEnabled = surfaceUniforms.solarIrradianceAndLightingOptions.y > 0.5f;
     const bool atmosphereActive = surfaceUniforms.solarIrradianceAndLightingOptions.z > 0.0f;
     const bool lunarEclipseActive = surfaceUniforms.regionalGeometry.y != 0U;
     const bool hasValidViewport = viewportWidthPixels > 0U && viewportHeightPixels > 0U;
     const bool froxelLookupActive =
-        surfaceGeometryVisible && daylightEnabled && atmosphereActive && !lunarEclipseActive && hasValidViewport;
-    const bool directTransmittanceActive = surfaceGeometryVisible && daylightEnabled && atmosphereActive;
+        surfaceGeometryVisible && atmosphereActive && !lunarEclipseActive && hasValidViewport;
+    const bool directTransmittanceActive = surfaceGeometryVisible && atmosphereActive;
 
     const float maximumDistanceMeters = resolveMaximumAerialFroxelDistanceMeters(surfaceUniforms);
     const glm::vec3 normalizedAfterglowRgb =

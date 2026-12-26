@@ -13,10 +13,10 @@ float3 evaluateWaterReflectedSkyRadiance(
     float3 sunDirectionUnit, float solarIrradianceScale, float solarEclipseVisibility, float horizonFraction,
     float3 directSunTransmittance, float3 moonDirection, float lunarIrradianceScale, float3 directLunarLightTint,
     float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
-    float skyDomeOcclusionFactor, AtmosphericOpticalUniforms optics, bool daylightEnabled,
+    float skyDomeOcclusionFactor, AtmosphericOpticalUniforms optics,
     float3 precomputedDirectMoonTransmittance = float3(-1.0, -1.0, -1.0)
 ) {
-    if (atmospherePressureScale <= 0.0 || !daylightEnabled) {
+    if (atmospherePressureScale <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(optics);

@@ -118,7 +118,6 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
             engine::surfaceExplorer::SurfaceChunkStream stream{};
             engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
-            options.daylightEnabled = true;
             options.surfaceAtmosphericPressureScale = 0.0f;
             options.exposureAdaptationDeltaSeconds = 0.0f;
 

@@ -11,8 +11,8 @@ struct VolumetricPlumeFrameUniforms {
     float4 cameraLookAndReserved;
     // xyz: local Sun unit direction in chart space, w: solar irradiance scale.
     float4 localSunDirectionAndIrradiance;
-    // x: nearPlaneMeters, y: farPlaneMeters, z: cameraExposureScale, w: daylightEnabled (>0.5).
-    float4 projectionNearFarExposureDaylight;
+    // x: nearPlaneMeters, y: farPlaneMeters, z: cameraExposureScale, w: reserved (0.0).
+    float4 projectionNearFarExposureReserved;
     // xy: viewport origin in depth texture pixels, zw: inverse depth texture dimensions (1/W, 1/H).
     float4 depthViewportOriginAndInverseSize;
     // x: atmosphericPressureScale, y: lunarIrradianceScale, z: linearHdrOutput (>0.5), w: reserved.

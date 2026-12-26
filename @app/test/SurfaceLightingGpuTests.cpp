@@ -87,16 +87,17 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const glm::dvec3 overheadSun = explorer.east * std::cos(overheadRadians) + explorer.up * std::sin(overheadRadians);
     const auto overheadSky = makeDirectionalSunSkyLayout(overheadSun);
 
+    const auto nightSky = makeDirectionalSunSkyLayout(-explorer.up);
     const auto flatLowSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer, flatRelief,
-                                                            testPlanetRadiusMeters, lowSunSky, true);
+                                                            testPlanetRadiusMeters, lowSunSky);
     const auto ridgeLowSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                             ridgeRelief, testPlanetRadiusMeters, lowSunSky, true);
+                                                             ridgeRelief, testPlanetRadiusMeters, lowSunSky);
     const auto flatOverheadSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                                 flatRelief, testPlanetRadiusMeters, overheadSky, true);
-    const auto ridgeOverheadSurface = renderSyntheticSurfaceScene(
-        graphicsDevice, renderer, skyTextures, explorer, ridgeRelief, testPlanetRadiusMeters, overheadSky, true);
+                                                                 flatRelief, testPlanetRadiusMeters, overheadSky);
+    const auto ridgeOverheadSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                                  ridgeRelief, testPlanetRadiusMeters, overheadSky);
     const auto ridgeNightSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                               ridgeRelief, testPlanetRadiusMeters, lowSunSky, false);
+                                                               ridgeRelief, testPlanetRadiusMeters, nightSky);
 
     if (!flatLowSurface || !ridgeLowSurface || !flatOverheadSurface || !ridgeOverheadSurface || !ridgeNightSurface) {
         return false;
@@ -144,11 +145,11 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                                         matteAlbedoOut = {0.72f, 0.70f, 0.68f};
                                     });
 
-    const auto neutralSky = makeDirectionalSunSkyLayout(explorer.up);
+    const auto nightSky = makeDirectionalSunSkyLayout(-explorer.up);
     const auto plainSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer, plainRelief,
-                                                          testPlanetRadiusMeters, neutralSky, false);
+                                                          testPlanetRadiusMeters, nightSky);
     const auto canyonSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                           canyonRelief, testPlanetRadiusMeters, neutralSky, false);
+                                                           canyonRelief, testPlanetRadiusMeters, nightSky);
     if (!plainSurface || !canyonSurface) {
         return false;
     }
@@ -164,8 +165,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     std::size_t maximumRotationTexels = 0U;
     for (std::size_t index = 0U; index < yawAngles.size(); ++index) {
         explorer.yawRadians = yawAngles[index];
-        const auto rotatedSurface = renderSyntheticSurfaceScene(
-            graphicsDevice, renderer, skyTextures, explorer, canyonRelief, testPlanetRadiusMeters, neutralSky, false);
+        const auto rotatedSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                                canyonRelief, testPlanetRadiusMeters, nightSky);
         if (!rotatedSurface) {
             return false;
         }
@@ -180,7 +181,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     // Measure incremental toroidal shift update latency (< 0.5 ms target on 1-texel observer shift).
     explorer.chartMeters.x += 4.5;
     const auto shiftedSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                            canyonRelief, testPlanetRadiusMeters, neutralSky, false);
+                                                            canyonRelief, testPlanetRadiusMeters, nightSky);
     if (!shiftedSurface) {
         return false;
     }
@@ -228,16 +229,14 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto coldRelief = makeLavaCanyonRelief(250.0f, 301U);
     const auto warmSubThresholdRelief = makeLavaCanyonRelief(450.0f, 302U);
     const auto moltenLavaRelief = makeLavaCanyonRelief(1850.0f, 303U);
-    const auto neutralSky = makeDirectionalSunSkyLayout(frontExplorer.up);
+    const auto nightSky = makeDirectionalSunSkyLayout(-frontExplorer.up);
 
     const auto coldSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, frontExplorer,
-                                                         coldRelief, testPlanetRadiusMeters, neutralSky, false);
-    const auto subThresholdSurface =
-        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, frontExplorer, warmSubThresholdRelief,
-                                    testPlanetRadiusMeters, neutralSky, false);
-    const auto lavaFrontSurface =
-        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, frontExplorer, moltenLavaRelief,
-                                    testPlanetRadiusMeters, neutralSky, false);
+                                                         coldRelief, testPlanetRadiusMeters, nightSky);
+    const auto subThresholdSurface = renderSyntheticSurfaceScene(
+        graphicsDevice, renderer, skyTextures, frontExplorer, warmSubThresholdRelief, testPlanetRadiusMeters, nightSky);
+    const auto lavaFrontSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, frontExplorer,
+                                                              moltenLavaRelief, testPlanetRadiusMeters, nightSky);
     if (!coldSurface || !subThresholdSurface || !lavaFrontSurface) {
         return false;
     }
@@ -251,10 +250,9 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     backExplorer.chartMeters = {-32.0, 0.0};
     backExplorer.yawRadians = 0.5 * std::numbers::pi;
     const auto coldBackSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, backExplorer,
-                                                             coldRelief, testPlanetRadiusMeters, neutralSky, false);
-    const auto lavaBackSurface =
-        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, backExplorer, moltenLavaRelief,
-                                    testPlanetRadiusMeters, neutralSky, false);
+                                                             coldRelief, testPlanetRadiusMeters, nightSky);
+    const auto lavaBackSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, backExplorer,
+                                                             moltenLavaRelief, testPlanetRadiusMeters, nightSky);
     if (!coldBackSurface || !lavaBackSurface) {
         return false;
     }
@@ -314,10 +312,10 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto darkOppositeRelief = makeCanyonWithOppositeWall({0.02f, 0.02f, 0.02f}, 401U);
     const auto warmTanFelsicRelief = makeCanyonWithOppositeWall({0.68f, 0.42f, 0.18f}, 402U);
 
-    const auto darkShadowSurface = renderSyntheticSurfaceScene(
-        graphicsDevice, renderer, skyTextures, explorer, darkOppositeRelief, testPlanetRadiusMeters, westSunSky, true);
-    const auto warmBounceSurface = renderSyntheticSurfaceScene(
-        graphicsDevice, renderer, skyTextures, explorer, warmTanFelsicRelief, testPlanetRadiusMeters, westSunSky, true);
+    const auto darkShadowSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                               darkOppositeRelief, testPlanetRadiusMeters, westSunSky);
+    const auto warmBounceSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                               warmTanFelsicRelief, testPlanetRadiusMeters, westSunSky);
     if (!darkShadowSurface || !warmBounceSurface) {
         return false;
     }
@@ -353,11 +351,11 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto hadeanCloseMoonSky = makeNightMoonSkyLayout(highMoon, -highMoon, 4.5 * testPlanetRadiusMeters, 0.72f);
 
     const auto newMoonSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
-                                                            plainRelief, testPlanetRadiusMeters, newMoonSky, true);
-    const auto modernMoonSurface = renderSyntheticSurfaceScene(
-        graphicsDevice, renderer, skyTextures, explorer, plainRelief, testPlanetRadiusMeters, modernFullMoonSky, true);
-    const auto hadeanMoonSurface = renderSyntheticSurfaceScene(
-        graphicsDevice, renderer, skyTextures, explorer, plainRelief, testPlanetRadiusMeters, hadeanCloseMoonSky, true);
+                                                            plainRelief, testPlanetRadiusMeters, newMoonSky);
+    const auto modernMoonSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                               plainRelief, testPlanetRadiusMeters, modernFullMoonSky);
+    const auto hadeanMoonSurface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer,
+                                                               plainRelief, testPlanetRadiusMeters, hadeanCloseMoonSky);
     if (!newMoonSurface || !modernMoonSurface || !hadeanMoonSurface) {
         return false;
     }
@@ -526,7 +524,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         SurfaceChunkStream stream{};
         updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         PlanetSurfaceDrawOptions options{};
-        options.daylightEnabled = true;
         options.exposureAdaptationDeltaSeconds = 0.0f;
         options.surfaceAtmosphericPressureScale =
             static_cast<float>(atmosphereState.surfacePressurePascals / standardAtmospherePascals);
@@ -756,9 +753,9 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     relief.baseRevision = 701U;
     relief.revision = 701U;
 
-    const auto neutralSky = makeDirectionalSunSkyLayout(explorer.up);
+    const auto nightSky = makeDirectionalSunSkyLayout(-explorer.up);
     const auto surface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer, relief,
-                                                     testPlanetRadiusMeters, neutralSky, false);
+                                                     testPlanetRadiusMeters, nightSky);
     if (!surface) {
         return false;
     }
@@ -829,7 +826,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
 
     const auto skyLayout = makeDirectionalSunSkyLayout({0.0, -1.0, 0.0});
     PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = true;
     const auto viewLow = readSurfaceExplorerView(explorerLow, testPlanetRadiusMeters, &relief);
     const auto viewHigh = readSurfaceExplorerView(explorerHigh, testPlanetRadiusMeters, &relief);
     const float exposureLow =
@@ -1074,7 +1070,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, obliqueExplorer.chartMeters, obliqueExplorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions drawOptions{};
-    drawOptions.daylightEnabled = true;
     drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
     drawOptions.surfaceAtmosphericPressureScale =
         static_cast<float>(earthAtmosphere.surfacePressurePascals / standardAtmospherePascals);
@@ -1257,7 +1252,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         SurfaceChunkStream stream{};
         updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions drawOptions{};
-        drawOptions.daylightEnabled = true;
         drawOptions.flashlightMode = flashlightMode;
         drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
         drawOptions.surfaceAtmosphericPressureScale =
@@ -1660,10 +1654,10 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto shadowedCliffLipRelief = buildCliffLipRelief(true, 9619U);
     const auto unshadowedCliffLipFrame =
         renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, unshadowedCliffLipRelief,
-                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+                                    testPlanetRadiusMeters, lowShadowSunSky);
     const auto shadowedCliffLipFrame =
         renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, cliffLipExplorer, shadowedCliffLipRelief,
-                                    testPlanetRadiusMeters, lowShadowSunSky, true);
+                                    testPlanetRadiusMeters, lowShadowSunSky);
     if (!unshadowedCliffLipFrame || !shadowedCliffLipFrame) {
         return false;
     }
