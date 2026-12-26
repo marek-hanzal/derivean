@@ -51,22 +51,14 @@ struct RayMarchSample {
 }
 
 [[nodiscard]] double sampleRaySupportElevationMeters(const SurfaceRelief* relief, glm::dvec3 unitDirection,
-                                                     std::uint32_t& hintTriangleIndexInOut,
-                                                     double* solidBedElevationMetersOut = nullptr) noexcept {
+                                                     std::uint32_t& hintTriangleIndexInOut) noexcept {
     if (relief == nullptr) {
-        if (solidBedElevationMetersOut != nullptr) {
-            *solidBedElevationMetersOut = 0.0;
-        }
         return 0.0;
     }
     double continuousElevationMeters = 0.0;
     const SurfaceMaterialSample sample = sampleSurfaceReliefWithHint(
         *relief, unitDirection, hintTriangleIndexInOut, &continuousElevationMeters, nullptr, nullptr, true);
     const auto& ocean = sample.oceanSurfaceDecomposition;
-    if (solidBedElevationMetersOut != nullptr) {
-        const double bedMeters = ocean.hasWater ? ocean.solidBedElevationMeters : continuousElevationMeters;
-        *solidBedElevationMetersOut = std::isfinite(bedMeters) ? bedMeters : 0.0;
-    }
     double supportMeters = continuousElevationMeters;
     if (ocean.hasWater && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
         supportMeters = std::max(supportMeters, ocean.waterSurfaceReferenceElevationMeters);
@@ -152,12 +144,10 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
         }
     }
 
-    double solidBedMeters = 0.0;
     const double sampledSupportMeters =
-        sampleRaySupportElevationMeters(relief, hitSample.unitDirection, hintTriangleIndex, &solidBedMeters);
+        sampleRaySupportElevationMeters(relief, hitSample.unitDirection, hintTriangleIndex);
     return finalizeSurfaceAimTeleportDestination(explorer, relief, radiusMeters, hitSample.unitDirection,
-                                                 sampledSupportMeters, solidBedMeters, highDistanceMeters,
-                                                 hintTriangleIndex);
+                                                 sampledSupportMeters, highDistanceMeters);
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -10,13 +10,11 @@
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
-#include "planet-surface/service/RockFormationRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-clutter/service/SurfaceClutterRenderer.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 
 #include <array>
@@ -64,13 +62,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const std::uint32_t skyViewportHeightPixels = hasCustomViewport
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
-    const bool hasTerrainGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
+    const bool hasSurfaceGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
                                     inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
-    const bool hasRockFormations =
-        inputs.rockFormationRenderer != nullptr && inputs.rockFormationRenderer->visibleTileCount() != 0U;
-    const bool hasSurfaceClutter =
-        inputs.surfaceClutterRenderer != nullptr && inputs.surfaceClutterRenderer->drawBatchCount() != 0U;
-    const bool hasSurfaceGeometry = hasTerrainGeometry || hasRockFormations || hasSurfaceClutter;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -131,24 +124,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         if (inputs.surfaceDetailTextures != nullptr) {
             inputs.surfaceDetailTextures->bind(renderPass, 10U);
         }
-        if (hasTerrainGeometry) {
-            SDL_BindGPUGraphicsPipeline(renderPass,
-                                        useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
-            const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
-            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-            drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
-                                         withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
-                                         *inputs.staticGeometryBuffer);
-            drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms,
-                                         *inputs.dynamicGeometryBuffer);
-        }
-        if (hasRockFormations) {
-            inputs.rockFormationRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
-        }
-        if (hasSurfaceClutter) {
-            inputs.surfaceClutterRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms,
-                                                useLinearHdrPipeline);
-        }
+        SDL_BindGPUGraphicsPipeline(renderPass,
+                                    useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
+        const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
+        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
+                                     withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+                                     *inputs.staticGeometryBuffer);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms, *inputs.dynamicGeometryBuffer);
     }
     if (inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);

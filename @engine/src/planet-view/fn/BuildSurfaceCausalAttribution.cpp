@@ -10,7 +10,6 @@
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
-#include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -52,10 +51,6 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         detail::interpolateBarycentricScalar(std::span<const double>(columns->elevationMeters), vertices, weights, 0.0);
     const double skinTemperatureKelvin = detail::interpolateBarycentricScalar(
         std::span<const double>(columns->surfaceTemperatureKelvin), vertices, weights, 0.0);
-    const double liquidMassFraction =
-        std::clamp(detail::interpolateBarycentricScalar(std::span<const double>(columns->surfaceLiquidFraction),
-                                                        vertices, weights, 0.0),
-                   0.0, 1.0);
     glm::vec3 matteAlbedoRgb{0.0f};
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertices[corner];
@@ -99,8 +94,6 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         planetRadiusMeters, localElevationMeters, &matteAlbedoRgb, &opticalProperties, &craterOpticalState);
 
     surfaceExplorer::detail::ResolvedHydrosphereWetBasin wetBasin{};
-    bool hasNearbyWater = false;
-    double waterSurfaceElevationMeters = 0.0;
     double waterDepthMeters = 0.0;
     double surfaceIceFraction = 0.0;
     if (relief.hasAuthoritativeSurfaceWater && relief.hydrosphere.cellWaterDepthMeters.size() == grid.totalCellCount &&
@@ -111,21 +104,12 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         wetBasin =
             surfaceExplorer::detail::resolveHydrosphereWetBasin(relief.hydrosphere, vertices, weights, hasIceData);
         if (wetBasin.valid) {
-            hasNearbyWater = true;
-            waterSurfaceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;
             waterDepthMeters = std::max(0.0, wetBasin.localWaterSurfaceElevationMeters - localElevationMeters);
             if (waterDepthMeters > 0.0) {
                 surfaceIceFraction = std::clamp(wetBasin.wetCornerIceFraction, 0.0, 1.0);
             }
         }
     }
-
-    const surfaceRockFormations::RockFormationProvinceWeights provinceWeights =
-        hasResolvedProcessSample
-            ? surfaceRockFormations::evaluateRockFormationProvinceWeights(
-                  processSample, landformEvaluation, localElevationMeters, waterSurfaceElevationMeters, hasNearbyWater,
-                  skinTemperatureKelvin, liquidMassFraction)
-            : surfaceRockFormations::RockFormationProvinceWeights{};
 
     const auto sampleDouble = [&](std::span<const double> values) noexcept {
         return detail::interpolateBarycentricScalar(values, vertices, weights, 0.0);
@@ -229,9 +213,6 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
         .surfaceWetness = sanitizeFiniteDouble(opticalProperties.wetness),
         .snowIceCover = sanitizeFiniteDouble(opticalProperties.snowIceCover),
         .exposedBedrockStrata = sanitizeFiniteDouble(opticalProperties.exposedBedrockStrata),
-        .sandstoneRockCityWeight = sanitizeFiniteDouble(provinceWeights.sandstoneRockCityWeight),
-        .karstTowerWeight = sanitizeFiniteDouble(provinceWeights.karstTowerWeight),
-        .seaCliffArchWeight = sanitizeFiniteDouble(provinceWeights.seaCliffArchWeight),
     };
     return attribution;
 }

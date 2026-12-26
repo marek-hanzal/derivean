@@ -1,5 +1,5 @@
-// Cohesive causal point attribution, zero-copy relief sharing, fast live-playback relief cache isolation, sandstone
-// bridge eviction, and climate/lithology/biosphere diagnostic layer test suite (900 lines).
+// Cohesive causal point attribution, zero-copy relief sharing, fast live-playback relief cache isolation, and
+// climate/lithology/biosphere diagnostic layer test suite (831 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -16,8 +16,6 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/ClimateLithologyDiagnosticPalettes.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
-#include "surface-rock-formations/fn/InternalRockFormationGeologicalStructure.hpp"
-#include "surface-rock-formations/fn/InternalSandstoneRockCityColumns.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -107,55 +105,10 @@ namespace {
         attribution.surfaceWetness,
         attribution.snowIceCover,
         attribution.exposedBedrockStrata,
-        attribution.sandstoneRockCityWeight,
-        attribution.karstTowerWeight,
-        attribution.seaCliffArchWeight,
     };
     return std::ranges::all_of(fields, [](double value) noexcept {
         return std::isfinite(value);
     });
-}
-
-[[nodiscard]] bool checkSandstoneBridgeFarthestEviction() {
-    using namespace surfaceRockFormations;
-    PreparedRockFormationColumn column{};
-    column.basalFloorElevationMeters = 100.0;
-    column.sandstoneBridgeCount = 2U;
-    column.sandstoneBridges[0U].horizontalLowerBoundMeters = 10.0;
-    column.sandstoneBridges[0U].halfLengthMeters = 9.0;
-    column.sandstoneBridges[1U].horizontalLowerBoundMeters = 1.0;
-    column.sandstoneBridges[1U].halfLengthMeters = 5.0;
-
-    const detail::SandstoneLatticeCellCandidate firstCell{
-        .occupied = true,
-        .centerChartMeters = {0.0, 0.0},
-        .rawPillarHeightMeters = 14.0,
-        .roofElevationMeters = 114.0,
-    };
-    const detail::SandstoneLatticeCellCandidate secondCell{
-        .occupied = true,
-        .centerChartMeters = {12.0, 0.0},
-        .rawPillarHeightMeters = 14.0,
-        .roofElevationMeters = 114.0,
-    };
-    // pairHash = 0 yields hashBitsToUnitDouble(0) == 0.0 < 0.28; warpedChartMeters = (6, 4.65) places
-    // horizontalLowerBoundMeters at 4.65 - (1.75 + 0.40) = 2.50 m, strictly between slot[1] (1.0) and slot[0] (10.0).
-    detail::tryInsertSandstoneBridge(column, glm::dvec2{6.0, 4.65}, firstCell, secondCell, 0.85, 0U);
-
-    const bool preservedCloserSlotOne =
-        std::abs(column.sandstoneBridges[1U].horizontalLowerBoundMeters - 1.0) < 1.0e-9 &&
-        std::abs(column.sandstoneBridges[1U].halfLengthMeters - 5.0) < 1.0e-9;
-    const bool evictedFarthestSlotZero =
-        std::abs(column.sandstoneBridges[0U].horizontalLowerBoundMeters - 2.50) < 1.0e-6 &&
-        std::abs(column.sandstoneBridges[0U].halfLengthMeters - 6.0) < 1.0e-9;
-    if (!preservedCloserSlotOne || !evictedFarthestSlotZero) {
-        std::fprintf(stderr,
-                     "[FAIL] CausalAttributionAndReliefSharingTests: bridge eviction mismatch slot0=%.3f slot1=%.3f\n",
-                     column.sandstoneBridges[0U].horizontalLowerBoundMeters,
-                     column.sandstoneBridges[1U].horizontalLowerBoundMeters);
-        return false;
-    }
-    return true;
 }
 
 [[nodiscard]] bool checkDiagnosticLayers(const simulation::planetColumns::PlanetColumns& columns,
@@ -248,8 +201,8 @@ namespace {
     return true;
 }
 
-[[nodiscard]] bool checkPolarVelocityTransportAndEvaporiteGating() {
-    // 1. Symmetric polar triangle around +Y pole carrying uniform 3D cross-polar velocity (1, 0, 0) m/s.
+[[nodiscard]] bool checkPolarVelocityTransport() {
+    // Symmetric polar triangle around +Y pole carrying uniform 3D cross-polar velocity (1, 0, 0) m/s.
     // Naive scalar East/North averaging cancels to (0, 0); Levi-Civita parallel transport preserves exact speed.
     constexpr double colatitudeRadians = 2.0 * (std::numbers::pi / 180.0);
     const double sineColatitude = std::sin(colatitudeRadians);
@@ -283,27 +236,6 @@ namespace {
                      "[FAIL] CausalAttributionAndReliefSharingTests: polar velocity transport failed "
                      "(naive=%.4f transported=%.4f)\n",
                      std::hypot(naiveEast, naiveNorth), transportedSpeed);
-        return false;
-    }
-
-    // 2. Rock-formation geological structure must gate evaporitePolygonsWeight strictly on evaporiteThicknessMeters.
-    surfaceExplorer::SurfaceProcessPointSample unevolvedPlayaProcess{};
-    unevolvedPlayaProcess.closedBasinEvaporiteIndex = 0.95f;
-    unevolvedPlayaProcess.evaporiteThicknessMeters = 0.0f;
-    surfaceRockFormations::RockFormationTileMesh unevolvedMesh{};
-    surfaceRockFormations::detail::populateRockFormationTileGeologicalStructure(unevolvedPlayaProcess, {1.0, 0.0},
-                                                                                unevolvedMesh);
-    auto evolvedPlayaProcess = unevolvedPlayaProcess;
-    evolvedPlayaProcess.evaporiteThicknessMeters = 4.0f;
-    surfaceRockFormations::RockFormationTileMesh evolvedMesh{};
-    surfaceRockFormations::detail::populateRockFormationTileGeologicalStructure(evolvedPlayaProcess, {1.0, 0.0},
-                                                                                evolvedMesh);
-    if (unevolvedMesh.evaporitePolygonsWeight != 0.0f || evolvedMesh.evaporitePolygonsWeight != 1.0f) {
-        std::fprintf(stderr,
-                     "[FAIL] CausalAttributionAndReliefSharingTests: evaporitePolygonsWeight gating failed "
-                     "(unevolved=%.3f evolved=%.3f)\n",
-                     static_cast<double>(unevolvedMesh.evaporitePolygonsWeight),
-                     static_cast<double>(evolvedMesh.evaporitePolygonsWeight));
         return false;
     }
     return true;
@@ -555,8 +487,7 @@ namespace {
 } // namespace
 
 bool checkCausalAttributionAndReliefSharing() {
-    if (!checkSandstoneBridgeFarthestEviction() || !checkPolarVelocityTransportAndEvaporiteGating() ||
-        !checkFastOrbitalLivePlaybackReliefAndCacheSafety()) {
+    if (!checkPolarVelocityTransport() || !checkFastOrbitalLivePlaybackReliefAndCacheSafety()) {
         return false;
     }
 

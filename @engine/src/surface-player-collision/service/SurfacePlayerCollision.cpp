@@ -8,8 +8,6 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
-#include "surface-player-collision/fn/RefreshRockFormationCollisionBody.hpp"
-#include "surface-player-collision/fn/RefreshSurfaceClutterCollisionBody.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -41,8 +39,6 @@ struct SurfacePlayerCollision::Resources {
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
     JPH::BodyID terrainBody;
-    RockFormationCollisionState rockFormationState;
-    SurfaceClutterCollisionState surfaceClutterState;
     SurfaceCollisionPatch patch;
     glm::ivec2 firstTile{};
     const SurfaceRelief* currentRelief = nullptr;
@@ -63,8 +59,6 @@ struct SurfacePlayerCollision::Resources {
     }
 
     ~Resources() {
-        surfaceClutterState.destroyBody(world);
-        destroyRockFormationCollisionBody(world, rockFormationState);
         removeTerrain();
     }
 
@@ -219,14 +213,6 @@ std::uint64_t SurfacePlayerCollision::terrainRebuildCount() const noexcept {
     return resources_->completedTerrainRebuildCount;
 }
 
-bool SurfacePlayerCollision::hasActiveRockFormationCollision() const noexcept {
-    return !resources_->rockFormationState.body.IsInvalid();
-}
-
-bool SurfacePlayerCollision::hasActiveSurfaceClutterCollision() const noexcept {
-    return !resources_->surfaceClutterState.body.IsInvalid();
-}
-
 SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                           double radiusMeters, glm::dvec3 feetMeters,
                                                           glm::dvec3 horizontalMetersPerSecond,
@@ -234,12 +220,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
                                                           double verticalMetersPerSecond, bool jumping,
                                                           double gravityMetersPerSecondSquared, double seconds) {
     auto& resources = *resources_;
-    const bool wasInvalidated = resources.invalidated;
     resources.refreshTerrain(explorer, relief, radiusMeters, feetMeters);
-    refreshRockFormationCollisionBody(resources.world, resources.allocator, resources.rockFormationState, explorer,
-                                      relief, radiusMeters, feetMeters, wasInvalidated);
-    refreshSurfaceClutterCollisionBody(resources.world, resources.allocator, resources.surfaceClutterState, explorer,
-                                       relief, radiusMeters, feetMeters, wasInvalidated);
     constexpr double maximumGroundedAltitudeMeters = maximumWalkingStepHeightMeters + surfacePlayerSkinMeters;
     const bool wasGrounded = explorer.grounded && (explorer.altitudeMeters <= maximumGroundedAltitudeMeters ||
                                                    (!explorer.flying && explorer.radialVelocityMetersPerSecond <= 0.0));

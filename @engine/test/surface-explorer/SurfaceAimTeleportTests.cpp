@@ -1,6 +1,3 @@
-// Cohesive surface aim-teleport verification suite (285 lines): covers open-sky miss, distant hill landing, mountain
-// flight altitude preservation, high-atmosphere straight-down landings, long-range reanchoring, ocean/rock-pillar
-// safety, and 60-degree steep-cliff walking footprint clearance.
 #include "surface-explorer/SurfaceAimTeleportTests.hpp"
 
 #include "surface-chart/fn/TerrainChart.hpp"
@@ -14,8 +11,6 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-rock-formations/fn/EvaluateRockFormationPotential.hpp"
-#include "surface-rock-formations/fn/EvaluateRockFormationSignedDistance.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -47,59 +42,6 @@ constexpr double earthRadiusMeters = defaultPlanetReferenceRadiusMeters;
     auto planetary = std::make_shared<PlanetarySurfaceRelief>(
         buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, {}, {}, true));
     return SurfaceRelief{.planetaryCells = std::move(planetary), .baseRevision = 1U, .revision = 1U};
-}
-
-[[nodiscard]] bool verifySandstonePillarClearance() {
-    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(1U, earthRadiusMeters);
-    const std::size_t cellCount = grid->totalCellCount;
-    auto planetary = std::make_shared<PlanetarySurfaceRelief>(
-        buildPlanetarySurfaceRelief(grid, earthRadiusMeters, std::vector<double>(cellCount, 120.0), {}, {}, true));
-    planetary->planetSeed = 4242U;
-    planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 286.0f);
-    planetary->cellPlasticDamages.assign(cellCount, 0.45f);
-    planetary->hasPlasticDamage = true;
-    auto& fields = planetary->processFields;
-    fields.valid = fields.hasActiveMultiscaleLandforms = fields.hasAtmosphere = true;
-    fields.deformation.signedConvergencePerSecond.assign(cellCount, 0.0f);
-    fields.deformation.felsicSilicateFraction.assign(cellCount, 0.72f);
-    fields.deformation.crustalThicknessMeters.assign(cellCount, 35'000.0f);
-    fields.deformation.maximumIncidentEdgeDamage.assign(cellCount, 0.45f);
-    fields.deformation.topographicGradientEast.assign(cellCount, 0.03f);
-    fields.deformation.principalStrikeEast.assign(cellCount, 1.0f);
-    fields.cellCoarseSiliciclasticThicknessMeters.assign(cellCount, 180.0f);
-    fields.cellFineSiliciclasticThicknessMeters.assign(cellCount, 10.0f);
-    fields.cellSedimentLithificationFraction.assign(cellCount, 0.90f);
-    fields.cellTopographicReliefSlope.assign(cellCount, 0.03f);
-    fields.drainage.grossPrecipitationMetersPerSecond.assign(cellCount, 2.0e-8f);
-    const SurfaceRelief relief{.planetaryCells = planetary, .baseRevision = 1U, .revision = 1U};
-
-    SurfaceExplorer probe = placeSurfaceExplorer(glm::normalize(glm::dvec3{0.60, 0.48, 0.64}));
-    static_cast<void>(alignTerrainChart(probe, earthRadiusMeters));
-    std::uint32_t hint = invalidDelaunayTriangleHint;
-    for (int southStep = 0; southStep < 10; ++southStep) {
-        for (int eastStep = 0; eastStep < 10; ++eastStep) {
-            const glm::dvec2 chartPoint = probe.chartMeters + glm::dvec2{static_cast<double>(eastStep) * 1.4,
-                                                                         static_cast<double>(southStep) * 1.4};
-            const glm::dvec3 direction = glm::normalize(surfaceDirectionToWorld(
-                probe, {chartPoint.x / earthRadiusMeters, 1.0, chartPoint.y / earthRadiusMeters}));
-            const double floorMeters = sampleSurfaceReliefElevationMeters(relief, direction);
-            const auto weights = surfaceRockFormations::sampleRockFormationProvinceAtChartPoint(
-                probe, *planetary, earthRadiusMeters, chartPoint, hint);
-            const glm::dvec2 strikeAxis = surfaceRockFormations::projectStrikeDirectionToChartBasis(
-                probe, earthRadiusMeters, chartPoint, direction, weights.strikeEast, weights.strikeNorth);
-            const double pillarTop = surfaceRockFormations::evaluateRockFormationTopEnvelopeMeters(
-                chartPoint, floorMeters, weights, strikeAxis, planetary->planetSeed);
-            if (pillarTop > floorMeters + 5.0) {
-                SurfaceExplorer aimer = relocateSurfaceAimExplorer(probe, direction, earthRadiusMeters, &relief, false);
-                aimer.flying = true;
-                aimer.altitudeMeters = 25.0;
-                aimer.pitchRadians = -89.0 * degreesToRadians;
-                const auto destination = resolveSurfaceAimTeleport(aimer, &relief, earthRadiusMeters);
-                return destination.has_value() && destination->hitSupportElevationMeters >= pillarTop - 0.5;
-            }
-        }
-    }
-    return false;
 }
 
 [[nodiscard]] SurfaceExplorer makeAlignedFlyer(glm::dvec3 unitDirection, double radiusMeters, double altitudeMeters,
@@ -224,7 +166,7 @@ bool checkSurfaceAimTeleport() {
         return false;
     }
 
-    // 6. Deep ocean water-surface safety + active sandstone rock pillar top-envelope safety.
+    // 6. Deep ocean water-surface safety.
     const auto oceanGrid =
         world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, earthRadiusMeters);
     auto oceanPlanetary = std::make_shared<PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
@@ -237,8 +179,8 @@ bool checkSurfaceAimTeleport() {
     const SurfaceExplorer oceanFlyer = makeAlignedFlyer({0.0, 0.0, 1.0}, earthRadiusMeters, 500.0, 0.0, -45.0);
     const auto oceanDestination = resolveSurfaceAimTeleport(oceanFlyer, &oceanRelief, earthRadiusMeters);
     if (!oceanDestination || !(oceanDestination->hitSupportElevationMeters >= -0.05) ||
-        !(oceanDestination->targetFeetElevationMeters >= 4.0) || !verifySandstonePillarClearance()) {
-        std::fprintf(stderr, "[FAIL] SurfaceAimTeleportTests: ocean/rock-pillar clearance failed\n");
+        !(oceanDestination->targetFeetElevationMeters >= 4.0)) {
+        std::fprintf(stderr, "[FAIL] SurfaceAimTeleportTests: ocean clearance failed\n");
         return false;
     }
 
@@ -274,7 +216,7 @@ bool checkSurfaceAimTeleport() {
     }
 
     std::printf("[surface-aim-teleport] PASS skyMiss=ok walkHill=%.1fm(d=%.1fm) mountainFlyAlt=%.1fm "
-                "highAtmoAlt=%.1fm longRangeDist=%.1fm oceanSupport=%.2fm steepFootprintDelta=%.2fm rockPillar=ok\n",
+                "highAtmoAlt=%.1fm longRangeDist=%.1fm oceanSupport=%.2fm steepFootprintDelta=%.2fm\n",
                 walkDestination->hitSupportElevationMeters, walkDestination->rayHitDistanceMeters,
                 mountainDestination->targetAltitudeMeters, highAtmosphereHit->targetAltitudeMeters,
                 longRangeDestination->rayHitDistanceMeters, oceanDestination->hitSupportElevationMeters,

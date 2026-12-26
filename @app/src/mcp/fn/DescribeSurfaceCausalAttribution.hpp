@@ -86,9 +86,6 @@ namespace derivean::application {
              {"surfaceWetness", attribution.surfaceWetness},
              {"snowIceCover", attribution.snowIceCover},
              {"exposedBedrockStrata", attribution.exposedBedrockStrata},
-             {"sandstoneRockCityWeight", attribution.sandstoneRockCityWeight},
-             {"karstTowerWeight", attribution.karstTowerWeight},
-             {"seaCliffArchWeight", attribution.seaCliffArchWeight},
          }},
     };
 }

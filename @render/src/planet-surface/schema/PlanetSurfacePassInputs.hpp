@@ -23,9 +23,7 @@ class PlanetSurfaceSkyRenderer;
 class PlanetWaterSurfaceRenderer;
 struct PlanetSurfaceDrawOptions;
 struct PlanetSurfacePreparedFrame;
-class RockFormationRenderer;
 class SpaceSkyTextures;
-class SurfaceClutterRenderer;
 class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
@@ -51,8 +49,6 @@ struct PlanetSurfacePassInputs {
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const SurfaceDetailTextures* surfaceDetailTextures = nullptr;
     PlanetWaterSurfaceRenderer* waterSurfaceRenderer = nullptr;
-    const RockFormationRenderer* rockFormationRenderer = nullptr;
-    const SurfaceClutterRenderer* surfaceClutterRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;

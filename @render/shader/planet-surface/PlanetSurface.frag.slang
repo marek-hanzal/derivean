@@ -40,8 +40,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float planetRadiusMeters = uniforms.eyeMetersAndRadius.w;
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
-    const bool isRockFormationSurface = (uniforms.surfaceGrid.w & 0x20u) != 0u;
-    const float horizontalSign = isRockFormationSurface ? 0.0 : (dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0);
+    const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
     const float surfaceElevationMeters = input.materialCoordinatesMeters.y + horizontalSign * (0.5 / float(uniforms.surfaceGrid.z));
     const bool layeredSurfaceEnabled = input.chunkLayerRegimesAndIce.w > 0.5;
 
@@ -85,13 +84,11 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
     const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
         uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels, baseClipmapRingIndex);
-    const HorizonShadowStartParameters horizonShadowStart = resolveHorizonShadowStartParameters(
-        isRockFormationSurface, chartPositionMeters, shadowOriginElevationMeters, radialUp, solidMacroNormal);
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
         directSolarVisibility *= evaluateSurfaceHorizonShadow(
-            uniforms.surfaceClipmap, horizonShadowStart.chartMeters, horizonShadowStart.elevationMeters, radialUp,
+            uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
             sunDirection, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
-            baseClipmapRingIndex, 12, horizonShadowStart.minimumStartDistanceMeters);
+            baseClipmapRingIndex, 12);
         if (atmospherePressureScale > 0.0) {
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -112,9 +109,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit)) * (1.0 - 0.86 * roofOcclusion);
         if (directMoonVisibility > 0.0 && (dot(solidMacroNormal, moonDirectionUnit) > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
             directMoonVisibility *= evaluateSurfaceHorizonShadow(
-                uniforms.surfaceClipmap, horizonShadowStart.chartMeters, horizonShadowStart.elevationMeters, radialUp,
-                moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, 12,
-                horizonShadowStart.minimumStartDistanceMeters);
+                uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
+                moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, 12);
             if (atmospherePressureScale > 0.0) {
                 directMoonVisibility *= evaluateSurfaceChartCloudShadow(
                     radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
