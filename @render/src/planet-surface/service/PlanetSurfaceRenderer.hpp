@@ -3,8 +3,9 @@
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
+#include "planet-surface/schema/PlanetSurfaceGeometryState.hpp"
+#include "planet-surface/schema/PlanetSurfaceUploadState.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
-#include "planet-surface/schema/SurfaceUploadedChunkSignature.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
@@ -13,9 +14,7 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
@@ -24,8 +23,8 @@
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
-#include "world/schema/AtmosphericOpticalUniforms.hpp"
 #include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -65,11 +64,11 @@ class PlanetSurfaceRenderer {
     void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
-        return visibleChunks_.size();
+        return geometryState_.visibleChunks.size();
     }
 
     [[nodiscard]] std::size_t cachedStaticChunkCount() const noexcept {
-        return staticChunks_.size();
+        return geometryState_.staticChunks.size();
     }
 
     [[nodiscard]] std::size_t totalCachedStaticChunkCount() const noexcept {
@@ -77,7 +76,7 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t dynamicFlowChunkCount() const noexcept {
-        return resolvedDynamicEntries_.size();
+        return geometryState_.resolvedDynamicEntries.size();
     }
 
     [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
@@ -85,11 +84,11 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t lastRemeshedStaticChunkCount() const noexcept {
-        return lastRemeshedStaticChunkCount_;
+        return geometryState_.lastRemeshedStaticChunkCount;
     }
 
     [[nodiscard]] std::size_t lastRemeshedDynamicChunkCount() const noexcept {
-        return lastRemeshedDynamicChunkCount_;
+        return geometryState_.lastRemeshedDynamicChunkCount;
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -97,7 +96,7 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] double lastRemeshMilliseconds() const noexcept {
-        return lastRemeshMilliseconds_;
+        return geometryState_.lastRemeshMilliseconds;
     }
 
     [[nodiscard]] double lastGpuEncodeMilliseconds() const noexcept {
@@ -124,6 +123,22 @@ class PlanetSurfaceRenderer {
         return screenSpaceOcclusion_;
     }
 
+    [[nodiscard]] const VolumetricTerrainRenderer& volumetricTerrainRenderer() const noexcept {
+        return volumetricTerrainRenderer_;
+    }
+
+    [[nodiscard]] std::size_t volumetricVisibleBrickCount() const noexcept {
+        return volumetricTerrainRenderer_.visibleBrickCount();
+    }
+
+    [[nodiscard]] std::size_t volumetricUploadedTriangleCount() const noexcept {
+        return volumetricTerrainRenderer_.uploadedTriangleCount();
+    }
+
+    [[nodiscard]] std::size_t volumetricCoveredStaticChunkCount() const noexcept {
+        return volumetricTerrainRenderer_.coveredStaticChunkCount();
+    }
+
     [[nodiscard]] double lastClipmapUpdateMilliseconds() const noexcept {
         return surfaceClipmap_.lastUpdateMilliseconds();
     }
@@ -145,6 +160,7 @@ class PlanetSurfaceRenderer {
     }
 
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
+        currentLandingGeneration_ = landingGeneration;
         chunkCache_.setLandingGeneration(landingGeneration);
     }
 
@@ -153,7 +169,11 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return chunkCache_.hasPendingProgressiveChunks();
+        return chunkCache_.hasPendingProgressiveChunks() || volumetricTerrainRenderer_.hasPendingProgressiveBricks();
+    }
+
+    [[nodiscard]] std::size_t activeStaticTransitionCount() const noexcept {
+        return chunkCache_.activeTransitionCount();
     }
 
     [[nodiscard]] std::size_t staticArenaResidentSlotCount() const noexcept {
@@ -177,11 +197,6 @@ class PlanetSurfaceRenderer {
     }
 
   private:
-    void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                const engine::surfaceExplorer::SurfaceRelief* relief, double displayTimeSeconds,
-                                bool allowProgressiveChunkStreaming, bool waterRenderingVisible,
-                                bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut);
-
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
@@ -192,6 +207,7 @@ class PlanetSurfaceRenderer {
     HdrBloomPostProcess hdrBloom_{};
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
+    VolumetricTerrainRenderer volumetricTerrainRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
@@ -205,27 +221,10 @@ class PlanetSurfaceRenderer {
     SurfaceChunkCullingCache cullingCache_{};
     SurfaceChunkGeometryCache chunkCache_{};
     SurfaceLightingClipmap surfaceClipmap_{};
-    std::vector<glm::vec4> visibleChunks_;
-    std::vector<glm::vec4> staticChunks_;
-    std::vector<glm::vec4> dynamicCandidates_;
-    std::vector<glm::vec4> staticFallbackChunks_;
-    std::vector<SurfaceUploadedChunkSignature> lastUploadedStaticEntrySignatures_;
-    std::vector<SurfaceUploadedChunkSignature> lastUploadedDynamicEntrySignatures_;
-    std::uint64_t lastUploadedStaticEpoch_ = 0U;
-    bool hasUploadedStaticBuffer_ = false;
-    bool hasUploadedDynamicBuffer_ = false;
-    std::vector<SurfaceUploadedChunkSignature> pendingUploadedStaticEntrySignatures_;
-    std::vector<SurfaceUploadedChunkSignature> pendingUploadedDynamicEntrySignatures_;
-    std::uint64_t pendingUploadedStaticEpoch_ = 0U;
-    bool hasPendingStaticUpload_ = false;
-    bool hasPendingDynamicUpload_ = false;
-    std::vector<const CachedSurfaceChunkGeometry*> resolvedStaticEntries_;
-    std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicStaticOpaqueEntries_;
-    std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicEntries_;
-    std::size_t lastRemeshedStaticChunkCount_ = 0U;
-    std::size_t lastRemeshedDynamicChunkCount_ = 0U;
+    PlanetSurfaceUploadState uploadState_{};
+    PlanetSurfaceGeometryState geometryState_{};
+    std::uint64_t currentLandingGeneration_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;
-    double lastRemeshMilliseconds_ = 0.0;
     double lastGpuEncodeMilliseconds_ = 0.0;
     CameraExposureAdaptationState exposureAdaptationState_{};
     std::chrono::steady_clock::time_point displayClockOrigin_{};

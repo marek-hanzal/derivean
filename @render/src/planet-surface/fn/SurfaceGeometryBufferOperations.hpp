@@ -15,7 +15,8 @@ void releaseSurfaceGeometryGpuBuffer(SDL_GPUDevice* device, SurfaceGeometryGpuBu
 [[nodiscard]] bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commands,
                                                         SurfaceGeometryGpuBuffer& buffer,
                                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                                        std::size_t& uploadedBytesOut);
+                                                        std::size_t& uploadedBytesOut,
+                                                        std::span<const std::uint8_t> suppressOpaqueRoofMask = {});
 
 void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, bool wasSubmitted) noexcept;
 

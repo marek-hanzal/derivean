@@ -10,6 +10,7 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
@@ -35,6 +36,9 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
                                          false);
         }
     }
+    if (inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks()) {
+        inputs.volumetricTerrainRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
+    }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
@@ -44,12 +48,12 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
 [[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasSurfaceGeometry,
-    bool hasDynamicVoxels, bool& depthPrepassExecutedOut,
+    bool hasVolumetricTerrain, bool hasDynamicVoxels, bool& depthPrepassExecutedOut,
     CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
     depthPrepassExecutedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
-    const bool hasOpaqueDepthGeometry = hasSurfaceGeometry || hasDynamicVoxels;
+    const bool hasOpaqueDepthGeometry = hasSurfaceGeometry || hasVolumetricTerrain || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 

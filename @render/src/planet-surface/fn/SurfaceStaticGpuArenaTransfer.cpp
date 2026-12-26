@@ -56,7 +56,8 @@ bool stageAndUploadFullArenaSnapshot(SDL_GPUDevice* device, SDL_GPUCommandBuffer
                                      SurfaceGeometryGpuBuffer& buffer,
                                      std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                      const SurfaceGeometryDrawCounts& counts, std::size_t& uploadedBytesOut,
-                                     std::uint32_t minimumStorageCapacityBytes) {
+                                     std::uint32_t minimumStorageCapacityBytes,
+                                     std::span<const std::uint8_t> suppressOpaqueRoofMask) {
     if (counts.totalWordCount == 0U) {
         buffer.drawCounts = counts;
         uploadedBytesOut = 0U;
@@ -91,7 +92,8 @@ bool stageAndUploadFullArenaSnapshot(SDL_GPUDevice* device, SDL_GPUCommandBuffer
             copySnapshotArenaBlock(stagingBase, slot.waterSurfaceBaseWord, entry->waterSurfaceWords);
         }
     }
-    writeArenaTransientPayload(stagingBase + arenaState.arenaHighWaterWords, chunks, arenaState, counts);
+    writeArenaTransientPayload(stagingBase + arenaState.arenaHighWaterWords, chunks, arenaState, counts,
+                               suppressOpaqueRoofMask);
     SDL_UnmapGPUTransferBuffer(device, buffer.transferBuffer);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commands);
@@ -113,7 +115,8 @@ bool stageAndUploadIncrementalArenaDelta(SDL_GPUDevice* device, SDL_GPUCommandBu
                                          std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                          std::span<const std::size_t> dirtyChunkIndices,
                                          const SurfaceGeometryDrawCounts& counts, std::uint32_t transientWordCount,
-                                         std::size_t& uploadedBytesOut) {
+                                         std::size_t& uploadedBytesOut,
+                                         std::span<const std::uint8_t> suppressOpaqueRoofMask) {
     if (counts.totalWordCount > maximumAddressableSurfaceArenaWords) {
         buffer.drawCounts = {};
         uploadedBytesOut = 0U;
@@ -160,7 +163,7 @@ bool stageAndUploadIncrementalArenaDelta(SDL_GPUDevice* device, SDL_GPUCommandBu
                              entry.waterSurfaceWords);
     }
     if (transientWordCount != 0U) {
-        writeArenaTransientPayload(stagingBase + stagingWordCursor, chunks, arenaState, counts);
+        writeArenaTransientPayload(stagingBase + stagingWordCursor, chunks, arenaState, counts, suppressOpaqueRoofMask);
         const std::uint32_t transientBytes = transientWordCount * static_cast<std::uint32_t>(sizeof(glm::vec4));
         appendCoalescedCopyRegion(copyRegions, stagingWordCursor * static_cast<std::uint32_t>(sizeof(glm::vec4)),
                                   arenaState.arenaHighWaterWords * static_cast<std::uint32_t>(sizeof(glm::vec4)),

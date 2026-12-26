@@ -19,6 +19,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -67,16 +68,19 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
     const bool hasSurfaceGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
                                     inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
+    const bool hasVolumetricTerrain =
+        inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks();
+    const bool hasAnyTerrainGeometry = hasSurfaceGeometry || hasVolumetricTerrain;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
-                                                    hasSurfaceGeometry)) {
+                                                    hasAnyTerrainGeometry)) {
         return false;
     }
     if (inputs.atmosphereLookupTextures != nullptr &&
         !inputs.atmosphereLookupTextures->prepareFrame(
             inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport, hasSurfaceGeometry)) {
+            resolvedDepthHeightPixels, options.viewport, hasAnyTerrainGeometry)) {
         return false;
     }
 
@@ -86,8 +90,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     bool depthPrepassExecuted = false;
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     if (!recordSurfaceShadowPrepassAndOcclusion(inputs, surfaceUniforms, resolvedDepthWidthPixels,
-                                                resolvedDepthHeightPixels, hasSurfaceGeometry, hasDynamicVoxels,
-                                                depthPrepassExecuted, cascadeShadowUniforms)) {
+                                                resolvedDepthHeightPixels, hasSurfaceGeometry, hasVolumetricTerrain,
+                                                hasDynamicVoxels, depthPrepassExecuted, cascadeShadowUniforms)) {
         return false;
     }
 
@@ -154,6 +158,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                      withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
                                      *inputs.staticGeometryBuffer);
         drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms, *inputs.dynamicGeometryBuffer);
+    }
+    if (hasVolumetricTerrain) {
+        const AtmosphereLookupSamplingUniforms lookupUniforms =
+            inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
+                                                       : AtmosphereLookupSamplingUniforms{};
+        inputs.volumetricTerrainRenderer->drawOpaque(
+            renderPass, inputs.commandBuffer, withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+            inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, cascadeShadowUniforms,
+            inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
+            inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
+            useLinearHdrPipeline, depthPrepassExecuted);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,

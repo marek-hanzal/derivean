@@ -55,6 +55,8 @@ if __name__ == "__main__":
             "planet-surface/SurfaceShadowDepth.frag",
             "planet-surface/VolumetricPlume.vert",
             "planet-surface/VolumetricPlume.frag",
+            "planet-surface/VolumetricTerrain.vert",
+            "planet-surface/VolumetricTerrain.frag",
             "screen-space-occlusion/ComputeScreenSpaceOcclusion.comp",
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
             "space-sky/BakeComputedMilkyWay.comp",

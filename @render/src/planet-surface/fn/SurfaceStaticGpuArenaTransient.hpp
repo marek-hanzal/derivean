@@ -20,9 +20,9 @@ namespace derivean::render::world::detail {
 
 [[nodiscard]] inline SurfaceGeometryDrawCounts computeArenaDrawCounts(
     std::span<const CachedSurfaceChunkGeometry* const> chunks, std::uint32_t transientBaseWord,
-    std::uint32_t& transientWordCountOut) noexcept {
+    std::uint32_t& transientWordCountOut, std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
     SurfaceGeometryDrawCounts counts{};
-    const SurfaceGeometryWordTotals totals = tallySurfaceGeometryChunkRecords(chunks, counts);
+    const SurfaceGeometryWordTotals totals = tallySurfaceGeometryChunkRecords(chunks, counts, suppressOpaqueRoofMask);
 
     std::uint32_t cursor = transientBaseWord;
     counts.uniformRoofOffsetWords = cursor;
@@ -74,8 +74,9 @@ inline void writePackedArenaIndirectionTable(glm::vec4*& writeCursor, std::uint3
 inline void writeArenaTransientPayload(glm::vec4* writeCursor,
                                        std::span<const CachedSurfaceChunkGeometry* const> chunks,
                                        const SurfaceStaticGpuArenaState& arenaState,
-                                       const SurfaceGeometryDrawCounts& counts) noexcept {
-    copyTransientUniformAndGapRecords(writeCursor, chunks, counts);
+                                       const SurfaceGeometryDrawCounts& counts,
+                                       std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
+    copyTransientUniformAndGapRecords(writeCursor, chunks, counts, suppressOpaqueRoofMask);
     const auto findResidentSlot = [&](std::uint64_t geometryRevision) noexcept -> const SurfaceArenaChunkSlot* {
         const auto iterator = arenaState.residentSlots.find(geometryRevision);
         return iterator != arenaState.residentSlots.end() ? &iterator->second : nullptr;
@@ -99,8 +100,9 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         }
     });
     writePackedArenaIndirectionTable(writeCursor, counts.regularHeightfieldChunkCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (isRegularIndexedHeightfieldChunk(*entry)) {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+            const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+            if (isRegularIndexedHeightfieldChunk(*entry, chunkIndex, suppressOpaqueRoofMask)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->roofBaseWord, entry->heightfieldRoofWords[0U].w);
                 }
@@ -108,9 +110,11 @@ inline void writeArenaTransientPayload(glm::vec4* writeCursor,
         }
     });
     writePackedArenaIndirectionTable(writeCursor, counts.transitionHeightfieldChunkCount, [&](auto&& emit) noexcept {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->omitOpaqueRoofPass && entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
-                !isRegularIndexedHeightfieldChunk(*entry)) {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+            const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+            if (!isSurfaceChunkOpaqueRoofOmitted(*entry, chunkIndex, suppressOpaqueRoofMask) &&
+                entry->roofKind == SurfaceChunkRoofKind::Heightfield &&
+                !isRegularIndexedHeightfieldChunk(*entry, chunkIndex, suppressOpaqueRoofMask)) {
                 if (const auto* slot = findResidentSlot(entry->geometryRevision); slot != nullptr) {
                     emit(slot->roofBaseWord, entry->heightfieldRoofWords[0U].w);
                 }

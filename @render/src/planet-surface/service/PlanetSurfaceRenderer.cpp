@@ -5,10 +5,10 @@
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/BuildSurfaceIndexGrid.hpp"
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
+#include "planet-surface/fn/PreparePlanetSurfaceGeometry.hpp"
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 #include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <chrono>
@@ -32,6 +32,7 @@ void PlanetSurfaceRenderer::release() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    volumetricTerrainRenderer_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
     hdrBloom_.release();
@@ -47,70 +48,11 @@ void PlanetSurfaceRenderer::release() noexcept {
     surfacePipeline_ = sdrSurfacePipeline_ = nullptr;
     cullingCache_ = {};
     chunkCache_.clear();
-    lastUploadedStaticEntrySignatures_.clear();
-    lastUploadedDynamicEntrySignatures_.clear();
-    pendingUploadedStaticEntrySignatures_.clear();
-    pendingUploadedDynamicEntrySignatures_.clear();
-    lastUploadedStaticEpoch_ = pendingUploadedStaticEpoch_ = 0U;
-    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasPendingStaticUpload_ = hasPendingDynamicUpload_ =
-        hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
+    uploadState_ = {};
+    geometryState_ = {};
+    hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
     exposureAdaptationState_ = {};
     lastTargetCameraExposureScale_ = lastCameraExposureScale_ = nominalCameraExposureScale;
-}
-
-void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explorer, double radiusMeters,
-                                                   const SurfaceRelief* relief, double displayTimeSeconds,
-                                                   bool allowProgressiveChunkStreaming, bool waterRenderingVisible,
-                                                   bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut) {
-    const auto remeshStarted = std::chrono::steady_clock::now();
-    chunkCache_.beginFrame(displayTimeSeconds, allowProgressiveChunkStreaming);
-    staticChunks_.clear();
-    dynamicCandidates_.clear();
-    resolvedDynamicStaticOpaqueEntries_.clear();
-    resolvedDynamicEntries_.clear();
-    lastRemeshedStaticChunkCount_ = lastRemeshedDynamicChunkCount_ = 0U;
-    const LocalSurfaceFlowSnapshot* activeFlow =
-        (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
-         !relief->localFlow->ambientOnly)
-            ? relief->localFlow.get()
-            : nullptr;
-    bool dynamicChanged = false;
-    if (activeFlow == nullptr) {
-        staticChunks_.assign(visibleChunks_.begin(), visibleChunks_.end());
-    } else {
-        partitionVisibleSurfaceChunksByLocalFlow(visibleChunks_, *activeFlow, explorer, radiusMeters, staticChunks_,
-                                                 dynamicCandidates_);
-        const bool skipDynamicWaterPass =
-            !waterRenderingVisible && activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
-        chunkCache_.resolveDynamicChunks(dynamicCandidates_, explorer, radiusMeters, *relief, *activeFlow,
-                                         workQueue_.get(), staticFallbackChunks_, resolvedDynamicEntries_,
-                                         lastRemeshedDynamicChunkCount_, dynamicChanged,
-                                         &resolvedDynamicStaticOpaqueEntries_, skipDynamicWaterPass);
-        staticChunks_.insert(staticChunks_.end(), staticFallbackChunks_.begin(), staticFallbackChunks_.end());
-    }
-
-    std::vector<SurfaceChunkCacheKey> activeDynamicCutKeys;
-    if (activeFlow != nullptr) {
-        collectActiveDynamicCutKeys(resolvedDynamicEntries_, resolvedDynamicStaticOpaqueEntries_, activeDynamicCutKeys);
-    }
-    bool staticTransitionsUpdated = false;
-    chunkCache_.resolveStaticChunks(staticChunks_, explorer, radiusMeters, relief, workQueue_.get(),
-                                    resolvedStaticEntries_, lastRemeshedStaticChunkCount_, &staticTransitionsUpdated,
-                                    activeDynamicCutKeys);
-    if (const auto& fallbackAncestors = chunkCache_.lastStaticFallbackAncestors(); !fallbackAncestors.empty()) {
-        filterEntriesCoveredByStaticFallback(resolvedDynamicEntries_, fallbackAncestors);
-        filterEntriesCoveredByStaticFallback(resolvedDynamicStaticOpaqueEntries_, fallbackAncestors);
-    }
-    resolvedStaticEntries_.insert(resolvedStaticEntries_.end(), resolvedDynamicStaticOpaqueEntries_.begin(),
-                                  resolvedDynamicStaticOpaqueEntries_.end());
-
-    evaluateSurfaceGeometryUploadRequirements(
-        resolvedStaticEntries_, resolvedDynamicEntries_, staticTransitionsUpdated, dynamicChanged,
-        chunkCache_.cacheEpoch(), lastUploadedStaticEpoch_, hasUploadedStaticBuffer_, hasUploadedDynamicBuffer_,
-        hasPendingDynamicUpload_, dynamicBuffer_.drawCounts, lastUploadedStaticEntrySignatures_,
-        lastUploadedDynamicEntrySignatures_, staticUploadRequiredOut, dynamicUploadRequiredOut);
-    lastRemeshMilliseconds_ =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remeshStarted).count();
 }
 
 bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -134,8 +76,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
         !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !hdrBloom_.initialize(graphicsDevice) || !cascadeShadowRenderer_.initialize(graphicsDevice) ||
-        !screenSpaceOcclusion_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
-        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !screenSpaceOcclusion_.initialize(graphicsDevice) || !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
+        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) ||
         !surfaceDetailTextures_.initialize(device_, workQueue_.get()) ||
@@ -159,68 +101,90 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, workQueue_.get(),
             cullingCache_, surfaceClipmap_, oceanWaveFieldTextures_, exposureAdaptationState_, displayClockOrigin_,
             hasDisplayClockOrigin_, lastExposureFrameTimestamp_, hasExposureFrameTimestamp_,
-            lastTargetCameraExposureScale_, lastCameraExposureScale_, visibleChunks_, preparedFrame)) {
+            lastTargetCameraExposureScale_, lastCameraExposureScale_, geometryState_.visibleChunks, preparedFrame)) {
         return false;
     }
-    bool staticUploadRequired = false, dynamicUploadRequired = false;
-    prepareSurfaceGeometry(explorer, radiusMeters, relief, preparedFrame.displayTimeSeconds,
-                           options.allowProgressiveChunkStreaming, options.waterRenderingVisible, staticUploadRequired,
-                           dynamicUploadRequired);
+    bool staticTransitionsUpdated = false, dynamicChanged = false;
+    preparePlanetSurfaceGeometry(chunkCache_, geometryState_, explorer, radiusMeters, relief,
+                                 preparedFrame.displayTimeSeconds, options.allowProgressiveChunkStreaming,
+                                 options.waterRenderingVisible, workQueue_.get(), staticTransitionsUpdated,
+                                 dynamicChanged);
+
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
-    if (staticUploadRequired) {
-        hasUploadedStaticBuffer_ = hasPendingStaticUpload_ = false;
-    }
-    if (dynamicUploadRequired) {
-        hasUploadedDynamicBuffer_ = hasPendingDynamicUpload_ = false;
-    }
-    if (!uploadPlanetSurfaceFrameResources(
-            device_, commands, staticUploadRequired, dynamicUploadRequired, staticBuffer_, dynamicBuffer_,
-            resolvedStaticEntries_, resolvedDynamicEntries_, dynamicVoxelRenderer_, volumetricPlumeRenderer_, explorer,
-            preparedFrame.explorerView, radiusMeters, options, lastUploadedGeometryBytes_)) {
+    bool staticUploadRequired = false, dynamicUploadRequired = false;
+    const PlanetSurfaceUploadInputs uploadInputs{
+        device_,
+        commands,
+        {geometryState_.staticChunks.data(), geometryState_.pureStaticChunkCount},
+        geometryState_.resolvedStaticEntries,
+        geometryState_.resolvedDynamicEntries,
+        staticTransitionsUpdated,
+        dynamicChanged,
+        chunkCache_.cacheEpoch(),
+        currentLandingGeneration_,
+        options.allowProgressiveChunkStreaming,
+        &uploadState_,
+        &staticBuffer_,
+        &dynamicBuffer_,
+        &volumetricTerrainRenderer_,
+        &dynamicVoxelRenderer_,
+        &volumetricPlumeRenderer_,
+        &explorer,
+        &preparedFrame.explorerView,
+        relief,
+        &preparedFrame.surfaceUniforms,
+        workQueue_.get(),
+        radiusMeters,
+        &options};
+    if (!uploadPlanetSurfaceFrameResources(uploadInputs, staticUploadRequired, dynamicUploadRequired,
+                                           lastUploadedGeometryBytes_)) {
         finishSubmission(false);
         return false;
     }
-    if (!recordPlanetSurfaceRenderPasses(PlanetSurfacePassInputs{
-            .graphicsDevice = graphicsDevice_,
-            .commandBuffer = commands,
-            .colorTarget = colorTarget,
-            .depthTarget = depthTarget,
-            .swapchainFormat = swapchainFormat_,
-            .surfacePipeline = surfacePipeline_,
-            .sdrSurfacePipeline = sdrSurfacePipeline_,
-            .skyRenderer = &skyRenderer_,
-            .indexBuffer = indices_,
-            .staticGeometryBuffer = &staticBuffer_,
-            .dynamicGeometryBuffer = &dynamicBuffer_,
-            .surfaceClipmap = &surfaceClipmap_,
-            .skyTextures = &skyTextures,
-            .volumetricCloudNoise = &volumetricCloudNoise_,
-            .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
-            .atmosphereLookupTextures = &atmosphereLookupTextures_,
-            .surfaceDetailTextures = &surfaceDetailTextures_,
-            .waterSurfaceRenderer = &waterSurfaceRenderer_,
-            .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
-            .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
-            .cascadeShadowRenderer = &cascadeShadowRenderer_,
-            .screenSpaceOcclusion = &screenSpaceOcclusion_,
-            .hdrBloomPostProcess = &hdrBloom_,
-            .preparedFrame = &preparedFrame,
-            .relief = relief,
-            .drawOptions = &options,
-        })) {
+    const PlanetSurfacePassInputs passInputs{graphicsDevice_,
+                                             commands,
+                                             colorTarget,
+                                             depthTarget,
+                                             swapchainFormat_,
+                                             surfacePipeline_,
+                                             sdrSurfacePipeline_,
+                                             &skyRenderer_,
+                                             indices_,
+                                             &staticBuffer_,
+                                             &dynamicBuffer_,
+                                             &surfaceClipmap_,
+                                             &skyTextures,
+                                             &volumetricCloudNoise_,
+                                             &oceanWaveFieldTextures_,
+                                             &atmosphereLookupTextures_,
+                                             &surfaceDetailTextures_,
+                                             &waterSurfaceRenderer_,
+                                             &dynamicVoxelRenderer_,
+                                             &volumetricTerrainRenderer_,
+                                             &volumetricPlumeRenderer_,
+                                             &cascadeShadowRenderer_,
+                                             &screenSpaceOcclusion_,
+                                             &hdrBloom_,
+                                             &preparedFrame,
+                                             relief,
+                                             &options};
+    if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         finishSubmission(false);
         return false;
     }
 
     if (staticUploadRequired) {
-        captureCachedSurfaceEntrySignatures(resolvedStaticEntries_, pendingUploadedStaticEntrySignatures_);
-        pendingUploadedStaticEpoch_ = chunkCache_.cacheEpoch();
-        hasPendingStaticUpload_ = true;
+        captureCachedSurfaceEntrySignatures(geometryState_.resolvedStaticEntries,
+                                            uploadState_.pendingUploadedStaticEntrySignatures,
+                                            uploadState_.staticOpaqueRoofSuppressionMask);
+        uploadState_.pendingUploadedStaticEpoch = chunkCache_.cacheEpoch();
+        uploadState_.hasPendingStaticUpload = true;
     }
     if (dynamicUploadRequired) {
-        captureCachedSurfaceEntrySignatures(resolvedDynamicEntries_, pendingUploadedDynamicEntrySignatures_);
-        hasPendingDynamicUpload_ = true;
+        captureCachedSurfaceEntrySignatures(geometryState_.resolvedDynamicEntries,
+                                            uploadState_.pendingUploadedDynamicEntrySignatures);
+        uploadState_.hasPendingDynamicUpload = true;
     }
     lastGpuEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuEncodeStarted).count();
@@ -228,13 +192,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 }
 
 void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
-    finalizePendingSurfaceUploadState(wasSubmitted, hasPendingStaticUpload_, hasPendingDynamicUpload_,
-                                      hasUploadedStaticBuffer_, hasUploadedDynamicBuffer_, lastUploadedStaticEpoch_,
-                                      pendingUploadedStaticEpoch_, lastUploadedStaticEntrySignatures_,
-                                      pendingUploadedStaticEntrySignatures_, lastUploadedDynamicEntrySignatures_,
-                                      pendingUploadedDynamicEntrySignatures_);
+    finalizePendingSurfaceUploadState(
+        wasSubmitted, uploadState_.hasPendingStaticUpload, uploadState_.hasPendingDynamicUpload,
+        uploadState_.hasUploadedStaticBuffer, uploadState_.hasUploadedDynamicBuffer,
+        uploadState_.lastUploadedStaticEpoch, uploadState_.pendingUploadedStaticEpoch,
+        uploadState_.lastUploadedStaticEntrySignatures, uploadState_.pendingUploadedStaticEntrySignatures,
+        uploadState_.lastUploadedDynamicEntrySignatures, uploadState_.pendingUploadedDynamicEntrySignatures);
     finishSurfaceGeometryGpuBufferSubmission(staticBuffer_, wasSubmitted);
     finishSurfaceGeometryGpuBufferSubmission(dynamicBuffer_, wasSubmitted);
+    volumetricTerrainRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);

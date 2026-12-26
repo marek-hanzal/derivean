@@ -6,6 +6,7 @@
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 
 #include <cmath>
@@ -72,9 +73,38 @@ inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurface
     });
 }
 
+[[nodiscard]] inline bool isStaticChunkOpaqueRoofSuppressed(
+    std::size_t entryIndex, std::span<const std::uint8_t> suppressOpaqueRoofMask) noexcept {
+    return entryIndex < suppressOpaqueRoofMask.size() && suppressOpaqueRoofMask[entryIndex] != 0U;
+}
+
+template <typename CoveredBoundsSet>
+inline void buildStaticOpaqueRoofSuppressionMask(std::span<const CachedSurfaceChunkGeometry* const> entries,
+                                                 const CoveredBoundsSet& coveredChunkBounds,
+                                                 std::vector<std::uint8_t>& suppressionMaskOut) {
+    suppressionMaskOut.assign(entries.size(), 0U);
+    if (coveredChunkBounds.empty()) {
+        return;
+    }
+    for (std::size_t entryIndex = 0U; entryIndex < entries.size(); ++entryIndex) {
+        glm::vec4 chunkHeader{};
+        if (entries[entryIndex] != nullptr && readCachedSurfaceEntryChunkHeader(*entries[entryIndex], chunkHeader)) {
+            const SurfaceChunkBoundsKey boundsKey{
+                .westMeters = static_cast<std::int32_t>(std::lround(chunkHeader.x)),
+                .northMeters = static_cast<std::int32_t>(std::lround(chunkHeader.y)),
+                .edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z)),
+            };
+            if (coveredChunkBounds.contains(boundsKey)) {
+                suppressionMaskOut[entryIndex] = 1U;
+            }
+        }
+    }
+}
+
 [[nodiscard]] inline bool cachedSurfaceEntrySignaturesMatch(
     std::span<const CachedSurfaceChunkGeometry* const> entries,
-    std::span<const SurfaceUploadedChunkSignature> previousSignatures) noexcept {
+    std::span<const SurfaceUploadedChunkSignature> previousSignatures,
+    std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
     if (entries.size() != previousSignatures.size()) {
         return false;
     }
@@ -82,6 +112,7 @@ inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurface
         const SurfaceUploadedChunkSignature current{
             .geometryRevision = entries[index]->geometryRevision,
             .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*entries[index]),
+            .opaqueRoofSuppressed = isStaticChunkOpaqueRoofSuppressed(index, suppressOpaqueRoofMask),
         };
         if (!(current == previousSignatures[index])) {
             return false;
@@ -91,12 +122,14 @@ inline void filterEntriesCoveredByStaticFallback(std::vector<const CachedSurface
 }
 
 inline void captureCachedSurfaceEntrySignatures(std::span<const CachedSurfaceChunkGeometry* const> entries,
-                                                std::vector<SurfaceUploadedChunkSignature>& signaturesOut) {
+                                                std::vector<SurfaceUploadedChunkSignature>& signaturesOut,
+                                                std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) {
     signaturesOut.resize(entries.size());
     for (std::size_t index = 0U; index < entries.size(); ++index) {
         signaturesOut[index] = SurfaceUploadedChunkSignature{
             .geometryRevision = entries[index]->geometryRevision,
             .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*entries[index]),
+            .opaqueRoofSuppressed = isStaticChunkOpaqueRoofSuppressed(index, suppressOpaqueRoofMask),
         };
     }
 }
@@ -133,7 +166,7 @@ inline void evaluateSurfaceGeometryUploadRequirements(
     SurfaceGeometryDrawCounts& dynamicDrawCounts,
     std::span<const SurfaceUploadedChunkSignature> lastUploadedStaticEntrySignatures,
     std::vector<SurfaceUploadedChunkSignature>& lastUploadedDynamicEntrySignatures, bool& staticUploadRequiredOut,
-    bool& dynamicUploadRequiredOut) noexcept {
+    bool& dynamicUploadRequiredOut, std::span<const std::uint8_t> staticOpaqueRoofSuppressionMask = {}) noexcept {
     if (resolvedDynamicEntries.empty()) {
         dynamicDrawCounts = {};
         hasUploadedDynamicBuffer = false;
@@ -148,7 +181,8 @@ inline void evaluateSurfaceGeometryUploadRequirements(
     }
     const bool staticUnchanged =
         hasUploadedStaticBuffer && !staticTransitionsUpdated && lastUploadedStaticEpoch == currentStaticEpoch &&
-        cachedSurfaceEntrySignaturesMatch(resolvedStaticEntries, lastUploadedStaticEntrySignatures);
+        cachedSurfaceEntrySignaturesMatch(resolvedStaticEntries, lastUploadedStaticEntrySignatures,
+                                          staticOpaqueRoofSuppressionMask);
     staticUploadRequiredOut = !staticUnchanged;
 }
 

@@ -30,6 +30,7 @@ class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
+class VolumetricTerrainRenderer;
 
 // Non-owning frame inputs required to record the surface geometry, sky, volumetric plume, and HDR bloom passes.
 struct PlanetSurfacePassInputs {
@@ -52,6 +53,7 @@ struct PlanetSurfacePassInputs {
     const SurfaceDetailTextures* surfaceDetailTextures = nullptr;
     PlanetWaterSurfaceRenderer* waterSurfaceRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
+    const VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;

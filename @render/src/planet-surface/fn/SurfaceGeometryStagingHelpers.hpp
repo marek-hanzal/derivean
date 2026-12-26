@@ -21,9 +21,18 @@ namespace derivean::render::world {
 inline constexpr std::uint32_t maximumAddressableSurfaceArenaWords = 0x07FFFFFFU;
 inline constexpr std::uint32_t surfaceArenaWaterIndirectionBit = 0x80000000U;
 
-[[nodiscard]] inline bool isRegularIndexedHeightfieldChunk(const CachedSurfaceChunkGeometry& entry) noexcept {
-    return !entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
-           !entry.heightfieldRoofWords.empty() &&
+[[nodiscard]] inline bool isSurfaceChunkOpaqueRoofOmitted(
+    const CachedSurfaceChunkGeometry& entry, std::size_t entryIndex,
+    std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
+    return entry.omitOpaqueRoofPass ||
+           (entryIndex < suppressOpaqueRoofMask.size() && suppressOpaqueRoofMask[entryIndex] != 0U);
+}
+
+[[nodiscard]] inline bool isRegularIndexedHeightfieldChunk(
+    const CachedSurfaceChunkGeometry& entry, std::size_t entryIndex = 0U,
+    std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
+    return !isSurfaceChunkOpaqueRoofOmitted(entry, entryIndex, suppressOpaqueRoofMask) &&
+           entry.roofKind == SurfaceChunkRoofKind::Heightfield && !entry.heightfieldRoofWords.empty() &&
            ((static_cast<unsigned>(entry.heightfieldRoofWords[0U].w) >> 4U) == 0U);
 }
 
@@ -82,8 +91,9 @@ inline void copyFilteredSurfaceChunkWordVectors(glm::vec4*& writeCursor,
     if (expectedCount == 0U) {
         return;
     }
-    for (const CachedSurfaceChunkGeometry* entry : chunks) {
-        if (includeChunk(*entry)) {
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+        const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+        if (includeChunk(*entry, chunkIndex)) {
             const std::vector<glm::vec4>& words = readWords(*entry);
             std::memcpy(writeCursor, words.data(), words.size() * sizeof(glm::vec4));
             writeCursor += words.size();
@@ -94,11 +104,16 @@ inline void copyFilteredSurfaceChunkWordVectors(glm::vec4*& writeCursor,
 template <typename ReadWords>
 inline void copySurfaceChunkWordVectors(glm::vec4*& writeCursor,
                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                        std::uint32_t expectedCount, const ReadWords& readWords) noexcept {
+                                        std::uint32_t expectedCount, const ReadWords& readWords,
+                                        std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
     if (expectedCount == 0U) {
         return;
     }
-    for (const CachedSurfaceChunkGeometry* entry : chunks) {
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+        const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+        if (chunkIndex < suppressOpaqueRoofMask.size() && suppressOpaqueRoofMask[chunkIndex] != 0U) {
+            continue;
+        }
         const std::vector<glm::vec4>& words = readWords(*entry);
         if (!words.empty()) {
             std::memcpy(writeCursor, words.data(), words.size() * sizeof(glm::vec4));
@@ -109,12 +124,15 @@ inline void copySurfaceChunkWordVectors(glm::vec4*& writeCursor,
 
 inline void copyUniformRoofChunksByKind(glm::vec4*& writeCursor,
                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                        SurfaceChunkRoofKind roofKind, std::uint32_t expectedCount) noexcept {
+                                        SurfaceChunkRoofKind roofKind, std::uint32_t expectedCount,
+                                        std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
     if (expectedCount == 0U) {
         return;
     }
-    for (const CachedSurfaceChunkGeometry* entry : chunks) {
-        if (!entry->omitOpaqueRoofPass && entry->roofKind == roofKind) {
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+        const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+        if (!isSurfaceChunkOpaqueRoofOmitted(*entry, chunkIndex, suppressOpaqueRoofMask) &&
+            entry->roofKind == roofKind) {
             writeCursor[0] = entry->uniformRoofWords[0];
             writeCursor[1] = entry->uniformRoofWords[1];
             writeCursor += surfaceChunkDrawWords;
@@ -128,10 +146,13 @@ struct SurfaceGeometryWordTotals {
 };
 
 [[nodiscard]] inline SurfaceGeometryWordTotals tallySurfaceGeometryChunkRecords(
-    std::span<const CachedSurfaceChunkGeometry* const> chunks, SurfaceGeometryDrawCounts& countsOut) noexcept {
+    std::span<const CachedSurfaceChunkGeometry* const> chunks, SurfaceGeometryDrawCounts& countsOut,
+    std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
     SurfaceGeometryWordTotals totals{};
-    for (const CachedSurfaceChunkGeometry* entry : chunks) {
-        if (!entry->omitOpaqueRoofPass) {
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
+        const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
+        const bool opaqueRoofOmitted = isSurfaceChunkOpaqueRoofOmitted(*entry, chunkIndex, suppressOpaqueRoofMask);
+        if (!opaqueRoofOmitted) {
             switch (entry->roofKind) {
             case SurfaceChunkRoofKind::Uniform:
                 ++countsOut.uniformChunkCount;
@@ -140,15 +161,15 @@ struct SurfaceGeometryWordTotals {
                 ++countsOut.transitionChunkCount;
                 break;
             case SurfaceChunkRoofKind::Heightfield:
-                if (isRegularIndexedHeightfieldChunk(*entry)) {
+                if (isRegularIndexedHeightfieldChunk(*entry, chunkIndex, suppressOpaqueRoofMask)) {
                     ++countsOut.regularHeightfieldChunkCount;
                 } else {
                     ++countsOut.transitionHeightfieldChunkCount;
                 }
                 break;
             }
+            totals.gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
         }
-        totals.gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
         if (!entry->waterSurfaceWords.empty()) {
             totals.waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
             if (entry->waterSurfaceHasDryShorelineVertex) {
@@ -168,13 +189,18 @@ struct SurfaceGeometryWordTotals {
 
 inline void copyTransientUniformAndGapRecords(glm::vec4*& writeCursor,
                                               std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                              const SurfaceGeometryDrawCounts& counts) noexcept {
-    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount);
-    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Transition, counts.transitionChunkCount);
-    copySurfaceChunkWordVectors(writeCursor, chunks, counts.gapCount,
-                                [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
-                                    return entry.gapWords;
-                                });
+                                              const SurfaceGeometryDrawCounts& counts,
+                                              std::span<const std::uint8_t> suppressOpaqueRoofMask = {}) noexcept {
+    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount,
+                                suppressOpaqueRoofMask);
+    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Transition, counts.transitionChunkCount,
+                                suppressOpaqueRoofMask);
+    copySurfaceChunkWordVectors(
+        writeCursor, chunks, counts.gapCount,
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.gapWords;
+        },
+        suppressOpaqueRoofMask);
 }
 
 } // namespace derivean::render::world

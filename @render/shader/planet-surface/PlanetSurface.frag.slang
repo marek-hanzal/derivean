@@ -1,12 +1,9 @@
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceBakedDetailSampling.slang"
-#include "planet-surface/SurfaceCascadeShadowSampling.slang"
-#include "planet-surface/SurfaceCloudAerialPerspective.slang"
-#include "planet-surface/SurfaceEmissionRadiance.slang"
 #include "planet-surface/SurfaceFarFieldWaterWave.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
-#include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "planet-surface/SurfaceFragmentLightingCommon.slang"
 #include "planet-surface/SurfaceSolidTerrainComposition.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/VolumetricCloudShell.slang"
@@ -75,34 +72,24 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
 
-    const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
-    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition;
-    const float3 sunDirection = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
-    const float horizonFraction = hasSolarDisc
-        ? evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUp)
-        : (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
-    const float solarEclipseVisibility = (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
-        ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry) : 1.0;
+    const SurfaceSolarEclipseContext solarContext =
+        evaluateSurfaceSolarEclipseContext(uniforms, input.planetCenteredPosition, radialUp);
+    const float3 sunDirection = solarContext.sunDirectionUnit;
+    const float horizonFraction = solarContext.horizonFraction;
+    const float solarEclipseVisibility = solarContext.solarEclipseVisibility;
     const float rawSolarFacing = dot(solidMacroNormal, sunDirection);
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
-    float directSolarVisibility = horizonFraction * solarEclipseVisibility * (1.0 - 0.86 * roofOcclusion);
+    const float roofOcclusionFactor = 1.0 - 0.86 * roofOcclusion;
+    float directSolarVisibility = horizonFraction * solarEclipseVisibility * roofOcclusionFactor;
     const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
         uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels, baseClipmapRingIndex);
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
-        float terrainSolarShadow = evaluateSurfaceHorizonShadow(
-            uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
-            sunDirection, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
-            baseClipmapRingIndex, 12);
-        terrainSolarShadow = min(terrainSolarShadow, evaluateCascadeShadowVisibility(
-            cascadeShadowDepthArray, cascadeShadowUniforms, 1.0, input.surfaceOffsetFromEyeMeters,
-            solidMacroNormal, sunDirection, input.clipPosition.xy));
-        directSolarVisibility *= terrainSolarShadow;
-        if (atmospherePressureScale > 0.0) {
-            directSolarVisibility *= evaluateSurfaceChartCloudShadow(
-                radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-                uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, surfaceElevationMeters, uniforms.atmosphericOptics);
-        }
+        directSolarVisibility *= evaluateSurfaceDirectionalShadowVisibility(
+            cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, shadowOriginElevationMeters,
+            surfaceElevationMeters, radialUp, input.surfaceOffsetFromEyeMeters, solidMacroNormal, sunDirection,
+            input.clipPosition.xy, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
+            clipmapOuterFadeWeight, baseClipmapRingIndex, 0.0, 1.0, atmospherePressureScale);
     }
     const float sunlight = directSolarVisibility * saturate(rawSolarFacing);
 
@@ -110,32 +97,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 directLunarLightTint = evaluateSurfaceLunarLightTintRgb(
         uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0), directMoonTransmittance = float3(-1.0, -1.0, -1.0);
-    float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
-    const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
-    if (lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
-        moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
-        float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit)) * (1.0 - 0.86 * roofOcclusion);
-        if (directMoonVisibility > 0.0 && (dot(solidMacroNormal, moonDirectionUnit) > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
-            float terrainMoonShadow = evaluateSurfaceHorizonShadow(
-                uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
-                moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, 12);
-            terrainMoonShadow = min(terrainMoonShadow, evaluateCascadeShadowVisibility(
-                cascadeShadowDepthArray, cascadeShadowUniforms, 2.0, input.surfaceOffsetFromEyeMeters,
-                solidMacroNormal, moonDirectionUnit, input.clipPosition.xy));
-            directMoonVisibility *= terrainMoonShadow;
-            if (atmospherePressureScale > 0.0) {
-                directMoonVisibility *= evaluateSurfaceChartCloudShadow(
-                    radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-                    uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, surfaceElevationMeters, uniforms.atmosphericOptics);
-            }
-        }
-        directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
-            atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, moonDirectionUnit,
-            planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale, uniforms.atmosphericOptics,
-            directLunarLightTint, directMoonVisibility, lunarIrradianceScale, directMoonTransmittance);
-        if (directMoonVisibility <= 0.0) directMoonTransmittance = float3(-1.0, -1.0, -1.0);
-    }
+    const float3 directMoonIrradianceOverPi = evaluateSurfaceDirectMoonLighting(
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, cascadeShadowDepthArray, cascadeShadowUniforms,
+        uniforms, surfacePointMeters, chartPositionMeters, shadowOriginElevationMeters, surfaceElevationMeters, radialUp,
+        input.surfaceOffsetFromEyeMeters, solidMacroNormal, input.clipPosition.xy, planetRadiusMeters,
+        clipmapOuterFadeWeight, baseClipmapRingIndex, 0.0, atmospherePressureScale, roofOcclusionFactor, waterWeight,
+        sunlight, directLunarLightTint, moonDirectionUnit, directMoonTransmittance);
 
     float terrainSkyVisibility = 1.0;
     float3 unifiedBounceIrradiance = float3(0.0, 0.0, 0.0);
@@ -220,17 +188,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         reflectedRadiance = lerp(reflectedRadiance, evaluateWaterSurfaceRadiance(
             baseSurfaceAlbedo, waterNormal, viewDirectionUnit, waterEffectiveRoughness, waterEnvironmentDome, waterLights), waterWeight);
     }
-    const float3 emissionRadiance =
-        resolveSurfaceEmissionRadiance(resolvedEmissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
-    const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+    return finalizeSurfaceFragmentDisplayOutput(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
-        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + emissionRadiance,
-        surfacePointMeters, input.surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
-        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
-        uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,
-        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale, uniforms.localObserverAndSolarRadiusRadians.w,
-        uniforms.atmosphericOptics, uniforms.localEclipseGeometry, uniforms.regionalGeometry.y != 0u,
-        uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz,
-        input.clipPosition.xy, uniforms.cascadeAnchorSurfacePointAndReserved.w);
-    return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
+        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, uniforms, reflectedRadiance,
+        resolvedEmissionTemperatureKelvin, surfacePointMeters, input.surfaceOffsetFromEyeMeters, input.clipPosition.xy,
+        planetRadiusMeters, atmospherePressureScale);
 }

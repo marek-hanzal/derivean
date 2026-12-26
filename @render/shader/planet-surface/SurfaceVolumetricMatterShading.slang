@@ -1,0 +1,187 @@
+// Per-vertex volumetric matter detail modulation over the 7-layer baked geological Texture2DArray pairs:
+// preserves authoritative CPU mineralogy albedo, iron-oxide strata bands, dark clay crack walls, and snow/ice hues
+// while applying top-2 height-interlocked micro-normals, micro-POM, cavity AO, height micro-shadowing, and wetness.
+#pragma once
+
+#include "planet-surface/SurfaceBakedDetailSampling.slang"
+#include "planet-surface/VolumetricTerrainCommon.slang"
+
+struct VolumetricMatterShadingResult {
+    float3 albedoRgb;
+    float3 perturbedNormalUnit;
+    float4 resolvedOpticalChannels;
+    float unresolvedNormalVariance;
+    float snowCrystalSparkle;
+    float cavityAmbientOcclusion;
+    float directHeightMicroShadow;
+    float vegetationVelvetWeight;
+};
+
+float2 resolveVolumetricDetailPhaseOffset(int layerIndex) {
+    if (layerIndex == 1) return float2(0.11, 0.27);
+    if (layerIndex == 2) return float2(0.43, 0.17);
+    if (layerIndex == 3) return float2(0.29, 0.67);
+    if (layerIndex == 4) return float2(0.23, 0.41);
+    if (layerIndex == 5) return float2(0.37, 0.71);
+    if (layerIndex == 6) return float2(0.61, 0.29);
+    return float2(0.0, 0.0);
+}
+
+void selectTopTwoVolumetricDetailLayers(float layerWeights[7], out int primaryLayerOut, out float primaryWeightOut,
+                                        out int secondaryLayerOut, out float secondaryWeightOut) {
+    primaryLayerOut = 0;
+    primaryWeightOut = layerWeights[0];
+    secondaryLayerOut = 1;
+    secondaryWeightOut = -1.0;
+    [unroll]
+    for (int candidateLayer = 1; candidateLayer < 7; ++candidateLayer) {
+        const float candidateWeight = layerWeights[candidateLayer];
+        if (candidateWeight > primaryWeightOut) {
+            secondaryLayerOut = primaryLayerOut;
+            secondaryWeightOut = primaryWeightOut;
+            primaryLayerOut = candidateLayer;
+            primaryWeightOut = candidateWeight;
+        } else if (candidateWeight > secondaryWeightOut) {
+            secondaryLayerOut = candidateLayer;
+            secondaryWeightOut = candidateWeight;
+        }
+    }
+    secondaryWeightOut = max(secondaryWeightOut, 0.0);
+}
+
+VolumetricMatterShadingResult evaluateVolumetricMatterShading(
+    Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray,
+    VolumetricTerrainVertexOutput input, uint2 surfaceGridOriginCells, uint surfaceCellsPerMeter,
+    float3 materialDerivativeX, float3 materialDerivativeY, float3 surfaceNormalUnit, float3 radialUpUnit,
+    float3 viewDirectionUnit, float3 sunDirectionUnit, float eyeDistanceMeters
+) {
+    const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
+    const float talusWeight = saturate(input.primarySurfaceWeights.y);
+    const float soilClayWeight = saturate(input.primarySurfaceWeights.z);
+    const float vegetationTurfWeight = saturate(input.primarySurfaceWeights.w);
+    const float snowFirnWeight = saturate(input.cryosphereAndSandWeights.x);
+    const float glacialBlueIceWeight = saturate(input.cryosphereAndSandWeights.y);
+    const float sandAeolianWeight = saturate(input.cryosphereAndSandWeights.z);
+    const float evaporiteWeight = saturate(input.cryosphereAndSandWeights.w);
+    const float snowIceCover = saturate(snowFirnWeight + glacialBlueIceWeight);
+    const float soilAndTurfWeight = saturate(soilClayWeight + vegetationTurfWeight);
+
+    float layerWeights[7];
+    layerWeights[0] = max(input.bedrockLithologyWeights.x, 0.0);
+    layerWeights[1] = max(input.bedrockLithologyWeights.y, 0.0);
+    layerWeights[2] = max(input.bedrockLithologyWeights.z, 0.0);
+    layerWeights[3] = max(input.bedrockLithologyWeights.w, 0.0);
+    layerWeights[4] = talusWeight;
+    layerWeights[5] = soilAndTurfWeight;
+    layerWeights[6] = snowIceCover + sandAeolianWeight + evaporiteWeight;
+
+    int primaryLayer = 0;
+    int secondaryLayer = 1;
+    float primaryWeight = 0.0;
+    float secondaryWeight = 0.0;
+    selectTopTwoVolumetricDetailLayers(layerWeights, primaryLayer, primaryWeight, secondaryLayer, secondaryWeight);
+
+    const float3 voxelCoordinates = input.materialCoordinatesMeters * float(max(surfaceCellsPerMeter, 1u));
+    const PreparedSurfaceDetailFrame detailFrame = prepareSurfaceDetailFrame(
+        voxelCoordinates, surfaceGridOriginCells, surfaceCellsPerMeter, materialDerivativeX, materialDerivativeY,
+        surfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters);
+
+    const float primaryLayerFloat = float(primaryLayer);
+    const float2 primaryPhaseOffset = resolveVolumetricDetailPhaseOffset(primaryLayer);
+    const float2 sharedParallaxCoordinate = evaluateSingleDominantMicroParallax(
+        normalHeightCavityArray, detailFrame, primaryLayerFloat, primaryPhaseOffset);
+    BakedSurfaceDetailSample blendedDetail = samplePreparedDetailLayer(
+        normalHeightCavityArray, materialDetailArray, detailFrame, primaryLayerFloat, primaryPhaseOffset,
+        sharedParallaxCoordinate);
+
+    const float closeContactEnvelope = 1.0 - smoothstep(10.0, 28.0, eyeDistanceMeters);
+    const float microBreakupFade = 1.0 - smoothstep(35.0, 220.0, eyeDistanceMeters) * 0.80;
+    if (secondaryWeight > 0.08 && primaryWeight + secondaryWeight > 1.0e-4) {
+        const float secondaryLayerFloat = float(secondaryLayer);
+        const float2 secondaryPhaseOffset = resolveVolumetricDetailPhaseOffset(secondaryLayer);
+        const BakedSurfaceDetailSample secondaryDetail = samplePreparedDetailLayer(
+            normalHeightCavityArray, materialDetailArray, detailFrame, secondaryLayerFloat, secondaryPhaseOffset,
+            sharedParallaxCoordinate);
+        const float rawSecondaryShare = saturate(secondaryWeight / (primaryWeight + secondaryWeight));
+        const float boundaryBand = 4.0 * rawSecondaryShare * (1.0 - rawSecondaryShare);
+        const float heightContrast = (secondaryDetail.height - blendedDetail.height) * 0.28 * microBreakupFade;
+        const float sharpenedSecondaryShare = saturate(rawSecondaryShare + heightContrast * boundaryBand);
+        blendPreparedDetailSampleChannels(blendedDetail, secondaryDetail, sharpenedSecondaryShare, 1.0);
+        // Subtle contact crease tightening where two distinct 3D materials meet (e.g. snow lip over granite or turf rim).
+        blendedDetail.cavityAmbientOcclusion *= (1.0 - 0.16 * boundaryBand * closeContactEnvelope);
+    }
+
+    const float directHeightMicroShadow = evaluateSingleDominantHeightMicroShadow(
+        normalHeightCavityArray, detailFrame, primaryLayerFloat, primaryPhaseOffset, sharedParallaxCoordinate,
+        blendedDetail.height);
+
+    // Strictly preserve authoritative per-vertex mineralogy albedo & iron-oxide strata bands with bounded micro-contrast.
+    const float3 authoritativeAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.015), float3(0.96));
+    const float bedrockMicroContrast = lerp(0.56, 0.36, soilAndTurfWeight);
+    const float microAlbedoAmplitude = lerp(bedrockMicroContrast, 0.24, snowIceCover);
+    const float broadWeatheringModulation = 1.0 + 0.08 * detailFrame.macroPatchVariation * (1.0 - 0.60 * snowIceCover);
+    float3 shadedAlbedo = authoritativeAlbedo * broadWeatheringModulation *
+                          (1.0 + microAlbedoAmplitude * (blendedDetail.albedoModulation - 0.5));
+    if (bedrockWeight > 0.05) {
+        const float fractureEdgeWear = blendedDetail.edgeWear * bedrockWeight * (1.0 - snowIceCover);
+        shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.24, float3(0.16, 0.155, 0.15)),
+                            fractureEdgeWear * 0.38);
+    }
+
+    const float stratigraphicBandPhase = saturate(input.opticalStrataAndTemperature.z);
+    const float strataRoughnessOffset = (stratigraphicBandPhase - 0.5) * 0.10 * bedrockWeight;
+    const float detailRoughnessAmplitude = lerp(0.32, 0.16, snowIceCover);
+    float resolvedRoughness = clamp(
+        input.opticalStrataAndTemperature.x + detailRoughnessAmplitude * (blendedDetail.roughnessOffset - 0.5) +
+            strataRoughnessOffset - 0.06 * blendedDetail.edgeWear * bedrockWeight,
+        0.14, 0.97);
+
+    const float rawUpwardCosine = dot(surfaceNormalUnit, radialUpUnit);
+    const float slopeGradient = rawUpwardCosine <= 0.05
+        ? 10.0
+        : (sqrt(max(1.0 - rawUpwardCosine * rawUpwardCosine, 0.0)) / rawUpwardCosine);
+    const float wetness = saturate(input.opticalStrataAndTemperature.y);
+    const float dryGroundWetness = wetness * (1.0 - snowIceCover);
+    float effectiveFilmWetness = 0.0;
+    float3 normalTiltChart = blendedDetail.normalTiltChart * lerp(1.08, 0.78, max(vegetationTurfWeight, snowIceCover));
+    if (dryGroundWetness > 0.12) {
+        shadedAlbedo *= lerp(1.0, 0.58, smoothstep(0.12, 0.65, dryGroundWetness) * (1.0 - 0.45 * vegetationTurfWeight));
+        const float dampBlend = smoothstep(0.12, 0.70, dryGroundWetness);
+        const float dampMineralRoughness = lerp(resolvedRoughness, clamp(0.46 + 0.10 * blendedDetail.height, 0.46, 0.56), dampBlend);
+        const float dampTurfRoughness = lerp(resolvedRoughness, max(resolvedRoughness * 0.85, 0.74), dampBlend);
+        const float dampRoughness = lerp(dampMineralRoughness, dampTurfRoughness, vegetationTurfWeight);
+        const float puddleMask = smoothstep(-0.025, 0.025, dryGroundWetness * 0.68 - blendedDetail.height) *
+            smoothstep(0.36, 0.56, dryGroundWetness) * (1.0 - smoothstep(0.16, 0.40, slopeGradient)) *
+            (1.0 - 0.95 * vegetationTurfWeight);
+        resolvedRoughness = lerp(dampRoughness, 0.10, puddleMask);
+        normalTiltChart *= (1.0 - 0.92 * puddleMask);
+        effectiveFilmWetness = lerp(smoothstep(0.12, 0.30, dryGroundWetness) * dryGroundWetness * 0.35, 1.0, puddleMask) *
+            (1.0 - 0.85 * vegetationTurfWeight);
+    }
+
+    const float3 worldTilt = normalTiltChart.x * detailFrame.eastTangentUnit +
+                             normalTiltChart.y * detailFrame.radialUpUnit +
+                             normalTiltChart.z * detailFrame.southTangentUnit;
+    const float3 tangentTilt = worldTilt - surfaceNormalUnit * dot(worldTilt, surfaceNormalUnit);
+    const float tangentTiltLength = length(tangentTilt);
+    const float3 boundedTilt = tangentTiltLength > 1.0e-5
+        ? (tangentTilt * (1.45 * rsqrt(1.45 * 1.45 + tangentTiltLength * tangentTiltLength)))
+        : float3(0.0, 0.0, 0.0);
+    float3 perturbedNormalUnit = normalize(surfaceNormalUnit + boundedTilt);
+    const float normalDotView = dot(perturbedNormalUnit, viewDirectionUnit);
+    if (normalDotView < 0.02) {
+        perturbedNormalUnit = normalize(perturbedNormalUnit + viewDirectionUnit * (0.02 - normalDotView));
+    }
+
+    const float snowSparkle = snowFirnWeight * blendedDetail.edgeWear * 0.55 * closeContactEnvelope;
+    VolumetricMatterShadingResult result;
+    result.albedoRgb = min(shadedAlbedo, float3(0.98, 0.98, 0.98));
+    result.perturbedNormalUnit = perturbedNormalUnit;
+    result.resolvedOpticalChannels = float4(resolvedRoughness, effectiveFilmWetness, bedrockWeight, snowIceCover);
+    result.unresolvedNormalVariance = 0.35 * blendedDetail.toksvigVariance;
+    result.snowCrystalSparkle = snowSparkle;
+    result.cavityAmbientOcclusion = clamp(blendedDetail.cavityAmbientOcclusion, 0.15, 1.0);
+    result.directHeightMicroShadow = directHeightMicroShadow;
+    result.vegetationVelvetWeight = vegetationTurfWeight;
+    return result;
+}
