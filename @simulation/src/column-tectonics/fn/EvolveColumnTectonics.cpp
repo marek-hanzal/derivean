@@ -3,6 +3,7 @@
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/EvaluateSecularPlateKinematics.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
@@ -21,7 +22,8 @@ namespace derivean::simulation::columnTectonics {
 
 std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
-    core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
+    core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, bool forcePlateVelocitySolve,
+    bool refreshIsostasy) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column tectonics evolution requires initialized PlanetColumns");
     }
@@ -60,6 +62,15 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     tectonicsScratch.chunkNewlyFractured.assign(edgeChunkCount, 0U);
     tectonicsScratch.chunkActiveDamaged.assign(edgeChunkCount, 0U);
     tectonicsScratch.chunkMaximumDamage.assign(edgeChunkCount, 0.0);
+
+    // Sub-geological quasi-static secular plate flow (dt <= 10 yr << 210 kyr Maxwell time): keep committed velocity,
+    // strain rate, and slab pull continuous and integrate O(dt) damage, advection, and magmatism without Picard jitter.
+    if (detail::canUseQuasiStaticSecularPlateFlow(columns, durationSeconds, forcePlateVelocitySolve)) {
+        detail::executeQuasiStaticSecularTectonicsStep(columns, durationSeconds, *compactGeometry, edgeChunkSize,
+                                                       edgeChunkCount, refreshIsostasy, tectonicsScratch, summary,
+                                                       workQueue, surfaceResurfacingOut);
+        return summary;
+    }
 
     // Refresh coupled plate velocity & isostasy whenever a step would advect crust across > 0.85 cell widths
     // (CFL_vel < 1 linearized Kaus free-surface monotonicity bound; TVD crustal advection independently substeps at

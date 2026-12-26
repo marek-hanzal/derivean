@@ -194,6 +194,11 @@ inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;
 // oceanic trenches and strike-slip transform faults unglued.
 inline constexpr double gpeStabilizationExcessCrustHalfScaleMeters = 2'000.0;
 inline constexpr double maximumKausStabilizationDurationSeconds = 2.0e6 * chronology::secondsPerJulianYear;
+// Sub-geological quasi-static secular plate-flow horizon (~10 yr << ~210 kyr lithospheric Maxwell time eta_plate/mu,
+// Turcotte & Schubert 2014 Ch. 7; Watts 2001): when solid lithosphere already carries a committed secular plate
+// velocity field, preserve the committed velocity, strain-rate, and active slab-pull tractions directly for O(dt)
+// damage/advection/differentiation without Kaus stabilization collapse or inexact Picard solver jitter.
+inline constexpr double quasiStaticSecularPlateVelocityThresholdSeconds = 10.0 * chronology::secondsPerJulianYear;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;

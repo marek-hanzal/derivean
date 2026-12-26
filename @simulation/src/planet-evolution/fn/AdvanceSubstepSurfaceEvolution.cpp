@@ -7,6 +7,7 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
+#include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
 
 #include <utility>
@@ -16,8 +17,10 @@ namespace derivean::simulation::planetEvolution::detail {
 std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
-    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
+    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
+    const QuasiStaticBedrockSnapshot* quasiStaticBedrock) {
     SubstepSurfaceEvolutionOutput output{};
+    const double halfSubstepSeaIceDurationSeconds = 0.5 * substepInterval.durationSeconds.toDouble();
 
     // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
@@ -29,7 +32,11 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
         }
         substepWeatheredCarbonDioxideMassKilograms = atmosphereStep->weatheredCarbonDioxideMassKilograms;
         accumulateAtmosphereSummary(resultInOut.atmosphere, *atmosphereStep);
-        planetColumns::computeColumnIsostasy(columns, inputs.workQueue);
+        if (quasiStaticBedrock != nullptr) {
+            refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, inputs.workQueue);
+        } else {
+            planetColumns::computeColumnIsostasy(columns, inputs.workQueue);
+        }
     }
 
     // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so condensed
@@ -40,7 +47,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
         needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
-        stepClimateCache);
+        stepClimateCache, halfSubstepSeaIceDurationSeconds);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }
@@ -94,6 +101,9 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
 
     output.surfaceTransportedCrustMassKilograms =
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
+    if (quasiStaticBedrock != nullptr && output.surfaceTransportedCrustMassKilograms > 0.0) {
+        refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, inputs.workQueue);
+    }
     return output;
 }
 

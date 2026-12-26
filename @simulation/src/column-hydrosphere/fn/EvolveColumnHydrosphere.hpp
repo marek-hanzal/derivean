@@ -29,6 +29,6 @@ namespace derivean::simulation::columnHydrosphere {
     core::WorkQueue* workQueue = nullptr, bool applyClimateWeatherCycle = true,
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
     std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double seaIceDurationOverrideSeconds = -1.0);
 
 } // namespace derivean::simulation::columnHydrosphere
