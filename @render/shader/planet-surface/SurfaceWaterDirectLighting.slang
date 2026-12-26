@@ -24,11 +24,13 @@ struct WaterIncidentLightingState {
 float evaluateWaterShadowVisibility(
     PlanetSurfaceUniforms uniforms, float2 chartPositionMeters, float elevationMeters, float3 radialUpUnit,
     float3 lightDirectionUnit, float planetRadiusMeters, float lightAngularRadiusRadians,
-    float clipmapOuterFadeWeight, int baseClipmapRingIndex, float atmospherePressureScale
+    float clipmapOuterFadeWeight, int baseClipmapRingIndex, float atmospherePressureScale,
+    float minimumStartDistanceMeters = 0.0
 ) {
     float shadowVisibility = evaluateSurfaceHorizonShadow(
         uniforms.surfaceClipmap, chartPositionMeters, elevationMeters, radialUpUnit, lightDirectionUnit,
-        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12,
+        minimumStartDistanceMeters
     );
     if (atmospherePressureScale > 0.0) {
         shadowVisibility *= evaluateSurfaceChartCloudShadow(
@@ -44,7 +46,8 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
     Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms,
     PlanetSurfaceUniforms uniforms, float3 planetCenteredPosition, float3 surfacePointMeters,
     float2 chartPositionMeters, float waterElevationMeters, float3 radialUpUnit, float3 baseSurfaceNormalUnit,
-    float planetRadiusMeters
+    float planetRadiusMeters, float minimumHorizonShadowStartDistanceMeters = 0.0,
+    bool skipBackfacingHorizonShadows = false
 ) {
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -63,11 +66,12 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
             : 1.0;
 
     float directSolarVisibility = solarHorizonFraction * solarEclipseVisibility;
-    if (directSolarVisibility > 0.0) {
+    if (directSolarVisibility > 0.0 &&
+        (!skipBackfacingHorizonShadows || dot(baseSurfaceNormalUnit, sunDirectionUnit) > -0.06)) {
         directSolarVisibility *= evaluateWaterShadowVisibility(
             uniforms, chartPositionMeters, waterElevationMeters, radialUpUnit, sunDirectionUnit, planetRadiusMeters,
             uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight, baseClipmapRingIndex,
-            atmospherePressureScale
+            atmospherePressureScale, minimumHorizonShadowStartDistanceMeters
         );
     }
 
@@ -81,10 +85,12 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
             moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
             float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnit));
             const float solarUpwardWeight = directSolarVisibility * saturate(dot(radialUpUnit, sunDirectionUnit));
-            if (directMoonVisibility > 0.0 && solarUpwardWeight < 0.05) {
+            if (directMoonVisibility > 0.0 && solarUpwardWeight < 0.05 &&
+                (!skipBackfacingHorizonShadows || dot(baseSurfaceNormalUnit, moonDirectionUnit) > -0.06)) {
                 directMoonVisibility *= evaluateWaterShadowVisibility(
                     uniforms, chartPositionMeters, waterElevationMeters, radialUpUnit, moonDirectionUnit,
-                    planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale
+                    planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale,
+                    minimumHorizonShadowStartDistanceMeters
                 );
             }
             const float3 lunarLightTintRgb = evaluateSurfaceLunarLightTintRgb(

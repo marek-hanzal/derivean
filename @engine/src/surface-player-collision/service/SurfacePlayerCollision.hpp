@@ -21,6 +21,7 @@ class SurfacePlayerCollision {
     void invalidateTerrain() noexcept;
     [[nodiscard]] std::uint64_t terrainRebuildCount() const noexcept;
     [[nodiscard]] bool hasActiveRockFormationCollision() const noexcept;
+    [[nodiscard]] bool hasActiveSurfaceClutterCollision() const noexcept;
     [[nodiscard]] SurfacePlayerCollisionResult move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                     double radiusMeters, glm::dvec3 feetMeters,
                                                     glm::dvec3 horizontalMetersPerSecond,

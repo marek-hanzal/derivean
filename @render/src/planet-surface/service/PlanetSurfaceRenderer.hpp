@@ -20,6 +20,7 @@
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-clutter/service/SurfaceClutterRenderer.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -132,7 +133,8 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return chunkCache_.hasPendingProgressiveChunks() || rockFormationRenderer_.hasPendingProgressiveTiles();
+        return chunkCache_.hasPendingProgressiveChunks() || rockFormationRenderer_.hasPendingProgressiveTiles() ||
+               surfaceClutterRenderer_.hasPendingProgressiveTiles();
     }
 
     [[nodiscard]] std::size_t visibleRockFormationTileCount() const noexcept {
@@ -141,6 +143,18 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] std::uint32_t uploadedRockFormationTriangleCount() const noexcept {
         return rockFormationRenderer_.uploadedTriangleCount();
+    }
+
+    [[nodiscard]] std::size_t visibleSurfaceClutterTileCount() const noexcept {
+        return surfaceClutterRenderer_.visibleTileCount();
+    }
+
+    [[nodiscard]] std::uint32_t uploadedSurfaceClutterInstanceCount() const noexcept {
+        return surfaceClutterRenderer_.uploadedInstanceCount();
+    }
+
+    [[nodiscard]] std::size_t surfaceClutterDrawBatchCount() const noexcept {
+        return surfaceClutterRenderer_.drawBatchCount();
     }
 
     [[nodiscard]] std::size_t staticArenaResidentSlotCount() const noexcept {
@@ -178,6 +192,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
     RockFormationRenderer rockFormationRenderer_{};
+    SurfaceClutterRenderer surfaceClutterRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

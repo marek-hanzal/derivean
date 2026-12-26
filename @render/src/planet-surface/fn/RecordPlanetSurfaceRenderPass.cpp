@@ -16,6 +16,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-clutter/service/SurfaceClutterRenderer.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 
 #include <array>
@@ -37,57 +38,6 @@ namespace {
 }
 
 } // namespace
-
-bool uploadPlanetSurfaceFrameResources(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, bool staticUploadRequired, bool dynamicUploadRequired,
-    SurfaceGeometryGpuBuffer& staticGeometryBuffer, SurfaceGeometryGpuBuffer& dynamicGeometryBuffer,
-    std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries,
-    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
-    RockFormationRenderer& rockFormationRenderer, DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer,
-    VolumetricPlumeRenderer& volumetricPlumeRenderer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters, float aspectRatio,
-    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
-    const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut) {
-    uploadedGeometryBytesOut = 0U;
-    const auto rollbackUploadedGeometry = [&]() noexcept {
-        if (staticUploadRequired) {
-            finishSurfaceGeometryGpuBufferSubmission(staticGeometryBuffer, false);
-        }
-        if (dynamicUploadRequired) {
-            finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
-        }
-        rockFormationRenderer.finishSubmission(false);
-        dynamicVoxelRenderer.finishSubmission(false);
-    };
-    if (staticUploadRequired) {
-        std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, staticGeometryBuffer, resolvedStaticEntries,
-                                                  uploadedBytes)) {
-            rollbackUploadedGeometry();
-            return false;
-        }
-        uploadedGeometryBytesOut += uploadedBytes;
-    }
-    if (dynamicUploadRequired) {
-        std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, dynamicGeometryBuffer, resolvedDynamicEntries,
-                                                  uploadedBytes)) {
-            rollbackUploadedGeometry();
-            return false;
-        }
-        uploadedGeometryBytesOut += uploadedBytes;
-    }
-    if (!rockFormationRenderer.prepareAndUpload(commandBuffer, explorer, view, radiusMeters, aspectRatio, relief,
-                                                workQueue, options.allowProgressiveChunkStreaming,
-                                                uploadedGeometryBytesOut) ||
-        !dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels) ||
-        !volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
-                                                 options.volumetricPlumes)) {
-        rollbackUploadedGeometry();
-        return false;
-    }
-    return true;
-}
 
 bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept {
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
@@ -118,7 +68,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                     inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
     const bool hasRockFormations =
         inputs.rockFormationRenderer != nullptr && inputs.rockFormationRenderer->visibleTileCount() != 0U;
-    const bool hasSurfaceGeometry = hasTerrainGeometry || hasRockFormations;
+    const bool hasSurfaceClutter =
+        inputs.surfaceClutterRenderer != nullptr && inputs.surfaceClutterRenderer->drawBatchCount() != 0U;
+    const bool hasSurfaceGeometry = hasTerrainGeometry || hasRockFormations || hasSurfaceClutter;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -190,6 +142,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
         if (hasRockFormations) {
             inputs.rockFormationRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
+        }
+        if (hasSurfaceClutter) {
+            inputs.surfaceClutterRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms,
+                                                useLinearHdrPipeline);
         }
     }
     if (inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {

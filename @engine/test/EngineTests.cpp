@@ -8,6 +8,7 @@
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 #include "planet-view/PlanetViewZoomAndMarkerTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-clutter/SurfaceClutterTests.hpp"
 #include "surface-explorer/SurfaceAimTeleportTests.hpp"
 #include "surface-relief/MovementAndChartHysteresisTests.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
@@ -221,6 +222,7 @@ int main(int argumentCount, char** argumentValues) {
     const bool dualContouring = !shouldRunSuite("dualContouring") || derivean::engine::test::checkDualContouring();
     const bool rockFormations =
         !shouldRunSuite("rockFormations") || derivean::engine::test::checkSurfaceRockFormations();
+    const bool surfaceClutter = !shouldRunSuite("surfaceClutter") || derivean::engine::test::checkSurfaceClutter();
     const bool movement =
         !shouldRunSuite("movement") || derivean::engine::test::checkTwoRegimeMovementAndChartHysteresis();
     const bool surfaceAimTeleport =
@@ -228,13 +230,15 @@ int main(int argumentCount, char** argumentValues) {
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
-                "dualContouring=%s rockFormations=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s\n",
+                "dualContouring=%s rockFormations=%s surfaceClutter=%s movement=%s surfaceAimTeleport=%s "
+                "causalAttribution=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", rockFormations ? "PASS" : "FAIL",
-                movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL");
+                surfaceClutter ? "PASS" : "FAIL", movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL",
+                causalAttribution ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && rockFormations && movement && surfaceAimTeleport && causalAttribution)
+            dualContouring && rockFormations && surfaceClutter && movement && surfaceAimTeleport && causalAttribution)
                ? 0
                : 1;
 }
