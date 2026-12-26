@@ -1,11 +1,13 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
+#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
+#include "planet-surface/fn/AcquireDynamicSurfaceVoxelPipeline.hpp"
 #include "planet-surface/fn/BuildDynamicBoulderAtlas.hpp"
 #include "planet-surface/fn/PackDynamicBoulderInstances.hpp"
+#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,37 +15,6 @@
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
-namespace {
-
-struct alignas(16) DynamicSurfaceVoxelBatchUniforms {
-    std::uint32_t firstInstanceOffset = 0U;
-    std::uint32_t reservedZero = 0U;
-    std::uint32_t reservedOne = 0U;
-    std::uint32_t reservedTwo = 0U;
-};
-
-static_assert(sizeof(DynamicSurfaceVoxelBatchUniforms) == 16U);
-
-[[nodiscard]] SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelPipeline(const device::GraphicsDevice& graphicsDevice,
-                                                                          SDL_GPUTextureFormat requestedColorFormat) {
-    const device::ShaderLoadSpecification vertexShaderSpecification{
-        .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 2U,
-        .uniformBufferCount = 2U,
-    };
-    const device::ShaderLoadSpecification fragmentShaderSpecification{
-        .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 0U,
-        .uniformBufferCount = 1U,
-    };
-    return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-dynamic-voxels", requestedColorFormat,
-                                               vertexShaderSpecification, fragmentShaderSpecification, true,
-                                               SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
-}
-
-} // namespace
 
 DynamicSurfaceVoxelRenderer::~DynamicSurfaceVoxelRenderer() {
     release();
@@ -59,7 +30,11 @@ bool DynamicSurfaceVoxelRenderer::initialize(const device::GraphicsDevice& graph
     }
     hdrPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, hdrSceneTextureFormat);
     sdrPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, graphicsDevice.swapchainFormat());
-    if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr) {
+    shadowDepthPipeline_ = acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::ShadowCascade);
+    prepassDepthPipeline_ =
+        acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::CameraDepthPrepass);
+    if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || shadowDepthPipeline_ == nullptr ||
+        prepassDepthPipeline_ == nullptr) {
         release();
         return false;
     }
@@ -82,16 +57,12 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         }
     }
     device_ = nullptr;
-    hdrPipeline_ = nullptr;
-    sdrPipeline_ = nullptr;
-    storageBuffer_ = nullptr;
+    hdrPipeline_ = sdrPipeline_ = shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
+    storageBuffer_ = boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
     transferBuffer_ = nullptr;
-    boulderVertexBuffer_ = nullptr;
-    boulderIndexBuffer_ = nullptr;
     archetypeRanges_ = {};
     archetypeBuckets_ = {};
-    capacityBytes_ = 0U;
-    uploadedInstanceCount_ = 0U;
+    capacityBytes_ = uploadedInstanceCount_ = 0U;
     hasPendingBoulderAtlasUpload_ = false;
 }
 
@@ -193,25 +164,14 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
     return true;
 }
 
-void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                       const PlanetSurfaceUniforms& uniforms,
-                                       bool useLinearHdrPipeline) const noexcept {
-    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
-        boulderIndexBuffer_ == nullptr) {
-        return;
-    }
-    SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrPipeline_ : sdrPipeline_;
-    if (pipeline == nullptr) {
-        return;
-    }
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+void DynamicSurfaceVoxelRenderer::drawArchetypeBatches(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
+                                                       const PlanetSurfaceUniforms& uniforms) const noexcept {
     const std::array<SDL_GPUBuffer*, 2U> vertexStorageBuffers{storageBuffer_, boulderVertexBuffer_};
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers.data(),
                                     static_cast<std::uint32_t>(vertexStorageBuffers.size()));
     const SDL_GPUBufferBinding indexBinding{boulderIndexBuffer_, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-    SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
 
     for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
         const DynamicBoulderInstanceBucket& bucket = archetypeBuckets_[archetypeIndex];
@@ -225,21 +185,60 @@ void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCom
     }
 }
 
+void DynamicSurfaceVoxelRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
+                                                const PlanetSurfaceUniforms& uniforms,
+                                                SurfaceDepthPassMode depthPassMode) const noexcept {
+    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
+        boulderIndexBuffer_ == nullptr) {
+        return;
+    }
+    SDL_GPUGraphicsPipeline* pipeline =
+        depthPassMode == SurfaceDepthPassMode::ShadowCascade ? shadowDepthPipeline_ : prepassDepthPipeline_;
+    if (pipeline == nullptr) {
+        return;
+    }
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    drawArchetypeBatches(renderPass, commands, uniforms);
+}
+
+void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
+                                       const PlanetSurfaceUniforms& uniforms,
+                                       const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                                       const CascadeShadowRenderer* cascadeShadowRenderer,
+                                       const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                       bool useLinearHdrPipeline) const noexcept {
+    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
+        boulderIndexBuffer_ == nullptr) {
+        return;
+    }
+    SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrPipeline_ : sdrPipeline_;
+    if (pipeline == nullptr) {
+        return;
+    }
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    if (cascadeShadowRenderer != nullptr) {
+        cascadeShadowRenderer->bindShadowMap(renderPass, 0U);
+    }
+    if (screenSpaceOcclusion != nullptr) {
+        screenSpaceOcclusion->bind(renderPass, 1U);
+    }
+    SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+    SDL_PushGPUFragmentUniformData(commands, 1U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+    drawArchetypeBatches(renderPass, commands, uniforms);
+}
+
 void DynamicSurfaceVoxelRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!wasSubmitted) {
         uploadedInstanceCount_ = 0U;
         archetypeBuckets_ = {};
-        if (hasPendingBoulderAtlasUpload_) {
-            if (device_ != nullptr) {
-                if (boulderVertexBuffer_ != nullptr) {
-                    SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
-                }
-                if (boulderIndexBuffer_ != nullptr) {
-                    SDL_ReleaseGPUBuffer(device_, boulderIndexBuffer_);
-                }
+        if (hasPendingBoulderAtlasUpload_ && device_ != nullptr) {
+            if (boulderVertexBuffer_ != nullptr) {
+                SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
             }
-            boulderVertexBuffer_ = nullptr;
-            boulderIndexBuffer_ = nullptr;
+            if (boulderIndexBuffer_ != nullptr) {
+                SDL_ReleaseGPUBuffer(device_, boulderIndexBuffer_);
+            }
+            boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
             archetypeRanges_ = {};
         }
     }

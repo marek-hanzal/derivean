@@ -69,7 +69,10 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
     samplerInformation.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     samplerInformation.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInformation);
-    if (linearClampSampler_ == nullptr) {
+    samplerInformation.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInformation.mag_filter = SDL_GPU_FILTER_NEAREST;
+    nearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInformation);
+    if (linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
         shutdown();
         return false;
     }
@@ -104,6 +107,10 @@ void GraphicsDevice::shutdown() noexcept {
     if (linearClampSampler_ != nullptr) {
         SDL_ReleaseGPUSampler(gpuDevice_, linearClampSampler_);
         linearClampSampler_ = nullptr;
+    }
+    if (nearestClampSampler_ != nullptr) {
+        SDL_ReleaseGPUSampler(gpuDevice_, nearestClampSampler_);
+        nearestClampSampler_ = nullptr;
     }
     if (window_ != nullptr) {
         SDL_ReleaseWindowFromGPUDevice(gpuDevice_, window_);

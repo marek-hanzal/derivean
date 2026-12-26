@@ -1,6 +1,7 @@
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceBakedDetailSampling.slang"
+#include "planet-surface/SurfaceCascadeShadowSampling.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceEmissionRadiance.slang"
 #include "planet-surface/SurfaceFarFieldWaterWave.slang"
@@ -14,10 +15,12 @@
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms : register(b2, space3);
+ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b3, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
+ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
@@ -29,6 +32,8 @@ ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
 [[vk::binding(9, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler2DArray surfaceDetailNormalHeightCavityArray : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2DArray surfaceDetailMaterialArray : register(t11, space2) : register(s11, space2);
+[[vk::binding(12, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t12, space2) : register(s12, space2);
+[[vk::binding(13, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t13, space2) : register(s13, space2);
 
 // Dielectric GGX microfacet PBR physical layered solid terrain + dielectric water Fresnel/Cox-Munk with heightfield
 // horizon shadows (Max 1988), Moonlight (Russell 1916; Kieffer & Stone 2005), Jimenez multi-bounce AO, Lagarde specular
@@ -85,10 +90,14 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float shadowOriginElevationMeters = resolveSurfaceShadowOriginElevationMeters(
         uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, waterWeight, input.surfaceOpticalChannels, baseClipmapRingIndex);
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || waterWeight > 0.0)) {
-        directSolarVisibility *= evaluateSurfaceHorizonShadow(
+        float terrainSolarShadow = evaluateSurfaceHorizonShadow(
             uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
             sunDirection, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight,
             baseClipmapRingIndex, 12);
+        terrainSolarShadow = min(terrainSolarShadow, evaluateCascadeShadowVisibility(
+            cascadeShadowDepthArray, cascadeShadowUniforms, 1.0, input.surfaceOffsetFromEyeMeters,
+            solidMacroNormal, sunDirection, input.clipPosition.xy));
+        directSolarVisibility *= terrainSolarShadow;
         if (atmospherePressureScale > 0.0) {
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -108,9 +117,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
         float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit)) * (1.0 - 0.86 * roofOcclusion);
         if (directMoonVisibility > 0.0 && (dot(solidMacroNormal, moonDirectionUnit) > -0.06 || waterWeight > 0.0) && sunlight < 0.05) {
-            directMoonVisibility *= evaluateSurfaceHorizonShadow(
+            float terrainMoonShadow = evaluateSurfaceHorizonShadow(
                 uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUp,
                 moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, 12);
+            terrainMoonShadow = min(terrainMoonShadow, evaluateCascadeShadowVisibility(
+                cascadeShadowDepthArray, cascadeShadowUniforms, 2.0, input.surfaceOffsetFromEyeMeters,
+                solidMacroNormal, moonDirectionUnit, input.clipPosition.xy));
+            directMoonVisibility *= terrainMoonShadow;
             if (atmospherePressureScale > 0.0) {
                 directMoonVisibility *= evaluateSurfaceChartCloudShadow(
                     radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
@@ -155,6 +168,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
     const float3 baseSurfaceAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0));
+    const float rawScreenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
+        screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
+    const float solidScreenSpaceOcclusion = lerp(rawScreenSpaceOcclusion, 1.0, waterWeight);
     float resolvedEmissionTemperatureKelvin = input.surfaceThermalAndMeltCrust.w;
     float3 reflectedRadiance = evaluateSolidTerrainReflectedRadiance(
         magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, input,
@@ -165,7 +181,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
         uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
         uniforms.chartSouthWorldAndReserved.xyz, baseSurfaceAlbedo, mineralGrainScale, waterWeight, eyeDistanceMeters,
-        roofOcclusion, layeredSurfaceEnabled, resolvedEmissionTemperatureKelvin);
+        roofOcclusion, solidScreenSpaceOcclusion, layeredSurfaceEnabled, resolvedEmissionTemperatureKelvin);
     if (waterWeight > 0.0) {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);

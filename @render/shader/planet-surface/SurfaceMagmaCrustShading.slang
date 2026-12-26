@@ -39,7 +39,7 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
     float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float3 chartEastWorld,
     float3 chartUpWorld, float3 chartSouthWorld, float horizontalFootprintMeters, float eyeDistanceMeters,
-    float roofOcclusion
+    float roofOcclusion, float screenSpaceAmbientOcclusion
 ) {
     MagmaCrustShadingResult output = {float3(0.0, 0.0, 0.0), thermalAndCrustInput.w, 0.0};
     if (magmaUniforms.stateParameters.x <= 0.5 || eyeDistanceMeters >= 1600.0) {
@@ -133,7 +133,8 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         resolvedAlbedo, shadingNormal, solidMacroNormal, viewDirectionUnit, meltCrustOpticalChannels,
         0.35 * fracturedRockDetail.toksvigVariance * solidCrustMask, 0.0, diffuseSkyAndBounceIrradiance,
         sunDirectionUnit, directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, flashlightSample,
-        cavityOcclusion, saturate(cavityOcclusion * (1.0 - 0.65 * roofOcclusion)), 1.0, true, 0.0);
+        cavityOcclusion, saturate(cavityOcclusion * (1.0 - 0.65 * roofOcclusion) * screenSpaceAmbientOcclusion), 1.0,
+        true, 0.0);
 
     if (solidCrustMask > 0.02 && clearDistanceMeters < 7.0) {
         const float3 fissureRadiance =

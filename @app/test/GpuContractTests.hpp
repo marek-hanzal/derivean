@@ -20,6 +20,7 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
 bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

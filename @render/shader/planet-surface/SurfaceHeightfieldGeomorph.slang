@@ -159,6 +159,11 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
     const bool isUnderwaterClosingSkirt =
         isFinerWaterClosingSkirtEdge(chunkEdgeMeters, coarseEdges, skirtSide, output.liquidWaterAndGrainScale.x);
     if (isUnderwaterClosingSkirt) {
+        if (uniforms.reservedOutputPaddingOne > 0.5) {
+            // Underwater closing skirts seal Pass-2 refraction edges only and must never cast shadows onto the seabed.
+            output.liquidWaterAndGrainScale.x = 1.0;
+            return;
+        }
         // Seal the 64 m Pass-1 <-> 32 m Pass-2 shallow coastal underwater window with a pure diffuse turquoise-albedo
         // skirt: zero liquidWater eliminates Fresnel sky reflection, while wetness = 1.0 and snow = 0.0 keep the
         // shadow origin at the 0 m water surface and let PlanetSurface.frag damp air-interface sheen below 0.35 m.

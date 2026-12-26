@@ -122,6 +122,9 @@ bool preparePlanetSurfaceFrame(
 
     preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
     preparedFrameOut.explorerView = explorerView;
+    preparedFrameOut.cameraViewUp = viewUp;
+    preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
+    preparedFrameOut.aspectRatio = aspectRatio;
     preparedFrameOut.surfaceUniforms = surfaceUniforms;
     preparedFrameOut.skyUniforms =
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,

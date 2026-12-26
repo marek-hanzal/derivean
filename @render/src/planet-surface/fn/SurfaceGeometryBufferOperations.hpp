@@ -20,6 +20,7 @@ void releaseSurfaceGeometryGpuBuffer(SDL_GPUDevice* device, SurfaceGeometryGpuBu
 void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, bool wasSubmitted) noexcept;
 
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer);
+                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer,
+                                  bool pushFragmentUniforms = true);
 
 } // namespace derivean::render::world

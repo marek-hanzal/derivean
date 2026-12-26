@@ -32,6 +32,8 @@ void PlanetSurfaceRenderer::release() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    screenSpaceOcclusion_.release();
+    cascadeShadowRenderer_.release();
     hdrBloom_.release();
     surfaceClipmap_.release();
     releaseSurfaceGeometryGpuBuffer(device_, dynamicBuffer_);
@@ -131,7 +133,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     workQueue_ = workQueue_ ? std::move(workQueue_) : createPlanetSurfaceWorkQueue();
     if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
         !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !hdrBloom_.initialize(graphicsDevice) || !cascadeShadowRenderer_.initialize(graphicsDevice) ||
+        !screenSpaceOcclusion_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) ||
@@ -199,6 +202,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             .waterSurfaceRenderer = &waterSurfaceRenderer_,
             .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
             .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
+            .cascadeShadowRenderer = &cascadeShadowRenderer_,
+            .screenSpaceOcclusion = &screenSpaceOcclusion_,
             .hdrBloomPostProcess = &hdrBloom_,
             .preparedFrame = &preparedFrame,
             .relief = relief,
@@ -235,6 +240,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     waterSurfaceRenderer_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
+    cascadeShadowRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

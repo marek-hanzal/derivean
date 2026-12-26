@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
@@ -11,6 +12,7 @@
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
@@ -102,6 +104,26 @@ class PlanetSurfaceRenderer {
         return lastGpuEncodeMilliseconds_;
     }
 
+    [[nodiscard]] double lastShadowPassEncodeMilliseconds() const noexcept {
+        return cascadeShadowRenderer_.lastShadowPassEncodeMilliseconds();
+    }
+
+    [[nodiscard]] double lastDepthPrepassEncodeMilliseconds() const noexcept {
+        return cascadeShadowRenderer_.lastDepthPrepassEncodeMilliseconds();
+    }
+
+    [[nodiscard]] double lastScreenSpaceOcclusionEncodeMilliseconds() const noexcept {
+        return screenSpaceOcclusion_.lastEncodeMilliseconds();
+    }
+
+    [[nodiscard]] bool lastShadowCascadesActive() const noexcept {
+        return cascadeShadowRenderer_.lastShadowCascadesActive();
+    }
+
+    [[nodiscard]] const ScreenSpaceAmbientOcclusion& screenSpaceAmbientOcclusion() const noexcept {
+        return screenSpaceOcclusion_;
+    }
+
     [[nodiscard]] double lastClipmapUpdateMilliseconds() const noexcept {
         return surfaceClipmap_.lastUpdateMilliseconds();
     }
@@ -168,6 +190,8 @@ class PlanetSurfaceRenderer {
     PlanetSurfaceSkyRenderer skyRenderer_{};
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
+    CascadeShadowRenderer cascadeShadowRenderer_{};
+    ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

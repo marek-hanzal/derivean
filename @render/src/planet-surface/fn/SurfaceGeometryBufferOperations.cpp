@@ -166,7 +166,8 @@ void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, 
 }
 
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer) {
+                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer,
+                                  bool pushFragmentUniforms) {
     const SurfaceGeometryDrawCounts& counts = buffer.drawCounts;
     if (counts.totalWordCount == 0U || buffer.storageBuffer == nullptr) {
         return;
@@ -177,7 +178,9 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &buffer.storageBuffer, 1U);
     const auto pushUniforms = [&] {
         SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-        SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+        if (pushFragmentUniforms) {
+            SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+        }
     };
     if (counts.gapCount != 0U) {
         uniforms.surfaceGrid.w = 1U;

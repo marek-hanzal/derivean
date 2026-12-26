@@ -1,5 +1,7 @@
 #pragma once
 
+#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
+#include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "planet-surface/schema/DynamicBoulderArchetypeRange.hpp"
 #include "planet-surface/schema/DynamicBoulderInstanceBucket.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -19,6 +21,9 @@ class GraphicsDevice;
 
 namespace world {
 
+class CascadeShadowRenderer;
+class ScreenSpaceAmbientOcclusion;
+
 // Instanced 3D dual-contoured faceted rock boulder pass drawing incoming bolide clusters and ballistic ejecta
 // directly into the planetary surface reversed-Z depth buffer and HDR radiance target.
 class DynamicSurfaceVoxelRenderer {
@@ -36,8 +41,12 @@ class DynamicSurfaceVoxelRenderer {
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
                                        std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> instances);
 
+    void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
+                       const PlanetSurfaceUniforms& uniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
     void draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands, const PlanetSurfaceUniforms& uniforms,
-              bool useLinearHdrPipeline) const noexcept;
+              const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+              const CascadeShadowRenderer* cascadeShadowRenderer,
+              const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
@@ -47,10 +56,14 @@ class DynamicSurfaceVoxelRenderer {
   private:
     [[nodiscard]] bool ensureBufferCapacity(std::uint32_t requiredBytes);
     [[nodiscard]] bool ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass);
+    void drawArchetypeBatches(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
+                              const PlanetSurfaceUniforms& uniforms) const noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
     SDL_GPUBuffer* storageBuffer_ = nullptr;
     SDL_GPUTransferBuffer* transferBuffer_ = nullptr;
     SDL_GPUBuffer* boulderVertexBuffer_ = nullptr;

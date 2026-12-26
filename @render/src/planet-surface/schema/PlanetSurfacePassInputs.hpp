@@ -16,6 +16,7 @@ class GraphicsDevice;
 namespace world {
 
 class AtmosphereLookupTextures;
+class CascadeShadowRenderer;
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
 class OceanWaveFieldTextures;
@@ -23,6 +24,7 @@ class PlanetSurfaceSkyRenderer;
 class PlanetWaterSurfaceRenderer;
 struct PlanetSurfaceDrawOptions;
 struct PlanetSurfacePreparedFrame;
+class ScreenSpaceAmbientOcclusion;
 class SpaceSkyTextures;
 class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
@@ -51,6 +53,8 @@ struct PlanetSurfacePassInputs {
     PlanetWaterSurfaceRenderer* waterSurfaceRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
+    CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
+    ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
