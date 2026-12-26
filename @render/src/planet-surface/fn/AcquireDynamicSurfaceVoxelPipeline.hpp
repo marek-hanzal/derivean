@@ -35,7 +35,7 @@ inline constexpr device::ShaderLoadSpecification dynamicSurfaceVoxelVertexSpecif
     };
     return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-dynamic-voxels", requestedColorFormat,
                                                dynamicSurfaceVoxelVertexSpecification, fragmentShaderSpecification,
-                                               false, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL, SDL_GPU_CULLMODE_BACK);
+                                               true, SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelDepthPipeline(

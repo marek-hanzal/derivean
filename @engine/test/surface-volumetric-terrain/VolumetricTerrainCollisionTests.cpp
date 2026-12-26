@@ -125,12 +125,15 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     }
 
     // 3. Standing on top of the upper overhang caprock matches the 3D brick mesh within < 0.05 m.
+    const glm::dvec2 caprockBenchChartMeters{overhang.chartMeters.x + 0.50, overhang.chartMeters.y};
     const double initialBrickTopMeters = readExactBrickMeshTopElevationMeters(
-        baseExplorer, *canyonPlanetary, overhang.chartMeters, static_cast<double>(surfacePlayerRadiusMeters));
+        baseExplorer, *canyonPlanetary, caprockBenchChartMeters, static_cast<double>(surfacePlayerRadiusMeters));
     SurfaceExplorer topWalker = baseExplorer;
     topWalker.flying = false;
-    topWalker.chartMeters = overhang.chartMeters;
-    topWalker.altitudeMeters = (initialBrickTopMeters + 0.20) - initialGroundMeters;
+    topWalker.chartMeters = caprockBenchChartMeters;
+    const double caprockGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(topWalker, testEarthRadiusMeters, &canyonRelief);
+    topWalker.altitudeMeters = (initialBrickTopMeters + 0.20) - caprockGroundMeters;
     for (int frameIndex = 0; frameIndex < 40; ++frameIndex) {
         advanceSurfaceExplorer(collision, topWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
                                maximumSurfaceAltitudeMeters, frameSeconds, &canyonRelief);

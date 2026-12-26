@@ -106,10 +106,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
+    // Clear Pass-1 depth even after the GTAO depth prepass: Slang does not emit Metal [[position, invariant]], so
+    // cross-pipeline FMA differences at large chart offsets (±262 km) reject valid GREATER_OR_EQUAL fragments, while
+    // TBDR LOADOP_CLEAR avoids a DRAM depth tile load and preserves exact Pass-1 depth for water and sky compositing.
     SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
-        .load_op = depthPrepassExecuted ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR,
+        .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = (hasTranslucentWater || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
@@ -168,7 +171,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, cascadeShadowUniforms,
             inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
             inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline, depthPrepassExecuted);
+            useLinearHdrPipeline, false);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,

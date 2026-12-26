@@ -117,11 +117,21 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
 
     // Strictly preserve authoritative per-vertex mineralogy albedo & iron-oxide strata bands with bounded micro-contrast.
     const float3 authoritativeAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.015), float3(0.96));
-    const float bedrockMicroContrast = lerp(0.56, 0.36, soilAndTurfWeight);
+    const float bedrockMicroContrast = lerp(0.56, 0.44, soilAndTurfWeight);
     const float microAlbedoAmplitude = lerp(bedrockMicroContrast, 0.24, snowIceCover);
-    const float broadWeatheringModulation = 1.0 + 0.08 * detailFrame.macroPatchVariation * (1.0 - 0.60 * snowIceCover);
+    const float broadWeatheringModulation =
+        1.0 + (0.08 * detailFrame.macroPatchVariation + 0.05 * detailFrame.mediumPatchVariation) *
+                  (1.0 - 0.60 * snowIceCover);
     float3 shadedAlbedo = authoritativeAlbedo * broadWeatheringModulation *
                           (1.0 + microAlbedoAmplitude * (blendedDetail.albedoModulation - 0.5));
+    if (vegetationTurfWeight > 0.05) {
+        // Match heightfield foliage tuft shading: warm sunlit grass tips vs deeper shaded roots & organic patch hues.
+        const float tuftLift = smoothstep(0.38, 0.90, blendedDetail.height);
+        const float3 turfModulated =
+            lerp(shadedAlbedo * float3(0.76, 0.74, 0.65), shadedAlbedo * float3(1.18, 1.14, 0.86), tuftLift) *
+            (1.0 + 0.12 * blendedDetail.edgeWear);
+        shadedAlbedo = lerp(shadedAlbedo, turfModulated, vegetationTurfWeight);
+    }
     if (bedrockWeight > 0.05) {
         const float fractureEdgeWear = blendedDetail.edgeWear * bedrockWeight * (1.0 - snowIceCover);
         shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.24, float3(0.16, 0.155, 0.15)),

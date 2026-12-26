@@ -3,6 +3,7 @@
 #include "dual-contouring/schema/DualContouringGridSpecification.hpp"
 #include "dual-contouring/schema/HermiteSampledGrid.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricEdgeNormals.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
@@ -185,8 +186,9 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             baseColumnPointer = &mixedColumnStorage;
         }
         const PreparedVolumetricColumn& baseColumn = *baseColumnPointer;
-        const glm::dvec3 unitNormal = evaluateVolumetricEdgeCrossingNormal(
-            baseColumn, crossingMeters, startMeters, endMeters, startDistance, normalStepMeters, tablePointer);
+        const glm::dvec3 unitNormal =
+            evaluateVolumetricEdgeCrossingNormal(columnGrid, baseColumn, crossingMeters, startMeters, endMeters,
+                                                 startDistance, normalStepMeters, tablePointer);
         return HermiteEdgeCrossing{.positionMeters = crossingMeters, .unitNormal = unitNormal, .valid = true};
     };
 

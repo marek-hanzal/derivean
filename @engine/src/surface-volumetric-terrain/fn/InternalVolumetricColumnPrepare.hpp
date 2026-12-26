@@ -66,19 +66,37 @@ struct PreparedVolumetricColumn {
         0.18 * (column.stratigraphyContext.sandstoneShare + 0.85 * column.stratigraphyContext.carbonateShare -
                 column.stratigraphyContext.shaleShare);
 
+    const double effectiveSlope = std::max(horizontalSlope, column.macroSlopeMagnitude);
     const double cliffWeight = simulation::math::evaluateSmoothStep(
-        volumetricBedrockOverhangLowerSlope, volumetricBedrockOverhangUpperSlope, column.macroSlopeMagnitude);
+        volumetricBedrockOverhangLowerSlope, volumetricBedrockOverhangUpperSlope, effectiveSlope);
+    const double exposedBedrockShare = 1.0 - simulation::math::evaluateSmoothStep(
+                                                 0.18, 0.65, static_cast<double>(column.layerStack.soilCoverFraction));
+    const double moderateOutcropWeight =
+        simulation::math::evaluateSmoothStep(volumetricBedrockOutcropLowerSlope, volumetricBedrockOutcropUpperSlope,
+                                             effectiveSlope) *
+        exposedBedrockShare * (1.0 - cliffWeight);
+    // Sedimentary provinces form bold differential caprock ledges; crystalline granite/basalt peaks favor angular
+    // diagonal jointing and fractured crags with virtually zero horizontal bedding shelves.
+    const double sedimentaryDominance =
+        0.04 + 0.96 * simulation::math::evaluateSmoothStep(0.18, 0.55,
+                                                           column.stratigraphyContext.sedimentaryStratigraphyWeight);
     prepared.cliffWeight = cliffWeight;
     prepared.strataStrength =
-        cliffWeight * prepared.sculptingWeight *
-        (0.42 + 0.58 * std::max(column.stratigraphyContext.sedimentaryStratigraphyWeight, column.rockResistanceScale));
+        (cliffWeight + 0.14 * moderateOutcropWeight) * prepared.sculptingWeight * sedimentaryDominance *
+        (0.45 + 0.55 * std::max(column.stratigraphyContext.sedimentaryStratigraphyWeight, column.rockResistanceScale));
 
-    prepared.fractureActivity = cliffWeight * prepared.sculptingWeight * (0.25 + 0.75 * column.brittleDamage) *
-                                (1.0 - 0.65 * static_cast<double>(column.layerStack.soilCoverFraction));
+    const double crystallineFractureBoost =
+        1.0 + 0.70 * (1.0 - std::clamp(column.stratigraphyContext.sedimentaryStratigraphyWeight, 0.0, 1.0));
+    prepared.fractureActivity = std::clamp((cliffWeight + 0.10 * moderateOutcropWeight) * prepared.sculptingWeight *
+                                               crystallineFractureBoost * (0.32 + 0.68 * column.brittleDamage) *
+                                               (1.0 - 0.65 * static_cast<double>(column.layerStack.soilCoverFraction)),
+                                           0.0, 1.35);
     if (prepared.fractureActivity > 1.0e-3) {
         prepared.fractureHorizontalWarpMeters =
-            1.6 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 11.0,
-                                                        prepared.planetSeed ^ 0x3C6EF372FE94F82BULL);
+            3.1 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 14.0,
+                                                        prepared.planetSeed ^ 0x3C6EF372FE94F82BULL) +
+            0.9 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x + 7.3, 0.0, chartPositionMeters.y - 5.1},
+                                                        4.8, prepared.planetSeed ^ 0x5BE0CD19137E2179ULL);
     }
 
     const double talusSlopeWindow =
@@ -91,10 +109,22 @@ struct PreparedVolumetricColumn {
     const double soilSlopeRetention =
         1.0 - simulation::math::evaluateSmoothStep(volumetricSoilSheddingLowerSlope, volumetricSoilSheddingUpperSlope,
                                                    horizontalSlope);
-    prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention * prepared.sculptingWeight;
+    // Keep material soil thickness independent of radial horizon taper so soil/vegetation cover never strips to bare
+    // rock in the 460-512 m ring; only geometric crack/strata/snow displacement tapers to 0.0 at 512 m.
+    prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention;
 
+    // Plant root mats bind cohesive soil against desiccation cracking; fissures emerge only on real cohesive bare clay
+    // soil (never on bare bedrock, glacial rock flour, deflation lag, or loose aeolian sand).
+    const bool cohesiveClayRegimeAllowed =
+        column.layerStack.soilRegime != surfaceExplorer::surfaceSoilRegimeGlacialRockFlour &&
+        column.layerStack.soilRegime != surfaceExplorer::surfaceSoilRegimeAeolianBeachSand &&
+        column.layerStack.soilRegime != surfaceExplorer::surfaceSoilRegimeIronDeflationRegolith;
+    const double bareSoilExposure =
+        1.0 - simulation::math::evaluateSmoothStep(0.12, 0.42,
+                                                   static_cast<double>(column.layerStack.vegetationCoverFraction));
     const double cohesiveClayGate =
-        simulation::math::evaluateSmoothStep(0.15, 0.45, prepared.effectiveSoilThicknessMeters) *
+        (cohesiveClayRegimeAllowed ? 1.0 : 0.0) * prepared.sculptingWeight * bareSoilExposure *
+        simulation::math::evaluateSmoothStep(0.22, 0.55, prepared.effectiveSoilThicknessMeters) *
         (1.0 - simulation::math::evaluateSmoothStep(
                    0.45, 0.85, static_cast<double>(column.processPoint.sandAccumulationPotential))) *
         (1.0 -
@@ -102,40 +132,45 @@ struct PreparedVolumetricColumn {
         (1.0 - simulation::math::evaluateSmoothStep(0.35, volumetricClayCohesionCrackSlopeCeiling, horizontalSlope));
     if (cohesiveClayGate > 1.0e-3) {
         const double desiccationDrive = simulation::math::evaluateSmoothStep(
-            volumetricClayCohesionCrackAridityLower, volumetricClayCohesionCrackAridityUpper,
-            static_cast<double>(column.processPoint.budykoAridityIndex));
+            0.85, volumetricClayCohesionCrackAridityUpper, static_cast<double>(column.processPoint.budykoAridityIndex));
         const double runoffDrive =
             simulation::math::evaluateSmoothStep(
-                0.25, 10.0, static_cast<double>(column.processPoint.runoffDischargeCubicMetersPerSecond)) *
-            simulation::math::evaluateSmoothStep(0.02, 0.18, horizontalSlope);
-        const double curvatureDrive = simulation::math::evaluateSmoothStep(
-            1.0e-5, 1.5e-4, static_cast<double>(column.processPoint.topographicLaplacianPerMeter));
-        const double crackIntensity =
-            cohesiveClayGate * std::clamp(std::max({desiccationDrive, runoffDrive, curvatureDrive}), 0.0, 1.0);
+                0.80, 12.0, static_cast<double>(column.processPoint.runoffDischargeCubicMetersPerSecond)) *
+            simulation::math::evaluateSmoothStep(0.05, 0.22, horizontalSlope);
+        const double crackIntensity = cohesiveClayGate * std::clamp(std::max(desiccationDrive, runoffDrive), 0.0, 1.0);
         if (crackIntensity > 1.0e-3) {
             const glm::dvec2 warpOffset{
-                1.25 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 12.0,
-                                                             prepared.planetSeed ^ 0x6A09E667F3BCC908ULL),
-                1.25 * evaluateScaledVolumetricGradientNoise(
-                           {chartPositionMeters.x + 19.3, 0.0, chartPositionMeters.y - 11.7}, 12.0,
-                           prepared.planetSeed ^ 0x3C6EF372FE94F82AULL),
+                1.55 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 6.5,
+                                                             prepared.planetSeed ^ 0x6A09E667F3BCC908ULL) +
+                    0.55 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y},
+                                                                 2.4, prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL),
+                1.55 * evaluateScaledVolumetricGradientNoise(
+                           {chartPositionMeters.x + 19.3, 0.0, chartPositionMeters.y - 11.7}, 6.5,
+                           prepared.planetSeed ^ 0x3C6EF372FE94F82AULL) +
+                    0.55 * evaluateScaledVolumetricGradientNoise(
+                               {chartPositionMeters.x - 7.1, 0.0, chartPositionMeters.y + 13.4}, 2.4,
+                               prepared.planetSeed ^ 0x1F83D9ABFB41BD6BULL),
             };
             const double edgeDistanceMeters = evaluateVoronoiCrackEdgeDistanceMeters(
                 chartPositionMeters + warpOffset, volumetricClayCrackCellWavelengthMeters,
                 prepared.planetSeed ^ 0x61C8864680B583EBULL);
-            const double crackHalfWidth = volumetricClayCrackHalfWidthMeters * (0.80 + 0.30 * crackIntensity);
+            const double crackHalfWidth = volumetricClayCrackHalfWidthMeters * (0.82 + 0.28 * crackIntensity);
             if (edgeDistanceMeters < crackHalfWidth) {
                 const double normalizedTrench =
                     1.0 - simulation::math::evaluateSmoothStep(0.0, crackHalfWidth, edgeDistanceMeters);
                 const double trenchProfile = std::pow(normalizedTrench, 0.85);
                 prepared.clayCrackCarveFraction = trenchProfile * crackIntensity;
                 prepared.clayCrackCarveDepthMeters =
-                    std::min(prepared.effectiveSoilThicknessMeters * 1.15, 1.55) * prepared.clayCrackCarveFraction;
+                    std::min(prepared.effectiveSoilThicknessMeters * 0.95, 1.05) * prepared.clayCrackCarveFraction;
             }
         }
     }
 
-    prepared.glacierThicknessMeters = column.glacialBlueIceThicknessMeters * prepared.sculptingWeight;
+    const double glacierSlopeRetention =
+        1.0 - simulation::math::evaluateSmoothStep(volumetricGlacierSheddingLowerSlope,
+                                                   volumetricGlacierSheddingUpperSlope, horizontalSlope);
+    prepared.glacierThicknessMeters =
+        column.glacialBlueIceThicknessMeters * glacierSlopeRetention * prepared.sculptingWeight;
     prepared.glacierEffectiveThicknessMeters = prepared.glacierThicknessMeters;
     if (prepared.glacierThicknessMeters > 0.02) {
         const double crevasseSlopeGate = simulation::math::evaluateSmoothStep(0.08, 0.35, horizontalSlope);

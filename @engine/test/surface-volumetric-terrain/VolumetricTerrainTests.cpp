@@ -80,10 +80,27 @@ using namespace derivean::engine::test::volumetricFixtures;
         }
     }
 
-    const bool passed =
-        maximumVerticalCrossings >= 3U && overhangTriangleCount >= 8U && minimumOverhangNormalY < -0.15f;
-    std::printf("[volumetric-terrain] overhangs maxVerticalCrossings=%u overhangTris=%u minNormalY=%.3f\n",
-                maximumVerticalCrossings, overhangTriangleCount, minimumOverhangNormalY);
+    std::uint32_t detachedAirViolations = 0U;
+    for (std::uint32_t cornerZ = 1U; cornerZ <= 17U; cornerZ += 4U) {
+        for (std::uint32_t cornerX = 1U; cornerX <= 17U; cornerX += 4U) {
+            const VolumetricTerrainColumnContext& column =
+                columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * columnGrid.cornerCountPerSide + cornerX];
+            const double inverseCosine = std::sqrt(1.0 + column.macroGradientEast * column.macroGradientEast +
+                                                   column.macroGradientSouth * column.macroGradientSouth);
+            for (const double excessMeters : {3.10, 4.80}) {
+                const double airY = column.solidBedElevationMeters + excessMeters * std::min(inverseCosine, 4.0);
+                if (evaluateVolumetricTerrainSignedDistanceMeters(
+                        column, {column.chartPositionMeters.x, airY, column.chartPositionMeters.y}) <= 0.0) {
+                    ++detachedAirViolations;
+                }
+            }
+        }
+    }
+    const bool passed = maximumVerticalCrossings >= 3U && overhangTriangleCount >= 8U &&
+                        minimumOverhangNormalY < -0.15f && detachedAirViolations == 0U;
+    std::printf("[volumetric-terrain] overhangs maxVerticalCrossings=%u overhangTris=%u minNormalY=%.3f "
+                "detachedAirViolations=%u\n",
+                maximumVerticalCrossings, overhangTriangleCount, minimumOverhangNormalY, detachedAirViolations);
     return passed;
 }
 
@@ -222,15 +239,12 @@ using namespace derivean::engine::test::volumetricFixtures;
 } // namespace
 
 bool checkSurfaceVolumetricTerrain() {
-    const bool overhangsPassed = checkTrueThreeDimensionalOverhangs();
-    const bool clayCracksPassed = checkSmoothClayHillAndLocalCracks();
-    const bool cryospherePassed = checkSnowSheddingAndGlacierContinuity();
-    const bool seamsPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams();
-    const bool horizonMagmaPassed = volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation();
-    const bool performanceCachePassed = volumetricBenchmarks::checkPerformancePlanningAndCache();
-    const bool collisionAndFlightPassed = volumetricCollision::checkVolumetricTerrainCollisionAndFlight();
-    return overhangsPassed && clayCracksPassed && cryospherePassed && seamsPassed && horizonMagmaPassed &&
-           performanceCachePassed && collisionAndFlightPassed;
+    return checkTrueThreeDimensionalOverhangs() && checkSmoothClayHillAndLocalCracks() &&
+           checkSnowSheddingAndGlacierContinuity() &&
+           volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() &&
+           volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation() &&
+           volumetricBenchmarks::checkPerformancePlanningAndCache() &&
+           volumetricCollision::checkVolumetricTerrainCollisionAndFlight();
 }
 
 } // namespace derivean::engine::test

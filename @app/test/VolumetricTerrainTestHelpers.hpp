@@ -30,24 +30,15 @@ namespace derivean::application::test {
 struct VolumetricAuditSite {
     const char* identifier = "";
     glm::dvec3 directionUnit{0.0, 1.0, 0.0};
-    double yawRadians = 0.0;
-    double altitudeMeters = 2.0;
-    double pitchRadians = -0.20;
-    double score = -1.0e9;
+    double yawRadians = 0.0, altitudeMeters = 2.0, pitchRadians = -0.20, score = -1.0e9;
     bool found = false;
 };
 
 struct VolumetricFrameMetrics {
-    double medianMilliseconds = 0.0;
-    double framesPerSecond = 0.0;
-    std::size_t visibleBricks = 0U;
-    std::size_t residentGpuBricks = 0U;
-    std::size_t uploadedTriangles = 0U;
-    std::size_t coveredStaticChunks = 0U;
+    double medianMilliseconds = 0.0, framesPerSecond = 0.0;
+    std::size_t visibleBricks = 0U, residentGpuBricks = 0U, uploadedTriangles = 0U, coveredStaticChunks = 0U;
     std::uint32_t remainingHeightfieldChunks = 0U;
-    std::size_t allocatedGpuBytes = 0U;
-    std::size_t volumetricSteadyUploadedBytes = 0U;
-    std::size_t totalSteadyUploadedBytes = 0U;
+    std::size_t allocatedGpuBytes = 0U, volumetricSteadyUploadedBytes = 0U, totalSteadyUploadedBytes = 0U;
     bool shadowCascadesActive = false;
 };
 
@@ -94,8 +85,7 @@ struct VolumetricFrameMetrics {
             .secondaryMatterBlend = 0.15f * factor,
             .authoritativeMoltenPlate = (sampleIndex == 4U),
         };
-        const UnpackedVolumetricTerrainGpuVertex unpacked =
-            unpackVolumetricTerrainGpuVertex(packVolumetricTerrainGpuVertex(source));
+        const auto unpacked = unpackVolumetricTerrainGpuVertex(packVolumetricTerrainGpuVertex(source));
         const float temperatureTolerance = source.surfaceTemperatureKelvin < 4096.0f ? 0.30f : 1.5f;
         if (glm::length(source.positionChartMeters - unpacked.positionChartMeters) > 1.0e-5f ||
             glm::dot(glm::normalize(source.unitNormal), glm::normalize(unpacked.unitNormal)) < 0.99999f ||
@@ -112,22 +102,18 @@ struct VolumetricFrameMetrics {
             return false;
         }
     }
-
-    // Verify 4-byte even-index alignment padding for odd triangle counts and 16-bit vertex overflow guard.
-    VolumetricTerrainBrickMesh oddTriangleMesh{.empty = false, .valid = true};
-    oddTriangleMesh.vertices.resize(3U);
-    oddTriangleMesh.triangleIndices = {0U, 1U, 2U};
+    VolumetricTerrainBrickMesh probeMesh{.empty = false, .valid = true};
+    probeMesh.vertices.resize(3U);
+    probeMesh.triangleIndices = {0U, 1U, 2U};
     std::vector<VolumetricTerrainGpuVertex> packedVertices;
     std::vector<std::uint16_t> packedIndices;
     std::uint32_t triangleIndexCount = 0U;
-    if (!packVolumetricTerrainBrickMesh(oddTriangleMesh, packedVertices, packedIndices, triangleIndexCount) ||
+    if (!packVolumetricTerrainBrickMesh(probeMesh, packedVertices, packedIndices, triangleIndexCount) ||
         packedVertices.size() != 3U || triangleIndexCount != 3U || packedIndices.size() != 4U) {
         return false;
     }
-    VolumetricTerrainBrickMesh oversizedMesh{.empty = false, .valid = true};
-    oversizedMesh.vertices.resize(65'536U);
-    oversizedMesh.triangleIndices = {0U, 1U, 2U};
-    return !packVolumetricTerrainBrickMesh(oversizedMesh, packedVertices, packedIndices, triangleIndexCount);
+    probeMesh.vertices.resize(65'536U);
+    return !packVolumetricTerrainBrickMesh(probeMesh, packedVertices, packedIndices, triangleIndexCount);
 }
 
 [[nodiscard]] inline std::array<VolumetricAuditSite, 4U> selectVolumetricAuditSites(
@@ -169,11 +155,32 @@ struct VolumetricFrameMetrics {
         const double aridity = static_cast<double>(process.drainage.budykoAridityIndex[cellIndex]);
         const double biomass = static_cast<double>(process.cellVegetationBiomassKilogramsPerSquareMeter[cellIndex]);
         const double sideLight = 1.0 - std::abs(sunCosine - 0.54);
+        glm::dvec3 uphillTangent = sunDirectionUnit - unit * sunCosine;
+        double bestRise = 0.0;
+        const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][slot];
+            if (neighborIndex < cellCount) {
+                const auto& raw = grid.cellDirections[neighborIndex];
+                const glm::dvec3 neighbor{raw.coordinateX, raw.coordinateY, raw.coordinateZ};
+                const glm::dvec3 tangent = (neighbor - unit) - unit * glm::dot(neighbor - unit, unit);
+                const double rise =
+                    planetary.cellElevationsMeters[neighborIndex] - planetary.cellElevationsMeters[cellIndex];
+                if (rise > bestRise && glm::length(tangent) > 1.0e-12) {
+                    bestRise = rise;
+                    uphillTangent = glm::normalize(tangent);
+                }
+            }
+        }
+        const glm::dvec3 north = std::abs(unit.y) < 0.99 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{0.0, 0.0, 1.0};
+        const glm::dvec3 eastAxis = glm::normalize(glm::cross(north, unit));
+        const double uphillYaw = std::atan2(glm::dot(uphillTangent, eastAxis),
+                                            -glm::dot(uphillTangent, glm::normalize(glm::cross(eastAxis, unit))));
         const auto updateSite = [&](std::size_t slot, double candidateScore) {
             if (candidateScore > sites[slot].score) {
                 sites[slot].score = candidateScore;
                 sites[slot].directionUnit = unit;
-                sites[slot].yawRadians = 0.45 + 0.60 * static_cast<double>(slot);
+                sites[slot].yawRadians = uphillYaw;
                 sites[slot].found = true;
             }
         };
@@ -196,9 +203,8 @@ struct VolumetricFrameMetrics {
     explorer.flying = altitudeMeters > 5.0;
     explorer.grounded = !explorer.flying;
     explorer.up = glm::normalize(upDirectionUnit);
-    const glm::dvec3 northReference =
-        std::abs(explorer.up.y) < 0.99 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{0.0, 0.0, 1.0};
-    explorer.east = glm::normalize(glm::cross(northReference, explorer.up));
+    const glm::dvec3 north = std::abs(explorer.up.y) < 0.99 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{0.0, 0.0, 1.0};
+    explorer.east = glm::normalize(glm::cross(north, explorer.up));
     explorer.south = glm::normalize(glm::cross(explorer.east, explorer.up));
     explorer.yawRadians = yawRadians;
     explorer.pitchRadians = pitchRadians;
@@ -209,9 +215,9 @@ struct VolumetricFrameMetrics {
 [[nodiscard]] inline render::world::PlanetSurfaceDrawOptions makeVolumetricDrawOptions(
     const engine::planetRun::Snapshot& snapshot, std::uint32_t widthPixels, std::uint32_t heightPixels,
     bool allowProgressiveStreaming) noexcept {
-    const auto* columns = snapshot.columns();
-    const double surfacePressurePascals = columns != nullptr ? columns->atmosphere.surfacePressurePascals : 0.0;
-    return render::world::PlanetSurfaceDrawOptions{
+    const double surfacePressurePascals =
+        snapshot.columns() ? snapshot.columns()->atmosphere.surfacePressurePascals : 0.0;
+    return {
         .allowProgressiveChunkStreaming = allowProgressiveStreaming,
         .surfaceAtmosphericPressureScale =
             surfacePressurePascals > 100.0 ? static_cast<float>(surfacePressurePascals / 101'325.0) : 0.0f,

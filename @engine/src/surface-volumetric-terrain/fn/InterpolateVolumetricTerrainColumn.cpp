@@ -125,6 +125,12 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
     output.opticalProperties.wetness =
         stencil.blendFloat(corner00.opticalProperties.wetness, corner10.opticalProperties.wetness,
                            corner01.opticalProperties.wetness, corner11.opticalProperties.wetness);
+    output.opticalProperties.exposedBedrockStrata = stencil.blendFloat(
+        corner00.opticalProperties.exposedBedrockStrata, corner10.opticalProperties.exposedBedrockStrata,
+        corner01.opticalProperties.exposedBedrockStrata, corner11.opticalProperties.exposedBedrockStrata);
+    output.processPoint.soilThicknessMeters =
+        stencil.blendFloat(corner00.processPoint.soilThicknessMeters, corner10.processPoint.soilThicknessMeters,
+                           corner01.processPoint.soilThicknessMeters, corner11.processPoint.soilThicknessMeters);
     output.processPoint.budykoAridityIndex =
         stencil.blendFloat(corner00.processPoint.budykoAridityIndex, corner10.processPoint.budykoAridityIndex,
                            corner01.processPoint.budykoAridityIndex, corner11.processPoint.budykoAridityIndex);

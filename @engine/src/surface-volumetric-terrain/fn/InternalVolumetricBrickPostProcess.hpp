@@ -124,15 +124,18 @@ readFibonacciHemisphereRaysFloat() noexcept {
     const auto mixScalar = [](double lowerValue, double upperValue, double fraction) noexcept {
         return lowerValue + fraction * (upperValue - lowerValue);
     };
-    const double edge00 = mixScalar(readCoarseCorner(0U, 0U, 0U), readCoarseCorner(1U, 0U, 0U), fractionX);
-    const double edge10 = mixScalar(readCoarseCorner(0U, 1U, 0U), readCoarseCorner(1U, 1U, 0U), fractionX);
-    const double edge01 = mixScalar(readCoarseCorner(0U, 0U, 1U), readCoarseCorner(1U, 0U, 1U), fractionX);
-    const double edge11 = mixScalar(readCoarseCorner(0U, 1U, 1U), readCoarseCorner(1U, 1U, 1U), fractionX);
-    return mixScalar(mixScalar(edge00, edge10, fractionY), mixScalar(edge01, edge11, fractionY), fractionZ);
+    const double lowerFace =
+        mixScalar(mixScalar(readCoarseCorner(0U, 0U, 0U), readCoarseCorner(1U, 0U, 0U), fractionX),
+                  mixScalar(readCoarseCorner(0U, 1U, 0U), readCoarseCorner(1U, 1U, 0U), fractionX), fractionY);
+    const double upperFace =
+        mixScalar(mixScalar(readCoarseCorner(0U, 0U, 1U), readCoarseCorner(1U, 0U, 1U), fractionX),
+                  mixScalar(readCoarseCorner(0U, 1U, 1U), readCoarseCorner(1U, 1U, 1U), fractionX), fractionY);
+    return mixScalar(lowerFace, upperFace, fractionZ);
 }
 
-// Projects fine-LOD boundary vertices onto the 2h-strided coarse neighbor isosurface and appends a narrow inward
-// sealing flange along masked coarse edges to prevent cross-LOD sky pinholes on cliffs and overhangs.
+// Projects fine-LOD boundary vertices onto the 2h-strided coarse neighbor isosurface and appends a double-sided
+// tangent-plane lap + inward curtain skirt along masked coarse and perimeter edges to seal both the 0.5h horizontal
+// Dual-Contouring cell offset across 2:1 LOD transitions and vertical cliff elevation steps with zero sky pinholes.
 inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickKey& key,
                                                    const dualContouring::HermiteSampledGrid& sampledGrid,
                                                    VolumetricTerrainBrickMesh& brickMesh) {
@@ -140,33 +143,34 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         return;
     }
     const double spacingMeters = sampledGrid.specification.cellSpacingMeters;
-    const double boundaryBandMeters = 1.05 * spacingMeters;
+    const double lowSideBandMeters = 0.05 * spacingMeters;
+    const double highSideBandMeters = 1.05 * spacingMeters;
     const double maximumShiftMeters = 0.55 * spacingMeters;
     const double minimumEast = static_cast<double>(key.originEastMeters);
     const double maximumEast = minimumEast + static_cast<double>(key.brickEdgeMeters);
     const double minimumSouth = static_cast<double>(key.originSouthMeters);
     const double maximumSouth = minimumSouth + static_cast<double>(key.brickEdgeMeters);
 
-    const auto isOnCoarseBoundary = [&](const glm::vec3& positionChart) noexcept -> bool {
+    const auto computeOutwardBoundaryDirection = [&](const glm::vec3& positionChart) noexcept -> glm::vec2 {
         const double east = static_cast<double>(positionChart.x);
         const double south = static_cast<double>(positionChart.z);
-        return ((key.coarseEdgesMask & surfaceExplorer::westCoarseEdge) != 0U &&
-                east - minimumEast <= boundaryBandMeters) ||
-               ((key.coarseEdgesMask & surfaceExplorer::eastCoarseEdge) != 0U &&
-                maximumEast - east <= boundaryBandMeters) ||
-               ((key.coarseEdgesMask & surfaceExplorer::northCoarseEdge) != 0U &&
-                south - minimumSouth <= boundaryBandMeters) ||
-               ((key.coarseEdgesMask & surfaceExplorer::southCoarseEdge) != 0U &&
-                maximumSouth - south <= boundaryBandMeters);
+        const auto edgeFlag = [&](std::uint8_t bit, bool matched) noexcept {
+            return ((key.coarseEdgesMask & bit) != 0U && matched) ? 1.0f : 0.0f;
+        };
+        return {edgeFlag(surfaceExplorer::eastCoarseEdge, maximumEast - east <= highSideBandMeters) -
+                    edgeFlag(surfaceExplorer::westCoarseEdge, east - minimumEast <= lowSideBandMeters),
+                edgeFlag(surfaceExplorer::southCoarseEdge, maximumSouth - south <= highSideBandMeters) -
+                    edgeFlag(surfaceExplorer::northCoarseEdge, south - minimumSouth <= lowSideBandMeters)};
     };
 
-    std::vector<bool> onCoarseBoundary(brickMesh.vertices.size(), false);
+    std::vector<glm::vec2> boundaryOutwardDirections(brickMesh.vertices.size(), glm::vec2{0.0f, 0.0f});
     for (std::size_t vertexIndex = 0U; vertexIndex < brickMesh.vertices.size(); ++vertexIndex) {
         VolumetricTerrainVertex& vertex = brickMesh.vertices[vertexIndex];
-        if (!isOnCoarseBoundary(vertex.positionChartMeters)) {
+        const glm::vec2 outwardDirection = computeOutwardBoundaryDirection(vertex.positionChartMeters);
+        if (glm::dot(outwardDirection, outwardDirection) < 0.25f) {
             continue;
         }
-        onCoarseBoundary[vertexIndex] = true;
+        boundaryOutwardDirections[vertexIndex] = outwardDirection;
         glm::dvec3 projectedPosition = glm::dvec3(vertex.positionChartMeters);
         const glm::dvec3 normal = glm::dvec3(vertex.unitNormal);
         const double coarseDistance = sampleCoarseSubgridSignedDistanceMeters(sampledGrid, projectedPosition);
@@ -187,25 +191,52 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         }
     }
 
-    const float flangeDepthMeters = static_cast<float>(0.35 * spacingMeters);
+    const float overlapReachMeters = static_cast<float>(1.65 * spacingMeters);
+    const float maximumLapLengthMeters = static_cast<float>(2.60 * spacingMeters);
+    const float tuckInsetMeters = static_cast<float>(0.05 * spacingMeters);
+    const float curtainDepthMeters = std::max(static_cast<float>(1.15 * spacingMeters), 0.28f);
+    const auto buildLapVertex = [&](const VolumetricTerrainVertex& source, glm::vec2 outwardDirection) noexcept {
+        VolumetricTerrainVertex lap = source;
+        const glm::vec3 outwardHorizontal{outwardDirection.x, 0.0f, outwardDirection.y};
+        const glm::vec3 tangentStep =
+            outwardHorizontal - glm::dot(outwardHorizontal, source.unitNormal) * source.unitNormal;
+        const float horizontalTangentLength = std::hypot(tangentStep.x, tangentStep.z);
+        glm::vec3 displacement = horizontalTangentLength > 0.25f
+                                     ? (tangentStep * (overlapReachMeters / std::max(horizontalTangentLength, 0.55f)))
+                                     : (glm::normalize(outwardHorizontal) * overlapReachMeters);
+        const float displacementLength = glm::length(displacement);
+        if (displacementLength > maximumLapLengthMeters) {
+            displacement *= (maximumLapLengthMeters / displacementLength);
+        }
+        lap.positionChartMeters += displacement - tuckInsetMeters * source.unitNormal;
+        return lap;
+    };
+    const auto appendDoubleSidedQuad = [&](std::uint32_t firstIndex, std::uint32_t secondIndex,
+                                           std::uint32_t thirdIndex, std::uint32_t fourthIndex) {
+        brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
+                                         {firstIndex, fourthIndex, thirdIndex, firstIndex, thirdIndex, secondIndex,
+                                          firstIndex, thirdIndex, fourthIndex, firstIndex, secondIndex, thirdIndex});
+    };
+
     for (const auto& [edge, count] : directedEdgeCounts) {
-        if (count != 1U || !onCoarseBoundary[edge.first] || !onCoarseBoundary[edge.second]) {
+        if (count != 1U || directedEdgeCounts.contains({edge.second, edge.first})) {
             continue;
         }
-        if (directedEdgeCounts.contains({edge.second, edge.first})) {
+        const glm::vec2 firstOutward = boundaryOutwardDirections[edge.first];
+        const glm::vec2 secondOutward = boundaryOutwardDirections[edge.second];
+        if (glm::dot(firstOutward, firstOutward) < 0.25f || glm::dot(secondOutward, secondOutward) < 0.25f) {
             continue;
         }
-        VolumetricTerrainVertex firstTucked = brickMesh.vertices[edge.first];
-        VolumetricTerrainVertex secondTucked = brickMesh.vertices[edge.second];
-        firstTucked.positionChartMeters -= flangeDepthMeters * firstTucked.unitNormal;
-        secondTucked.positionChartMeters -= flangeDepthMeters * secondTucked.unitNormal;
-        const auto firstTuckedIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
-        brickMesh.vertices.push_back(firstTucked);
-        const auto secondTuckedIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
-        brickMesh.vertices.push_back(secondTucked);
-        brickMesh.triangleIndices.insert(
-            brickMesh.triangleIndices.end(),
-            {edge.first, firstTuckedIndex, secondTuckedIndex, edge.first, secondTuckedIndex, edge.second});
+        VolumetricTerrainVertex firstLap = buildLapVertex(brickMesh.vertices[edge.first], firstOutward);
+        VolumetricTerrainVertex secondLap = buildLapVertex(brickMesh.vertices[edge.second], secondOutward);
+        VolumetricTerrainVertex firstDrop = firstLap;
+        VolumetricTerrainVertex secondDrop = secondLap;
+        firstDrop.positionChartMeters -= curtainDepthMeters * firstDrop.unitNormal;
+        secondDrop.positionChartMeters -= curtainDepthMeters * secondDrop.unitNormal;
+        const auto baseIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
+        brickMesh.vertices.insert(brickMesh.vertices.end(), {firstLap, secondLap, firstDrop, secondDrop});
+        appendDoubleSidedQuad(edge.first, edge.second, baseIndex + 1U, baseIndex);
+        appendDoubleSidedQuad(baseIndex, baseIndex + 1U, baseIndex + 3U, baseIndex + 2U);
     }
 }
 

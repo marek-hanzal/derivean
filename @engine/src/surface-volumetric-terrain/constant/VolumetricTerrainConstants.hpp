@@ -63,11 +63,17 @@ inline constexpr std::uint8_t volumetricMatterMoltenVolcanicCrust = 12U;
 // Physical slope, angle-of-repose, stratigraphic sculpting, soil cracking, and cryosphere bounds
 // (Selby 1993; Roering, Kirchner & Dietrich 1999; Wiscombe & Warren 1980; Warren 1982; Kokaly et al. 2017;
 // docs/credits.md).
-inline constexpr double volumetricBedrockOverhangLowerSlope = 0.30;
-inline constexpr double volumetricBedrockOverhangUpperSlope = 0.72;
-inline constexpr double volumetricMaximumCaprockProtrusionMeters = 2.8;
-inline constexpr double volumetricMaximumShaleRecessionMeters = 2.4;
-inline constexpr double volumetricMaximumFractureCarveDepthMeters = 0.95;
+inline constexpr double volumetricBedrockOverhangLowerSlope = 0.42;
+inline constexpr double volumetricBedrockOverhangUpperSlope = 0.82;
+inline constexpr double volumetricBedrockOutcropLowerSlope = 0.36;
+inline constexpr double volumetricBedrockOutcropUpperSlope = 0.66;
+inline constexpr double volumetricMaximumCaprockProtrusionMeters = 2.95;
+inline constexpr double volumetricMaximumShaleRecessionMeters = 2.65;
+inline constexpr double volumetricMaximumFractureCarveDepthMeters = 0.90;
+inline constexpr double volumetricPositiveStrataEnvelopeInnerMeters = 1.05;
+inline constexpr double volumetricPositiveStrataEnvelopeOuterMeters = 2.95;
+inline constexpr double volumetricNegativeStrataEnvelopeInnerMeters = 1.05;
+inline constexpr double volumetricNegativeStrataEnvelopeOuterMeters = 3.05;
 
 inline constexpr double volumetricTalusReposeLowerGradient = 0.48;
 inline constexpr double volumetricTalusReposeUpperGradient = 0.90;
@@ -79,15 +85,17 @@ inline constexpr double volumetricSoilSheddingUpperSlope = 0.78;
 inline constexpr double volumetricClayCohesionCrackAridityLower = 0.45;
 inline constexpr double volumetricClayCohesionCrackAridityUpper = 1.65;
 inline constexpr double volumetricClayCohesionCrackSlopeCeiling = 0.55;
-inline constexpr double volumetricClayCrackCellWavelengthMeters = 11.0;
-inline constexpr double volumetricClayCrackHalfWidthMeters = 0.42;
+inline constexpr double volumetricClayCrackCellWavelengthMeters = 6.8;
+inline constexpr double volumetricClayCrackHalfWidthMeters = 0.24;
 
 inline constexpr double volumetricSnowReposeAngleDegrees = 42.0;
 inline constexpr double volumetricSnowReposeMinimumUpwardNormal = 0.7431448254773942; // cos(42 deg)
-inline constexpr double volumetricSnowSheddingLowerUpwardNormal = 0.66;
-inline constexpr double volumetricSnowSheddingUpperUpwardNormal = 0.80;
+inline constexpr double volumetricSnowSheddingLowerUpwardNormal = 0.64;
+inline constexpr double volumetricSnowSheddingUpperUpwardNormal = 0.86;
 inline constexpr double volumetricSnowMinimumThicknessMeters = 0.05;
 inline constexpr double volumetricSnowMaximumThicknessMeters = 0.85;
+inline constexpr double volumetricGlacierSheddingLowerSlope = 0.42;
+inline constexpr double volumetricGlacierSheddingUpperSlope = 0.95;
 inline constexpr double volumetricGlacialIceMinimumThicknessMeters = 0.35;
 inline constexpr double volumetricGlacialIceMaximumThicknessMeters = 2.60;
 inline constexpr double volumetricCryosphereWarmCutoffKelvin = 278.5;

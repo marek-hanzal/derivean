@@ -23,9 +23,11 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     using namespace surfaceExplorer;
     const detail::VolumetricTerrainLayerBreakdown layers =
         detail::evaluatePreparedVolumetricLayers(prepared, pointChartMeters, true, strataTable);
+    const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     const std::uint8_t bedrockClass = detail::resolveBedrockMatterClass(column, layers.bedResistance);
     const glm::vec3 bedrockAlbedo = detail::computeStratifiedBedrockAlbedoRgb(
-        column, bedrockClass, layers.bedResistance, layers.stratigraphicBandPhase, layers.fractureCarveWeight);
+        column, bedrockClass, layers.bedResistance, layers.stratigraphicBandPhase, layers.fractureCarveWeight,
+        horizontalSlope);
 
     VolumetricTerrainMatterSample sample{};
     sample.signedDistanceMeters = layers.signedDistanceMeters;
@@ -50,14 +52,27 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
 
     const double upwardNormal = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
     const bool aboveSnowRepose = upwardNormal >= volumetricSnowReposeMinimumUpwardNormal;
+    const double macroPatchVariation = detail::evaluateScaledVolumetricGradientNoise(
+        {pointChartMeters.x, 0.0, pointChartMeters.z}, 28.0, prepared.planetSeed ^ 0x510E527FADE682D1ULL);
+    const double mediumPatchVariation = detail::evaluateScaledVolumetricGradientNoise(
+        {pointChartMeters.x + 11.7, 0.0, pointChartMeters.z - 8.3}, 9.5, prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
+    const auto modulateOrganicCover = [&](double baseDrive, double amplitude) noexcept {
+        const double window = simulation::math::evaluateSmoothStep(0.03, 0.22, baseDrive) *
+                              (1.0 - simulation::math::evaluateSmoothStep(0.84, 0.99, baseDrive));
+        return std::clamp(baseDrive + (0.65 * macroPatchVariation + 0.35 * mediumPatchVariation) * amplitude * window,
+                          0.0, 1.0);
+    };
 
     const bool inGlacierVolume =
         column.consolidatedSeaIce ||
-        (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= column.solidBedElevationMeters - 0.15);
+        (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= column.solidBedElevationMeters - 0.15) ||
+        (column.glacialBlueIceThicknessMeters > 0.05 && column.layerStack.glacialBlueIceFraction > 0.45f &&
+         pointChartMeters.y >= column.solidBedElevationMeters - 0.15);
     if (inGlacierVolume) {
-        const bool snowCappedGlacierTop = aboveSnowRepose && layers.snowLayerThicknessMeters > 0.03 &&
-                                          column.layerStack.glacialBlueIceFraction < 0.55f &&
-                                          layers.glacierCrevasseFraction < 0.20;
+        const bool snowCappedGlacierTop =
+            aboveSnowRepose &&
+            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f) &&
+            column.layerStack.glacialBlueIceFraction < 0.55f && layers.glacierCrevasseFraction < 0.20;
         if (snowCappedGlacierTop) {
             sample.primaryMatterClass = volumetricMatterSnowFirn;
             sample.secondaryMatterClass = volumetricMatterGlacialBlueIce;
@@ -78,8 +93,12 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         return sample;
     }
 
-    if (layers.snowLayerThicknessMeters > 0.025 && aboveSnowRepose &&
-        layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) {
+    const bool hasSnowBlanketMaterial =
+        (layers.snowLayerThicknessMeters > 0.025 &&
+         layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) ||
+        (column.snowBlanketThicknessMeters > 0.025 && column.layerStack.snowBlanketFraction > 0.46f &&
+         pointChartMeters.y >= column.solidBedElevationMeters - 0.20);
+    if (hasSnowBlanketMaterial && aboveSnowRepose) {
         sample.primaryMatterClass = volumetricMatterSnowFirn;
         sample.secondaryMatterClass = bedrockClass;
         const float edgeTaper = static_cast<float>(simulation::math::evaluateSmoothStep(
@@ -91,26 +110,59 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         return sample;
     }
 
-    if (layers.effectiveSoilThicknessMeters > 0.06) {
-        const double relativeDepth = layers.depthBelowSoilTopMeters / layers.effectiveSoilThicknessMeters;
+    const double exposedBedrockShare = std::clamp<double>(column.opticalProperties.exposedBedrockStrata, 0.0, 1.0);
+    const double vegetationSlopeRetention = 1.0 - simulation::math::evaluateSmoothStep(0.48, 0.72, horizontalSlope);
+    const double vegetationDrive =
+        modulateOrganicCover(static_cast<double>(column.layerStack.vegetationCoverFraction) *
+                                 (1.0 - 0.75 * exposedBedrockShare) * vegetationSlopeRetention,
+                             0.24);
+    if (column.layerStack.vegetationRegime != surfaceVegetationRegimeNone && vegetationDrive > 0.42 &&
+        upwardNormal > 0.52 && layers.crackCarveFraction < 0.18 &&
+        pointChartMeters.y >= column.solidBedElevationMeters - 0.45) {
+        const float edgeBlend = static_cast<float>(simulation::math::evaluateSmoothStep(0.42, 0.62, vegetationDrive));
+        const glm::vec3 turfAlbedo =
+            detail::resolveSoilMantleAlbedoRgb(column, volumetricMatterOrganicTurfMoss, macroPatchVariation);
+        sample.primaryMatterClass = volumetricMatterOrganicTurfMoss;
+        sample.secondaryMatterClass = bedrockClass;
+        sample.secondaryMatterBlend = std::clamp(1.0f - edgeBlend, 0.0f, 0.48f);
+        sample.mineralogyAlbedoRgb = glm::mix(bedrockAlbedo, turfAlbedo, 0.55f + 0.45f * edgeBlend);
+        sample.roughness = vegetationGroundcoverRoughness;
+        return sample;
+    }
+
+    const double soilSlopeRetention = 1.0 - simulation::math::evaluateSmoothStep(0.55, 0.85, horizontalSlope);
+    const double soilCoverDrive = modulateOrganicCover(static_cast<double>(column.layerStack.soilCoverFraction) *
+                                                           (1.0 - 0.65 * exposedBedrockShare) * soilSlopeRetention,
+                                                       0.24);
+    const bool hasDeepSimulationSoil = layers.effectiveSoilThicknessMeters > 0.18;
+    const bool hasSurficialSoilCover =
+        (column.layerStack.soilRegime != surfaceSoilRegimeNone && soilCoverDrive > 0.42) || hasDeepSimulationSoil;
+    if (hasSurficialSoilCover) {
+        const double denominatorThickness = std::max(layers.effectiveSoilThicknessMeters, 0.35);
+        const double relativeDepth = layers.depthBelowSoilTopMeters / denominatorThickness;
         const bool insideDeepCrackOrBedrockFloor =
             layers.crackCarveFraction >= 0.52 || relativeDepth >= 0.80 || upwardNormal < 0.45;
         if (!insideDeepCrackOrBedrockFloor) {
             std::uint8_t soilClass = volumetricMatterSoilClayLoam;
-            if (column.layerStack.vegetationCoverFraction > 0.35f && layers.crackCarveFraction < 0.15) {
-                soilClass = volumetricMatterOrganicTurfMoss;
-            } else if (column.layerStack.soilRegime == surfaceSoilRegimeAeolianBeachSand ||
-                       column.processPoint.sandAccumulationPotential > 0.55f) {
+            if (column.layerStack.soilRegime == surfaceSoilRegimeAeolianBeachSand ||
+                column.processPoint.sandAccumulationPotential > 0.55f) {
                 soilClass = volumetricMatterSandAeolian;
             }
-            const glm::vec3 mantleAlbedo = detail::resolveSoilMantleAlbedoRgb(column, soilClass);
+            const glm::vec3 mantleAlbedo = detail::resolveSoilMantleAlbedoRgb(column, soilClass, macroPatchVariation);
+            const float horizontalEdgeBlend =
+                hasDeepSimulationSoil
+                    ? 1.0f
+                    : static_cast<float>(simulation::math::evaluateSmoothStep(0.42, 0.62, soilCoverDrive));
+            const glm::vec3 blendedMantleAlbedo =
+                glm::mix(bedrockAlbedo, mantleAlbedo, 0.35f + 0.65f * horizontalEdgeBlend);
             const float crackEdgeDarken = static_cast<float>(std::clamp(layers.crackCarveFraction * 1.4, 0.0, 0.75));
             sample.primaryMatterClass = soilClass;
             sample.secondaryMatterClass = bedrockClass;
-            sample.secondaryMatterBlend = std::clamp(static_cast<float>(relativeDepth * 0.55), 0.0f, 0.65f);
-            sample.mineralogyAlbedoRgb = glm::mix(mantleAlbedo, volumetricDarkCrackClayWallAlbedoRgb, crackEdgeDarken);
-            sample.roughness = soilClass == volumetricMatterOrganicTurfMoss ? vegetationGroundcoverRoughness
-                                                                            : organicHumusSoilRoughness;
+            sample.secondaryMatterBlend =
+                std::clamp(std::max(static_cast<float>(relativeDepth * 0.55), 1.0f - horizontalEdgeBlend), 0.0f, 0.65f);
+            sample.mineralogyAlbedoRgb =
+                glm::mix(blendedMantleAlbedo, volumetricDarkCrackClayWallAlbedoRgb, crackEdgeDarken);
+            sample.roughness = organicHumusSoilRoughness;
             return sample;
         }
         if (layers.crackCarveFraction > 0.25 && relativeDepth < 0.92) {

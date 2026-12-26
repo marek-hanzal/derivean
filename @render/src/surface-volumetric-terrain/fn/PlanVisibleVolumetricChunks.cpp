@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <tuple>
 #include <unordered_set>
 
 namespace derivean::render::world {
@@ -54,12 +55,8 @@ namespace {
         const VolumetricTerrainColumnContext sample =
             sampleVolumetricTerrainColumn(explorer, planetary, planetRadiusMeters, probePoint, observerChartMeters,
                                           triangleHintInOut, voxelSpacingMeters);
-        if (sample.hasWater) {
-            entry.hasWater = true;
-        }
-        if (sample.consolidatedSeaIce) {
-            entry.hasConsolidatedSeaIce = true;
-        }
+        entry.hasWater = entry.hasWater || sample.hasWater;
+        entry.hasConsolidatedSeaIce = entry.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
         minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
         maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
         maximumSlopeObserved = std::max(maximumSlopeObserved, sample.macroSlopeMagnitude);
@@ -69,12 +66,10 @@ namespace {
     }
 
     const double interiorReliefPaddingMeters = 0.12 * edgeDouble * std::min(maximumSlopeObserved, 1.5);
-    const double minimumEnvelopeMeters =
-        minimumBedMeters - volumetricMaximumUndercutMarginMeters - interiorReliefPaddingMeters;
-    const double maximumEnvelopeMeters =
-        maximumBedMeters + volumetricMaximumOverhangAndSnowMarginMeters + interiorReliefPaddingMeters;
-    entry.minimumSlabIndex = static_cast<std::int64_t>(std::floor(minimumEnvelopeMeters / edgeDouble));
-    entry.maximumSlabIndex = static_cast<std::int64_t>(std::floor(maximumEnvelopeMeters / edgeDouble));
+    entry.minimumSlabIndex = static_cast<std::int64_t>(std::floor(
+        (minimumBedMeters - volumetricMaximumUndercutMarginMeters - interiorReliefPaddingMeters) / edgeDouble));
+    entry.maximumSlabIndex = static_cast<std::int64_t>(std::floor(
+        (maximumBedMeters + volumetricMaximumOverhangAndSnowMarginMeters + interiorReliefPaddingMeters) / edgeDouble));
     entry.valid = entry.minimumSlabIndex <= entry.maximumSlabIndex;
     return entry;
 }
@@ -110,7 +105,19 @@ void planVisibleVolumetricTerrainBricks(
     const auto maximumWaterBrickEdge = static_cast<std::int32_t>(maximumTranslucentWaterChunkMeters);
 
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    plannedChunksOut.reserve(candidateStaticChunks.size());
+
+    struct AcceptedChunkPlan {
+        SurfaceChunkBoundsKey boundsKey{};
+        double distanceFromObserverMeters = 0.0;
+        std::int64_t minimumSlabIndex = 0;
+        std::int64_t maximumSlabIndex = 0;
+        std::uint8_t coarseEdgesMask = 0U;
+    };
+
+    std::vector<AcceptedChunkPlan> acceptedChunks;
+    acceptedChunks.reserve(candidateStaticChunks.size());
+    std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> acceptedBoundsSet;
+    acceptedBoundsSet.reserve(candidateStaticChunks.size() * 2U);
 
     for (const glm::vec4& chunkHeader : candidateStaticChunks) {
         const auto edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z));
@@ -160,19 +167,60 @@ void planVisibleVolumetricTerrainBricks(
 
         const auto coarseEdgesMask =
             static_cast<std::uint8_t>(static_cast<unsigned>(std::lround(chunkHeader.w)) & 0x0FU);
-        PlannedVolumetricStaticChunk plannedChunk{
-            .chunkBoundsKey = boundsKey,
+        acceptedChunks.push_back(AcceptedChunkPlan{
+            .boundsKey = boundsKey,
             .distanceFromObserverMeters = radialDistanceMeters,
-        };
-        plannedChunk.brickKeys.reserve(static_cast<std::size_t>(entry.maximumSlabIndex - entry.minimumSlabIndex + 1));
-        for (std::int64_t slabIndex = entry.minimumSlabIndex; slabIndex <= entry.maximumSlabIndex; ++slabIndex) {
-            plannedChunk.brickKeys.push_back(VolumetricTerrainBrickKey{
-                .originEastMeters = westMeters,
-                .originElevationMeters = static_cast<std::int32_t>(slabIndex * edgeMeters),
-                .originSouthMeters = northMeters,
-                .brickEdgeMeters = static_cast<std::uint32_t>(edgeMeters),
-                .coarseEdgesMask = coarseEdgesMask,
-            });
+            .minimumSlabIndex = entry.minimumSlabIndex,
+            .maximumSlabIndex = entry.maximumSlabIndex,
+            .coarseEdgesMask = coarseEdgesMask,
+        });
+        acceptedBoundsSet.insert(boundsKey);
+    }
+
+    // Seal every side bordering a coarser volumetric brick OR any heightfield chunk (512 m cutoff, coastal water,
+    // sea ice, or live craters) without disturbing interior same-LOD or finer-neighbor volumetric boundaries.
+    const auto hasSameOrFinerNeighbor = [&](const SurfaceChunkBoundsKey& bounds, std::int32_t stepEast,
+                                            std::int32_t stepSouth) noexcept -> bool {
+        const std::int32_t edge = bounds.edgeMeters;
+        if (acceptedBoundsSet.contains(
+                {bounds.westMeters + stepEast * edge, bounds.northMeters + stepSouth * edge, edge})) {
+            return true;
+        }
+        if (edge <= static_cast<std::int32_t>(volumetricMinimumBrickEdgeMeters)) {
+            return false;
+        }
+        const std::int32_t half = edge / 2;
+        if (stepEast != 0) {
+            const std::int32_t neighborWest = stepEast < 0 ? (bounds.westMeters - half) : (bounds.westMeters + edge);
+            return acceptedBoundsSet.contains({neighborWest, bounds.northMeters, half}) &&
+                   acceptedBoundsSet.contains({neighborWest, bounds.northMeters + half, half});
+        }
+        const std::int32_t neighborNorth = stepSouth < 0 ? (bounds.northMeters - half) : (bounds.northMeters + edge);
+        return acceptedBoundsSet.contains({bounds.westMeters, neighborNorth, half}) &&
+               acceptedBoundsSet.contains({bounds.westMeters + half, neighborNorth, half});
+    };
+    constexpr std::array<std::tuple<std::uint8_t, std::int32_t, std::int32_t>, 4U> cardinalSides{{
+        {engine::surfaceExplorer::westCoarseEdge, -1, 0},
+        {engine::surfaceExplorer::eastCoarseEdge, 1, 0},
+        {engine::surfaceExplorer::northCoarseEdge, 0, -1},
+        {engine::surfaceExplorer::southCoarseEdge, 0, 1},
+    }};
+    plannedChunksOut.reserve(acceptedChunks.size());
+    for (AcceptedChunkPlan& accepted : acceptedChunks) {
+        const auto& bounds = accepted.boundsKey;
+        std::uint8_t resolvedMask = accepted.coarseEdgesMask;
+        for (const auto& [edgeBit, stepEast, stepSouth] : cardinalSides) {
+            if ((resolvedMask & edgeBit) == 0U && !hasSameOrFinerNeighbor(bounds, stepEast, stepSouth)) {
+                resolvedMask |= edgeBit;
+            }
+        }
+        PlannedVolumetricStaticChunk plannedChunk{bounds, accepted.distanceFromObserverMeters, {}};
+        plannedChunk.brickKeys.reserve(
+            static_cast<std::size_t>(accepted.maximumSlabIndex - accepted.minimumSlabIndex + 1));
+        for (std::int64_t slabIndex = accepted.minimumSlabIndex; slabIndex <= accepted.maximumSlabIndex; ++slabIndex) {
+            plannedChunk.brickKeys.push_back(
+                {bounds.westMeters, static_cast<std::int32_t>(slabIndex * bounds.edgeMeters), bounds.northMeters,
+                 static_cast<std::uint32_t>(bounds.edgeMeters), resolvedMask});
         }
         plannedChunksOut.push_back(std::move(plannedChunk));
     }

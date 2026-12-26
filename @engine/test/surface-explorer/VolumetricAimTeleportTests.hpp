@@ -118,8 +118,8 @@ namespace derivean::engine::test {
                                                          .baseElevationMeters = 120.0,
                                                          .eastSlopeGradient = 0.22,
                                                          .soilThicknessMeters = 1.15f,
-                                                         .budykoAridityIndex = 1.45f,
-                                                         .runoffDischargeCubicMetersPerSecond = 3.0f,
+                                                         .budykoAridityIndex = 0.65f,
+                                                         .runoffDischargeCubicMetersPerSecond = 0.4f,
                                                      });
     const SurfaceRelief plateauRelief{.planetaryCells = plateauPlanetary, .baseRevision = 2U, .revision = 2U};
 

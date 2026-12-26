@@ -19,10 +19,53 @@ inline constexpr std::size_t volumetricStrataTableMaximumEntries = 256U;
 
 struct StratigraphicTableEntry {
     float rawWave = 0.0f;
-    float shelfWave = 0.0f;
     float laminaWave = 0.0f;
-    float combinedDerivative = 0.0f;
+    float rawDerivative = 0.0f;
 };
+
+// Aperiodic alternating resistant-caprock / weak-shale formation sequence with irregular variable bed thickness
+// (monotonic thickness warp + per-bed resistance hash) and exact analytical vertical derivative: avoids periodic
+// horizontal contour staircases while guaranteeing real caprock overhangs and flat walkable rock benches on cliffs.
+[[nodiscard]] inline StratigraphicWaveSample evaluateAlternatingFormationWaveWithDerivative(
+    double coordinateMeters, double meanBedMeters, double stepGain, std::uint64_t seed) noexcept {
+    const double safeBed = std::max(meanBedMeters, 0.5);
+    const StratigraphicWaveSample warp =
+        evaluateStratigraphicWaveWithDerivative(coordinateMeters, 2.6 * safeBed, seed ^ 0x9E3779B97F4A7C15ULL, 1.0);
+    const double warpScale = 0.34 * safeBed;
+    const double warpedCoordinate = coordinateMeters + warpScale * warp.value;
+    const double warpedSlope = std::max(0.25, 1.0 + warpScale * warp.derivativePerMeter);
+    const double inverseBed = 1.0 / safeBed;
+    const double scaled = warpedCoordinate * inverseBed;
+    const double floorCoordinate = std::floor(scaled);
+    const double localFraction = scaled - floorCoordinate;
+    const auto baseLayerIndex = static_cast<std::int64_t>(floorCoordinate);
+    const auto bedValue = [&](std::int64_t layerIndex) noexcept {
+        const double polarity = (layerIndex & 1LL) == 0LL ? 1.0 : -1.0;
+        const double strength =
+            0.58 + 0.42 * std::abs(surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(layerIndex, seed));
+        return polarity * strength;
+    };
+    const double lowerValue = bedValue(baseLayerIndex);
+    const double upperValue = bedValue(baseLayerIndex + 1LL);
+    const SteppedQuinticTransition transition = evaluateSteppedQuinticTransition(localFraction, stepGain);
+    const double delta = upperValue - lowerValue;
+    return StratigraphicWaveSample{
+        .value = lowerValue + transition.value * delta,
+        .derivativePerMeter = delta * transition.derivative * inverseBed * warpedSlope,
+    };
+}
+
+// Aperiodic nonlinear caprock-bench transfer: sharpens competent caprock overhangs and recessed shale alcoves
+// without introducing any fixed-period horizontal contour staircase wave.
+[[nodiscard]] inline double shapeAperiodicStratigraphicWave(double biasedWave) noexcept {
+    const double clamped = std::clamp(biasedWave, -1.25, 1.25);
+    return std::clamp(clamped + 0.34 * (clamped * clamped * clamped - 0.35 * clamped), -1.25, 1.25);
+}
+
+[[nodiscard]] inline double shapeAperiodicStratigraphicSlope(double biasedWave, double rawDerivative) noexcept {
+    const double clamped = std::clamp(biasedWave, -1.25, 1.25);
+    return rawDerivative * (1.0 + 0.34 * (3.0 * clamped * clamped - 0.35));
+}
 
 // Global 0.125 m-snapped 1D stratigraphic profile table built once per brick (~100 entries, ~2 us).
 // Because sample coordinates are snapped to exact power-of-two global multiples of 0.125 m, adjacent horizontal and
@@ -48,34 +91,22 @@ struct StratigraphicWaveTable {
         }
         baseGridIndex = startIndex;
         entryCount = requiredEntries;
-        constexpr double shelfFrequency = (2.0 * std::numbers::pi) / 3.4;
-        constexpr double cosineHalf = 0.8775825618903728;
-        constexpr double sineHalf = 0.4794255386042030;
         for (std::size_t slot = 0U; slot < requiredEntries; ++slot) {
             const double coordinate =
                 static_cast<double>(startIndex + static_cast<std::int64_t>(slot)) * volumetricStrataTableStepMeters;
-            const StratigraphicWaveSample majorWave =
-                evaluateStratigraphicWaveWithDerivative(coordinate, 9.5, planetSeed ^ 0x4A19C3E7B5D20111ULL);
+            const StratigraphicWaveSample majorWave = evaluateAlternatingFormationWaveWithDerivative(
+                coordinate, 3.8, 3.0, planetSeed ^ 0x4A19C3E7B5D20111ULL);
             const StratigraphicWaveSample mediumWave =
-                evaluateStratigraphicWaveWithDerivative(coordinate, 3.2, planetSeed ^ 0x8F2B6D14E39A0222ULL);
+                evaluateStratigraphicWaveWithDerivative(coordinate, 7.6, planetSeed ^ 0x8F2B6D14E39A0222ULL, 1.6);
             const StratigraphicWaveSample laminaWave =
-                evaluateStratigraphicWaveWithDerivative(coordinate, 1.05, planetSeed ^ 0xC5E17A89043F0333ULL);
-            const double rawWave = 0.48 * majorWave.value + 0.36 * mediumWave.value + 0.16 * laminaWave.value;
-            const double rawDerivative = 0.48 * majorWave.derivativePerMeter + 0.36 * mediumWave.derivativePerMeter +
-                                         0.16 * laminaWave.derivativePerMeter;
-            const double warpedPhase = coordinate * shelfFrequency + 1.35 * majorWave.value;
-            const double sinePhase = fastVolumetricSineRadians(warpedPhase);
-            const double cosinePhase = fastVolumetricCosineRadians(warpedPhase);
-            const double sineDouble = 2.0 * sinePhase * cosinePhase;
-            const double cosineDouble = cosinePhase * cosinePhase - sinePhase * sinePhase;
-            const double shelfWave = sinePhase + 0.28 * (sineDouble * cosineHalf - cosineDouble * sineHalf);
-            const double shelfDerivative = (cosinePhase + 0.56 * (cosineDouble * cosineHalf + sineDouble * sineHalf)) *
-                                           (shelfFrequency + 1.35 * majorWave.derivativePerMeter);
+                evaluateStratigraphicWaveWithDerivative(coordinate, 1.8, planetSeed ^ 0xC5E17A89043F0333ULL, 1.0);
+            const double rawWave = 0.58 * majorWave.value + 0.30 * mediumWave.value + 0.12 * laminaWave.value;
+            const double rawDerivative = 0.58 * majorWave.derivativePerMeter + 0.30 * mediumWave.derivativePerMeter +
+                                         0.12 * laminaWave.derivativePerMeter;
             entries[slot] = StratigraphicTableEntry{
                 .rawWave = static_cast<float>(rawWave),
-                .shelfWave = static_cast<float>(shelfWave),
                 .laminaWave = static_cast<float>(laminaWave.value),
-                .combinedDerivative = static_cast<float>(0.55 * rawDerivative + 0.45 * shelfDerivative),
+                .rawDerivative = static_cast<float>(rawDerivative),
             };
         }
         valid = true;
@@ -90,10 +121,8 @@ struct StratigraphicWaveTable {
         const StratigraphicTableEntry& upper = entries[lowerIndex + 1U];
         return StratigraphicTableEntry{
             .rawWave = lower.rawWave + fraction * (upper.rawWave - lower.rawWave),
-            .shelfWave = lower.shelfWave + fraction * (upper.shelfWave - lower.shelfWave),
             .laminaWave = lower.laminaWave + fraction * (upper.laminaWave - lower.laminaWave),
-            .combinedDerivative =
-                lower.combinedDerivative + fraction * (upper.combinedDerivative - lower.combinedDerivative),
+            .rawDerivative = lower.rawDerivative + fraction * (upper.rawDerivative - lower.rawDerivative),
         };
     }
 
@@ -106,8 +135,7 @@ struct StratigraphicWaveTable {
         const StratigraphicTableEntry& upper = entries[lowerIndex + 1U];
         const double rawWave =
             static_cast<double>(lower.rawWave + fraction * (upper.rawWave - lower.rawWave)) + compositionBias;
-        const double shelfWave = static_cast<double>(lower.shelfWave + fraction * (upper.shelfWave - lower.shelfWave));
-        return std::clamp(0.55 * rawWave + 0.45 * shelfWave, -1.25, 1.25);
+        return shapeAperiodicStratigraphicWave(rawWave);
     }
 };
 

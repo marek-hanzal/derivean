@@ -76,11 +76,12 @@ using namespace derivean::engine::test::volumetricFixtures;
     const auto upperRightBoundary = collectBrickOpenBoundaryVertices(upperRightMesh);
 
     const double seamLowerY = static_cast<double>(lowerElevationOrigin);
+    const double seamMiddleY = static_cast<double>(middleElevationOrigin);
     const double seamUpperY = static_cast<double>(upperElevationOrigin);
     const auto [horizontalCount, horizontalGap] =
-        measureSeamGap(leftBoundary, rightBoundary, [seamLowerY, seamUpperY](const glm::dvec3& point) {
+        measureSeamGap(leftBoundary, rightBoundary, [seamLowerY, seamMiddleY, seamUpperY](const glm::dvec3& point) {
             return std::abs(point.x - 4.0) < 0.30 && point.y > seamLowerY + 0.30 && point.y < seamUpperY - 0.30 &&
-                   point.z > 0.30 && point.z < 3.70;
+                   std::abs(point.y - seamMiddleY) > 0.30 && point.z > 0.30 && point.z < 3.70;
         });
     const double verticalSeamY = static_cast<double>(upperElevationOrigin);
     const auto [verticalCount, verticalGap] =

@@ -130,13 +130,20 @@ struct OverhangColumnProbe {
             }
             previousDistance = currentDistance;
         }
-        if (crossings.size() >= 3U && enteringAir[0U] && !enteringAir[1U] && enteringAir[2U]) {
-            probeOut.chartMeters = chartMeters;
-            probeOut.lowerFloorMeters = crossings[0U];
-            probeOut.ceilingMeters = crossings[1U];
-            probeOut.upperCaprockTopMeters = crossings[2U];
-            probeOut.found = true;
-            return true;
+        for (std::size_t crossingIndex = 0U; crossingIndex + 2U < crossings.size(); ++crossingIndex) {
+            if (!enteringAir[crossingIndex] || enteringAir[crossingIndex + 1U] || !enteringAir[crossingIndex + 2U]) {
+                continue;
+            }
+            const double cavityHeight = crossings[crossingIndex + 1U] - crossings[crossingIndex];
+            const double caprockThickness = crossings[crossingIndex + 2U] - crossings[crossingIndex + 1U];
+            if (cavityHeight >= 1.95 && cavityHeight <= 2.95 && caprockThickness >= 0.35) {
+                probeOut.chartMeters = chartMeters;
+                probeOut.lowerFloorMeters = crossings[crossingIndex];
+                probeOut.ceilingMeters = crossings[crossingIndex + 1U];
+                probeOut.upperCaprockTopMeters = crossings.back();
+                probeOut.found = true;
+                return true;
+            }
         }
         return false;
     };
@@ -144,8 +151,8 @@ struct OverhangColumnProbe {
     OverhangColumnProbe bestProbe{};
     double bestScore = -1.0e9;
     double largestObservedCavityMeters = 0.0;
-    for (std::int32_t originSouth : {-4, 0, 4, 8}) {
-        for (std::int32_t originEast : {-4, 0, 4, 8}) {
+    for (std::int32_t originSouth : {-8, -4, 0, 4, 8}) {
+        for (std::int32_t originEast : {-8, -4, 0, 4, 8, 12}) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
                 explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U, {0.0, 0.0});
             for (int localSouth = 1; localSouth <= 7; ++localSouth) {
@@ -159,16 +166,48 @@ struct OverhangColumnProbe {
                     }
                     const double cavityHeightMeters = probe.ceilingMeters - probe.lowerFloorMeters;
                     largestObservedCavityMeters = std::max(largestObservedCavityMeters, cavityHeightMeters);
-                    if (cavityHeightMeters < 1.88 || cavityHeightMeters > 4.50 ||
+                    if (cavityHeightMeters < 1.95 || cavityHeightMeters > 4.50 ||
                         probe.upperCaprockTopMeters - probe.ceilingMeters < 0.35) {
                         continue;
                     }
                     OverhangColumnProbe southNeighbor{};
                     if (!probeColumnInGrid(grid, {candidate.x, candidate.y + 0.5}, southNeighbor) ||
-                        southNeighbor.ceilingMeters - southNeighbor.lowerFloorMeters < 1.80) {
+                        southNeighbor.ceilingMeters - southNeighbor.lowerFloorMeters < 1.85) {
                         continue;
                     }
-                    const double score = cavityHeightMeters;
+                    const auto sampleSignedDistance = [&](double eastMeters, double elevationMeters,
+                                                          double southMeters) noexcept {
+                        const VolumetricTerrainColumnContext sampleColumn =
+                            interpolateVolumetricTerrainColumn(grid, {eastMeters, southMeters});
+                        return evaluateVolumetricTerrainSignedDistanceMeters(
+                            sampleColumn, {eastMeters, elevationMeters, southMeters});
+                    };
+                    const double waistClearanceMeters =
+                        sampleSignedDistance(candidate.x, probe.lowerFloorMeters + 0.85, candidate.y);
+                    const double headClearanceMeters =
+                        sampleSignedDistance(candidate.x, probe.lowerFloorMeters + 1.45, candidate.y);
+                    if (waistClearanceMeters < 0.02 || headClearanceMeters < 0.02) {
+                        continue;
+                    }
+                    const auto sampleFloorNormalY = [&](double sampleEastMeters,
+                                                        double sampleElevationMeters) noexcept {
+                        constexpr double step = 0.08;
+                        const glm::dvec3 floorGradient{
+                            sampleSignedDistance(sampleEastMeters + step, sampleElevationMeters, candidate.y) -
+                                sampleSignedDistance(sampleEastMeters - step, sampleElevationMeters, candidate.y),
+                            sampleSignedDistance(sampleEastMeters, sampleElevationMeters + step, candidate.y) -
+                                sampleSignedDistance(sampleEastMeters, sampleElevationMeters - step, candidate.y),
+                            sampleSignedDistance(sampleEastMeters, sampleElevationMeters, candidate.y + step) -
+                                sampleSignedDistance(sampleEastMeters, sampleElevationMeters, candidate.y - step),
+                        };
+                        const double gradientLength = glm::length(floorGradient);
+                        return gradientLength > 1.0e-8 ? (floorGradient.y / gradientLength) : 0.0;
+                    };
+                    const double centerFloorNormalY = sampleFloorNormalY(candidate.x, probe.lowerFloorMeters);
+                    const double uphillRimClearance =
+                        sampleSignedDistance(candidate.x + 0.32, probe.lowerFloorMeters + 0.14, candidate.y);
+                    const double score =
+                        8.0 * centerFloorNormalY + 4.0 * uphillRimClearance + 2.0 * waistClearanceMeters;
                     if (score > bestScore) {
                         bestScore = score;
                         bestProbe = probe;

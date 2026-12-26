@@ -74,10 +74,36 @@ struct StratigraphicWaveSample {
     return std::clamp(1.0 - quinticFade, 0.0, 1.0);
 }
 
-// Non-periodic globally C2 1D quintic stratigraphic bed wave in [-1, 1] with exact analytical vertical derivative.
+struct SteppedQuinticTransition {
+    double value = 0.0;
+    double derivative = 0.0;
+};
+
+[[nodiscard]] inline SteppedQuinticTransition evaluateSteppedQuinticTransition(double localFraction,
+                                                                               double stepGain) noexcept {
+    const double safeGain = std::max(stepGain, 1.0);
+    const double shifted = (localFraction - 0.5) * safeGain + 0.5;
+    const double ramp = std::clamp(shifted, 0.0, 1.0);
+    const double steppedFade = ramp * ramp * ramp * (ramp * (ramp * 6.0 - 15.0) + 10.0);
+    const double smoothFade =
+        localFraction * localFraction * localFraction * (localFraction * (localFraction * 6.0 - 15.0) + 10.0);
+    const double steppedDerivative =
+        (shifted > 0.0 && shifted < 1.0) ? (30.0 * ramp * ramp * (ramp - 1.0) * (ramp - 1.0) * safeGain) : 0.0;
+    const double smoothDerivative =
+        30.0 * localFraction * localFraction * (localFraction - 1.0) * (localFraction - 1.0);
+    return SteppedQuinticTransition{
+        .value = 0.85 * steppedFade + 0.15 * smoothFade,
+        .derivative = 0.85 * steppedDerivative + 0.15 * smoothDerivative,
+    };
+}
+
+// Non-periodic globally C2 1D stepped stratigraphic formation wave in [-1, 1] with exact analytical vertical
+// derivative: produces tall massive sandstone/limestone cliff faces separated by crisp irregular bedding contacts (zero
+// periodic horizontal contour-line repetition).
 [[nodiscard]] inline StratigraphicWaveSample evaluateStratigraphicWaveWithDerivative(double coordinateMeters,
                                                                                      double wavelengthMeters,
-                                                                                     std::uint64_t seed) noexcept {
+                                                                                     std::uint64_t seed,
+                                                                                     double stepGain = 1.0) noexcept {
     const double inverseWavelength = 1.0 / std::max(wavelengthMeters, 0.25);
     const double scaled = coordinateMeters * inverseWavelength;
     const double floorCoordinate = std::floor(scaled);
@@ -85,13 +111,11 @@ struct StratigraphicWaveSample {
     const auto baseLayerIndex = static_cast<std::int64_t>(floorCoordinate);
     const double lowerValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayerIndex, seed);
     const double upperValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayerIndex + 1, seed);
-    const double fade =
-        localFraction * localFraction * localFraction * (localFraction * (localFraction * 6.0 - 15.0) + 10.0);
-    const double fadeDerivative = 30.0 * localFraction * localFraction * (localFraction - 1.0) * (localFraction - 1.0);
+    const SteppedQuinticTransition transition = evaluateSteppedQuinticTransition(localFraction, stepGain);
     const double delta = upperValue - lowerValue;
     return StratigraphicWaveSample{
-        .value = lowerValue + fade * delta,
-        .derivativePerMeter = delta * fadeDerivative * inverseWavelength,
+        .value = lowerValue + transition.value * delta,
+        .derivativePerMeter = delta * transition.derivative * inverseWavelength,
     };
 }
 
@@ -181,6 +205,42 @@ struct StratigraphicWaveSample {
         }
     }
     return std::max(0.0, minimumPerpendicularEdgeDistance) * safeWavelength;
+}
+
+struct VolumetricAttachmentSample {
+    double weight = 1.0;
+    double derivativePerMeter = 0.0;
+};
+
+// Smooth C1 surface-attachment envelope around baseDistance = (y - solidBedElevation) * cos(slope): permits full
+// attached overhangs near the cliff face while guaranteeing signedDistance > 0 in open air (zero floating islands).
+[[nodiscard]] inline VolumetricAttachmentSample evaluateStrataAttachmentEnvelope(double baseDistanceMeters,
+                                                                                 bool needsDerivative) noexcept {
+    if (baseDistanceMeters >= 0.0) {
+        if (baseDistanceMeters <= volumetricPositiveStrataEnvelopeInnerMeters) {
+            return {1.0, 0.0};
+        }
+        if (baseDistanceMeters >= volumetricPositiveStrataEnvelopeOuterMeters) {
+            return {0.0, 0.0};
+        }
+        const double span = volumetricPositiveStrataEnvelopeOuterMeters - volumetricPositiveStrataEnvelopeInnerMeters;
+        const double normalized = (baseDistanceMeters - volumetricPositiveStrataEnvelopeInnerMeters) / span;
+        const double smooth = normalized * normalized * (3.0 - 2.0 * normalized);
+        const double derivative = needsDerivative ? (-6.0 * normalized * (1.0 - normalized) / span) : 0.0;
+        return {1.0 - smooth, derivative};
+    }
+    const double inwardDepth = -baseDistanceMeters;
+    if (inwardDepth <= volumetricNegativeStrataEnvelopeInnerMeters) {
+        return {1.0, 0.0};
+    }
+    if (inwardDepth >= volumetricNegativeStrataEnvelopeOuterMeters) {
+        return {0.0, 0.0};
+    }
+    const double span = volumetricNegativeStrataEnvelopeOuterMeters - volumetricNegativeStrataEnvelopeInnerMeters;
+    const double normalized = (inwardDepth - volumetricNegativeStrataEnvelopeInnerMeters) / span;
+    const double smooth = normalized * normalized * (3.0 - 2.0 * normalized);
+    const double derivative = needsDerivative ? (6.0 * normalized * (1.0 - normalized) / span) : 0.0;
+    return {1.0 - smooth, derivative};
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

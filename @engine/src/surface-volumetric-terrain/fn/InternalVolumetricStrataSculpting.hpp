@@ -42,63 +42,33 @@ struct EvaluatedStrataResponse {
     const StratigraphicWaveTable* strataTable) noexcept {
     if (strataTable != nullptr && strataTable->valid) {
         const StratigraphicTableEntry entry = strataTable->sample(stratigraphicCoordinate);
-        const double rawWave = static_cast<double>(entry.rawWave) + compositionBias;
+        const double biasedWave = static_cast<double>(entry.rawWave) + compositionBias;
         return EvaluatedStrataResponse{
-            .combinedWave = std::clamp(0.55 * rawWave + 0.45 * static_cast<double>(entry.shelfWave), -1.25, 1.25),
+            .combinedWave = shapeAperiodicStratigraphicWave(biasedWave),
             .laminaWave = static_cast<double>(entry.laminaWave),
-            .combinedDerivative = static_cast<double>(entry.combinedDerivative),
+            .combinedDerivative =
+                needsDerivative ? shapeAperiodicStratigraphicSlope(biasedWave, static_cast<double>(entry.rawDerivative))
+                                : 0.0,
         };
     }
 
-    double majorValue = 0.0;
-    double mediumValue = 0.0;
-    double laminaValue = 0.0;
-    double majorDerivative = 0.0;
-    double mediumDerivative = 0.0;
-    double laminaDerivative = 0.0;
-    if (needsDerivative) {
-        const StratigraphicWaveSample majorWave =
-            evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 9.5, planetSeed ^ 0x4A19C3E7B5D20111ULL);
-        const StratigraphicWaveSample mediumWave =
-            evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 3.2, planetSeed ^ 0x8F2B6D14E39A0222ULL);
-        const StratigraphicWaveSample laminaWave =
-            evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 1.05, planetSeed ^ 0xC5E17A89043F0333ULL);
-        majorValue = majorWave.value;
-        mediumValue = mediumWave.value;
-        laminaValue = laminaWave.value;
-        majorDerivative = majorWave.derivativePerMeter;
-        mediumDerivative = mediumWave.derivativePerMeter;
-        laminaDerivative = laminaWave.derivativePerMeter;
-    } else {
-        majorValue =
-            evaluateStratigraphicWaveValue(stratigraphicCoordinate, 1.0 / 9.5, planetSeed ^ 0x4A19C3E7B5D20111ULL);
-        mediumValue =
-            evaluateStratigraphicWaveValue(stratigraphicCoordinate, 1.0 / 3.2, planetSeed ^ 0x8F2B6D14E39A0222ULL);
-        laminaValue =
-            evaluateStratigraphicWaveValue(stratigraphicCoordinate, 1.0 / 1.05, planetSeed ^ 0xC5E17A89043F0333ULL);
-    }
-
-    const double rawWave = 0.48 * majorValue + 0.36 * mediumValue + 0.16 * laminaValue + compositionBias;
-    constexpr double shelfFrequency = (2.0 * std::numbers::pi) / 3.4;
-    const double warpedPhase = stratigraphicCoordinate * shelfFrequency + 1.35 * majorValue;
-    const double sinePhase = fastVolumetricSineRadians(warpedPhase);
-    const double cosinePhase = fastVolumetricCosineRadians(warpedPhase);
-    constexpr double cosineHalf = 0.8775825618903728;
-    constexpr double sineHalf = 0.4794255386042030;
-    const double sineDouble = 2.0 * sinePhase * cosinePhase;
-    const double cosineDouble = cosinePhase * cosinePhase - sinePhase * sinePhase;
-    const double shelfWave = sinePhase + 0.28 * (sineDouble * cosineHalf - cosineDouble * sineHalf);
-
+    const StratigraphicWaveSample majorWave = evaluateAlternatingFormationWaveWithDerivative(
+        stratigraphicCoordinate, 3.8, 3.0, planetSeed ^ 0x4A19C3E7B5D20111ULL);
+    const StratigraphicWaveSample mediumWave =
+        evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 7.6, planetSeed ^ 0x8F2B6D14E39A0222ULL, 1.6);
+    const StratigraphicWaveSample laminaWave =
+        evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 1.8, planetSeed ^ 0xC5E17A89043F0333ULL, 1.0);
+    const double biasedWave =
+        0.58 * majorWave.value + 0.30 * mediumWave.value + 0.12 * laminaWave.value + compositionBias;
     double combinedDerivative = 0.0;
     if (needsDerivative) {
-        const double rawDerivative = 0.48 * majorDerivative + 0.36 * mediumDerivative + 0.16 * laminaDerivative;
-        const double shelfDerivative = (cosinePhase + 0.56 * (cosineDouble * cosineHalf + sineDouble * sineHalf)) *
-                                       (shelfFrequency + 1.35 * majorDerivative);
-        combinedDerivative = 0.55 * rawDerivative + 0.45 * shelfDerivative;
+        const double rawDerivative = 0.58 * majorWave.derivativePerMeter + 0.30 * mediumWave.derivativePerMeter +
+                                     0.12 * laminaWave.derivativePerMeter;
+        combinedDerivative = shapeAperiodicStratigraphicSlope(biasedWave, rawDerivative);
     }
     return EvaluatedStrataResponse{
-        .combinedWave = std::clamp(0.55 * rawWave + 0.45 * shelfWave, -1.25, 1.25),
-        .laminaWave = laminaValue,
+        .combinedWave = shapeAperiodicStratigraphicWave(biasedWave),
+        .laminaWave = laminaWave.value,
         .combinedDerivative = combinedDerivative,
     };
 }
@@ -119,8 +89,9 @@ struct EvaluatedStrataResponse {
     const double alongStrikeMeters =
         pointChartMeters.x * prepared.strikeEast + pointChartMeters.z * prepared.strikeSouth;
 
-    double signedDistance = elevationOffsetMeters * prepared.cosineSlope;
-    double lateralSlopePerMeter = 0.0;
+    const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
+    double signedDistance = baseDistance;
+    double strataVerticalGradient = prepared.cosineSlope;
     const bool needsStratigraphy = prepared.strataStrength > 1.0e-5 || computeMetadata;
     const bool needsSlopeDerivative = prepared.snowThicknessScaleMeters > 0.005 || computeMetadata;
 
@@ -139,40 +110,55 @@ struct EvaluatedStrataResponse {
             std::clamp(0.5 + 0.44 * strata.combinedWave + 0.14 * strata.laminaWave, 0.0, 1.0);
         layers.cliffWeight = prepared.cliffWeight;
 
+        const VolumetricAttachmentSample attachment =
+            evaluateStrataAttachmentEnvelope(baseDistance, needsSlopeDerivative);
         const double lateralScale = strata.combinedWave >= 0.0 ? volumetricMaximumCaprockProtrusionMeters
                                                                : volumetricMaximumShaleRecessionMeters;
         const double lateralDisplacementMeters =
             std::clamp(prepared.strataStrength * lateralScale * (strata.combinedWave / 1.25),
                        -volumetricMaximumShaleRecessionMeters, volumetricMaximumCaprockProtrusionMeters);
-        signedDistance -= lateralDisplacementMeters * prepared.sineSlope;
+        const double projectedShiftMeters = lateralDisplacementMeters * prepared.sineSlope;
+        signedDistance -= projectedShiftMeters * attachment.weight;
         if (needsSlopeDerivative && prepared.strataStrength > 1.0e-5) {
-            lateralSlopePerMeter = prepared.strataStrength * (lateralScale / 1.25) * strata.combinedDerivative;
+            const double lateralSlopePerMeter =
+                prepared.strataStrength * (lateralScale / 1.25) * strata.combinedDerivative;
+            strataVerticalGradient =
+                prepared.cosineSlope * (1.0 - projectedShiftMeters * attachment.derivativePerMeter) -
+                lateralSlopePerMeter * prepared.sineSlope * attachment.weight;
         }
     }
 
     if (prepared.fractureActivity > 1.0e-3) {
-        const double jointWarp =
-            prepared.fractureHorizontalWarpMeters + 0.22 * fastVolumetricSineRadians(0.38 * pointChartMeters.y);
-        constexpr double conjugateCosine = 0.4694715627858908;
-        constexpr double conjugateSine = 0.8829475928589270;
-        const double conjugateCoordinate =
-            alongStrikeMeters * conjugateCosine + crossStrikeMeters * conjugateSine + 0.45 * pointChartMeters.y;
-        const double primaryPhase =
-            std::abs(fastVolumetricSineRadians((crossStrikeMeters + jointWarp) * (std::numbers::pi / 4.8)));
-        const double conjugatePhase =
-            std::abs(fastVolumetricSineRadians((conjugateCoordinate - 0.75 * jointWarp) * (std::numbers::pi / 6.2)));
-        const double cleftFactor =
-            std::max(1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase),
-                     0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase)));
-        layers.fractureCarveWeight = cleftFactor * prepared.fractureActivity;
-        signedDistance += layers.fractureCarveWeight * volumetricMaximumFractureCarveDepthMeters;
+        // Confine tectonic joint carving to the bedrock body so fractures never slice protruding caprock tips off.
+        const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
+        if (fractureAttachment > 1.0e-4) {
+            const double jointWarp =
+                prepared.fractureHorizontalWarpMeters + 0.22 * fastVolumetricSineRadians(0.38 * pointChartMeters.y);
+            constexpr double conjugateCosine = 0.4694715627858908;
+            constexpr double conjugateSine = 0.8829475928589270;
+            const double conjugateCoordinate =
+                alongStrikeMeters * conjugateCosine + crossStrikeMeters * conjugateSine + 0.45 * pointChartMeters.y;
+            const double primaryPhase =
+                std::abs(fastVolumetricSineRadians((crossStrikeMeters + jointWarp) * (std::numbers::pi / 4.8)));
+            const double conjugatePhase = std::abs(
+                fastVolumetricSineRadians((conjugateCoordinate - 0.75 * jointWarp) * (std::numbers::pi / 6.2)));
+            const double cleftFactor =
+                std::max(1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase),
+                         0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase)));
+            layers.fractureCarveWeight = cleftFactor * prepared.fractureActivity * fractureAttachment;
+            signedDistance += layers.fractureCarveWeight * volumetricMaximumFractureCarveDepthMeters;
+        }
     }
 
     layers.talusWeight = prepared.talusWeight;
     if (prepared.talusWeight > 1.0e-3) {
-        const double clastRelief =
-            evaluateAngularTalusRubbleField(pointChartMeters, prepared.planetSeed ^ 0xBB67AE8584CAA73BULL);
-        signedDistance -= prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters * clastRelief);
+        const double talusAttachment = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.95, std::abs(baseDistance));
+        if (talusAttachment > 1.0e-4) {
+            const double clastRelief =
+                evaluateAngularTalusRubbleField(pointChartMeters, prepared.planetSeed ^ 0xBB67AE8584CAA73BULL);
+            signedDistance -=
+                prepared.talusWeight * talusAttachment * (0.08 + volumetricMaximumTalusReliefMeters * clastRelief);
+        }
     }
 
     layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
@@ -189,14 +175,15 @@ struct EvaluatedStrataResponse {
     }
 
     if (prepared.snowThicknessScaleMeters > 0.005) {
-        const double verticalGradient = prepared.cosineSlope - lateralSlopePerMeter * prepared.sineSlope;
         const double gradientLength = std::sqrt(std::max(1.0e-6, (1.0 - prepared.cosineSlope * prepared.cosineSlope) +
-                                                                     verticalGradient * verticalGradient));
-        layers.rockUpwardNormalEstimate = std::clamp(verticalGradient / gradientLength, -1.0, 1.0);
+                                                                     strataVerticalGradient * strataVerticalGradient));
+        layers.rockUpwardNormalEstimate = std::clamp(strataVerticalGradient / gradientLength, -1.0, 1.0);
         const double snowReposeWeight = simulation::math::evaluateSmoothStep(volumetricSnowSheddingLowerUpwardNormal,
                                                                              volumetricSnowSheddingUpperUpwardNormal,
                                                                              layers.rockUpwardNormalEstimate);
-        layers.snowLayerThicknessMeters = prepared.snowThicknessScaleMeters * snowReposeWeight;
+        const double snowAttachment =
+            1.0 - simulation::math::evaluateSmoothStep(0.10, 1.05, std::max(0.0, signedDistance));
+        layers.snowLayerThicknessMeters = prepared.snowThicknessScaleMeters * snowReposeWeight * snowAttachment;
         if (layers.snowLayerThicknessMeters > 0.005) {
             const double snowTopElevationMeters =
                 prepared.solidBedElevationMeters + prepared.glacierThicknessMeters + layers.snowLayerThicknessMeters;

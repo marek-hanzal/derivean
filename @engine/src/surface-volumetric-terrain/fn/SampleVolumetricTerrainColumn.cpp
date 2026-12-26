@@ -142,8 +142,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         0.15, 0.95);
 
     const bool openWaterSubmerged = context.hasWater && !context.consolidatedSeaIce;
-    const double rawSoilMeters = std::max<double>(static_cast<double>(context.processPoint.soilThicknessMeters),
-                                                  0.42 * static_cast<double>(context.layerStack.soilCoverFraction));
+    const double rawSoilMeters = std::max<double>(0.0, static_cast<double>(context.processPoint.soilThicknessMeters));
     context.soilThicknessMeters = (openWaterSubmerged || context.hasAuthoritativeMoltenSurface)
                                       ? 0.0
                                       : std::clamp(rawSoilMeters, 0.0, volumetricMaximumClaySoilThicknessMeters);
@@ -174,11 +173,11 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
 
     const glm::dvec3 foldPoint{chartPositionMeters.x, context.solidBedElevationMeters * 0.15, chartPositionMeters.y};
     const double foldAmplitude =
-        0.65 + 2.8 * context.brittleDamage + 1.8 * context.stratigraphyContext.sedimentaryStratigraphyWeight;
+        1.40 + 4.40 * context.brittleDamage + 2.60 * context.stratigraphyContext.sedimentaryStratigraphyWeight;
     context.tectonicFoldWarpMeters =
         foldAmplitude *
-        (0.68 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 44.0, context.planetSeed ^ 0xA3C59AC31122ULL) +
-         0.32 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 17.0, context.planetSeed ^ 0x5D1E7F293344ULL));
+        (0.66 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 64.0, context.planetSeed ^ 0xA3C59AC31122ULL) +
+         0.34 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 22.0, context.planetSeed ^ 0x5D1E7F293344ULL));
     return context;
 }
 
