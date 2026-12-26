@@ -47,9 +47,12 @@ namespace derivean::application::test {
             struct MeridianSample {
                 double maximumColorChannelDelta = -1.0;
                 double maximumWarmExcess = -255.0;
+                int maximumChannelValue = 0;
             };
 
-            const auto sampleMeridianStrip = [&](bool flatMap, double longitudeRadians) -> MeridianSample {
+            const auto sampleMeridianStrip = [&](bool flatMap, double longitudeRadians,
+                                                 engine::camera::OrbitalDiagnosticOverlayMode layerMode,
+                                                 bool outputLinearHdr) -> MeridianSample {
                 engine::camera::CameraState camera{};
                 camera.orbitalAzimuthRadians = longitudeRadians;
                 camera.orbitalElevationRadians = 0.0f;
@@ -69,9 +72,8 @@ namespace derivean::application::test {
                 }
                 const bool drew = render::world::drawThermalGlobe(
                     commands, readbackTarget.colorTexture(), pipeline, skyTextures, globeBuffers, camera, 1.0f, 285.0f,
-                    0.94f, skyLayout, std::nullopt, &uniformMap,
-                    engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
-                    engine::camera::VectorOverlayMode::None, false);
+                    0.94f, skyLayout, std::nullopt, &uniformMap, layerMode, false,
+                    engine::camera::VectorOverlayMode::None, false, std::nullopt, outputLinearHdr, false);
                 if (!drew || !readbackTarget.recordDownload(commands)) {
                     SDL_CancelGPUCommandBuffer(commands);
                     globeBuffers.finishSubmission(false);
@@ -99,26 +101,53 @@ namespace derivean::application::test {
                             std::max(result.maximumColorChannelDelta,
                                      std::abs(redDelta) + std::abs(greenDelta) + std::abs(blueDelta));
                         result.maximumWarmExcess = std::max(result.maximumWarmExcess, redDelta - blueDelta);
+                        result.maximumChannelValue =
+                            std::max({result.maximumChannelValue, center[0], center[1], center[2]});
                     }
                 }
                 readbackTarget.unmapPixels();
                 return result;
             };
 
-            const auto globePrime = sampleMeridianStrip(false, 0.0);
-            const auto globeAntimeridian = sampleMeridianStrip(false, std::numbers::pi);
-            const auto flatPrime = sampleMeridianStrip(true, 0.0);
-            const auto flatAntimeridian = sampleMeridianStrip(true, std::numbers::pi);
-            std::printf("[prime-meridian-gpu] globePrime=(delta=%.1f warm=%.1f) globeAntimeridian=(delta=%.1f "
-                        "warm=%.1f) flatPrime=(delta=%.1f warm=%.1f) flatAntimeridian=(delta=%.1f warm=%.1f)\n",
-                        globePrime.maximumColorChannelDelta, globePrime.maximumWarmExcess,
-                        globeAntimeridian.maximumColorChannelDelta, globeAntimeridian.maximumWarmExcess,
-                        flatPrime.maximumColorChannelDelta, flatPrime.maximumWarmExcess,
-                        flatAntimeridian.maximumColorChannelDelta, flatAntimeridian.maximumWarmExcess);
+            uniformMap.temperatureLayer.colorsAndScalars.assign(grid->totalCellCount,
+                                                                glm::vec4{0.12f, 0.24f, 0.42f, 285.0f});
+            const auto globePrime =
+                sampleMeridianStrip(false, 0.0, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+            const auto globeAntimeridian = sampleMeridianStrip(
+                false, std::numbers::pi, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+            const auto globeHdrPrime =
+                sampleMeridianStrip(false, 0.0, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, true);
+            const auto globeHdrAntimeridian = sampleMeridianStrip(
+                false, std::numbers::pi, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, true);
+            const auto globeDiagnosticPrime =
+                sampleMeridianStrip(false, 0.0, engine::camera::OrbitalDiagnosticOverlayMode::Temperature, false);
+            const auto flatPrime =
+                sampleMeridianStrip(true, 0.0, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+            const auto flatAntimeridian = sampleMeridianStrip(
+                true, std::numbers::pi, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+            const auto flatDiagnosticPrime =
+                sampleMeridianStrip(true, 0.0, engine::camera::OrbitalDiagnosticOverlayMode::Temperature, false);
+            std::printf(
+                "[prime-meridian-gpu] globePrime=(delta=%.1f warm=%.1f) globeAntimeridian=(delta=%.1f warm=%.1f) "
+                "globeHdrPrime=(delta=%.1f warm=%.1f max=%d) globeHdrAnti=(delta=%.1f) globeDiag=(delta=%.1f "
+                "warm=%.1f) flatPrime=(delta=%.1f warm=%.1f) flatAnti=(delta=%.1f warm=%.1f) flatDiag=(delta=%.1f)\n",
+                globePrime.maximumColorChannelDelta, globePrime.maximumWarmExcess,
+                globeAntimeridian.maximumColorChannelDelta, globeAntimeridian.maximumWarmExcess,
+                globeHdrPrime.maximumColorChannelDelta, globeHdrPrime.maximumWarmExcess,
+                globeHdrPrime.maximumChannelValue, globeHdrAntimeridian.maximumColorChannelDelta,
+                globeDiagnosticPrime.maximumColorChannelDelta, globeDiagnosticPrime.maximumWarmExcess,
+                flatPrime.maximumColorChannelDelta, flatPrime.maximumWarmExcess,
+                flatAntimeridian.maximumColorChannelDelta, flatAntimeridian.maximumWarmExcess,
+                flatDiagnosticPrime.maximumColorChannelDelta);
             passed = globePrime.maximumColorChannelDelta > 100.0 && globePrime.maximumWarmExcess > 60.0 &&
-                     globeAntimeridian.maximumColorChannelDelta < 12.0 && flatPrime.maximumColorChannelDelta > 100.0 &&
+                     globeAntimeridian.maximumColorChannelDelta < 12.0 &&
+                     globeHdrPrime.maximumColorChannelDelta > 40.0 && globeHdrPrime.maximumWarmExcess > 20.0 &&
+                     globeHdrPrime.maximumChannelValue < 242 && globeHdrAntimeridian.maximumColorChannelDelta < 12.0 &&
+                     globeDiagnosticPrime.maximumColorChannelDelta > 100.0 &&
+                     globeDiagnosticPrime.maximumWarmExcess > 60.0 && flatPrime.maximumColorChannelDelta > 100.0 &&
                      flatPrime.maximumWarmExcess > 60.0 && flatAntimeridian.maximumWarmExcess < 20.0 &&
-                     flatPrime.maximumWarmExcess > flatAntimeridian.maximumWarmExcess * 5.0;
+                     flatPrime.maximumWarmExcess > flatAntimeridian.maximumWarmExcess * 5.0 &&
+                     flatDiagnosticPrime.maximumColorChannelDelta > 100.0;
         }
     }
     headless.shutdown();

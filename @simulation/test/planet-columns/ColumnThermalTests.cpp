@@ -181,6 +181,17 @@ void checkMagmaOceanRedistributionLawsAndZeroSumConservation(int& failures, core
         (6.0 * atmosphericDiffusivity / (planetRadiusMeters * planetRadiusMeters) + hotRadiativeConductance);
     requireSimulationNear(failures, "Analytical degree-2 atmospheric redistribution efficiency",
                           hotAtmosphereEfficiency, expectedHotAtmosphereEfficiency, 1.0e-12, "dimensionless");
+    const double magmaDiffusivity = columnThermal::computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
+        1.0, 2400.0, 7000.0, mantleDepthMeters, 2400.0, 2400.0, columns.parameters.surfaceGravityMetersPerSecondSquared,
+        planetRadiusMeters, 200.0, hotRadiativeConductance);
+    const double parallelCombinedEfficiency = columnThermal::computeDegreeTwoRedistributionEfficiency(
+        atmosphericDiffusivity + magmaDiffusivity, planetRadiusMeters, hotRadiativeConductance);
+    const double expectedParallelCombinedEfficiency =
+        (6.0 * (atmosphericDiffusivity + magmaDiffusivity) / (planetRadiusMeters * planetRadiusMeters)) /
+        (6.0 * (atmosphericDiffusivity + magmaDiffusivity) / (planetRadiusMeters * planetRadiusMeters) +
+         hotRadiativeConductance);
+    requireSimulationNear(failures, "Exact parallel degree-2 atmosphere + magma diffusivity efficiency",
+                          parallelCombinedEfficiency, expectedParallelCombinedEfficiency, 1.0e-12, "dimensionless");
     requireSimulationCondition(
         failures,
         hotAtmosphereEfficiency > 0.90 && hotAtmosphereEfficiency < 1.0 && solidCrustMagmaEfficiency == 0.0 &&

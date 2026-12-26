@@ -62,7 +62,7 @@ double computeDegreeTwoRedistributionEfficiency(
            (degreeTwoConductanceWattsPerSquareMeterKelvin + radiativeLinearizedConductanceWattsPerSquareMeterKelvin);
 }
 
-double computeMagmaOceanDegreeTwoRedistributionEfficiency(
+double computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
     double crustLiquidFraction, double mantleTemperatureKelvin, double crustThicknessMeters, double mantleDepthMeters,
     double surfaceTemperatureKelvin, double crustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
     double planetRadiusMeters, double absorbedSolarFluxWattsPerSquareMeter,
@@ -98,7 +98,7 @@ double computeMagmaOceanDegreeTwoRedistributionEfficiency(
     constexpr double magmaVolumetricHeatCapacityJoulesPerCubicMeterKelvin =
         magmaDensityKilogramsPerCubicMeter * planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     const double gravityMetersPerSecondSquared = std::max(surfaceGravityMetersPerSecondSquared, 0.05);
-    // Solomatov (2000) Eq. 12 convective velocity scale paired with Prandtl mixing-length horizontal eddy diffusivity.
+    // Solomatov (2000) Eq. 12 convective velocity scale paired with DeRivean Prandtl mixing-length eddy closure.
     const double convectiveVelocityMetersPerSecond =
         turbulentMagmaConvectiveVelocityPrefactor *
         std::cbrt((planetColumns::mantleThermalExpansionCoefficientPerKelvin * gravityMetersPerSecondSquared *
@@ -114,11 +114,21 @@ double computeMagmaOceanDegreeTwoRedistributionEfficiency(
     const double eddyDiffusivitySquareMetersPerSecond = turbulentMagmaMixingLengthEddyCoefficient *
                                                         convectiveVelocityMetersPerSecond * mixingLengthMeters *
                                                         turbulentRegimeFactor;
-    const double magmaHorizontalDiffusivityWattsPerKelvin = magmaVolumetricHeatCapacityJoulesPerCubicMeterKelvin *
-                                                            effectiveMagmaDepthMeters *
-                                                            eddyDiffusivitySquareMetersPerSecond;
-    return computeDegreeTwoRedistributionEfficiency(magmaHorizontalDiffusivityWattsPerKelvin, planetRadiusMeters,
-                                                    radiativeLinearizedConductanceWattsPerSquareMeterKelvin);
+    return magmaVolumetricHeatCapacityJoulesPerCubicMeterKelvin * effectiveMagmaDepthMeters *
+           eddyDiffusivitySquareMetersPerSecond;
+}
+
+double computeMagmaOceanDegreeTwoRedistributionEfficiency(
+    double crustLiquidFraction, double mantleTemperatureKelvin, double crustThicknessMeters, double mantleDepthMeters,
+    double surfaceTemperatureKelvin, double crustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
+    double planetRadiusMeters, double absorbedSolarFluxWattsPerSquareMeter,
+    double radiativeLinearizedConductanceWattsPerSquareMeterKelvin) noexcept {
+    return computeDegreeTwoRedistributionEfficiency(
+        computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
+            crustLiquidFraction, mantleTemperatureKelvin, crustThicknessMeters, mantleDepthMeters,
+            surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceGravityMetersPerSecondSquared, planetRadiusMeters,
+            absorbedSolarFluxWattsPerSquareMeter, radiativeLinearizedConductanceWattsPerSquareMeterKelvin),
+        planetRadiusMeters, radiativeLinearizedConductanceWattsPerSquareMeterKelvin);
 }
 
 void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& columns, bool atmosphereActive,
@@ -140,7 +150,6 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double atmosphericDiffusivityWattsPerKelvin =
         computeAtmosphericBaroclinicDiffusivityWattsPerKelvin(columns, atmosphereActive);
-
     absorbedSolarFluxScratch.resize(count);
     redistributionEfficiencyScratch.resize(count);
     double* absorbedSolarData = absorbedSolarFluxScratch.data();
@@ -149,15 +158,11 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
     const double* latitudeFactorData = (latitudeFactors.size() == count) ? latitudeFactors.data() : nullptr;
     const double* snowCoverData =
         (terrestrialSnowCoverFraction.size() == count) ? terrestrialSnowCoverFraction.data() : nullptr;
-
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
     planetColumns::DeterministicChunkBuffer<double> chunkWeightTotals(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkWeightedSolarTotals(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<std::uint32_t> chunkParticipatingCounts(chunkCount, 0U);
-    double* chunkWeightData = chunkWeightTotals.data();
-    double* chunkWeightedSolarData = chunkWeightedSolarTotals.data();
-    std::uint32_t* chunkParticipatingData = chunkParticipatingCounts.data();
     constexpr double stefanBoltzmannConstant = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     const double surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
 
@@ -190,17 +195,15 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
                 const double radiativeLinearizedConductance = 4.0 * effectiveRadiativeEmissivity *
                                                               stefanBoltzmannConstant * surfaceTemperatureKelvin *
                                                               surfaceTemperatureKelvin * surfaceTemperatureKelvin;
-                const double atmosphereEfficiency = computeDegreeTwoRedistributionEfficiency(
-                    atmosphericDiffusivityWattsPerKelvin, planetRadiusMeters, radiativeLinearizedConductance);
-                const double magmaEfficiency = computeMagmaOceanDegreeTwoRedistributionEfficiency(
-                    columns.surfaceLiquidFraction[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
-                    bulk.totalThicknessMeters, mantleDepthMeters, surfaceTemperatureKelvin,
-                    columns.crustTemperatureKelvin[columnIndex], surfaceGravityMetersPerSecondSquared,
-                    planetRadiusMeters, absorbedSolarFluxWattsPerSquareMeter, radiativeLinearizedConductance);
-                const double combinedEfficiency =
-                    (atmosphereEfficiency == 0.0 && magmaEfficiency == 0.0)
-                        ? 0.0
-                        : std::clamp(1.0 - (1.0 - atmosphereEfficiency) * (1.0 - magmaEfficiency), 0.0, 1.0);
+                // Parallel degree-2 pathways add diffusivities directly: G_tot = 6 * (D_atm + D_magma) / R^2.
+                const double combinedEfficiency = computeDegreeTwoRedistributionEfficiency(
+                    atmosphericDiffusivityWattsPerKelvin +
+                        computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
+                            columns.surfaceLiquidFraction[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+                            bulk.totalThicknessMeters, mantleDepthMeters, surfaceTemperatureKelvin,
+                            columns.crustTemperatureKelvin[columnIndex], surfaceGravityMetersPerSecondSquared,
+                            planetRadiusMeters, absorbedSolarFluxWattsPerSquareMeter, radiativeLinearizedConductance),
+                    planetRadiusMeters, radiativeLinearizedConductance);
 
                 absorbedSolarData[columnIndex] = absorbedSolarFluxWattsPerSquareMeter;
                 efficiencyData[columnIndex] = combinedEfficiency;
@@ -212,9 +215,9 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
                     ++localParticipatingCount;
                 }
             }
-            chunkWeightData[chunkIndex] = world::combined(localWeightSum);
-            chunkWeightedSolarData[chunkIndex] = world::combined(localWeightedSolarSum);
-            chunkParticipatingData[chunkIndex] = localParticipatingCount;
+            chunkWeightTotals[chunkIndex] = world::combined(localWeightSum);
+            chunkWeightedSolarTotals[chunkIndex] = world::combined(localWeightedSolarSum);
+            chunkParticipatingCounts[chunkIndex] = localParticipatingCount;
         });
 
     std::uint32_t totalParticipatingCount = 0U;

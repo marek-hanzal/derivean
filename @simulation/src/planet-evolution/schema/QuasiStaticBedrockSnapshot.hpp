@@ -4,14 +4,14 @@
 
 namespace derivean::simulation::planetEvolution {
 
-// Ephemeral substep snapshot of solid-bedrock unloaded elevation, Airy crustal buoyancy contribution, and committed
-// flexural deflection used across sub-asthenospheric-relaxation intervals so surface skin-temperature fluctuations
-// never induce unphysical instantaneous deep-lithosphere Pratt or flexural topography jumps.
+// Ephemeral substep snapshot of solid-bedrock unloaded unflexed elevation, Airy crustal buoyancy contribution, and
+// committed flexural deflection used across finite asthenospheric relaxation intervals so surface skin-temperature
+// fluctuations relax smoothly over tau_asthen (~5 kyr) without instantaneous deep-lithosphere Pratt or flexural jumps.
 struct QuasiStaticBedrockSnapshot {
     std::vector<double> flexuralDeflectionMeters;
     std::vector<double> unloadedBedrockElevationMeters;
     std::vector<double> crustalAiryContributionMeters;
-    bool hasNonZeroFlexure = false;
+    bool captured = false;
 };
 
 } // namespace derivean::simulation::planetEvolution

@@ -1,6 +1,15 @@
+// Cohesive Day-Time jump continuity and finite-duration phase/relaxation regression suite (~525 lines): verifies
+// mature 500 Myr L4 +900 s / +1h / +6h / +1d continuity, 1T == 4T bitwise parity, 18 d vs 20 d smooth Pratt+flexure
+// asthenospheric relaxation across the flexure fast-path horizon, zero-flexure solid-planet continuity, Stefan/Hibler
+// open-water sea-ice freeze-up refinement convergence (1x1d vs 24x1h vs 96x15m vs 1440x1m) and temperature
+// monotonicity, 4000 K magma quench preservation, and Day-Time bolide arrival conservation.
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnSeaIceInternal.hpp"
+#include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
@@ -111,7 +120,7 @@ template <typename Element>
 
 [[nodiscard]] std::expected<planetColumns::PlanetColumns, std::string> advanceMaturePlanetToAge(
     std::uint32_t subdivisionLevel, std::uint64_t seed, double targetMillionYears, core::WorkQueue* workQueue,
-    std::int64_t& elapsedSecondsOut) {
+    std::int64_t& elapsedSecondsOutput) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = seed;
     parameters.subdivisionLevel = subdivisionLevel;
@@ -143,7 +152,7 @@ template <typename Element>
         state = std::move(stepped->columns);
         cursorSeconds += stepDuration;
     }
-    elapsedSecondsOut = cursorSeconds;
+    elapsedSecondsOutput = cursorSeconds;
     return state;
 }
 
@@ -266,6 +275,155 @@ void checkMatureFiveHundredMillionYearDayTimeContinuity(int& failures) {
         singleThreadResult.has_value() && multiThreadResult.has_value() &&
             planetColumnBitwiseParityMatches(singleThreadResult->columns, multiThreadResult->columns),
         "Day-Time +900 s jump achieves exact 1T == 4T bitwise parity");
+
+    // 4. Smooth asthenospheric Pratt + flexure continuity across the 18.26 d flexure fast-path horizon (18 d vs 20 d).
+    auto eighteenDayResult =
+        planetEvolution::advancePlanetColumns(currentState,
+                                              time::PhysicalInterval{
+                                                  .beginSeconds = time::ExactSeconds{elapsedSeconds},
+                                                  .durationSeconds = time::ExactSeconds{18 * 86400},
+                                              },
+                                              parallelInputs);
+    auto twentyDayResult = planetEvolution::advancePlanetColumns(currentState,
+                                                                 time::PhysicalInterval{
+                                                                     .beginSeconds = time::ExactSeconds{elapsedSeconds},
+                                                                     .durationSeconds = time::ExactSeconds{20 * 86400},
+                                                                 },
+                                                                 parallelInputs);
+    requireSimulationCondition(failures, eighteenDayResult.has_value() && twentyDayResult.has_value(),
+                               "18 d and 20 d intermediate steps succeed cleanly across flexure fast-path horizon");
+    if (eighteenDayResult && twentyDayResult) {
+        const auto horizonDeltas = measurePlanetColumnJumpDeltas(eighteenDayResult->columns, twentyDayResult->columns);
+        if (currentTest.verbose) {
+            std::printf("  [L4 500Myr 18d vs 20d] dElev=%.6e m | dFlex=%.6e m\n",
+                        horizonDeltas.maximumElevationDeltaMeters, horizonDeltas.maximumFlexuralDeflectionDeltaMeters);
+        }
+        requireSimulationCondition(
+            failures,
+            horizonDeltas.maximumElevationDeltaMeters < 0.05 &&
+                horizonDeltas.maximumFlexuralDeflectionDeltaMeters < 0.05,
+            "18 d vs 20 d steps transition smoothly across the 18.26 d flexure horizon with zero Pratt cliff");
+    }
+
+    // 5. Zero-flexure solid planet +900 s continuity (decoupled from hasNonZeroFlexure).
+    //    Re-level surface basins on the unflexed bedrock so the starting state is hydrostatically valid with zero
+    //    flexure before measuring the +900 s Day-Time jump.
+    planetColumns::PlanetColumns zeroFlexureSolidState = currentState;
+    planetColumns::computeColumnIsostasy(zeroFlexureSolidState, &workQueue);
+    const auto leveledZeroFlexure =
+        columnHydrosphere::evolveColumnHydrosphere(zeroFlexureSolidState,
+                                                   time::PhysicalInterval{
+                                                       .beginSeconds = time::ExactSeconds{elapsedSeconds},
+                                                       .durationSeconds = time::ExactSeconds{0},
+                                                   },
+                                                   {}, &workQueue, false);
+    requireSimulationCondition(failures, leveledZeroFlexure.has_value(),
+                               "Zero-flexure solid planet fixture hydrostatically levels surface basins");
+    auto zeroFlexureJump = planetEvolution::advancePlanetColumns(zeroFlexureSolidState, parityInterval, parallelInputs);
+    requireSimulationCondition(failures, zeroFlexureJump.has_value(),
+                               "Zero-flexure solid planet +900 s Day-Time jump succeeds");
+    if (zeroFlexureJump) {
+        const auto zeroFlexureDeltas = measurePlanetColumnJumpDeltas(zeroFlexureSolidState, zeroFlexureJump->columns);
+        const auto zeroFlexureVerified =
+            planetColumns::verifyPlanetColumnStep(zeroFlexureSolidState, zeroFlexureJump->columns, &workQueue);
+        if (currentTest.verbose) {
+            std::printf("  [L4 500Myr zero-flexure +900s] dElev=%.6e m | dFlex=%.6e m\n",
+                        zeroFlexureDeltas.maximumElevationDeltaMeters,
+                        zeroFlexureDeltas.maximumFlexuralDeflectionDeltaMeters);
+        }
+        requireSimulationCondition(
+            failures,
+            zeroFlexureVerified.has_value() && zeroFlexureDeltas.maximumElevationDeltaMeters < 1.0e-3 &&
+                zeroFlexureDeltas.maximumFlexuralDeflectionDeltaMeters < 1.0e-3,
+            "Zero-flexure solid planet +900 s Day-Time jump preserves < 1e-3 m elevation and flexure continuity");
+    }
+}
+
+void checkSeaIceFiniteDurationRefinementAndMonotonicity(int& failures) {
+    using namespace columnHydrosphere;
+    constexpr double cellAreaSquareMeters = 1.0e10;
+    constexpr double waterMassKilograms =
+        1000.0 * referenceSeawaterDensityKilogramsPerCubicMeter * cellAreaSquareMeters;
+    constexpr double surfaceTemperatureKelvin = 250.0;
+    constexpr double basalHeatFluxWattsPerSquareMeter = 0.06;
+    constexpr double temperateOceanCirculation = 1.0;
+    constexpr double oceanBasalHeatFluxWattsPerSquareMeter = temperatePolarOceanHeatFluxWattsPerSquareMeter;
+    constexpr double oneDaySeconds = 86'400.0;
+
+    const auto integrateOpenWaterFreezeUp = [&](int substepCount) noexcept -> ColumnSeaIceSample {
+        ColumnSeaIceSample state{};
+        const double substepDurationSeconds = oneDaySeconds / static_cast<double>(substepCount);
+        for (int stepIndex = 0; stepIndex < substepCount; ++stepIndex) {
+            state = detail::evaluateColumnSeaIceOverDuration(
+                waterMassKilograms, cellAreaSquareMeters, false, surfaceTemperatureKelvin,
+                basalHeatFluxWattsPerSquareMeter, temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter,
+                state.iceMassKilograms, state.iceFraction, substepDurationSeconds);
+        }
+        return state;
+    };
+
+    const auto oneDaySingle = integrateOpenWaterFreezeUp(1);
+    const auto oneDayHourly = integrateOpenWaterFreezeUp(24);
+    const auto oneDayQuarterHour = integrateOpenWaterFreezeUp(96);
+    const auto oneDayPerMinute = integrateOpenWaterFreezeUp(1440);
+    const double iceMassPerMeter = cellAreaSquareMeters * seaIceDensityKilogramsPerCubicMeter;
+    const double singleAverageThicknessMeters = oneDaySingle.iceMassKilograms / iceMassPerMeter;
+    const double fineAverageThicknessMeters = oneDayPerMinute.iceMassKilograms / iceMassPerMeter;
+    const double massRefinementRelativeDifference =
+        std::abs(oneDayPerMinute.iceMassKilograms - oneDaySingle.iceMassKilograms) /
+        std::max(oneDayPerMinute.iceMassKilograms, 1.0);
+    const double fractionRefinementDifference = std::abs(oneDayPerMinute.iceFraction - oneDaySingle.iceFraction);
+    if (currentTest.verbose) {
+        std::printf("  [SeaIce 250K 1d refinement] 1x1d=%.4f m (A=%.5f) | 24x1h=%.4f m | 96x15m=%.4f m | "
+                    "1440x1m=%.4f m (A=%.5f) | relDiff=%.3e\n",
+                    singleAverageThicknessMeters, oneDaySingle.iceFraction,
+                    oneDayHourly.iceMassKilograms / iceMassPerMeter,
+                    oneDayQuarterHour.iceMassKilograms / iceMassPerMeter, fineAverageThicknessMeters,
+                    oneDayPerMinute.iceFraction, massRefinementRelativeDifference);
+    }
+    requireSimulationCondition(
+        failures,
+        singleAverageThicknessMeters > 0.12 && singleAverageThicknessMeters < 0.18 &&
+            massRefinementRelativeDifference < 0.02 && fractionRefinementDifference < 1.0e-6,
+        "Open-water 250 K sea-ice freeze-up converges across 1x1d..1440x1m step refinement (< 2% mass, < 1e-6 area)");
+
+    // Deep-Time 1 Myr step from open water recovers exact Maykut-Untersteiner equilibrium.
+    const auto equilibrium = detail::evaluateColumnSeaIceAtTemperature(
+        waterMassKilograms, cellAreaSquareMeters, false, surfaceTemperatureKelvin, basalHeatFluxWattsPerSquareMeter,
+        temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter);
+    const auto deepTimeFreeze = detail::evaluateColumnSeaIceOverDuration(
+        waterMassKilograms, cellAreaSquareMeters, false, surfaceTemperatureKelvin, basalHeatFluxWattsPerSquareMeter,
+        temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter, 0.0, 0.0,
+        1.0e6 * chronology::secondsPerJulianYear);
+    requireSimulationCondition(failures,
+                               std::abs(deepTimeFreeze.iceMassKilograms - equilibrium.iceMassKilograms) <=
+                                       1.0e-12 * equilibrium.iceMassKilograms &&
+                                   std::abs(deepTimeFreeze.iceFraction - equilibrium.iceFraction) <= 1.0e-12,
+                               "Deep-Time 1 Myr sea-ice step from open water recovers exact conductive equilibrium");
+
+    // Verify strict non-increasing monotonicity in surfaceTemperatureKelvin for coupled fusion bisection.
+    bool monotonicMass = true;
+    for (const double durationSeconds : {900.0, oneDaySeconds}) {
+        for (const bool partialExistingIce : {false, true}) {
+            const double priorFraction = partialExistingIce ? 0.5 : 0.0;
+            const double priorMass = partialExistingIce ? (priorFraction * 1.5 * iceMassPerMeter) : 0.0;
+            double previousMass = std::numeric_limits<double>::infinity();
+            for (int temperatureStep = 0; temperatureStep <= 100; ++temperatureStep) {
+                const double temperatureKelvin = 240.0 + 0.5 * static_cast<double>(temperatureStep);
+                const auto sample = detail::evaluateColumnSeaIceOverDuration(
+                    waterMassKilograms, cellAreaSquareMeters, false, temperatureKelvin,
+                    basalHeatFluxWattsPerSquareMeter, temperateOceanCirculation, oceanBasalHeatFluxWattsPerSquareMeter,
+                    priorMass, priorFraction, durationSeconds);
+                if (sample.iceMassKilograms > previousMass + 1.0e-9 * std::max(1.0, previousMass)) {
+                    monotonicMass = false;
+                }
+                previousMass = sample.iceMassKilograms;
+            }
+        }
+    }
+    requireSimulationCondition(
+        failures, monotonicMass,
+        "Finite-duration sea-ice mass law is strictly monotonically non-increasing in surface temperature");
 }
 
 void checkHotMagmaQuenchAndBolideDayTimeEvolution(int& failures) {
@@ -360,6 +518,7 @@ void checkHotMagmaQuenchAndBolideDayTimeEvolution(int& failures) {
 
 int runDayTimeContinuityTests() {
     int failures = 0;
+    checkSeaIceFiniteDurationRefinementAndMonotonicity(failures);
     checkMatureFiveHundredMillionYearDayTimeContinuity(failures);
     checkHotMagmaQuenchAndBolideDayTimeEvolution(failures);
     return failures;

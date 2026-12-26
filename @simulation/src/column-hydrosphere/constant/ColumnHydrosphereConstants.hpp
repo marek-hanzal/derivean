@@ -92,8 +92,8 @@ inline constexpr double archimedesSeaIceFreeboardRatio = 1.0 - archimedesSeaIceD
 inline constexpr double seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin = 25.0;
 inline constexpr double seaIceMinimumLeadConductionThicknessMeters =
     seaIceThermalConductivityWattsPerMeterKelvin / seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin;
-// Hibler (1979, JPO 9(4):815-846) continuum sea-ice cover consolidation thickness h_0 = 1.0 m governing fractional
-// pack-ice area growth/melt rate dA/dt bounded by thermodynamic thickness change dh/dt / max(h, h_0).
+// Hibler (1979, JPO 9(4):815-846, Section 4, Eq. 6 & Table 1) continuum sea-ice cover consolidation thickness
+// h_0 = 1.0 m governing open-lead concentration growth dA/dt = (f(0) / h_0) * (A_eq - A) and melt concentration decay.
 inline constexpr double seaIceCoverConsolidationThicknessMeters = 1.0;
 
 // Deterministic sentinel indices for depression merge-tree topology.

@@ -18,7 +18,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
     PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
-    const QuasiStaticBedrockSnapshot* quasiStaticBedrock) {
+    const QuasiStaticBedrockSnapshot* quasiStaticBedrock, double quasiStaticBedrockRetentionFactor) {
     SubstepSurfaceEvolutionOutput output{};
     const double halfSubstepSeaIceDurationSeconds = 0.5 * substepInterval.durationSeconds.toDouble();
 
@@ -33,7 +33,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
         substepWeatheredCarbonDioxideMassKilograms = atmosphereStep->weatheredCarbonDioxideMassKilograms;
         accumulateAtmosphereSummary(resultInOut.atmosphere, *atmosphereStep);
         if (quasiStaticBedrock != nullptr) {
-            refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, inputs.workQueue);
+            refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, quasiStaticBedrockRetentionFactor,
+                                               inputs.workQueue);
         } else {
             planetColumns::computeColumnIsostasy(columns, inputs.workQueue);
         }
@@ -102,7 +103,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     output.surfaceTransportedCrustMassKilograms =
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
     if (quasiStaticBedrock != nullptr && output.surfaceTransportedCrustMassKilograms > 0.0) {
-        refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, inputs.workQueue);
+        refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, quasiStaticBedrockRetentionFactor,
+                                           inputs.workQueue);
     }
     return output;
 }

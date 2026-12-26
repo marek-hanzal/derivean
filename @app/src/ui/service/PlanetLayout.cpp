@@ -86,13 +86,9 @@ void DiagnosticHud::updateLayout() {
     show(document, "localTerrainStatus",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible);
     const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
-    const bool navigationInsideStage = showNavigation && element(document, "navigation").GetParentNode() == &stage;
-    const float stageLogicalWidth = static_cast<float>(viewport.w) / displayDensityScale_;
-    const bool showPlanetaryClock = visibility.globeAvailable && !visibility.setupVisible;
+    const bool showPlanetaryClock = inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible;
     show(document, "planetaryClockBar", showPlanetaryClock);
-    element(document, "planetaryClockBar")
-        .SetClass("belowNavigation", navigationInsideStage && stageLogicalWidth < 1120.0f);
-    if (!showPlanetaryClock) {
+    if (!visibility.globeAvailable || !inThreeDimensionalSurface) {
         label(document, "planetaryClockPill", "");
     }
     if (!inThreeDimensionalSurface || !visibility.globeAvailable || visibility.setupVisible) {

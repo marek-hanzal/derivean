@@ -11,8 +11,11 @@ namespace derivean::simulation::columnThermal {
 inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
     material::cosmicMicrowaveBackgroundTemperatureKelvin;
 
-// Solomatov (2000) / Lebrun et al. (2013) Eq. 8 turbulent soft-convection Nusselt prefactor (Nu = 0.089 * Ra^(1/3))
-// and Karki & Stixrude (2010) / Lebrun et al. (2013) Eq. 12 Vogel-Fulcher-Tammann liquid silicate melt viscosity.
+// Solomatov (2000) Eq. 11 / Lebrun et al. (2013) Eq. 8 soft-turbulence Nusselt prefactor (Nu = 0.089 * Ra^(1/3)),
+// Solomatov (2000) Eq. 12 turbulent convective velocity prefactor (u_c = 0.6 * (alpha*g*F*H/(rho*c_p))^(1/3)),
+// DeRivean Prandtl mixing-length horizontal eddy closure scales (eddy coefficient 0.1, critical Reynolds number 1000),
+// North (1975) degree-2 spherical-harmonic P_2 Laplacian eigenvalue l(l + 1) = 6, and Karki & Stixrude (2010) / Lebrun
+// et al. (2013) Eq. 12 Vogel-Fulcher-Tammann liquid silicate melt viscosity (docs/credits.md).
 inline constexpr double turbulentMagmaConvectionNusseltPrefactor = 0.089;
 inline constexpr double turbulentMagmaConvectiveVelocityPrefactor = 0.6;
 inline constexpr double turbulentMagmaMixingLengthEddyCoefficient = 0.1;

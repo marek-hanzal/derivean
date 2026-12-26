@@ -17,10 +17,10 @@ namespace derivean::simulation::columnTectonics::detail {
 void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns& columns,
                                              PlateVelocitySolveOutput& output, core::WorkQueue* workQueue);
 
-// Returns true when fewer than 1% of columns exceed the crustal melt percolation threshold and at least one column
-// carries a nonzero committed secular plate velocity.
+// Returns true when durationSeconds <= 10 yr (Day-Time / sub-decadal regime), fewer than 1% of columns exceed the
+// crustal melt percolation threshold, and at least one column carries a nonzero committed secular plate velocity.
 [[nodiscard]] bool canUseQuasiStaticSecularPlateFlow(const planetColumns::PlanetColumns& columns,
-                                                     double durationSeconds, bool forcePlateVelocitySolve) noexcept;
+                                                     double durationSeconds) noexcept;
 
 // Executes sub-geological quasi-static secular plate advection, damage evolution, and crustal differentiation over
 // durationSeconds while keeping committed plate velocities, strain rates, and active slab-pull tractions continuous.

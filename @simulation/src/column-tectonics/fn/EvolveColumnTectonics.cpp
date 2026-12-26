@@ -22,8 +22,7 @@ namespace derivean::simulation::columnTectonics {
 
 std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
-    core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, bool forcePlateVelocitySolve,
-    bool refreshIsostasy) {
+    core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, bool refreshIsostasy) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column tectonics evolution requires initialized PlanetColumns");
     }
@@ -65,7 +64,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
     // Sub-geological quasi-static secular plate flow (dt <= 10 yr << 210 kyr Maxwell time): keep committed velocity,
     // strain rate, and slab pull continuous and integrate O(dt) damage, advection, and magmatism without Picard jitter.
-    if (detail::canUseQuasiStaticSecularPlateFlow(columns, durationSeconds, forcePlateVelocitySolve)) {
+    if (detail::canUseQuasiStaticSecularPlateFlow(columns, durationSeconds)) {
         detail::executeQuasiStaticSecularTectonicsStep(columns, durationSeconds, *compactGeometry, edgeChunkSize,
                                                        edgeChunkCount, refreshIsostasy, tectonicsScratch, summary,
                                                        workQueue, surfaceResurfacingOut);
@@ -211,9 +210,11 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         detail::synchronizeAdvectedEdgeDamage(columns, *compactGeometry, edgeChunkSize, edgeChunkCount,
                                               tectonicsScratch, summary, workQueue);
 
-        // Refresh Airy+Pratt elevation for the next coupled subcycle and final flexure handoff.
-        planetColumns::computeColumnIsostasy(columns, workQueue);
         remainingDurationSeconds -= subcycleDurationSeconds;
+        // Refresh Airy+Pratt elevation between coupled subcycles or on the final subcycle when caller requests it.
+        if (refreshIsostasy || remainingDurationSeconds > 0.0) {
+            planetColumns::computeColumnIsostasy(columns, workQueue);
+        }
     }
 
     // 6. Refresh trench flexural slab-pull forces/directions from the FINAL post-transport, post-isostasy state

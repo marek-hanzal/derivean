@@ -2,8 +2,10 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -28,8 +30,6 @@ constexpr double waterAiryLoadFactor = planetColumns::referenceWaterDensityKilog
                                        planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
 struct ColumnAiryThicknessSample {
-    double basaltThicknessMeters = 0.0;
-    double felsicThicknessMeters = 0.0;
     double waterThicknessMeters = 0.0;
     double crustalAiryMeters = 0.0;
 };
@@ -47,8 +47,6 @@ struct ColumnAiryThicknessSample {
     const double ironThickness = columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
     const double waterThickness = columns.waterMassKilograms[columnIndex] * inverseArea * inverseWaterDensity;
     return ColumnAiryThicknessSample{
-        .basaltThicknessMeters = basaltThickness,
-        .felsicThicknessMeters = felsicThickness,
         .waterThicknessMeters = waterThickness,
         .crustalAiryMeters = basaltAiryBuoyancyFactor * basaltThickness + felsicAiryBuoyancyFactor * felsicThickness +
                              ironAiryBuoyancyFactor * ironThickness,
@@ -68,58 +66,44 @@ QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns
     snapshot.flexuralDeflectionMeters = columns.flexuralDeflectionMeters;
     snapshot.unloadedBedrockElevationMeters.resize(cellCount, 0.0);
     snapshot.crustalAiryContributionMeters.resize(cellCount, 0.0);
+    snapshot.captured = true;
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    planetColumns::DeterministicChunkBuffer<std::uint8_t> chunkHasFlexureBuffer(chunkCount, 0U);
-    std::uint8_t* chunkHasFlexure = chunkHasFlexureBuffer.data();
     double* unloadedElevationData = snapshot.unloadedBedrockElevationMeters.data();
     double* crustalAiryData = snapshot.crustalAiryContributionMeters.data();
+    const double* priorFlexureData = snapshot.flexuralDeflectionMeters.data();
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
     const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            std::uint8_t localHasFlexure = 0U;
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const ColumnAiryThicknessSample sample =
                     sampleColumnAiryThicknesses(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
                 crustalAiryData[columnIndex] = sample.crustalAiryMeters;
-                unloadedElevationData[columnIndex] =
-                    columns.elevationMeters[columnIndex] + waterAiryLoadFactor * sample.waterThicknessMeters;
-                if (columns.flexuralDeflectionMeters[columnIndex] != 0.0) {
-                    localHasFlexure = 1U;
-                }
+                unloadedElevationData[columnIndex] = columns.elevationMeters[columnIndex] +
+                                                     waterAiryLoadFactor * sample.waterThicknessMeters -
+                                                     priorFlexureData[columnIndex];
             }
-            chunkHasFlexure[chunkIndex] = localHasFlexure;
         });
-
-    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        if (chunkHasFlexure[chunkIndex] != 0U) {
-            snapshot.hasNonZeroFlexure = true;
-            break;
-        }
-    }
     return snapshot;
 }
 
 void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
-                                        const QuasiStaticBedrockSnapshot& snapshot, core::WorkQueue* workQueue) {
+                                        const QuasiStaticBedrockSnapshot& snapshot, double priorBaselineRetentionFactor,
+                                        core::WorkQueue* workQueue) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return;
     }
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    if (snapshot.unloadedBedrockElevationMeters.size() != cellCount ||
+    const double retention = std::clamp(priorBaselineRetentionFactor, 0.0, 1.0);
+    planetColumns::computeColumnIsostasy(columns, workQueue);
+    if (!(retention > 1.0e-12) || !snapshot.captured || snapshot.unloadedBedrockElevationMeters.size() != cellCount ||
         snapshot.crustalAiryContributionMeters.size() != cellCount ||
         snapshot.flexuralDeflectionMeters.size() != cellCount) {
         return;
     }
-    columns.basaltThicknessMeters.resize(cellCount, 0.0);
-    columns.felsicThicknessMeters.resize(cellCount, 0.0);
-    columns.flexuralDeflectionMeters.resize(cellCount, 0.0);
-    columns.elevationMeters.resize(cellCount, 0.0);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
@@ -141,17 +125,17 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const ColumnAiryThicknessSample sample =
                     sampleColumnAiryThicknesses(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
-                columns.basaltThicknessMeters[columnIndex] = sample.basaltThicknessMeters;
-                columns.felsicThicknessMeters[columnIndex] = sample.felsicThicknessMeters;
-                columns.flexuralDeflectionMeters[columnIndex] = preservedFlexureData[columnIndex];
-
-                const double unshiftedElevation = unloadedElevationData[columnIndex] +
-                                                  (sample.crustalAiryMeters - priorAiryData[columnIndex]) -
-                                                  waterAiryLoadFactor * sample.waterThicknessMeters;
-                columns.elevationMeters[columnIndex] = unshiftedElevation;
+                const double quasiStaticUnflexedElevation = unloadedElevationData[columnIndex] +
+                                                            (sample.crustalAiryMeters - priorAiryData[columnIndex]) -
+                                                            waterAiryLoadFactor * sample.waterThicknessMeters;
+                const double equilibriumUnflexedElevation = columns.elevationMeters[columnIndex];
+                const double blendedUnflexedElevation =
+                    equilibriumUnflexedElevation +
+                    retention * (quasiStaticUnflexedElevation - equilibriumUnflexedElevation);
+                columns.elevationMeters[columnIndex] = blendedUnflexedElevation;
 
                 const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-                world::accumulate(localWeightedElevation, solidAngle * unshiftedElevation);
+                world::accumulate(localWeightedElevation, solidAngle * blendedUnflexedElevation);
                 world::accumulate(localSolidAngle, solidAngle);
             }
             chunkWeightedElevation[chunkIndex] = world::combined(localWeightedElevation);
@@ -168,7 +152,10 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                columns.elevationMeters[columnIndex] -= meanElevationMeters;
+                const double preservedFlexure = preservedFlexureData[columnIndex];
+                columns.flexuralDeflectionMeters[columnIndex] = preservedFlexure;
+                columns.elevationMeters[columnIndex] =
+                    (columns.elevationMeters[columnIndex] - meanElevationMeters) + preservedFlexure;
             }
         });
 }

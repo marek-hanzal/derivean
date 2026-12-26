@@ -143,7 +143,8 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
         !columns.parameters.uniformInsolationControl) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (columns.waterMassKilograms[cellIndex] > 0.0 &&
-                columns.surfaceTemperatureKelvin[cellIndex] < seaIceFreezingOnsetTemperatureKelvin) {
+                (columns.surfaceTemperatureKelvin[cellIndex] < seaIceFreezingOnsetTemperatureKelvin ||
+                 columns.surfaceIceMassKilograms[cellIndex] > 0.0)) {
                 hasSubFreezingOceanColumn = true;
                 break;
             }

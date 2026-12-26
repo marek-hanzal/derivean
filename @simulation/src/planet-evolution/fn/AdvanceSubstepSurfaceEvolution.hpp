@@ -26,6 +26,6 @@ struct SubstepSurfaceEvolutionOutput {
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
     PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache = nullptr,
-    const QuasiStaticBedrockSnapshot* quasiStaticBedrock = nullptr);
+    const QuasiStaticBedrockSnapshot* quasiStaticBedrock = nullptr, double quasiStaticBedrockRetentionFactor = 0.0);
 
 } // namespace derivean::simulation::planetEvolution::detail

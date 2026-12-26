@@ -208,9 +208,10 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         return;
     }
 
-    updatePlanetaryClockPill(document, frame, !visibility.setupVisible);
+    const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
+    updatePlanetaryClockPill(document, frame, inThreeDimensionalSurface && !visibility.setupVisible);
     updateSurfaceStatus(frame);
-    if (frame.surface.active && !frame.surface.mapOverlayOpen) {
+    if (inThreeDimensionalSurface) {
         show(document, "legend", false);
     } else {
         displayScale(document, frame);

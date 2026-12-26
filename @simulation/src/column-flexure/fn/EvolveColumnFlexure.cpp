@@ -48,15 +48,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const double foundationStiffnessDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter * gravity;
 
-    bool hasPriorCommittedFlexure = false;
-    if (priorCommittedFlexuralDeflectionMeters.size() == cellCount && durationSeconds > 0.0) {
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            if (priorCommittedFlexuralDeflectionMeters[cellIndex] != 0.0) {
-                hasPriorCommittedFlexure = true;
-                break;
-            }
-        }
-    }
+    const bool hasPriorCommittedFlexure =
+        (priorCommittedFlexuralDeflectionMeters.size() == cellCount) && (durationSeconds > 0.0);
     const double quasiStaticFlexureHorizonSeconds =
         quasiStaticFlexuralPreservationRatio * asthenosphericFlexuralRelaxationTimescaleSeconds;
     const bool preserveQuasiStaticFlexure =

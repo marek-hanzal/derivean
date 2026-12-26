@@ -24,10 +24,8 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
-bool canUseQuasiStaticSecularPlateFlow(const planetColumns::PlanetColumns& columns, double durationSeconds,
-                                       bool forcePlateVelocitySolve) noexcept {
-    if (forcePlateVelocitySolve || !(durationSeconds > 0.0) ||
-        durationSeconds > quasiStaticSecularPlateVelocityThresholdSeconds) {
+bool canUseQuasiStaticSecularPlateFlow(const planetColumns::PlanetColumns& columns, double durationSeconds) noexcept {
+    if (!(durationSeconds > 0.0) || durationSeconds > quasiStaticSecularPlateVelocityThresholdSeconds) {
         return false;
     }
     const std::uint32_t cellCount = columns.columnCount();

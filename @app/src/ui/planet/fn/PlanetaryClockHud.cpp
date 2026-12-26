@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 
 namespace derivean::application::ui {
@@ -49,8 +50,10 @@ constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
     const double totalSeconds = std::max(0.0, normalized.epochSeconds + normalized.localSeconds);
     const double wholeYearsDouble =
         std::floor(totalSeconds / static_cast<double>(simulation::chronology::secondsPerJulianYear));
-    const std::int64_t wholeYears =
-        std::isfinite(wholeYearsDouble) && wholeYearsDouble >= 0.0 ? static_cast<std::int64_t>(wholeYearsDouble) : 0LL;
+    constexpr double maximumExactYearsDouble = 9.0e18;
+    const std::int64_t wholeYears = (std::isfinite(wholeYearsDouble) && wholeYearsDouble >= 0.0)
+                                        ? static_cast<std::int64_t>(std::min(wholeYearsDouble, maximumExactYearsDouble))
+                                        : 0LL;
     return ageLabel(engine::planetRun::ExactYears{wholeYears});
 }
 
@@ -154,9 +157,14 @@ PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame) {
 }
 
 void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame& frame, bool visible) {
-    if (!visible || !frame.status.snapshot) {
+    const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
+    if (!frame.status.snapshot || !inThreeDimensionalSurface) {
         show(document, "planetaryClockBar", false);
         label(document, "planetaryClockPill", "");
+        return;
+    }
+    if (!visible) {
+        show(document, "planetaryClockBar", false);
         return;
     }
     const auto reading = evaluatePlanetaryClockHud(frame);

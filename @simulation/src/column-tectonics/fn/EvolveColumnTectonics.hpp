@@ -19,6 +19,6 @@ namespace derivean::simulation::columnTectonics {
 [[nodiscard]] std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
-    bool forcePlateVelocitySolve = false, bool refreshIsostasy = true);
+    bool refreshIsostasy = true);
 
 } // namespace derivean::simulation::columnTectonics

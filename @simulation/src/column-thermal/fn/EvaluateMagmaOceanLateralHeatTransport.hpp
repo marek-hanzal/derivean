@@ -20,9 +20,17 @@ namespace derivean::simulation::columnThermal {
     double horizontalDiffusivityWattsPerKelvin, double planetRadiusMeters,
     double radiativeLinearizedConductanceWattsPerSquareMeterKelvin) noexcept;
 
-// Turbulent liquid magma-ocean horizontal redistribution efficiency chi_magma in [0, 1) from Solomatov (2000) Eq. 12
-// convective velocity and Prandtl mixing-length eddy diffusivity gated by normalized Costa et al. (2009) melt mobility
+// Turbulent liquid magma-ocean horizontal thermal diffusivity D_magma [W/K] from Solomatov (2000) Eq. 12 convective
+// velocity and DeRivean Prandtl mixing-length eddy closure gated by normalized Costa et al. (2009) melt mobility
 // (strictly 0.0 when crustLiquidFraction <= 0.0).
+[[nodiscard]] double computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
+    double crustLiquidFraction, double mantleTemperatureKelvin, double crustThicknessMeters, double mantleDepthMeters,
+    double surfaceTemperatureKelvin, double crustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
+    double planetRadiusMeters, double absorbedSolarFluxWattsPerSquareMeter,
+    double radiativeLinearizedConductanceWattsPerSquareMeterKelvin) noexcept;
+
+// Turbulent liquid magma-ocean degree-2 horizontal redistribution efficiency chi_magma in [0, 1) evaluated directly
+// from computeMagmaOceanHorizontalDiffusivityWattsPerKelvin and computeDegreeTwoRedistributionEfficiency.
 [[nodiscard]] double computeMagmaOceanDegreeTwoRedistributionEfficiency(
     double crustLiquidFraction, double mantleTemperatureKelvin, double crustThicknessMeters, double mantleDepthMeters,
     double surfaceTemperatureKelvin, double crustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,

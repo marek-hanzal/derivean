@@ -1,4 +1,4 @@
-// Cohesive UI interaction tests (~280 lines): clean Home layout, compact orbital chrome, free 360-degree pole-crossing
+// Cohesive UI interaction tests (~315 lines): clean Home layout, compact orbital chrome, free 360-degree pole-crossing
 // trackball drag, Reset framing, jittered single-click dispatch, and 2:1 flat map pan/zoom.
 #include "GpuContractTests.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
