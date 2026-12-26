@@ -46,7 +46,7 @@ inline void populateStratifiedSlabPlanes(std::uint64_t& state, ArchetypeShapeDes
     constexpr std::array<double, 4U> slabWidthRatios{0.72, 0.86, 0.67, 0.89};
     descriptor.triaxialAspect =
         glm::dvec3{1.0, slabHeightRatios[descriptor.variantIndex], slabWidthRatios[descriptor.variantIndex]};
-    descriptor.creaseSplitAngleDegrees = 26.0;
+    descriptor.creaseSplitAngleDegrees = 36.0;
     const double stepAzimuth = sampleUniformRange(state, 0.0, 2.0 * std::numbers::pi);
     descriptor.slabStepAxisCosine = std::cos(stepAzimuth);
     descriptor.slabStepAxisSine = std::sin(stepAzimuth);
@@ -83,7 +83,7 @@ inline void populateStratifiedSlabPlanes(std::uint64_t& state, ArchetypeShapeDes
 
 inline void populateMultiStoneClusterSpecifications(std::uint64_t& state, ArchetypeShapeDescriptor& descriptor) {
     using namespace dualContouring::detail;
-    descriptor.creaseSplitAngleDegrees = 30.0;
+    descriptor.creaseSplitAngleDegrees = 42.0;
     const std::uint32_t stoneCount = descriptor.variantIndex == 1U ? 4U : 5U;
     descriptor.clusterStones.reserve(stoneCount);
     const double baseAzimuth = sampleUniformRange(state, 0.0, 2.0 * std::numbers::pi);
@@ -135,7 +135,7 @@ inline void populateMultiStoneClusterSpecifications(std::uint64_t& state, Archet
             sampleUniformRange(state, 0.60, 0.82),
             sampleUniformRange(state, 0.70, 0.94),
         };
-        descriptor.creaseSplitAngleDegrees = 30.0;
+        descriptor.creaseSplitAngleDegrees = 38.0;
         descriptor.cleavagePlanes =
             buildAngularRockCleavagePlanes(state, 7U + descriptor.variantIndex, descriptor.triaxialAspect, 0.76);
     } else if (descriptor.familyIndex == 1U) {
@@ -162,8 +162,10 @@ inline void populateMultiStoneClusterSpecifications(std::uint64_t& state, Archet
         const double azimuth = std::atan2(unitDirection.z, unitDirection.x);
         const double equatorialBand = std::max(0.0, 1.0 - unitDirection.y * unitDirection.y);
         const double wearModulation =
-            1.0 + 0.042 * std::sin(2.0 * azimuth + descriptor.cobblePrimaryLobePhase) * equatorialBand +
-            0.026 * std::cos(3.0 * azimuth + descriptor.cobbleSecondaryLobePhase) * equatorialBand;
+            1.0 + 0.044 * std::sin(2.0 * azimuth + descriptor.cobblePrimaryLobePhase) * equatorialBand +
+            0.028 * std::cos(3.0 * azimuth + descriptor.cobbleSecondaryLobePhase) * equatorialBand +
+            0.016 * std::sin(4.5 * unitDirection.x - 3.8 * unitDirection.z + descriptor.fracturePhaseRadians) *
+                std::cos(3.9 * unitDirection.y + descriptor.cobblePrimaryLobePhase);
         glm::dvec3 point{
             unitDirection.x * descriptor.triaxialAspect.x * wearModulation,
             unitDirection.y * descriptor.triaxialAspect.y * wearModulation,
@@ -179,9 +181,16 @@ inline void populateMultiStoneClusterSpecifications(std::uint64_t& state, Archet
     }
 
     const double baseDistance = intersectCleavagePlanesAlongDirection(descriptor.cleavagePlanes, unitDirection);
-    const double microChip = 1.0 + 0.020 * std::sin(4.9 * unitDirection.x + descriptor.fracturePhaseRadians) *
-                                       std::cos(4.3 * unitDirection.z - descriptor.fracturePhaseRadians);
-    glm::dvec3 point = unitDirection * (baseDistance * microChip);
+    const double phase = descriptor.fracturePhaseRadians;
+    // Two-octave triaxial micro-displacement sculpts chiseled surface relief along cleavage facets.
+    const double broadFacetWave = std::sin(3.4 * unitDirection.x + 2.1 * unitDirection.y + phase) *
+                                  std::cos(3.1 * unitDirection.z - 1.9 * unitDirection.y - 0.7 * phase);
+    const double fineChiselWave =
+        std::sin(6.7 * unitDirection.x - 5.3 * unitDirection.z + 4.1 * unitDirection.y + 1.3 * phase) *
+        std::cos(5.9 * unitDirection.z + 4.7 * unitDirection.x - 3.7 * unitDirection.y - 0.9 * phase);
+    const double microReliefScale =
+        1.0 + (descriptor.familyIndex == 2U ? 0.024 : 0.036) * broadFacetWave + 0.018 * fineChiselWave;
+    glm::dvec3 point = unitDirection * (baseDistance * microReliefScale);
     if (descriptor.familyIndex == 2U && point.y > 0.12 * descriptor.triaxialAspect.y) {
         const double projectedAlongStep =
             point.x * descriptor.slabStepAxisCosine + point.z * descriptor.slabStepAxisSine;

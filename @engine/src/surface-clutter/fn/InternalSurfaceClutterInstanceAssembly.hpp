@@ -84,11 +84,11 @@ namespace derivean::engine::surfaceClutter::detail {
                                              materialSample.layerStack.mineralSubstrateAlbedoRgb) > 1.0e-5f
                                         ? materialSample.layerStack.mineralSubstrateAlbedoRgb
                                         : materialSample.matteAlbedoRgb;
-    const float toneMultiplier = static_cast<float>(sampleUniformRange(generatorState, 0.88, 1.12));
-    const float warmthShift = static_cast<float>(sampleUniformRange(generatorState, -0.025, 0.025));
-    const glm::vec3 mineralAlbedoRgb =
-        glm::clamp(baseSubstrate * toneMultiplier + glm::vec3{warmthShift, 0.0f, -warmthShift}, glm::vec3{0.02f},
-                   glm::vec3{0.92f});
+    const float luminanceScale = static_cast<float>(sampleUniformRange(generatorState, 0.82, 1.16));
+    const float warmCoolShift = static_cast<float>(sampleUniformRange(generatorState, -0.05, 0.05));
+    const glm::vec3 weatheringTint =
+        luminanceScale * glm::vec3{1.0f + warmCoolShift, 1.0f + 0.25f * warmCoolShift, 1.0f - warmCoolShift};
+    const glm::vec3 mineralAlbedoRgb = glm::clamp(baseSubstrate * weatheringTint, glm::vec3{0.02f}, glm::vec3{0.92f});
 
     const float wetnessFraction = materialSample.oceanSurfaceDecomposition.hasWater
                                       ? 1.0f
@@ -100,7 +100,8 @@ namespace derivean::engine::surfaceClutter::detail {
         std::max(materialSample.layerStack.snowBlanketFraction, materialSample.opticalProperties.snowIceCover) *
             static_cast<float>(snowSlopeFade),
         0.0f, 1.0f);
-    const bool useMossCollar = materialSample.layerStack.vegetationCoverFraction > 0.25f && wetnessFraction > 0.15f;
+    const bool useMossCollar = materialSample.layerStack.vegetationCoverFraction > 0.35f ||
+                               (materialSample.layerStack.vegetationCoverFraction > 0.20f && wetnessFraction > 0.15f);
     const float dustOrMossCollarFraction =
         useMossCollar
             ? std::clamp(0.35f + 0.65f * materialSample.layerStack.vegetationCoverFraction, 0.0f, 1.0f)

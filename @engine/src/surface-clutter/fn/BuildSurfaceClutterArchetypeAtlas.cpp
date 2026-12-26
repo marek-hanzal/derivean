@@ -29,7 +29,7 @@ void assembleArchetypeGeometry(const detail::ArchetypeShapeDescriptor& descripto
     sharedPositionsOut.clear();
     sharedIndicesOut.clear();
     if (descriptor.familyIndex < 3U) {
-        constexpr std::array<std::uint32_t, surfaceClutterLevelOfDetailCount> frequencies{3U, 2U, 1U};
+        constexpr std::array<std::uint32_t, surfaceClutterLevelOfDetailCount> frequencies{4U, 2U, 1U};
         const detail::GeodesicPolyhedronTemplate sphereTemplate =
             detail::buildSubdividedIcosahedron(frequencies[levelOfDetailIndex]);
         sharedPositionsOut.reserve(sphereTemplate.unitDirections.size());
@@ -97,8 +97,8 @@ void assembleArchetypeGeometry(const detail::ArchetypeShapeDescriptor& descripto
 
 SurfaceClutterArchetypeAtlas buildSurfaceClutterArchetypeAtlas() {
     SurfaceClutterArchetypeAtlas atlas{};
-    atlas.vertices.reserve(5'600U);
-    atlas.indices.reserve(16'000U);
+    atlas.vertices.reserve(6'200U);
+    atlas.indices.reserve(20'000U);
 
     std::vector<glm::dvec3> sharedPositions;
     std::vector<std::uint32_t> sharedIndices;
@@ -117,8 +117,10 @@ SurfaceClutterArchetypeAtlas buildSurfaceClutterArchetypeAtlas() {
                 position = (position - normalizationFrame.centerOffset) * normalizationFrame.uniformScale;
             }
 
+            const double effectiveCreaseSplitAngleDegrees =
+                levelIndex == 2U ? 65.0 : descriptor.creaseSplitAngleDegrees;
             const dualContouring::DualContouringMesh creasedMesh = dualContouring::computeCreasedMeshNormals(
-                sharedPositions, sharedIndices, descriptor.creaseSplitAngleDegrees);
+                sharedPositions, sharedIndices, effectiveCreaseSplitAngleDegrees);
 
             glm::vec3 minimumCorner{std::numeric_limits<float>::infinity()};
             glm::vec3 maximumCorner{-std::numeric_limits<float>::infinity()};

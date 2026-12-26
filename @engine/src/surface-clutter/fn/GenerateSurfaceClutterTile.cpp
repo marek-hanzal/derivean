@@ -202,6 +202,8 @@ SurfaceClutterTileData generateSurfaceClutterTile(
                     .tier = clampedTier,
                     .slopeGradient = effectiveSlopeGradient,
                     .heightAboveWaterMeters = heightAboveWaterMeters,
+                    .chartPointMeters = chartPointMeters,
+                    .planetSeed = planetary.planetSeed,
                     .hasAtmosphere = !planetary.processFields.valid || planetary.processFields.hasAtmosphere,
                     .hasResolvedProcess = pointContext.hasResolvedProcess,
                     .layerStack = materialSample.layerStack,

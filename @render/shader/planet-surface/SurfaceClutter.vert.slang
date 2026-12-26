@@ -56,17 +56,45 @@ SurfaceClutterVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint 
     const float4 orientationQuaternion = float4(orientationImaginary, orientationReal);
 
     const float uniformScaleMeters = positionAndScale.w;
-    const float3 scaledLocalPositionMeters = localPositionAndBasalContact.xyz * uniformScaleMeters;
+    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
+    const float3 instanceCenterChartMeters = positionAndScale.xyz;
+    const float3 projectedInstanceCenterMeters =
+        projectElevatedRoof(instanceCenterChartMeters.xz, instanceCenterChartMeters.y, planetRadiusMeters);
+    const float instanceEyeDistanceMeters =
+        length(projectedInstanceCenterMeters - uniforms.eyeMetersAndRadius.xyz);
+
+    // Smooth horizon scale fade eliminates circular tile-cutoff seams while collapsing faded geometry cleanly.
+    const float nearFadeFactor = 1.0 - smoothstep(38.0, 56.0, instanceEyeDistanceMeters);
+    const float macroFadeFactor = 1.0 - smoothstep(130.0, 200.0, instanceEyeDistanceMeters);
+    const float scaleFadeFactor =
+        lerp(nearFadeFactor, macroFadeFactor, smoothstep(0.45, 0.65, uniformScaleMeters));
+    const float effectiveScaleMeters = uniformScaleMeters * scaleFadeFactor;
+    if (effectiveScaleMeters <= 1.0e-3) {
+        SurfaceClutterVertexOutput collapsedOutput;
+        collapsedOutput.clipPosition = float4(0.0, 0.0, 2.0, 1.0);
+        collapsedOutput.surfaceOffsetFromEyeMeters = float3(0.0, 0.0, 0.0);
+        collapsedOutput.planetCenteredPosition = float3(0.0, 1.0, 0.0);
+        collapsedOutput.radialNormal = float3(0.0, 1.0, 0.0);
+        collapsedOutput.chartAndBasalContact = float4(0.0, 0.0, 0.0, 1.0);
+        collapsedOutput.objectLocalMetersAndScale = float4(0.0, 0.0, 0.0, 0.0);
+        collapsedOutput.localRockNormal = float3(0.0, 1.0, 0.0);
+        collapsedOutput.packedMaterialSafeFloat = orientationAndMaterial.w;
+        return collapsedOutput;
+    }
+
+    const float3 referenceLocalPositionMeters = localPositionAndBasalContact.xyz * uniformScaleMeters;
+    const float basalSinkMeters = (1.0 - scaleFadeFactor) * 0.35 * uniformScaleMeters;
+    const float3 scaledLocalPositionMeters =
+        localPositionAndBasalContact.xyz * effectiveScaleMeters - float3(0.0, basalSinkMeters, 0.0);
     const float3 rotatedOffsetChartMeters =
         rotateClutterVectorByQuaternion(orientationQuaternion, scaledLocalPositionMeters);
     const float3 rotatedNormalChartUnit =
         normalize(rotateClutterVectorByQuaternion(orientationQuaternion, localNormalAndReserved.xyz));
 
-    const float3 chartPositionMeters = positionAndScale.xyz + rotatedOffsetChartMeters;
+    const float3 chartPositionMeters = instanceCenterChartMeters + rotatedOffsetChartMeters;
     const float2 chartEastSouthMeters = chartPositionMeters.xz;
     const float elevationMeters = chartPositionMeters.y;
 
-    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const float3 projectedPointMeters =
         projectElevatedRoof(chartEastSouthMeters, elevationMeters, planetRadiusMeters);
     const float3 outwardUnit =
@@ -86,7 +114,7 @@ SurfaceClutterVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint 
     output.radialNormal = curvedNormalUnit;
     output.chartAndBasalContact = float4(
         chartEastSouthMeters.x, elevationMeters, chartEastSouthMeters.y, saturate(localPositionAndBasalContact.w));
-    output.objectLocalMetersAndScale = float4(scaledLocalPositionMeters, uniformScaleMeters);
+    output.objectLocalMetersAndScale = float4(referenceLocalPositionMeters, effectiveScaleMeters);
     output.localRockNormal = localNormalAndReserved.xyz;
     output.packedMaterialSafeFloat = orientationAndMaterial.w;
     return output;

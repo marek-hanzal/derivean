@@ -55,7 +55,7 @@ float3 perturbClutterMacroNormal(
         const float3 tangentTilt = worldTilt - macroNormalUnit * dot(worldTilt, macroNormalUnit);
         const float tiltLength = length(tangentTilt);
         const float3 boundedTilt = tiltLength > 1.0e-5
-            ? tangentTilt * (1.25 * rsqrt(1.25 * 1.25 + tiltLength * tiltLength))
+            ? tangentTilt * (1.45 * rsqrt(1.45 * 1.45 + tiltLength * tiltLength))
             : float3(0.0, 0.0, 0.0);
         perturbedNormalUnit = normalize(macroNormalUnit + boundedTilt);
     }
@@ -132,7 +132,7 @@ float4 fragmentMain(SurfaceClutterVertexOutput input) : SV_Target {
                             detailMaterial.a * 0.45);
     float surfaceRoughness = clamp(0.80 + 0.36 * (detailMaterial.g - 0.5) - 0.06 * detailMaterial.a, 0.32, 0.96);
     float vegetationVelvetWeight = 0.0;
-    float normalTiltWeight = 1.05 * detailDistanceFade;
+    float normalTiltWeight = 1.32 * detailDistanceFade;
 
     // Layer 1: Crisp moss / mineral dust collar on basal roots and upward-facing stone ledges.
     if (material.collarFraction > 0.02) {
@@ -174,9 +174,9 @@ float4 fragmentMain(SurfaceClutterVertexOutput input) : SV_Target {
                                 smoothstep(0.05, 0.80, effectiveWetness) * (1.0 - 0.80 * vegetationVelvetWeight));
     }
 
-    // Basal contact ambient occlusion skirt grounding every boulder/cobble/pebble deeply into terrain.
-    const float basalContactAmbientOcclusion = lerp(0.38, 1.0, smoothstep(0.0, 0.65, basalContactFactor));
-    const float cavityAmbientOcclusion = clamp(detailNormalHeightCavity.a * basalContactAmbientOcclusion, 0.15, 1.0);
+    // Deep basal contact ambient occlusion skirt grounding every boulder/cobble/pebble into terrain.
+    const float basalContactAmbientOcclusion = lerp(0.22, 1.0, smoothstep(0.0, 0.58, basalContactFactor));
+    const float cavityAmbientOcclusion = clamp(detailNormalHeightCavity.a * basalContactAmbientOcclusion, 0.12, 1.0);
 
     const float3 perturbedNormalUnit = perturbClutterMacroNormal(
         macroNormalUnit, viewDirectionUnit, positionDerivativeX, positionDerivativeY, detailDerivativeX,

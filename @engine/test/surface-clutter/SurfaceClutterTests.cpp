@@ -321,14 +321,33 @@ struct ClutterTestPlanetConfiguration {
         explorer, *meadowPlanet, clutterTestEarthRadiusMeters, {0, 0, surfaceClutterNearDetailTier});
     const SurfaceClutterTileData meadowMacroTile = generateSurfaceClutterTile(
         explorer, *meadowPlanet, clutterTestEarthRadiusMeters, {0, 0, surfaceClutterMacroBoulderTier});
-    if (meadowNearTile.instances.size() > 10U || meadowMacroTile.instances.size() > 5U) {
-        std::fprintf(stderr, "[FAIL] SurfaceClutterTests: lush meadow too cluttered near=%zu macro=%zu\n",
-                     meadowNearTile.instances.size(), meadowMacroTile.instances.size());
+    const auto zeroSoilLushMeadowPlanet = buildClutterTestPlanet(ClutterTestPlanetConfiguration{
+        .elevationMeters = 240.0,
+        .surfaceTemperatureKelvin = 288.0f,
+        .brittleDamage = 0.35f,
+        .macroSlope = 0.08f,
+        .soilThicknessMeters = 0.0f,
+        .vegetationBiomass = 8.7f,
+        .budykoAridity = 0.75f,
+        .precipitationMetersPerSecond = 3.5e-8f,
+    });
+    const SurfaceClutterTileData zeroSoilMeadowNearTile = generateSurfaceClutterTile(
+        explorer, *zeroSoilLushMeadowPlanet, clutterTestEarthRadiusMeters, {0, 0, surfaceClutterNearDetailTier});
+    const SurfaceClutterTileData zeroSoilMeadowMacroTile = generateSurfaceClutterTile(
+        explorer, *zeroSoilLushMeadowPlanet, clutterTestEarthRadiusMeters, {0, 0, surfaceClutterMacroBoulderTier});
+    if (meadowNearTile.instances.size() > 10U || meadowMacroTile.instances.size() > 5U ||
+        zeroSoilMeadowNearTile.instances.size() > 10U || zeroSoilMeadowMacroTile.instances.size() > 4U) {
+        std::fprintf(stderr,
+                     "[FAIL] SurfaceClutterTests: lush meadow too cluttered near=%zu macro=%zu zeroSoilNear=%zu "
+                     "zeroSoilMacro=%zu\n",
+                     meadowNearTile.instances.size(), meadowMacroTile.instances.size(),
+                     zeroSoilMeadowNearTile.instances.size(), zeroSoilMeadowMacroTile.instances.size());
         return false;
     }
     std::printf("[surface-clutter] suppression PASS (molten, deep-ocean, sheer-cliff, pure-glacier = 0; "
-                "meadow near=%zu macro=%zu)\n",
-                meadowNearTile.instances.size(), meadowMacroTile.instances.size());
+                "meadow near=%zu macro=%zu zeroSoilNear=%zu zeroSoilMacro=%zu)\n",
+                meadowNearTile.instances.size(), meadowMacroTile.instances.size(),
+                zeroSoilMeadowNearTile.instances.size(), zeroSoilMeadowMacroTile.instances.size());
     return true;
 }
 
