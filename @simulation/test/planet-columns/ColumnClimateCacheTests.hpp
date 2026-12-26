@@ -1,4 +1,4 @@
-// Cohesive StepClimateTransferCache invalidation verification header (325 lines): covers pressure/temperature drift
+// Cohesive StepClimateTransferCache invalidation verification header (326 lines): covers pressure/temperature drift
 // across Thermal #1 -> Hydrosphere #1 -> Thermal #2, Snowball sea-ice freeze-over (0 -> 1), and condensate fast-path
 // sub-boiling mask expansion (~5% -> ~60%).
 #pragma once
@@ -141,10 +141,10 @@ inline void verifyOceanDriftAndSeaIceInvalidation(int& failures, core::WorkQueue
                          std::abs(hydrosphereCachedBasalFlux[cellIndex] - hydrosphereUncachedBasalFlux[cellIndex]));
         }
     }
-    const auto uncachedHydroOcean = columnClimate::evaluatePlanetaryOceanCirculation(
+    const auto uncachedHydrosphereOcean = columnClimate::evaluatePlanetaryOceanCirculation(
         columns, shortThermalInterval.beginSeconds.toDouble() + 0.5 * shortThermalInterval.durationSeconds.toDouble(),
         &workQueue);
-    const double uncachedHydroGyreSverdrups = uncachedHydroOcean.peakGyreTransportSverdrups;
+    const double uncachedHydrosphereGyreSverdrups = uncachedHydrosphereOcean.peakGyreTransportSverdrups;
     const double hydrosphereGyreSverdrups = cache.oceanCirculationField.peakGyreTransportSverdrups;
 
     // Drop pressure strongly (3 bar -> 0.4 bar) without changing ocean mask and run Thermal #2 cached vs uncached.
@@ -197,9 +197,9 @@ inline void verifyOceanDriftAndSeaIceInvalidation(int& failures, core::WorkQueue
         std::printf("  [columnClimate-cache-ocean] gyreSverdrups(1bar=%.2f, 3bar=%.2f [ref=%.2f], 0.4bar=%.2f) "
                     "hydrosphereBasalMismatch=%.3e thermalTwoMismatch=%.3e "
                     "snowball(warm=%.2f, frozen=%.3e, generation=%llu->%llu, mismatch=%.3e)\n",
-                    initialGyreSverdrups, hydrosphereGyreSverdrups, uncachedHydroGyreSverdrups, thermalTwoGyreSverdrups,
-                    maximumHydrosphereBasalMismatch, maximumThermalTwoTemperatureMismatch, warmGyreSverdrups,
-                    snowballCache.oceanCirculationField.peakGyreTransportSverdrups,
+                    initialGyreSverdrups, hydrosphereGyreSverdrups, uncachedHydrosphereGyreSverdrups,
+                    thermalTwoGyreSverdrups, maximumHydrosphereBasalMismatch, maximumThermalTwoTemperatureMismatch,
+                    warmGyreSverdrups, snowballCache.oceanCirculationField.peakGyreTransportSverdrups,
                     static_cast<unsigned long long>(warmWindGeneration),
                     static_cast<unsigned long long>(snowballCache.windGeneration), maximumSnowballTemperatureMismatch);
     }
@@ -211,7 +211,8 @@ inline void verifyOceanDriftAndSeaIceInvalidation(int& failures, core::WorkQueue
             cache.oceanWindGeneration == cache.windGeneration && hydrosphereCachedBasalFlux.size() == cellCount &&
             maximumHydrosphereBasalMismatch < 1.0e-12 &&
             std::abs(hydrosphereGyreSverdrups - initialGyreSverdrups) > 1.0 &&
-            std::abs(hydrosphereGyreSverdrups - uncachedHydroGyreSverdrups) < 1.0e-2 * uncachedHydroGyreSverdrups &&
+            std::abs(hydrosphereGyreSverdrups - uncachedHydrosphereGyreSverdrups) <
+                1.0e-2 * uncachedHydrosphereGyreSverdrups &&
             thermalTwoGyreSverdrups < hydrosphereGyreSverdrups * 0.80 && maximumThermalTwoTemperatureMismatch < 1.0e-10,
         "StepClimateTransferCache invalidates and recomputes ocean circulation across large pressure/temperature drift "
         "in both Hydrosphere #1 and Thermal #2, matching uncached evaluation");
