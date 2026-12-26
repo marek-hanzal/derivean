@@ -70,7 +70,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool isElevationLayer = diagnosticMap && (uniforms.outputModeAndPadding.y != 0u);
     const bool useTileAtlasShading = regionalMap && tileAtlasReady && (!diagnosticMap || isElevationLayer);
     const bool sampleSurfaceDirections =
-        sampleRegionalDerivatives || useTileAtlasShading || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+        regionalMap || sampleRegionalDerivatives || useTileAtlasShading || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
 
@@ -138,6 +138,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         : float3(0.0);
     const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
     const float3 foregroundLinear = foregroundMoon ? lerp(globeLinear, foregroundMoonColor, moon.coverage) : globeLinear;
+    const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;
     if (outputLinearHdr) {
         float3 sceneRadiance = foregroundLinear;
         if (planetCoverage < 1.0) {
@@ -150,7 +151,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         }
         return applyThermalGlobeLinearHdrOverlays(
             sceneRadiance, input.clipCoordinates, pixelSize, normal, rightDirectionStep, downDirectionStep,
-            planetCoverage, cameraPosition, radius, regionalMap
+            planetCoverage, surfaceOverlayCoverage, cameraPosition, radius, regionalMap
         );
     }
     float3 shadedColor;
@@ -168,7 +169,6 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         shadedColor = encodeLinearToDitheredSrgb(lerp(skyColor, foregroundLinear, planetCoverage), input.clipPosition.xy);
     }
 
-    const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;
     return applyThermalGlobeSdrOverlays(
         shadedColor, edgeSample, locatedRegion, input.clipCoordinates, pixelSize, normal, rightDirectionStep,
         downDirectionStep, planetCoverage, surfaceOverlayCoverage, cameraPosition, radius, regionalMap, showGrid,

@@ -9,6 +9,7 @@
 #include "ui/planet/fn/InspectorCausalAttribution.hpp"
 #include "ui/planet/fn/InspectorFormatting.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "ui/planet/fn/PlanetaryClockHud.hpp"
 
 #include <format>
 #include <string>
@@ -88,9 +89,14 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     markup(document, "readings", report);
 
     const std::uint32_t columnCount = columns != nullptr ? columns->columnCount() : 0U;
-    std::string planetDetails =
-        row("Seed", std::to_string(frame.status.configuration.seed)) +
-        row("Voronoi columns", std::to_string(columnCount)) +
+    const auto clockReading = evaluatePlanetaryClockHud(frame);
+    std::string planetDetails = row("Seed", std::to_string(frame.status.configuration.seed));
+    if (clockReading.calendarActive) {
+        planetDetails += row("Calendar", clockReading.inspectorCalendarLabel);
+    }
+    planetDetails +=
+        row("Local time", clockReading.inspectorLocalTimeLabel) +
+        row("Solar day", clockReading.inspectorDayLengthLabel) + row("Voronoi columns", std::to_string(columnCount)) +
         row("Mean radius", std::format("{:.2f} km", snapshot.reference.meanSurfaceRadiusMeters * 1.0e-3)) +
         row("Mean surface T", std::format("{:.1f} K", snapshot.balance.meanSurfaceTemperatureKelvin)) +
         row("Mean mantle T", std::format("{:.1f} K", snapshot.balance.meanMantleTemperatureKelvin)) +

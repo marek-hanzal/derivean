@@ -4,6 +4,7 @@
 #pragma once
 
 #include "globe-axis/GlobeAxis.slang"
+#include "globe-axis/PrimeMeridianOverlay.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/GlobeTileAtlas.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
@@ -126,6 +127,9 @@ float4 evaluateThermalGlobeFlatMapOutput(
                 displayColor, region, direction, rightDirectionStep, downDirectionStep, 1.0
             );
         }
+        if (regionalMap) {
+            displayColor = drawFlatMapPrimeMeridian(displayColor, radiansAtPixel.x, graticuleWidth.x);
+        }
     }
     return float4(
         drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading),
@@ -135,19 +139,26 @@ float4 evaluateThermalGlobeFlatMapOutput(
 
 float4 applyThermalGlobeLinearHdrOverlays(
     float3 sceneRadiance, float2 clipCoordinates, float2 pixelSize, float3 normal, float3 rightDirectionStep,
-    float3 downDirectionStep, float planetCoverage, float3 cameraPosition, float radius, bool regionalMap
+    float3 downDirectionStep, float planetCoverage, float surfaceOverlayCoverage, float3 cameraPosition, float radius,
+    bool regionalMap
 ) {
     const float altitudeUnits = max(uniforms.cameraForwardAndAltitudeUnits.w, 0.0);
     float3 overlayZero = regionalMap
-        ? drawGlobeAxis(
-              float3(0.0), clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
-              planetCoverage, cameraPosition.y, radius, altitudeUnits)
+        ? drawGlobePrimeMeridian(float3(0.0), normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage)
         : float3(0.0);
     float3 overlayOne = regionalMap
-        ? drawGlobeAxis(
-              float3(1.0), clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
-              planetCoverage, cameraPosition.y, radius, altitudeUnits)
+        ? drawGlobePrimeMeridian(float3(1.0), normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage)
         : float3(1.0);
+    if (regionalMap) {
+        overlayZero = drawGlobeAxis(
+            overlayZero, clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
+            planetCoverage, cameraPosition.y, radius, altitudeUnits
+        );
+        overlayOne = drawGlobeAxis(
+            overlayOne, clipCoordinates, pixelSize, uniforms.projectedNorthAxis, uniforms.projectedSouthAxis,
+            planetCoverage, cameraPosition.y, radius, altitudeUnits
+        );
+    }
     overlayZero = drawGlobeSurfaceLocationArrow(
         overlayZero, normal, rightDirectionStep, downDirectionStep, pixelSize.y, planetCoverage,
         uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale
@@ -180,6 +191,10 @@ float4 applyThermalGlobeSdrOverlays(
         overlaidColor = drawThermalGlobeVectorOverlay(
             overlaidColor, locatedRegion, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage
         );
+    }
+    if (regionalMap) {
+        overlaidColor =
+            drawGlobePrimeMeridian(overlaidColor, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage);
     }
     const float altitudeUnits = max(uniforms.cameraForwardAndAltitudeUnits.w, 0.0);
     const float3 displayColor = regionalMap

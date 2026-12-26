@@ -85,11 +85,21 @@ void DiagnosticHud::updateLayout() {
              !visibility.helpVisible && !visibility.homeMenuVisible);
     show(document, "localTerrainStatus",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible);
+    const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
+    const bool navigationInsideStage = showNavigation && element(document, "navigation").GetParentNode() == &stage;
+    const float stageLogicalWidth = static_cast<float>(viewport.w) / displayDensityScale_;
+    const bool showPlanetaryClock = visibility.globeAvailable && !visibility.setupVisible;
+    show(document, "planetaryClockBar", showPlanetaryClock);
+    element(document, "planetaryClockBar")
+        .SetClass("belowNavigation", navigationInsideStage && stageLogicalWidth < 1120.0f);
+    if (!showPlanetaryClock) {
+        label(document, "planetaryClockPill", "");
+    }
     if (!inThreeDimensionalSurface || !visibility.globeAvailable || visibility.setupVisible) {
         show(document, "bolideCountdownPill", false);
         label(document, "bolideCountdownPill", "");
     }
-    show(document, "navigation", visibility.globeAvailable && visibility.interactive && !hideChromeForSurface);
+    show(document, "navigation", showNavigation);
     show(document, "timeline", !visibility.setupVisible && visibility.displayedRun != 0U && !hideChromeForSurface);
     show(document, "transport", visibility.interactive);
     show(document, "details", inspectorVisible() && !visibility.setupVisible);

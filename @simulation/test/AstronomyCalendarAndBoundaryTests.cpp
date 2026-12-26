@@ -1,4 +1,5 @@
 #include "AstronomyTestSupport.hpp"
+#include "LocalPlanetCalendarTests.hpp"
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -194,6 +195,7 @@ int runAstronomyCalendarAndBoundaryTests() {
                                    "pole tangents hold exactly");
     }
 
+    runLocalPlanetCalendarAndMidnightAlignmentTests(failureCount);
     return failureCount;
 }
 
