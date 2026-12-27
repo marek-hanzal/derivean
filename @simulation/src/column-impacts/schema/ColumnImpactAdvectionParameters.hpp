@@ -13,9 +13,11 @@ struct ColumnImpactAdvectionParameters {
     double gravityMetersPerSecondSquared = 9.81;
     double stepFluencePerSquareKilometer = 0.0;
     double aeolianBaseOpticalIncrement = 0.0;
+    double referenceDenudationReliefScaleMeters = 100.0;
     std::array<double, crustalImpacts::mesoscaleBandCount> stepBandFluencePerSquareKilometer{};
     std::array<double, crustalImpacts::mesoscaleBandCount> bandCharacteristicDiameterMeters{};
     std::array<double, crustalImpacts::mesoscaleBandCount> bandAeolianBaseOpticalIncrement{};
+    std::array<double, crustalImpacts::mesoscaleBandCount> bandDenudationReliefScaleMeters{};
     bool hasAnyPlateMotion = false;
 };
 

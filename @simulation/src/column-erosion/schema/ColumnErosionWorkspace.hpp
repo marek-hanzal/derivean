@@ -35,6 +35,7 @@ struct ColumnErosionWorkspace {
     std::vector<double> deltaSoilKilograms;
     std::vector<double> deltaCarbonateKilograms;
     std::vector<double> deltaDepositedFreshSedimentKilograms;
+    std::vector<double> deltaDepositedSedimentVolumeCubicMeters;
     std::vector<double> deltaErodedRockDepthMeters;
     std::vector<double> deltaGlacialErosionDepthMeters;
     std::vector<double> cellWetNeighborFraction;
@@ -79,6 +80,7 @@ struct ColumnErosionWorkspace {
             deltaSoilKilograms.resize(cellCount);
             deltaCarbonateKilograms.resize(cellCount);
             deltaDepositedFreshSedimentKilograms.resize(cellCount);
+            deltaDepositedSedimentVolumeCubicMeters.resize(cellCount);
             deltaErodedRockDepthMeters.resize(cellCount);
             deltaGlacialErosionDepthMeters.resize(cellCount);
             cellWetNeighborFraction.resize(cellCount);

@@ -20,9 +20,9 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Canonical resolution-independent input bundle for the shared 3-stage multiscale landform pipeline (T3A tectonic ->
-// T3B fluvial/talus -> T3C coastal/aeolian). Deliberately omits any filter width or chunk spacing so voxels,
-// heightfields, clipmaps, Jolt collision tiles, and authoritative datum queries agree to < 1e-12 m.
+// Canonical resolution-independent input bundle for the shared causal multiscale landform pipeline:
+// Stage 1 constructive (tectonics -> active volcanism) -> Stage 2 destructive (fluvial -> glacial) -> Stage 3 surficial
+// (coastal & aeolian). Deliberately omits filter width or chunk spacing so all samplers agree to < 1e-12 m.
 struct MultiscaleLandformReliefInputs {
     const SurfaceProcessReliefFields* processFields = nullptr;
     std::span<const float> cellPlasticDamages{};

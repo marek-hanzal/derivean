@@ -22,6 +22,19 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
     const double submergedEvaporiteRetention =
         dissolveSubmergedEvaporites ? std::exp(-std::min(durationSeconds / evaporiteDissolutionTimescaleSeconds, 80.0))
                                     : 1.0;
+    // Active hydrologic volcanic edifice topographic decay (Karátson et al. 1999): strictly requires both an active
+    // atmosphere and an active hydrologic fluvial sweep (!dissolveSubmergedEvaporites), so airless Moon/Mercury and
+    // cold/dry Mars/Venus preserve volcanic edifices indefinitely while wet Earth decays dormant cones into bedrock.
+    const bool activeWetHydrologicPlanet = !dissolveSubmergedEvaporites && columns.parameters.enableAtmosphere &&
+                                           columns.atmosphere.surfacePressurePascals > 0.0;
+    const double felsicEdificeRetention =
+        activeWetHydrologicPlanet
+            ? std::exp(-std::min(durationSeconds / felsicVolcanicEdificeTopographicDecayTimescaleSeconds, 60.0))
+            : 1.0;
+    const double maficEdificeRetention =
+        activeWetHydrologicPlanet
+            ? std::exp(-std::min(durationSeconds / maficVolcanicEdificeTopographicDecayTimescaleSeconds, 60.0))
+            : 1.0;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -30,6 +43,20 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                     columns.evaporiteThicknessMeters[index] > 0.0) {
                     const double dissolved = columns.evaporiteThicknessMeters[index] * submergedEvaporiteRetention;
                     columns.evaporiteThicknessMeters[index] = dissolved > 1.0e-9 ? dissolved : 0.0;
+                }
+                if (activeWetHydrologicPlanet) {
+                    if (columns.felsicVolcanicEdificeThicknessMeters[index] > 0.0) {
+                        const double decayedFelsic =
+                            columns.felsicVolcanicEdificeThicknessMeters[index] * felsicEdificeRetention;
+                        columns.felsicVolcanicEdificeThicknessMeters[index] =
+                            decayedFelsic >= volcanicEdificeTopographicDecayZeroSnapMeters ? decayedFelsic : 0.0;
+                    }
+                    if (columns.maficVolcanicEdificeThicknessMeters[index] > 0.0) {
+                        const double decayedMafic =
+                            columns.maficVolcanicEdificeThicknessMeters[index] * maficEdificeRetention;
+                        columns.maficVolcanicEdificeThicknessMeters[index] =
+                            decayedMafic >= volcanicEdificeTopographicDecayZeroSnapMeters ? decayedMafic : 0.0;
+                    }
                 }
 
                 const double crustTemperature = columns.crustTemperatureKelvin[index];

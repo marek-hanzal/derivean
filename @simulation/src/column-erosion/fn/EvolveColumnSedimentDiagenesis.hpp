@@ -8,9 +8,10 @@ class WorkQueue;
 
 namespace derivean::simulation::columnErosion {
 
-// Advances Walderhaug (1996) semigroup exponential burial/thermal diagenesis (sedimentLithificationFraction -> 1) and
-// smooth amphibolite/magmatic metamorphic recrystallization (returning sedimentary provenance to crystalline basement
-// and clearing evaporites/volcanic edifices/glacial relief). Guarantees exact 1T == NT bitwise parity.
+// Advances Walderhaug (1996) semigroup exponential burial/thermal diagenesis (sedimentLithificationFraction -> 1),
+// Karátson et al. (1999) wet-hydrologic topographic decay of dormant volcanic edifice morphology (leaving conserved
+// basalt/felsic masses untouched and preserving edifices on airless/dry worlds), and smooth amphibolite/magmatic
+// metamorphic recrystallization. Guarantees exact 1T == NT bitwise parity.
 void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, double durationSeconds,
                                     bool dissolveSubmergedEvaporites = false, core::WorkQueue* workQueue = nullptr);
 

@@ -53,4 +53,12 @@ inline constexpr double completeResurfacingSurvivalThreshold = 1.0e-6;
 // Sensitivity check [0.15..0.35] preserves cratonic longevity across LHB while allowing partial local root thinning.
 inline constexpr double maximumBasinCratonicKeelDisruptionFraction = 0.25;
 
+// Semigroup-invariant fluvial, glacial, and coastal bedrock denudation relief scale
+// H = max(10 m, 0.65 * (rimHeight + 0.5 * excavationDepth)) so eroding one relief scale degrades crater rim/bowl
+// relief by 1 - 1/e (Craddock & Howard 2002, JGR Planets 107(E11), 5111; Howard 2007, Geomorphology 91, 332-363).
+// Sensitivity [0.50..0.80] rapidly erases humid Earth mesoscale bowls while retaining tens-of-Myr cratonic basins.
+inline constexpr double minimumCraterDenudationReliefScaleMeters = 10.0;
+inline constexpr double craterDenudationRimHeightWeight = 0.65;
+inline constexpr double craterDenudationExcavationDepthFraction = 0.5;
+
 } // namespace derivean::simulation::columnImpacts

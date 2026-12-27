@@ -149,13 +149,42 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
                         retentionFactor *= effectiveSurvival;
                     }
                 }
-                if (hostCell < surfaceResurfacing.cellStepEruptiveBurialMeters.size() && timeFraction > 0.0) {
-                    const double burialIncrement =
-                        std::max(0.0, static_cast<double>(surfaceResurfacing.cellStepEruptiveBurialMeters[hostCell])) *
-                        timeFraction;
-                    crater.burialFillMeters =
-                        static_cast<float>(std::min(static_cast<double>(crater.burialFillMeters) + burialIncrement,
-                                                    crustalImpacts::maximumCumulativeBurialDepthMeters));
+                if (timeFraction > 0.0) {
+                    double burialIncrementMeters = 0.0;
+                    if (hostCell < surfaceResurfacing.cellStepEruptiveBurialMeters.size()) {
+                        const double eruptiveMeters =
+                            static_cast<double>(surfaceResurfacing.cellStepEruptiveBurialMeters[hostCell]);
+                        if (std::isfinite(eruptiveMeters) && eruptiveMeters > 0.0) {
+                            burialIncrementMeters += eruptiveMeters * timeFraction;
+                        }
+                    }
+                    if (hostCell < surfaceResurfacing.cellStepSedimentBurialMeters.size()) {
+                        const double sedimentMeters =
+                            static_cast<double>(surfaceResurfacing.cellStepSedimentBurialMeters[hostCell]);
+                        if (std::isfinite(sedimentMeters) && sedimentMeters > 0.0) {
+                            burialIncrementMeters += sedimentMeters * timeFraction;
+                        }
+                    }
+                    if (burialIncrementMeters > 0.0) {
+                        crater.burialFillMeters = static_cast<float>(
+                            std::min(static_cast<double>(crater.burialFillMeters) + burialIncrementMeters,
+                                     crustalImpacts::maximumCumulativeBurialDepthMeters));
+                    }
+                }
+
+                // Semigroup-invariant fluvial, glacial, and coastal bedrock denudation (Craddock & Howard 2002; Howard
+                // 2007): removing one relief scale H = max(10 m, 0.65 * (h_rim + 0.5 * d_exc)) lowers rim by 1 - 1/e.
+                if (hostCell < surfaceResurfacing.cellStepErodedRockDepthMeters.size() && timeFraction > 0.0) {
+                    const double rawErodedRockDepthMeters =
+                        static_cast<double>(surfaceResurfacing.cellStepErodedRockDepthMeters[hostCell]);
+                    if (std::isfinite(rawErodedRockDepthMeters) && rawErodedRockDepthMeters > 0.0) {
+                        const double erodedRockDepthIncrementMeters = rawErodedRockDepthMeters * timeFraction;
+                        const double craterReliefScaleMeters =
+                            computeCraterDenudationReliefScaleMeters(static_cast<double>(crater.rimHeightMeters),
+                                                                     static_cast<double>(crater.excavationDepthMeters));
+                        retentionFactor *=
+                            std::exp(-std::min(erodedRockDepthIncrementMeters / craterReliefScaleMeters, 60.0));
+                    }
                 }
 
                 const double tectonicStrain = columns.strainRatePerSecond[hostCell] * effectiveDurationSeconds;

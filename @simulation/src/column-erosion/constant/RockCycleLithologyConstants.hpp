@@ -47,6 +47,15 @@ inline constexpr double magmaticLithologyResetLiquidFractionLowerThreshold = 0.0
 inline constexpr double magmaticLithologyResetLiquidFractionUpperThreshold = 0.25;
 inline constexpr double magmaticLithologyResetTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
 
+// Karátson, Thouret, Moriya & Lomoschitz (1999) Bull. Volcanol. 61:174-193 semigroup exponential topographic decay of
+// dormant volcanic edifice morphology into ordinary igneous bedrock/batholiths on wet hydrologic planets (conserved
+// basalt and felsic masses are untouched; airless or dry worlds with no active hydrologic sweep retain edifices).
+inline constexpr double felsicVolcanicEdificeTopographicDecayTimescaleSeconds =
+    25.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double maficVolcanicEdificeTopographicDecayTimescaleSeconds =
+    50.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double volcanicEdificeTopographicDecayZeroSnapMeters = 1.0e-3;
+
 // Warren (2010) Earth-Sci. Rev. 98:217-268 endorheic playa evaporite solute precipitation (~150 mg/L) and humid or
 // marine dissolution timescale (~1 Myr).
 inline constexpr double evaporiteRunoffSoluteConcentrationKilogramsPerCubicMeter = 0.15;

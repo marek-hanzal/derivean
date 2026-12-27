@@ -89,6 +89,12 @@ inline constexpr double maximumMantleBasaltMeltFertilityFraction = 0.22;
 inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 35'000.0;
 inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double decompressionMeltUnderplateFraction = 0.35;
+// Extrusive surface volcanic edifice fractions (Crisp 1984 JVGR 20:177-211; White et al. 2006): continental/arc
+// plutonic:volcanic ratio ~5:1-10:1 yields 0.15 extrusive stratovolcano contribution for subduction arcs (deep-Moho
+// lower-crustal anatexis is plutonic batholith -> 0.0), while plume decompression basalt erupts 0.35 as surface
+// shields.
+inline constexpr double decompressionMeltExtrusiveEdificeFraction = 0.35;
+inline constexpr double subductionArcExtrusiveEdificeFraction = 0.15;
 inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
 inline constexpr double decompressionMeltLithosphereRejuvenationScaleMeters = 20'000.0;
 inline constexpr double decompressionMeltKeelRejuvenationScaleMeters = 45'000.0;

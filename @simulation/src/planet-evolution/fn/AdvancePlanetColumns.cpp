@@ -168,6 +168,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
             .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
             .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
+            .cellStepErodedRockDepthMeters = surfaceEvolution->erosionResurfacing.cellStepErodedRockDepthMeters,
+            .cellStepSedimentBurialMeters = surfaceEvolution->erosionResurfacing.cellStepSedimentBurialMeters,
             .aeolianCraterDiffusivitySquareMetersPerSecond =
                 surfaceEvolution->aeolianCraterDiffusivitySquareMetersPerSecond,
         };

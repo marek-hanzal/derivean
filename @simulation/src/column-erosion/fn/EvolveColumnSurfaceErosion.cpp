@@ -10,16 +10,52 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::simulation::columnErosion {
+namespace {
+
+void accumulateSurfaceResurfacingFromWorkspace(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                               std::size_t cellChunkSize, const ColumnErosionWorkspace& workspace,
+                                               core::WorkQueue* workQueue,
+                                               ColumnErosionSurfaceResurfacingOutput& surfaceResurfacingOut) noexcept {
+    const std::uint32_t cellCount = grid.totalCellCount;
+    if (surfaceResurfacingOut.cellStepErodedRockDepthMeters.size() != cellCount ||
+        surfaceResurfacingOut.cellStepSedimentBurialMeters.size() != cellCount) {
+        return;
+    }
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const double erodedDepthMeters = workspace.deltaErodedRockDepthMeters[index];
+                if (std::isfinite(erodedDepthMeters) && erodedDepthMeters > 0.0) {
+                    surfaceResurfacingOut.cellStepErodedRockDepthMeters[index] = static_cast<float>(
+                        static_cast<double>(surfaceResurfacingOut.cellStepErodedRockDepthMeters[index]) +
+                        erodedDepthMeters);
+                }
+                const double depositedVolumeCubicMeters = workspace.deltaDepositedSedimentVolumeCubicMeters[index];
+                if (std::isfinite(depositedVolumeCubicMeters) && depositedVolumeCubicMeters > 0.0) {
+                    const double cellAreaSquareMeters = std::max(grid.cellAreasSquareMeters[index], 1.0);
+                    const double burialDepthMeters = depositedVolumeCubicMeters / cellAreaSquareMeters;
+                    if (std::isfinite(burialDepthMeters) && burialDepthMeters > 0.0) {
+                        surfaceResurfacingOut.cellStepSedimentBurialMeters[index] = static_cast<float>(
+                            static_cast<double>(surfaceResurfacingOut.cellStepSedimentBurialMeters[index]) +
+                            burialDepthMeters);
+                    }
+                }
+            }
+        });
+}
+
+} // namespace
 
 std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
     const columnHydrosphere::HydrosphereErosionClimateContext& climateContext, std::stop_token cancellation,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, ColumnErosionSurfaceResurfacingOutput* surfaceResurfacingOut) {
     ColumnErosionStepSummary summary{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column surface erosion requires initialized PlanetColumns");
@@ -36,12 +72,20 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
     const bool bioturbationCandidate = columns.parameters.enableBiosphere && columns.edgeCount() > 0U;
     if (!atmosphereActive && !climateContext.valid && !bioturbationCandidate) {
+        if (surfaceResurfacingOut != nullptr) {
+            surfaceResurfacingOut->cellStepErodedRockDepthMeters.clear();
+            surfaceResurfacingOut->cellStepSedimentBurialMeters.clear();
+        }
         evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue);
         return summary;
     }
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    if (surfaceResurfacingOut != nullptr) {
+        surfaceResurfacingOut->cellStepErodedRockDepthMeters.assign(cellCount, 0.0F);
+        surfaceResurfacingOut->cellStepSedimentBurialMeters.assign(cellCount, 0.0F);
+    }
     const std::size_t edgeCount = columns.edgeCount();
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
@@ -62,6 +106,10 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         summary.maximumFluvialIncisionDepthMeters = fluvial.maximumIncisionDepthMeters;
         summary.activeFluvialColumnCount = fluvial.activeColumnCount;
         if (fluvial.transportedCrustMassKilograms > 0.0) {
+            if (surfaceResurfacingOut != nullptr) {
+                accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
+                                                          *surfaceResurfacingOut);
+            }
             planetColumns::computeColumnIsostasy(columns, workQueue);
         }
 
@@ -75,6 +123,10 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         summary.maximumGlacialOverdeepeningMeters = glacial.maximumOverdeepeningMeters;
         summary.activeGlacialColumnCount = glacial.activeColumnCount;
         if (glacial.transportedCrustMassKilograms > 0.0) {
+            if (surfaceResurfacingOut != nullptr) {
+                accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
+                                                          *surfaceResurfacingOut);
+            }
             planetColumns::computeColumnIsostasy(columns, workQueue);
         }
     }
@@ -111,6 +163,10 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         summary.maximumCoastalRetreatMeters = coastal.maximumCoastalRetreatMeters;
         summary.activeCoastalEdgeCount = coastal.activeCoastalEdgeCount;
         if (coastal.transportedCrustMassKilograms > 0.0) {
+            if (surfaceResurfacingOut != nullptr) {
+                accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
+                                                          *surfaceResurfacingOut);
+            }
             planetColumns::computeColumnIsostasy(columns, workQueue);
         }
     }

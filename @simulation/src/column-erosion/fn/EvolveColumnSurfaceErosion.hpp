@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-erosion/schema/ColumnErosionStepSummary.hpp"
+#include "column-erosion/schema/ColumnErosionSurfaceResurfacingOutput.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
@@ -21,6 +22,6 @@ namespace derivean::simulation::columnErosion {
 [[nodiscard]] std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
     const columnHydrosphere::HydrosphereErosionClimateContext& climateContext, std::stop_token cancellation,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, ColumnErosionSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
 
 } // namespace derivean::simulation::columnErosion

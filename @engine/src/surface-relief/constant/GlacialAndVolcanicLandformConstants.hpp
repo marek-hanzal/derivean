@@ -15,9 +15,14 @@ inline constexpr std::uint64_t fjordWarpSeedSalt = 0x39B5F1C80E4A2D33ULL;
 inline constexpr std::uint64_t moraineCoarseSeedSalt = 0x6F12A8D3C5B94E44ULL;
 inline constexpr std::uint64_t moraineFineSeedSalt = 0x2A7E94C18B5D3F55ULL;
 inline constexpr std::uint64_t maficShieldLatticeSeedSalt = 0xD41E8A72B60C5966ULL;
+inline constexpr std::uint64_t maficAttributeHashSalt = 0x71E4B93C28A5D611ULL;
+inline constexpr std::uint64_t maficButtressNoiseSeedSalt = 0x3D91F62A84C7E522ULL;
 inline constexpr std::uint64_t maficRibNoiseSeedSalt = 0x9B47C2E13A8D6077ULL;
 inline constexpr std::uint64_t felsicConeLatticeSeedSalt = 0xE72C59B41F83A188ULL;
+inline constexpr std::uint64_t felsicAttributeHashSalt = 0xA853C1E947B26D33ULL;
+inline constexpr std::uint64_t felsicButtressNoiseSeedSalt = 0x5E28A7D193F4C844ULL;
 inline constexpr std::uint64_t felsicBarrancoNoiseSeedSalt = 0x4C8A3F6E29D1B299ULL;
+inline constexpr std::uint64_t volcanicDetailHashSalt = 0x9E3779B97F4A7C15ULL;
 
 // Solid-crust thermal and melt guards matching tectonic/fluvial/coastal stages.
 inline constexpr double moltenTemperatureLowerKelvin = 950.0;
@@ -75,39 +80,65 @@ inline constexpr double moraineFineInverseWavelengthMeters = 1.0 / 135.0;
 inline constexpr double moraineBaseHalfAmplitudeMeters = 4.0;
 inline constexpr double moraineAdditionalHalfAmplitudeMeters = 7.0;
 
+// Sparse macro-spaced active volcanic complexes with tectonic strike elongation & gravitational sector collapse
+// (Karátson et al. 1999; Grosse et al. 2009; Rowland & Garbeil 2000; docs/credits.md).
+inline constexpr double volcanicOccupancyFadeWidth = 0.04;
+inline constexpr double volcanicStrikeCoherenceLowerThreshold = 0.15;
+inline constexpr double volcanicStrikeCoherenceUpperThreshold = 0.75;
+inline constexpr double volcanicDownhillSlopeLowerGradient = 0.004;
+inline constexpr double volcanicDownhillSlopeUpperGradient = 0.014;
+inline constexpr double volcanicBreachAlignmentLowerCosine = 0.32;
+inline constexpr double volcanicBreachAlignmentUpperCosine = 0.88;
+
 // Constructive mafic basaltic shield volcanoes & collapsed flat-floored summit calderas (Hawaii / Iceland).
-inline constexpr double maficShieldThicknessLowerMeters = 150.0;
-inline constexpr double maficShieldThicknessUpperMeters = 900.0;
-inline constexpr double maficShieldLatticeSpacingMeters = 25'000.0;
-inline constexpr double maficShieldMinimumRadiusRatio = 0.44;
-inline constexpr double maficShieldRadiusRatioSpan = 0.22;
-inline constexpr double maficShieldMinimumHeightMeters = 260.0;
+inline constexpr double maficShieldThicknessLowerMeters = 200.0;
+inline constexpr double maficShieldThicknessUpperMeters = 1'000.0;
+inline constexpr double maficShieldLatticeSpacingMeters = 95'000.0;
+inline constexpr double maficShieldBaseOccupancyProbability = 0.16;
+inline constexpr double maficShieldAdditionalOccupancyProbability = 0.12;
+inline constexpr double maficShieldMinimumRadiusRatio = 0.19;
+inline constexpr double maficShieldRadiusRatioSpan = 0.09;
+inline constexpr double maficShieldMinimumAspectRatio = 1.32;
+inline constexpr double maficShieldAspectRatioSpan = 0.43;
+inline constexpr double maficShieldMinimumHeightMeters = 280.0;
 inline constexpr double maficShieldMaximumHeightMeters = 2'100.0;
-inline constexpr double maficShieldHeightThicknessRatio = 0.52;
-inline constexpr double maficCalderaMinimumRadiusMeters = 900.0;
-inline constexpr double maficCalderaRadiusSpanMeters = 700.0;
-inline constexpr double maficCalderaBaseDropMeters = 80.0;
-inline constexpr double maficCalderaAdditionalDropMeters = 160.0;
+inline constexpr double maficShieldHeightThicknessRatio = 0.55;
+inline constexpr double maficCalderaMinimumRadiusMeters = 1'400.0;
+inline constexpr double maficCalderaRadiusSpanMeters = 1'400.0;
+inline constexpr double maficCalderaBaseDropMeters = 90.0;
+inline constexpr double maficCalderaAdditionalDropMeters = 180.0;
+inline constexpr double maficButtressAmplitudeFraction = 0.22;
+inline constexpr double maficButtressAngularFrequency = 2.1;
 inline constexpr double maficRadialRibAmplitudeFraction = 0.055;
 inline constexpr double maficRadialRibAngularFrequency = 5.5;
-inline constexpr double maficCenterRegularizationMeters = 180.0;
+inline constexpr double maficSectorCollapseMinimumDepthFraction = 0.14;
+inline constexpr double maficSectorCollapseDepthFractionSpan = 0.22;
+inline constexpr double maficCenterRegularizationMeters = 260.0;
 
-// Constructive felsic/andesitic arc stratovolcanoes, radial barranco gullies & summit craters (Fuji / Andes).
-inline constexpr double felsicConeThicknessLowerMeters = 120.0;
-inline constexpr double felsicConeThicknessUpperMeters = 700.0;
-inline constexpr double felsicConeLatticeSpacingMeters = 17'000.0;
-inline constexpr double felsicConeMinimumRadiusRatio = 0.22;
-inline constexpr double felsicConeRadiusRatioSpan = 0.13;
-inline constexpr double felsicConeBaseProminenceMeters = 350.0;
-inline constexpr double felsicConeAdditionalProminenceMeters = 1'250.0;
-inline constexpr double felsicConeThicknessSaturationMeters = 2'400.0;
-inline constexpr double felsicConeExponentialDecay = 2.55;
+// Constructive felsic/andesitic arc stratovolcanoes, sector-collapse amphitheaters, radial barrancos & craters.
+inline constexpr double felsicConeThicknessLowerMeters = 250.0;
+inline constexpr double felsicConeThicknessUpperMeters = 1'200.0;
+inline constexpr double felsicConeLatticeSpacingMeters = 72'000.0;
+inline constexpr double felsicConeBaseOccupancyProbability = 0.18;
+inline constexpr double felsicConeAdditionalOccupancyProbability = 0.14;
+inline constexpr double felsicConeMinimumRadiusRatio = 0.13;
+inline constexpr double felsicConeRadiusRatioSpan = 0.07;
+inline constexpr double felsicConeMinimumAspectRatio = 1.30;
+inline constexpr double felsicConeAspectRatioSpan = 0.45;
+inline constexpr double felsicConeBaseProminenceMeters = 450.0;
+inline constexpr double felsicConeAdditionalProminenceMeters = 1'450.0;
+inline constexpr double felsicConeThicknessSaturationMeters = 2'600.0;
+inline constexpr double felsicConeExponentialDecay = 2.65;
 inline constexpr double felsicConeExponent = 1.15;
-inline constexpr double felsicCraterMinimumRadiusMeters = 220.0;
-inline constexpr double felsicCraterRadiusSpanMeters = 180.0;
+inline constexpr double felsicCraterMinimumRadiusMeters = 320.0;
+inline constexpr double felsicCraterRadiusSpanMeters = 280.0;
 inline constexpr double felsicCraterDepthFraction = 0.085;
+inline constexpr double felsicButtressAmplitudeFraction = 0.28;
+inline constexpr double felsicButtressAngularFrequency = 2.3;
 inline constexpr double felsicBarrancoDepthFraction = 0.065;
 inline constexpr double felsicBarrancoAngularFrequency = 7.5;
-inline constexpr double felsicCenterRegularizationMeters = 135.0;
+inline constexpr double felsicSectorCollapseMinimumDepthFraction = 0.24;
+inline constexpr double felsicSectorCollapseDepthFractionSpan = 0.34;
+inline constexpr double felsicCenterRegularizationMeters = 160.0;
 
 } // namespace derivean::engine::surfaceExplorer::glacialVolcanic

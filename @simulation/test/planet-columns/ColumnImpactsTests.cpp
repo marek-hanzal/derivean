@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (6,585 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (7,090 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // newly fractured edge counting and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2
@@ -10,6 +10,7 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
@@ -4250,6 +4251,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.mixingAmplitude = 0.0;
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = false;
+        parameters.enableBiosphere = false;
         parameters.enableBolideBombardment = false;
         auto state = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, state.has_value(),
@@ -4470,6 +4472,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.mixingAmplitude = 0.0;
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = false;
+        parameters.enableBiosphere = false;
         parameters.enableBolideBombardment = false;
         auto state = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, state.has_value(),
@@ -6556,6 +6559,519 @@ void checkAtmosphericAndDegradationGardenedRegolithSuppression(int& failures) {
         "Angular cleaved rock block kernel produces crisp sloped facets instead of flat-topped bulbous gumdrop domes");
 }
 
+void checkSurfaceErosionAndSedimentBurialCraterCoupling(int& failures) {
+    const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+    const auto makeMacroCraterAtCell = [](const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                          std::uint32_t hostCellIndex, double rimRadiusMeters,
+                                          double excavationDepthMeters, double rimHeightMeters) {
+        const auto& direction = grid.cellDirections[hostCellIndex];
+        return crustalImpacts::ImpactCraterRecord{
+            .centerDirectionX = static_cast<float>(direction.coordinateX),
+            .centerDirectionY = static_cast<float>(direction.coordinateY),
+            .centerDirectionZ = static_cast<float>(direction.coordinateZ),
+            .rimRadiusMeters = static_cast<float>(rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(0.15 * excavationDepthMeters),
+            .complexityBlend = 1.0F,
+            .impactAngleRadians = static_cast<float>(0.25 * std::numbers::pi),
+            .impactAzimuthRadians = 0.0F,
+            .hostCellIndex = hostCellIndex,
+        };
+    };
+
+    // 1. Semigroup-invariant fluvial/glacial/coastal bedrock denudation & sediment burial on macro craters and
+    //    mesoscale bands (2 x dz/2 == 1 x dz), matching Craddock & Howard (2002) / Howard (2007).
+    {
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 2U;
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = true;
+        parameters.enableAtmosphere = false;
+        parameters.enableBiosphere = false;
+        parameters.enableBolideBombardment = false;
+        auto basePlanet = planetEvolution::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, basePlanet.has_value(),
+                                   "L2 planet initializes for erosion-crater semigroup verification");
+        if (!basePlanet) {
+            return;
+        }
+        configureColdSolidPlanetColumns(*basePlanet, 30'000.0, 7'000.0, 220.0, 120'000.0);
+        const auto& grid = *basePlanet->grid;
+        const std::uint32_t cellCount = basePlanet->columnCount();
+        static_cast<void>(
+            basePlanet->impactCraters.macroCraters.append(makeMacroCraterAtCell(grid, 0U, 15'000.0, 1'500.0, 450.0)));
+        static_cast<void>(
+            basePlanet->impactCraters.macroCraters.append(makeMacroCraterAtCell(grid, 1U, 15'000.0, 1'500.0, 450.0)));
+        basePlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U] = 0.005F;
+        basePlanet->impactCraters.cellImpactFluencePerSquareKilometer[1U] = 0.005F;
+
+        std::vector<float> halfErodedMeters(cellCount, 0.0F);
+        std::vector<float> fullErodedMeters(cellCount, 0.0F);
+        std::vector<float> halfBurialMeters(cellCount, 0.0F);
+        std::vector<float> fullBurialMeters(cellCount, 0.0F);
+        halfErodedMeters[0U] = 200.0F;
+        fullErodedMeters[0U] = 400.0F;
+        halfBurialMeters[1U] = 125.0F;
+        fullBurialMeters[1U] = 250.0F;
+
+        const columnImpacts::ColumnImpactSurfaceResurfacing halfStepResurfacing{
+            .cellStepErodedRockDepthMeters = halfErodedMeters,
+            .cellStepSedimentBurialMeters = halfBurialMeters,
+        };
+        const columnImpacts::ColumnImpactSurfaceResurfacing fullStepResurfacing{
+            .cellStepErodedRockDepthMeters = fullErodedMeters,
+            .cellStepSedimentBurialMeters = fullBurialMeters,
+        };
+
+        auto twoStepState = *basePlanet;
+        auto oneStepState = *basePlanet;
+        const auto firstHalf = columnImpacts::advectAndRelaxColumnImpactCatalog(
+            twoStepState,
+            time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0},
+                                   .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}},
+            halfStepResurfacing);
+        const auto secondHalf = columnImpacts::advectAndRelaxColumnImpactCatalog(
+            twoStepState,
+            time::PhysicalInterval{.beginSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+                                   .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}},
+            halfStepResurfacing);
+        const auto fullStep = columnImpacts::advectAndRelaxColumnImpactCatalog(
+            oneStepState,
+            time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0},
+                                   .durationSeconds = time::ExactSeconds{2 * oneMillionYearsSeconds}},
+            fullStepResurfacing);
+        requireSimulationCondition(
+            failures,
+            firstHalf.has_value() && secondHalf.has_value() && fullStep.has_value() &&
+                twoStepState.impactCraters.macroCraters.size() == 2U &&
+                oneStepState.impactCraters.macroCraters.size() == 2U,
+            "Erosion denudation and sediment burial catalog steps succeed and preserve both macro craters");
+
+        if (twoStepState.impactCraters.macroCraters.size() == 2U &&
+            oneStepState.impactCraters.macroCraters.size() == 2U) {
+            const double expectedReliefScaleMeters =
+                columnImpacts::computeCraterDenudationReliefScaleMeters(450.0, 1'500.0);
+            const double expectedDegradation = 1.0 - std::exp(-400.0 / expectedReliefScaleMeters);
+            requireSimulationNear(failures, "Macro crater denudation matches analytical 1 - exp(-400 / 780)",
+                                  static_cast<double>(oneStepState.impactCraters.macroCraters[0U].degradationFraction),
+                                  expectedDegradation, 1.0e-5, "fraction");
+            requireSimulationNear(failures, "Macro crater denudation semigroup parity (2 x dz/2 == 1 x dz)",
+                                  static_cast<double>(twoStepState.impactCraters.macroCraters[0U].degradationFraction),
+                                  static_cast<double>(oneStepState.impactCraters.macroCraters[0U].degradationFraction),
+                                  1.0e-5, "fraction");
+            requireSimulationNear(failures, "Macro crater sediment burial accumulates exact 250 m in one step",
+                                  static_cast<double>(oneStepState.impactCraters.macroCraters[1U].burialFillMeters),
+                                  250.0, 1.0e-4, "m");
+            requireSimulationNear(failures, "Macro crater sediment burial semigroup parity (2 x dz/2 == 1 x dz)",
+                                  static_cast<double>(twoStepState.impactCraters.macroCraters[1U].burialFillMeters),
+                                  static_cast<double>(oneStepState.impactCraters.macroCraters[1U].burialFillMeters),
+                                  1.0e-4, "m");
+            requireSimulationNear(failures, "Pure sediment burial does not spuriously add erosion degradation",
+                                  static_cast<double>(oneStepState.impactCraters.macroCraters[1U].degradationFraction),
+                                  0.0, 1.0e-5, "fraction");
+
+            // Mesoscale band semigroup invariance and size-dependent erasure (fine Band 4 erases faster than Band 0).
+            const std::uint32_t fineBandIndex = crustalImpacts::mesoscaleBandCount - 1U;
+            const auto& oneStepBandZero = oneStepState.impactCraters.cellMesoscaleBandHistoryTracks[0U][0U];
+            const auto& twoStepBandZero = twoStepState.impactCraters.cellMesoscaleBandHistoryTracks[0U][0U];
+            const auto& oneStepBandFour = oneStepState.impactCraters.cellMesoscaleBandHistoryTracks[0U][fineBandIndex];
+            const auto& twoStepBandFour = twoStepState.impactCraters.cellMesoscaleBandHistoryTracks[0U][fineBandIndex];
+            requireSimulationCondition(failures,
+                                       oneStepBandZero.knotCount >= 1U && twoStepBandZero.knotCount >= 1U &&
+                                           oneStepBandFour.knotCount >= 1U && twoStepBandFour.knotCount >= 1U,
+                                       "Denudation appends mesoscale band history knots on eroding column");
+            if (oneStepBandZero.knotCount >= 1U && twoStepBandZero.knotCount >= 1U && oneStepBandFour.knotCount >= 1U &&
+                twoStepBandFour.knotCount >= 1U) {
+                const double oneStepZeroOptical = static_cast<double>(
+                    oneStepBandZero.knots[oneStepBandZero.knotCount - 1U].cumulativeDegradationOpticalDepth);
+                const double twoStepZeroOptical = static_cast<double>(
+                    twoStepBandZero.knots[twoStepBandZero.knotCount - 1U].cumulativeDegradationOpticalDepth);
+                const double oneStepFourOptical = static_cast<double>(
+                    oneStepBandFour.knots[oneStepBandFour.knotCount - 1U].cumulativeDegradationOpticalDepth);
+                const double twoStepFourOptical = static_cast<double>(
+                    twoStepBandFour.knots[twoStepBandFour.knotCount - 1U].cumulativeDegradationOpticalDepth);
+                requireSimulationNear(failures, "Mesoscale Band-0 denudation optical depth semigroup parity",
+                                      twoStepZeroOptical, oneStepZeroOptical, 1.0e-4, "opticalDepth");
+                requireSimulationNear(failures, "Mesoscale Band-4 denudation optical depth semigroup parity",
+                                      twoStepFourOptical, oneStepFourOptical, 1.0e-3, "opticalDepth");
+                requireSimulationCondition(failures,
+                                           oneStepZeroOptical > 0.25 && oneStepFourOptical > 10.0 * oneStepZeroOptical,
+                                           "Small mesoscale Band-4 craters degrade >10x faster than Band-0 basins");
+            }
+            requireSimulationNear(failures, "Mesoscale cell sediment burial depth matches 250 m",
+                                  static_cast<double>(oneStepState.impactCraters.cellImpactBurialDepthMeters[1U]),
+                                  250.0, 1.0e-4, "m");
+            requireSimulationNear(failures, "Mesoscale cell sediment burial semigroup parity",
+                                  static_cast<double>(twoStepState.impactCraters.cellImpactBurialDepthMeters[1U]),
+                                  static_cast<double>(oneStepState.impactCraters.cellImpactBurialDepthMeters[1U]),
+                                  1.0e-4, "m");
+            const double erodedRegolithStrength =
+                crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(oneStepState.impactCraters, 0U);
+            const double buriedRegolithStrength =
+                crustalImpacts::computeSubFortyMeterGardenedRegolithStrength(oneStepState.impactCraters, 1U);
+            requireSimulationCondition(
+                failures, erodedRegolithStrength < 1.0e-4 && buriedRegolithStrength < 1.0e-4,
+                "Bedrock denudation and sediment burial suppress lunar-style sub-40 m gardened regolith");
+        }
+
+        // 2. Airless dry Moon/Mars world receives exact zero erosion resurfacing and preserves craters bit-identically.
+        auto airlessPlanet = *basePlanet;
+        columnErosion::ColumnErosionSurfaceResurfacingOutput airlessResurfacingOut{
+            .cellStepErodedRockDepthMeters = {99.0F},
+            .cellStepSedimentBurialMeters = {77.0F},
+        };
+        const columnHydrosphere::HydrosphereErosionClimateContext emptyClimate{};
+        const time::PhysicalInterval airlessInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+        };
+        const auto airlessErosion = columnErosion::evolveColumnSurfaceErosion(
+            airlessPlanet, airlessInterval, emptyClimate, {}, nullptr, &airlessResurfacingOut);
+        requireSimulationCondition(failures,
+                                   airlessErosion.has_value() && airlessErosion->transportedCrustMassKilograms == 0.0 &&
+                                       airlessResurfacingOut.cellStepErodedRockDepthMeters.empty() &&
+                                       airlessResurfacingOut.cellStepSedimentBurialMeters.empty(),
+                                   "Airless dry early-out clears erosion resurfacing output vectors cleanly");
+        auto airlessWithOutput = airlessPlanet;
+        auto airlessControl = airlessPlanet;
+        const columnImpacts::ColumnImpactSurfaceResurfacing emptyResurfacingFromErosion{
+            .cellStepErodedRockDepthMeters = airlessResurfacingOut.cellStepErodedRockDepthMeters,
+            .cellStepSedimentBurialMeters = airlessResurfacingOut.cellStepSedimentBurialMeters,
+        };
+        const auto airlessAdvected = columnImpacts::advectAndRelaxColumnImpactCatalog(
+            airlessWithOutput, airlessInterval, emptyResurfacingFromErosion);
+        const auto airlessControlAdvected = columnImpacts::advectAndRelaxColumnImpactCatalog(
+            airlessControl, airlessInterval, columnImpacts::ColumnImpactSurfaceResurfacing{});
+        requireSimulationCondition(failures,
+                                   airlessAdvected.has_value() && airlessControlAdvected.has_value() &&
+                                       airlessWithOutput.impactCraters == airlessControl.impactCraters &&
+                                       airlessWithOutput.impactCraters.macroCraters.size() == 2U &&
+                                       airlessWithOutput.impactCraters.macroCraters[0U].degradationFraction < 1.0e-5F &&
+                                       airlessWithOutput.impactCraters.macroCraters[0U].burialFillMeters == 0.0F,
+                                   "Airless Moon/Mars world preserves macro and mesoscale craters bit-identically");
+    }
+
+    // 3. Direct multi-pass fluvial + glacial + coastal accumulation (verifying glacial workspace reset does not wipe
+    //    fluvial resurfacing), exact mass/energy closure, and 1T == 4T bitwise parity.
+    {
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 3U;
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = false;
+        parameters.enableAtmosphere = true;
+        parameters.enableBiosphere = false;
+        parameters.enableBolideBombardment = false;
+        auto initialized = planetEvolution::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, initialized.has_value(),
+                                   "L3 planet initializes for multi-pass fluvial/glacial/coastal resurfacing test");
+        if (!initialized) {
+            return;
+        }
+        auto wetPlanet = std::move(*initialized);
+        configureColdSolidPlanetColumns(wetPlanet, 0.0, 7'000.0, 288.0, 80'000.0);
+        const auto& grid = *wetPlanet.grid;
+        const std::uint32_t cellCount = wetPlanet.columnCount();
+        std::uint32_t fluvialPeakCell = 0U;
+        std::uint32_t glacialPeakCell = 1U;
+        double maximumEquatorialCoordinateX = -2.0;
+        double maximumPolarCoordinateY = -2.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            if (direction.coordinateX > maximumEquatorialCoordinateX) {
+                maximumEquatorialCoordinateX = direction.coordinateX;
+                fluvialPeakCell = cellIndex;
+            }
+            if (direction.coordinateY > maximumPolarCoordinateY) {
+                maximumPolarCoordinateY = direction.coordinateY;
+                glacialPeakCell = cellIndex;
+            }
+        }
+
+        const auto configureCellCrust = [&](std::uint32_t cellIndex, double felsicThicknessMeters,
+                                            double basaltThicknessMeters, double surfaceTemperatureKelvin,
+                                            double waterDepthMeters, double brittleDamageValue) {
+            const double areaSquareMeters = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+            const double basaltMassKilograms =
+                basaltThicknessMeters * areaSquareMeters * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+            const double felsicMassKilograms =
+                felsicThicknessMeters * areaSquareMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+            const double totalCrustMassKilograms = basaltMassKilograms + felsicMassKilograms;
+            const double felsicFraction =
+                totalCrustMassKilograms > 0.0 ? (felsicMassKilograms / totalCrustMassKilograms) : 0.0;
+            const double bulkTemperatureKelvin = surfaceTemperatureKelvin + 200.0;
+            wetPlanet.basaltMassKilograms[cellIndex] = basaltMassKilograms;
+            wetPlanet.felsicMassKilograms[cellIndex] = felsicMassKilograms;
+            wetPlanet.surfaceIronMassKilograms[cellIndex] = 0.0;
+            wetPlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
+                totalCrustMassKilograms / areaSquareMeters;
+            wetPlanet.crustTemperatureKelvin[cellIndex] = bulkTemperatureKelvin;
+            wetPlanet.crustInternalEnergyJoules[cellIndex] =
+                totalCrustMassKilograms *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(bulkTemperatureKelvin, felsicFraction);
+            wetPlanet.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
+            wetPlanet.surfaceLiquidFraction[cellIndex] = 0.0;
+            wetPlanet.brittleDamage[cellIndex] = brittleDamageValue;
+            wetPlanet.waterMassKilograms[cellIndex] =
+                waterDepthMeters * areaSquareMeters * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            wetPlanet.surfaceIceMassKilograms[cellIndex] = 0.0;
+            wetPlanet.surfaceIceFraction[cellIndex] = 0.0;
+        };
+
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            configureCellCrust(cellIndex, 0.0, 7'000.0, 288.0, 2'000.0, 0.05);
+        }
+        // Fluvial island: dry highland peak surrounded by lower dry 1-ring foothills bordering ocean.
+        configureCellCrust(fluvialPeakCell, 36'000.0, 7'000.0, 290.0, 0.0, 0.60);
+        for (std::uint8_t slot = 0U; slot < grid.cellPolygonVertexCounts[fluvialPeakCell]; ++slot) {
+            const std::uint32_t neighborCell = grid.cellNeighborIndices[fluvialPeakCell][slot];
+            configureCellCrust(neighborCell, 20'000.0, 7'000.0, 290.0, 0.0, 0.70);
+        }
+        // Polar glacial island: sub-freezing temperate glacier peak (T = 260 K < 263.15 K -> zero fluvial) ringed
+        // by glacier-free dry foreland so glacial abrasion and moraine till burial are cleanly isolated.
+        configureCellCrust(glacialPeakCell, 38'000.0, 7'000.0, 260.0, 0.0, 0.50);
+        for (std::uint8_t slot = 0U; slot < grid.cellPolygonVertexCounts[glacialPeakCell]; ++slot) {
+            const std::uint32_t neighborCell = grid.cellNeighborIndices[glacialPeakCell][slot];
+            configureCellCrust(neighborCell, 20'000.0, 7'000.0, 260.0, 0.0, 0.25);
+        }
+
+        const double radiusMeters = wetPlanet.parameters.referenceRadiusMeters;
+        const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * radiusMeters * radiusMeters;
+        const double gravityMetersPerSecondSquared = wetPlanet.parameters.surfaceGravityMetersPerSecondSquared;
+        double totalWaterMassKilograms = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            totalWaterMassKilograms += wetPlanet.waterMassKilograms[cellIndex];
+        }
+        wetPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms =
+            (5'000.0 * surfaceAreaSquareMeters) / gravityMetersPerSecondSquared;
+        wetPlanet.atmosphere.atmosphericNitrogenMassKilograms =
+            (96'325.0 * surfaceAreaSquareMeters) / gravityMetersPerSecondSquared;
+        wetPlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+        wetPlanet.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+        wetPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        wetPlanet.atmosphere.crustCarbonateCarbonDioxideMassKilograms = 0.0;
+        wetPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(wetPlanet.atmosphere, 288.0, 1600.0,
+                                                                         totalWaterMassKilograms);
+        columnAtmosphere::refreshDerivedAtmosphereState(wetPlanet.atmosphere, gravityMetersPerSecondSquared,
+                                                        surfaceAreaSquareMeters, 288.0);
+        planetColumns::computeColumnIsostasy(wetPlanet);
+
+        static_cast<void>(wetPlanet.impactCraters.macroCraters.append(
+            makeMacroCraterAtCell(grid, fluvialPeakCell, 12'000.0, 1'400.0, 400.0)));
+        static_cast<void>(wetPlanet.impactCraters.macroCraters.append(
+            makeMacroCraterAtCell(grid, glacialPeakCell, 12'000.0, 1'400.0, 400.0)));
+        for (std::uint8_t slot = 0U; slot < grid.cellPolygonVertexCounts[glacialPeakCell]; ++slot) {
+            const std::uint32_t terminusCell = grid.cellNeighborIndices[glacialPeakCell][slot];
+            static_cast<void>(wetPlanet.impactCraters.macroCraters.append(
+                makeMacroCraterAtCell(grid, terminusCell, 12'000.0, 1'400.0, 400.0)));
+        }
+
+        columnHydrosphere::HydrosphereErosionClimateContext multiPassClimate{};
+        multiPassClimate.subBoilingMask.assign(cellCount, 1U);
+        multiPassClimate.grossPrecipitationMetersPerSecond.assign(cellCount, 1.8 / chronology::secondsPerJulianYear);
+        multiPassClimate.potentialEvaporationMetersPerSecond.assign(cellCount, 0.4 / chronology::secondsPerJulianYear);
+        multiPassClimate.equilibriumSnowIceFraction.assign(cellCount, 0.0F);
+        multiPassClimate.equilibriumGlacierFraction.assign(cellCount, 0.0F);
+        multiPassClimate.snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+        multiPassClimate.equilibriumSnowIceFraction[glacialPeakCell] = 1.0F;
+        multiPassClimate.equilibriumGlacierFraction[glacialPeakCell] = 1.0F;
+        multiPassClimate.snowfallMassBalanceMetersPerSecond[glacialPeakCell] = 1.2 / chronology::secondsPerJulianYear;
+        multiPassClimate.valid = true;
+
+        const time::PhysicalInterval erosionInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{5 * oneMillionYearsSeconds},
+        };
+        const auto beforeBalance = planetColumns::validateAndComputePlanetColumnBalance(wetPlanet);
+        requireSimulationCondition(failures, beforeBalance.has_value(),
+                                   "Pre-erosion multi-pass planet column balance validates");
+
+        auto singleThreadPlanet = wetPlanet;
+        auto fourThreadPlanet = wetPlanet;
+        columnErosion::ColumnErosionSurfaceResurfacingOutput singleResurfacing{};
+        columnErosion::ColumnErosionSurfaceResurfacingOutput parallelResurfacing{};
+        core::WorkQueue fourThreadQueue(4U);
+
+        const auto singleErosion = columnErosion::evolveColumnSurfaceErosion(
+            singleThreadPlanet, erosionInterval, multiPassClimate, {}, nullptr, &singleResurfacing);
+        const auto parallelErosion = columnErosion::evolveColumnSurfaceErosion(
+            fourThreadPlanet, erosionInterval, multiPassClimate, {}, &fourThreadQueue, &parallelResurfacing);
+        requireSimulationCondition(
+            failures,
+            singleErosion.has_value() && parallelErosion.has_value() &&
+                singleErosion->fluvialTransportedCrustMassKilograms > 0.0 &&
+                singleErosion->glacialTransportedCrustMassKilograms > 0.0 &&
+                singleErosion->coastalTransportedCrustMassKilograms > 0.0,
+            "Multi-pass erosion activates fluvial, glacial, and coastal transport simultaneously");
+
+        if (beforeBalance && singleErosion && parallelErosion) {
+            const auto conserved = planetColumns::verifyPlanetColumnStepFromBalance(*beforeBalance, singleThreadPlanet);
+            requireSimulationCondition(failures, conserved.has_value(),
+                                       "Multi-pass fluvial/glacial/coastal erosion conserves 100% of mass and energy");
+
+            bool anyGlacialTerminusBuried = false;
+            for (std::uint8_t slot = 0U; slot < grid.cellPolygonVertexCounts[glacialPeakCell]; ++slot) {
+                const std::uint32_t terminusCell = grid.cellNeighborIndices[glacialPeakCell][slot];
+                if (singleResurfacing.cellStepSedimentBurialMeters[terminusCell] > 0.0F) {
+                    anyGlacialTerminusBuried = true;
+                }
+            }
+            bool anyWetShelfBuried = false;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (singleThreadPlanet.waterMassKilograms[cellIndex] > 0.0 &&
+                    singleResurfacing.cellStepSedimentBurialMeters[cellIndex] > 0.0F) {
+                    anyWetShelfBuried = true;
+                    break;
+                }
+            }
+            requireSimulationCondition(
+                failures,
+                singleResurfacing.cellStepErodedRockDepthMeters.size() == cellCount &&
+                    singleResurfacing.cellStepSedimentBurialMeters.size() == cellCount &&
+                    singleResurfacing.cellStepErodedRockDepthMeters[fluvialPeakCell] > 0.0F &&
+                    singleResurfacing.cellStepErodedRockDepthMeters[glacialPeakCell] > 0.0F &&
+                    anyGlacialTerminusBuried && anyWetShelfBuried,
+                "Multi-pass resurfacing preserves fluvial denudation across glacial reset and captures glacial & "
+                "coastal burial");
+
+            const bool resurfacingBitwiseEqual =
+                singleResurfacing.cellStepErodedRockDepthMeters.size() ==
+                    parallelResurfacing.cellStepErodedRockDepthMeters.size() &&
+                singleResurfacing.cellStepSedimentBurialMeters.size() ==
+                    parallelResurfacing.cellStepSedimentBurialMeters.size() &&
+                std::memcmp(singleResurfacing.cellStepErodedRockDepthMeters.data(),
+                            parallelResurfacing.cellStepErodedRockDepthMeters.data(), cellCount * sizeof(float)) == 0 &&
+                std::memcmp(singleResurfacing.cellStepSedimentBurialMeters.data(),
+                            parallelResurfacing.cellStepSedimentBurialMeters.data(), cellCount * sizeof(float)) == 0;
+            requireSimulationCondition(failures, resurfacingBitwiseEqual,
+                                       "1T == 4T bitwise parity holds on ColumnErosionSurfaceResurfacingOutput");
+
+            const columnImpacts::ColumnImpactSurfaceResurfacing singleImpactInput{
+                .cellStepErodedRockDepthMeters = singleResurfacing.cellStepErodedRockDepthMeters,
+                .cellStepSedimentBurialMeters = singleResurfacing.cellStepSedimentBurialMeters,
+            };
+            const columnImpacts::ColumnImpactSurfaceResurfacing parallelImpactInput{
+                .cellStepErodedRockDepthMeters = parallelResurfacing.cellStepErodedRockDepthMeters,
+                .cellStepSedimentBurialMeters = parallelResurfacing.cellStepSedimentBurialMeters,
+            };
+            const auto singleImpacts = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                singleThreadPlanet, erosionInterval, singleImpactInput, nullptr, {}, nullptr);
+            const auto parallelImpacts = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                fourThreadPlanet, erosionInterval, parallelImpactInput, nullptr, {}, &fourThreadQueue);
+            bool anyTerminusCraterBuried = false;
+            std::size_t survivingTerminusCraters = 0U;
+            bool fluvialPeakCraterFound = false;
+            bool glacialPeakCraterFound = false;
+            bool fluvialPeakCraterDegraded = false;
+            bool glacialPeakCraterDegraded = false;
+            for (std::size_t index = 0U; index < singleThreadPlanet.impactCraters.macroCraters.size(); ++index) {
+                const auto& crater = singleThreadPlanet.impactCraters.macroCraters[index];
+                if (crater.hostCellIndex == fluvialPeakCell) {
+                    fluvialPeakCraterFound = true;
+                    fluvialPeakCraterDegraded = crater.degradationFraction > 0.0F;
+                } else if (crater.hostCellIndex == glacialPeakCell) {
+                    glacialPeakCraterFound = true;
+                    glacialPeakCraterDegraded = crater.degradationFraction > 0.0F;
+                } else {
+                    ++survivingTerminusCraters;
+                    if (crater.burialFillMeters > 0.0F) {
+                        anyTerminusCraterBuried = true;
+                    }
+                }
+            }
+            const bool fluvialCraterAffected = !fluvialPeakCraterFound || fluvialPeakCraterDegraded;
+            const bool glacialCraterAffected = !glacialPeakCraterFound || glacialPeakCraterDegraded;
+            const std::size_t initialTerminusCraterCount = grid.cellPolygonVertexCounts[glacialPeakCell];
+            const bool terminusCraterBuriedOrObliterated =
+                anyTerminusCraterBuried || survivingTerminusCraters < initialTerminusCraterCount;
+            const bool impactCatalogBitwiseEqual =
+                singleImpacts.has_value() && parallelImpacts.has_value() &&
+                singleThreadPlanet.impactCraters == fourThreadPlanet.impactCraters &&
+                std::memcmp(singleThreadPlanet.impactCraters.cellImpactDegradation.data(),
+                            fourThreadPlanet.impactCraters.cellImpactDegradation.data(),
+                            cellCount * sizeof(float)) == 0 &&
+                std::memcmp(singleThreadPlanet.impactCraters.cellImpactBurialDepthMeters.data(),
+                            fourThreadPlanet.impactCraters.cellImpactBurialDepthMeters.data(),
+                            cellCount * sizeof(float)) == 0;
+            requireSimulationCondition(failures, fluvialCraterAffected,
+                                       "Fluvial peak macro crater degrades or is erased under fluvial denudation");
+            requireSimulationCondition(failures, glacialCraterAffected,
+                                       "Glacial peak macro crater degrades or is erased under glacial abrasion");
+            requireSimulationCondition(failures, terminusCraterBuriedOrObliterated,
+                                       "Glacial terminus macro craters accumulate moraine sediment burial");
+            requireSimulationCondition(failures, impactCatalogBitwiseEqual,
+                                       "Fluvial/glacial denudation and sediment burial maintain exact 1T == 4T parity");
+        }
+
+        // 4. Full coupled advancePlanetColumns verification (eroded vs enableSurfaceErosion=false + 1T == 4T parity).
+        auto coupledPlanet = wetPlanet;
+        coupledPlanet.impactCraters.macroCraters.clear();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            coupledPlanet.impactCraters.cellImpactFluencePerSquareKilometer[cellIndex] = 0.005F;
+            if (!(coupledPlanet.waterMassKilograms[cellIndex] > 0.0)) {
+                static_cast<void>(coupledPlanet.impactCraters.macroCraters.append(
+                    makeMacroCraterAtCell(grid, cellIndex, 10'000.0, 1'200.0, 350.0)));
+            }
+        }
+        const time::PhysicalInterval coupledInterval{
+            .beginSeconds = time::ExactSeconds{4'000 * oneMillionYearsSeconds},
+            .durationSeconds = time::ExactSeconds{5 * oneMillionYearsSeconds},
+        };
+        const auto coupledSingle = planetEvolution::advancePlanetColumns(
+            coupledPlanet, coupledInterval,
+            planetEvolution::PlanetStepInputs{.workQueue = nullptr, .enableSurfaceErosion = true});
+        const auto coupledParallel = planetEvolution::advancePlanetColumns(
+            coupledPlanet, coupledInterval,
+            planetEvolution::PlanetStepInputs{.workQueue = &fourThreadQueue, .enableSurfaceErosion = true});
+        const auto coupledControl = planetEvolution::advancePlanetColumns(
+            coupledPlanet, coupledInterval,
+            planetEvolution::PlanetStepInputs{.workQueue = &fourThreadQueue, .enableSurfaceErosion = false});
+        requireSimulationCondition(
+            failures,
+            coupledSingle.has_value() && coupledParallel.has_value() && coupledControl.has_value() &&
+                coupledSingle->erosion.transportedCrustMassKilograms > 0.0,
+            "Coupled advancePlanetColumns succeeds with active erosion and exact balance closure");
+        if (coupledSingle && coupledParallel && coupledControl) {
+            const auto sumSurvivingMacroReliefMeters = [](const crustalImpacts::ImpactCraterCatalog& catalog) {
+                double totalResidualReliefMeters = 0.0;
+                for (std::size_t index = 0U; index < catalog.macroCraters.size(); ++index) {
+                    totalResidualReliefMeters +=
+                        columnImpacts::computeResidualMacroCraterReliefMeters(catalog.macroCraters[index]);
+                }
+                return totalResidualReliefMeters;
+            };
+            const auto sumCellResurfacingSignal = [&](const crustalImpacts::ImpactCraterCatalog& catalog) {
+                double totalSignal = 0.0;
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    totalSignal += static_cast<double>(catalog.cellImpactDegradation[cellIndex]) +
+                                   1.0e-3 * static_cast<double>(catalog.cellImpactBurialDepthMeters[cellIndex]);
+                }
+                return totalSignal;
+            };
+            const double erodedResidualRelief = sumSurvivingMacroReliefMeters(coupledSingle->columns.impactCraters);
+            const double controlResidualRelief = sumSurvivingMacroReliefMeters(coupledControl->columns.impactCraters);
+            const double erodedCellSignal = sumCellResurfacingSignal(coupledSingle->columns.impactCraters);
+            const double controlCellSignal = sumCellResurfacingSignal(coupledControl->columns.impactCraters);
+            const bool coupledParityExact =
+                coupledSingle->columns.impactCraters == coupledParallel->columns.impactCraters &&
+                std::memcmp(coupledSingle->columns.impactCraters.cellImpactDegradation.data(),
+                            coupledParallel->columns.impactCraters.cellImpactDegradation.data(),
+                            cellCount * sizeof(float)) == 0 &&
+                std::memcmp(coupledSingle->columns.impactCraters.cellImpactBurialDepthMeters.data(),
+                            coupledParallel->columns.impactCraters.cellImpactBurialDepthMeters.data(),
+                            cellCount * sizeof(float)) == 0;
+            requireSimulationCondition(
+                failures,
+                erodedResidualRelief < controlResidualRelief && erodedCellSignal > controlCellSignal &&
+                    coupledParityExact,
+                "Coupled advancePlanetColumns erodes/buries wet-planet craters over control with 1T == 4T parity");
+        }
+    }
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -6579,6 +7095,7 @@ int runColumnImpactsTests() {
     checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(failures);
     checkDeformedPlateMesoscaleContinuityAndParity(failures);
     checkAtmosphericAndDegradationGardenedRegolithSuppression(failures);
+    checkSurfaceErosionAndSedimentBurialCraterCoupling(failures);
     return failures;
 }
 

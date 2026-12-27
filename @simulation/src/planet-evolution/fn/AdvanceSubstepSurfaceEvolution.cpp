@@ -76,7 +76,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     double substepErosionTransportedMassKilograms = 0.0;
     if (inputs.enableSurfaceErosion) {
         auto erosion = columnErosion::evolveColumnSurfaceErosion(columns, substepInterval, erosionClimateContext,
-                                                                 inputs.cancellation, inputs.workQueue);
+                                                                 inputs.cancellation, inputs.workQueue,
+                                                                 &output.erosionResurfacing);
         if (!erosion) {
             return std::unexpected("Column surface erosion: " + erosion.error());
         }

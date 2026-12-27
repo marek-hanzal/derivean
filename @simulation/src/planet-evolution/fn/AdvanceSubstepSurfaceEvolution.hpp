@@ -2,6 +2,7 @@
 
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
 #include "column-climate/schema/StepClimateTransferCache.hpp"
+#include "column-erosion/schema/ColumnErosionSurfaceResurfacingOutput.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "planet-evolution/schema/PlanetStepInputs.hpp"
 #include "planet-evolution/schema/PlanetStepResult.hpp"
@@ -16,6 +17,7 @@ namespace derivean::simulation::planetEvolution::detail {
 
 struct SubstepSurfaceEvolutionOutput {
     std::vector<double> substepOceanBasalHeatFlux;
+    columnErosion::ColumnErosionSurfaceResurfacingOutput erosionResurfacing;
     double aeolianCraterDiffusivitySquareMetersPerSecond = 0.0;
     double surfaceTransportedCrustMassKilograms = 0.0;
 };
