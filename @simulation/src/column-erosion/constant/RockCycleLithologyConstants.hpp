@@ -50,7 +50,9 @@ inline constexpr double magmaticLithologyResetTimescaleSeconds = 1.0e5 * chronol
 // Karátson, Thouret, Moriya & Lomoschitz (1999) Bull. Volcanol. 61:174-193 semigroup exponential topographic decay of
 // dormant volcanic edifice morphology into ordinary igneous bedrock/batholiths driven by local subaerial liquid
 // precipitation (~0.79 m/yr temperate Earth humid reference; conserved basalt and felsic masses are untouched;
-// airless, arid, frozen, and submerged seamount edifices are preserved).
+// airless, arid, frozen, and submerged seamount edifices are preserved). The 5 m submergence taper, 266-275 K liquid
+// climate transition, and [0, 3]x precipitation clamp are DeRivean continuous boundary regularizations around the
+// Karátson et al. (1999) 25/50 Myr humid subaerial timescales.
 inline constexpr double felsicVolcanicEdificeTopographicDecayTimescaleSeconds =
     25.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double maficVolcanicEdificeTopographicDecayTimescaleSeconds =

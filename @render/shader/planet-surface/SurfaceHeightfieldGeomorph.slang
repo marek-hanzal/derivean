@@ -162,7 +162,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
     const bool isUnderwaterClosingSkirt =
         isFinerWaterClosingSkirtEdge(chunkEdgeMeters, coarseEdges, skirtSide, output.liquidWaterAndGrainScale.x);
     if (isUnderwaterClosingSkirt) {
-        if (uniforms.reservedOutputPaddingOne > 0.5) {
+        if (uniforms.isShadowDepthPass > 0.5) {
             // Underwater closing skirts seal Pass-2 refraction edges only and must never cast shadows onto the seabed.
             output.liquidWaterAndGrainScale.x = 1.0;
             return;

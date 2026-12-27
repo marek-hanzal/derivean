@@ -26,7 +26,7 @@ struct RegionalStructuralSiteCaches {
 };
 
 struct RegionalNodeClimateAndStructuralForcing {
-    double orogenicStructuralGate = 0.0;
+    double tectonicUpliftRateMetersPerYear = 0.0;
     double localRunoffWeight = 0.0;
     double dryMassWastingWeight = 1.0;
 };
@@ -84,11 +84,7 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
     bool isDeepOceanOutlet) noexcept {
     RegionalNodeClimateAndStructuralForcing forcing{};
     const double convergenceRate = std::max<double>(0.0, processSample.signedConvergencePerSecond);
-    const double shearRate = std::max<double>(0.0, processSample.deviatoricShearRatePerSecond);
-    const double damageLevel = std::max<double>(processSample.brittleDamage, processSample.maximumIncidentEdgeDamage);
-    const double slopeLevel = std::max<double>(processSample.macroSlopeMagnitude, processSample.topographicReliefSlope);
-    const double tectonicDrive = std::max(regionalSmoothStep(0.8e-16, 1.1e-15, convergenceRate),
-                                          0.70 * regionalSmoothStep(1.5e-16, 1.8e-15, shearRate));
+    const double crustalThicknessMeters = std::max<double>(0.0, processSample.crustalThicknessMeters);
     const double referenceBaseElevation =
         std::isfinite(solveInputs.queryContext->processFields->referenceBaseElevationMeters)
             ? solveInputs.queryContext->processFields->referenceBaseElevationMeters
@@ -96,28 +92,16 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
     const double elevationAboveBase = wetBasin.valid
                                           ? (macroElevationMeters - wetBasin.localWaterSurfaceElevationMeters)
                                           : (macroElevationMeters - referenceBaseElevation);
-    const double summitCrestDrive =
-        regionalSmoothStep(700.0, 2'200.0, elevationAboveBase) * regionalSmoothStep(0.14, 0.45, damageLevel);
-    const double coastalMarginReliefDrive = wetBasin.valid
-                                                ? (regionalSmoothStep(-120.0, 120.0, elevationAboveBase) *
-                                                   (1.0 - regionalSmoothStep(240.0, 720.0, elevationAboveBase)) *
-                                                   regionalSmoothStep(0.003, 0.018, slopeLevel) *
-                                                   (0.25 + 0.75 * regionalSmoothStep(0.10, 0.40, damageLevel)))
-                                                : 0.0;
-    const double reliefDrive = std::max({
-        regionalSmoothStep(0.005, 0.022, slopeLevel) * regionalSmoothStep(0.08, 0.42, damageLevel),
-        0.95 * summitCrestDrive,
-        0.30 * coastalMarginReliefDrive,
-    });
-    const double shelfDepthTaper = wetBasin.valid ? (0.30 * regionalSmoothStep(-150.0, 60.0, elevationAboveBase) +
-                                                     0.70 * regionalSmoothStep(40.0, 550.0, elevationAboveBase))
-                                                  : 1.0;
     const double evaporiteSuppression =
         1.0 - 0.90 * std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0);
-    forcing.orogenicStructuralGate =
-        isDeepOceanOutlet
-            ? 0.0
-            : (solidCrustMask * shelfDepthTaper * evaporiteSuppression * std::max(tectonicDrive, 0.90 * reliefDrive));
+    // Willett & Brandon (2002, Geology 30:175-178) flux-steady-state orogenic rock uplift U = max(0, eps_conv) *
+    // H_crust [m/yr] derived strictly from authoritative convergence strain rate and crustal thickness (zero fixed
+    // Earth constant; zero uplift when convergence <= 0 even on elevated or damaged plateaus/coasts).
+    const double rawTectonicUpliftMetersPerYear = convergenceRate * crustalThicknessMeters * julianYearDurationSeconds;
+    forcing.tectonicUpliftRateMetersPerYear =
+        isDeepOceanOutlet ? 0.0
+                          : (solidCrustMask * evaporiteSuppression *
+                             std::min(rawTectonicUpliftMetersPerYear, maximumPhysicalOrogenicUpliftMetersPerYear));
 
     if (hasWaterProcess && !isDeepOceanOutlet) {
         const double precipitationRatio = std::max<double>(0.0, processSample.grossPrecipitationMetersPerSecond) /

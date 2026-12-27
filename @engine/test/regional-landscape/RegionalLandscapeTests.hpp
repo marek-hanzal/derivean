@@ -644,6 +644,8 @@ struct SyntheticRegionalPlanetFixture {
     const std::uint32_t rightSeamColumn =
         neighborIsRight ? regionalTileApronCells : (regionalTileApronCells + regionalTileCoreCells);
     double seamAbsoluteDifferenceSum = 0.0;
+    std::vector<double> seamAbsoluteDifferences;
+    seamAbsoluteDifferences.reserve(regionalTileCoreCells);
     double boundaryDeltaSum = 0.0;
     double interiorDeltaSum = 0.0;
     for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
@@ -652,12 +654,17 @@ struct SyntheticRegionalPlanetFixture {
             mountainTile.nodes[rowIndex * regionalTileGridSide + leftSeamColumn].elevationDeltaMeters;
         const float rightValue =
             neighborMountainTile.nodes[rowIndex * regionalTileGridSide + rightSeamColumn].elevationDeltaMeters;
-        seamAbsoluteDifferenceSum += std::abs(static_cast<double>(leftValue - rightValue));
+        const double absoluteDifference = std::abs(static_cast<double>(leftValue - rightValue));
+        seamAbsoluteDifferenceSum += absoluteDifference;
+        seamAbsoluteDifferences.push_back(absoluteDifference);
         boundaryDeltaSum += static_cast<double>(leftValue);
         interiorDeltaSum += static_cast<double>(
             mountainTile.nodes[rowIndex * regionalTileGridSide + (regionalTileApronCells + regionalTileCoreCells / 2U)]
                 .elevationDeltaMeters);
     }
+    std::sort(seamAbsoluteDifferences.begin(), seamAbsoluteDifferences.end());
+    const double percentileNinetyFiveSeamDifferenceMeters =
+        seamAbsoluteDifferences[(seamAbsoluteDifferences.size() * 95U) / 100U];
 
     double minimumMountainDelta = 1.0e9;
     double maximumMountainDelta = -1.0e9;
@@ -686,8 +693,11 @@ struct SyntheticRegionalPlanetFixture {
     const double meanSeamDifferenceMeters = seamAbsoluteDifferenceSum / static_cast<double>(regionalTileCoreCells);
     const double meanBoundaryOffsetMeters =
         std::abs(boundaryDeltaSum - interiorDeltaSum) / static_cast<double>(regionalTileCoreCells);
-    std::printf("[regional-landscape] seamAgreement=%.1f m boundaryVsInterior=%.1f m relief=%.1f m coreMean=%.2f m\n",
-                meanSeamDifferenceMeters, meanBoundaryOffsetMeters, interiorReliefMeters, meanCoreDeltaMeters);
+    std::printf(
+        "[regional-landscape] seamAgreement=%.1f m (p95=%.1f m) boundaryVsInterior=%.1f m relief=%.1f m coreMean=%.2f "
+        "m\n",
+        meanSeamDifferenceMeters, percentileNinetyFiveSeamDifferenceMeters, meanBoundaryOffsetMeters,
+        interiorReliefMeters, meanCoreDeltaMeters);
     // Physically justified seam & pillow bounds: mean cross-seam mismatch strictly below 15% of interior relief
     // (< 45 m across the 9.8 km blend zone => < 0.26 deg slope) and boundary offset strictly below 5% of interior
     // relief.
@@ -1243,6 +1253,131 @@ struct SyntheticRegionalPlanetFixture {
     return true;
 }
 
+// 9. Authoritative convergence-driven uplift & sensitivity check (Willett & Brandon 2002):
+//    (a) Zero convergence on an elevated, heavily damaged plateau must yield exact 0.0 tectonic uplift everywhere;
+//    (b) Scaling convergence rate scales uplift linearly and regional mountain relief monotonically.
+[[nodiscard]] inline bool verifyConvergenceDrivenUpliftAndSensitivity(
+    const SyntheticRegionalPlanetFixture& wetFixture) {
+    using namespace regionalLandscape;
+    constexpr double earthRadiusMeters = referenceEarthRadiusMeters;
+    const std::uint32_t tilesPerFace = computeRegionalTilesPerCubeFace(earthRadiusMeters);
+    const glm::dvec3 mountainCoreProbe = glm::normalize(glm::dvec3{1.0, 0.25, 0.0});
+    const RegionalLandscapeTileKey mountainTileKey =
+        evaluateRegionalTileBlendSet(mountainCoreProbe, earthRadiusMeters, tilesPerFace).entries[0U].tileKey;
+    const double nodeSpacingMeters =
+        computeRegionalTileCenterNodeSpacingMeters(mountainTileKey, earthRadiusMeters, tilesPerFace);
+
+    // (a) Zero convergence + high elevation (3,000 m) + high damage (0.85) => exact 0.0 uplift everywhere.
+    SyntheticRegionalPlanetFixture zeroConvergenceFixture = wetFixture;
+    std::fill(zeroConvergenceFixture.processFields.deformation.signedConvergencePerSecond.begin(),
+              zeroConvergenceFixture.processFields.deformation.signedConvergencePerSecond.end(), 0.0f);
+    std::fill(zeroConvergenceFixture.processFields.deformation.maximumIncidentEdgeDamage.begin(),
+              zeroConvergenceFixture.processFields.deformation.maximumIncidentEdgeDamage.end(), 0.85f);
+    std::fill(zeroConvergenceFixture.processFields.cellTopographicReliefSlope.begin(),
+              zeroConvergenceFixture.processFields.cellTopographicReliefSlope.end(), 0.03f);
+    zeroConvergenceFixture.plasticDamages.assign(zeroConvergenceFixture.grid->totalCellCount, 0.85f);
+    const auto zeroConvergenceContext = zeroConvergenceFixture.makeQueryContext(0.0);
+    RegionalSolverWorkspace zeroWorkspace{};
+    zeroWorkspace.ensureAllocated(regionalTileNodeCount);
+    RegionalStructuralSiteCaches zeroCaches{};
+    const bool zeroActive = initializeRegionalLandscapeTile(mountainTileKey,
+                                                            RegionalTileSolveInputs{
+                                                                .grid = zeroConvergenceFixture.grid.get(),
+                                                                .sourceColumns = zeroConvergenceFixture.columns.get(),
+                                                                .queryContext = &zeroConvergenceContext,
+                                                                .planetRadiusMeters = earthRadiusMeters,
+                                                                .planetSeed = 42U,
+                                                                .tilesPerCubeFace = tilesPerFace,
+                                                            },
+                                                            nodeSpacingMeters, zeroWorkspace, zeroCaches);
+    if (!zeroActive) {
+        std::fprintf(stderr, "[FAIL] RegionalLandscapeTests: zero-convergence plateau tile unexpectedly inactive\n");
+        return false;
+    }
+    float maximumZeroConvergenceUplift = 0.0f;
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < regionalTileNodeCount; ++nodeIndex) {
+        maximumZeroConvergenceUplift = std::max(
+            maximumZeroConvergenceUplift, zeroWorkspace.physicalInputs[nodeIndex].tectonicUpliftRateMetersPerYear);
+    }
+    if (maximumZeroConvergenceUplift != 0.0f) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: zero-convergence elevated damaged plateau produced non-zero "
+                     "uplift=%.6e m/yr\n",
+                     static_cast<double>(maximumZeroConvergenceUplift));
+        return false;
+    }
+
+    // (b) Sensitivity of relief to convergence-driven uplift (0.5x vs 1.5x convergence strain rate).
+    const auto measureScaledConvergenceRelief = [&](float convergenceScale, double& coreMeanUpliftOut) -> double {
+        SyntheticRegionalPlanetFixture scaledFixture = wetFixture;
+        for (float& convergenceValue : scaledFixture.processFields.deformation.signedConvergencePerSecond) {
+            convergenceValue *= convergenceScale;
+        }
+        const auto scaledContext = scaledFixture.makeQueryContext(0.0);
+        RegionalSolverWorkspace probeWorkspace{};
+        probeWorkspace.ensureAllocated(regionalTileNodeCount);
+        RegionalStructuralSiteCaches probeCaches{};
+        static_cast<void>(initializeRegionalLandscapeTile(mountainTileKey,
+                                                          RegionalTileSolveInputs{
+                                                              .grid = scaledFixture.grid.get(),
+                                                              .sourceColumns = scaledFixture.columns.get(),
+                                                              .queryContext = &scaledContext,
+                                                              .planetRadiusMeters = earthRadiusMeters,
+                                                              .planetSeed = 42U,
+                                                              .tilesPerCubeFace = tilesPerFace,
+                                                          },
+                                                          nodeSpacingMeters, probeWorkspace, probeCaches));
+        double upliftSum = 0.0;
+        for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
+             ++rowIndex) {
+            for (std::uint32_t columnIndex = regionalTileApronCells;
+                 columnIndex < regionalTileApronCells + regionalTileCoreCells; ++columnIndex) {
+                upliftSum +=
+                    static_cast<double>(probeWorkspace.physicalInputs[rowIndex * regionalTileGridSide + columnIndex]
+                                            .tectonicUpliftRateMetersPerYear);
+            }
+        }
+        coreMeanUpliftOut = upliftSum / static_cast<double>(regionalTileCoreCells * regionalTileCoreCells);
+
+        const RegionalLandscapeTileData solvedTile =
+            solveRegionalLandscapeTile(mountainTileKey, RegionalTileSolveInputs{
+                                                            .grid = scaledFixture.grid.get(),
+                                                            .sourceColumns = scaledFixture.columns.get(),
+                                                            .queryContext = &scaledContext,
+                                                            .planetRadiusMeters = earthRadiusMeters,
+                                                            .planetSeed = 42U,
+                                                            .tilesPerCubeFace = tilesPerFace,
+                                                        });
+        double minimumDelta = 1.0e9;
+        double maximumDelta = -1.0e9;
+        for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
+             ++rowIndex) {
+            for (std::uint32_t columnIndex = regionalTileApronCells;
+                 columnIndex < regionalTileApronCells + regionalTileCoreCells; ++columnIndex) {
+                const double delta = static_cast<double>(
+                    solvedTile.nodes[rowIndex * regionalTileGridSide + columnIndex].elevationDeltaMeters);
+                minimumDelta = std::min(minimumDelta, delta);
+                maximumDelta = std::max(maximumDelta, delta);
+            }
+        }
+        return maximumDelta - minimumDelta;
+    };
+
+    double lowMeanUplift = 0.0;
+    double highMeanUplift = 0.0;
+    const double lowReliefMeters = measureScaledConvergenceRelief(0.5f, lowMeanUplift);
+    const double highReliefMeters = measureScaledConvergenceRelief(1.5f, highMeanUplift);
+    const double upliftRatio = highMeanUplift / std::max(lowMeanUplift, 1.0e-12);
+    if (!(std::abs(upliftRatio - 3.0) < 1.0e-3) || !(highReliefMeters > 1.6 * lowReliefMeters)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: convergence uplift sensitivity failed "
+                     "(upliftRatio=%.4f lowRelief=%.1f m highRelief=%.1f m)\n",
+                     upliftRatio, lowReliefMeters, highReliefMeters);
+        return false;
+    }
+    return true;
+}
+
 } // namespace detail::regionalLandscapeTests
 
 [[nodiscard]] inline bool runRegionalLandscapeTests() {
@@ -1258,6 +1393,9 @@ struct SyntheticRegionalPlanetFixture {
     }
     const SyntheticRegionalPlanetFixture wetFixture = buildSyntheticRegionalPlanetFixture(false);
     if (!verifySeedOnlyInitialElevationSensitivity(wetFixture)) {
+        return false;
+    }
+    if (!verifyConvergenceDrivenUpliftAndSensitivity(wetFixture)) {
         return false;
     }
     if (!verifyLatencyAndConcurrentBitwiseDeterminism(wetFixture)) {

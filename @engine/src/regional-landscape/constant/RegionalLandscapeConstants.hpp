@@ -43,11 +43,13 @@ inline constexpr std::size_t maximumCachedUniformZeroTiles = 4'096U;
 
 // Lagged-receiver point-implicit O(N) FastScape stream-power + Freeman (1991) MFD parameters (Braun & Willett 2013,
 // Geomorphology 180-181:170-179, DOI 10.1016/j.geomorph.2012.10.008; Freeman 1991, Computers & Geosciences
-// 17(3):413-422, DOI 10.1016/0098-3004(91)90048-I; Whipple & Tucker 1999, JGR Solid Earth 104(B8):17661-17674).
+// 17(3):413-422, DOI 10.1016/0098-3004(91)90048-I; Whipple & Tucker 1999, JGR Solid Earth 104(B8):17661-17674;
+// Willett & Brandon 2002, Geology 30(2):175-178, DOI 10.1130/0091-7613(2002)030<0175:OSSIMB>2.0.CO;2).
 // Point-implicit lagged update z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) is unconditionally monotone
-// (z_{r(i)}^n <= z_i^{n+1} <= z_i^n + U_i * dt) with exact 1-cell/step causal PDE domain of dependence:
-// 6 lagged incision steps + 6 explicit 1-cell Roering diffusion substeps + 10-cell local zero-mean box radius = 22
-// cells, strictly inside the 22-cell apron margin outside the 10-cell seam blend zone.
+// (z_{r(i)}^n <= z_i^{n+1} <= z_i^n + U_i * dt). The local incision (6) + Roering diffusion (6) + zero-mean box (10)
+// PDE stencils fit inside the 22-cell apron margin outside the 10-cell seam blend zone; tile-wide Priority-Flood,
+// MFD catchment accumulation, reverse-pass sediment flux, and glaciated trough widening (+6 cells when active) leave a
+// small bounded cross-seam discrepancy verified experimentally in RegionalLandscapeTests.hpp (mean & p95 seam checks).
 inline constexpr std::uint32_t landscapeEvolutionStepCount = 6U;
 inline constexpr std::uint32_t hillslopeDiffusionSubstepCount = 1U;
 inline constexpr std::uint32_t localMassRedistributionHalfWindowCells = 10U;
@@ -58,8 +60,11 @@ inline constexpr double streamPowerAreaExponent = 0.5;
 inline constexpr double streamPowerSlopeExponent = 1.0;
 inline constexpr double multipleFlowDirectionSlopeExponent = 1.25;
 inline constexpr double evolutionStepDurationYears = 100'000.0;
+inline constexpr double julianYearDurationSeconds = 31'557'600.0;
 inline constexpr double referenceBedrockErodibilityPerYear = 4.6e-6;
-inline constexpr double referenceOrogenicUpliftMetersPerYear = 1.5e-3; // 1.5 mm/yr active Alpine/Andean rock uplift
+// Numerical safety ceiling for Willett & Brandon (2002) flux-steady-state crustal-thickening rock uplift
+// U = max(0, signedConvergencePerSecond) * crustalThicknessMeters [m/yr]; never substitutes for zero convergence.
+inline constexpr double maximumPhysicalOrogenicUpliftMetersPerYear = 5.0e-3;
 inline constexpr double channelInitiationAreaCellThreshold = 1.4;
 inline constexpr double referencePrecipitationMetersPerSecond = 2.5e-8; // ~0.79 m/yr temperate continental baseline
 inline constexpr double maximumClimateRunoffMultiplier = 3.0;

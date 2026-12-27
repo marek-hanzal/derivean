@@ -15,10 +15,10 @@
 namespace derivean::engine::regionalLandscape {
 
 // Single coupled Braun & Willett (2013) / Whipple & Tucker (1999) lagged-receiver point-implicit stream-power step
-// z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) driven by Freeman (1991) MFD drainage area, paired with
-// Yuan et al. (2019) / Davy & Lague (2009) alluvial deposition, Harbor (1992) glacial U-trough abrasion, and Roering
-// et al. (1999) nonlinear hillslope diffusion in strict O(N) with exact 1-cell/step causal PDE domain of dependence
-// (docs/credits.md).
+// z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) with Willett & Brandon (2002) convergence-driven uplift
+// U_i, Freeman (1991) MFD drainage area, Yuan et al. (2019) / Davy & Lague (2009) alluvial deposition, Harbor (1992)
+// glacial U-trough abrasion, and Roering et al. (1999) nonlinear hillslope diffusion in strict O(N). Local incision
+// and diffusion stencils advance 1 cell/step; tile-wide drainage/lake passes leave a small bounded seam mismatch.
 inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double nodeSpacingMeters,
                                                   double stepDurationYears, std::uint64_t planetSeed,
                                                   RegionalSolverWorkspace& workspace) {

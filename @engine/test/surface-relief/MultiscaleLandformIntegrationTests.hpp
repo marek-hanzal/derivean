@@ -109,6 +109,21 @@ namespace derivean::engine::test {
             }
             earthColumns->brittleDamage[cellIndex] = alpineCell ? 0.55 : 0.20;
         }
+        // Provide a smooth physical convergent plate velocity gradient across the synthetic alpine collision belt
+        // (-dv_north / (R dlat) = 1.2e-15 s^-1) so Willett & Brandon (2002) crustal-thickening uplift is active across
+        // the alpine orogen while passive lowlands and ocean interiors remain zero-convergence.
+        if (cellIndex < earthColumns->plateVelocityEastMetersPerSecond.size() &&
+            cellIndex < earthColumns->plateVelocityNorthMetersPerSecond.size()) {
+            earthColumns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+            if (alpineCell) {
+                const double latitudeRadians = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+                const double referenceAlpineLatitudeRadians = std::asin(0.65);
+                earthColumns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                    -1.2e-15 * radiusMeters * (latitudeRadians - referenceAlpineLatitudeRadians);
+            } else {
+                earthColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+            }
+        }
     }
     auto earthSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
     earthSample->columns = earthColumns;

@@ -28,7 +28,7 @@ struct PlanetSurfaceUniforms {
     float cameraExposureScale;
     float linearHdrOutput; // > 0.5 selects linear HDR radiance output.
     float enableHeightfieldGeomorphing; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
-    float reservedOutputPaddingOne;
+    float isShadowDepthPass; // > 0.5 suppresses underwater closing skirts during directional shadow cascades.
     // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
     // z: skin cooling gate start (K), w: skin cooling gate end (K).
     float4 ambientMoltenSkinParameters;

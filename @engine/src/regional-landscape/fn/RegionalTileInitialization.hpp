@@ -106,8 +106,8 @@ namespace derivean::engine::regionalLandscape {
                 interpolateMacroField(&detail::CoarseMacroNodeSample::symmetryActivityGate);
             const float dryLandRedistributionMask =
                 interpolateMacroField(&detail::CoarseMacroNodeSample::dryLandRedistributionMask);
-            const float orogenicStructuralGate =
-                interpolateMacroField(&detail::CoarseMacroNodeSample::orogenicStructuralGate);
+            const float rawTectonicUpliftRateMetersPerYear =
+                interpolateMacroField(&detail::CoarseMacroNodeSample::tectonicUpliftRateMetersPerYear);
             const bool anyVolcanism = macroCorner00.hasActiveVolcanism != 0U ||
                                       macroCorner10.hasActiveVolcanism != 0U ||
                                       macroCorner01.hasActiveVolcanism != 0U || macroCorner11.hasActiveVolcanism != 0U;
@@ -152,11 +152,11 @@ namespace derivean::engine::regionalLandscape {
             const bool isGridPerimeter =
                 isRowPerimeter || columnIndex == 0U || columnIndex + 1U == regionalTileGridSide;
             const float tectonicUpliftRateMetersPerYear =
-                static_cast<float>(referenceOrogenicUpliftMetersPerYear * static_cast<double>(orogenicStructuralGate) *
-                                   static_cast<double>(dryLandRedistributionMask));
+                rawTectonicUpliftRateMetersPerYear * dryLandRedistributionMask;
 
             workspace.physicalInputs[nodeIndex] = RegionalNodePhysicalInputs{
                 .macroElevationMeters = macroElevationMeters,
+                .smoothMacroDeltaMeters = smoothMacroDeltaMeters,
                 .effectiveBaseLevelMeters =
                     interpolateMacroField(&detail::CoarseMacroNodeSample::effectiveBaseLevelMeters),
                 .solidCrustMask = interpolateMacroField(&detail::CoarseMacroNodeSample::solidCrustMask),

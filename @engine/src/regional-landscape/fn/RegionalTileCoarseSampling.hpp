@@ -42,7 +42,7 @@ struct CoarseMacroNodeSample {
     float liquidFraction = 0.0f;
     float solidCrustMask = 1.0f;
     float dryLandRedistributionMask = 0.0f;
-    float orogenicStructuralGate = 0.0f;
+    float tectonicUpliftRateMetersPerYear = 0.0f;
     float localRunoffWeight = 0.0f;
     float dryMassWastingWeight = 1.0f;
     float glacierWeight = 0.0f;
@@ -193,7 +193,7 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                 solidCrustMask * (isDeepOceanOutlet ? 0.0 : 1.0) *
                 (1.0 - regionalSmoothStep(0.35, 0.75, processSample.closedBasinEvaporiteIndex)) *
                 std::max(regionalSmoothStep(0.006, 0.022, slopeLevel),
-                         regionalSmoothStep(0.04, 0.25, forcing.orogenicStructuralGate));
+                         regionalSmoothStep(5.0e-5, 4.0e-4, forcing.tectonicUpliftRateMetersPerYear));
             const std::size_t coarseIndex = static_cast<std::size_t>(coarseRow) * coarseMacroGridSide + coarseColumn;
             smoothElevations[coarseIndex] = static_cast<float>(smoothMacroElevationMeters);
             smoothGates[coarseIndex] = static_cast<float>(smoothMacroGate);
@@ -208,7 +208,7 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                 .liquidFraction = static_cast<float>(liquidFraction),
                 .solidCrustMask = static_cast<float>(solidCrustMask),
                 .dryLandRedistributionMask = static_cast<float>(dryLandRedistributionMask),
-                .orogenicStructuralGate = static_cast<float>(forcing.orogenicStructuralGate),
+                .tectonicUpliftRateMetersPerYear = static_cast<float>(forcing.tectonicUpliftRateMetersPerYear),
                 .localRunoffWeight = static_cast<float>(forcing.localRunoffWeight),
                 .dryMassWastingWeight = static_cast<float>(forcing.dryMassWastingWeight),
                 .glacierWeight = static_cast<float>(glacierWeight),

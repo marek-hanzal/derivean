@@ -19,6 +19,7 @@ struct PriorityFloodPitEntry {
 // Precomputed elevation-independent node physical inputs sampled once per tile solve from authoritative L6 columns.
 struct RegionalNodePhysicalInputs {
     float macroElevationMeters = 0.0f;
+    float smoothMacroDeltaMeters = 0.0f;
     float effectiveBaseLevelMeters = -1.0e6f;
     float solidCrustMask = 0.0f;
     float localRunoffWeight = 0.0f;
