@@ -1,5 +1,5 @@
 // Cohesive regional-tile bicubic Catmull-Rom elevation/gradient sampling, bilinear process-weight interpolation,
-// horizontal basin water-level resolution, and 12-tile partition-of-unity blending (266 lines).
+// horizontal basin water-level resolution, and 12-tile partition-of-unity blending (276 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -239,6 +239,17 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
         return combined;
     }
     const double scaledResistance = 0.5 + filterAttenuation * (bedrockResistance - 0.5);
+    const bool hasLakeSurface = lakeSurfaceWeightSum > 1.0e-5;
+    const double rawLakeSurfaceElevation =
+        hasLakeSurface ? (lakeSurfaceElevationWeightedSum / lakeSurfaceWeightSum) : 0.0;
+    // Keep raw equipotential lake surface bitwise unchanged at filterAttenuation >= 1.0; when regional relief fades at
+    // coarse filter widths (0 < filterAttenuation < 1), retract lake elevation by (1 - a) * (elevationDelta + depth)
+    // so effective depth fades monotonically as a * depth with zero floating water pillars on perched lakes.
+    const double attenuatedLakeSurfaceElevation =
+        !hasLakeSurface ? 0.0
+                        : (filterAttenuation >= 1.0
+                               ? rawLakeSurfaceElevation
+                               : (rawLakeSurfaceElevation - (1.0 - filterAttenuation) * (elevationDelta + lakeDepth)));
     return RegionalLandscapeSample{
         .elevationDeltaMeters = filterAttenuation * elevationDelta,
         .gradientEastNorth = filterAttenuation * gradientEastNorth,
@@ -252,13 +263,12 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
         .talusDepthMeters = static_cast<float>(std::max(0.0, filterAttenuation * talusDepth)),
         .valleyChannelWeight = static_cast<float>(std::clamp(filterAttenuation * valleyChannel, 0.0, 1.0)),
         .faultFractureWeight = static_cast<float>(std::clamp(filterAttenuation * faultFracture, 0.0, 1.0)),
-        .lakeWaterDepthMeters = static_cast<float>(std::max(0.0, lakeDepth)),
-        .lakeSurfaceElevationMeters =
-            lakeSurfaceWeightSum > 1.0e-5 ? (lakeSurfaceElevationWeightedSum / lakeSurfaceWeightSum) : 0.0,
+        .lakeWaterDepthMeters = static_cast<float>(std::max(0.0, filterAttenuation * lakeDepth)),
+        .lakeSurfaceElevationMeters = attenuatedLakeSurfaceElevation,
         .glacialTroughWeight = static_cast<float>(std::clamp(filterAttenuation * glacialTrough, 0.0, 1.0)),
         .volcanicConeWeight = static_cast<float>(std::clamp(filterAttenuation * volcanicCone, 0.0, 1.0)),
         .volcanicCalderaWeight = static_cast<float>(std::clamp(filterAttenuation * volcanicCaldera, 0.0, 1.0)),
-        .hasLakeSurface = lakeSurfaceWeightSum > 1.0e-5,
+        .hasLakeSurface = hasLakeSurface,
         .applied = true,
     };
 }

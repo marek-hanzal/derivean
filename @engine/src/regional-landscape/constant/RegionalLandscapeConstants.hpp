@@ -84,7 +84,7 @@ inline constexpr double alluviumErodibilityBoostMultiplier = 2.4;
 // Glacial trough abrasion parameters (Harbor 1992, GSA Bulletin 104:1364-1375; Brozovic et al. 1997 glacial buzzsaw;
 // Hallet, Hunter & Bogen 1996, Global Planet. Change 12:213-235: active temperate alpine glacial abrasion during
 // glaciated phases exceeds fluvial crystalline bedrock incision by ~3-10x).
-inline constexpr double glacialErodibilityMultiplier = 4.5;
+inline constexpr double glacialErodibilityMultiplier = 5.5;
 inline constexpr double glacialParabolicWideningFraction = 0.10;
 inline constexpr double glacialMinimumTroughCellCount = 18.0;
 

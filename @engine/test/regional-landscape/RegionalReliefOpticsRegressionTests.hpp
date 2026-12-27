@@ -1,6 +1,6 @@
 // Cohesive focused regression tests for Airy buoyancy uplift, Braun & Willett (2013) uniform-uplift plateau stability
 // and two-tile sloping plateau seam/incision symmetry, extensional intrusion rift gating, gentle continental plain
-// relief, and Watts (2001) flexural-moat volcanic mass conservation with zero phantom tectonic attribution (550 lines).
+// relief, and Watts (2001) flexural-moat volcanic mass conservation with zero phantom tectonic attribution (603 lines).
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -304,6 +304,59 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
                      "[FAIL] RegionalReliefOpticsTests: extensional intrusion gate sign invalid "
                      "(rift=%.3f moderate=%.3f craton=%.3f orogen=%.3f edifice=%.3f)\n",
                      riftGate, moderateRiftGate, cratonGate, orogenGate, activeEdificeGate);
+        return false;
+    }
+
+    // Direct 180-degree nematic strike-flip invariance of evaluateRegionalStructuralFields (including
+    // foldAnticlineCosine, stratigraphicTiltOffsetMeters, faultFractureWeight, and igneousDikeMultiplier).
+    constexpr double earthRadiusMeters = regionalLandscape::referenceEarthRadiusMeters;
+    const glm::dvec3 probeOrigin = glm::normalize(glm::dvec3{0.62, 0.51, 0.59});
+    const glm::dvec3 probeWorldOrigin = probeOrigin * earthRadiusMeters;
+    const glm::dvec3 boxExtent{45'000.0, 45'000.0, 45'000.0};
+    regionalLandscape::RegionalTileShellSiteCache faultCache{};
+    regionalLandscape::RegionalTileShellSiteCache foldCache{};
+    regionalLandscape::RegionalTileShellSiteCache dikeCache{};
+    faultCache.build(probeWorldOrigin - boxExtent, probeWorldOrigin + boxExtent,
+                     regionalLandscape::faultLatticeSpacingMeters, earthRadiusMeters,
+                     42U ^ regionalLandscape::faultLatticeSeedSalt);
+    foldCache.build(probeWorldOrigin - boxExtent, probeWorldOrigin + boxExtent,
+                    regionalLandscape::foldHingeLatticeSpacingMeters, earthRadiusMeters,
+                    42U ^ regionalLandscape::foldLatticeSeedSalt);
+    dikeCache.build(probeWorldOrigin - boxExtent, probeWorldOrigin + boxExtent,
+                    regionalLandscape::igneousDikeLatticeSpacingMeters, earthRadiusMeters,
+                    42U ^ regionalLandscape::dikeLatticeSeedSalt);
+    glm::dvec3 eastUnit{1.0, 0.0, 0.0};
+    glm::dvec3 northUnit{0.0, 1.0, 0.0};
+    surfaceExplorer::detail::computeSphericalEastNorthAxes(probeOrigin, eastUnit, northUnit);
+    double maximumAbsoluteFoldCosine = 0.0;
+    for (int stepIndex = -4; stepIndex <= 4; ++stepIndex) {
+        const glm::dvec3 shiftedDirection =
+            offsetDirectionEastNorth(probeOrigin, earthRadiusMeters, static_cast<double>(stepIndex) * 2'100.0,
+                                     static_cast<double>(stepIndex) * 1'300.0);
+        const glm::dvec3 worldPoint = shiftedDirection * earthRadiusMeters;
+        const auto forward = regionalLandscape::evaluateRegionalStructuralFields(
+            worldPoint, northUnit, eastUnit, faultCache, foldCache, dikeCache, 0.75, 0.90, 0.40, 0.80);
+        const auto reversed = regionalLandscape::evaluateRegionalStructuralFields(
+            worldPoint, -northUnit, -eastUnit, faultCache, foldCache, dikeCache, 0.75, 0.90, 0.40, 0.80);
+        maximumAbsoluteFoldCosine = std::max(maximumAbsoluteFoldCosine, std::abs(forward.foldAnticlineCosine));
+        if (std::abs(forward.foldAnticlineCosine - reversed.foldAnticlineCosine) > 1.0e-15 ||
+            std::abs(forward.stratigraphicTiltOffsetMeters - reversed.stratigraphicTiltOffsetMeters) > 1.0e-15 ||
+            std::abs(forward.faultFractureWeight - reversed.faultFractureWeight) > 1.0e-15 ||
+            std::abs(forward.faultErodibilityMultiplier - reversed.faultErodibilityMultiplier) > 1.0e-15 ||
+            std::abs(forward.igneousDikeMultiplier - reversed.igneousDikeMultiplier) > 1.0e-15) {
+            std::fprintf(stderr,
+                         "[FAIL] RegionalReliefOpticsTests: 180-degree nematic strike-flip drift "
+                         "(foldDiff=%.3e tiltDiff=%.3e faultDiff=%.3e)\n",
+                         std::abs(forward.foldAnticlineCosine - reversed.foldAnticlineCosine),
+                         std::abs(forward.stratigraphicTiltOffsetMeters - reversed.stratigraphicTiltOffsetMeters),
+                         std::abs(forward.faultFractureWeight - reversed.faultFractureWeight));
+            return false;
+        }
+    }
+    if (!(maximumAbsoluteFoldCosine > 0.05)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalReliefOpticsTests: foldAnticlineCosine unexpectedly degenerate (max=%.4f)\n",
+                     maximumAbsoluteFoldCosine);
         return false;
     }
     return true;

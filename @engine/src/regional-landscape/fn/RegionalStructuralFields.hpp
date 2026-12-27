@@ -116,18 +116,18 @@ struct SymmetryBreakerWaveBasis {
                 ? ((foldStratigraphicWavelengthMeters / twoPi) * std::tan(std::max(0.0, foldDipRadians)))
                 : 0.0;
         const double baseWaveNumber = twoPi / foldStratigraphicWavelengthMeters;
-        // Orogenic thrust-ridge & imbricate uplift partitioning (~7.2 km main ridges + ~3.9 km imbricate spurs,
+        // Orogenic thrust-ridge & imbricate uplift partitioning (~7.2 km main ridges + ~3.5 km imbricate spurs,
         // well above 2x structural Nyquist ~1.95 km) driving world-space continuous valley/ridge relief without
         // seeded initial elevation stamps.
         const double thrustRidgeWaveNumber = twoPi / 7'200.0;
-        const double imbricateSpurWaveNumber = twoPi / 3'900.0;
+        const double imbricateSpurWaveNumber = twoPi / 3'500.0;
         const double maximumDistanceSquared = foldHingeSupportRadiusMeters * foldHingeSupportRadiusMeters;
         double weightedCosineSum = 0.0;
         double weightedThrustRidgeSum = 0.0;
         double weightedImbricateSpurSum = 0.0;
         double weightSquaredSum = 0.0;
         foldCache.visitNeighborhood(
-            worldPositionMeters, [&](const glm::dvec3& sitePosition, std::uint64_t /*siteHash*/) noexcept {
+            worldPositionMeters, [&](const glm::dvec3& sitePosition, std::uint64_t siteHash) noexcept {
                 const glm::dvec3 offset = worldPositionMeters - sitePosition;
                 const double distanceSquared = glm::dot(offset, offset);
                 if (distanceSquared >= maximumDistanceSquared) {
@@ -136,9 +136,12 @@ struct SymmetryBreakerWaveBasis {
                 const double kernelWeight =
                     detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
                 const double crossDistance = glm::dot(offset, crossStrikeUnit);
+                // Strictly even cosines in crossDistance preserve exact 180-degree nematic strike-flip invariance
+                // while deterministic per-site sign keeps imbricate spurs uncorrelated with main thrust ridges.
+                const double siteSign = detail::extractSixteenBitUnit(siteHash, 16U) < 0.5 ? -1.0 : 1.0;
                 weightedCosineSum += kernelWeight * std::cos(baseWaveNumber * crossDistance);
                 weightedThrustRidgeSum += kernelWeight * std::cos(thrustRidgeWaveNumber * crossDistance);
-                weightedImbricateSpurSum += kernelWeight * std::sin(imbricateSpurWaveNumber * crossDistance);
+                weightedImbricateSpurSum += kernelWeight * siteSign * std::cos(imbricateSpurWaveNumber * crossDistance);
                 weightSquaredSum += kernelWeight * kernelWeight;
             });
         if (weightSquaredSum > 0.0) {
@@ -152,7 +155,7 @@ struct SymmetryBreakerWaveBasis {
                                                    detail::regionalSmoothStep(0.15, 0.55, strikeCoherence);
             evaluation.foldAnticlineCosine =
                 foldUpliftPartitionGate *
-                std::clamp(0.55 * normalizedThrustRidge + 0.45 * normalizedImbricateSpur, -1.0, 1.0);
+                std::clamp(0.75 * normalizedThrustRidge + 0.65 * normalizedImbricateSpur, -1.0, 1.0);
         }
     }
 

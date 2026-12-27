@@ -1,6 +1,6 @@
 // Cohesive focused regression tests for ENG-TERRAIN-01 mesoscale ponded lakes (direct overlay, strictly horizontal
 // humid & semi-arid basin surfaces, crater-rim non-draping, and BuildSurfaceCausalAttribution vs
-// sampleAuthoritativeSurfaceDatum parity), isotropic crust zero strike coherence, and ocean bathymetry optics (528
+// sampleAuthoritativeSurfaceDatum parity), isotropic crust zero strike coherence, and ocean bathymetry optics (591
 // lines).
 #pragma once
 
@@ -13,9 +13,11 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
+#include "regional-landscape/fn/SampleRegionalLandscapeTile.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
@@ -110,6 +112,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         PlanetarySurfaceRelief relief{};
         glm::dvec3 basinCenterDirection{0.0, 1.0, 0.0};
         std::uint32_t basinCenterCell = 0U;
+        bool valid = true;
     };
 
     const auto buildBasinPlanetaryRelief = [&](float precipitationMetersPerSecond, float budykoAridityIndex,
@@ -203,7 +206,10 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
             craterRecord.centralUpliftHeightMeters = 0.0f;
             craterRecord.hostCellIndex = basinCenterCell;
             craterRecord.morphologySeed = 777U;
-            static_cast<void>(catalog->macroCraters.append(craterRecord));
+            if (!catalog->macroCraters.append(craterRecord)) {
+                bundle.valid = false;
+                return bundle;
+            }
             auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
                 simulation::crustalImpacts::buildImpactCraterSpatialIndex(*basinFixture.grid,
                                                                           relief.referenceRadiusMeters, *catalog));
@@ -218,6 +224,63 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
     const BasinReliefBundle semiAridBasin = buildBasinPlanetaryRelief(0.40e-8f, 1.0f, false);
     const BasinReliefBundle aridBasin = buildBasinPlanetaryRelief(0.0f, 100.0f, false);
     const BasinReliefBundle craterInLakeBasin = buildBasinPlanetaryRelief(3.5e-8f, 0.65f, true);
+    if (!humidBasin.valid || !semiAridBasin.valid || !aridBasin.valid || !craterInLakeBasin.valid) {
+        std::fprintf(stderr, "[FAIL] RegionalLakeOpticsTests: failed to construct basin impact crater catalog\n");
+        return false;
+    }
+
+    // Perched regional lake (elevationDeltaMeters = +250 m above macro base) must fade monotonically in depth from
+    // 40 m -> 0 m across 3D mesh spacing 64..2,048 m without ever inflating into a floating water pillar.
+    {
+        constexpr double macroBaseElevationMeters = 500.0;
+        constexpr double perchedElevationDeltaMeters = 250.0;
+        constexpr double fullPerchedLakeDepthMeters = 40.0;
+        constexpr double fullLakeSurfaceElevationMeters =
+            macroBaseElevationMeters + perchedElevationDeltaMeters + fullPerchedLakeDepthMeters;
+        regionalLandscape::RegionalLandscapeTileData perchedTile{};
+        perchedTile.gridSide = 8U;
+        perchedTile.uniformZero = false;
+        perchedTile.lakeBasinSurfaceElevationsMeters = {static_cast<float>(fullLakeSurfaceElevationMeters)};
+        perchedTile.nodes.resize(64U);
+        for (auto& node : perchedTile.nodes) {
+            node.elevationDeltaMeters = static_cast<float>(perchedElevationDeltaMeters);
+            node.lakeWaterDepthMeters = static_cast<float>(fullPerchedLakeDepthMeters);
+            node.lakeBasinIndexPlusOne = 1U;
+        }
+        regionalLandscape::RegionalTileBlendSet singleTileBlend{};
+        singleTileBlend.count = 1U;
+        singleTileBlend.entries[0U].weight = 1.0;
+        singleTileBlend.entries[0U].localGridU = 3.5;
+        singleTileBlend.entries[0U].localGridV = 3.5;
+        std::array<const regionalLandscape::RegionalLandscapeTileData*, 12U> tilePointers{};
+        tilePointers[0U] = &perchedTile;
+
+        constexpr std::array<double, 6U> meshSpacingsMeters{64.0, 128.0, 256.0, 512.0, 1'024.0, 2'048.0};
+        double previousEffectiveDepthMeters = fullPerchedLakeDepthMeters;
+        for (std::size_t spacingIndex = 0U; spacingIndex < meshSpacingsMeters.size(); ++spacingIndex) {
+            const double filterWidthMeters =
+                computeThreeDimensionalMeshRegionalFilterWidthMeters(meshSpacingsMeters[spacingIndex]);
+            const double attenuation = regionalLandscape::computeRegionalFilterWidthAttenuation(filterWidthMeters);
+            const auto sample =
+                regionalLandscape::combineRegionalLandscapeTileSamples(singleTileBlend, tilePointers, attenuation);
+            const double attenuatedBedElevation = macroBaseElevationMeters + sample.elevationDeltaMeters;
+            const double effectiveDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
+                sample.hasLakeSurface, sample.lakeSurfaceElevationMeters, attenuatedBedElevation);
+            const double expectedDepthMeters = attenuation * fullPerchedLakeDepthMeters;
+            if (std::abs(effectiveDepthMeters - expectedDepthMeters) > 1.0e-5 ||
+                effectiveDepthMeters > previousEffectiveDepthMeters + 1.0e-9 ||
+                (spacingIndex == 0U && sample.lakeSurfaceElevationMeters != fullLakeSurfaceElevationMeters) ||
+                (spacingIndex + 1U == meshSpacingsMeters.size() && effectiveDepthMeters != 0.0)) {
+                std::fprintf(stderr,
+                             "[FAIL] RegionalLakeOpticsTests: perched lake filter attenuation failed at spacing=%.0f m "
+                             "(attenuation=%.4f depth=%.4f m expected=%.4f m previous=%.4f m)\n",
+                             meshSpacingsMeters[spacingIndex], attenuation, effectiveDepthMeters, expectedDepthMeters,
+                             previousEffectiveDepthMeters);
+                return false;
+            }
+            previousEffectiveDepthMeters = effectiveDepthMeters;
+        }
+    }
 
     const double earthRadiusMeters = regionalLandscape::referenceEarthRadiusMeters;
     std::uint32_t humidHint = invalidDelaunayTriangleHint;
