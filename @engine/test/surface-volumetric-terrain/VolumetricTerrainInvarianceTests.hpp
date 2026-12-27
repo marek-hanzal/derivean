@@ -195,13 +195,13 @@ using namespace derivean::engine::test::volumetricFixtures;
     };
 
     double maximumDeltaMeters = 0.0;
-    const SyntheticVolumetricPlanetConfiguration canyonConfig{.baseElevationMeters = 120.0,
-                                                              .eastSlopeGradient = 1.15,
-                                                              .coarseSiliciclasticMeters = 240.0f,
-                                                              .fineSiliciclasticMeters = 160.0f,
-                                                              .lithificationFraction = 0.90f,
-                                                              .brittleDamage = 0.45f};
-    const bool canyonPassed = verifyPlanetRegime(canyonConfig, "canyon", maximumDeltaMeters);
+    const SyntheticVolumetricPlanetConfiguration canyonConfiguration{.baseElevationMeters = 120.0,
+                                                                     .eastSlopeGradient = 1.15,
+                                                                     .coarseSiliciclasticMeters = 240.0f,
+                                                                     .fineSiliciclasticMeters = 160.0f,
+                                                                     .lithificationFraction = 0.90f,
+                                                                     .brittleDamage = 0.45f};
+    const bool canyonPassed = verifyPlanetRegime(canyonConfiguration, "canyon", maximumDeltaMeters);
     const bool clayPassed = verifyPlanetRegime({.baseElevationMeters = 120.0,
                                                 .eastSlopeGradient = 0.12,
                                                 .soilThicknessMeters = 1.25f,
@@ -214,12 +214,12 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                    .snowIceFraction = 0.90f,
                                                    .glacierFraction = 0.95f},
                                                   "glacier", maximumDeltaMeters);
-    SyntheticVolumetricPlanetConfiguration rotatedStrikeConfig = canyonConfig;
-    rotatedStrikeConfig.principalStrikeEast = 1.0f;
-    rotatedStrikeConfig.principalStrikeNorth = 0.0f;
-    const auto baseStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfig);
-    const auto rotatedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, rotatedStrikeConfig);
-    const auto flippedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfig);
+    SyntheticVolumetricPlanetConfiguration rotatedStrikeConfiguration = canyonConfiguration;
+    rotatedStrikeConfiguration.principalStrikeEast = 1.0f;
+    rotatedStrikeConfiguration.principalStrikeNorth = 0.0f;
+    const auto baseStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfiguration);
+    const auto rotatedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, rotatedStrikeConfiguration);
+    const auto flippedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfiguration);
     flippedStrikePlanet->processFields.deformation.principalStrikeNorth.assign(
         flippedStrikePlanet->grid->totalCellCount, -1.0f);
     flippedStrikePlanet->processFields.deformation.scarpPolarityCrossStrike.assign(
