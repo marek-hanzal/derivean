@@ -28,16 +28,13 @@ void commitPositivityLimitedAntisymmetricEdgeEnergyFluxes(planetColumns::PlanetC
                 const double energyDelta =
                     gatherAntisymmetricCellEnergyDelta(grid, workspace.edgeEnergyFluxJoules, cellIndex);
                 workspace.cellEnergyDeltaJoules[cellIndex] = energyDelta;
-                double positivityScale = 1.0;
                 if (energyDelta < 0.0) {
                     const double maximumRemovableEnergy =
                         std::max(0.0, 0.90 * columns.mantleInternalEnergyJoules[cellIndex]);
                     if (-energyDelta > maximumRemovableEnergy) {
-                        positivityScale = maximumRemovableEnergy / (-energyDelta);
                         localNeedsLimiting = 1U;
                     }
                 }
-                workspace.cellEnergyPositivityScale[cellIndex] = positivityScale;
             }
             workspace.chunkNeedsPositivityLimiting[chunkIndex] = localNeedsLimiting;
         });
@@ -51,6 +48,30 @@ void commitPositivityLimitedAntisymmetricEdgeEnergyFluxes(planetColumns::PlanetC
     }
 
     if (needsPositivityLimiting) {
+        // Bound each cell's scale against its GROSS outgoing edge energy so reducing an upstream donor's flux can never
+        // drive a downstream cell negative (guarantees E_i' >= 0.10 * E_i >= 0 on any graph with exact conservation).
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, context.cellChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    double grossOutgoingEnergy = 0.0;
+                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                        const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]);
+                        const double signedOutflow = sign * workspace.edgeEnergyFluxJoules[edgeIndex];
+                        if (signedOutflow > 0.0) {
+                            grossOutgoingEnergy += signedOutflow;
+                        }
+                    }
+                    const double maximumRemovableEnergy =
+                        std::max(0.0, 0.90 * columns.mantleInternalEnergyJoules[cellIndex]);
+                    workspace.cellEnergyPositivityScale[cellIndex] =
+                        (grossOutgoingEnergy > maximumRemovableEnergy) ? (maximumRemovableEnergy / grossOutgoingEnergy)
+                                                                       : 1.0;
+                }
+            });
+
         planetColumns::dispatchDeterministicChunks(
             edgeCount, context.edgeChunkSize, workQueue,
             [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -87,20 +108,17 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
     const std::size_t edgeCount = columns.edgeCount();
     const double meanSpecificEnthalpy = context.meanSpecificEnthalpyJoulesPerKilogram;
     const double upwellingDeltaEnthalpy = context.upwellingDeltaSpecificEnthalpyJoulesPerKilogram;
-    const double downwellingTargetEnthalpy = context.downwellingTargetSpecificEnthalpyJoulesPerKilogram;
     const double downwellingHardFloorEnthalpy = context.downwellingHardFloorSpecificEnthalpyJoulesPerKilogram;
     const double downwellingSoftFloorEnthalpy = context.downwellingSoftFloorSpecificEnthalpyJoulesPerKilogram;
     const bool hasSuperadiabaticOverturning = (upwellingDeltaEnthalpy > 0.0);
-    const bool hasSlabReturnCooling = (context.effectiveConvectionExcessKelvin > 0.0);
 
     // Strictly local antisymmetric 2-layer edge energy flux (zero global Robin-Hood correction, exact 0.0 J on
     // inactive antipodes):
-    //   F_e = M_adv * (h_upwind - h_mean) - M_mantle * Delta_h_up * s_cold(h_downwind)
-    //         - M_slab * max(0, h_slab_downwind - h_cold_target).
+    //   F_e = M_adv * (h_upwind - h_mean) - M_mantle * Delta_h_up * s_cold(h_downwind).
     // At hot poloidal upwellings (div v_m > 0), outflow exports (h_i - h_mean) while lower-channel return supplies
     // +Delta_h_up, equilibrating open-ocean plumes smoothly at full Delta_T_up (minus lateral eddy diffusion) instead
-    // of choking at 0.20 * Delta_T_up; passive mid-ocean plate divergence (M_mantle == 0, M_slab == 0) relaxes cleanly
-    // to ambient h_mean; convergent subducting trenches cool locally via exact divergence-theorem plate return flow.
+    // of choking at 0.20 * Delta_T_up; passive mid-ocean plate divergence (M_mantle == 0) relaxes cleanly to ambient
+    // h_mean without phantom heating.
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -122,17 +140,6 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                             math::evaluateSmoothStep(downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy,
                                                      workspace.specificEnthalpyJoulesPerKilogram[mantleDownwindCell]);
                         energyFlux -= mantleMassExchange * upwellingDeltaEnthalpy * coldDownwellingHeadroom;
-                    }
-                }
-                if (hasSlabReturnCooling) {
-                    const double slabReturnMassExchange = workspace.edgeSlabReturnMassExchangeKilograms[edgeIndex];
-                    if (slabReturnMassExchange != 0.0) {
-                        const std::uint32_t slabDownwindCell =
-                            (slabReturnMassExchange >= 0.0) ? edge.secondCellIndex : edge.firstCellIndex;
-                        const double slabCoolingHeadroom =
-                            std::max(0.0, workspace.specificEnthalpyJoulesPerKilogram[slabDownwindCell] -
-                                              downwellingTargetEnthalpy);
-                        energyFlux -= slabReturnMassExchange * slabCoolingHeadroom;
                     }
                 }
                 workspace.edgeEnergyFluxJoules[edgeIndex] = energyFlux;

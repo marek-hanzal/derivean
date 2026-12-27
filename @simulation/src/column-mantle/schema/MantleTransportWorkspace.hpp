@@ -20,15 +20,16 @@ struct MantleTransportWorkspace {
     std::vector<double> specificEnthalpyJoulesPerKilogram;
     std::vector<double> edgeMantleFluxSquareMetersPerSecond;
     std::vector<double> edgePlateFluxSquareMetersPerSecond;
+    std::vector<double> edgePlateConvergenceAreaRateSquareMetersPerSecond;
+    std::vector<double> edgePlateSpeedPerimeterScaleSquareMetersPerSecond;
     std::vector<double> edgeMantleMassRateKilogramsPerSecond;
     std::vector<double> edgePlateCouetteMassRateKilogramsPerSecond;
-    std::vector<double> edgeSlabReturnMassRateKilogramsPerSecond;
     std::vector<double> edgeMantleMassExchangeKilograms;
     std::vector<double> edgeAdvectionMassExchangeKilograms;
-    std::vector<double> edgeSlabReturnMassExchangeKilograms;
     std::vector<double> edgeEnergyFluxJoules;
     std::vector<double> cellMantleDivergencePerSecond;
     std::vector<double> cellPlateDivergencePerSecond;
+    std::vector<double> cellPlateConvergencePerSecond;
     std::vector<double> cellMaximumAdvectiveRatePerSecond;
     std::vector<double> cellAdvectionFluxScale;
     std::vector<double> cellEnergyDeltaJoules;

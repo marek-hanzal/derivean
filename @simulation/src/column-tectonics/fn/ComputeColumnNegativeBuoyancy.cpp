@@ -14,8 +14,8 @@ double computeSignedFaceSubductionPolarity(double loadFirst, double loadSecond, 
                                            const core::Vector3Double& mantleVelocitySecond,
                                            const core::Vector3Double& outwardTangentFromFirst,
                                            const core::Vector3Double& outwardTangentFromSecond) noexcept {
-    // Strictly smooth (C-infinity), strictly antisymmetric subduction polarity in [-1, +1] with zero discontinuous
-    // branch flip across competing oceanic buoyancy loads:
+    // Strictly continuous (C^0), piecewise-smooth, strictly antisymmetric subduction polarity in [-1, +1] with zero
+    // discontinuous branch flip across competing oceanic buoyancy loads:
     //   - Buoyant plates (load <= 0) have eligibility 0 and can never subduct.
     //   - When one side is dense and the other is buoyant, jointEligibility == 0 so buoyancy contrast alone selects
     //     full one-sided subduction polarity without auxiliary elevation/mantle inversion.

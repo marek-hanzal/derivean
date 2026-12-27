@@ -1,4 +1,4 @@
-// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (252 lines).
+// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (251 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -190,8 +190,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         // Dynamically refresh active subduction slab pull & hinge drag throughout nonlinear Picard iteration with
         // damped fixed-point relaxation (preventing 2-cycle trench chatter while reaching the exact coupled fixed
         // point rather than freezing after pass 0's inaccurate linear solve).
-        const bool eligibleForSlabRefresh =
-            enableLiveSlabRefresh && (useWarmSlabSeed ? (picardIteration >= 0U) : (picardIteration >= 1U));
+        const bool eligibleForSlabRefresh = enableLiveSlabRefresh && (useWarmSlabSeed || (picardIteration >= 1U));
         const bool shouldRefreshSlabPull =
             eligibleForSlabRefresh &&
             (!slabPullConverged || relativeVelocityChange >= 2.0e-2 || edgeUpdate.globalMaximumLogChange >= 0.15);

@@ -19,7 +19,7 @@ double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::Vo
                                                   std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
                                                   bool measureRelativeVelocityChange, PlateVelocityWorkspace& workspace,
                                                   core::WorkQueue* workQueue) {
-    // Consistent drag-weighted zero-net-torque NNR projection (matching AssemblePlateVelocitySystem.cpp's pre-solve
+    // Consistent drag-weighted zero-net-torque NNR projection (matching AssemblePlateRightHandSide.cpp's pre-solve
     // torque projection with cellTotalDragStiffness so committed velocities satisfy (K + C) v = f' with zero frame
     // fight across Picard warm starts), followed by uniform emergency CFL speed scaling if needed (preserving exact
     // zero net angular momentum, exact speed bound, and exact Killing invariance of rigid plate interiors).

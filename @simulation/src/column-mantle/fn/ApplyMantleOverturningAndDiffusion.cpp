@@ -65,10 +65,15 @@ bool applyLocalBoundaryLayerConservativeExchange(planetColumns::PlanetColumns& c
         continentalThermalBlanketingExcessMultiplier * context.effectiveConvectionExcessKelvin;
     const double blanketingTargetEnthalpy =
         planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(blanketingTargetTemperature);
+    const double downwellingTargetEnthalpy = context.downwellingTargetSpecificEnthalpyJoulesPerKilogram;
 
-    // Local continental convective-margin thermal blanketing source (Gurnis 1988; Coltice et al. 2007): 1D conductive
-    // lid insulation is owned locally by column-thermal, and convergent slab cooling is handled directly by local
-    // divergence-theorem plate return edge fluxes in ComputeMantleAdvectionFluxes.cpp.
+    // Local upper-mantle convective boundary-layer sources committed strictly via screened-Helmholtz antisymmetric
+    // edge fluxes (zero global Robin-Hood teleportation):
+    //   1. Continental convective-margin thermal blanketing (Gurnis 1988; Coltice et al. 2007; 1D conductive lid
+    //      insulation is owned locally by column-thermal).
+    //   2. Killing-invariant convergent subducting-slab cooling strictly gated on cellPlateConvergencePerSecond > 0
+    //      (exact 0.0 on rigid-body rotations, passive margins, and divergent ridges; avoids telescoping cancellation
+    //      across multi-cell convergent zones by returning displaced heat smoothly into the surrounding mantle wedge).
     planetColumns::dispatchDeterministicChunks(
         cellCount, context.cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -91,7 +96,31 @@ bool applyLocalBoundaryLayerConservativeExchange(planetColumns::PlanetColumns& c
                 if (blanketingFactor > 1.0e-6 && blanketingTargetEnthalpy > currentEnthalpy) {
                     const double blanketingRate = blanketingFactor / continentalThermalBlanketingTimescaleSeconds;
                     const double relaxationFraction = -std::expm1(-blanketingRate * durationSeconds);
-                    rawSourceSpecificEnthalpy = relaxationFraction * (blanketingTargetEnthalpy - currentEnthalpy);
+                    rawSourceSpecificEnthalpy += relaxationFraction * (blanketingTargetEnthalpy - currentEnthalpy);
+                }
+
+                const double plateConvergenceRate = workspace.cellPlateConvergencePerSecond[cellIndex];
+                const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+                if (plateConvergenceRate > 0.0 && slabLoad > 0.0 && currentEnthalpy > downwellingTargetEnthalpy) {
+                    const double lithosphereChannelRatio = std::clamp(columns.lithosphereThicknessMeters[cellIndex] /
+                                                                          std::max(convectionDepthMeters, 1000.0),
+                                                                      0.01, 0.5);
+                    const double slabSubductionWeight = slabLoad / (slabLoad + 1.0e6);
+                    const double slabMeanDeficitKelvin =
+                        0.5 * std::max(0.0, columns.mantleTemperatureKelvin[cellIndex] -
+                                                columns.surfaceTemperatureKelvin[cellIndex]);
+                    const double thermalContrastRatio = std::clamp(
+                        slabMeanDeficitKelvin / std::max(context.effectiveConvectionExcessKelvin, 10.0), 0.5, 6.0);
+                    // Screened-Helmholtz return exchange at 2.0 * D_conv redistributes ~40% of the local cold slab
+                    // anomaly back onto the convergent zone as return potential psi; scaling by 1.65 restores true
+                    // net slab enthalpy extraction (H_L / D_mantle * DeltaT_slab) without over-cooling late mantles.
+                    constexpr double screenedReturnSelfCancellationCompensation = 1.65;
+                    const double slabCoolingRate = screenedReturnSelfCancellationCompensation *
+                                                   context.upperChannelEnergyFraction * plateConvergenceRate *
+                                                   lithosphereChannelRatio * slabSubductionWeight *
+                                                   thermalContrastRatio * (1.0 - blanketingFactor);
+                    const double coolingFraction = -std::expm1(-slabCoolingRate * durationSeconds);
+                    rawSourceSpecificEnthalpy -= coolingFraction * (currentEnthalpy - downwellingTargetEnthalpy);
                 }
 
                 workspace.cellBoundaryLayerSourceSpecificEnthalpy[cellIndex] = rawSourceSpecificEnthalpy;

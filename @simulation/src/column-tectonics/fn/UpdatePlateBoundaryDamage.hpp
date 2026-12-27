@@ -73,7 +73,8 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 // isotherm T_BDT (873 K; Kohlstedt, Evans & Mackwell 1995), because brittle shear zones terminate at
                 // T_BDT rather than tracking 0.5 * (T_surf + T_m) into ductile asthenospheric temperatures during the
                 // hot Archean. Cold cryogenic crusts retain slower healing below T_BDT, while thin young ridges
-                // (unified thermal lid H_L < 24 km) anneal rapidly via shallow asthenosphere intrusion (hotRidgeWeight).
+                // (unified thermal lid H_L < 24 km) anneal rapidly via shallow asthenosphere intrusion
+                // (hotRidgeWeight).
                 const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double hotRidgeFraction =
                     std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /

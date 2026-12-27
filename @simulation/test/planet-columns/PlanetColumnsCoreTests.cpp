@@ -1297,6 +1297,13 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                         southMostCell = cell;
                     }
                 }
+                if (currentTest.verbose) {
+                    std::printf("  [top-down mantle] north=%.2f K, south=%.2f K, diff=%+.2f K\n",
+                                topDownColumns->mantleTemperatureKelvin[northMostCell],
+                                topDownColumns->mantleTemperatureKelvin[southMostCell],
+                                topDownColumns->mantleTemperatureKelvin[northMostCell] -
+                                    topDownColumns->mantleTemperatureKelvin[southMostCell]);
+                }
                 requireSimulationCondition(
                     failures,
                     topDownColumns->mantleTemperatureKelvin[northMostCell] <

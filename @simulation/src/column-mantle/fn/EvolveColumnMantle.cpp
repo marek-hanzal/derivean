@@ -60,8 +60,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     const double meanMantleTemperature = detail::computeMantleTemperatureMeanAndAnomaly(
         columns, chunkSize, chunkCount, chunkWeightedTemperature, chunkSolidAngle, temperatureAnomalyKelvin, workQueue);
 
-    // 2. Solve screened Helmholtz buoyancy potential Phi_m at whole-mantle convection wavelength l_conv =
-    //    0.60 * D_mantle.
+    // 2. Solve screened Helmholtz buoyancy potential Phi_m at channel-scale convection wavelength l_conv =
+    //    wholeMantleSmoothingDepthRatio * D_mantle (0.45 * D_mantle).
     const double mantleDepthMeters =
         std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
     const double convectionDepthMeters = std::min(referenceUpperMantleConvectionDepthMeters,

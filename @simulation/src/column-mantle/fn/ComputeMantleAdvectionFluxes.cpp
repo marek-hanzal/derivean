@@ -13,8 +13,7 @@ namespace derivean::simulation::columnMantle::detail {
 
 void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetColumns& columns,
                                                     std::span<const core::Vector3Double> mantleVelocityVectors,
-                                                    double convectionDepthMeters, double durationSeconds,
-                                                    MantleAdvectionContext& context,
+                                                    double durationSeconds, MantleAdvectionContext& context,
                                                     MantleTransportWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -22,9 +21,10 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
 
     workspace.edgeMantleFluxSquareMetersPerSecond.resize(edgeCount);
     workspace.edgePlateFluxSquareMetersPerSecond.resize(edgeCount);
+    workspace.edgePlateConvergenceAreaRateSquareMetersPerSecond.resize(edgeCount);
+    workspace.edgePlateSpeedPerimeterScaleSquareMetersPerSecond.resize(edgeCount);
     workspace.edgeMantleMassRateKilogramsPerSecond.resize(edgeCount);
     workspace.edgePlateCouetteMassRateKilogramsPerSecond.resize(edgeCount);
-    workspace.edgeSlabReturnMassRateKilogramsPerSecond.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -36,24 +36,28 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                 const double mantleNormalVelocity =
                     0.5 * (core::computeDotProduct(mantleVelocityVectors[first], edge.outwardTangentFromFirst) -
                            core::computeDotProduct(mantleVelocityVectors[second], edge.outwardTangentFromSecond));
-                const double plateNormalVelocity =
-                    0.5 * (core::computeDotProduct(workspace.plateVelocityVectorsMetersPerSecond[first],
-                                                   edge.outwardTangentFromFirst) -
-                           core::computeDotProduct(workspace.plateVelocityVectorsMetersPerSecond[second],
-                                                   edge.outwardTangentFromSecond));
+                const double plateOutwardFirst = core::computeDotProduct(
+                    workspace.plateVelocityVectorsMetersPerSecond[first], edge.outwardTangentFromFirst);
+                const double plateOutwardSecond = core::computeDotProduct(
+                    workspace.plateVelocityVectorsMetersPerSecond[second], edge.outwardTangentFromSecond);
+                const double plateNormalVelocity = 0.5 * (plateOutwardFirst - plateOutwardSecond);
+                const double plateEdgeConvergence = plateOutwardFirst + plateOutwardSecond;
                 const double mantleAreaFlux = mantleNormalVelocity * edge.edgeLengthMeters;
                 const double plateAreaFlux = plateNormalVelocity * edge.edgeLengthMeters;
                 const double plateCouetteAreaFlux = upperChannelCouettePlateEntrainmentFraction * plateAreaFlux;
 
                 workspace.edgeMantleFluxSquareMetersPerSecond[edgeIndex] = mantleAreaFlux;
                 workspace.edgePlateFluxSquareMetersPerSecond[edgeIndex] = plateAreaFlux;
+                workspace.edgePlateConvergenceAreaRateSquareMetersPerSecond[edgeIndex] =
+                    0.5 * plateEdgeConvergence * edge.edgeLengthMeters;
+                workspace.edgePlateSpeedPerimeterScaleSquareMetersPerSecond[edgeIndex] =
+                    (std::abs(plateOutwardFirst) + std::abs(plateOutwardSecond)) * edge.edgeLengthMeters;
 
                 const bool bothEndpointsHaveMantleMass =
                     (columns.mantleMassKilograms[first] > 0.0) && (columns.mantleMassKilograms[second] > 0.0);
                 if (!bothEndpointsHaveMantleMass) {
                     workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] = 0.0;
                     workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] = 0.0;
-                    workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] = 0.0;
                     continue;
                 }
                 const std::uint32_t mantleDonorCell = (mantleAreaFlux >= 0.0) ? first : second;
@@ -67,41 +71,15 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                 workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] =
                     context.upperChannelEnergyFraction *
                     (columns.mantleMassKilograms[plateDonorCell] / plateDonorArea) * plateCouetteAreaFlux;
-
-                // Locally conservative plate-driven subducting slab return-flow mass rate: carries cold slab cooling
-                // into convergent trenches (div v_p < 0 with slabLoad > 0) and returns displaced heat along the feeding
-                // plate edges via exact divergence-theorem edge fluxes (exact 0.0 J where v_p == 0 or slabLoad == 0).
-                double slabReturnMassRate = 0.0;
-                if (plateAreaFlux != 0.0 && context.effectiveConvectionExcessKelvin > 0.0) {
-                    const std::uint32_t slabDownwindCell = (plateAreaFlux >= 0.0) ? second : first;
-                    const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[slabDownwindCell];
-                    if (slabLoad > 0.0) {
-                        const double felsicRatio =
-                            columns.felsicThicknessMeters[slabDownwindCell] / continentalBlanketingHalfThicknessMeters;
-                        const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
-                        const double lithosphereChannelRatio =
-                            std::clamp(columns.lithosphereThicknessMeters[slabDownwindCell] /
-                                           std::max(convectionDepthMeters, 1000.0),
-                                       0.01, 0.5);
-                        const double slabSubductionWeight = slabLoad / (slabLoad + 1.0e6);
-                        const double slabMeanDeficitKelvin =
-                            0.5 * std::max(0.0, columns.mantleTemperatureKelvin[slabDownwindCell] -
-                                                    columns.surfaceTemperatureKelvin[slabDownwindCell]);
-                        const double thermalContrastRatio = std::clamp(
-                            slabMeanDeficitKelvin / std::max(context.effectiveConvectionExcessKelvin, 10.0), 0.5, 6.0);
-                        const double downwindArea = std::max(grid.cellAreasSquareMeters[slabDownwindCell], 1.0);
-                        slabReturnMassRate = context.upperChannelEnergyFraction *
-                                             (columns.mantleMassKilograms[slabDownwindCell] / downwindArea) *
-                                             plateAreaFlux * lithosphereChannelRatio * slabSubductionWeight *
-                                             thermalContrastRatio * (1.0 - blanketingFactor);
-                    }
-                }
-                workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] = slabReturnMassRate;
             }
         });
 
+    // Pass 2 (cells): evaluate mantle/plate divergence, exact Killing-invariant plate convergence rate
+    // max(0, C_i / A_i) with C_i = 0.5 * sum_e (v_i.t_ij + v_j.t_ji) * L_e (bitwise 0.0 on rigid-body rotations and
+    // divergent ridges), and advective Courant exchange rate.
     workspace.cellMantleDivergencePerSecond.resize(cellCount);
     workspace.cellPlateDivergencePerSecond.resize(cellCount);
+    workspace.cellPlateConvergencePerSecond.resize(cellCount);
     workspace.cellMaximumAdvectiveRatePerSecond.resize(cellCount);
     workspace.chunkMaximumAdvectiveRate.resize(context.cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
@@ -113,6 +91,8 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 double mantleFluxSum = 0.0;
                 double plateFluxSum = 0.0;
+                double plateConvergenceAreaRateSum = 0.0;
+                double plateSpeedPerimeterScaleSum = 0.0;
                 double outgoingMassRate = 0.0;
                 double incomingMassRate = 0.0;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -120,6 +100,10 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                     const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]);
                     mantleFluxSum += sign * workspace.edgeMantleFluxSquareMetersPerSecond[edgeIndex];
                     plateFluxSum += sign * workspace.edgePlateFluxSquareMetersPerSecond[edgeIndex];
+                    plateConvergenceAreaRateSum +=
+                        workspace.edgePlateConvergenceAreaRateSquareMetersPerSecond[edgeIndex];
+                    plateSpeedPerimeterScaleSum +=
+                        workspace.edgePlateSpeedPerimeterScaleSquareMetersPerSecond[edgeIndex];
                     const double combinedMassRate = workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] +
                                                     workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex];
                     const double signedMassRate = sign * combinedMassRate;
@@ -128,13 +112,13 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                     } else {
                         incomingMassRate += -signedMassRate;
                     }
-                    const double slabRateMagnitude =
-                        std::abs(workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex]);
-                    outgoingMassRate += slabRateMagnitude;
-                    incomingMassRate += slabRateMagnitude;
                 }
                 workspace.cellMantleDivergencePerSecond[cellIndex] = mantleFluxSum * inverseArea;
                 workspace.cellPlateDivergencePerSecond[cellIndex] = plateFluxSum * inverseArea;
+                workspace.cellPlateConvergencePerSecond[cellIndex] =
+                    (plateConvergenceAreaRateSum > 1.0e-12 * plateSpeedPerimeterScaleSum)
+                        ? (plateConvergenceAreaRateSum * inverseArea)
+                        : 0.0;
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
                 const double cellExchangeRate =
                     mantleMass > 0.0 ? (std::max(outgoingMassRate, incomingMassRate) / mantleMass) : 0.0;
@@ -181,7 +165,6 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
 
     workspace.edgeMantleMassExchangeKilograms.resize(edgeCount);
     workspace.edgeAdvectionMassExchangeKilograms.resize(edgeCount);
-    workspace.edgeSlabReturnMassExchangeKilograms.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -196,11 +179,8 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
                     workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
                 const double plateCouetteExchange =
                     workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
-                const double slabReturnExchange =
-                    workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
                 workspace.edgeMantleMassExchangeKilograms[edgeIndex] = mantleExchange;
                 workspace.edgeAdvectionMassExchangeKilograms[edgeIndex] = mantleExchange + plateCouetteExchange;
-                workspace.edgeSlabReturnMassExchangeKilograms[edgeIndex] = slabReturnExchange;
             }
         });
 }

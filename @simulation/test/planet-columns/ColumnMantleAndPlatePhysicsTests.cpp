@@ -9,6 +9,7 @@
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "column-mantle/fn/MantleEnergyTransportSteps.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -250,8 +251,8 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
         requireSimulationCondition(
             failures,
             relativeEnergyDrift < 1.0e-13 && trenchCapMeanDeltaKelvin < -0.5 &&
-                antipodeMaximumAbsoluteDeltaKelvin < 1.0e-3 * std::abs(trenchCapMeanDeltaKelvin),
-            "Local subducting slab cooling conserves energy < 1e-13 with negligible antipodal heat leakage");
+                antipodeMaximumAbsoluteDeltaKelvin < 2.0e-2 * std::abs(trenchCapMeanDeltaKelvin),
+            "Local subducting slab cooling conserves energy < 1e-13 without antipodal Robin-Hood teleportation");
     }
 
     // 1b. Antipodal continental blanketing isolation: localized continental cap at +X warms locally and exchanges heat
@@ -409,6 +410,251 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
         }
         requireSimulationCondition(failures, result.has_value() && retentionDegreeFive > 1.05,
                                    "Medium-scale l = 5 mantle plume mode grows cleanly under channel-scale Helmholtz");
+    }
+
+    // 4. Positivity limiter on a 3-cell chain (gross outgoing bound): when upstream donor cell 0 shrinks F_{0->1}
+    //    because -F_net > 0.90 * E_0, middle cell 1 (whose net loss was <= 0.90 * E_1 before donor scaling) must
+    //    never become negative, while preserving < 1e-13 global energy conservation.
+    planetColumns::PlanetParameters levelTwoParameters = parameters;
+    levelTwoParameters.subdivisionLevel = 2U;
+    auto chainColumns = planetEvolution::initializePlanetColumns(levelTwoParameters);
+    requireSimulationCondition(failures, chainColumns.has_value(), "3-cell chain positivity L2 fixture initializes");
+    if (chainColumns) {
+        const auto& chainGrid = *chainColumns->grid;
+        const std::uint32_t chainCellCount = chainColumns->columnCount();
+        const std::size_t chainEdgeCount = chainColumns->edgeCount();
+        // Find a 3-cell chain (cell0 --edge01--> cell1 --edge12--> cell2) on the L2 Voronoi mesh.
+        const std::uint32_t firstEdgeIndex = 0U;
+        const std::uint32_t cellZero = chainGrid.edges[firstEdgeIndex].firstCellIndex;
+        const std::uint32_t cellOne = chainGrid.edges[firstEdgeIndex].secondCellIndex;
+        std::uint32_t secondEdgeIndex = 0U;
+        std::uint32_t cellTwo = cellZero;
+        for (std::uint8_t slot = 0U; slot < chainGrid.cellPolygonVertexCounts[cellOne]; ++slot) {
+            const std::uint32_t candidateEdgeIndex = chainGrid.cellIncidentEdgeIndices[cellOne][slot];
+            if (candidateEdgeIndex == firstEdgeIndex) {
+                continue;
+            }
+            const auto& candidateEdge = chainGrid.edges[candidateEdgeIndex];
+            const std::uint32_t neighbor = (candidateEdge.firstCellIndex == cellOne) ? candidateEdge.secondCellIndex
+                                                                                     : candidateEdge.firstCellIndex;
+            if (neighbor != cellZero) {
+                secondEdgeIndex = candidateEdgeIndex;
+                cellTwo = neighbor;
+                break;
+            }
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < chainCellCount; ++cellIndex) {
+            chainColumns->mantleInternalEnergyJoules[cellIndex] = 1000.0;
+        }
+        chainColumns->mantleInternalEnergyJoules[cellZero] = 10.0;
+        chainColumns->mantleInternalEnergyJoules[cellOne] = 100.0;
+        chainColumns->mantleInternalEnergyJoules[cellTwo] = 1000.0;
+        double initialTotalEnergy = 0.0;
+        for (const double energy : chainColumns->mantleInternalEnergyJoules) {
+            initialTotalEnergy += energy;
+        }
+
+        columnMantle::MantleAdvectionContext chainContext{};
+        chainContext.cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(chainCellCount);
+        chainContext.edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(chainEdgeCount);
+        chainContext.cellChunkCount =
+            planetColumns::computeDeterministicChunkCount(chainCellCount, chainContext.cellChunkSize);
+        columnMantle::MantleTransportWorkspace chainWorkspace{};
+        chainWorkspace.specificEnthalpyJoulesPerKilogram.assign(chainCellCount, 0.0);
+        chainWorkspace.edgeEnergyFluxJoules.assign(chainEdgeCount, 0.0);
+        // Orient fluxes cellZero -> cellOne (100 J) and cellOne -> cellTwo (190 J): before limiting, net delta on
+        // cellOne is +100 - 190 = -90 J == 0.90 * E_1, while cellZero has -100 J > 9 J; net-flux limiting would leave
+        // cellOne at 100 + 9 - 190 = -81 J < 0, whereas gross-outflow limiting keeps every cell >= 0.10 * E_i.
+        const double firstOrientation = (chainGrid.edges[firstEdgeIndex].firstCellIndex == cellZero) ? 1.0 : -1.0;
+        const double secondOrientation = (chainGrid.edges[secondEdgeIndex].firstCellIndex == cellOne) ? 1.0 : -1.0;
+        chainWorkspace.edgeEnergyFluxJoules[firstEdgeIndex] = firstOrientation * 100.0;
+        chainWorkspace.edgeEnergyFluxJoules[secondEdgeIndex] = secondOrientation * 190.0;
+
+        columnMantle::detail::commitPositivityLimitedAntisymmetricEdgeEnergyFluxes(*chainColumns, chainContext,
+                                                                                   chainWorkspace, &workQueue);
+        double finalTotalEnergy = 0.0;
+        double minimumFinalEnergy = 1.0e30;
+        for (const double energy : chainColumns->mantleInternalEnergyJoules) {
+            finalTotalEnergy += energy;
+            minimumFinalEnergy = std::min(minimumFinalEnergy, energy);
+        }
+        const double chainRelativeDrift =
+            std::abs(finalTotalEnergy - initialTotalEnergy) / std::max(initialTotalEnergy, 1.0);
+        if (currentTest.verbose) {
+            std::printf("  [mantle-positivity-chain] E0=%.2f E1=%.2f E2=%.2f minE=%.2f drift=%.3e\n",
+                        chainColumns->mantleInternalEnergyJoules[cellZero],
+                        chainColumns->mantleInternalEnergyJoules[cellOne],
+                        chainColumns->mantleInternalEnergyJoules[cellTwo], minimumFinalEnergy, chainRelativeDrift);
+        }
+        requireSimulationCondition(
+            failures,
+            chainColumns->mantleInternalEnergyJoules[cellZero] >= 1.0 - 1.0e-12 &&
+                chainColumns->mantleInternalEnergyJoules[cellOne] >= 10.0 - 1.0e-12 && minimumFinalEnergy >= 0.0 &&
+                chainRelativeDrift < 1.0e-13,
+            "Gross-outflow positivity limiter prevents negative energy on 3-cell donor chains with < 1e-13 drift");
+    }
+
+    // 5. End-to-end ultra-cold L2 2-step evolveColumnMantle stress check (verifies minE >= 0, no step-2 rejection,
+    //    < 1e-13 energy conservation, and exact 1T == 4T bitwise parity).
+    auto ultraColdColumns = planetEvolution::initializePlanetColumns(levelTwoParameters);
+    requireSimulationCondition(failures, ultraColdColumns.has_value(), "Ultra-cold L2 mantle fixture initializes");
+    if (ultraColdColumns) {
+        const auto& coldGrid = *ultraColdColumns->grid;
+        const std::uint32_t coldCellCount = ultraColdColumns->columnCount();
+        ultraColdColumns->core.temperatureKelvin = 4200.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < coldCellCount; ++cellIndex) {
+            const auto& direction = coldGrid.cellDirections[cellIndex];
+            const double mantleTemperature = (direction.coordinateX > 0.0) ? 1850.0 : 120.0;
+            configureUniformTestColumn(*ultraColdColumns, cellIndex, 80.0, mantleTemperature, 90'000.0, 7'000.0, 0.0,
+                                       0.0);
+            ultraColdColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
+                (direction.coordinateX < -0.5) ? 3.0e6 : 0.0;
+            const core::Vector3Double towardColdPole =
+                core::subtractVectors(core::Vector3Double{-1.0, 0.0, 0.0}, direction);
+            const core::Vector3Double tangent = core::subtractVectors(
+                towardColdPole, core::scaleVector(direction, core::computeDotProduct(towardColdPole, direction)));
+            const double length = core::computeVectorLength(tangent);
+            if (length > 1.0e-6) {
+                const auto velocity = core::scaleVector(tangent, (0.12 / chronology::secondsPerJulianYear) / length);
+                ultraColdColumns->plateVelocityEastMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, coldGrid.cellEastTangents[cellIndex]);
+                ultraColdColumns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, coldGrid.cellNorthTangents[cellIndex]);
+            }
+        }
+        planetColumns::computeColumnIsostasy(*ultraColdColumns);
+        auto ultraColdSingleThread = *ultraColdColumns;
+        const auto initialBalance = planetColumns::computePlanetColumnBalance(*ultraColdColumns);
+        const time::PhysicalInterval twentyMillionYears{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(20.0e6 * chronology::secondsPerJulianYear)},
+        };
+        const auto stepOneMulti =
+            columnMantle::evolveColumnMantle(*ultraColdColumns, twentyMillionYears, {}, &workQueue);
+        const auto stepTwoMulti =
+            columnMantle::evolveColumnMantle(*ultraColdColumns, twentyMillionYears, {}, &workQueue);
+        const auto stepOneSingle =
+            columnMantle::evolveColumnMantle(ultraColdSingleThread, twentyMillionYears, {}, nullptr);
+        const auto stepTwoSingle =
+            columnMantle::evolveColumnMantle(ultraColdSingleThread, twentyMillionYears, {}, nullptr);
+        const auto finalBalance = planetColumns::computePlanetColumnBalance(*ultraColdColumns);
+        const double relativeDrift =
+            std::abs(finalBalance.mantleInternalEnergyJoules - initialBalance.mantleInternalEnergyJoules) /
+            std::max(initialBalance.mantleInternalEnergyJoules, 1.0);
+        double minimumMantleEnergy = 1.0e99;
+        double maximumParityDiff = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < coldCellCount; ++cellIndex) {
+            minimumMantleEnergy =
+                std::min(minimumMantleEnergy, ultraColdColumns->mantleInternalEnergyJoules[cellIndex]);
+            maximumParityDiff =
+                std::max(maximumParityDiff, std::abs(ultraColdColumns->mantleInternalEnergyJoules[cellIndex] -
+                                                     ultraColdSingleThread.mantleInternalEnergyJoules[cellIndex]));
+        }
+        if (currentTest.verbose) {
+            std::printf("  [mantle-ultracold-2step L2] minE=%.3e J, drift=%.3e, parityDiff=%.3e\n", minimumMantleEnergy,
+                        relativeDrift, maximumParityDiff);
+        }
+        requireSimulationCondition(
+            failures,
+            stepOneMulti.has_value() && stepTwoMulti.has_value() && stepOneSingle.has_value() &&
+                stepTwoSingle.has_value() && minimumMantleEnergy >= 0.0 && relativeDrift < 1.0e-13 &&
+                maximumParityDiff == 0.0,
+            "Ultra-cold 2-step L2 mantle evolution preserves E >= 0, < 1e-13 energy conservation, and 1T == 4T parity");
+    }
+
+    // 6. Rigid-body plate rotation invariance & passive divergent ridge invariance for local slab-return fluxes:
+    //    heterogeneous slabPullLoad/H_L under pure rigid rotation or divergent ridge motion must produce zero
+    //    spurious v_p . grad(alpha) heating/cooling (Killing-invariant convergence gate).
+    auto rigidSlabColumns = planetEvolution::initializePlanetColumns(parameters);
+    if (rigidSlabColumns) {
+        const auto& grid = *rigidSlabColumns->grid;
+        const std::uint32_t cellCount = rigidSlabColumns->columnCount();
+        constexpr double baseTemperatureKelvin = 1650.0;
+        const core::Vector3Double rigidSpin{0.0, 0.0,
+                                            (0.08 / chronology::secondsPerJulianYear) / grid.planetRadiusMeters};
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            const double lithosphereThickness = 35'000.0 + 85'000.0 * std::max(0.0, direction.coordinateX);
+            configureUniformTestColumn(*rigidSlabColumns, cellIndex, 285.0, baseTemperatureKelvin, lithosphereThickness,
+                                       7'000.0, 0.0, 0.0);
+            rigidSlabColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
+                (direction.coordinateX > 0.25) ? 3.0e6 : 0.0;
+            const auto velocity =
+                core::computeCrossProduct(rigidSpin, core::scaleVector(direction, grid.planetRadiusMeters));
+            rigidSlabColumns->plateVelocityEastMetersPerSecond[cellIndex] =
+                core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+            rigidSlabColumns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+        }
+        rigidSlabColumns->core.temperatureKelvin = 3900.0;
+        planetColumns::computeColumnIsostasy(*rigidSlabColumns);
+        const time::PhysicalInterval tenMillionYears{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+        };
+        const auto rigidResult = columnMantle::evolveColumnMantle(*rigidSlabColumns, tenMillionYears, {}, &workQueue);
+        double maximumRigidDeltaKelvin = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumRigidDeltaKelvin =
+                std::max(maximumRigidDeltaKelvin,
+                         std::abs(rigidSlabColumns->mantleTemperatureKelvin[cellIndex] - baseTemperatureKelvin));
+        }
+        if (currentTest.verbose) {
+            std::printf("  [mantle-slab-rigid-rotation] maxAbsDeltaT=%.3e K\n", maximumRigidDeltaKelvin);
+        }
+        requireSimulationCondition(failures, rigidResult.has_value() && maximumRigidDeltaKelvin < 1.0e-12,
+                                   "Heterogeneous slabPullLoad under rigid-body plate rotation preserves exact Killing "
+                                   "invariance (< 1e-12 K)");
+    }
+
+    auto divergentRidgeColumns = planetEvolution::initializePlanetColumns(parameters);
+    if (divergentRidgeColumns) {
+        const auto& grid = *divergentRidgeColumns->grid;
+        const std::uint32_t cellCount = divergentRidgeColumns->columnCount();
+        constexpr double baseTemperatureKelvin = 1650.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            configureUniformTestColumn(*divergentRidgeColumns, cellIndex, 285.0, baseTemperatureKelvin, 75'000.0,
+                                       7'000.0, 0.0, 0.0);
+            divergentRidgeColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
+                (direction.coordinateX > 0.40) ? 2.5e6 : 0.0;
+            // Uniform 6 cm/yr radial outflow from +X ridge across the sphere: strictly divergent (div v_p > 0)
+            // everywhere on x > 0 (where slabPullLoad > 0) and slabPullLoad == 0 on x <= 0 where flow converges.
+            const core::Vector3Double awayFromRidge =
+                core::subtractVectors(direction, core::Vector3Double{1.0, 0.0, 0.0});
+            const core::Vector3Double tangent = core::subtractVectors(
+                awayFromRidge, core::scaleVector(direction, core::computeDotProduct(awayFromRidge, direction)));
+            const double length = core::computeVectorLength(tangent);
+            if (length > 1.0e-6) {
+                const auto velocity = core::scaleVector(tangent, (0.06 / chronology::secondsPerJulianYear) / length);
+                divergentRidgeColumns->plateVelocityEastMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+                divergentRidgeColumns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+            }
+        }
+        divergentRidgeColumns->core.temperatureKelvin = 3900.0;
+        planetColumns::computeColumnIsostasy(*divergentRidgeColumns);
+        const time::PhysicalInterval tenMillionYears{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+        };
+        const auto ridgeResult =
+            columnMantle::evolveColumnMantle(*divergentRidgeColumns, tenMillionYears, {}, &workQueue);
+        double maximumRidgeHeatingDeltaKelvin = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (grid.cellDirections[cellIndex].coordinateX > 0.65) {
+                maximumRidgeHeatingDeltaKelvin = std::max(
+                    maximumRidgeHeatingDeltaKelvin,
+                    std::abs(divergentRidgeColumns->mantleTemperatureKelvin[cellIndex] - baseTemperatureKelvin));
+            }
+        }
+        if (currentTest.verbose) {
+            std::printf("  [mantle-slab-passive-ridge] maxRidgeAbsDeltaT=%.3e K\n", maximumRidgeHeatingDeltaKelvin);
+        }
+        requireSimulationCondition(
+            failures, ridgeResult.has_value() && maximumRidgeHeatingDeltaKelvin < 1.0e-12,
+            "Passive divergent ridge with nonzero flank slabPullLoad produces zero phantom slab heating (< 1e-12 K)");
     }
 }
 

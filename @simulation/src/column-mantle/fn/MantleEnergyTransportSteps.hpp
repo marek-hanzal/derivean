@@ -28,8 +28,7 @@ namespace derivean::simulation::columnMantle::detail {
 
 void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetColumns& columns,
                                                     std::span<const core::Vector3Double> mantleVelocityVectors,
-                                                    double convectionDepthMeters, double durationSeconds,
-                                                    MantleAdvectionContext& context,
+                                                    double durationSeconds, MantleAdvectionContext& context,
                                                     MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
 
 void commitPositivityLimitedAntisymmetricEdgeEnergyFluxes(planetColumns::PlanetColumns& columns,

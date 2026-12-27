@@ -25,9 +25,9 @@ inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.45;
 // (2 * integral_0^{1/2} v dxi) has the exact analytical geometric denominator 96.0 (factor 1/96).
 inline constexpr double stokesChannelFlowGeometricFactor = 96.0;
 
-// Channel-scale Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.42 (~1,214 km on Earth, matching
+// Channel-scale Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.45 (~1,300 km on Earth, matching
 // the convecting upper-mantle channel depth D_conv; Hager & O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010):
-// paired with the linear-stability eddy diffusivity floor below (alpha_lin = 0.22), grows Earth-like whole-mantle and
+// paired with the linear-stability eddy diffusivity floor below (alpha_lin = 0.25), grows Earth-like whole-mantle and
 // focused medium-scale plume modes l = 2..8 (peaking around l = 4..6) while strictly damping l >= 10 Benard foam.
 inline constexpr double wholeMantleSmoothingDepthRatio = 0.45;
 
@@ -49,8 +49,8 @@ inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity derived from credited forsterite EOS (k / (rho * c_p) ~= 1.01e-6 m^2/s) plus
 // Prandtl mixing-length convective eddy diffusivity (Tozer 1972; Turcotte & Schubert 2014):
-// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.14,
-// linear stability peaks at Earth-like degree l = 2..4 superplumes while turning strictly negative for l >= 8 foam.
+// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.45 * D_mantle and alpha_lin = 0.25,
+// linear stability grows whole-mantle and medium-scale plume modes l = 2..8 while strictly damping l >= 10 foam.
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond =
     thermodynamics::forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin /
     (thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *

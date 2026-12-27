@@ -16,7 +16,6 @@ namespace {
 constexpr double inverseBasaltDensity = 1.0 / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
 constexpr double inverseFelsicDensity = 1.0 / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 constexpr double inverseIronDensity = 1.0 / planetColumns::referenceIronDensityKilogramsPerCubicMeter;
-constexpr double inverseWaterDensity = 1.0 / planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
 constexpr double basaltAiryBuoyancyFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
                                              planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) /
                                             planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
@@ -26,18 +25,11 @@ constexpr double felsicAiryBuoyancyFactor = (planetColumns::referenceMantleDensi
 constexpr double ironAiryBuoyancyFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
                                            planetColumns::referenceIronDensityKilogramsPerCubicMeter) /
                                           planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-constexpr double waterAiryLoadFactor = planetColumns::referenceWaterDensityKilogramsPerCubicMeter /
-                                       planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
-struct ColumnAiryThicknessSample {
-    double waterThicknessMeters = 0.0;
-    double crustalAiryMeters = 0.0;
-};
-
-[[nodiscard]] ColumnAiryThicknessSample sampleColumnAiryThicknesses(const planetColumns::PlanetColumns& columns,
-                                                                    const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                                    std::size_t columnIndex, bool hasInverseAreas,
-                                                                    const double* inverseAreas) noexcept {
+[[nodiscard]] double sampleColumnCrustalAiryMeters(const planetColumns::PlanetColumns& columns,
+                                                   const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                   std::size_t columnIndex, bool hasInverseAreas,
+                                                   const double* inverseAreas) noexcept {
     const double inverseArea =
         hasInverseAreas
             ? inverseAreas[columnIndex]
@@ -45,12 +37,8 @@ struct ColumnAiryThicknessSample {
     const double basaltThickness = columns.basaltMassKilograms[columnIndex] * inverseArea * inverseBasaltDensity;
     const double felsicThickness = columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
     const double ironThickness = columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
-    const double waterThickness = columns.waterMassKilograms[columnIndex] * inverseArea * inverseWaterDensity;
-    return ColumnAiryThicknessSample{
-        .waterThicknessMeters = waterThickness,
-        .crustalAiryMeters = basaltAiryBuoyancyFactor * basaltThickness + felsicAiryBuoyancyFactor * felsicThickness +
-                             ironAiryBuoyancyFactor * ironThickness,
-    };
+    return basaltAiryBuoyancyFactor * basaltThickness + felsicAiryBuoyancyFactor * felsicThickness +
+           ironAiryBuoyancyFactor * ironThickness;
 }
 
 } // namespace
@@ -64,12 +52,12 @@ QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     snapshot.flexuralDeflectionMeters = columns.flexuralDeflectionMeters;
-    snapshot.unloadedBedrockElevationMeters.resize(cellCount, 0.0);
+    snapshot.unflexedLoadedBedrockElevationMeters.resize(cellCount, 0.0);
     snapshot.crustalAiryContributionMeters.resize(cellCount, 0.0);
     snapshot.captured = true;
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    double* unloadedElevationData = snapshot.unloadedBedrockElevationMeters.data();
+    double* unflexedLoadedElevationData = snapshot.unflexedLoadedBedrockElevationMeters.data();
     double* crustalAiryData = snapshot.crustalAiryContributionMeters.data();
     const double* priorFlexureData = snapshot.flexuralDeflectionMeters.data();
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
@@ -78,12 +66,14 @@ QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const ColumnAiryThicknessSample sample =
-                    sampleColumnAiryThicknesses(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
-                crustalAiryData[columnIndex] = sample.crustalAiryMeters;
-                unloadedElevationData[columnIndex] = columns.elevationMeters[columnIndex] +
-                                                     waterAiryLoadFactor * sample.waterThicknessMeters -
-                                                     priorFlexureData[columnIndex];
+                crustalAiryData[columnIndex] =
+                    sampleColumnCrustalAiryMeters(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
+                // Retain pre-step water-load Airy depression alongside Pratt depth under retention =
+                // exp(-dt/tau_asthen) so short Day-Time water-depth fluctuations relax over tau_asthen (~5 kyr) instead
+                // of depressing the lithosphere instantaneously, while Deep-Time steps (retention -> 0) converge to
+                // exact full Airy loading.
+                unflexedLoadedElevationData[columnIndex] =
+                    columns.elevationMeters[columnIndex] - priorFlexureData[columnIndex];
             }
         });
     return snapshot;
@@ -98,7 +88,8 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double retention = std::clamp(priorBaselineRetentionFactor, 0.0, 1.0);
-    if (!(retention > 1.0e-12) || !snapshot.captured || snapshot.unloadedBedrockElevationMeters.size() != cellCount ||
+    if (!(retention > 1.0e-12) || !snapshot.captured ||
+        snapshot.unflexedLoadedBedrockElevationMeters.size() != cellCount ||
         snapshot.crustalAiryContributionMeters.size() != cellCount ||
         snapshot.flexuralDeflectionMeters.size() != cellCount) {
         planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
@@ -112,7 +103,7 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
     planetColumns::DeterministicChunkBuffer<double> chunkSolidAngleBuffer(chunkCount, 0.0);
     double* chunkWeightedElevation = chunkWeightedElevationBuffer.data();
     double* chunkSolidAngle = chunkSolidAngleBuffer.data();
-    const double* unloadedElevationData = snapshot.unloadedBedrockElevationMeters.data();
+    const double* unflexedLoadedElevationData = snapshot.unflexedLoadedBedrockElevationMeters.data();
     const double* priorAiryData = snapshot.crustalAiryContributionMeters.data();
     const double* preservedFlexureData = snapshot.flexuralDeflectionMeters.data();
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
@@ -124,11 +115,10 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
             world::CompensatedSum localWeightedElevation{};
             world::CompensatedSum localSolidAngle{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const ColumnAiryThicknessSample sample =
-                    sampleColumnAiryThicknesses(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
-                const double quasiStaticUnflexedElevation = unloadedElevationData[columnIndex] +
-                                                            (sample.crustalAiryMeters - priorAiryData[columnIndex]) -
-                                                            waterAiryLoadFactor * sample.waterThicknessMeters;
+                const double currentCrustalAiryMeters =
+                    sampleColumnCrustalAiryMeters(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
+                const double quasiStaticUnflexedElevation =
+                    unflexedLoadedElevationData[columnIndex] + (currentCrustalAiryMeters - priorAiryData[columnIndex]);
                 const double equilibriumUnflexedElevation = columns.elevationMeters[columnIndex];
                 const double blendedUnflexedElevation =
                     equilibriumUnflexedElevation +

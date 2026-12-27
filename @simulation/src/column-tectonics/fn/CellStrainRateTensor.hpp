@@ -30,7 +30,7 @@ void computeCellStrainRateSecondInvariant(const world::voronoiSphere::VoronoiSph
                                           core::WorkQueue* workQueue = nullptr);
 
 // Computes the intact-plate weighted 2D local velocity gradient tensor G_i = grad_s(v_i) in each cell's (East, North)
-// tangent frame using precomputed unweighted stencils on intact cells and exact (1 - D_e)^2 + 1e-4 weighted least
+// tangent frame using precomputed unweighted stencils on intact cells and exact (1 - D_e)^2 + 1e-10 weighted least
 // squares on damaged fault-adjacent cells. Exact antisymmetric spin matrix under rigid rotation on S^2 (< 1e-25).
 void computeIntactWeightedCellVelocityGradientsPerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -39,8 +39,8 @@ void computeIntactWeightedCellVelocityGradientsPerSecond(
     const StaticStrainRateGeometry* cachedGeometry = nullptr);
 
 // Computes the intact-plate weighted local surface spin (vorticity Omega_i = 0.5 * (d_E v_N - d_N v_E) = omega . r_i)
-// on every Voronoi column using precomputed unweighted stencils on intact cells (uniform weight 1 + 1e-4 cancels
-// identically in G^{-1} R) and exact (1 - D_e)^2 + 1e-4 weighted least squares on damaged fault-adjacent cells.
+// on every Voronoi column using precomputed unweighted stencils on intact cells (uniform weight 1 + 1e-10 cancels
+// identically in G^{-1} R) and exact (1 - D_e)^2 + 1e-10 weighted least squares on damaged fault-adjacent cells.
 void computeIntactWeightedCellVorticityPerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid,
     std::span<const core::Vector3Double> plateVelocityVectorsMetersPerSecond, std::span<const double> edgeDamage,

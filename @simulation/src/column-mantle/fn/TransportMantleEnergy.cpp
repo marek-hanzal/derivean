@@ -160,8 +160,8 @@ void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         initializeMantleTransportContext(columns, mantleVelocityVectors, mantleDepthMeters, convectionDepthMeters,
                                          stokesVelocityFactor, transportWorkspace, workQueue);
 
-    detail::computeMantleAdvectionAndOverturningMassFluxes(columns, mantleVelocityVectors, convectionDepthMeters,
-                                                           durationSeconds, context, transportWorkspace, workQueue);
+    detail::computeMantleAdvectionAndOverturningMassFluxes(columns, mantleVelocityVectors, durationSeconds, context,
+                                                           transportWorkspace, workQueue);
     summary.advectionSubsteps = context.substepCount;
 
     const std::uint32_t cellCount = columns.columnCount();
@@ -169,18 +169,19 @@ void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     transportWorkspace.edgeEnergyFluxJoules.resize(edgeCount);
 
     bool modifiedMantleEnergy = false;
-    // 1. Substepped strictly local antisymmetric upwind advection + 2-layer superadiabatic poloidal overturning.
+    // 1. Strictly local conservative boundary-layer exchange (continental margin blanketing & Killing-invariant
+    //    convergent slab cooling) committed via exact antisymmetric screened-Helmholtz edge fluxes before advection
+    //    so plate Couette entrainment carries slab-cooled mantle into convergent trenches with zero Robin-Hood drift.
+    if (detail::applyLocalBoundaryLayerConservativeExchange(columns, context, convectionDepthMeters, durationSeconds,
+                                                            transportWorkspace, workQueue)) {
+        modifiedMantleEnergy = true;
+    }
+
+    // 2. Substepped strictly local antisymmetric upwind advection + 2-layer superadiabatic poloidal overturning.
     if (context.hasHorizontalAdvection) {
         for (std::uint32_t substep = 0U; substep < context.substepCount; ++substep) {
             detail::applyMantleAdvectionAndOverturningSubstep(columns, context, transportWorkspace, workQueue);
         }
-        modifiedMantleEnergy = true;
-    }
-
-    // 2. Strictly local conservative boundary-layer exchange (continental margin blanketing & convergent slab cooling)
-    //    committed via exact antisymmetric screened-Helmholtz edge fluxes with zero global Robin-Hood teleportation.
-    if (detail::applyLocalBoundaryLayerConservativeExchange(columns, context, convectionDepthMeters, durationSeconds,
-                                                            transportWorkspace, workQueue)) {
         modifiedMantleEnergy = true;
     }
 

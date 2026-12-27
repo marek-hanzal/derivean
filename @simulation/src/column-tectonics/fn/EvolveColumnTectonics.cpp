@@ -1,4 +1,4 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (265 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (266 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -116,8 +116,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         }
 
         const std::uint32_t remainingSubcyclesAfterCurrent = (maximumCoupledTectonicSubcycles - 1U) - subcycle;
-        const auto computeCflBoundedSubcycleDuration = [&](double maximumCellFluxRatePerSecond,
-                                                           double upperBoundSeconds) noexcept -> double {
+        const auto computeCourantBoundedSubcycleDuration = [&](double maximumCellFluxRatePerSecond,
+                                                               double upperBoundSeconds) noexcept -> double {
             double plannedDurationSeconds = std::min(remainingDurationSeconds, upperBoundSeconds);
             const double predictedFluxDisplacement = maximumCellFluxRatePerSecond * remainingDurationSeconds;
             if (remainingSubcyclesAfterCurrent > 0U &&
@@ -146,8 +146,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         double stabilizationStepSeconds =
             (predictedMaximumCellFluxRatePerSecond > 0.0)
                 ? std::min(std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds),
-                           1.10 * computeCflBoundedSubcycleDuration(predictedMaximumCellFluxRatePerSecond,
-                                                                    maximumKausStabilizationDurationSeconds))
+                           1.10 * computeCourantBoundedSubcycleDuration(predictedMaximumCellFluxRatePerSecond,
+                                                                        maximumKausStabilizationDurationSeconds))
                 : std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds);
         const std::span<const core::Vector3Double> initialSlabPullSpan =
             hasCommittedPlateVelocity ? std::span<const core::Vector3Double>{}
@@ -161,20 +161,21 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                                                velocitySolveMidpointElapsedSeconds);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
 
-        // On cold starts without a prior velocity estimate, re-solve warm-started if fast plate speeds shrink the
-        // actual CFL subcycle below half of the initial stabilization horizon (eliminating Kaus over-damping).
-        double subcycleDurationSeconds =
-            computeCflBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond, stabilizationStepSeconds);
+        // On cold starts without a prior velocity estimate, re-solve from cold start with the shorter Courant-bounded
+        // stabilization horizon if fast plate speeds shrink the actual subcycle below half of the initial horizon
+        // (eliminating Kaus over-damping).
+        double subcycleDurationSeconds = computeCourantBoundedSubcycleDuration(
+            velocityOutput.maximumCellFluxRatePerSecond, stabilizationStepSeconds);
         if (!hasCommittedPlateVelocity && subcycle == 0U && subcycleDurationSeconds < 0.50 * stabilizationStepSeconds &&
             std::isfinite(velocityOutput.finalLinearRelativeResidual) &&
             velocityOutput.finalLinearRelativeResidual <= 1.0e-2) {
             stabilizationStepSeconds = subcycleDurationSeconds;
             solveThinViscousSheetPlateVelocityInto(columns, initialSlabPullSpan, velocityOutput,
-                                                   stabilizationStepSeconds, workQueue, true, initialSlabDragSpan, true,
-                                                   subcycleBeginSeconds + 0.5 * stabilizationStepSeconds);
+                                                   stabilizationStepSeconds, workQueue, true, initialSlabDragSpan,
+                                                   false, subcycleBeginSeconds + 0.5 * stabilizationStepSeconds);
             summary.velocitySolverIterations += velocityOutput.solverIterations;
-            subcycleDurationSeconds = computeCflBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond,
-                                                                        stabilizationStepSeconds);
+            subcycleDurationSeconds = computeCourantBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond,
+                                                                            stabilizationStepSeconds);
         }
         predictedMaximumCellFluxRatePerSecond = velocityOutput.maximumCellFluxRatePerSecond;
 
