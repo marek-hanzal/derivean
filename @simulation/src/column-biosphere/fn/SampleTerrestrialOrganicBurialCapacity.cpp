@@ -34,7 +34,6 @@ TerrestrialBurialCapacitySample sampleTerrestrialOrganicBurialCapacity(
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     planetColumns::DeterministicChunkBuffer<BurialCapacityChunk> chunkBuffer(chunkCount);
     BurialCapacityChunk* chunks = chunkBuffer.data();
-    const double carbonDioxidePascals = std::max(0.0, columns.atmosphere.carbonDioxidePartialPressurePascals);
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
@@ -62,9 +61,9 @@ TerrestrialBurialCapacitySample sampleTerrestrialOrganicBurialCapacity(
                     continue;
                 }
                 const ColumnVegetationTraits traits = evaluateColumnVegetationTraits(vegetationMass / area);
-                const double climateProductivity = evaluateTerrestrialClimateProductivityFactor(
-                    columns.surfaceTemperatureKelvin[index], grossPrecipitation, aridity, carbonDioxidePascals,
-                    cryosphereFraction);
+                // Live CO2 substrate limitation is applied per redox substep inside integrateGlobalBiosphereRedox.
+                const double climateProductivity = evaluateTerrestrialClimateWithoutCarbonDioxideFactor(
+                    columns.surfaceTemperatureKelvin[index], grossPrecipitation, aridity, cryosphereFraction);
                 const double localBurialRate = area *
                                                maximumTerrestrialNetPrimaryProductivityKilogramsPerSquareMeterPerYear *
                                                terrestrialOrganicBurialFractionOfProductivity * solidGate *

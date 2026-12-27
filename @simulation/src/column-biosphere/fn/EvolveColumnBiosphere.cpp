@@ -126,6 +126,7 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
                 volcanicMagmaRateKilogramsPerYear * volcanicOxygenDemandPerKilogramMagma +
                 hydrothermalOxygenSinkRateKilogramsPerYear,
             .totalSubductionDecayRate = subductedBasaltRatio * oceanicRedoxShare,
+            .stepWeatheredCarbonDioxideMassKilograms = std::max(0.0, forcing.weatheredCarbonDioxideMassKilograms),
             .terrestrialBurialBaseRateCarbonKilogramsPerYear =
                 terrestrialBurialCapacity.baseBurialRateCarbonKilogramsPerYear,
             .terrestrialBurialMeanAridityIndex = terrestrialBurialCapacity.weightedMeanAridityIndex,
@@ -133,8 +134,8 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
         summary);
 
     if (divertedWeatheredCarbonateTotal > 0.0) {
-        columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(columns, 0.0, divertedWeatheredCarbonateTotal, 0.0,
-                                                                    workQueue);
+        columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(columns, 0.0, 0.0, 0.0, workQueue,
+                                                                    divertedWeatheredCarbonateTotal);
     }
 
     // Refresh hydrostatic partial pressures and Chapman O3 so terrestrial flora sees post-redox UV shielding & O2.

@@ -113,4 +113,14 @@ using atmosphereState::waterWatsonRegularizationOffset;
 using atmosphereState::weatheringReferenceCarbonDioxidePressurePascals;
 using atmosphereState::weatheringReferenceTemperatureKelvin;
 
+// Geothermal regional/burial metamorphic carbonate decarbonation (CaCO3 + SiO2 -> CaSiO3 + CO2; Sleep & Zahnle 2001;
+// Berner 2004; Foley 2015; Krissansen-Totton et al. 2018; Plank & Manning 2019; docs/credits.md): modern Earth ~60 bar
+// (~3.3e20 kg) crustal carbonate reservoir recycles via regional/subduction metamorphism at ~2.3 Tmol/yr (~1.0e11 kg
+// CO2/yr -> k_0 = 3.0e-10 /yr at modern geothermal heat flux q_0 = 0.087 W/m^2, complementing resolved ridge & arc
+// outgassing), with weak heat-flux exponent 0.25 (Krissansen-Totton et al. 2018 Table S1) above resolved arc cycling.
+inline constexpr double referenceModernGeothermalBasalHeatFluxWattsPerSquareMeter = 0.087;
+inline constexpr double referenceMetamorphicCarbonateDecarbonationRatePerYear = 3.0e-10;
+inline constexpr double metamorphicDecarbonationHeatFluxExponent = 0.25;
+inline constexpr double maximumMetamorphicDecarbonationHeatFluxScale = 2.5;
+
 } // namespace derivean::simulation::columnAtmosphere

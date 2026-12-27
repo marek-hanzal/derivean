@@ -906,6 +906,377 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
     }
 }
 
+void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
+    const double secondsPerYear = chronology::secondsPerJulianYear;
+    const double secondsPerMillionYears = 1.0e6 * secondsPerYear;
+    core::WorkQueue workQueue(4U);
+
+    // 1. Sediment provenance preservation (SIM-PHYS-05): re-eroding felsic river sediment resting on 7 km basaltic
+    //    crust MUST preserve its felsic composition rather than transmuting ~95% into basalt from underlying bedrock.
+    if (auto provenanceBuilt = buildSyntheticContinentAndOceanPlanet(2U, true, 290.0, false)) {
+        auto columns = std::move(*provenanceBuilt);
+        const auto& grid = *columns.grid;
+        const std::uint32_t cellCount = columns.columnCount();
+        constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        const std::uint32_t sedimentHostCell = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const bool isHost = (cellIndex == sedimentHostCell);
+            // Put 400 m of felsic river sediment over thick 14 km basaltic crust on sedimentHostCell so it floats
+            // cleanly above the surrounding 7 km basaltic ocean floor (with 500 m water) via exact Airy isostasy.
+            const double basaltMeters = isHost ? 14'000.0 : 7'000.0;
+            const double felsicMeters = isHost ? 400.0 : 0.0;
+            setColumnCrustMassAndTemperature(columns, cellIndex, basaltMeters, felsicMeters, 0.0, 450.0, 290.0);
+            columns.brittleDamage[cellIndex] = isHost ? 0.5 : 0.0;
+            columns.cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            columns.waterMassKilograms[cellIndex] =
+                isHost ? 0.0 : (500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+            columns.coarseSiliciclasticMassKilograms[cellIndex] = isHost ? columns.felsicMassKilograms[cellIndex] : 0.0;
+            columns.fineSiliciclasticMassKilograms[cellIndex] = 0.0;
+            columns.soilRegolithMassKilograms[cellIndex] = 0.0;
+            columns.sedimentLithificationFraction[cellIndex] = 0.0;
+        }
+        planetColumns::computeColumnIsostasy(columns);
+        const double basaltBeforeHost = columns.basaltMassKilograms[sedimentHostCell];
+        const double felsicBeforeHost = columns.felsicMassKilograms[sedimentHostCell];
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(columns);
+        const auto climate = buildUniformClimateContext(cellCount, 0.8 / secondsPerYear, 0.2 / secondsPerYear);
+        const time::PhysicalInterval shortInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(0.25 * secondsPerMillionYears)},
+        };
+        auto erosionResult = columnErosion::evolveColumnSurfaceErosion(columns, shortInterval, climate, {}, nullptr);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(columns);
+        const double basaltLostHost = basaltBeforeHost - columns.basaltMassKilograms[sedimentHostCell];
+        const double felsicLostHost = felsicBeforeHost - columns.felsicMassKilograms[sedimentHostCell];
+        bool allSubPartitionsValid = true;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double cover = columns.coarseSiliciclasticMassKilograms[cellIndex] +
+                                 columns.fineSiliciclasticMassKilograms[cellIndex] +
+                                 columns.soilRegolithMassKilograms[cellIndex];
+            const double silicate = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex];
+            if (cover > silicate * (1.0 + 1.0e-12) + 1.0e-6) {
+                allSubPartitionsValid = false;
+                break;
+            }
+        }
+        const double basaltDrift = std::abs(afterBalance.basaltMassKilograms - beforeBalance.basaltMassKilograms) /
+                                   std::max(beforeBalance.basaltMassKilograms, 1.0);
+        const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
+                                   std::max(beforeBalance.felsicMassKilograms, 1.0);
+        const double energyDrift =
+            std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
+            std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+        if (currentTest.verbose) {
+            std::printf("  [Provenance] fLost=%.3e (of %.3e) bLost=%.3e subPart=%d dB=%.2e dF=%.2e dE=%.2e\n",
+                        felsicLostHost, felsicBeforeHost, basaltLostHost, allSubPartitionsValid ? 1 : 0, basaltDrift,
+                        felsicDrift, energyDrift);
+        }
+        requireSimulationCondition(
+            failures,
+            erosionResult.has_value() && felsicLostHost > 0.0 && felsicLostHost < felsicBeforeHost &&
+                std::abs(basaltLostHost) <= 1.0e-9 * std::max(felsicLostHost, 1.0) && allSubPartitionsValid &&
+                basaltDrift < 1.0e-14 && felsicDrift < 1.0e-14 && energyDrift < 1.0e-14,
+            "Re-eroding felsic sediment on basalt crust preserves felsic provenance without transmuting to basalt");
+    }
+
+    // 2. Coastal peninsula-shaving fix & wave-base floor: an isolated 5-6 wet-edge island/peninsula tip must NOT erode
+    //    at runaway 8x multi-edge rate compared to an identical 1 wet-edge bay/coast cell, and wave abrasion must stay
+    //    within the shallow wave-cut bench near sea level.
+    if (auto coastalBuilt = buildSyntheticContinentAndOceanPlanet(3U, true, 290.0, false)) {
+        auto columns = std::move(*coastalBuilt);
+        const auto& grid = *columns.grid;
+        const std::uint32_t cellCount = columns.columnCount();
+        constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+        // Place a broad dry landmass on the -X hemisphere and one isolated 1-cell island near (+X, 0, 0) in open ocean.
+        std::vector<std::uint8_t> isDry(cellCount, 0U);
+        std::uint32_t islandCell = cellCount;
+        double bestIslandCoordinateX = -2.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            if (direction.coordinateX < -0.20) {
+                isDry[cellIndex] = 1U;
+            }
+            if (direction.coordinateX > bestIslandCoordinateX && std::abs(direction.coordinateY) < 0.25 &&
+                grid.cellPolygonVertexCounts[cellIndex] >= 5U) {
+                bestIslandCoordinateX = direction.coordinateX;
+                islandCell = cellIndex;
+            }
+        }
+        if (islandCell < cellCount) {
+            isDry[islandCell] = 1U;
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[islandCell];
+            for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+                const std::uint32_t neighborIndex = grid.cellNeighborIndices[islandCell][neighborSlot];
+                if (neighborIndex < cellCount) {
+                    isDry[neighborIndex] = 0U;
+                }
+            }
+        }
+        // Locate a coastal bay/straight-shore cell on the -X landmass near the equator with EXACTLY 1 wet neighbor.
+        std::uint32_t bayCell = cellCount;
+        double bestBayAbsoluteLatitude = 2.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (isDry[cellIndex] == 0U || cellIndex == islandCell) {
+                continue;
+            }
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            std::uint32_t wetNeighbors = 0U;
+            for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+                const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][neighborSlot];
+                if (neighborIndex < cellCount && isDry[neighborIndex] == 0U) {
+                    ++wetNeighbors;
+                }
+            }
+            const double absoluteLatitude = std::abs(grid.cellDirections[cellIndex].coordinateY);
+            if (wetNeighbors == 1U && absoluteLatitude < bestBayAbsoluteLatitude) {
+                bestBayAbsoluteLatitude = absoluteLatitude;
+                bayCell = cellIndex;
+            }
+        }
+        requireSimulationCondition(failures, islandCell < cellCount && bayCell < cellCount,
+                                   "Located 5-6 wet-edge island cell and 1 wet-edge bay cell for coastal ratio test");
+        if (islandCell < cellCount && bayCell < cellCount) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const bool dry = (isDry[cellIndex] != 0U);
+                setColumnCrustMassAndTemperature(columns, cellIndex, 7'000.0, dry ? 14'000.0 : 0.0, 0.0, 450.0, 290.0);
+                columns.brittleDamage[cellIndex] = 0.0;
+                columns.cratonicKeelThicknessMeters[cellIndex] = 0.0;
+                columns.waterMassKilograms[cellIndex] =
+                    dry ? 0.0 : (2'500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+            }
+            planetColumns::computeColumnIsostasy(columns);
+            // Zero precipitation so strictly coastal wave abrasion acts without fluvial confounding.
+            const auto zeroRainClimate = buildUniformClimateContext(cellCount, 0.0, 0.0);
+            const time::PhysicalInterval twoMillionYearInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(2.0 * secondsPerMillionYears)},
+            };
+            const double islandMassBefore =
+                columns.basaltMassKilograms[islandCell] + columns.felsicMassKilograms[islandCell];
+            const double bayMassBefore = columns.basaltMassKilograms[bayCell] + columns.felsicMassKilograms[bayCell];
+            auto coastalResult = columnErosion::evolveColumnSurfaceErosion(columns, twoMillionYearInterval,
+                                                                           zeroRainClimate, {}, nullptr);
+            const double islandMassAfter =
+                columns.basaltMassKilograms[islandCell] + columns.felsicMassKilograms[islandCell];
+            const double bayMassAfter = columns.basaltMassKilograms[bayCell] + columns.felsicMassKilograms[bayCell];
+            const double islandLossPerArea =
+                (islandMassBefore - islandMassAfter) / std::max(grid.cellAreasSquareMeters[islandCell], 1.0);
+            const double bayLossPerArea =
+                (bayMassBefore - bayMassAfter) / std::max(grid.cellAreasSquareMeters[bayCell], 1.0);
+            const double peninsulaToBayRatio = bayLossPerArea > 0.0 ? (islandLossPerArea / bayLossPerArea) : 0.0;
+            if (currentTest.verbose) {
+                std::printf("  [CoastalRatio] islandLoss=%.3e bayLoss=%.3e ratio=%.3f\n", islandLossPerArea,
+                            bayLossPerArea, peninsulaToBayRatio);
+            }
+            requireSimulationCondition(
+                failures,
+                coastalResult.has_value() && islandLossPerArea > 0.0 && bayLossPerArea > 0.0 &&
+                    peninsulaToBayRatio > 0.30 && peninsulaToBayRatio < 2.50,
+                "Normalized coastal wave abrasion prevents runaway 8x multi-edge peninsula/island destruction");
+
+            // Wave-base floor check: long-duration abrasion on a low-freeboard (~60 m) coast never carves below
+            // storm wave base (seaLevel - 40 m).
+            auto waveBaseColumns = columns;
+            const std::uint32_t islandWetNeighbor = grid.cellNeighborIndices[islandCell][0U];
+            const double oceanSeaLevel =
+                waveBaseColumns.elevationMeters[islandWetNeighbor] +
+                waveBaseColumns.waterMassKilograms[islandWetNeighbor] /
+                    (std::max(grid.cellAreasSquareMeters[islandWetNeighbor], 1.0) * waterDensity);
+            // Solve exact Airy felsic thickness placing islandCell ~60 m above oceanSeaLevel.
+            constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+            constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+            constexpr double felsicAiryBuoyancy = (mantleDensity - felsicDensity) / mantleDensity;
+            const double lowFreeboardFelsicMeters =
+                std::max(1'000.0, 14'000.0 - (waveBaseColumns.elevationMeters[islandCell] - (oceanSeaLevel + 60.0)) /
+                                                 felsicAiryBuoyancy);
+            setColumnCrustMassAndTemperature(waveBaseColumns, islandCell, 7'000.0, lowFreeboardFelsicMeters, 0.0, 450.0,
+                                             290.0);
+            waveBaseColumns.brittleDamage[islandCell] = 0.85;
+            planetColumns::computeColumnIsostasy(waveBaseColumns);
+            const double waveBaseElevationBefore = waveBaseColumns.elevationMeters[islandCell];
+            const time::PhysicalInterval longCoastalInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(50.0 * secondsPerMillionYears)},
+            };
+            const auto beforeWaveBase = planetColumns::computePlanetColumnBalance(waveBaseColumns);
+            auto waveBaseResult = columnErosion::evolveColumnSurfaceErosion(waveBaseColumns, longCoastalInterval,
+                                                                            zeroRainClimate, {}, nullptr);
+            const auto afterWaveBase = planetColumns::computePlanetColumnBalance(waveBaseColumns);
+            const double waveBaseMassDrift =
+                std::abs((afterWaveBase.basaltMassKilograms + afterWaveBase.felsicMassKilograms) -
+                         (beforeWaveBase.basaltMassKilograms + beforeWaveBase.felsicMassKilograms)) /
+                std::max(beforeWaveBase.basaltMassKilograms + beforeWaveBase.felsicMassKilograms, 1.0);
+            if (currentTest.verbose) {
+                std::printf("  [WaveBase] elev=%.1f->%.1f sea=%.1f floor=%.1f dM=%.2e\n", waveBaseElevationBefore,
+                            waveBaseColumns.elevationMeters[islandCell], oceanSeaLevel,
+                            oceanSeaLevel - columnErosion::coastalWaveBaseDepthMeters, waveBaseMassDrift);
+            }
+            requireSimulationCondition(
+                failures,
+                waveBaseResult.has_value() && waveBaseElevationBefore > oceanSeaLevel + 10.0 &&
+                    waveBaseColumns.elevationMeters[islandCell] < waveBaseElevationBefore &&
+                    waveBaseColumns.elevationMeters[islandCell] >=
+                        oceanSeaLevel - columnErosion::coastalWaveBaseDepthMeters - 5.0 &&
+                    waveBaseMassDrift < 1.0e-14,
+                "Long-duration coastal wave abrasion respects shallow wave-cut bench floor with < 1e-14 conservation");
+        }
+    }
+
+    // 3. Fluvial dry-pit spill-over & receiver deposition elevation cap: dry enclosed basins must spill cleanly across
+    //    their lowest saddle to downstream cells, and fluvial deposition must never raise a receiver above its donor's
+    //    post-incision elevation (zero alluvial/delta spikes or slope inversion) with exact conservation & 1T == 4T.
+    if (auto fluvialBuilt = buildSyntheticContinentAndOceanPlanet(3U, true, 290.0, false)) {
+        auto singleColumns = std::move(*fluvialBuilt);
+        const auto& grid = *singleColumns.grid;
+        const std::uint32_t cellCount = singleColumns.columnCount();
+        constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+        // Pick a central dry continental pit cell (nearest to (+X, 0, 0)).
+        std::uint32_t pitCell = 0U;
+        double bestCenterCoordinateX = -2.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (grid.cellDirections[cellIndex].coordinateX > bestCenterCoordinateX) {
+                bestCenterCoordinateX = grid.cellDirections[cellIndex].coordinateX;
+                pitCell = cellIndex;
+            }
+        }
+        const std::uint8_t pitNeighborCount = grid.cellPolygonVertexCounts[pitCell];
+        const std::uint32_t saddleCell = grid.cellNeighborIndices[pitCell][0U];
+        // Pick a neighbor of pitCell that is NOT adjacent to saddleCell so its steepest descent routes strictly INTO
+        // pitCell instead of short-circuiting directly onto saddleCell.
+        std::uint32_t highPeakCell = grid.cellNeighborIndices[pitCell][pitNeighborCount > 1U ? 1U : 0U];
+        const std::uint8_t saddleCheckCount = grid.cellPolygonVertexCounts[saddleCell];
+        for (std::uint8_t candidateSlot = 1U; candidateSlot < pitNeighborCount; ++candidateSlot) {
+            const std::uint32_t candidate = grid.cellNeighborIndices[pitCell][candidateSlot];
+            bool touchesSaddle = false;
+            for (std::uint8_t saddleSlot = 0U; saddleSlot < saddleCheckCount; ++saddleSlot) {
+                if (grid.cellNeighborIndices[saddleCell][saddleSlot] == candidate) {
+                    touchesSaddle = true;
+                    break;
+                }
+            }
+            if (!touchesSaddle) {
+                highPeakCell = candidate;
+                break;
+            }
+        }
+
+        // Build concentric dry rim around pitCell with one lower saddleCell opening toward lower plains & ocean.
+        std::vector<std::uint8_t> isRim(cellCount, 0U);
+        for (std::uint8_t neighborSlot = 0U; neighborSlot < pitNeighborCount; ++neighborSlot) {
+            const std::uint32_t neighborIndex = grid.cellNeighborIndices[pitCell][neighborSlot];
+            if (neighborIndex < cellCount) {
+                isRim[neighborIndex] = 1U;
+            }
+        }
+        // Surround highPeakCell's non-pit neighbors with a higher backwall so highPeakCell's steepest descent drains
+        // directly INTO pitCell (filling the pit up to the saddle elevation cap and spilling excess sediment over
+        // saddleCell to downstreamCell!).
+        std::vector<std::uint8_t> isHighPeakBackwall(cellCount, 0U);
+        const std::uint8_t highPeakNeighborCount = grid.cellPolygonVertexCounts[highPeakCell];
+        for (std::uint8_t neighborSlot = 0U; neighborSlot < highPeakNeighborCount; ++neighborSlot) {
+            const std::uint32_t neighborIndex = grid.cellNeighborIndices[highPeakCell][neighborSlot];
+            if (neighborIndex < cellCount && neighborIndex != pitCell && neighborIndex != saddleCell) {
+                isHighPeakBackwall[neighborIndex] = 1U;
+            }
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double coordinateX = grid.cellDirections[cellIndex].coordinateX;
+            const bool isContinent = (coordinateX > 0.35);
+            double felsicMeters = 0.0;
+            if (cellIndex == pitCell) {
+                felsicMeters = 18'000.0; // Enclosed dry topographic pit strictly below saddle rim
+            } else if (cellIndex == saddleCell) {
+                felsicMeters = 20'000.0; // Lowest saddle outlet on the rim
+            } else if (cellIndex == highPeakCell) {
+                felsicMeters = 40'000.0; // Tall damaged peak draining strictly into pitCell
+            } else if (isHighPeakBackwall[cellIndex] != 0U) {
+                felsicMeters = 44'000.0; // High backwall directing highPeakCell strictly into pitCell
+            } else if (isRim[cellIndex] != 0U) {
+                felsicMeters = 32'000.0; // High rim sealing all other pit walls
+            } else if (isContinent) {
+                felsicMeters = 10'000.0 + 4'000.0 * std::clamp((coordinateX - 0.35) / 0.65, 0.0, 1.0);
+            }
+            setColumnCrustMassAndTemperature(singleColumns, cellIndex, 7'000.0, felsicMeters, 0.0, 450.0, 290.0);
+            singleColumns.brittleDamage[cellIndex] = (cellIndex == highPeakCell) ? 0.90 : 0.15;
+            singleColumns.cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            singleColumns.waterMassKilograms[cellIndex] =
+                isContinent ? 0.0 : (2'500.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+        }
+        planetColumns::computeColumnIsostasy(singleColumns);
+        // Pick a downstream plain neighbor of saddleCell outside the rim to verify spill-over reaches past the saddle.
+        std::uint32_t downstreamCell = cellCount;
+        const std::uint8_t saddleNeighborCount = grid.cellPolygonVertexCounts[saddleCell];
+        for (std::uint8_t neighborSlot = 0U; neighborSlot < saddleNeighborCount; ++neighborSlot) {
+            const std::uint32_t neighborIndex = grid.cellNeighborIndices[saddleCell][neighborSlot];
+            if (neighborIndex < cellCount && neighborIndex != pitCell && isRim[neighborIndex] == 0U &&
+                singleColumns.elevationMeters[neighborIndex] < singleColumns.elevationMeters[saddleCell]) {
+                downstreamCell = neighborIndex;
+                break;
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            downstreamCell < cellCount &&
+                singleColumns.elevationMeters[pitCell] < singleColumns.elevationMeters[saddleCell] &&
+                singleColumns.elevationMeters[saddleCell] < singleColumns.elevationMeters[highPeakCell],
+            "Dry enclosed pit sits strictly below its saddle rim and drains toward a lower downstream cell");
+        if (downstreamCell < cellCount) {
+            auto multiColumns = singleColumns;
+            const double pitMassBefore =
+                singleColumns.basaltMassKilograms[pitCell] + singleColumns.felsicMassKilograms[pitCell];
+            const double saddleMassBefore =
+                singleColumns.basaltMassKilograms[saddleCell] + singleColumns.felsicMassKilograms[saddleCell];
+            const auto beforeBalance = planetColumns::computePlanetColumnBalance(singleColumns);
+            const auto climate = buildUniformClimateContext(cellCount, 1.5 / secondsPerYear, 0.2 / secondsPerYear);
+            const time::PhysicalInterval fiveMillionYearInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0 * secondsPerMillionYears)},
+            };
+            auto singleResult =
+                columnErosion::evolveColumnSurfaceErosion(singleColumns, fiveMillionYearInterval, climate, {}, nullptr);
+            auto multiResult = columnErosion::evolveColumnSurfaceErosion(multiColumns, fiveMillionYearInterval, climate,
+                                                                         {}, &workQueue);
+            const auto afterBalance = planetColumns::computePlanetColumnBalance(singleColumns);
+            const double pitMassAfter =
+                singleColumns.basaltMassKilograms[pitCell] + singleColumns.felsicMassKilograms[pitCell];
+            const double saddleMassAfter =
+                singleColumns.basaltMassKilograms[saddleCell] + singleColumns.felsicMassKilograms[saddleCell];
+            const double basaltDrift = std::abs(afterBalance.basaltMassKilograms - beforeBalance.basaltMassKilograms) /
+                                       std::max(beforeBalance.basaltMassKilograms, 1.0);
+            const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
+                                       std::max(beforeBalance.felsicMassKilograms, 1.0);
+            const double energyDrift =
+                std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
+                std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+            const bool exactParity = singleColumns.basaltMassKilograms == multiColumns.basaltMassKilograms &&
+                                     singleColumns.felsicMassKilograms == multiColumns.felsicMassKilograms &&
+                                     singleColumns.crustInternalEnergyJoules == multiColumns.crustInternalEnergyJoules;
+            // Verify pit did not spike above its highPeakCell donor or saddle rim, and saddle spilled downstream.
+            const bool pitDidNotInvertSlope =
+                singleColumns.elevationMeters[pitCell] <= singleColumns.elevationMeters[highPeakCell] + 1.0 &&
+                singleColumns.elevationMeters[pitCell] <= singleColumns.elevationMeters[saddleCell] + 25.0;
+            const bool saddleSpilledDownstream =
+                (saddleMassAfter != saddleMassBefore) && (pitMassAfter > pitMassBefore);
+            if (currentTest.verbose) {
+                std::printf("  [FluvialSpill] pitM=%.3e->%.3e saddleM=%.3e->%.3e pitElev=%.1f peakElev=%.1f "
+                            "saddleElev=%.1f dB=%.2e dF=%.2e dE=%.2e par=%d\n",
+                            pitMassBefore, pitMassAfter, saddleMassBefore, saddleMassAfter,
+                            singleColumns.elevationMeters[pitCell], singleColumns.elevationMeters[highPeakCell],
+                            singleColumns.elevationMeters[saddleCell], basaltDrift, felsicDrift, energyDrift,
+                            exactParity ? 1 : 0);
+            }
+            requireSimulationCondition(
+                failures,
+                singleResult.has_value() && multiResult.has_value() && saddleSpilledDownstream &&
+                    pitDidNotInvertSlope && basaltDrift < 1.0e-14 && felsicDrift < 1.0e-14 && energyDrift < 1.0e-14 &&
+                    exactParity,
+                "Fluvial Priority-Flood spills out of dry pit across saddle without slope inversion (< 1e-14, 1T==4T)");
+        }
+    }
+}
+
 void checkDeepTimeSecularComparison(int& failures) {
     // Full 0 -> 1.57 Gyr -> 4.568 Gyr L4 A/B comparison (surface erosion ON vs OFF) verifying bimodal hypsometry,
     // increased coastline isoperimetric ruggedness, exact conservation, and < 5% wall-clock overhead.
@@ -1010,6 +1381,7 @@ int runColumnErosionCoreTests() {
     checkCoastalSelectivityAndBoundaryWaveParity(failures);
     checkExactConservationAndBitwiseParity(failures);
     checkZeroInvarianceControls(failures);
+    checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(failures);
     return failures;
 }
 

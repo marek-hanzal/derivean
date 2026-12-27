@@ -83,8 +83,11 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
         columns, *compactGeometry, seaLevelElevationMeters, useAuthoritativeSpatialWater,
         localSubaerialMacroDiffusivity, true, cellChunkSize, workspace, workQueue);
 
-    summary.craterAbrasionDiffusivitySquareMetersPerSecond =
-        regime.craterAbrasionDiffusivitySquareMetersPerSecond * initialProperties.subaerialSolidAngleFraction;
+    // Export un-diluted local subaerial crater abrasion diffusivity whenever any subaerial land exists; per-column
+    // masking in EvolveMacroCraterCatalog / ApplyColumnImpactResurfacing enforces exact 0.0 underwater/under-ice.
+    summary.craterAbrasionDiffusivitySquareMetersPerSecond = initialProperties.subaerialSolidAngleFraction > 0.0
+                                                                 ? regime.craterAbrasionDiffusivitySquareMetersPerSecond
+                                                                 : 0.0;
     summary.macroTopographicDiffusivitySquareMetersPerSecond =
         regime.macroTopographicDiffusivitySquareMetersPerSecond * initialProperties.subaerialSolidAngleFraction;
 

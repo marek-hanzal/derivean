@@ -52,30 +52,47 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
 
-    // 1. Precompute dry-shoreline open-water neighbor fraction and lowest adjacent submerged shelf elevation.
+    // 1. Precompute dry-shoreline normalized per-edge wave-refraction exposure and lowest adjacent storm wave base.
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto cellIndex = static_cast<std::uint32_t>(index);
                 if (columns.waterMassKilograms[cellIndex] > 0.0) {
                     workspace.cellWetNeighborFraction[cellIndex] = 0.0;
+                    workspace.cellCoastalPerEdgeExposureFactor[cellIndex] = 0.0;
                     workspace.cellLowestAdjacentWetElevationMeters[cellIndex] = std::numeric_limits<double>::infinity();
                     continue;
                 }
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 std::uint32_t wetNeighborCount = 0U;
-                double lowestWetElevation = std::numeric_limits<double>::infinity();
+                double lowestWaveBaseElevation = std::numeric_limits<double>::infinity();
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][slot];
                     if (neighborIndex < cellCount && columns.waterMassKilograms[neighborIndex] > 0.0) {
                         ++wetNeighborCount;
-                        lowestWetElevation = std::min(lowestWetElevation, columns.elevationMeters[neighborIndex]);
+                        const double neighborArea = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0);
+                        const double neighborWaterDepth =
+                            columns.waterMassKilograms[neighborIndex] / (neighborArea * waterDensity);
+                        const double neighborSeaLevel = columns.elevationMeters[neighborIndex] + neighborWaterDepth;
+                        const double neighborWaveBase = std::max(columns.elevationMeters[neighborIndex],
+                                                                 neighborSeaLevel - coastalWaveBaseDepthMeters);
+                        lowestWaveBaseElevation = std::min(lowestWaveBaseElevation, neighborWaveBase);
                     }
                 }
-                workspace.cellWetNeighborFraction[cellIndex] =
+                const double wetNeighborFraction =
                     neighborCount > 0U ? (static_cast<double>(wetNeighborCount) / static_cast<double>(neighborCount))
                                        : 0.0;
-                workspace.cellLowestAdjacentWetElevationMeters[cellIndex] = lowestWetElevation;
+                workspace.cellWetNeighborFraction[cellIndex] = wetNeighborFraction;
+                // Normalize total cell wave-refraction exposure by projected windward coastline edges
+                // (0.5 * (wetNeighborCount + 1)): a unidirectional wave train intercepts only ~half the perimeter of
+                // an island/peninsula, keeping realistic ~1.2-1.8x headland focusing (Sunamura 1992; Anderson et al.
+                // 1999) while eliminating both 8x multi-edge double-counting and unphysical leeward dilution.
+                const double totalCellExposure =
+                    coastalOpenExposureBaseFactor + coastalOpenExposureGain * wetNeighborFraction;
+                const double effectiveProjectedEdges = 0.5 * (static_cast<double>(wetNeighborCount) + 1.0);
+                workspace.cellCoastalPerEdgeExposureFactor[cellIndex] =
+                    wetNeighborCount > 0U ? (totalCellExposure / effectiveProjectedEdges) : 0.0;
+                workspace.cellLowestAdjacentWetElevationMeters[cellIndex] = lowestWaveBaseElevation;
             }
         });
 
@@ -163,10 +180,15 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
                 const double structuralWeakness = computeCoastalStructuralWeaknessFactor(
                     columns.brittleDamage[landCell], pairEdgeDamage, columns.lithosphereFabric[landCell],
                     landEffectiveKeelMeters);
-                const double freeboardMeters = std::max(0.0, columns.elevationMeters[landCell] -
-                                                                 (columns.elevationMeters[wetCell] + wetWaterDepth));
-                const double exposureFactor = coastalOpenExposureBaseFactor +
-                                              coastalOpenExposureGain * workspace.cellWetNeighborFraction[landCell];
+                const double wetSeaLevel = columns.elevationMeters[wetCell] + wetWaterDepth;
+                const double waveBaseElevation =
+                    std::max(columns.elevationMeters[wetCell], wetSeaLevel - coastalWaveBaseDepthMeters);
+                const double waveBaseDropMeters = std::max(0.0, columns.elevationMeters[landCell] - waveBaseElevation);
+                if (!(waveBaseDropMeters > 1.0e-3)) {
+                    continue;
+                }
+                const double freeboardMeters = std::max(0.0, columns.elevationMeters[landCell] - wetSeaLevel);
+                const double exposureFactor = workspace.cellCoastalPerEdgeExposureFactor[landCell];
                 const double freeboardDamping = 1.0 / (1.0 + freeboardMeters / coastalFreeboardDampingScaleMeters);
                 const double cliffHeightMeters =
                     std::clamp(freeboardMeters + coastalCliffSubsurfaceOffsetMeters, coastalMinimumCliffHeightMeters,
@@ -189,9 +211,9 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
                 const double pairwiseElevationSensitivity =
                     (landGeometry.airyBuoyancyFactor / landGeometry.silicateDensityKilogramsPerCubicMeter) *
                     (1.0 / landArea + 1.0 / wetArea);
-                const double pairwiseElevationCapMass =
-                    pairwiseElevationSensitivity > 0.0 ? (0.5 * bedrockElevationDrop / pairwiseElevationSensitivity)
-                                                       : 0.0;
+                const double pairwiseElevationCapMass = pairwiseElevationSensitivity > 0.0
+                                                            ? (0.5 * waveBaseDropMeters / pairwiseElevationSensitivity)
+                                                            : 0.0;
                 const double boundedMass = std::min(rawAbradedMass, pairwiseElevationCapMass);
                 if (boundedMass > 0.0) {
                     workspace.edgeRawSignedMassKilograms[edgeIndex] = firstIsLand ? boundedMass : -boundedMass;

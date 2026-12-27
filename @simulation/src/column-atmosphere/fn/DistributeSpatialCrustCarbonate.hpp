@@ -16,6 +16,7 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                                                double weatheredCarbonDioxideMassKilograms,
                                                double subductedCarbonateRecycledMassKilograms,
                                                double thermallyDecarbonatedMassKilograms,
-                                               core::WorkQueue* workQueue = nullptr);
+                                               core::WorkQueue* workQueue = nullptr,
+                                               double neutralWithdrawnCarbonateMassKilograms = 0.0);
 
 } // namespace derivean::simulation::columnAtmosphere

@@ -115,6 +115,8 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
     }
 
     // 3a. Subduction oceanic-carbonate recycling (45% arc degassing, 55% deep mantle return; Plank & Manning 2019).
+    double resolvedArcDecarbonationRatePerYear = 0.0;
+    const double durationYears = durationSeconds / chronology::secondsPerJulianYear;
     if (atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
         volcanicForcing.subductedBasaltRecycledKilograms > 0.0 && workingSurface.totalBasaltMassKilograms > 0.0) {
         const double subductedRatio =
@@ -132,9 +134,51 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
             outgassingResult.subductedMantleReturnCarbonDioxideKilograms = mantleReturn;
             summary.subductedCarbonateRecycledMassKilograms = recycledCarbonate;
         }
+        if (durationYears > 0.0) {
+            resolvedArcDecarbonationRatePerYear =
+                (subductedRatio * oceanicCarbonateShare * subductionCarbonateArcDecarbonationFraction) / durationYears;
+        }
     }
 
-    // 3b. Surface thermal decarbonation (CaCO3 -> CaO + CO2 above 950 K): strictly 100% released into the atmosphere
+    // 3b. Geothermal regional/burial metamorphic carbonate decarbonation (CaCO3 + SiO2 -> CaSiO3 + CO2; Sleep & Zahnle
+    //     2001; Berner 2004; Foley 2015; Krissansen-Totton et al. 2018; Plank & Manning 2019): smoothly gated by
+    //     active tectonic crustal turnover above resolved subduction-arc recycling so stagnant/zero-tectonic controls
+    //     remain exact zero while mobile-lid planets converge across coarse and fine grids without step-function jumps.
+    const double tectonicTurnoverMassKilograms =
+        volcanicMagmaMassKilograms + std::max(0.0, volcanicForcing.subductedBasaltRecycledKilograms);
+    if (applySecularWeatheringAndEscape && tectonicTurnoverMassKilograms > 0.0 && durationYears > 0.0 &&
+        atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
+        workingSurface.meanBasalHeatFluxWattsPerSquareMeter > 0.0) {
+        constexpr double referenceTectonicTurnoverHalfSaturationKilogramsPerYear = 2.0e11;
+        const double areaScale = workingSurface.totalSurfaceAreaSquareMeters / earthReferenceSurfaceAreaSquareMeters;
+        const double tectonicTurnoverRateKilogramsPerYear = tectonicTurnoverMassKilograms / durationYears;
+        const double halfSaturationRate =
+            referenceTectonicTurnoverHalfSaturationKilogramsPerYear * std::max(areaScale, 1.0e-6);
+        const double tectonicActivityFactor =
+            tectonicTurnoverRateKilogramsPerYear / (tectonicTurnoverRateKilogramsPerYear + halfSaturationRate);
+        const double heatFluxRatio = workingSurface.meanBasalHeatFluxWattsPerSquareMeter /
+                                     referenceModernGeothermalBasalHeatFluxWattsPerSquareMeter;
+        const double scaledHeatFluxFactor =
+            std::min(std::pow(std::max(heatFluxRatio, 0.0), metamorphicDecarbonationHeatFluxExponent),
+                     maximumMetamorphicDecarbonationHeatFluxScale);
+        const double targetMetamorphicRatePerYear =
+            referenceMetamorphicCarbonateDecarbonationRatePerYear * scaledHeatFluxFactor * tectonicActivityFactor;
+        const double residualMetamorphicRatePerYear =
+            std::max(0.0, targetMetamorphicRatePerYear - resolvedArcDecarbonationRatePerYear);
+        if (residualMetamorphicRatePerYear > 0.0) {
+            const double metamorphicFraction =
+                1.0 - std::exp(-std::min(residualMetamorphicRatePerYear * durationYears, 60.0));
+            const double metamorphicCarbonDioxide =
+                atmosphere.crustCarbonateCarbonDioxideMassKilograms * metamorphicFraction;
+            if (metamorphicCarbonDioxide > 0.0) {
+                atmosphere.crustCarbonateCarbonDioxideMassKilograms -= metamorphicCarbonDioxide;
+                outgassingResult.stepCarbonDioxideSupplyKilograms += metamorphicCarbonDioxide;
+                outgassingResult.metamorphicDecarbonatedMassKilograms = metamorphicCarbonDioxide;
+            }
+        }
+    }
+
+    // 3c. Surface thermal decarbonation (CaCO3 -> CaO + CO2 above 950 K): strictly 100% released into the atmosphere
     // (0% into deep mantle) and gated on secular step execution so Strang phase-sync calls never double-count duration.
     if (applySecularWeatheringAndEscape && atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
         meanSurfaceTemperatureKelvin > carbonateThermalDecarbonationTemperatureKelvin) {

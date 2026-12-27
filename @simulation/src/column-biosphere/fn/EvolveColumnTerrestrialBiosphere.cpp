@@ -1,3 +1,5 @@
+// Cohesive terrestrial soil pedogenesis and flora biomass evolution pass (~286 lines): advances per-column Heimsath
+// soil and equilibrium vegetation with cell-index-order-invariant proportional atmospheric CO2 conservation clamping.
 #include "column-biosphere/fn/EvolveColumnTerrestrialBiosphere.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -5,6 +7,7 @@
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-biosphere/fn/EvaluateTerrestrialFloraLaws.hpp"
 #include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
+#include "column-biosphere/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -142,47 +145,61 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
     const double positiveGrowth = world::combined(totalPositiveGrowth);
     const double negativeDieback = world::combined(totalNegativeDieback);
     constexpr double carbonFraction = atmosphereState::carbonMassFractionOfCarbonDioxide;
-    constexpr double oxygenFraction = atmosphereState::oxygenMassFractionOfCarbonDioxide;
-    const double maximumCarbonFromAtmosphere =
-        0.999999 * std::max(0.0, columns.atmosphere.atmosphericCarbonDioxideMassKilograms) * carbonFraction;
+    const double availableAtmosphericCarbonDioxide =
+        std::max(0.0, columns.atmosphere.atmosphericCarbonDioxideMassKilograms);
+    const double maximumCarbonFromAtmosphere = availableAtmosphericCarbonDioxide * carbonFraction;
     const double positiveScale =
         (positiveGrowth > 0.0 && (positiveGrowth - negativeDieback) > maximumCarbonFromAtmosphere)
-            ? std::clamp((maximumCarbonFromAtmosphere + negativeDieback) / positiveGrowth, 0.0, 1.0)
+            ? std::clamp(((maximumCarbonFromAtmosphere + negativeDieback) / positiveGrowth) * (1.0 - 1.0e-12), 0.0, 1.0)
             : 1.0;
 
     planetColumns::DeterministicChunkBuffer<FinalTerrestrialChunk> finalBuffer(chunkCount);
     FinalTerrestrialChunk* finalChunks = finalBuffer.data();
     planetColumns::DeterministicChunkBuffer<double> netCarbonBuffer(chunkCount, 0.0);
     double* netCarbonChunks = netCarbonBuffer.data();
+    planetColumns::DeterministicChunkBuffer<double> appliedGrowthBuffer(chunkCount, 0.0);
+    double* appliedGrowthChunks = appliedGrowthBuffer.data();
+
+    const auto accumulateFinalSummaryForCell =
+        [&](std::size_t index, double newMass, world::CompensatedSum& totalVegetationCarbonSum,
+            world::CompensatedSum& landSolidAngleSum, world::CompensatedSum& weightedSoilSum,
+            world::CompensatedSum& weightedBiomassSum, world::CompensatedSum& vegetatedLandSum) noexcept {
+            world::accumulate(totalVegetationCarbonSum, newMass);
+            if (!(columns.waterMassKilograms[index] > 0.0)) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[index];
+                const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
+                const double biomassDensity = newMass / area;
+                world::accumulate(landSolidAngleSum, solidAngle);
+                world::accumulate(weightedSoilSum, solidAngle * (columns.soilRegolithMassKilograms[index] /
+                                                                 (area * soilRegolithDensityKilogramsPerCubicMeter)));
+                world::accumulate(weightedBiomassSum, solidAngle * biomassDensity);
+                if (biomassDensity >= 0.05) {
+                    world::accumulate(vegetatedLandSum, solidAngle);
+                }
+            }
+        };
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum netDeltaSum{}, totalVegetationCarbonSum{}, landSolidAngleSum{}, weightedSoilSum{},
-                weightedBiomassSum{}, vegetatedLandSum{};
+            world::CompensatedSum netDeltaSum{}, appliedGrowthSum{}, totalVegetationCarbonSum{}, landSolidAngleSum{},
+                weightedSoilSum{}, weightedBiomassSum{}, vegetatedLandSum{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double oldMass = columns.vegetationCarbonMassKilograms[index];
                 const double candidate = candidateVegetationMass[index];
                 const double newMass =
                     (candidate > oldMass) ? (oldMass + positiveScale * (candidate - oldMass)) : candidate;
+                const double deltaMass = newMass - oldMass;
+                const double appliedGrowth = deltaMass > 0.0 ? deltaMass : 0.0;
+                candidateVegetationMass[index] = appliedGrowth;
                 columns.vegetationCarbonMassKilograms[index] = newMass;
-                world::accumulate(netDeltaSum, newMass - oldMass);
-                world::accumulate(totalVegetationCarbonSum, newMass);
-                if (!(columns.waterMassKilograms[index] > 0.0)) {
-                    const double solidAngle = grid.cellSolidAnglesSteradians[index];
-                    const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                    const double biomassDensity = newMass / area;
-                    world::accumulate(landSolidAngleSum, solidAngle);
-                    world::accumulate(weightedSoilSum,
-                                      solidAngle * (columns.soilRegolithMassKilograms[index] /
-                                                    (area * soilRegolithDensityKilogramsPerCubicMeter)));
-                    world::accumulate(weightedBiomassSum, solidAngle * biomassDensity);
-                    if (biomassDensity >= 0.05) {
-                        world::accumulate(vegetatedLandSum, solidAngle);
-                    }
-                }
+                world::accumulate(netDeltaSum, deltaMass);
+                world::accumulate(appliedGrowthSum, appliedGrowth);
+                accumulateFinalSummaryForCell(index, newMass, totalVegetationCarbonSum, landSolidAngleSum,
+                                              weightedSoilSum, weightedBiomassSum, vegetatedLandSum);
             }
             netCarbonChunks[chunkIndex] = world::combined(netDeltaSum);
+            appliedGrowthChunks[chunkIndex] = world::combined(appliedGrowthSum);
             finalChunks[chunkIndex] = FinalTerrestrialChunk{
                 .vegetationCarbon = world::combined(totalVegetationCarbonSum),
                 .landSolidAngle = world::combined(landSolidAngleSum),
@@ -192,36 +209,57 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
             };
         });
 
-    const double committedNetCarbon =
+    double committedNetCarbon =
         planetColumns::sumDeterministicChunkTotals(std::span<const double>(netCarbonChunks, chunkCount));
-    double trimmedCarbonExcess = 0.0;
+    if (committedNetCarbon > maximumCarbonFromAtmosphere) {
+        // Deterministic proportional scaling across all demanding columns (independent of Voronoi cell index order)
+        // whenever floating-point cancellation causes net carbon demand to exceed available atmospheric CO2.
+        const double totalAppliedGrowth =
+            planetColumns::sumDeterministicChunkTotals(std::span<const double>(appliedGrowthChunks, chunkCount));
+        if (totalAppliedGrowth > 0.0) {
+            const double excessCarbon = committedNetCarbon - maximumCarbonFromAtmosphere;
+            const double trimFraction = std::clamp((excessCarbon / totalAppliedGrowth) * (1.0 + 1.0e-12), 0.0, 1.0);
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, workQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum trimmedSum{}, totalVegetationCarbonSum{}, landSolidAngleSum{},
+                        weightedSoilSum{}, weightedBiomassSum{}, vegetatedLandSum{};
+                    for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                        const double appliedGrowth = candidateVegetationMass[index];
+                        if (appliedGrowth > 0.0) {
+                            const double trim =
+                                std::min(columns.vegetationCarbonMassKilograms[index], appliedGrowth * trimFraction);
+                            columns.vegetationCarbonMassKilograms[index] -= trim;
+                            world::accumulate(trimmedSum, trim);
+                        }
+                        accumulateFinalSummaryForCell(index, columns.vegetationCarbonMassKilograms[index],
+                                                      totalVegetationCarbonSum, landSolidAngleSum, weightedSoilSum,
+                                                      weightedBiomassSum, vegetatedLandSum);
+                    }
+                    netCarbonChunks[chunkIndex] = world::combined(trimmedSum);
+                    finalChunks[chunkIndex] = FinalTerrestrialChunk{
+                        .vegetationCarbon = world::combined(totalVegetationCarbonSum),
+                        .landSolidAngle = world::combined(landSolidAngleSum),
+                        .weightedSoilThickness = world::combined(weightedSoilSum),
+                        .weightedBiomassDensity = world::combined(weightedBiomassSum),
+                        .vegetatedLandSolidAngle = world::combined(vegetatedLandSum),
+                    };
+                });
+            const double totalTrimmedCarbon =
+                planetColumns::sumDeterministicChunkTotals(std::span<const double>(netCarbonChunks, chunkCount));
+            committedNetCarbon -= totalTrimmedCarbon;
+        }
+    }
+
     if (committedNetCarbon > 0.0) {
         const double drawnCarbonDioxide = committedNetCarbon / carbonFraction;
-        const double actualDrawnCarbonDioxide =
-            std::min(drawnCarbonDioxide, std::max(0.0, columns.atmosphere.atmosphericCarbonDioxideMassKilograms));
+        const double actualDrawnCarbonDioxide = std::min(drawnCarbonDioxide, availableAtmosphericCarbonDioxide);
         const double fundedCarbon = actualDrawnCarbonDioxide * carbonFraction;
         columns.atmosphere.atmosphericCarbonDioxideMassKilograms =
-            std::max(0.0, columns.atmosphere.atmosphericCarbonDioxideMassKilograms - actualDrawnCarbonDioxide);
-        columns.atmosphere.atmosphericOxygenMassKilograms += (actualDrawnCarbonDioxide - fundedCarbon);
-        double remainingExcess = std::max(0.0, committedNetCarbon - fundedCarbon);
-        for (std::size_t index = 0U; index < cellCount && remainingExcess > 0.0; ++index) {
-            const double trim = std::min(columns.vegetationCarbonMassKilograms[index], remainingExcess);
-            columns.vegetationCarbonMassKilograms[index] -= trim;
-            remainingExcess -= trim;
-            trimmedCarbonExcess += trim;
-        }
+            std::max(0.0, availableAtmosphericCarbonDioxide - actualDrawnCarbonDioxide);
+        columns.atmosphere.atmosphericOxygenMassKilograms += std::max(0.0, actualDrawnCarbonDioxide - fundedCarbon);
     } else if (committedNetCarbon < 0.0) {
-        const double deadCarbon = -committedNetCarbon;
-        const double maximumOxidizable =
-            (columns.atmosphere.atmosphericOxygenMassKilograms / oxygenFraction) * carbonFraction * (1.0 - 1.0e-12);
-        const double oxidizedCarbon = std::min(deadCarbon, std::max(0.0, maximumOxidizable));
-        const double returnedCarbonDioxide = oxidizedCarbon / carbonFraction;
-        const double consumedOxygen =
-            std::min(columns.atmosphere.atmosphericOxygenMassKilograms, returnedCarbonDioxide - oxidizedCarbon);
-        columns.atmosphere.atmosphericOxygenMassKilograms =
-            std::max(0.0, columns.atmosphere.atmosphericOxygenMassKilograms - consumedOxygen);
-        columns.atmosphere.atmosphericCarbonDioxideMassKilograms += (oxidizedCarbon + consumedOxygen);
-        columns.atmosphere.buriedOrganicCarbonMassKilograms += std::max(0.0, deadCarbon - oxidizedCarbon);
+        static_cast<void>(oxidizeOrBuryDestroyedVegetationCarbon(columns.atmosphere, -committedNetCarbon));
     }
 
     world::CompensatedSum totalVegetationCarbon{}, totalLand{}, totalSoil{}, totalBiomass{}, totalVegetated{};
@@ -232,8 +270,7 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
         world::accumulate(totalBiomass, finalChunks[chunkIndex].weightedBiomassDensity);
         world::accumulate(totalVegetated, finalChunks[chunkIndex].vegetatedLandSolidAngle);
     }
-    output.finalSpatialVegetationCarbonMassKilograms =
-        std::max(0.0, world::combined(totalVegetationCarbon) - trimmedCarbonExcess);
+    output.finalSpatialVegetationCarbonMassKilograms = std::max(0.0, world::combined(totalVegetationCarbon));
     const double landSolidAngle = world::combined(totalLand);
     if (landSolidAngle > 0.0) {
         output.meanLandSoilThicknessMeters = world::combined(totalSoil) / landSolidAngle;

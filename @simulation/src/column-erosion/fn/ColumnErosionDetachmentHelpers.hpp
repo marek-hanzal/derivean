@@ -22,10 +22,62 @@ struct ColumnDetachedErosionLoad {
     planetColumns::SiliciclasticDetachmentSplit detachment{};
 };
 
+struct StratifiedSilicateCompositionSplit {
+    double erodedBasaltKilograms = 0.0;
+    double erodedFelsicKilograms = 0.0;
+};
+
+// Splits detached silicate mass top-down across surficial sediment cover and stratified crystalline basement so
+// surficial felsic sediment sitting over dense oceanic/lower-crustal basalt preserves its felsic provenance instead of
+// transmuting into basalt via the whole-column bulk ratio. Strictly satisfies erodedBasalt <= availableBasalt,
+// erodedFelsic <= availableFelsic, and erodedBasalt + erodedFelsic == min(detachedSilicateMassKilograms,
+// totalSilicate).
+[[nodiscard]] inline StratifiedSilicateCompositionSplit computeStratifiedSilicateCompositionSplit(
+    double availableBasaltKilograms, double availableFelsicKilograms, double surficialCoverMassKilograms,
+    double detachedSilicateMassKilograms) noexcept {
+    StratifiedSilicateCompositionSplit split{};
+    const double clampedBasalt = std::max(0.0, availableBasaltKilograms);
+    const double clampedFelsic = std::max(0.0, availableFelsicKilograms);
+    const double availableSilicate = clampedBasalt + clampedFelsic;
+    const double clampedDetached = std::clamp(detachedSilicateMassKilograms, 0.0, availableSilicate);
+    if (!(clampedDetached > 0.0)) {
+        return split;
+    }
+
+    const double clampedCover = std::clamp(surficialCoverMassKilograms, 0.0, availableSilicate);
+    const double detachedFromCover = std::min(clampedDetached, clampedCover);
+    const double detachedFromBasement = std::max(0.0, clampedDetached - detachedFromCover);
+
+    double coverFelsic = 0.0;
+    double coverBasalt = 0.0;
+    if (detachedFromCover > 0.0 && clampedCover > 0.0) {
+        // Buoyant felsic sediment/crust (2700 kg/m^3) resides stratigraphically above denser mafic basalt (2950
+        // kg/m^3), so felsic cover provenance is bounded by min(clampedCover, clampedFelsic) before drawing basaltic
+        // cover.
+        const double coverFelsicCapacity = std::min(clampedCover, clampedFelsic);
+        const double coverFelsicFraction = std::clamp(coverFelsicCapacity / clampedCover, 0.0, 1.0);
+        coverFelsic = std::min(clampedFelsic, detachedFromCover * coverFelsicFraction);
+        coverBasalt = std::min(clampedBasalt, std::max(0.0, detachedFromCover - coverFelsic));
+    }
+
+    double basementFelsic = 0.0;
+    double basementBasalt = 0.0;
+    if (detachedFromBasement > 0.0) {
+        const double remainingFelsic = std::max(0.0, clampedFelsic - coverFelsic);
+        const double remainingBasalt = std::max(0.0, clampedBasalt - coverBasalt);
+        basementFelsic = std::min(detachedFromBasement, remainingFelsic);
+        basementBasalt = std::min(remainingBasalt, std::max(0.0, detachedFromBasement - basementFelsic));
+    }
+
+    split.erodedFelsicKilograms = coverFelsic + basementFelsic;
+    split.erodedBasaltKilograms = coverBasalt + basementBasalt;
+    return split;
+}
+
 // Detaches conserved silicate mass, enthalpy, carbonate, and top-down layered surficial cover:
 //   1. Pedogenic soilRegolithMassKilograms (topmost layer),
 //   2. Unconsolidated/lithified (coarse, fine) siliciclastics,
-//   3. Crystalline basement (basalt, felsic) split via Paola et al. (1992).
+//   3. Crystalline basement (stratified upper felsic over lower basalt) split via Paola et al. (1992).
 // When preserveTransportedSoil is true (fluvial), stripped soil enters the transported soil load for alluvial
 // deposition on dry land or conversion to marine fine mud; otherwise (glacial), stripped soil converts to fine flour.
 [[nodiscard]] inline ColumnDetachedErosionLoad detachConservedSilicateAndLithology(
@@ -37,22 +89,29 @@ struct ColumnDetachedErosionLoad {
     if (!(erodedSilicateKilograms > 0.0) || !(geometry.silicateMassKilograms > 0.0)) {
         return load;
     }
-    const double erodedFraction = std::clamp(erodedSilicateKilograms / geometry.silicateMassKilograms, 0.0, 1.0);
-    load.erodedBasaltKilograms = geometry.basaltMassKilograms * erodedFraction;
-    load.erodedFelsicKilograms = geometry.felsicMassKilograms * erodedFraction;
+    const double donorSoil =
+        (cellIndex < columns.soilRegolithMassKilograms.size() && columns.soilRegolithMassKilograms[cellIndex] > 0.0)
+            ? std::min(columns.soilRegolithMassKilograms[cellIndex], geometry.silicateMassKilograms)
+            : 0.0;
+    const double donorClasticCover = std::min(std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex]) +
+                                                  std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex]),
+                                              std::max(0.0, geometry.silicateMassKilograms - donorSoil));
+    const double totalSurficialCover = donorSoil + donorClasticCover;
+    const StratifiedSilicateCompositionSplit compositionSplit = computeStratifiedSilicateCompositionSplit(
+        geometry.basaltMassKilograms, geometry.felsicMassKilograms, totalSurficialCover, erodedSilicateKilograms);
+    load.erodedBasaltKilograms = compositionSplit.erodedBasaltKilograms;
+    load.erodedFelsicKilograms = compositionSplit.erodedFelsicKilograms;
     const double actualErodedSilicate = load.erodedBasaltKilograms + load.erodedFelsicKilograms;
     const double specificEnthalpy =
         geometry.totalCrustMassKilograms > 0.0
             ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
             : 0.0;
     load.erodedEnergyJoules = actualErodedSilicate * specificEnthalpy;
-    load.actualRockDepthMeters =
-        actualErodedSilicate / (geometry.silicateDensityKilogramsPerCubicMeter * std::max(cellAreaSquareMeters, 1.0));
+    const double actualErodedVolumeCubicMeters =
+        load.erodedBasaltKilograms / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
+        load.erodedFelsicKilograms / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    load.actualRockDepthMeters = actualErodedVolumeCubicMeters / std::max(cellAreaSquareMeters, 1.0);
 
-    const double donorSoil =
-        (cellIndex < columns.soilRegolithMassKilograms.size() && columns.soilRegolithMassKilograms[cellIndex] > 0.0)
-            ? std::min(columns.soilRegolithMassKilograms[cellIndex], geometry.silicateMassKilograms)
-            : 0.0;
     if (donorSoil > 0.0) {
         load.donorRemovedSoilKilograms = std::min(actualErodedSilicate, donorSoil);
         const double remainingSilicate = std::max(0.0, actualErodedSilicate - load.donorRemovedSoilKilograms);

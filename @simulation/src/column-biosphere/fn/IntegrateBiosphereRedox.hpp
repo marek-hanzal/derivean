@@ -1,3 +1,5 @@
+// Cohesive global O2-C_org-CO2 biogeochemical redox ODE integrator (~290 lines): couples marine & terrestrial organic
+// carbon burial, volcanic/hydrothermal/Fe2+ titration, oxidative kerogen weathering, and subduction redox recycling.
 #pragma once
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -23,6 +25,7 @@ struct BiosphereRedoxIntegrationInputs {
     double nutrientSupplyFactor = 1.0;
     double volcanicOxygenDemandRateKilogramsPerYear = 0.0;
     double totalSubductionDecayRate = 0.0;
+    double stepWeatheredCarbonDioxideMassKilograms = 0.0;
     double terrestrialBurialBaseRateCarbonKilogramsPerYear = 0.0;
     double terrestrialBurialMeanAridityIndex = 1.0;
 };
@@ -78,6 +81,9 @@ struct DaltonCarbonOxygenPressures {
             : 0.0;
     const double initialEquilibriumAtmosphericCarbonDioxide =
         std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
+    double remainingStepWeatheredCarbonDioxide =
+        std::min(std::max(0.0, inputs.stepWeatheredCarbonDioxideMassKilograms),
+                 std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms));
     double divertedCarbonateTotal = 0.0;
 
     constexpr double carbonFraction = atmosphereState::carbonMassFractionOfCarbonDioxide;
@@ -112,6 +118,8 @@ struct DaltonCarbonOxygenPressures {
         double terrestrialBurialRateCarbonKilogramsPerYear = 0.0;
         if (inputs.terrestrialBurialBaseRateCarbonKilogramsPerYear > 0.0 &&
             preBurialPressures.carbonDioxidePascals > 0.0) {
+            const double terrestrialCarbonDioxideFactor =
+                evaluateTerrestrialCarbonDioxideProductivityFactor(preBurialPressures.carbonDioxidePascals);
             const double ozoneDobsonUnits = evaluateChapmanOzoneColumnDobsonUnits(preBurialPressures.oxygenPascals);
             const double ultravioletFactor = evaluateUltravioletOzoneShieldingFactor(ozoneDobsonUnits);
             const double oxygenMoleFraction =
@@ -127,32 +135,68 @@ struct DaltonCarbonOxygenPressures {
                                                     terrestrialPeatBurialFireSuppressionOxygenMoleFraction,
                                                     oxygenMoleFraction));
             const double peatCombustionFactor = fireSurvival * fireSurvival * peatFireSuppression;
-            terrestrialBurialRateCarbonKilogramsPerYear =
-                inputs.terrestrialBurialBaseRateCarbonKilogramsPerYear * ultravioletFactor * peatCombustionFactor;
+            terrestrialBurialRateCarbonKilogramsPerYear = inputs.terrestrialBurialBaseRateCarbonKilogramsPerYear *
+                                                          terrestrialCarbonDioxideFactor * ultravioletFactor *
+                                                          peatCombustionFactor;
         }
         const double totalBurialRateCarbonKilogramsPerYear =
             marineBurialRateCarbonKilogramsPerYear + terrestrialBurialRateCarbonKilogramsPerYear;
         if (totalBurialRateCarbonKilogramsPerYear > 0.0) {
             const double desiredDrawdown = (totalBurialRateCarbonKilogramsPerYear / carbonFraction) * substepYears;
-            const double availableCarbonate = std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms);
             const double availableAtmosphere = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
             const double atmosphericExcess =
                 std::max(0.0, availableAtmosphere - initialEquilibriumAtmosphericCarbonDioxide);
             const double takenFromExcess = std::min(desiredDrawdown, atmosphericExcess);
-            const double takenFromCarbonate = std::min(desiredDrawdown - takenFromExcess, availableCarbonate);
-            const double takenFromDirect =
-                !(availableCarbonate > 0.0)
-                    ? std::min(desiredDrawdown - takenFromExcess, std::max(0.0, availableAtmosphere - takenFromExcess))
-                    : 0.0;
-            const double takenFromAtmosphere = takenFromExcess + takenFromDirect;
-            const double totalCommittedCarbonDioxide = takenFromCarbonate + takenFromAtmosphere;
+            const double remainingAfterExcess = std::max(0.0, desiredDrawdown - takenFromExcess);
+            // Only the current step's freshly weathered CO2 flux can be partitioned between organic carbon burial and
+            // inorganic carbonate deposition; pre-existing sedimentary limestone CaCO3 is never cannibalized into
+            // C_org.
+            const double availableStepWeatheredCarbonate =
+                std::min(remainingStepWeatheredCarbonDioxide,
+                         std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms));
+            const double takenFromStepWeathered = std::min(remainingAfterExcess, availableStepWeatheredCarbonate);
+            const double remainingAfterWeathered = std::max(0.0, remainingAfterExcess - takenFromStepWeathered);
+            const double availableDirectAtmosphere = std::max(0.0, availableAtmosphere - takenFromExcess);
+            double takenFromDirect = 0.0;
+            if (remainingAfterWeathered > 0.0 && availableDirectAtmosphere > 0.0 &&
+                preBurialPressures.carbonDioxidePascals > 0.0) {
+                // Positivity-preserving backward-Euler Michaelis-Menten drawdown so coarse substeps never overshoot
+                // atmospheric CO2 artificially to 0 Pa when direct atmospheric uptake approaches K_CO2.
+                const double terrestrialShareForSaturation =
+                    terrestrialBurialRateCarbonKilogramsPerYear / totalBurialRateCarbonKilogramsPerYear;
+                const double effectiveHalfSaturationPascals =
+                    (1.0 - terrestrialShareForSaturation) * carbonDioxidePhotosynthesisHalfSaturationPascals +
+                    terrestrialShareForSaturation * terrestrialCarbonDioxideHalfSaturationPascals;
+                const double halfSaturationMassKilograms =
+                    availableDirectAtmosphere *
+                    (effectiveHalfSaturationPascals / preBurialPressures.carbonDioxidePascals);
+                const double saturatedDemandKilograms =
+                    remainingAfterWeathered *
+                    ((preBurialPressures.carbonDioxidePascals + effectiveHalfSaturationPascals) /
+                     preBurialPressures.carbonDioxidePascals);
+                const double linearCoefficient =
+                    halfSaturationMassKilograms + saturatedDemandKilograms - availableDirectAtmosphere;
+                const double discriminant = std::sqrt(linearCoefficient * linearCoefficient +
+                                                      4.0 * availableDirectAtmosphere * halfSaturationMassKilograms);
+                const double postDrawdownDirectAtmosphere =
+                    linearCoefficient >= 0.0 ? ((2.0 * availableDirectAtmosphere * halfSaturationMassKilograms) /
+                                                std::max(linearCoefficient + discriminant, 1.0e-30))
+                                             : (0.5 * (-linearCoefficient + discriminant));
+                takenFromDirect = std::clamp(availableDirectAtmosphere - postDrawdownDirectAtmosphere, 0.0,
+                                             availableDirectAtmosphere);
+            }
+            const double takenFromAtmosphere = std::min(availableAtmosphere, takenFromExcess + takenFromDirect);
+            const double totalCommittedCarbonDioxide = takenFromStepWeathered + takenFromAtmosphere;
             if (totalCommittedCarbonDioxide > 0.0) {
                 const double buriedCarbon = totalCommittedCarbonDioxide * carbonFraction;
                 const double producedOxygen = totalCommittedCarbonDioxide - buriedCarbon;
                 const double terrestrialShare =
                     terrestrialBurialRateCarbonKilogramsPerYear / totalBurialRateCarbonKilogramsPerYear;
-                atmosphere.crustCarbonateCarbonDioxideMassKilograms -= takenFromCarbonate;
-                divertedCarbonateTotal += takenFromCarbonate;
+                atmosphere.crustCarbonateCarbonDioxideMassKilograms =
+                    std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms - takenFromStepWeathered);
+                remainingStepWeatheredCarbonDioxide =
+                    std::max(0.0, remainingStepWeatheredCarbonDioxide - takenFromStepWeathered);
+                divertedCarbonateTotal += takenFromStepWeathered;
                 atmosphere.atmosphericCarbonDioxideMassKilograms =
                     std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms - takenFromAtmosphere);
                 atmosphere.buriedOrganicCarbonMassKilograms += buriedCarbon;

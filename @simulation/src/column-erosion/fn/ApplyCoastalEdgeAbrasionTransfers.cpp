@@ -2,6 +2,7 @@
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/constant/RockCycleLithologyConstants.hpp"
+#include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -41,6 +42,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 }
                 if (!(outgoingMass > 0.0)) {
                     workspace.cellDonorLimiter[cellIndex] = 0.0;
+                    workspace.cellDonorFelsicFraction[cellIndex] = 0.0;
                     workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[cellIndex] = 0.0;
                     workspace.cellDonorSoilStripRatio[cellIndex] = 0.0;
                     workspace.cellDonorCoverStripRatio[cellIndex] = 0.0;
@@ -82,6 +84,14 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                                                        std::max(0.0, geometry.silicateMassKilograms - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
                     postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
+                const StratifiedSilicateCompositionSplit donorSplit = computeStratifiedSilicateCompositionSplit(
+                    geometry.basaltMassKilograms, geometry.felsicMassKilograms, donorSoilMass + donorCoverMass,
+                    totalLimitedOutgoing);
+                const double totalSplitSilicate = donorSplit.erodedBasaltKilograms + donorSplit.erodedFelsicKilograms;
+                workspace.cellDonorFelsicFraction[cellIndex] =
+                    totalSplitSilicate > 0.0
+                        ? std::clamp(donorSplit.erodedFelsicKilograms / totalSplitSilicate, 0.0, 1.0)
+                        : 0.0;
             }
         });
 
@@ -109,10 +119,10 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                     workspace.edgeTransfers[edgeIndex] = EdgeErosionTransfer{};
                     continue;
                 }
-                const double limitedMass = std::abs(rawSignedMass) * limiter;
+                const double limitedMass = std::min(std::abs(rawSignedMass) * limiter, donorSilicate);
                 const double fraction = std::clamp(limitedMass / donorSilicate, 0.0, 1.0);
-                const double movedBasalt = donorBasalt * fraction;
-                const double movedFelsic = donorFelsic * fraction;
+                const double movedFelsic = limitedMass * workspace.cellDonorFelsicFraction[donor];
+                const double movedBasalt = std::max(0.0, limitedMass - movedFelsic);
                 const double movedSilicate = movedBasalt + movedFelsic;
                 const double movedEnergy = movedSilicate * workspace.cellDonorSpecificEnthalpyJoulesPerKilogram[donor];
                 const double movedCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[donor] * fraction;

@@ -64,6 +64,15 @@ std::expected<void, std::string> applyBolideImpactToColumns(
     }
 
     const double planetRadiusMeters = columns.parameters.referenceRadiusMeters;
+    const double initialCarbonDioxideMassKilograms = columns.atmosphere.atmosphericCarbonDioxideMassKilograms;
+    const double initialOxygenMassKilograms = columns.atmosphere.atmosphericOxygenMassKilograms;
+    const auto markAtmosphereMutatedIfRedoxChanged = [&]() noexcept {
+        if (atmosphereMutatedOut != nullptr && columns.parameters.enableAtmosphere &&
+            (columns.atmosphere.atmosphericCarbonDioxideMassKilograms != initialCarbonDioxideMassKilograms ||
+             columns.atmosphere.atmosphericOxygenMassKilograms != initialOxygenMassKilograms)) {
+            *atmosphereMutatedOut = true;
+        }
+    };
     const BolideAccretionPartition accretion =
         detail::computeBolideAccretionPartition(columns, bolide, speciesCatalog, response);
     const double grossGroundThermalizableEnergyJoules = response.shockThermalEnergyJoules +
@@ -108,6 +117,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
         detail::depositRefractoryIntoMoltenColumn(columns, hostCell, accretion, summaryInOut);
         depositShockHeatConservativelyOnCell(columns, hostCell, groundPartition.totalGroundThermalizedJoules,
                                              response.projectileDiameterMeters * 4.0);
+        markAtmosphereMutatedIfRedoxChanged();
         return {};
     }
 
@@ -125,6 +135,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
                                             accretion.solidIncomingEnthalpyJoules);
         depositShockHeatConservativelyOnCell(columns, hostCell, groundPartition.totalGroundThermalizedJoules,
                                              response.projectileDiameterMeters * 4.0);
+        markAtmosphereMutatedIfRedoxChanged();
         return {};
     }
 
@@ -217,6 +228,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
 
     applyGiantImpactPlateCracking(columns, hostCell, bolide, response, characteristicCellSpacingMeters, workspace,
                                   summaryInOut);
+    markAtmosphereMutatedIfRedoxChanged();
     return {};
 }
 

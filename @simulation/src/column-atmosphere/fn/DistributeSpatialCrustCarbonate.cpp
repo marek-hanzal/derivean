@@ -159,7 +159,8 @@ void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double 
 void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& columns,
                                                double weatheredCarbonDioxideMassKilograms,
                                                double subductedCarbonateRecycledMassKilograms,
-                                               double thermallyDecarbonatedMassKilograms, core::WorkQueue* workQueue) {
+                                               double thermallyDecarbonatedMassKilograms, core::WorkQueue* workQueue,
+                                               double neutralWithdrawnCarbonateMassKilograms) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return;
     }
@@ -188,14 +189,16 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     const double weathered = std::max(0.0, weatheredCarbonDioxideMassKilograms);
     const double subducted = std::max(0.0, subductedCarbonateRecycledMassKilograms);
     const double thermallyDecarbonated = std::max(0.0, thermallyDecarbonatedMassKilograms);
-    if (weathered == 0.0 && subducted == 0.0 && thermallyDecarbonated == 0.0 &&
+    const double neutralWithdrawn = std::max(0.0, neutralWithdrawnCarbonateMassKilograms);
+    if (weathered == 0.0 && subducted == 0.0 && thermallyDecarbonated == 0.0 && neutralWithdrawn == 0.0 &&
         std::abs(currentSpatialTotal - targetTotal) <= 1.0e-13 * std::max(targetTotal, 1.0)) {
         return;
     }
 
     thread_local std::vector<double> reusableWeights{};
     thread_local std::vector<double> reusableBiogenicFractions{};
-    const double expectedPreStepTotal = std::max(0.0, targetTotal - weathered + subducted + thermallyDecarbonated);
+    const double expectedPreStepTotal =
+        std::max(0.0, targetTotal - weathered + subducted + thermallyDecarbonated + neutralWithdrawn);
     if (currentSpatialTotal + 1.0e-12 * std::max(expectedPreStepTotal, 1.0) < expectedPreStepTotal) {
         depositSpatialCarbonateMass(columns, expectedPreStepTotal - currentSpatialTotal, reusableWeights,
                                     reusableBiogenicFractions, chunkSize, workQueue);
@@ -206,6 +209,9 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     if (thermallyDecarbonated > 0.0) {
         withdrawSpatialCarbonateMass(columns, thermallyDecarbonated, false, true, reusableWeights, chunkSize,
                                      workQueue);
+    }
+    if (neutralWithdrawn > 0.0) {
+        withdrawSpatialCarbonateMass(columns, neutralWithdrawn, false, false, reusableWeights, chunkSize, workQueue);
     }
     if (weathered > 0.0) {
         depositSpatialCarbonateMass(columns, weathered, reusableWeights, reusableBiogenicFractions, chunkSize,

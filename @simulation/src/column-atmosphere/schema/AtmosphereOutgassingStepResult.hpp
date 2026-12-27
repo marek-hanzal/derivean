@@ -6,6 +6,7 @@ namespace derivean::simulation::columnAtmosphere {
 struct AtmosphereOutgassingStepResult {
     double stepCarbonDioxideSupplyKilograms = 0.0;
     double subductedMantleReturnCarbonDioxideKilograms = 0.0;
+    double metamorphicDecarbonatedMassKilograms = 0.0;
 };
 
 } // namespace derivean::simulation::columnAtmosphere

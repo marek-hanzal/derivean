@@ -351,6 +351,118 @@ void checkExactConservationAbioticParityAndDeterminism(int& failures) {
     }
 }
 
+void checkRedoxNoLimestoneCannibalizationAndReefPreservation(int& failures) {
+    const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
+    const time::PhysicalInterval tenMillionYearInterval{
+        .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(2000.0 * secondsPerMillionYears)},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0 * secondsPerMillionYears)},
+    };
+
+    // 1. Pre-existing sedimentary limestone is NEVER cannibalized into C_org + O2 when weathered CO2 == 0.
+    auto limestonePlanet = buildTemperateOceanBiosphereFixture(290.0, 3000.0, 0.50, 0.80, 0.0, 0.0, 0.0, true);
+    requireSimulationCondition(failures, limestonePlanet.has_value(), "Limestone preservation fixture builds cleanly");
+    if (limestonePlanet) {
+        const double carbonateBeforeGlobal = limestonePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+        const std::vector<double> carbonateBeforeSpatial = limestonePlanet->crustCarbonateCarbonDioxideMassKilograms;
+        const double atmosphericCarbonDioxideBefore = limestonePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(*limestonePlanet);
+        auto result = columnBiosphere::evolveColumnBiosphere(*limestonePlanet, tenMillionYearInterval,
+                                                             columnBiosphere::BiosphereStepForcing{}, {}, nullptr);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(*limestonePlanet);
+        const double carbonDrift = std::abs(afterBalance.totalConservedElementalCarbonMassKilograms -
+                                            beforeBalance.totalConservedElementalCarbonMassKilograms) /
+                                   std::max(beforeBalance.totalConservedElementalCarbonMassKilograms, 1.0);
+        const double oxygenDrift = std::abs(afterBalance.totalConservedRedoxOxygenMassKilograms -
+                                            beforeBalance.totalConservedRedoxOxygenMassKilograms) /
+                                   std::max(beforeBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            result.has_value() && result->oxygenProducedMassKilograms > 0.0 &&
+                limestonePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms < atmosphericCarbonDioxideBefore &&
+                limestonePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms == carbonateBeforeGlobal &&
+                limestonePlanet->crustCarbonateCarbonDioxideMassKilograms == carbonateBeforeSpatial &&
+                carbonDrift < 1.0e-13 && oxygenDrift < 1.0e-13,
+            "Organic carbon burial draws from atmospheric CO2 without cannibalizing pre-existing sedimentary "
+            "limestone");
+    }
+
+    // 2. A tiny 1 kg remaining carbonate/weathered balance NEVER caps direct atmospheric CO2 drawdown.
+    auto oneKilogramCarbonatePlanet =
+        buildTemperateOceanBiosphereFixture(290.0, 3000.0, 1.0, 0.80, 0.0, 0.0, 0.0, true);
+    if (oneKilogramCarbonatePlanet) {
+        oneKilogramCarbonatePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 1.0;
+        std::fill(oneKilogramCarbonatePlanet->crustCarbonateCarbonDioxideMassKilograms.begin(),
+                  oneKilogramCarbonatePlanet->crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+        oneKilogramCarbonatePlanet->crustCarbonateCarbonDioxideMassKilograms[0U] = 1.0;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(*oneKilogramCarbonatePlanet);
+        const columnBiosphere::BiosphereStepForcing tinyWeatheredForcing{
+            .weatheredCarbonDioxideMassKilograms = 1.0,
+        };
+        auto result = columnBiosphere::evolveColumnBiosphere(*oneKilogramCarbonatePlanet, tenMillionYearInterval,
+                                                             tinyWeatheredForcing, {}, nullptr);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(*oneKilogramCarbonatePlanet);
+        const double carbonDrift = std::abs(afterBalance.totalConservedElementalCarbonMassKilograms -
+                                            beforeBalance.totalConservedElementalCarbonMassKilograms) /
+                                   std::max(beforeBalance.totalConservedElementalCarbonMassKilograms, 1.0);
+        const double oxygenDrift = std::abs(afterBalance.totalConservedRedoxOxygenMassKilograms -
+                                            beforeBalance.totalConservedRedoxOxygenMassKilograms) /
+                                   std::max(beforeBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            result.has_value() && result->buriedOrganicCarbonMassKilograms > 1.0e14 &&
+                result->oxygenProducedMassKilograms > 1.0e14 && carbonDrift < 1.0e-13 && oxygenDrift < 1.0e-13,
+            "Tiny 1 kg carbonate balance never caps direct atmospheric CO2 drawdown during organic carbon burial");
+    }
+
+    // 3. Biosphere diversion of step-weathered carbonate uses neutral non-subduction adjustment (never deletes reefs
+    //    preferentially in subduction trenches).
+    auto reefPreservationPlanet = buildTemperateOceanBiosphereFixture(290.0, 3000.0, 0.05, 0.80, 0.05, 0.0, 0.0, true);
+    if (reefPreservationPlanet) {
+        std::fill(reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms.begin(),
+                  reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+        std::fill(reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms.begin(),
+                  reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+        std::fill(reefPreservationPlanet->slabPullLoadKilogramsPerSquareMeter.begin(),
+                  reefPreservationPlanet->slabPullLoadKilogramsPerSquareMeter.end(), 0.0);
+        const std::uint32_t trenchReefCell = 0U;
+        const std::uint32_t passiveShelfReefCell = 1U;
+        const double initialCellCarbonate = 1.0e19;
+        reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms[trenchReefCell] = initialCellCarbonate;
+        reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms[trenchReefCell] =
+            0.8 * initialCellCarbonate;
+        reefPreservationPlanet->slabPullLoadKilogramsPerSquareMeter[trenchReefCell] = 5.0e7;
+        reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms[passiveShelfReefCell] = initialCellCarbonate;
+        reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms[passiveShelfReefCell] =
+            0.8 * initialCellCarbonate;
+        reefPreservationPlanet->slabPullLoadKilogramsPerSquareMeter[passiveShelfReefCell] = 0.0;
+        reefPreservationPlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 2.0 * initialCellCarbonate;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(*reefPreservationPlanet);
+        const columnBiosphere::BiosphereStepForcing weatheredForcing{
+            .weatheredCarbonDioxideMassKilograms = 2.0e18,
+        };
+        auto result = columnBiosphere::evolveColumnBiosphere(*reefPreservationPlanet, tenMillionYearInterval,
+                                                             weatheredForcing, {}, nullptr);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(*reefPreservationPlanet);
+        const double trenchCarbonateAfter =
+            reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms[trenchReefCell];
+        const double shelfCarbonateAfter =
+            reefPreservationPlanet->crustCarbonateCarbonDioxideMassKilograms[passiveShelfReefCell];
+        const double trenchReefAfter =
+            reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms[trenchReefCell];
+        const double shelfReefAfter =
+            reefPreservationPlanet->biogenicCarbonateCarbonDioxideMassKilograms[passiveShelfReefCell];
+        const double carbonDrift = std::abs(afterBalance.totalConservedElementalCarbonMassKilograms -
+                                            beforeBalance.totalConservedElementalCarbonMassKilograms) /
+                                   std::max(beforeBalance.totalConservedElementalCarbonMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            result.has_value() && trenchCarbonateAfter < initialCellCarbonate &&
+                std::abs(trenchCarbonateAfter - shelfCarbonateAfter) <= 1.0e-12 * initialCellCarbonate &&
+                std::abs(trenchReefAfter - shelfReefAfter) <= 1.0e-12 * initialCellCarbonate && carbonDrift < 1.0e-13,
+            "Biosphere weathered-carbonate partitioning withdraws neutrally without preferential trench reef erasure");
+    }
+}
+
 void checkDryMarsAndHotVenusZeroLifeControls(int& failures) {
     const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
     const columnBiosphere::BiosphereStepForcing forcing{
@@ -691,6 +803,7 @@ int runColumnBiosphereCoreTests() {
     int failures = 0;
     checkChapmanOzoneAnchorsAndMonotonicity(failures);
     checkExactConservationAbioticParityAndDeterminism(failures);
+    checkRedoxNoLimestoneCannibalizationAndReefPreservation(failures);
     checkDryMarsAndHotVenusZeroLifeControls(failures);
     biosphereDetail::checkHeimsathSoilPioneerBootstrapAndUltravioletGating(failures);
     biosphereDetail::checkGeocarbWeatheringAlbedoAndStomatalRecycling(failures);

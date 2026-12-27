@@ -1,5 +1,6 @@
 #include "column-impacts/fn/AdvectColumnImpactCatalogInternal.hpp"
 
+#include "column-impacts/fn/EvaluateColumnAeolianCraterExposure.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
@@ -56,6 +57,10 @@ ColumnImpactAdvectionParameters prepareColumnImpactAdvectionParametersAndSynchro
     parameters.stepFluencePerSquareKilometer = baseStepFluencePerSquareKilometer * atmosphericMesoscaleTransmission;
     const double aeolianCraterDiffusivity =
         std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
+    if (aeolianCraterDiffusivity > 0.0) {
+        parameters.unroutedAeolianSeaLevelElevationMeters =
+            resolveUnroutedAeolianSeaLevelElevationMeters(columns, workQueue);
+    }
     constexpr double mesoscaleReferenceRadiusMeters =
         0.5 * crustalImpacts::craterMesoscaleThermalRelaxationReferenceDiameterMeters;
     const auto referenceCraterDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(

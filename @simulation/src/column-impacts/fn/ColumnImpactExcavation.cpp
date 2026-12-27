@@ -1,5 +1,6 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
+#include "column-biosphere/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -49,6 +50,13 @@ bool excavateResolvedColumnImpactBasin(
         return false;
     }
 
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double ironDensity = planetColumns::referenceIronDensityKilogramsPerCubicMeter;
+    constexpr double felsicAiryBuoyancyFactor = (mantleDensity - felsicDensity) / mantleDensity;
+    constexpr double basaltAiryBuoyancyFactor = (mantleDensity - basaltDensity) / mantleDensity;
+
     for (std::size_t entry = 0U; entry < workspace.quadratureCells.size(); ++entry) {
         const double deltaMeters = workspace.quadratureElevationDeltasMeters[entry];
         if (!(deltaMeters < 0.0)) {
@@ -63,26 +71,35 @@ bool excavateResolvedColumnImpactBasin(
         if (!(totalCrustMass > 0.0)) {
             continue;
         }
-        const double felsicThickness =
-            availableFelsic / (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area);
-        const double basaltThickness =
-            availableBasalt / (planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area);
-        const double ironThickness = availableIron / (planetColumns::referenceIronDensityKilogramsPerCubicMeter * area);
-        const double excavationDepth = std::min(-deltaMeters, maximumColumnExcavationCrustFraction *
-                                                                  (felsicThickness + basaltThickness + ironThickness));
-        if (!(excavationDepth > 0.0)) {
+        const double felsicThickness = availableFelsic / (felsicDensity * area);
+        const double basaltThickness = availableBasalt / (basaltDensity * area);
+        const double ironThickness = availableIron / (ironDensity * area);
+        const double maximumExcavatedThicknessMeters =
+            maximumColumnExcavationCrustFraction * (felsicThickness + basaltThickness + ironThickness);
+        if (!(maximumExcavatedThicknessMeters > 0.0)) {
             continue;
         }
 
-        const double felsicDepth = std::min(excavationDepth, felsicThickness);
-        const double basaltDepth = std::min(std::max(0.0, excavationDepth - felsicDepth), basaltThickness);
-        const double ironDepth = std::min(std::max(0.0, excavationDepth - felsicDepth - basaltDepth), ironThickness);
-        const double felsicRemoved =
-            std::min(availableFelsic, felsicDepth * area * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter);
-        const double basaltRemoved =
-            std::min(availableBasalt, basaltDepth * area * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter);
-        const double ironRemoved =
-            std::min(availableIron, ironDepth * area * planetColumns::referenceIronDensityKilogramsPerCubicMeter);
+        // Convert final post-collapse crater basin depth (-deltaMeters) to Airy-compensated crustal thickness removal
+        // Delta H = Delta z / (1 - rho_c / rho_m) top-down across buoyant silicate layers so post-rebound basin relief
+        // matches physical crater depth instead of rebounding by ~5.5x-9.4x (Melosh 1989; Wieczorek & Phillips 1999).
+        double remainingElevationDropMeters = -deltaMeters;
+        double remainingThicknessBudgetMeters = maximumExcavatedThicknessMeters;
+        const double felsicDepth = std::min(
+            {remainingElevationDropMeters / felsicAiryBuoyancyFactor, felsicThickness, remainingThicknessBudgetMeters});
+        remainingElevationDropMeters =
+            std::max(0.0, remainingElevationDropMeters - felsicDepth * felsicAiryBuoyancyFactor);
+        remainingThicknessBudgetMeters = std::max(0.0, remainingThicknessBudgetMeters - felsicDepth);
+        const double basaltDepth = std::min(
+            {remainingElevationDropMeters / basaltAiryBuoyancyFactor, basaltThickness, remainingThicknessBudgetMeters});
+        remainingElevationDropMeters =
+            std::max(0.0, remainingElevationDropMeters - basaltDepth * basaltAiryBuoyancyFactor);
+        remainingThicknessBudgetMeters = std::max(0.0, remainingThicknessBudgetMeters - basaltDepth);
+        const double ironDepth =
+            std::min({remainingElevationDropMeters, ironThickness, remainingThicknessBudgetMeters});
+        const double felsicRemoved = std::min(availableFelsic, felsicDepth * area * felsicDensity);
+        const double basaltRemoved = std::min(availableBasalt, basaltDepth * area * basaltDensity);
+        const double ironRemoved = std::min(availableIron, ironDepth * area * ironDensity);
         const double removedMass = felsicRemoved + basaltRemoved + ironRemoved;
         if (!(removedMass > 0.0)) {
             continue;
@@ -105,15 +122,14 @@ bool excavateResolvedColumnImpactBasin(
         columns.basaltMassKilograms[cellIndex] -= basaltRemoved;
         columns.surfaceIronMassKilograms[cellIndex] -= ironRemoved;
         columns.crustInternalEnergyJoules[cellIndex] -= removedEnergy;
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
+            std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] - removedMass / area);
         columns.coarseSiliciclasticMassKilograms[cellIndex] =
             std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedCoarseKilograms);
         columns.fineSiliciclasticMassKilograms[cellIndex] =
             std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedFineKilograms);
         columns.soilRegolithMassKilograms[cellIndex] = 0.0;
-        if (columns.vegetationCarbonMassKilograms[cellIndex] > 0.0) {
-            columns.atmosphere.buriedOrganicCarbonMassKilograms += columns.vegetationCarbonMassKilograms[cellIndex];
-            columns.vegetationCarbonMassKilograms[cellIndex] = 0.0;
-        }
+        static_cast<void>(columnBiosphere::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
         const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
         planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
@@ -184,10 +200,13 @@ bool excavateResolvedColumnImpactBasin(
         remainingCarbonate -= addCarbonate;
 
         const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
+        const double receiverArea = std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
         columns.felsicMassKilograms[cellIndex] += addFelsic;
         columns.basaltMassKilograms[cellIndex] += addBasalt;
         columns.surfaceIronMassKilograms[cellIndex] += addIron;
         columns.crustInternalEnergyJoules[cellIndex] += addEnergy;
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] +=
+            (addFelsic + addBasalt + addIron) / receiverArea;
         columns.coarseSiliciclasticMassKilograms[cellIndex] += addCoarse;
         columns.fineSiliciclasticMassKilograms[cellIndex] += addFine;
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] += addCarbonate;

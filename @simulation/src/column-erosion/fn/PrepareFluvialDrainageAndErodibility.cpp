@@ -2,6 +2,7 @@
 
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
+#include "column-erosion/fn/BuildFluvialSpillRoutingGraph.hpp"
 #include "column-erosion/fn/ColumnErosionRoutingHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-erosion/fn/EvaluateColumnLithologyErodibility.hpp"
@@ -139,8 +140,8 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
         return false;
     }
 
-    buildSteepestDescentRoutingGraph(grid, compactGeometry, workspace.effectiveSurfaceElevationMeters, cellChunkSize,
-                                     workspace, workQueue);
+    buildFluvialSpillRoutingGraph(columns, compactGeometry, workspace.effectiveSurfaceElevationMeters, cellChunkSize,
+                                  workspace, workQueue);
     return true;
 }
 

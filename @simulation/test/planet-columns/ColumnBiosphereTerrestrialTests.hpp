@@ -179,7 +179,13 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     }
 
     const auto climate = buildUniformHumidClimateContext(preGreatOxidationEventPlanet->columnCount(), 4.0e-8, 2.2e-8);
-    const columnBiosphere::BiosphereStepForcing forcing{.climateContext = &climate};
+    const columnBiosphere::BiosphereStepForcing preForcing{.climateContext = &climate};
+    // Supply concurrent Earth-scale weathered CO2 throughput on the standalone 50%-rainforest post-GOE bootstrap check
+    // so organic carbon burial partitions fresh weathered carbon rather than cannibalizing pre-existing limestone.
+    const columnBiosphere::BiosphereStepForcing postForcing{
+        .weatheredCarbonDioxideMassKilograms = 3.5e17,
+        .climateContext = &climate,
+    };
     const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
     const time::PhysicalInterval halfMillionYearStep{
         .beginSeconds = time::ExactSeconds{0LL},
@@ -190,7 +196,7 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     std::fill(preGreatOxidationEventPlanet->waterMassKilograms.begin(),
               preGreatOxidationEventPlanet->waterMassKilograms.end(), 0.0);
     auto preGreatOxidationEventResult =
-        columnBiosphere::evolveColumnBiosphere(*preGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+        columnBiosphere::evolveColumnBiosphere(*preGreatOxidationEventPlanet, halfMillionYearStep, preForcing);
     double maximumPreGreatOxidationEventBiomass = 0.0;
     for (const double value : preGreatOxidationEventPlanet->vegetationCarbonMassKilograms) {
         maximumPreGreatOxidationEventBiomass = std::max(maximumPreGreatOxidationEventBiomass, value);
@@ -204,8 +210,10 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
     // Post-GOE pioneer bootstrap from strictly 0 m soil and 0 kg vegetation carbon.
     const auto beforePostGreatOxidationEventBalance =
         planetColumns::computePlanetColumnBalance(*postGreatOxidationEventPlanet);
-    auto stepOne = columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
-    auto stepTwo = columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+    auto stepOne =
+        columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, postForcing);
+    auto stepTwo =
+        columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, postForcing);
     const auto afterPostGreatOxidationEventBalance =
         planetColumns::computePlanetColumnBalance(*postGreatOxidationEventPlanet);
     const auto validated = planetColumns::validatePlanetColumnsState(*postGreatOxidationEventPlanet);
@@ -255,7 +263,7 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
         postGreatOxidationEventPlanet->surfaceTemperatureKelvin[landCellB] = 750.0;
         postGreatOxidationEventPlanet->surfaceLiquidFraction[landCellB] = 0.20;
         auto resetResult =
-            columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, forcing);
+            columnBiosphere::evolveColumnBiosphere(*postGreatOxidationEventPlanet, halfMillionYearStep, postForcing);
         const bool submergeConverted = postGreatOxidationEventPlanet->soilRegolithMassKilograms[landCellA] == 0.0 &&
                                        postGreatOxidationEventPlanet->fineSiliciclasticMassKilograms[landCellA] >=
                                            fineBeforeSubmerge + soilBeforeSubmerge * 0.99 &&
@@ -267,7 +275,8 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
             "Submerged soil converts to fine mud and molten columns reset soil and flora to zero");
     }
 
-    // 4. Tiny-CO2 drawdown clamping preserves exact < 1e-13 elemental C, redox O2, and mass closure when CO2 depletes.
+    // 4. Tiny-CO2 drawdown clamping preserves exact < 1e-13 elemental C, redox O2, and mass closure when CO2 depletes,
+    //    AND scales proportionally across all demanding columns independent of Voronoi cell index ordering.
     auto lowCarbonDioxidePlanet = buildTerrestrialTestPlanet(292.0, 2'500.0, 1.0e-5, 0.78, 0.21, true);
     if (lowCarbonDioxidePlanet) {
         std::fill(lowCarbonDioxidePlanet->waterMassKilograms.begin(), lowCarbonDioxidePlanet->waterMassKilograms.end(),
@@ -279,7 +288,7 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
         }
         const auto beforeLowCarbonDioxide = planetColumns::computePlanetColumnBalance(*lowCarbonDioxidePlanet);
         auto lowCarbonDioxideResult =
-            columnBiosphere::evolveColumnBiosphere(*lowCarbonDioxidePlanet, halfMillionYearStep, forcing);
+            columnBiosphere::evolveColumnBiosphere(*lowCarbonDioxidePlanet, halfMillionYearStep, preForcing);
         const auto afterLowCarbonDioxide = planetColumns::computePlanetColumnBalance(*lowCarbonDioxidePlanet);
         const double lowCarbonDrift = std::abs(afterLowCarbonDioxide.totalConservedElementalCarbonMassKilograms -
                                                beforeLowCarbonDioxide.totalConservedElementalCarbonMassKilograms) /
@@ -290,12 +299,24 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
         const double lowMassDrift =
             std::abs(afterLowCarbonDioxide.totalMassKilograms - beforeLowCarbonDioxide.totalMassKilograms) /
             std::max(beforeLowCarbonDioxide.totalMassKilograms, 1.0);
+        double minimumBiomassDensity = 1.0e30;
+        double maximumBiomassDensity = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < lowCarbonDioxidePlanet->columnCount(); ++cellIndex) {
+            const double density = columnBiosphere::computeColumnVegetationCarbonDensityKilogramsPerSquareMeter(
+                *lowCarbonDioxidePlanet, cellIndex);
+            minimumBiomassDensity = std::min(minimumBiomassDensity, density);
+            maximumBiomassDensity = std::max(maximumBiomassDensity, density);
+        }
+        const bool indexOrderInvariantClamping =
+            maximumBiomassDensity > 0.0 &&
+            (maximumBiomassDensity - minimumBiomassDensity) <= 1.0e-12 * maximumBiomassDensity;
         requireSimulationCondition(
             failures,
             lowCarbonDioxideResult.has_value() &&
                 lowCarbonDioxidePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms >= 0.0 &&
-                lowCarbonDrift < 1.0e-13 && lowOxygenDrift < 1.0e-13 && lowMassDrift < 1.0e-13,
-            "CO2-limited flora growth clamps atmospheric drawdown cleanly with < 1e-13 C/O2/mass drift");
+                indexOrderInvariantClamping && lowCarbonDrift < 1.0e-13 && lowOxygenDrift < 1.0e-13 &&
+                lowMassDrift < 1.0e-13,
+            "CO2-limited flora growth scales proportionally independent of cell index order with < 1e-13 closure");
     }
 }
 
@@ -468,6 +489,8 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
     auto impactPlanet = *planet;
     const auto beforeImpact = planetColumns::computePlanetColumnBalance(impactPlanet);
     const double initialBuriedCarbon = impactPlanet.atmosphere.buriedOrganicCarbonMassKilograms;
+    const double initialAtmosphericCarbonDioxide = impactPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms;
+    const double initialAtmosphericOxygen = impactPlanet.atmosphere.atmosphericOxygenMassKilograms;
     const auto speciesCatalog = crustalImpacts::resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
     const double gravity = impactPlanet.parameters.surfaceGravityMetersPerSecondSquared;
     const double radius = impactPlanet.parameters.referenceRadiusMeters;
@@ -517,12 +540,14 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
         impactResult.has_value() && validatedImpact.has_value() &&
             impactPlanet.soilRegolithMassKilograms[impactTargetCell] == 0.0 &&
             impactPlanet.vegetationCarbonMassKilograms[impactTargetCell] == 0.0 &&
-            impactPlanet.atmosphere.buriedOrganicCarbonMassKilograms > initialBuriedCarbon &&
+            impactPlanet.atmosphere.buriedOrganicCarbonMassKilograms == initialBuriedCarbon &&
+            impactPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms > initialAtmosphericCarbonDioxide &&
+            impactPlanet.atmosphere.atmosphericOxygenMassKilograms < initialAtmosphericOxygen &&
             impactCarbonDrift < 1.0e-13 && impactOxygenDrift < 1.0e-13,
-        "Bolide excavation/sterilization resets soil, transfers flora C to buried C_org, and holds < 1e-13 C/O2 drift");
+        "Oxic bolide excavation/sterilization oxidizes destroyed flora C to CO2 (consuming O2) with < 1e-13 drift");
 
     // 3. Temperate 290 K forest over hot 750 K mid-crust craton survives harmless zero-shock refresh intact, while
-    //    surface heating > 600 K or crust melt > 0.05 conservatively transfers vegetation C to buriedOrganicCarbon.
+    //    surface heating > 600 K oxidizes destroyed vegetation to CO2 under oxic air and buries C_org under anoxic air.
     auto cratonRefreshPlanet = *planet;
     const double cratonCrustMass = cratonRefreshPlanet.basaltMassKilograms[impactTargetCell] +
                                    cratonRefreshPlanet.felsicMassKilograms[impactTargetCell] +
@@ -537,6 +562,8 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
     const double soilBeforeRefresh = cratonRefreshPlanet.soilRegolithMassKilograms[impactTargetCell];
     const double vegetationBeforeRefresh = cratonRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell];
     const double buriedBeforeRefresh = cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms;
+    const double carbonDioxideBeforeRefresh = cratonRefreshPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms;
+    const double oxygenBeforeRefresh = cratonRefreshPlanet.atmosphere.atmosphericOxygenMassKilograms;
     columnImpacts::refreshColumnThermalStateAfterImpact(cratonRefreshPlanet, impactTargetCell, 0.0, 0.0);
     const bool hotCratonPreservedForest =
         cratonRefreshPlanet.crustTemperatureKelvin[impactTargetCell] > 700.0 &&
@@ -546,14 +573,36 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
         cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms == buriedBeforeRefresh;
     cratonRefreshPlanet.surfaceTemperatureKelvin[impactTargetCell] = 650.0;
     columnImpacts::refreshColumnThermalStateAfterImpact(cratonRefreshPlanet, impactTargetCell, 0.0, 0.0);
-    const bool surfaceHeatingSterilizedConservatively =
+    const double expectedOxidizedCarbonDioxide =
+        vegetationBeforeRefresh / atmosphereState::carbonMassFractionOfCarbonDioxide;
+    const double expectedConsumedOxygen = expectedOxidizedCarbonDioxide - vegetationBeforeRefresh;
+    const bool oxicSurfaceHeatingOxidizedConservatively =
         cratonRefreshPlanet.soilRegolithMassKilograms[impactTargetCell] == 0.0 &&
         cratonRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell] == 0.0 &&
-        std::abs((cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms - buriedBeforeRefresh) -
-                 vegetationBeforeRefresh) < 1.0e-12 * std::max(vegetationBeforeRefresh, 1.0);
+        cratonRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms == buriedBeforeRefresh &&
+        std::abs((cratonRefreshPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms - carbonDioxideBeforeRefresh) -
+                 expectedOxidizedCarbonDioxide) < 1.0e-12 * std::max(expectedOxidizedCarbonDioxide, 1.0) &&
+        std::abs((oxygenBeforeRefresh - cratonRefreshPlanet.atmosphere.atmosphericOxygenMassKilograms) -
+                 expectedConsumedOxygen) < 1.0e-12 * std::max(expectedConsumedOxygen, 1.0);
+
+    // Anoxic counterpart: with zero atmospheric O2, sterilized vegetation transfers conservatively to buried C_org.
+    auto anoxicRefreshPlanet = *planet;
+    anoxicRefreshPlanet.atmosphere.atmosphericOxygenMassKilograms = 0.0;
+    anoxicRefreshPlanet.surfaceTemperatureKelvin[impactTargetCell] = 650.0;
+    const double anoxicBuriedBefore = anoxicRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms;
+    const double anoxicVegetationBefore = anoxicRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell];
+    columnImpacts::refreshColumnThermalStateAfterImpact(anoxicRefreshPlanet, impactTargetCell, 0.0, 0.0);
+    const bool anoxicSurfaceHeatingBuriedConservatively =
+        anoxicRefreshPlanet.soilRegolithMassKilograms[impactTargetCell] == 0.0 &&
+        anoxicRefreshPlanet.vegetationCarbonMassKilograms[impactTargetCell] == 0.0 &&
+        std::abs((anoxicRefreshPlanet.atmosphere.buriedOrganicCarbonMassKilograms - anoxicBuriedBefore) -
+                 anoxicVegetationBefore) < 1.0e-12 * std::max(anoxicVegetationBefore, 1.0);
     requireSimulationCondition(
-        failures, hotCratonPreservedForest && surfaceHeatingSterilizedConservatively,
-        "Impact thermal refresh preserves 290 K forest over 750 K craton and sterilizes only surface > 600 K or melt");
+        failures,
+        hotCratonPreservedForest && oxicSurfaceHeatingOxidizedConservatively &&
+            anoxicSurfaceHeatingBuriedConservatively,
+        "Impact thermal refresh preserves 290 K forest over 750 K craton, oxidizes flora under oxic air, and buries "
+        "flora under anoxic air");
 }
 
 inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {

@@ -7076,6 +7076,92 @@ void checkSurfaceErosionAndSedimentBurialCraterCoupling(int& failures) {
     }
 }
 
+void checkAiryCompensatedResolvedBasinExcavationDepth(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 5U; // ~224 km spacing -> 48 km bolide resolves ~520 km basin cleanly
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
+    auto state = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, state.has_value(), "L5 continental planet initializes for Airy basin check");
+    if (!state) {
+        return;
+    }
+    configureColdSolidPlanetColumns(*state, 35'000.0, 7'000.0, 290.0, 100'000.0);
+    const auto beforeState = *state;
+    const std::uint32_t targetCell = 0U;
+    const double initialElevationMeters = state->elevationMeters[targetCell];
+    const double initialCrustThicknessMeters =
+        state->felsicThicknessMeters[targetCell] + state->basaltThicknessMeters[targetCell];
+    const auto species = crustalImpacts::resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
+    const double radiusMeters = state->parameters.referenceRadiusMeters;
+    const double gravity = state->parameters.surfaceGravityMetersPerSecondSquared;
+    const double escapeSpeed = std::sqrt(2.0 * gravity * radiusMeters);
+    const double cellSpacing =
+        radiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(state->columnCount()));
+
+    constexpr double bolideDiameterMeters = 48'000.0;
+    const double bolideMass = species.silicateChondriticDensityKilogramsPerCubicMeter * (std::numbers::pi / 6.0) *
+                              std::pow(bolideDiameterMeters, 3);
+    const crustalImpacts::PhysicalBolideImpactEvent bolide{
+        .impactTimeSeconds = 1'000.0,
+        .impactWholeSeconds = 1'000LL,
+        .impactDirectionUnit = state->grid->cellDirections[targetCell],
+        .projectileMassKilograms = bolideMass,
+        .projectileDensityKilogramsPerCubicMeter = species.silicateChondriticDensityKilogramsPerCubicMeter,
+        .projectileSpeciesKey = species.silicateChondriticSpeciesKey,
+        .impactSpeedMetersPerSecond = 20'000.0,
+        .impactAngleRadians = 0.25 * std::numbers::pi,
+        .kineticEnergyJoules = 0.5 * bolideMass * 20'000.0 * 20'000.0,
+    };
+    columnImpacts::ColumnImpactApplicationWorkspace workspace{};
+    columnImpacts::ColumnImpactStepSummary summary{};
+    auto applied = columnImpacts::applyBolideImpactToColumns(*state, bolide, species, escapeSpeed, cellSpacing,
+                                                             workspace, summary);
+    if (applied) {
+        commitSummaryLedgers(*state, summary);
+    }
+    planetColumns::computeColumnIsostasy(*state);
+    const double postIsostasyElevationDropMeters = initialElevationMeters - state->elevationMeters[targetCell];
+    const double removedCrustThicknessMeters = initialCrustThicknessMeters - (state->felsicThicknessMeters[targetCell] +
+                                                                              state->basaltThicknessMeters[targetCell]);
+    const double area = std::max(state->grid->cellAreasSquareMeters[targetCell], 1.0);
+    const double postImpactCrustMassPerArea =
+        (state->basaltMassKilograms[targetCell] + state->felsicMassKilograms[targetCell] +
+         state->surfaceIronMassKilograms[targetCell]) /
+        area;
+    const double relaxedMassDeltaRatio =
+        std::abs(state->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[targetCell] - postImpactCrustMassPerArea) /
+        std::max(postImpactCrustMassPerArea, 1.0);
+    const auto verified = planetColumns::verifyPlanetColumnStep(beforeState, *state);
+    // Re-equilibrate a copy's transient impact shock heat back to ambient temperatures to isolate the permanent
+    // Airy-compensated crustal basin depth from transient impact-melt thermal buoyancy.
+    auto cooledState = *state;
+    cooledState.mantleTemperatureKelvin[targetCell] = 1600.0;
+    cooledState.crustTemperatureKelvin[targetCell] = 290.0 + 250.0;
+    cooledState.surfaceTemperatureKelvin[targetCell] = 290.0;
+    cooledState.surfaceLiquidFraction[targetCell] = 0.0;
+    planetColumns::computeColumnIsostasy(cooledState);
+    const double cooledElevationDropMeters = initialElevationMeters - cooledState.elevationMeters[targetCell];
+    if (currentTest.verbose) {
+        std::printf("  [AiryBasin] basins=%llu immediateDrop=%.1f m cooledDrop=%.1f m removedCrust=%.1f m "
+                    "relaxedRatio=%.3e ver=%d\n",
+                    static_cast<unsigned long long>(summary.resolvedBasinCount), postIsostasyElevationDropMeters,
+                    cooledElevationDropMeters, removedCrustThicknessMeters, relaxedMassDeltaRatio,
+                    verified.has_value() ? 1 : 0);
+    }
+    // Airy compensation factor for felsic crust on mantle is rho_m / (rho_m - rho_f) ~= 5.5, so crustal thinning must
+    // match ~5.5x the permanent cooled depression depth while closing all conservation ledgers.
+    requireSimulationCondition(
+        failures,
+        applied.has_value() && verified.has_value() && summary.resolvedBasinCount == 1U &&
+            cooledElevationDropMeters > 1'000.0 && removedCrustThicknessMeters > 4.0 * cooledElevationDropMeters &&
+            removedCrustThicknessMeters < 7.0 * cooledElevationDropMeters && relaxedMassDeltaRatio < 0.05,
+        "Airy-compensated resolved basin excavation accounts for (1 - rho_c / rho_m) and preserves basin relief after "
+        "isostasy with exact step conservation");
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -7100,6 +7186,7 @@ int runColumnImpactsTests() {
     checkDeformedPlateMesoscaleContinuityAndParity(failures);
     checkAtmosphericAndDegradationGardenedRegolithSuppression(failures);
     checkSurfaceErosionAndSedimentBurialCraterCoupling(failures);
+    checkAiryCompensatedResolvedBasinExcavationDepth(failures);
     return failures;
 }
 

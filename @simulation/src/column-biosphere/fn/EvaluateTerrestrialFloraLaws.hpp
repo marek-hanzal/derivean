@@ -125,14 +125,23 @@ namespace derivean::simulation::columnBiosphere {
            (1.0 - pioneerBareRockSoilFactor) * (clampedThickness / (clampedThickness + soilHalfSaturationDepthMeters));
 }
 
-// Continuous terrestrial climate & substrate factor (without UV/soil/fire) shared by B_eq and local NPP.
-[[nodiscard]] inline double evaluateTerrestrialClimateProductivityFactor(double surfaceTemperatureKelvin,
-                                                                         double grossPrecipitationMetersPerSecond,
-                                                                         double aridityIndex,
-                                                                         double carbonDioxidePartialPressurePascals,
-                                                                         double cryosphereFraction) noexcept {
+// Continuous terrestrial CO2 substrate productivity factor shared by equilibrium biomass and live redox burial ODE.
+[[nodiscard]] inline double evaluateTerrestrialCarbonDioxideProductivityFactor(
+    double carbonDioxidePartialPressurePascals) noexcept {
+    if (!std::isfinite(carbonDioxidePartialPressurePascals) || !(carbonDioxidePartialPressurePascals > 0.0)) {
+        return 0.0;
+    }
+    return math::evaluateSmoothStep(0.5, 4.0, carbonDioxidePartialPressurePascals) *
+           (carbonDioxidePartialPressurePascals /
+            (carbonDioxidePartialPressurePascals + terrestrialCarbonDioxideHalfSaturationPascals));
+}
+
+// Continuous terrestrial climate factor (without CO2, UV, soil, or fire) shared by B_eq and CO2-saturated NPP capacity.
+[[nodiscard]] inline double evaluateTerrestrialClimateWithoutCarbonDioxideFactor(
+    double surfaceTemperatureKelvin, double grossPrecipitationMetersPerSecond, double aridityIndex,
+    double cryosphereFraction) noexcept {
     if (!std::isfinite(surfaceTemperatureKelvin) || !std::isfinite(grossPrecipitationMetersPerSecond) ||
-        !(grossPrecipitationMetersPerSecond > 0.0) || !(carbonDioxidePartialPressurePascals > 0.0)) {
+        !(grossPrecipitationMetersPerSecond > 0.0)) {
         return 0.0;
     }
     const double thermalFactor =
@@ -148,12 +157,24 @@ namespace derivean::simulation::columnBiosphere {
     const double aridityFactor = 1.0 - math::evaluateSmoothStep(0.65, 3.2, clampedAridity);
     const double desertCutoff = 1.0 - math::evaluateSmoothStep(2.8, 4.5, clampedAridity);
     const double waterFactor = rainfallFactor * (0.15 + 0.85 * aridityFactor) * desertCutoff;
-    const double carbonDioxideFactor =
-        math::evaluateSmoothStep(0.5, 4.0, carbonDioxidePartialPressurePascals) *
-        (carbonDioxidePartialPressurePascals /
-         (carbonDioxidePartialPressurePascals + terrestrialCarbonDioxideHalfSaturationPascals));
     const double unfrozenFraction = std::clamp(1.0 - cryosphereFraction, 0.0, 1.0);
-    return thermalFactor * waterFactor * carbonDioxideFactor * unfrozenFraction;
+    return thermalFactor * waterFactor * unfrozenFraction;
+}
+
+// Continuous terrestrial climate & substrate factor (without UV/soil/fire) shared by B_eq and local NPP.
+[[nodiscard]] inline double evaluateTerrestrialClimateProductivityFactor(double surfaceTemperatureKelvin,
+                                                                         double grossPrecipitationMetersPerSecond,
+                                                                         double aridityIndex,
+                                                                         double carbonDioxidePartialPressurePascals,
+                                                                         double cryosphereFraction) noexcept {
+    const double carbonDioxideFactor =
+        evaluateTerrestrialCarbonDioxideProductivityFactor(carbonDioxidePartialPressurePascals);
+    if (!(carbonDioxideFactor > 0.0)) {
+        return 0.0;
+    }
+    return evaluateTerrestrialClimateWithoutCarbonDioxideFactor(
+               surfaceTemperatureKelvin, grossPrecipitationMetersPerSecond, aridityIndex, cryosphereFraction) *
+           carbonDioxideFactor;
 }
 
 // Continuous equilibrium terrestrial biomass density B_eq [kg C/m^2] in [0, 22] (Pan et al. 2011; Erb et al. 2018).

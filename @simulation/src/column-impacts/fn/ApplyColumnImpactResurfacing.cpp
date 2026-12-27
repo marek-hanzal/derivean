@@ -1,6 +1,7 @@
 #include "column-impacts/fn/AdvectColumnImpactCatalogInternal.hpp"
 
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
+#include "column-impacts/fn/EvaluateColumnAeolianCraterExposure.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
@@ -75,7 +76,11 @@ void applyCellSurfaceResurfacingAndRelaxation(planetColumns::PlanetColumns& colu
     const double addedFluence = parameters.stepFluencePerSquareKilometer * competence;
     const double tectonicOpticalIncrement = (columns.strainRatePerSecond[cellIndex] * parameters.durationSeconds) /
                                             crustalImpacts::craterTectonicDegradationStrainScale;
-    const double aeolianOpticalIncrement = parameters.aeolianBaseOpticalIncrement * competence;
+    const double aeolianExposure = parameters.aeolianBaseOpticalIncrement > 0.0
+                                       ? computeColumnAeolianCraterExposureFactor(
+                                             columns, cellIndex, parameters.unroutedAeolianSeaLevelElevationMeters)
+                                       : 0.0;
+    const double aeolianOpticalIncrement = parameters.aeolianBaseOpticalIncrement * competence * aeolianExposure;
     const double erosionOpticalIncrement =
         erodedRockDepthIncrement > 0.0
             ? (erodedRockDepthIncrement /
@@ -120,7 +125,8 @@ void applyCellSurfaceResurfacingAndRelaxation(planetColumns::PlanetColumns& colu
     // relaxation on large mesoscale bands (Band 0: 4-30 km, Band 1: 1.2-4 km).
     for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
         const double bandAddedFluence = parameters.stepBandFluencePerSquareKilometer[bandIndex] * competence;
-        const double bandAeolianOpticalIncrement = parameters.bandAeolianBaseOpticalIncrement[bandIndex] * competence;
+        const double bandAeolianOpticalIncrement =
+            parameters.bandAeolianBaseOpticalIncrement[bandIndex] * competence * aeolianExposure;
         const double bandErosionOpticalIncrement =
             erodedRockDepthIncrement > 0.0
                 ? (erodedRockDepthIncrement / std::max(parameters.bandDenudationReliefScaleMeters[bandIndex],

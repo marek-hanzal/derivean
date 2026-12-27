@@ -67,11 +67,15 @@ inline constexpr double coastalDeltaShelfDepthWeightScaleMeters = 1'000.0;
 
 // Sunamura (1992) rocky sea-cliff retreat, Anderson, Densmore & Ellis (1999) Basin Research 11(1) 7-19 bathymetric
 // shelf wave dissipation, and Ashton, Murray & Arnoult (2001) Nature 414 296-300 directional wave-energy sculpting.
+// Long-term crystalline cliff retreat (~0.6 mm/yr at 25 kW/m open-ocean waves; damaged sutures ~10-15x faster) acts
+// strictly within the near-sea-level wave-cut bench/cliff zone (down to 40 m storm wave base, capped at 400 m cliff
+// height), with total cell coastline exposure normalized across incident wet edges to yield ~1.35-1.60x headland
+// wave-refraction contrast instead of 8x multi-edge peninsula shaving.
 inline constexpr double coastalWaveSeawaterDensityKilogramsPerCubicMeter =
     columnHydrosphere::referenceSeawaterDensityKilogramsPerCubicMeter;
 inline constexpr double coastalWavePowerThresholdWattsPerMeter = 1'000.0;
 inline constexpr double coastalReferenceWavePowerWattsPerMeter = 25'000.0;
-inline constexpr double coastalReferenceCliffRetreatSpeedMetersPerSecond = 4.0e-3 / chronology::secondsPerJulianYear;
+inline constexpr double coastalReferenceCliffRetreatSpeedMetersPerSecond = 0.6e-3 / chronology::secondsPerJulianYear;
 inline constexpr double coastalMinimumWindwardIncidenceFactor = 0.15;
 inline constexpr double coastalDirectWindwardIncidenceGain = 0.85;
 inline constexpr double coastalShelfShoalingLowerDepthMeters = 5.0;
@@ -85,13 +89,14 @@ inline constexpr double coastalFabricWeaknessLowerBound = -0.5;
 inline constexpr double coastalFabricWeaknessUpperBound = 0.6;
 inline constexpr double coastalCratonicKeelResistanceScaleMeters = 100'000.0;
 inline constexpr double coastalCratonicKeelResistanceGain = 2.5;
-inline constexpr double coastalOpenExposureBaseFactor = 0.65;
-inline constexpr double coastalOpenExposureGain = 0.70;
-inline constexpr double coastalFreeboardDampingScaleMeters = 1'500.0;
-inline constexpr double coastalCliffSubsurfaceOffsetMeters = 500.0;
-inline constexpr double coastalMinimumCliffHeightMeters = 200.0;
-inline constexpr double coastalMaximumCliffHeightMeters = 4'000.0;
-inline constexpr double maximumCoastalDonorCrustFractionPerSubstep = 0.12;
+inline constexpr double coastalOpenExposureBaseFactor = 0.80;
+inline constexpr double coastalOpenExposureGain = 0.65;
+inline constexpr double coastalWaveBaseDepthMeters = 40.0;
+inline constexpr double coastalFreeboardDampingScaleMeters = 500.0;
+inline constexpr double coastalCliffSubsurfaceOffsetMeters = 40.0;
+inline constexpr double coastalMinimumCliffHeightMeters = 40.0;
+inline constexpr double coastalMaximumCliffHeightMeters = 400.0;
+inline constexpr double maximumCoastalDonorCrustFractionPerSubstep = 0.05;
 
 // Ferrario et al. (2014, Nature Communications 5, 3794; docs/credits.md) hydrodynamic coral-reef wave-power
 // attenuation across shallow reef crests and flats (0 < waterDepth <= 40 m): up to 80% wave-power reduction
