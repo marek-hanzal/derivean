@@ -182,12 +182,12 @@ inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double n
             std::clamp((nodeGeometricArea - concentrationLowerArea) * inverseConcentrationSpan, 0.0f, 1.0f);
         const float thalwegShare =
             normalizedConcentration * normalizedConcentration * (3.0f - 2.0f * normalizedConcentration);
-        const float mfdShare = 1.0f - thalwegShare;
+        const float multipleFlowDirectionShare = 1.0f - thalwegShare;
         if (thalwegShare > 0.0f) {
             effectiveArea[primaryReceiver] += thalwegShare * nodeEffectiveArea;
             geometricArea[primaryReceiver] += thalwegShare * nodeGeometricArea;
         }
-        if (!(mfdShare > 1.0e-5f)) {
+        if (!(multipleFlowDirectionShare > 1.0e-5f)) {
             continue;
         }
         const std::uint32_t rowIndex = nodeIndex / gridSide;
@@ -221,8 +221,8 @@ inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double n
         }
 
         if (weightSum > 0.0f) {
-            const float scaleEffective = (mfdShare * nodeEffectiveArea) / weightSum;
-            const float scaleGeometric = (mfdShare * nodeGeometricArea) / weightSum;
+            const float scaleEffective = (multipleFlowDirectionShare * nodeEffectiveArea) / weightSum;
+            const float scaleGeometric = (multipleFlowDirectionShare * nodeGeometricArea) / weightSum;
             for (std::uint32_t slot = 0U; slot < downslopeCount; ++slot) {
                 const float weight = downslopeWeights[slot];
                 const std::uint32_t neighborIndex = downslopeNeighbors[slot];
@@ -230,8 +230,8 @@ inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double n
                 geometricArea[neighborIndex] += weight * scaleGeometric;
             }
         } else {
-            effectiveArea[primaryReceiver] += mfdShare * nodeEffectiveArea;
-            geometricArea[primaryReceiver] += mfdShare * nodeGeometricArea;
+            effectiveArea[primaryReceiver] += multipleFlowDirectionShare * nodeEffectiveArea;
+            geometricArea[primaryReceiver] += multipleFlowDirectionShare * nodeGeometricArea;
         }
     }
 }

@@ -14,7 +14,7 @@ namespace derivean::engine::regionalLandscape {
 
 namespace detail {
 
-struct PriorityFloodMinHeapOrder {
+struct PriorityFloodMinimumHeapOrder {
     [[nodiscard]] bool operator()(const PriorityFloodHeapEntry& first,
                                   const PriorityFloodHeapEntry& second) const noexcept {
         if (first.elevationMeters != second.elevationMeters) {
@@ -46,7 +46,7 @@ inline void computePriorityFloodRouting(std::uint32_t gridSide, RegionalSolverWo
     floodOrder.clear();
     openHeap.clear();
     pitQueue.clear();
-    constexpr detail::PriorityFloodMinHeapOrder heapOrder{};
+    constexpr detail::PriorityFloodMinimumHeapOrder heapOrder{};
 
     for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
         const bool isRowBoundary = rowIndex == 0U || rowIndex + 1U == gridSide;

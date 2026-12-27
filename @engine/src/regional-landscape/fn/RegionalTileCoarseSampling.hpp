@@ -41,8 +41,8 @@ struct CoarseMacroNodeSample {
     float surfaceTemperatureKelvin = 288.0f;
     float liquidFraction = 0.0f;
     float solidCrustMask = 1.0f;
+    float dryLandRedistributionMask = 0.0f;
     float orogenicStructuralGate = 0.0f;
-    float scarpPolarityCrossStrike = 0.0f;
     float localRunoffWeight = 0.0f;
     float dryMassWastingWeight = 1.0f;
     float glacierWeight = 0.0f;
@@ -67,7 +67,6 @@ struct CoarseMacroNodeSample {
     float strikeWorldY = 0.0f;
     float strikeWorldZ = 0.0f;
     std::uint8_t hasActiveVolcanism = 0U;
-    std::uint8_t hasSubmergedOcean = 0U;
 };
 
 inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
@@ -142,6 +141,7 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                 wetBasin.valid ? std::max(fluvialCoastalLowstandDepthMeters * wetBasin.wetDomainWeight,
                                           glacialFjordLowstandDepthMeters * glacierWeight * wetBasin.wetDomainWeight)
                                : 0.0;
+            // Explicit numerical safety floor (3 km below local macro relief) for dry/inland planets lacking an ocean.
             double effectiveBaseLevelMeters = macroElevationMeters - 3'000.0;
             if (wetBasin.valid) {
                 effectiveBaseLevelMeters = isDeepOceanOutlet
@@ -180,6 +180,9 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
             const RegionalBaseLithologyProperties baseLithology = evaluateRegionalBaseLithology(processSample);
             const double coastalHeightAboveWater =
                 wetBasin.valid ? (macroElevationMeters - wetBasin.localWaterSurfaceElevationMeters) : 10'000.0;
+            const double dryLandRedistributionMask =
+                solidCrustMask * (isDeepOceanOutlet ? 0.0 : 1.0) *
+                (wetBasin.valid ? regionalSmoothStep(0.0, 40.0, coastalHeightAboveWater) : 1.0);
             const double smoothMacroGate =
                 solidCrustMask * (isDeepOceanOutlet ? 0.0 : 1.0) *
                 (wetBasin.valid
@@ -204,8 +207,8 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                 .surfaceTemperatureKelvin = static_cast<float>(surfaceTemperatureKelvin),
                 .liquidFraction = static_cast<float>(liquidFraction),
                 .solidCrustMask = static_cast<float>(solidCrustMask),
+                .dryLandRedistributionMask = static_cast<float>(dryLandRedistributionMask),
                 .orogenicStructuralGate = static_cast<float>(forcing.orogenicStructuralGate),
-                .scarpPolarityCrossStrike = processSample.scarpPolarityCrossStrike,
                 .localRunoffWeight = static_cast<float>(forcing.localRunoffWeight),
                 .dryMassWastingWeight = static_cast<float>(forcing.dryMassWastingWeight),
                 .glacierWeight = static_cast<float>(glacierWeight),
@@ -233,7 +236,6 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                                        surfaceExplorer::isConstructiveVolcanicReliefPotentiallyActive(processSample))
                                           ? std::uint8_t{1U}
                                           : std::uint8_t{0U},
-                .hasSubmergedOcean = isDeepOceanOutlet ? std::uint8_t{1U} : std::uint8_t{0U},
             };
         }
     }

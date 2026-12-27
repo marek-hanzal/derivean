@@ -134,10 +134,9 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     thread_local std::vector<double> threadLocalSmoothedThermalAnomaly;
     auto& smoothedThermalAnomaly = threadLocalSmoothedThermalAnomaly;
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
-        grid, *dualTopology, geometryScan.diabaticWindForcingTemperatureKelvin,
-        geometryScan.meanDiabaticWindForcingTemperatureKelvin, geometryScan.minimumDiabaticTemperatureKelvin,
-        geometryScan.maximumDiabaticTemperatureKelvin, zonalTemperatureProfile, smoothedThermalAnomaly,
-        activeWorkQueue);
+        grid, geometryScan.diabaticWindForcingTemperatureKelvin, geometryScan.meanDiabaticWindForcingTemperatureKelvin,
+        geometryScan.minimumDiabaticTemperatureKelvin, geometryScan.maximumDiabaticTemperatureKelvin,
+        zonalTemperatureProfile, smoothedThermalAnomaly, activeWorkQueue);
     const bool hasTemperatureContrast = (geometryScan.maximumTemperatureKelvin -
                                          geometryScan.minimumTemperatureKelvin) > thermalAnomalyMinimumSpanKelvin;
 

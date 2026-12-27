@@ -86,7 +86,7 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
 
                     // Thermal/magma-assisted plume weakening (Buck 2004, 2006; Buiter & Torsvik 2014) and overriding
                     // subduction back-arc softening: cold craton interiors retain full rigid stiffening while hot
-                    // sub-continental plumes (+30..+130 K) and active continental arc back-arcs soften cleanly.
+                    // sub-continental plumes (+80..+200 K) and active continental arc back-arcs soften cleanly.
                     const double meanMantleTemperatureKelvin =
                         0.5 * (columns.mantleTemperatureKelvin[first] + columns.mantleTemperatureKelvin[second]);
                     const double mantleExcessKelvin =

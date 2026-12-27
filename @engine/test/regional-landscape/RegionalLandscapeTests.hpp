@@ -7,9 +7,13 @@
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalDrainageGraph.hpp"
+#include "regional-landscape/fn/RegionalFastScapeStep.hpp"
 #include "regional-landscape/fn/RegionalHillslopeDiffusion.hpp"
 #include "regional-landscape/fn/RegionalPriorityFlood.hpp"
+#include "regional-landscape/fn/RegionalShellSiteCache.hpp"
+#include "regional-landscape/fn/RegionalStructuralFields.hpp"
 #include "regional-landscape/fn/RegionalTileBlendSet.hpp"
+#include "regional-landscape/fn/RegionalTileInitialization.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 #include "regional-landscape/schema/RegionalLandscapeQueryContext.hpp"
 #include "regional-landscape/schema/RegionalLandscapeSample.hpp"
@@ -30,6 +34,7 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <thread>
@@ -449,8 +454,8 @@ struct SyntheticRegionalPlanetFixture {
     probeDirections.reserve(96U);
     const std::uint32_t tilesPerFace = singleThreadCache.tilesPerCubeFace();
     const std::uint32_t seamTileIndex = tilesPerFace / 2U;
-    const double seamCoord = static_cast<double>(regionalTileApronCells);
-    const double midCoord = seamCoord + 0.5 * static_cast<double>(regionalTileCoreCells);
+    const double seamCoordinate = static_cast<double>(regionalTileApronCells);
+    const double midpointCoordinate = seamCoordinate + 0.5 * static_cast<double>(regionalTileCoreCells);
     for (std::uint32_t index = 0U; index < 96U; ++index) {
         const std::uint32_t probeColumn = index % 12U;
         const std::uint32_t probeRow = index / 12U;
@@ -459,7 +464,7 @@ struct SyntheticRegionalPlanetFixture {
         const glm::dvec3 baseDirection =
             (index % 3U == 0U)
                 ? regionalTileGridNodeToUnitDirection({0U, seamTileIndex, seamTileIndex}, tilesPerFace,
-                                                      seamCoord + offsetU, midCoord + offsetV)
+                                                      seamCoordinate + offsetU, midpointCoordinate + offsetV)
                 : offsetDirectionEastNorth(mountainProbe, earthRadiusMeters, offsetU * 1'200.0, offsetV * 1'200.0);
         probeDirections.push_back(baseDirection);
     }
@@ -511,12 +516,12 @@ struct SyntheticRegionalPlanetFixture {
     const auto queryContext = fixture.makeQueryContext(0.0);
     const std::uint32_t tilesPerFace = cache.tilesPerCubeFace();
     const std::uint32_t seamTileIndex = tilesPerFace / 2U;
-    const double seamCoord = static_cast<double>(regionalTileApronCells);
-    const double midCoord = seamCoord + 0.5 * static_cast<double>(regionalTileCoreCells);
+    const double seamCoordinate = static_cast<double>(regionalTileApronCells);
+    const double midpointCoordinate = seamCoordinate + 0.5 * static_cast<double>(regionalTileCoreCells);
 
     const std::array<std::pair<const char*, glm::dvec3>, 2U> seamCenters{{
-        {"tile-seam",
-         regionalTileGridNodeToUnitDirection({0U, seamTileIndex, seamTileIndex}, tilesPerFace, seamCoord, midCoord)},
+        {"tile-seam", regionalTileGridNodeToUnitDirection({0U, seamTileIndex, seamTileIndex}, tilesPerFace,
+                                                          seamCoordinate, midpointCoordinate)},
         {"cube-face-seam", glm::normalize(glm::dvec3{1.0, 1.0, 0.08})},
     }};
     for (const auto& [seamLabel, centerDirection] : seamCenters) {
@@ -634,39 +639,29 @@ struct SyntheticRegionalPlanetFixture {
                                                         .tilesPerCubeFace = tilesPerFace,
                                                     });
     const bool neighborIsRight = neighborTileKey.tileColumn > mountainTileKey.tileColumn;
-    const std::uint32_t leftSeamCol =
+    const std::uint32_t leftSeamColumn =
         neighborIsRight ? (regionalTileApronCells + regionalTileCoreCells) : regionalTileApronCells;
-    const std::uint32_t rightSeamCol =
+    const std::uint32_t rightSeamColumn =
         neighborIsRight ? regionalTileApronCells : (regionalTileApronCells + regionalTileCoreCells);
     double seamAbsoluteDifferenceSum = 0.0;
     double boundaryDeltaSum = 0.0;
     double interiorDeltaSum = 0.0;
     for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
          ++rowIndex) {
-        const float leftValue = mountainTile.nodes[rowIndex * regionalTileGridSide + leftSeamCol].elevationDeltaMeters;
+        const float leftValue =
+            mountainTile.nodes[rowIndex * regionalTileGridSide + leftSeamColumn].elevationDeltaMeters;
         const float rightValue =
-            neighborMountainTile.nodes[rowIndex * regionalTileGridSide + rightSeamCol].elevationDeltaMeters;
+            neighborMountainTile.nodes[rowIndex * regionalTileGridSide + rightSeamColumn].elevationDeltaMeters;
         seamAbsoluteDifferenceSum += std::abs(static_cast<double>(leftValue - rightValue));
         boundaryDeltaSum += static_cast<double>(leftValue);
         interiorDeltaSum += static_cast<double>(
             mountainTile.nodes[rowIndex * regionalTileGridSide + (regionalTileApronCells + regionalTileCoreCells / 2U)]
                 .elevationDeltaMeters);
     }
-    const double meanSeamDifferenceMeters = seamAbsoluteDifferenceSum / static_cast<double>(regionalTileCoreCells);
-    const double meanBoundaryOffsetMeters =
-        std::abs(boundaryDeltaSum - interiorDeltaSum) / static_cast<double>(regionalTileCoreCells);
-    std::printf("[regional-landscape] seamAgreement=%.1f m boundaryVsInterior=%.1f m\n", meanSeamDifferenceMeters,
-                meanBoundaryOffsetMeters);
-    if (!(meanSeamDifferenceMeters < 95.0) || !(meanBoundaryOffsetMeters < 100.0)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalLandscapeTests: tile-boundary pillow/seam mismatch "
-                     "(meanSeamDiff=%.1f m, boundaryVsInterior=%.1f m)\n",
-                     meanSeamDifferenceMeters, meanBoundaryOffsetMeters);
-        return false;
-    }
 
     double minimumMountainDelta = 1.0e9;
     double maximumMountainDelta = -1.0e9;
+    double coreDeltaSum = 0.0;
     double minimumFluvialIncision = 0.0;
     float maximumBedrockWeight = 0.0f;
     float maximumDrainageLog = 0.0f;
@@ -678,21 +673,50 @@ struct SyntheticRegionalPlanetFixture {
             const RegionalLandscapeNode& node = mountainTile.nodes[nodeIndex];
             minimumMountainDelta = std::min<double>(minimumMountainDelta, node.elevationDeltaMeters);
             maximumMountainDelta = std::max<double>(maximumMountainDelta, node.elevationDeltaMeters);
+            coreDeltaSum += static_cast<double>(node.elevationDeltaMeters);
             minimumFluvialIncision = std::min<double>(minimumFluvialIncision, node.fluvialIncisionDeltaMeters);
             maximumBedrockWeight =
                 std::max(maximumBedrockWeight, unpackRegionalUnitWeight(node.exposedBedrockWeightNormalized));
             maximumDrainageLog = std::max(maximumDrainageLog, node.drainageAreaLog);
         }
     }
+    const double interiorReliefMeters = maximumMountainDelta - minimumMountainDelta;
+    const double meanCoreDeltaMeters =
+        coreDeltaSum / static_cast<double>(regionalTileCoreCells * regionalTileCoreCells);
+    const double meanSeamDifferenceMeters = seamAbsoluteDifferenceSum / static_cast<double>(regionalTileCoreCells);
+    const double meanBoundaryOffsetMeters =
+        std::abs(boundaryDeltaSum - interiorDeltaSum) / static_cast<double>(regionalTileCoreCells);
+    std::printf("[regional-landscape] seamAgreement=%.1f m boundaryVsInterior=%.1f m relief=%.1f m coreMean=%.2f m\n",
+                meanSeamDifferenceMeters, meanBoundaryOffsetMeters, interiorReliefMeters, meanCoreDeltaMeters);
+    // Physically justified seam & pillow bounds: mean cross-seam mismatch strictly below 15% of interior relief
+    // (< 45 m across the 9.8 km blend zone => < 0.26 deg slope) and boundary offset strictly below 5% of interior
+    // relief.
+    if (!(meanSeamDifferenceMeters < 45.0) || !(meanSeamDifferenceMeters < 0.15 * interiorReliefMeters) ||
+        !(meanBoundaryOffsetMeters < 20.0) || !(meanBoundaryOffsetMeters < 0.05 * interiorReliefMeters)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: tile-boundary pillow/seam mismatch "
+                     "(meanSeamDiff=%.1f m, boundaryVsInterior=%.1f m, interiorRelief=%.1f m)\n",
+                     meanSeamDifferenceMeters, meanBoundaryOffsetMeters, interiorReliefMeters);
+        return false;
+    }
+    // Column-mean mass consistency: causal local zero-mean redistribution keeps interior mean delta near 0 m while
+    // raising interfluves above H_L6 and carving valleys below H_L6.
+    if (std::abs(meanCoreDeltaMeters) > 15.0 || !(maximumMountainDelta > 30.0) || !(minimumMountainDelta < -30.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: column-mean mass conservation failed "
+                     "(coreMean=%.2f m, minDelta=%.1f m, maxDelta=%.1f m)\n",
+                     meanCoreDeltaMeters, minimumMountainDelta, maximumMountainDelta);
+        return false;
+    }
     const double minimumTrunkLogArea =
         std::log10(25.0 * mountainTile.nodeSpacingMeters * mountainTile.nodeSpacingMeters);
-    if (!(maximumMountainDelta - minimumMountainDelta > 100.0) || !(minimumFluvialIncision < -20.0) ||
-        !(maximumBedrockWeight > 0.45f) || !(maximumDrainageLog > minimumTrunkLogArea)) {
+    if (!(interiorReliefMeters > 100.0) || !(minimumFluvialIncision < -20.0) || !(maximumBedrockWeight > 0.45f) ||
+        !(maximumDrainageLog > minimumTrunkLogArea)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalLandscapeTests: mountain morphology weak (relief=%.1f incision=%.1f "
                      "bedrock=%.3f maxDrainageLog=%.2f target=%.2f)\n",
-                     maximumMountainDelta - minimumMountainDelta, minimumFluvialIncision, maximumBedrockWeight,
-                     maximumDrainageLog, minimumTrunkLogArea);
+                     interiorReliefMeters, minimumFluvialIncision, maximumBedrockWeight, maximumDrainageLog,
+                     minimumTrunkLogArea);
         return false;
     }
 
@@ -947,6 +971,278 @@ struct SyntheticRegionalPlanetFixture {
     return true;
 }
 
+// 6. Closed-basin / crater non-inflation guard: flooded depression cells routed uphill over a spill rim must never
+// experience phantom upward bedrock lift during FastScape evolution when uplift is zero.
+[[nodiscard]] inline bool verifyClosedBasinNonInflation() {
+    using namespace regionalLandscape;
+    constexpr std::uint32_t basinGridSide = 32U;
+    constexpr std::uint32_t basinNodeCount = basinGridSide * basinGridSide;
+    constexpr double nodeSpacingMeters = 488.6;
+    RegionalSolverWorkspace basinWorkspace{};
+    basinWorkspace.ensureAllocated(basinNodeCount);
+
+    for (std::uint32_t rowIndex = 0U; rowIndex < basinGridSide; ++rowIndex) {
+        for (std::uint32_t columnIndex = 0U; columnIndex < basinGridSide; ++columnIndex) {
+            const std::uint32_t nodeIndex = rowIndex * basinGridSide + columnIndex;
+            const bool isEdge = rowIndex == 0U || rowIndex + 1U == basinGridSide || columnIndex == 0U ||
+                                columnIndex + 1U == basinGridSide;
+            const double deltaRow = static_cast<double>(rowIndex) - 16.0;
+            const double deltaColumn = static_cast<double>(columnIndex) - 16.0;
+            const double radialDistanceCells = std::hypot(deltaRow, deltaColumn);
+            const bool insideBowl = radialDistanceCells <= 6.0;
+            const float initialElevationMeters =
+                insideBowl ? static_cast<float>(100.0 + 20.0 * radialDistanceCells) : 240.0f;
+            basinWorkspace.physicalInputs[nodeIndex] = RegionalNodePhysicalInputs{
+                .macroElevationMeters = initialElevationMeters,
+                .effectiveBaseLevelMeters = -1'000.0f,
+                .solidCrustMask = 1.0f,
+                .localRunoffWeight = 2.0f,
+                .baseRockErodibilityPerYear = insideBowl ? 1.0e-4f : 0.0f,
+                .baseBedrockResistance = 0.5f,
+                .criticalSlopeGradient = static_cast<float>(bedrockCriticalHillslopeGradient),
+                .hillslopeDiffusivitySquareMetersPerYear = 0.0f,
+                .dryMassWastingWeight = 0.0f,
+                .tectonicUpliftRateMetersPerYear = 0.0f,
+                .isBoundaryOutlet = isEdge ? std::uint8_t{1U} : std::uint8_t{0U},
+                .hasSurfaceHydrosphere = 1U,
+            };
+            basinWorkspace.elevationMeters[nodeIndex] = initialElevationMeters;
+            basinWorkspace.sedimentAlluviumDepthMeters[nodeIndex] = 0.0f;
+            basinWorkspace.talusDepthMeters[nodeIndex] = 0.0f;
+            basinWorkspace.fluvialIncisionDeltaMeters[nodeIndex] = 0.0f;
+            basinWorkspace.glacialReliefDeltaMeters[nodeIndex] = 0.0f;
+            basinWorkspace.glacialTroughWeight[nodeIndex] = 0.0f;
+            basinWorkspace.dynamicBedrockResistance[nodeIndex] = 0.5f;
+        }
+    }
+
+    computePriorityFloodRouting(basinGridSide, basinWorkspace);
+    buildEightDirectionReceiverGraphAndTopologicalStack(basinGridSide, nodeSpacingMeters, basinWorkspace);
+    const std::vector<float> preStepElevations = basinWorkspace.elevationMeters;
+    const std::vector<float> preStepLakeDepths = basinWorkspace.lakeWaterDepthMeters;
+    std::uint32_t uphillFloodedNodeCount = 0U;
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < basinNodeCount; ++nodeIndex) {
+        const std::uint32_t receiverIndex = basinWorkspace.receiverNodeIndices[nodeIndex];
+        if (preStepLakeDepths[nodeIndex] > 0.0f && preStepElevations[receiverIndex] > preStepElevations[nodeIndex]) {
+            ++uphillFloodedNodeCount;
+        }
+    }
+    if (uphillFloodedNodeCount <= 20U) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: closed-basin fixture produced only %u uphill flooded cells\n",
+                     uphillFloodedNodeCount);
+        return false;
+    }
+
+    executeRegionalFastScapeEvolutionStep(basinGridSide, nodeSpacingMeters, evolutionStepDurationYears, 42U,
+                                          basinWorkspace);
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < basinNodeCount; ++nodeIndex) {
+        if (preStepLakeDepths[nodeIndex] > 0.0f &&
+            (basinWorkspace.elevationMeters[nodeIndex] > preStepElevations[nodeIndex] ||
+             basinWorkspace.fluvialIncisionDeltaMeters[nodeIndex] != 0.0f)) {
+            std::fprintf(stderr,
+                         "[FAIL] RegionalLandscapeTests: closed-basin flooded cell %u inflated "
+                         "(pre=%.4f post=%.4f fluvialDelta=%.4f)\n",
+                         nodeIndex, preStepElevations[nodeIndex], basinWorkspace.elevationMeters[nodeIndex],
+                         basinWorkspace.fluvialIncisionDeltaMeters[nodeIndex]);
+            return false;
+        }
+    }
+    return true;
+}
+
+// 7. Exact 3x3x3 shell-lattice continuity along an oblique 45-degree spherical transect crossing world planes
+// x = k * L, y = k * L, z = k * L for fault, fold, and igneous dike lattices.
+[[nodiscard]] inline bool verifyShellLatticeBoundaryContinuity() {
+    using namespace regionalLandscape;
+    constexpr double earthRadiusMeters = referenceEarthRadiusMeters;
+    constexpr double transectLengthMeters = 160'000.0;
+    constexpr double coarseStepMeters = 100.0;
+    constexpr double foldDipRadians = maximumFoldDipDegrees * (std::numbers::pi / 180.0);
+    const double foldAmplitudeMeters =
+        (foldStratigraphicWavelengthMeters / (2.0 * std::numbers::pi)) * std::tan(foldDipRadians);
+
+    const glm::dvec3 originUnit = glm::normalize(glm::dvec3{1.0, 1.0, 1.0});
+    const glm::dvec3 rawTangent{1.0, -0.7, -0.3};
+    const glm::dvec3 tangentUnit = glm::normalize(rawTangent - glm::dot(rawTangent, originUnit) * originUnit);
+    const auto worldPositionAtArc = [&](double arcMeters) noexcept -> glm::dvec3 {
+        const double angleRadians = arcMeters / earthRadiusMeters;
+        return earthRadiusMeters * (std::cos(angleRadians) * originUnit + std::sin(angleRadians) * tangentUnit);
+    };
+
+    glm::dvec3 minimumWorld{std::numeric_limits<double>::infinity()};
+    glm::dvec3 maximumWorld{-std::numeric_limits<double>::infinity()};
+    for (int sampleIndex = 0; sampleIndex <= 160; ++sampleIndex) {
+        const glm::dvec3 samplePosition = worldPositionAtArc(static_cast<double>(sampleIndex) * 1'000.0);
+        minimumWorld = glm::min(minimumWorld, samplePosition);
+        maximumWorld = glm::max(maximumWorld, samplePosition);
+    }
+    const glm::dvec3 paddingMeters{2'000.0, 2'000.0, 2'000.0};
+    minimumWorld -= paddingMeters;
+    maximumWorld += paddingMeters;
+
+    RegionalTileShellSiteCache faultCache{};
+    RegionalTileShellSiteCache foldCache{};
+    RegionalTileShellSiteCache dikeCache{};
+    constexpr std::uint64_t testSeed = 42U;
+    faultCache.build(minimumWorld, maximumWorld, faultLatticeSpacingMeters, earthRadiusMeters,
+                     testSeed ^ faultLatticeSeedSalt);
+    foldCache.build(minimumWorld, maximumWorld, foldHingeLatticeSpacingMeters, earthRadiusMeters,
+                    testSeed ^ foldLatticeSeedSalt);
+    dikeCache.build(minimumWorld, maximumWorld, igneousDikeLatticeSpacingMeters, earthRadiusMeters,
+                    testSeed ^ dikeLatticeSeedSalt);
+
+    const auto evaluateAtArc = [&](double arcMeters) noexcept -> RegionalStructuralEvaluation {
+        const glm::dvec3 worldPosition = worldPositionAtArc(arcMeters);
+        const glm::dvec3 unitDirection = glm::normalize(worldPosition);
+        glm::dvec3 eastUnit{1.0, 0.0, 0.0};
+        glm::dvec3 northUnit{0.0, 1.0, 0.0};
+        surfaceExplorer::detail::computeSphericalEastNorthAxes(unitDirection, eastUnit, northUnit);
+        return evaluateRegionalStructuralFields(worldPosition, northUnit, eastUnit, faultCache, foldCache, dikeCache,
+                                                0.85, 0.90, foldDipRadians, 0.95);
+    };
+
+    const std::array<std::pair<const char*, double>, 3U> lattices{{
+        {"fault", faultLatticeSpacingMeters},
+        {"fold", foldHingeLatticeSpacingMeters},
+        {"dike", igneousDikeLatticeSpacingMeters},
+    }};
+    for (const auto& [latticeLabel, spacingMeters] : lattices) {
+        std::array<std::uint32_t, 3U> axisCrossingCounts{0U, 0U, 0U};
+        glm::dvec3 previousWorld = worldPositionAtArc(0.0);
+        const int coarseStepCount = static_cast<int>(transectLengthMeters / coarseStepMeters);
+        for (int stepIndex = 1; stepIndex <= coarseStepCount; ++stepIndex) {
+            const double currentArcMeters = static_cast<double>(stepIndex) * coarseStepMeters;
+            const glm::dvec3 currentWorld = worldPositionAtArc(currentArcMeters);
+            for (int axisIndex = 0; axisIndex < 3; ++axisIndex) {
+                const auto previousCell =
+                    static_cast<std::int64_t>(std::floor(previousWorld[axisIndex] / spacingMeters));
+                const auto currentCell = static_cast<std::int64_t>(std::floor(currentWorld[axisIndex] / spacingMeters));
+                if (previousCell == currentCell) {
+                    continue;
+                }
+                double lowerArc = currentArcMeters - coarseStepMeters;
+                double upperArc = currentArcMeters;
+                for (int iteration = 0; iteration < 32; ++iteration) {
+                    const double middleArc = 0.5 * (lowerArc + upperArc);
+                    const auto middleCell =
+                        static_cast<std::int64_t>(std::floor(worldPositionAtArc(middleArc)[axisIndex] / spacingMeters));
+                    if (middleCell == previousCell) {
+                        lowerArc = middleArc;
+                    } else {
+                        upperArc = middleArc;
+                    }
+                }
+                const double crossingArc = 0.5 * (lowerArc + upperArc);
+                const RegionalStructuralEvaluation minusEvaluation = evaluateAtArc(crossingArc - 1.0);
+                const RegionalStructuralEvaluation centerEvaluation = evaluateAtArc(crossingArc);
+                const RegionalStructuralEvaluation plusEvaluation = evaluateAtArc(crossingArc + 1.0);
+                const RegionalStructuralEvaluation straddleMinus = evaluateAtArc(crossingArc - 1.0e-3);
+                const RegionalStructuralEvaluation straddlePlus = evaluateAtArc(crossingArc + 1.0e-3);
+
+                const double faultWeightJump =
+                    std::abs(plusEvaluation.faultFractureWeight - minusEvaluation.faultFractureWeight);
+                const double faultErodibilityJump =
+                    std::abs(plusEvaluation.faultErodibilityMultiplier - minusEvaluation.faultErodibilityMultiplier);
+                const double dikeJump =
+                    std::abs(plusEvaluation.igneousDikeMultiplier - minusEvaluation.igneousDikeMultiplier);
+                const double normalizedFoldJump = std::abs(plusEvaluation.stratigraphicTiltOffsetMeters -
+                                                           minusEvaluation.stratigraphicTiltOffsetMeters) /
+                                                  foldAmplitudeMeters;
+                const double foldSecondDifferenceMeters =
+                    std::abs(plusEvaluation.stratigraphicTiltOffsetMeters -
+                             2.0 * centerEvaluation.stratigraphicTiltOffsetMeters +
+                             minusEvaluation.stratigraphicTiltOffsetMeters);
+                const double foldStraddleMeters =
+                    std::abs(straddlePlus.stratigraphicTiltOffsetMeters - straddleMinus.stratigraphicTiltOffsetMeters);
+                if (faultWeightJump > 1.0e-2 || faultErodibilityJump > 1.0e-2 || dikeJump > 1.0e-2 ||
+                    normalizedFoldJump > 1.0e-2 || foldSecondDifferenceMeters > 1.0e-2 || foldStraddleMeters > 1.0e-2) {
+                    std::fprintf(stderr,
+                                 "[FAIL] RegionalLandscapeTests (%s axis %d @ %.1f m): lattice jump "
+                                 "(faultW=%.4e faultK=%.4e dike=%.4e foldNorm=%.4e foldD2=%.4e foldStraddle=%.4e)\n",
+                                 latticeLabel, axisIndex, crossingArc, faultWeightJump, faultErodibilityJump, dikeJump,
+                                 normalizedFoldJump, foldSecondDifferenceMeters, foldStraddleMeters);
+                    return false;
+                }
+                ++axisCrossingCounts[static_cast<std::size_t>(axisIndex)];
+            }
+            previousWorld = currentWorld;
+        }
+        if (axisCrossingCounts[0U] == 0U || axisCrossingCounts[1U] == 0U || axisCrossingCounts[2U] == 0U) {
+            std::fprintf(stderr,
+                         "[FAIL] RegionalLandscapeTests (%s): transect missed lattice plane crossings (%u,%u,%u)\n",
+                         latticeLabel, axisCrossingCounts[0U], axisCrossingCounts[1U], axisCrossingCounts[2U]);
+            return false;
+        }
+    }
+    return true;
+}
+
+// 8. Planet-seed-only initial elevation sensitivity: keeping PlanetColumns identical and changing planetSeed must
+// perturb initial elevation strictly within +-maximumInitialSymmetryBreakerMeters (<= 1.50 m peak-to-peak difference,
+// proving zero seeded Ricker relief stamps remain).
+[[nodiscard]] inline bool verifySeedOnlyInitialElevationSensitivity(const SyntheticRegionalPlanetFixture& wetFixture) {
+    using namespace regionalLandscape;
+    constexpr double earthRadiusMeters = referenceEarthRadiusMeters;
+    const auto wetContext = wetFixture.makeQueryContext(0.0);
+    const std::uint32_t tilesPerFace = computeRegionalTilesPerCubeFace(earthRadiusMeters);
+    const glm::dvec3 mountainCoreProbe = glm::normalize(glm::dvec3{1.0, 0.25, 0.0});
+    const RegionalTileBlendSet mountainTileBlend =
+        evaluateRegionalTileBlendSet(mountainCoreProbe, earthRadiusMeters, tilesPerFace);
+    const RegionalLandscapeTileKey mountainTileKey = mountainTileBlend.entries[0U].tileKey;
+    const double nodeSpacingMeters =
+        computeRegionalTileCenterNodeSpacingMeters(mountainTileKey, earthRadiusMeters, tilesPerFace);
+
+    RegionalSolverWorkspace firstWorkspace{};
+    RegionalSolverWorkspace secondWorkspace{};
+    firstWorkspace.ensureAllocated(regionalTileNodeCount);
+    secondWorkspace.ensureAllocated(regionalTileNodeCount);
+    RegionalStructuralSiteCaches firstCaches{};
+    RegionalStructuralSiteCaches secondCaches{};
+
+    const bool firstActive = initializeRegionalLandscapeTile(mountainTileKey,
+                                                             RegionalTileSolveInputs{
+                                                                 .grid = wetFixture.grid.get(),
+                                                                 .sourceColumns = wetFixture.columns.get(),
+                                                                 .queryContext = &wetContext,
+                                                                 .planetRadiusMeters = earthRadiusMeters,
+                                                                 .planetSeed = 42U,
+                                                                 .tilesPerCubeFace = tilesPerFace,
+                                                             },
+                                                             nodeSpacingMeters, firstWorkspace, firstCaches);
+    const bool secondActive = initializeRegionalLandscapeTile(mountainTileKey,
+                                                              RegionalTileSolveInputs{
+                                                                  .grid = wetFixture.grid.get(),
+                                                                  .sourceColumns = wetFixture.columns.get(),
+                                                                  .queryContext = &wetContext,
+                                                                  .planetRadiusMeters = earthRadiusMeters,
+                                                                  .planetSeed = 1'337U,
+                                                                  .tilesPerCubeFace = tilesPerFace,
+                                                              },
+                                                              nodeSpacingMeters, secondWorkspace, secondCaches);
+    if (!firstActive || !secondActive) {
+        std::fprintf(stderr, "[FAIL] RegionalLandscapeTests: seed-sensitivity mountain tile unexpectedly inactive\n");
+        return false;
+    }
+
+    double maximumInitialDifferenceMeters = 0.0;
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < regionalTileNodeCount; ++nodeIndex) {
+        const double differenceMeters = std::abs(static_cast<double>(firstWorkspace.elevationMeters[nodeIndex]) -
+                                                 static_cast<double>(secondWorkspace.elevationMeters[nodeIndex]));
+        maximumInitialDifferenceMeters = std::max(maximumInitialDifferenceMeters, differenceMeters);
+    }
+    const double maximumAllowedDifferenceMeters = 2.0 * maximumInitialSymmetryBreakerMeters + 1.0e-4;
+    if (!(maximumInitialDifferenceMeters <= maximumAllowedDifferenceMeters) ||
+        !(maximumInitialDifferenceMeters > 0.05)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalLandscapeTests: seed-only initial elevation delta out of bounds "
+                     "(maxDiff=%.4f m, limit=%.4f m)\n",
+                     maximumInitialDifferenceMeters, maximumAllowedDifferenceMeters);
+        return false;
+    }
+    return true;
+}
+
 } // namespace detail::regionalLandscapeTests
 
 [[nodiscard]] inline bool runRegionalLandscapeTests() {
@@ -954,7 +1250,16 @@ struct SyntheticRegionalPlanetFixture {
     if (!verifyCubeProjectionAndJacobianParity()) {
         return false;
     }
+    if (!verifyClosedBasinNonInflation()) {
+        return false;
+    }
+    if (!verifyShellLatticeBoundaryContinuity()) {
+        return false;
+    }
     const SyntheticRegionalPlanetFixture wetFixture = buildSyntheticRegionalPlanetFixture(false);
+    if (!verifySeedOnlyInitialElevationSensitivity(wetFixture)) {
+        return false;
+    }
     if (!verifyLatencyAndConcurrentBitwiseDeterminism(wetFixture)) {
         return false;
     }

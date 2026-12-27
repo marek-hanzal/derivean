@@ -62,7 +62,7 @@ inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 // 8-32 kbar metabasalt dehydration-melting and >= 12 kbar garnet/eclogitic restite regime) while relaxing 4x slower
 // (tau / 0.25 = 16 Myr) in intact shallow plate interiors so drifting hotspot chains persist across basins without
 // spawning spurious arc felsic differentiation. Model overriding-plate magmatic felsic ceilings saturate
-// hydrostatically with lateral continental backstop confinement: 22 km unconfined to 48 km continent-backed felsic
+// hydrostatically with lateral continental backstop confinement: 20 km unconfined to 36 km continent-backed felsic
 // (Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1 Andean Moho-depth arc trends); higher collisional roots delaminate
 // nonlinearly above 60 km (12 km scale; Kay & Kay 1993; Houseman & Molnar 1997) so 4-6 km alpine/Andean ranges live.
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;

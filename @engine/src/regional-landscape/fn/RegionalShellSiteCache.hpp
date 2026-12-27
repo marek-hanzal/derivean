@@ -62,13 +62,22 @@ namespace detail {
                                                                     double planetRadiusMeters,
                                                                     std::uint64_t seed) noexcept {
     const std::uint64_t cellHash = hashShellLatticeCell(cellX, cellY, cellZ, seed);
+    // Exact 3x3x3 shell-lattice containment: jitter in [0.25, 0.75] and shell half-thickness <= 0.45 * spacing
+    // ensure every unvisited +-2 cell projects >= (1.25 - 0.45) * spacing = 0.80 * spacing away.
     const glm::dvec3 rawPosition{
-        (static_cast<double>(cellX) + 0.15 + 0.70 * extractSixteenBitUnit(cellHash, 0U)) * spacingMeters,
-        (static_cast<double>(cellY) + 0.15 + 0.70 * extractSixteenBitUnit(cellHash, 16U)) * spacingMeters,
-        (static_cast<double>(cellZ) + 0.15 + 0.70 * extractSixteenBitUnit(cellHash, 32U)) * spacingMeters,
+        (static_cast<double>(cellX) + shellLatticeJitterMinimum +
+         shellLatticeJitterSpan * extractSixteenBitUnit(cellHash, 0U)) *
+            spacingMeters,
+        (static_cast<double>(cellY) + shellLatticeJitterMinimum +
+         shellLatticeJitterSpan * extractSixteenBitUnit(cellHash, 16U)) *
+            spacingMeters,
+        (static_cast<double>(cellZ) + shellLatticeJitterMinimum +
+         shellLatticeJitterSpan * extractSixteenBitUnit(cellHash, 32U)) *
+            spacingMeters,
     };
     const double radialLength = glm::length(rawPosition);
-    if (!(radialLength > 1.0) || std::abs(radialLength - planetRadiusMeters) > spacingMeters * 0.90) {
+    if (!(radialLength > 1.0) ||
+        std::abs(radialLength - planetRadiusMeters) > spacingMeters * shellLatticeHalfThicknessRatio) {
         return {};
     }
     return CachedShellLatticeSite{

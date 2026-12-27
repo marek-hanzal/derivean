@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -68,6 +69,9 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     double radiusMeters, std::int32_t westMeters, std::int32_t northMeters, std::uint32_t brickEdgeMeters,
     std::uint32_t& triangleHintInOut) noexcept {
     VolumetricHorizontalFootprintPlan plan{};
+    if (brickEdgeMeters == 0U) {
+        return plan;
+    }
     const double minimumEast = static_cast<double>(westMeters);
     const double edgeDouble = static_cast<double>(brickEdgeMeters);
     const double maximumEast = minimumEast + edgeDouble;
@@ -85,27 +89,51 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
 
     double minimumBedMeters = std::numeric_limits<double>::infinity();
     double maximumBedMeters = -std::numeric_limits<double>::infinity();
-    double maximumSlopeObserved = 0.0;
-    double maximumUndercutMarginMeters = 0.50;
-    double maximumOverhangMarginMeters = 0.50;
     const double voxelSpacingMeters = edgeDouble / static_cast<double>(volumetricBrickCellsPerSide);
     const double sculptingLevelOfDetailWeight = computeVolumetricLevelOfDetailSculptingWeight(brickEdgeMeters);
-    for (const glm::dvec2& probePoint : probePoints) {
-        const VolumetricTerrainColumnContext sample =
-            sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoint, triangleHintInOut,
-                                          voxelSpacingMeters, sculptingLevelOfDetailWeight);
+    std::array<VolumetricTerrainColumnContext, 5U> probeSamples{};
+    for (std::size_t probeIndex = 0U; probeIndex < probePoints.size(); ++probeIndex) {
+        VolumetricTerrainColumnContext& sample = probeSamples[probeIndex];
+        sample = sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoints[probeIndex],
+                                               triangleHintInOut, voxelSpacingMeters, sculptingLevelOfDetailWeight);
         plan.hasWater = plan.hasWater || sample.hasWater;
         plan.hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
         minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
         maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
-        maximumSlopeObserved = std::max(maximumSlopeObserved, sample.macroSlopeMagnitude);
+    }
+    if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
+        return plan;
+    }
+
+    const double northEdgeEastGradient =
+        (probeSamples[1U].solidBedElevationMeters - probeSamples[0U].solidBedElevationMeters) / edgeDouble;
+    const double southEdgeEastGradient =
+        (probeSamples[3U].solidBedElevationMeters - probeSamples[2U].solidBedElevationMeters) / edgeDouble;
+    const double westEdgeSouthGradient =
+        (probeSamples[2U].solidBedElevationMeters - probeSamples[0U].solidBedElevationMeters) / edgeDouble;
+    const double eastEdgeSouthGradient =
+        (probeSamples[3U].solidBedElevationMeters - probeSamples[1U].solidBedElevationMeters) / edgeDouble;
+    probeSamples[0U].macroGradientEast = northEdgeEastGradient;
+    probeSamples[0U].macroGradientSouth = westEdgeSouthGradient;
+    probeSamples[1U].macroGradientEast = northEdgeEastGradient;
+    probeSamples[1U].macroGradientSouth = eastEdgeSouthGradient;
+    probeSamples[2U].macroGradientEast = southEdgeEastGradient;
+    probeSamples[2U].macroGradientSouth = westEdgeSouthGradient;
+    probeSamples[3U].macroGradientEast = southEdgeEastGradient;
+    probeSamples[3U].macroGradientSouth = eastEdgeSouthGradient;
+    probeSamples[4U].macroGradientEast = 0.5 * (northEdgeEastGradient + southEdgeEastGradient);
+    probeSamples[4U].macroGradientSouth = 0.5 * (westEdgeSouthGradient + eastEdgeSouthGradient);
+
+    double maximumSlopeObserved = 0.0;
+    double maximumUndercutMarginMeters = 0.50;
+    double maximumOverhangMarginMeters = 0.50;
+    for (const VolumetricTerrainColumnContext& sample : probeSamples) {
+        maximumSlopeObserved = std::max({maximumSlopeObserved, sample.macroSlopeMagnitude,
+                                         std::hypot(sample.macroGradientEast, sample.macroGradientSouth)});
         const detail::VolumetricColumnVerticalExtents extents =
             detail::computeVolumetricColumnVerticalExtentsMeters(sample);
         maximumUndercutMarginMeters = std::max(maximumUndercutMarginMeters, extents.undercutMeters);
         maximumOverhangMarginMeters = std::max(maximumOverhangMarginMeters, extents.overhangAndCryosphereMeters);
-    }
-    if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
-        return plan;
     }
 
     // Pad conservatively for steep slopes and interior curvature between the 5 probe points so active bricks are

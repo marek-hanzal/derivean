@@ -6,6 +6,7 @@
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 #include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -20,7 +21,6 @@ namespace derivean::engine::regionalLandscape::detail {
 
 struct CoarseStructuralSample {
     float stratigraphicTiltOffsetMeters = 0.0f;
-    float initialStructuralReliefMeters = 0.0f;
     float faultErodibilityMultiplier = 1.0f;
     float faultFractureWeight = 0.0f;
     float igneousDikeMultiplier = 1.0f;
@@ -51,61 +51,71 @@ inline void sampleCoarseStructuralGrid(const RegionalTileTangentTable& tangentTa
             const float fractionU =
                 static_cast<float>(gridColumn - coarseColumn0 * coarseMacroGridStride) * (1.0f / coarseMacroGridStride);
 
-            const CoarseMacroNodeSample& c00 = coarseSamples[coarseRow0 * coarseMacroGridSide + coarseColumn0];
-            const CoarseMacroNodeSample& c10 = coarseSamples[coarseRow0 * coarseMacroGridSide + coarseColumn1];
-            const CoarseMacroNodeSample& c01 = coarseSamples[coarseRow1 * coarseMacroGridSide + coarseColumn0];
-            const CoarseMacroNodeSample& c11 = coarseSamples[coarseRow1 * coarseMacroGridSide + coarseColumn1];
+            const CoarseMacroNodeSample& macroCorner00 =
+                coarseSamples[coarseRow0 * coarseMacroGridSide + coarseColumn0];
+            const CoarseMacroNodeSample& macroCorner10 =
+                coarseSamples[coarseRow0 * coarseMacroGridSide + coarseColumn1];
+            const CoarseMacroNodeSample& macroCorner01 =
+                coarseSamples[coarseRow1 * coarseMacroGridSide + coarseColumn0];
+            const CoarseMacroNodeSample& macroCorner11 =
+                coarseSamples[coarseRow1 * coarseMacroGridSide + coarseColumn1];
 
             const double damageLevel =
-                bilinearField(c00.damageLevel, c10.damageLevel, c01.damageLevel, c11.damageLevel, fractionU, fractionV);
-            const double strikeCoherence = bilinearField(c00.strikeCoherence, c10.strikeCoherence, c01.strikeCoherence,
-                                                         c11.strikeCoherence, fractionU, fractionV);
-            const double foldDipRadians = bilinearField(c00.foldDipRadians, c10.foldDipRadians, c01.foldDipRadians,
-                                                        c11.foldDipRadians, fractionU, fractionV);
-            const double orogenicStructuralGate =
-                bilinearField(c00.orogenicStructuralGate, c10.orogenicStructuralGate, c01.orogenicStructuralGate,
-                              c11.orogenicStructuralGate, fractionU, fractionV);
+                bilinearField(macroCorner00.damageLevel, macroCorner10.damageLevel, macroCorner01.damageLevel,
+                              macroCorner11.damageLevel, fractionU, fractionV);
+            const double strikeCoherence =
+                bilinearField(macroCorner00.strikeCoherence, macroCorner10.strikeCoherence,
+                              macroCorner01.strikeCoherence, macroCorner11.strikeCoherence, fractionU, fractionV);
+            const double foldDipRadians =
+                bilinearField(macroCorner00.foldDipRadians, macroCorner10.foldDipRadians, macroCorner01.foldDipRadians,
+                              macroCorner11.foldDipRadians, fractionU, fractionV);
             const double volcanicRiftGate =
-                bilinearField(c00.volcanicRiftGate, c10.volcanicRiftGate, c01.volcanicRiftGate, c11.volcanicRiftGate,
-                              fractionU, fractionV);
+                bilinearField(macroCorner00.volcanicRiftGate, macroCorner10.volcanicRiftGate,
+                              macroCorner01.volcanicRiftGate, macroCorner11.volcanicRiftGate, fractionU, fractionV);
             if (!(damageLevel > 0.15 && strikeCoherence > 0.20) &&
-                !(foldDipRadians > 1.0e-3 && strikeCoherence > 0.15) && !(orogenicStructuralGate > 1.0e-4) &&
-                !(volcanicRiftGate > 0.05)) {
+                !(foldDipRadians > 1.0e-3 && strikeCoherence > 0.15) && !(volcanicRiftGate > 0.05)) {
                 structuralSamplesOut[structuralRow * structuralGridSide + structuralColumn] = CoarseStructuralSample{};
                 continue;
             }
             const glm::dvec3 unitDirection = tangentTable.unitDirectionAt(gridColumn, gridRow);
             const auto alignedSign = [&](const CoarseMacroNodeSample& corner) noexcept -> float {
-                const float alignment = c00.strikeWorldX * corner.strikeWorldX +
-                                        c00.strikeWorldY * corner.strikeWorldY + c00.strikeWorldZ * corner.strikeWorldZ;
+                const float alignment = macroCorner00.strikeWorldX * corner.strikeWorldX +
+                                        macroCorner00.strikeWorldY * corner.strikeWorldY +
+                                        macroCorner00.strikeWorldZ * corner.strikeWorldZ;
                 return alignment < 0.0f ? -1.0f : 1.0f;
             };
-            const float sign10 = alignedSign(c10);
-            const float sign01 = alignedSign(c01);
-            const float sign11 = alignedSign(c11);
+            const float sign10 = alignedSign(macroCorner10);
+            const float sign01 = alignedSign(macroCorner01);
+            const float sign11 = alignedSign(macroCorner11);
             const glm::dvec3 rawStrike{
-                bilinearField(c00.strikeWorldX, sign10 * c10.strikeWorldX, sign01 * c01.strikeWorldX,
-                              sign11 * c11.strikeWorldX, fractionU, fractionV),
-                bilinearField(c00.strikeWorldY, sign10 * c10.strikeWorldY, sign01 * c01.strikeWorldY,
-                              sign11 * c11.strikeWorldY, fractionU, fractionV),
-                bilinearField(c00.strikeWorldZ, sign10 * c10.strikeWorldZ, sign01 * c01.strikeWorldZ,
-                              sign11 * c11.strikeWorldZ, fractionU, fractionV),
+                bilinearField(macroCorner00.strikeWorldX, sign10 * macroCorner10.strikeWorldX,
+                              sign01 * macroCorner01.strikeWorldX, sign11 * macroCorner11.strikeWorldX, fractionU,
+                              fractionV),
+                bilinearField(macroCorner00.strikeWorldY, sign10 * macroCorner10.strikeWorldY,
+                              sign01 * macroCorner01.strikeWorldY, sign11 * macroCorner11.strikeWorldY, fractionU,
+                              fractionV),
+                bilinearField(macroCorner00.strikeWorldZ, sign10 * macroCorner10.strikeWorldZ,
+                              sign01 * macroCorner01.strikeWorldZ, sign11 * macroCorner11.strikeWorldZ, fractionU,
+                              fractionV),
             };
-            const double scarpPolarityCrossStrike = bilinearField(
-                c00.scarpPolarityCrossStrike, sign10 * c10.scarpPolarityCrossStrike,
-                sign01 * c01.scarpPolarityCrossStrike, sign11 * c11.scarpPolarityCrossStrike, fractionU, fractionV);
             const glm::dvec3 tangentStrike = rawStrike - glm::dot(rawStrike, unitDirection) * unitDirection;
             const double strikeLength = glm::length(tangentStrike);
-            const glm::dvec3 strikeUnit =
-                strikeLength > 1.0e-6 ? (tangentStrike / strikeLength) : tangentTable.faceBasis.axisU;
+            glm::dvec3 strikeUnit{};
+            if (strikeLength > 1.0e-6) {
+                strikeUnit = tangentStrike / strikeLength;
+            } else {
+                // Spherical tangent fallback guarantees face-invariant strike orientation across cube-face seams.
+                glm::dvec3 eastUnit{1.0, 0.0, 0.0};
+                glm::dvec3 northUnit{0.0, 1.0, 0.0};
+                surfaceExplorer::detail::computeSphericalEastNorthAxes(unitDirection, eastUnit, northUnit);
+                strikeUnit = eastUnit;
+            }
             const glm::dvec3 crossStrikeUnit = glm::normalize(glm::cross(strikeUnit, unitDirection));
             const RegionalStructuralEvaluation structural = evaluateRegionalStructuralFields(
                 unitDirection * radiusMeters, strikeUnit, crossStrikeUnit, siteCaches.faultCache, siteCaches.foldCache,
-                siteCaches.dikeCache, damageLevel, strikeCoherence, foldDipRadians, scarpPolarityCrossStrike,
-                orogenicStructuralGate, volcanicRiftGate);
+                siteCaches.dikeCache, damageLevel, strikeCoherence, foldDipRadians, volcanicRiftGate);
             structuralSamplesOut[structuralRow * structuralGridSide + structuralColumn] = CoarseStructuralSample{
                 .stratigraphicTiltOffsetMeters = static_cast<float>(structural.stratigraphicTiltOffsetMeters),
-                .initialStructuralReliefMeters = static_cast<float>(structural.initialStructuralReliefMeters),
                 .faultErodibilityMultiplier = static_cast<float>(structural.faultErodibilityMultiplier),
                 .faultFractureWeight = static_cast<float>(structural.faultFractureWeight),
                 .igneousDikeMultiplier = static_cast<float>(structural.igneousDikeMultiplier),
@@ -162,24 +172,30 @@ inline void sampleCoarseStructuralGrid(const RegionalTileTangentTable& tangentTa
     return sample.elevationDeltaMeters;
 }
 
+// Grid-discretization perimeter inflow boundary condition: maps authoritative L6 macro river discharge entering the
+// tile inner boundary ring into equivalent upstream cell-area scale (capped at 400 grid cells per boundary node).
 [[nodiscard]] inline float computePerimeterExternalInflowArea(
-    const RegionalTileTangentTable& tangentTable, const CoarseMacroNodeSample& c00, const CoarseMacroNodeSample& c10,
-    const CoarseMacroNodeSample& c01, const CoarseMacroNodeSample& c11, float macroFracU, float macroFracV,
-    std::uint32_t columnIndex, std::uint32_t rowIndex, const glm::dvec3& unitDirection,
-    double cellAreaSquareMeters) noexcept {
+    const RegionalTileTangentTable& tangentTable, const CoarseMacroNodeSample& macroCorner00,
+    const CoarseMacroNodeSample& macroCorner10, const CoarseMacroNodeSample& macroCorner01,
+    const CoarseMacroNodeSample& macroCorner11, float macroFractionU, float macroFractionV, std::uint32_t columnIndex,
+    std::uint32_t rowIndex, const glm::dvec3& unitDirection, double cellAreaSquareMeters) noexcept {
     const float discharge = bilinearField(
-        c00.runoffDischargeCubicMetersPerSecond, c10.runoffDischargeCubicMetersPerSecond,
-        c01.runoffDischargeCubicMetersPerSecond, c11.runoffDischargeCubicMetersPerSecond, macroFracU, macroFracV);
+        macroCorner00.runoffDischargeCubicMetersPerSecond, macroCorner10.runoffDischargeCubicMetersPerSecond,
+        macroCorner01.runoffDischargeCubicMetersPerSecond, macroCorner11.runoffDischargeCubicMetersPerSecond,
+        macroFractionU, macroFractionV);
     if (!(discharge > 1.0f)) {
         return 0.0f;
     }
     const glm::dvec3 flowWorld{
-        bilinearField(c00.downhillFlowWorldX, c10.downhillFlowWorldX, c01.downhillFlowWorldX, c11.downhillFlowWorldX,
-                      macroFracU, macroFracV),
-        bilinearField(c00.downhillFlowWorldY, c10.downhillFlowWorldY, c01.downhillFlowWorldY, c11.downhillFlowWorldY,
-                      macroFracU, macroFracV),
-        bilinearField(c00.downhillFlowWorldZ, c10.downhillFlowWorldZ, c01.downhillFlowWorldZ, c11.downhillFlowWorldZ,
-                      macroFracU, macroFracV),
+        bilinearField(macroCorner00.downhillFlowWorldX, macroCorner10.downhillFlowWorldX,
+                      macroCorner01.downhillFlowWorldX, macroCorner11.downhillFlowWorldX, macroFractionU,
+                      macroFractionV),
+        bilinearField(macroCorner00.downhillFlowWorldY, macroCorner10.downhillFlowWorldY,
+                      macroCorner01.downhillFlowWorldY, macroCorner11.downhillFlowWorldY, macroFractionU,
+                      macroFractionV),
+        bilinearField(macroCorner00.downhillFlowWorldZ, macroCorner10.downhillFlowWorldZ,
+                      macroCorner01.downhillFlowWorldZ, macroCorner11.downhillFlowWorldZ, macroFractionU,
+                      macroFractionV),
     };
     const double flowLength = glm::length(flowWorld);
     if (!(flowLength > 1.0e-6)) {

@@ -531,33 +531,61 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
 }
 
 void checkVolcanicEdificeHydrologicDecayAndDryPreservation(int& failures) {
-    // 1. Wet hydrologic Earth decays dormant volcanic edifice morphology exponentially on Karátson et al. (1999)
-    //    timescales (25 Myr felsic stratovolcanoes, 50 Myr mafic shields) with semigroup invariance and zero change
-    //    to conserved basalt/felsic masses.
+    // 1. Local continuous subaerial hydrologic decay (Karátson et al. 1999):
+    //    - Cell 0: subaerial humid cone (2.5e-8 m/s rainfall, dry land) decays exponentially on 25/50 Myr timescales
+    //      with semigroup invariance and zero change to conserved basalt/felsic masses.
+    //    - Cell 1: submerged seamount (3,000 m water depth, 2.5e-8 m/s rainfall) preserves exact 1,000.0 m edifice.
+    //    - Cell 2: hyper-arid subaerial desert cone (0.0 m/s rainfall) preserves exact 1,000.0 m edifice.
+    //    - Cell 3: shallow 2.5 m partially submerged cone tapers smoothly at exact half intensity (no binary jump).
     auto wetBuilt = rockCycle::buildBaseRockCyclePlanet(3U, 290.0, true);
     requireSimulationCondition(failures, wetBuilt.has_value(), "Wet volcanic decay test planet initializes");
     if (!wetBuilt) {
         return;
     }
     auto wetSingleStep = std::move(*wetBuilt);
-    wetSingleStep.felsicVolcanicEdificeThicknessMeters[0U] = 1'000.0;
-    wetSingleStep.maficVolcanicEdificeThicknessMeters[0U] = 1'000.0;
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    for (std::uint32_t cellIndex = 0U; cellIndex < 4U; ++cellIndex) {
+        wetSingleStep.felsicVolcanicEdificeThicknessMeters[cellIndex] = 1'000.0;
+        wetSingleStep.maficVolcanicEdificeThicknessMeters[cellIndex] = 1'000.0;
+    }
+    wetSingleStep.waterMassKilograms[0U] = 0.0;
+    wetSingleStep.waterMassKilograms[1U] = 3'000.0 * wetSingleStep.grid->cellAreasSquareMeters[1U] * waterDensity;
+    wetSingleStep.waterMassKilograms[2U] = 0.0;
+    wetSingleStep.waterMassKilograms[3U] = 2.5 * wetSingleStep.grid->cellAreasSquareMeters[3U] * waterDensity;
+
+    columnHydrosphere::HydrosphereErosionClimateContext localClimate{};
+    localClimate.grossPrecipitationMetersPerSecond.assign(wetSingleStep.columnCount(), 0.0);
+    localClimate.grossPrecipitationMetersPerSecond[0U] = 2.5e-8;
+    localClimate.grossPrecipitationMetersPerSecond[1U] = 2.5e-8;
+    localClimate.grossPrecipitationMetersPerSecond[2U] = 0.0;
+    localClimate.grossPrecipitationMetersPerSecond[3U] = 2.5e-8;
+    localClimate.valid = true;
+
     const double basaltMassBefore = wetSingleStep.basaltMassKilograms[0U];
     const double felsicMassBefore = wetSingleStep.felsicMassKilograms[0U];
     auto wetMultiStep = wetSingleStep;
     const double twentyFiveMillionYears = 25.0e6 * chronology::secondsPerJulianYear;
-    columnErosion::evolveColumnSedimentDiagenesis(wetSingleStep, twentyFiveMillionYears, false);
+    columnErosion::evolveColumnSedimentDiagenesis(wetSingleStep, twentyFiveMillionYears, false, nullptr, &localClimate);
     for (int step = 0; step < 5; ++step) {
-        columnErosion::evolveColumnSedimentDiagenesis(wetMultiStep, twentyFiveMillionYears / 5.0, false);
+        columnErosion::evolveColumnSedimentDiagenesis(wetMultiStep, twentyFiveMillionYears / 5.0, false, nullptr,
+                                                      &localClimate);
     }
     const double expectedFelsicAfterTwentyFiveMillionYears = 1'000.0 * std::exp(-1.0);
     const double expectedMaficAfterTwentyFiveMillionYears = 1'000.0 * std::exp(-0.5);
-    requireSimulationNear(failures, "Wet Earth felsic volcanic edifice decays with 25 Myr timescale",
+    const double expectedHalfSubmergedFelsic = 1'000.0 * std::exp(-0.5);
+    const double expectedHalfSubmergedMafic = 1'000.0 * std::exp(-0.25);
+    requireSimulationNear(failures, "Wet Earth subaerial felsic volcanic edifice decays with 25 Myr timescale",
                           wetSingleStep.felsicVolcanicEdificeThicknessMeters[0U],
                           expectedFelsicAfterTwentyFiveMillionYears, 1.0e-9, "m");
-    requireSimulationNear(failures, "Wet Earth mafic volcanic edifice decays with 50 Myr timescale",
+    requireSimulationNear(failures, "Wet Earth subaerial mafic volcanic edifice decays with 50 Myr timescale",
                           wetSingleStep.maficVolcanicEdificeThicknessMeters[0U],
                           expectedMaficAfterTwentyFiveMillionYears, 1.0e-9, "m");
+    requireSimulationNear(failures, "Partially submerged 2.5 m felsic edifice tapers smoothly at half intensity",
+                          wetSingleStep.felsicVolcanicEdificeThicknessMeters[3U], expectedHalfSubmergedFelsic, 1.0e-9,
+                          "m");
+    requireSimulationNear(failures, "Partially submerged 2.5 m mafic edifice tapers smoothly at half intensity",
+                          wetSingleStep.maficVolcanicEdificeThicknessMeters[3U], expectedHalfSubmergedMafic, 1.0e-9,
+                          "m");
     requireSimulationCondition(
         failures,
         std::abs(wetSingleStep.felsicVolcanicEdificeThicknessMeters[0U] -
@@ -565,15 +593,26 @@ void checkVolcanicEdificeHydrologicDecayAndDryPreservation(int& failures) {
             std::abs(wetSingleStep.maficVolcanicEdificeThicknessMeters[0U] -
                      wetMultiStep.maficVolcanicEdificeThicknessMeters[0U]) < 1.0e-11 &&
             wetSingleStep.basaltMassKilograms[0U] == basaltMassBefore &&
-            wetSingleStep.felsicMassKilograms[0U] == felsicMassBefore,
-        "Wet Earth volcanic edifice decay is semigroup-invariant and leaves conserved crustal masses untouched");
+            wetSingleStep.felsicMassKilograms[0U] == felsicMassBefore &&
+            wetSingleStep.felsicVolcanicEdificeThicknessMeters[1U] == 1'000.0 &&
+            wetSingleStep.maficVolcanicEdificeThicknessMeters[1U] == 1'000.0 &&
+            wetSingleStep.felsicVolcanicEdificeThicknessMeters[2U] == 1'000.0 &&
+            wetSingleStep.maficVolcanicEdificeThicknessMeters[2U] == 1'000.0,
+        "Local hydrologic edifice decay is semigroup-invariant, leaves crustal masses untouched, and preserves "
+        "submerged seamounts and hyper-arid desert cones at exact 1,000.0 m");
 
-    // Tiny residual edifice dust (< 1e-3 m) snaps cleanly to 0.0 over deep time.
-    columnErosion::evolveColumnSedimentDiagenesis(wetSingleStep, 500.0e6 * chronology::secondsPerJulianYear, false);
+    // Tiny residual edifice dust (< 1e-3 m) snaps cleanly to 0.0 over deep time while seamount & desert stay intact.
+    columnErosion::evolveColumnSedimentDiagenesis(wetSingleStep, 500.0e6 * chronology::secondsPerJulianYear, false,
+                                                  nullptr, &localClimate);
     requireSimulationCondition(failures,
                                wetSingleStep.felsicVolcanicEdificeThicknessMeters[0U] == 0.0 &&
-                                   wetSingleStep.maficVolcanicEdificeThicknessMeters[0U] < 1.0,
-                               "Deep-time wet volcanic edifice decay snaps sub-millimeter dust cleanly to zero");
+                                   wetSingleStep.maficVolcanicEdificeThicknessMeters[0U] < 1.0 &&
+                                   wetSingleStep.felsicVolcanicEdificeThicknessMeters[1U] == 1'000.0 &&
+                                   wetSingleStep.maficVolcanicEdificeThicknessMeters[1U] == 1'000.0 &&
+                                   wetSingleStep.felsicVolcanicEdificeThicknessMeters[2U] == 1'000.0 &&
+                                   wetSingleStep.maficVolcanicEdificeThicknessMeters[2U] == 1'000.0,
+                               "Deep-time local hydrologic decay snaps sub-millimeter subaerial dust cleanly to zero "
+                               "while keeping submerged seamounts and hyper-arid cones intact");
 
     // 2. Airless Moon (no atmosphere) preserves volcanic edifices with exact 0.0 decay.
     auto moonBuilt = rockCycle::buildBaseRockCyclePlanet(3U, 250.0, false);

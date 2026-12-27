@@ -40,7 +40,7 @@ struct alignas(16) RegionalLandscapeNode {
 
 static_assert(sizeof(RegionalLandscapeNode) == 48U);
 
-// Immutable cached solved regional tile (256x256 nodes = 192 core + 32-cell apron on each side).
+// Immutable cached solved regional tile (224x224 nodes = 160x160 core + 32-cell apron on each side).
 // When uniformZero is true, nodes remains empty to minimize memory across abyssal ocean and molten magma domains.
 struct RegionalLandscapeTileData {
     bool uniformZero = true;

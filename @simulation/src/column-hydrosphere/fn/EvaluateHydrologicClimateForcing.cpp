@@ -174,8 +174,11 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
                 if (!(columnWaterMass > 0.0)) {
                     continue;
                 }
-                world::accumulate(localSteadyWetVolumeRate, area * potentialRate);
                 const double workingDepthMeters = columnWaterMass / (area * waterDensity);
+                const double availableMoistureSupplyFlux =
+                    columnWaterMass / (area * atmosphericMoistureResidenceTimeSeconds);
+                const double evaporativeFlux = std::min(waterDensity * potentialRate, availableMoistureSupplyFlux);
+                world::accumulate(localSteadyWetVolumeRate, area * (evaporativeFlux / waterDensity));
                 const double rawFraction = -std::expm1(-(potentialRate * durationSeconds) / workingDepthMeters);
                 const double deepOceanCap = minimumDeepOceanTurnoverCapFraction +
                                             (1.0 - minimumDeepOceanTurnoverCapFraction) *
@@ -183,10 +186,8 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
                 const double evaporatedMass = columnWaterMass * std::min(rawFraction, deepOceanCap);
                 if (evaporatedMass > 0.0) {
                     routedColumnWaterMassOut[cellIndex] = std::max(0.0, columnWaterMass - evaporatedMass);
-                    // Feed the physical dt-invariant Clausius-Clapeyron evaporation flux [kg/(m^2*s)] into the
-                    // steady-state atmospheric moisture transport PDE so Deep-Time deepOceanCap does not bias moisture
-                    // sources by ocean trench depth and Day-Time jumps preserve continuous precipitable water [kg/m^2].
-                    evaporativeFluxData[cellIndex] = waterDensity * potentialRate;
+                    // Bound steady-state PDE moisture flux [kg/(m^2*s)] by 9-day available supply (Trenberth 1998).
+                    evaporativeFluxData[cellIndex] = evaporativeFlux;
                     world::accumulate(localEvaporatedMass, evaporatedMass);
                 }
             }

@@ -120,7 +120,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
     context.brittleDamage = std::clamp<double>(context.processPoint.brittleDamage, 0.0, 1.0);
-    context.macroSlopeMagnitude = std::max<double>(0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude));
+    context.macroSlopeMagnitude = std::max<double>({0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude),
+                                                    static_cast<double>(landform.combinedSlopeMagnitude)});
 
     const double aridClimate =
         simulation::math::evaluateSmoothStep(0.85, 2.20, static_cast<double>(context.processPoint.budykoAridityIndex));
@@ -128,11 +129,11 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
                                         0.75, 1.85, static_cast<double>(context.processPoint.budykoAridityIndex));
     context.stratigraphyContext = surfaceExplorer::detail::fluvial::buildSedimentaryStratigraphyContext(
         context.processPoint, context.macroSlopeMagnitude, context.brittleDamage, aridClimate, humidRatio);
-    const double polaritySign = context.processPoint.scarpPolarityCrossStrike < 0.0f ? -1.0 : 1.0;
+    const double signedScarpPolarity = std::clamp<double>(context.processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
     const double deformationTilt = 0.04 + 0.24 * context.brittleDamage +
                                    0.12 * static_cast<double>(context.regionalFaultFractureWeight) +
                                    0.14 * std::min(context.macroSlopeMagnitude, 1.0);
-    context.beddingDipRadians = polaritySign * std::clamp(deformationTilt, 0.02, 0.48);
+    context.beddingDipRadians = signedScarpPolarity * std::clamp(deformationTilt, 0.02, 0.48);
     const double competentShare =
         std::clamp(context.stratigraphyContext.sandstoneShare + context.stratigraphyContext.carbonateShare, 0.0, 1.0);
     context.rockResistanceScale = std::clamp(
@@ -192,7 +193,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const double foldEnvelope =
         tectonicDrive * (0.25 + 0.75 * context.stratigraphyContext.sedimentaryStratigraphyWeight);
     const detail::SphericalStrikeDipFoldOffsets structuralOffsets = detail::evaluateSphericalStrikeDipAndFoldOffsets(
-        directionUnit, radiusMeters, worldStrikeUnit, crossStrikeUnit, context.beddingDipRadians, polaritySign,
+        directionUnit, radiusMeters, worldStrikeUnit, crossStrikeUnit, context.beddingDipRadians, signedScarpPolarity,
         foldEnvelope, context.planetSeed);
     context.beddingDipOffsetMeters = structuralOffsets.beddingDipOffsetMeters;
     context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;

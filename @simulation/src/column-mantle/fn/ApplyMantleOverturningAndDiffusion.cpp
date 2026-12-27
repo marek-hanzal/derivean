@@ -33,8 +33,8 @@ bool applyMantleOverturningSourceSubstep(planetColumns::PlanetColumns& columns, 
                 const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
 
                 // Continental thermal blanketing (Gurnis 1988; Coltice et al. 2007; Rolf, Coltice & Tackley 2012):
-                // warms on the physical ~180 Myr whole-column timescale toward 2.2 * effectiveConvectionExcessKelvin
-                // (~115-140 K beneath thick supercontinents) without upperChannelEnergyFraction attenuation, while
+                // warms on the physical ~360 Myr whole-column timescale toward 1.65 * effectiveConvectionExcessKelvin
+                // (~85-110 K beneath thick supercontinents) without upperChannelEnergyFraction attenuation, while
                 // upper-channel overturning, slab cooling, and passive ridge upwelling scale by
                 // upperChannelEnergyFraction.
                 const double channelRateScale = context.upperChannelEnergyFraction;

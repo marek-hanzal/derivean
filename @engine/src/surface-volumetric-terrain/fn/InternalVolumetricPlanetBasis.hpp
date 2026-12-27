@@ -141,7 +141,7 @@ struct SphericalStrikeDipFoldOffsets {
 // branch-cut-free, 50 km + 37-degree chart-rebase invariance and exact 180-degree nematic-flip invariance.
 [[nodiscard]] inline SphericalStrikeDipFoldOffsets evaluateSphericalStrikeDipAndFoldOffsets(
     glm::dvec3 directionUnit, double radiusMeters, glm::dvec3 worldStrikeUnit, glm::dvec3 crossStrikeUnit,
-    double beddingDipRadians, double polaritySign, double foldEnvelope, std::uint64_t planetSeed) noexcept {
+    double beddingDipRadians, double signedScarpPolarity, double foldEnvelope, std::uint64_t planetSeed) noexcept {
     const double polarStrikeGate =
         simulation::math::evaluateSmoothStep(0.05, 0.20, std::hypot(directionUnit.x, directionUnit.z));
     if (polarStrikeGate <= 1.0e-8) {
@@ -187,7 +187,7 @@ struct SphericalStrikeDipFoldOffsets {
             const double primaryFold = std::cos(foldCrossWaveNumber * crossDistanceMeters) *
                                        (0.72 + 0.28 * std::cos(foldStrikeWaveNumber * strikeDistanceMeters));
             const double vergentOverfold =
-                polaritySign * 0.32 * std::sin(2.0 * foldCrossWaveNumber * crossDistanceMeters);
+                signedScarpPolarity * 0.32 * std::sin(2.0 * foldCrossWaveNumber * crossDistanceMeters);
             foldWaveSum += absoluteWeight * primaryFold + cubicSignedWeight * vergentOverfold;
         }
     }

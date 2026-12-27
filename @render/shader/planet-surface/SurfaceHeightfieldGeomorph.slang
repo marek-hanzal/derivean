@@ -129,7 +129,7 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         (gridCorner.x == cellsPerChunkSide && (finerEdges & 2u) != 0u) ||
         (gridCorner.y == 0 && (finerEdges & 4u) != 0u) ||
         (gridCorner.y == cellsPerChunkSide && (finerEdges & 8u) != 0u);
-    const bool morphEnabled = uniforms.reservedOutputPaddingZero > 0.5;
+    const bool morphEnabled = uniforms.enableHeightfieldGeomorphing > 0.5;
     const float2 observerChartMeters =
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
     const float morphFactor = onFinerEdgeBorder
@@ -186,7 +186,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
         // Only drop downward skirts on solid terrain: Pass-1 opaque water vertices on non-finer edges must never hang
         // sky-reflecting vertical curtains below waterline where adjacent Pass-2 refraction rays could sample them.
         const float solidSkirtMask = 1.0 - smoothstep(0.05, 0.20, output.liquidWaterAndGrainScale.x);
-        skirtDepthMeters = clamp(0.08 * chunkEdgeMeters, 0.06, 48.0) * solidSkirtMask;
+        skirtDepthMeters = clamp(0.10 * chunkEdgeMeters, 0.06, 160.0) * solidSkirtMask;
     }
     if (skirtDepthMeters <= 1.0e-4) {
         return;

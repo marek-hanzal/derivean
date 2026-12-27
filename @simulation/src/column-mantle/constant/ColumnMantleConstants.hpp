@@ -27,7 +27,7 @@ inline constexpr double stokesChannelFlowGeometricFactor = 96.0;
 
 // Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.60 (~1,734 km on Earth; Hager &
 // O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
-// diffusivity floor below (alpha_lin = 0.13), peaks at Earth-like degree l = 2..4 whole-mantle convection so major
+// diffusivity floor below (alpha_lin = 0.14), peaks at Earth-like degree l = 2..4 whole-mantle convection so major
 // continents remain coherent 3,000-6,000 km blocks while strictly damping short-wavelength l >= 8 popcorn foam.
 inline constexpr double wholeMantleSmoothingDepthRatio = 0.60;
 
@@ -49,7 +49,7 @@ inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity derived from credited forsterite EOS (k / (rho * c_p) ~= 1.01e-6 m^2/s) plus
 // Prandtl mixing-length convective eddy diffusivity (Tozer 1972; Turcotte & Schubert 2014):
-// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.13,
+// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.14,
 // linear stability peaks at Earth-like degree l = 2..4 superplumes while turning strictly negative for l >= 8 foam.
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond =
     thermodynamics::forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin /

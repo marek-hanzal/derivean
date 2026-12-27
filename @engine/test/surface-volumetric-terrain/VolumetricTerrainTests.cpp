@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
@@ -316,6 +317,59 @@ using namespace derivean::engine::test::volumetricFixtures;
     return passed;
 }
 
+[[nodiscard]] bool checkSteepCliffFootprintEnvelopeCoversColumnGrid() {
+    const auto explorer = makeMidLatitudeVolumetricExplorer();
+    const auto canyonPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                           .baseElevationMeters = 120.0,
+                                                                           .eastSlopeGradient = 1.0,
+                                                                           .coarseSiliciclasticMeters = 240.0f,
+                                                                           .fineSiliciclasticMeters = 160.0f,
+                                                                           .lithificationFraction = 0.90f,
+                                                                           .brittleDamage = 0.45f,
+                                                                       });
+    const std::size_t cellCount = canyonPlanet->grid->totalCellCount;
+    canyonPlanet->processFields.deformation.topographicGradientEast.assign(cellCount, 0.04f);
+    canyonPlanet->processFields.deformation.topographicGradientNorth.assign(cellCount, 0.0f);
+    canyonPlanet->processFields.cellTopographicReliefSlope.assign(cellCount, 0.04f);
+
+    bool allEdgesCovered = true;
+    std::int64_t fourMeterPlanSlabCount = 0;
+    std::int64_t fourMeterGridSlabCount = 0;
+    std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    for (const std::uint32_t brickEdgeMeters : {4U, 16U, 32U}) {
+        const VolumetricTerrainColumnGrid columnGrid =
+            sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, brickEdgeMeters);
+        const VolumetricTerrainElevationRange gridRange = computeActiveVolumetricBrickElevationRange(columnGrid);
+        const VolumetricHorizontalFootprintPlan footprintPlan = evaluateVolumetricHorizontalFootprintPlan(
+            explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, brickEdgeMeters, hint);
+        const auto edgeSigned = static_cast<std::int64_t>(brickEdgeMeters);
+        const std::int64_t planMinimumOrigin = footprintPlan.minimumSlabIndex * edgeSigned;
+        const std::int64_t planMaximumOrigin = footprintPlan.maximumSlabIndex * edgeSigned;
+        const bool edgeCovered =
+            footprintPlan.valid && gridRange.hasActiveBricks &&
+            planMinimumOrigin <= static_cast<std::int64_t>(gridRange.minimumBrickOriginElevationMeters) &&
+            planMaximumOrigin >= static_cast<std::int64_t>(gridRange.maximumBrickOriginElevationMeters);
+        if (!edgeCovered) {
+            std::fprintf(
+                stderr, "[FAIL] VolumetricFootprintPlan(edge=%u): plan=[%lld,%lld] m does not cover grid=[%d,%d] m\n",
+                brickEdgeMeters, static_cast<long long>(planMinimumOrigin), static_cast<long long>(planMaximumOrigin),
+                gridRange.minimumBrickOriginElevationMeters, gridRange.maximumBrickOriginElevationMeters);
+            allEdgesCovered = false;
+        }
+        if (brickEdgeMeters == 4U) {
+            fourMeterPlanSlabCount = footprintPlan.maximumSlabIndex - footprintPlan.minimumSlabIndex + 1;
+            fourMeterGridSlabCount = static_cast<std::int64_t>(gridRange.activeBrickCount);
+        }
+    }
+    const bool expandedForOverhangs = fourMeterPlanSlabCount >= fourMeterGridSlabCount && fourMeterPlanSlabCount >= 3;
+    const bool passed = allEdgesCovered && expandedForOverhangs;
+    std::printf("[volumetric-terrain] cliff-footprint-envelope edgesCovered=%d edge4Slabs=(plan=%lld,grid=%lld) "
+                "pass=%d\n",
+                allEdgesCovered ? 1 : 0, static_cast<long long>(fourMeterPlanSlabCount),
+                static_cast<long long>(fourMeterGridSlabCount), passed ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool checkSurfaceVolumetricTerrain() {
@@ -323,7 +377,9 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = checkSmoothClayHillAndLocalCracks() && allPassed;
     allPassed = checkSnowSheddingAndGlacierContinuity() && allPassed;
     allPassed = checkRegionalCanyonAndFaultCoupling() && allPassed;
+    allPassed = checkSteepCliffFootprintEnvelopeCoversColumnGrid() && allPassed;
     allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLevelOfDetailHandoff() && allPassed;
+    allPassed = volumetricInvariance::checkThreeDimensionalMeshNyquistAttenuation() && allPassed;
     allPassed = volumetricInvariance::checkChartRebaseInvariance() && allPassed;
     allPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() && allPassed;
     allPassed = volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation() && allPassed;

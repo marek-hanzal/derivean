@@ -1,5 +1,6 @@
 #pragma once
 
+#include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
@@ -11,7 +12,6 @@
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -87,12 +87,16 @@ inline void applyImpactCraterCatalogEvaluation(
                                           regionalImpactCraters, preLocatedVertices, preLocatedWeights);
 }
 
-[[nodiscard]] inline bool isDeepSubmergedAbyssalBed(const PlanetarySurfaceRelief& relief,
-                                                    const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                                    const std::array<double, 3U>& barycentricWeights,
-                                                    double bedElevationMeters) noexcept {
-    return isDeepSubmergedAbyssalHydrosphereBed(&relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
-                                                vertexCellIndices, barycentricWeights, bedElevationMeters);
+[[nodiscard]] inline double computeThreeDimensionalMeshRegionalFilterWidthMeters(double meshSpacingMeters) noexcept {
+    if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= 32.0) {
+        return 0.0;
+    }
+    if (meshSpacingMeters >= 1'024.0) {
+        return regionalLandscape::filterWidthAttenuationEndMeters;
+    }
+    const double octaveFraction = std::log2(meshSpacingMeters / 32.0) / 5.0;
+    return std::lerp(regionalLandscape::filterWidthAttenuationStartMeters,
+                     regionalLandscape::filterWidthAttenuationEndMeters, octaveFraction);
 }
 
 inline void applyPlanetaryCrustCratersAndHydrosphere(
@@ -103,11 +107,12 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
     UnifiedCrustalPointEvaluation& evaluationInOut,
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr) noexcept {
     const double macroBaseElevationMeters = evaluationInOut.elevationMeters;
+    const double temperatureKelvin = static_cast<double>(surfaceTemperatureKelvin);
+    glm::vec3* mutableAlbedo = elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb;
     const glm::dvec3 directionUnit{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     SurfaceProcessPointSample resolvedProcessSample{};
     bool hasResolvedProcessSample = false;
-    MultiscaleLandformEvaluation& landformEvaluation = evaluationInOut.landformEvaluation;
-    landformEvaluation = {};
+    MultiscaleLandformEvaluation& landformEvaluation = (evaluationInOut.landformEvaluation = {});
     if (relief.processFields.valid && vertexCellIndices != nullptr) {
         landformEvaluation = applyMultiscaleLandformRelief(
             MultiscaleLandformReliefInputs{
@@ -121,13 +126,12 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .surfaceDirectionUnit = directionUnit,
                 .planetRadiusMeters = relief.referenceRadiusMeters,
                 .planetSeed = relief.planetSeed,
-                .surfaceTemperatureKelvin = static_cast<double>(surfaceTemperatureKelvin),
+                .surfaceTemperatureKelvin = temperatureKelvin,
                 .cachedProcessCorners = cachedProcessCorners,
-                .cellDirections = relief.grid ? std::span<const core::Vector3Double>(relief.grid->cellDirections)
-                                              : std::span<const core::Vector3Double>{},
-                // 3D meshes need >= 4*h anti-aliasing against the 488 m regional grid: exact 1.0 through 8 km chunks
-                // (0..32 km), smooth rolloff at 16 km, and exact 0.0 for aliased >= 32 km horizon chunks.
-                .filterWidthMeters = 4.0 * filterWidthMeters,
+                .cellDirections =
+                    relief.grid ? std::span(relief.grid->cellDirections) : std::span<const core::Vector3Double>{},
+                // Smooth 5-octave Nyquist rolloff across 512 m..16 km chunks (1.0 <= 32 m, 0.0 >= 1,024 m).
+                .filterWidthMeters = computeThreeDimensionalMeshRegionalFilterWidthMeters(filterWidthMeters),
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
     }
@@ -137,28 +141,25 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 relief.cellOpticalProperties, *vertexCellIndices, barycentricWeights);
         }
         if (relief.processFields.valid) {
-            SurfaceProcessPointSample opticsProcessSample{};
-            const SurfaceProcessPointSample* activeProcessSample = nullptr;
-            if (hasResolvedProcessSample) {
-                activeProcessSample = &resolvedProcessSample;
-            } else if (cachedProcessCorners != nullptr) {
-                opticsProcessSample =
-                    interpolateSurfaceProcessCornerSamples(*cachedProcessCorners, barycentricWeights, false);
-                activeProcessSample = &opticsProcessSample;
+            SurfaceProcessPointSample opticsSample{};
+            const SurfaceProcessPointSample* activeSample = hasResolvedProcessSample ? &resolvedProcessSample : nullptr;
+            if (activeSample == nullptr && cachedProcessCorners != nullptr) {
+                opticsSample = interpolateSurfaceProcessCornerSamples(*cachedProcessCorners, barycentricWeights, false);
+                activeSample = &opticsSample;
             }
             applyGeologicalSurfaceOpticsOverlay(
                 relief.processFields, relief.cellPlasticDamages, relief.cellLiquidMassFractions, &relief.hydrosphere,
                 relief.hasAuthoritativeSurfaceWater, *vertexCellIndices, barycentricWeights, directionUnit,
                 relief.referenceRadiusMeters, relief.planetSeed, evaluationInOut.elevationMeters,
-                macroBaseElevationMeters, static_cast<double>(surfaceTemperatureKelvin), filterWidthMeters,
-                evaluationInOut.matteAlbedoRgb, &evaluationInOut.opticalProperties, activeProcessSample,
-                landformEvaluation.combinedSlopeMagnitude, landformEvaluation.applied ? &landformEvaluation : nullptr,
-                &evaluationInOut.layerStack);
+                macroBaseElevationMeters, temperatureKelvin, filterWidthMeters, evaluationInOut.matteAlbedoRgb,
+                &evaluationInOut.opticalProperties, activeSample, landformEvaluation.combinedSlopeMagnitude,
+                landformEvaluation.applied ? &landformEvaluation : nullptr, &evaluationInOut.layerStack);
         }
     }
     bool skipAbyssalBasaltCrust =
         relief.hasSolidifiedBasaltCrust && vertexCellIndices != nullptr &&
-        isDeepSubmergedAbyssalBed(relief, *vertexCellIndices, barycentricWeights, evaluationInOut.elevationMeters);
+        isDeepSubmergedAbyssalHydrosphereBed(&relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
+                                             *vertexCellIndices, barycentricWeights, evaluationInOut.elevationMeters);
     bool appliedCratersDuringProbe = false;
     if (skipAbyssalBasaltCrust && relief.hasImpactCraters &&
         (regionalImpactCraters == nullptr || !regionalImpactCraters->valid ||
@@ -168,7 +169,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
         applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, craterProbe, regionalImpactCraters,
                                            vertexCellIndices, &barycentricWeights, true);
         skipAbyssalBasaltCrust =
-            isDeepSubmergedAbyssalBed(relief, *vertexCellIndices, barycentricWeights, craterProbe.elevationMeters);
+            isDeepSubmergedAbyssalHydrosphereBed(&relief.hydrosphere, relief.hasAuthoritativeSurfaceWater,
+                                                 *vertexCellIndices, barycentricWeights, craterProbe.elevationMeters);
         if (skipAbyssalBasaltCrust) {
             evaluationInOut.elevationMeters = craterProbe.elevationMeters;
             appliedCratersDuringProbe = true;
@@ -178,9 +180,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
         const glm::vec3 preBasaltAlbedo = evaluationInOut.matteAlbedoRgb;
         applySolidifiedBasaltCrustOverlay(relief.cellSolidifiedBasaltCrustWeight, *vertexCellIndices,
                                           barycentricWeights, directionUnit, relief.referenceRadiusMeters,
-                                          relief.planetSeed, evaluationInOut.elevationMeters,
-                                          elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb, filterWidthMeters,
-                                          relief.cellLiquidMassFractions);
+                                          relief.planetSeed, evaluationInOut.elevationMeters, mutableAlbedo,
+                                          filterWidthMeters, relief.cellLiquidMassFractions);
         if (!elevationOnly) {
             evaluationInOut.layerStack = applySolidifiedBasaltOverlayToSurfaceMaterialLayerStack(
                 evaluationInOut.layerStack, relief.cellSolidifiedBasaltCrustWeight, *vertexCellIndices,
@@ -198,8 +199,7 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
     if (relief.hasAuthoritativeSurfaceWater && vertexCellIndices != nullptr) {
         applyOceanAndSeaIceSurfaceOverlay(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights, directionUnit, relief.referenceRadiusMeters,
-            relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin), evaluationInOut.elevationMeters,
-            elevationOnly ? nullptr : &evaluationInOut.matteAlbedoRgb, filterWidthMeters,
+            relief.planetSeed, temperatureKelvin, evaluationInOut.elevationMeters, mutableAlbedo, filterWidthMeters,
             &evaluationInOut.oceanSurfaceDecomposition, elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
     }
     if (!elevationOnly) {

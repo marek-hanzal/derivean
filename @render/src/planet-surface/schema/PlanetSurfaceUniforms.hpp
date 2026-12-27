@@ -25,8 +25,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 flashlightDirectionAndPower{};
     glm::vec4 flashlightConeAndReferenceDistance{};
     float cameraExposureScale = 0.94f;
-    float linearHdrOutput = 0.0f;           // > 0.5 selects linear HDR radiance output.
-    float reservedOutputPaddingZero = 0.0f; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
+    float linearHdrOutput = 0.0f; // > 0.5 selects linear HDR radiance output.
+    float enableHeightfieldGeomorphing =
+        0.0f; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
     float reservedOutputPaddingOne = 0.0f;
     // x: reference initial skin/bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin),
     // z: skin cooling gate start (kelvin), w: skin cooling gate end (kelvin).

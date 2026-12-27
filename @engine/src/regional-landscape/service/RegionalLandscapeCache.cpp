@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <exception>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,7 @@ struct RegionalLandscapeCache::Implementation {
     struct InFlightTileSolve {
         std::condition_variable completedCondition;
         std::shared_ptr<const RegionalLandscapeTileData> solvedTile;
+        std::exception_ptr failureException;
         bool completed = false;
     };
 
@@ -95,6 +97,9 @@ struct RegionalLandscapeCache::Implementation {
                 sharedInFlight->completedCondition.wait(lock, [&]() noexcept {
                     return sharedInFlight->completed;
                 });
+                if (sharedInFlight->failureException) {
+                    std::rethrow_exception(sharedInFlight->failureException);
+                }
                 return sharedInFlight->solvedTile ? sharedInFlight->solvedTile : sharedUniformZeroTile;
             }
             ++statistics.cacheMisses;
@@ -126,7 +131,7 @@ struct RegionalLandscapeCache::Implementation {
         } catch (...) {
             std::lock_guard<std::mutex> lock(cacheMutex);
             inFlightSolves.erase(tileKey);
-            ownedInFlight->solvedTile = sharedUniformZeroTile;
+            ownedInFlight->failureException = std::current_exception();
             ownedInFlight->completed = true;
             ownedInFlight->completedCondition.notify_all();
             throw;

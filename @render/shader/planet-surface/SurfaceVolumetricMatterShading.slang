@@ -122,12 +122,8 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float cryosphereIceShare = snowIceCover > 1.0e-4 ? saturate(glacialBlueIceWeight / snowIceCover) : 0.0;
     const float cryosphereMicroContrast = lerp(0.24, 0.32, cryosphereIceShare);
     const float microAlbedoAmplitude = lerp(mineralMicroContrast, cryosphereMicroContrast, snowIceCover);
-    const float weatheringDistanceFade = 1.0 - smoothstep(350.0, 1400.0, eyeDistanceMeters);
-    const float broadWeatheringModulation =
-        1.0 + (0.06 * detailFrame.macroPatchVariation + 0.04 * detailFrame.mediumPatchVariation) *
-                  (1.0 - snowIceCover) * weatheringDistanceFade;
     const float snowEdgeHighlight = 0.08 * blendedDetail.edgeWear * snowFirnWeight;
-    float3 shadedAlbedo = authoritativeAlbedo * broadWeatheringModulation *
+    float3 shadedAlbedo = authoritativeAlbedo *
                           (1.0 + microAlbedoAmplitude * (blendedDetail.albedoModulation - 0.5) + snowEdgeHighlight);
     if (vegetationTurfWeight > 0.05) {
         // Match heightfield foliage tuft shading: warm sunlit grass tips vs deeper shaded roots & organic patch hues.

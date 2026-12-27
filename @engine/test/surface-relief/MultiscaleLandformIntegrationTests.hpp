@@ -191,9 +191,8 @@ namespace derivean::engine::test {
                 const auto elevationOnlySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
                     flippedPlanetary, direction, hintElevationOnly, &elevationOnlyMeters, nullptr, nullptr, true,
                     &singleTriangle, 0.25);
-                static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(flippedPlanetary, direction,
-                                                                                  hintCoarse, &elevationCoarse, nullptr,
-                                                                                  nullptr, false, nullptr, 512.0));
+                static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(
+                    flippedPlanetary, direction, hintCoarse, &elevationCoarse, nullptr, nullptr, false, nullptr, 32.0));
                 if (std::abs(elevationFast - elevationDirect) > 1.0e-12 ||
                     std::abs(elevationOnlyMeters - elevationDirect) > 1.0e-12 ||
                     std::abs(elevationCoarse - elevationDirect) > 1.0e-12 ||

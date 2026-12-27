@@ -40,6 +40,8 @@ struct RegionalNodePhysicalInputs {
     float constructiveVolcanicDeltaMeters = 0.0f;
     float volcanicConeWeight = 0.0f;
     float volcanicCalderaWeight = 0.0f;
+    float tectonicUpliftRateMetersPerYear = 0.0f;
+    float dryLandRedistributionMask = 0.0f;
     std::uint8_t isBoundaryOutlet = 0U;
     std::uint8_t hasSurfaceHydrosphere = 0U;
     std::uint8_t hasSubmergedOceanBaseLevel = 0U;
@@ -50,6 +52,7 @@ struct RegionalNodePhysicalInputs {
 struct RegionalSolverWorkspace {
     std::vector<RegionalNodePhysicalInputs> physicalInputs;
     std::vector<float> elevationMeters;
+    std::vector<float> preIncisionElevationMeters;
     std::vector<float> routedElevationMeters;
     std::vector<float> lakeWaterDepthMeters;
     std::vector<float> effectiveDrainageAreaSquareMeters;
@@ -64,6 +67,8 @@ struct RegionalSolverWorkspace {
     std::vector<float> dynamicBedrockResistance;
     std::vector<float> diffusionDeltaBuffer;
     std::vector<float> diffusionTalusBuffer;
+    std::vector<double> redistributionWeightedDeltaBuffer;
+    std::vector<double> redistributionWeightBuffer;
     std::vector<std::uint32_t> receiverNodeIndices;
     std::vector<float> receiverDistanceMeters;
     std::vector<std::uint32_t> donorCounts;
@@ -84,6 +89,7 @@ struct RegionalSolverWorkspace {
         }
         physicalInputs.resize(nodeCount);
         elevationMeters.resize(nodeCount);
+        preIncisionElevationMeters.resize(nodeCount);
         routedElevationMeters.resize(nodeCount);
         lakeWaterDepthMeters.resize(nodeCount);
         effectiveDrainageAreaSquareMeters.resize(nodeCount);
@@ -98,6 +104,8 @@ struct RegionalSolverWorkspace {
         dynamicBedrockResistance.resize(nodeCount);
         diffusionDeltaBuffer.resize(nodeCount);
         diffusionTalusBuffer.resize(nodeCount);
+        redistributionWeightedDeltaBuffer.resize(nodeCount);
+        redistributionWeightBuffer.resize(nodeCount);
         receiverNodeIndices.resize(nodeCount);
         receiverDistanceMeters.resize(nodeCount);
         donorCounts.resize(nodeCount);

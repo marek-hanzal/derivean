@@ -76,7 +76,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
             surfaceResurfacingOut->cellStepErodedRockDepthMeters.clear();
             surfaceResurfacingOut->cellStepSedimentBurialMeters.clear();
         }
-        evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue);
+        evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue, &climateContext);
         return summary;
     }
 
@@ -171,7 +171,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         }
     }
 
-    evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue);
+    evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue, &climateContext);
     summary.transportedCrustMassKilograms =
         summary.fluvialTransportedCrustMassKilograms + summary.glacialTransportedCrustMassKilograms +
         summary.coastalTransportedCrustMassKilograms + summary.bioturbationTransportedSoilMassKilograms;

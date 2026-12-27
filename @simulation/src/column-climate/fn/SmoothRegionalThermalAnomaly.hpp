@@ -4,7 +4,6 @@
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/OrographicWindDeflectionHelpers.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
-#include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -194,9 +193,8 @@ struct WindTemperatureSpanChunk {
 // Computes the 1,800 km screened-Helmholtz smoothed regional thermal anomaly T* = (I - L^2 Laplacian)^-1 (T - T_zonal)
 // alongside the 19-node zonal mean profile. Leaves smoothedAnomalyOut zeroed when temperatures are zonally uniform.
 [[nodiscard]] inline bool computeSmoothedRegionalThermalAnomaly(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, const VoronoiDualEdgeTopology& dualTopology,
-    std::span<const double> surfaceTemperatureKelvin, double meanSurfaceTemperatureKelvin,
-    double minimumTemperatureKelvin, double maximumTemperatureKelvin,
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> surfaceTemperatureKelvin,
+    double meanSurfaceTemperatureKelvin, double minimumTemperatureKelvin, double maximumTemperatureKelvin,
     std::array<double, zonalTemperatureLatitudeNodeCount>& zonalProfileOut, std::vector<double>& smoothedAnomalyOut,
     core::WorkQueue* workQueue) {
     const std::size_t cellCount = grid.totalCellCount;
@@ -236,7 +234,6 @@ struct WindTemperatureSpanChunk {
         return false;
     }
 
-    static_cast<void>(dualTopology);
     // T* is a 1,800 km regional thermal anomaly (~10 K) driving a 30% Matsuno-Gill wind perturbation; 1e-6 relative
     // residual delivers ~2e-6 K accuracy (~1e-7 m/s wind precision) in 6 geometric V-cycle PCG iterations.
     static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(

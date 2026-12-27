@@ -14,10 +14,11 @@
 
 namespace derivean::engine::regionalLandscape {
 
-// Single coupled FastScape implicit n=1 stream-power dissection (driven by Freeman MFD drainage area over global 3D
-// tectonic/structural/volcanic relief) + Yuan/Davy-Lague alluvial deposition + Harbor glacial U-trough widening +
-// Roering nonlinear hillslope diffusion step in O(N) (Braun & Willett 2013; Freeman 1991; Yuan et al. 2019;
-// Harbor 1992; Roering et al. 1999; docs/credits.md).
+// Single coupled Braun & Willett (2013) / Whipple & Tucker (1999) lagged-receiver point-implicit stream-power step
+// z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) driven by Freeman (1991) MFD drainage area, paired with
+// Yuan et al. (2019) / Davy & Lague (2009) alluvial deposition, Harbor (1992) glacial U-trough abrasion, and Roering
+// et al. (1999) nonlinear hillslope diffusion in strict O(N) with exact 1-cell/step causal PDE domain of dependence
+// (docs/credits.md).
 inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double nodeSpacingMeters,
                                                   double stepDurationYears, std::uint64_t planetSeed,
                                                   RegionalSolverWorkspace& workspace) {
@@ -30,6 +31,7 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
     accumulateRegionalDrainageDischarge(gridSide, nodeSpacingMeters, workspace);
 
     auto& elevation = workspace.elevationMeters;
+    auto& preIncisionElevation = workspace.preIncisionElevationMeters;
     auto& routedElevation = workspace.routedElevationMeters;
     auto& erodedDepth = workspace.erodedDepthMeters;
     auto& sedimentFlux = workspace.sedimentFluxCubicMeters;
@@ -39,48 +41,73 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
     const auto& receiverDistances = workspace.receiverDistanceMeters;
     const auto& stack = workspace.topologicalStack;
 
+    // Snapshot pre-step elevations so every node reads receiverPreElevation = z_{r(i)}^n (exact 1-cell/step causal
+    // PDE).
+    std::copy(elevation.begin(), elevation.begin() + nodeCount, preIncisionElevation.begin());
     std::fill(erodedDepth.begin(), erodedDepth.begin() + nodeCount, 0.0f);
     std::fill(sedimentFlux.begin(), sedimentFlux.begin() + nodeCount, 0.0f);
 
-    // Forward pass (receivers before donors): exact closed-form implicit n = 1 stream-power incision (U = 0 inside
-    // tiles because constructive tectonic fold/fault/volcanic relief is global 3D world-space, preventing tile walls).
+    // Forward pass (receivers before donors): downward-only lagged-receiver point-implicit stream-power incision +
+    // authoritative tectonic rock uplift U_i.
     for (const std::uint32_t nodeIndex : stack) {
         const RegionalNodePhysicalInputs& nodeInputs = physicalInputs[nodeIndex];
+        const float preElevation = preIncisionElevation[nodeIndex];
         const RegionalDynamicRockProperties rock = evaluateRegionalDynamicErodibilityAndResistance(
-            nodeInputs, elevation[nodeIndex], alluviumDepth[nodeIndex], planetSeed);
+            nodeInputs, preElevation, alluviumDepth[nodeIndex], planetSeed);
         workspace.dynamicBedrockResistance[nodeIndex] = rock.bedrockResistance;
 
-        const std::uint32_t receiverIndex = receivers[nodeIndex];
-        if (receiverIndex == nodeIndex || !(nodeInputs.solidCrustMask > 0.0f)) {
+        if (!(nodeInputs.solidCrustMask > 0.0f)) {
             continue;
         }
+        const bool isFixedBaseLevelOutlet =
+            nodeInputs.isBoundaryOutlet != 0U ||
+            (nodeInputs.hasSubmergedOceanBaseLevel != 0U && preElevation <= nodeInputs.effectiveBaseLevelMeters);
+        if (isFixedBaseLevelOutlet) {
+            routedElevation[nodeIndex] = preElevation;
+            continue;
+        }
+
+        const float upliftMeters =
+            std::max(0.0f, nodeInputs.tectonicUpliftRateMetersPerYear) * stepDurationFloat * nodeInputs.solidCrustMask;
+        const float liftedElevation = preElevation + upliftMeters;
+        const std::uint32_t receiverIndex = receivers[nodeIndex];
+        const float receiverPreElevation = preIncisionElevation[receiverIndex];
+
+        // Strict downward-only & subaerial guard: closed depressions, submerged lake floors (lakeWaterDepth > 0), or
+        // crater floors routed uphill over a spill rim (preElevation <= receiverPreElevation) receive only uniform rock
+        // uplift with zero subaerial stream-power incision (preserving exact depression depth and zero phantom lift).
+        if (receiverIndex == nodeIndex || !(preElevation > receiverPreElevation) ||
+            workspace.lakeWaterDepthMeters[nodeIndex] > 0.0f) {
+            elevation[nodeIndex] = liftedElevation;
+            if (receiverIndex != nodeIndex) {
+                const float nextRoutedFloor =
+                    std::max(routedElevation[receiverIndex] + priorityFloodSpillSlopeIncrementMeters,
+                             std::nextafter(routedElevation[receiverIndex], std::numeric_limits<float>::infinity()));
+                routedElevation[nodeIndex] = std::max(liftedElevation, nextRoutedFloor);
+            } else {
+                routedElevation[nodeIndex] = liftedElevation;
+            }
+            continue;
+        }
+
         const float effectiveArea = workspace.effectiveDrainageAreaSquareMeters[nodeIndex];
-        // Montgomery & Dietrich (1988) channel-head threshold + Sklar & Dietrich (2001) alluvial sediment-cover
-        // saturation + causal celerity cap keeping the 6-step hyperbolic domain of dependence strictly inside the
-        // 22-cell apron margin (zero tile-boundary cliff or comb artifacts).
+        // Montgomery & Dietrich (1988) channel-head area threshold + pure Braun & Willett (2013) / Whipple & Tucker
+        // (1999) m = 0.5, n = 1 lagged-receiver stream power (natural single-step floor >= receiverPreElevation).
         const float channelExcessArea = std::max(
             0.0f, effectiveArea - static_cast<float>(channelInitiationAreaCellThreshold) * cellAreaSquareMeters);
-        const float saturationArea = static_cast<float>(saturatedIncisionDrainageAreaCells) * cellAreaSquareMeters;
-        const float saturatedArea = channelExcessArea > 0.0f
-                                        ? (channelExcessArea * saturationArea) / (channelExcessArea + saturationArea)
-                                        : 0.0f;
         const float glacialBoost = 1.0f + glacialBoostSpan * nodeInputs.glacierWeight;
-        const float rawImplicitCoefficient =
-            saturatedArea > 0.0f
-                ? (rock.erodibilityPerYear * glacialBoost * std::sqrt(saturatedArea) * stepDurationFloat) /
+        const float implicitCoefficient =
+            channelExcessArea > 0.0f
+                ? (rock.erodibilityPerYear * glacialBoost * std::sqrt(channelExcessArea) * stepDurationFloat) /
                       std::max(receiverDistances[nodeIndex], 1.0f)
                 : 0.0f;
-        const float implicitCoefficient =
-            std::min(rawImplicitCoefficient, static_cast<float>(maximumCausalImplicitStepCoefficient));
 
-        const float preIncisionElevation = elevation[nodeIndex];
-        const float receiverElevation = elevation[receiverIndex];
         const float solvedElevation =
-            (preIncisionElevation + implicitCoefficient * receiverElevation) / (1.0f + implicitCoefficient);
+            (liftedElevation + implicitCoefficient * receiverPreElevation) / (1.0f + implicitCoefficient);
         const float minimumFloorElevation =
-            std::min(elevation[nodeIndex], std::max(receiverElevation, nodeInputs.effectiveBaseLevelMeters));
-        const float updatedElevation = std::max(solvedElevation, minimumFloorElevation);
-        const float incisedDepthMeters = std::max(0.0f, preIncisionElevation - updatedElevation);
+            std::min(liftedElevation, std::max(receiverPreElevation, nodeInputs.effectiveBaseLevelMeters));
+        const float updatedElevation = std::min(liftedElevation, std::max(solvedElevation, minimumFloorElevation));
+        const float incisedDepthMeters = std::max(0.0f, liftedElevation - updatedElevation);
 
         elevation[nodeIndex] = updatedElevation;
         const float nextRoutedFloor =

@@ -16,8 +16,8 @@ namespace derivean::engine::regionalLandscape::detail {
 
 // Farin (1986, Computer Aided Geometric Design 3(2):83-127, DOI 10.1016/0167-8396(86)90016-6; docs/credits.md)
 // 9-parameter cubic Bernstein-Bezier Hermite triangle interpolation over L5/L6 cell elevations and tangent gradients.
-// Exact C^0 edge continuity across adjacent Delaunay triangles, exact quadratic reproduction, monotone-clamped against
-// overshoot, eliminating piecewise-linear Delaunay crease lines and polygonal plateau contours.
+// Exact C^0 edge continuity across adjacent Delaunay triangles, exact quadratic reproduction, and slope-clamped with
+// +-12% edge-tangent headroom to bound overshoot while preserving smooth inflection curvature across Delaunay edges.
 [[nodiscard]] inline double evaluateCubicHermiteMacroElevation(
     const std::array<double, 3U>& cornerElevationsMeters, const std::array<glm::dvec3, 3U>& cornerDirections,
     const std::array<surfaceExplorer::SurfaceProcessPointSample, 3U>& cornerProcessSamples,

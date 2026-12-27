@@ -4,6 +4,7 @@
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalDrainageGraph.hpp"
 #include "regional-landscape/fn/RegionalFastScapeStep.hpp"
+#include "regional-landscape/fn/RegionalMassConservation.hpp"
 #include "regional-landscape/fn/RegionalPriorityFlood.hpp"
 #include "regional-landscape/fn/RegionalTileInitialization.hpp"
 #include "regional-landscape/schema/RegionalSolverWorkspace.hpp"
@@ -75,18 +76,20 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
     }
 
     // Coupled deterministic physical landscape evolution:
-    // Priority-Flood -> Freeman MFD -> implicit FastScape stream-power -> alluvial deposition -> glacial U-trough ->
-    // Roering nonlinear hillslope diffusion.
+    // Every step runs Priority-Flood -> Freeman MFD -> lagged-receiver point-implicit FastScape stream-power +
+    // tectonic uplift -> alluvial deposition -> glacial U-trough abrasion -> Roering nonlinear hillslope diffusion.
     for (std::uint32_t stepIndex = 0U; stepIndex < landscapeEvolutionStepCount; ++stepIndex) {
-        if (stepIndex == 0U || stepIndex == 2U || stepIndex == 4U) {
-            computePriorityFloodRouting(regionalTileGridSide, workspace);
-        }
+        computePriorityFloodRouting(regionalTileGridSide, workspace);
         executeRegionalFastScapeEvolutionStep(regionalTileGridSide, nodeSpacingMeters, evolutionStepDurationYears,
                                               solveInputs.planetSeed, workspace);
     }
 
-    // Final Priority-Flood & Freeman MFD drainage pass synchronizes lakeWaterDepthMeters and drainageAreaLog with
-    // final elevation.
+    // Strictly causal local zero-mean mass-conserving redistribution (r = 10 cells) restores exact column-mean mass
+    // around authoritative H_L6 while preserving interfluves above H_L6 and incised valleys below H_L6.
+    applyCausalLocalMassConservingRedistribution(regionalTileGridSide, workspace);
+
+    // Final Priority-Flood & Freeman MFD drainage pass synchronizes lakeWaterDepthMeters and drainageAreaLog with the
+    // final redistributed elevation surface.
     computePriorityFloodRouting(regionalTileGridSide, workspace);
     buildEightDirectionReceiverGraphAndTopologicalStack(regionalTileGridSide, nodeSpacingMeters, workspace);
     accumulateRegionalDrainageDischarge(regionalTileGridSide, nodeSpacingMeters, workspace);
@@ -95,6 +98,7 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
     result.nodes.resize(regionalTileNodeCount);
     const float inverseDoubleSpacing = static_cast<float>(0.5 / std::max(nodeSpacingMeters, 1.0));
     const double cellAreaSquareMeters = nodeSpacingMeters * nodeSpacingMeters;
+    // Grid-discretization channel-rendering thresholds (14..180 cells for valley channels, 45..350 cells for trunks).
     const double channelAreaLogLower = std::log10(std::max(1.0, 14.0 * cellAreaSquareMeters));
     const double channelAreaLogUpper = std::log10(std::max(10.0, 180.0 * cellAreaSquareMeters));
     const double trunkAreaLogLower = std::log10(std::max(1.0, 45.0 * cellAreaSquareMeters));

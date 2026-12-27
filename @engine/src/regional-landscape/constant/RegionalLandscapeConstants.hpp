@@ -41,21 +41,26 @@ inline constexpr double moltenLiquidUpperFraction = 0.05;
 inline constexpr std::size_t defaultMaximumCachedActiveTiles = 384U;
 inline constexpr std::size_t maximumCachedUniformZeroTiles = 4'096U;
 
-// Implicit O(N) FastScape stream-power + Freeman (1991) MFD parameters (Braun & Willett 2013, Geomorphology
-// 180-181:170-179, DOI 10.1016/j.geomorph.2012.10.008; Freeman 1991, Computers & Geosciences 17(3):413-422,
-// DOI 10.1016/0098-3004(91)90048-I; Whipple & Tucker 1999, JGR Solid Earth 104(B8):17661-17674).
-// 6 steps x 80 kyr with causal celerity cap <= 1.35 cells/step strictly bounds the hyperbolic domain of dependence
-// inside the 22-cell apron margin outside the blend zone, eliminating tile-perimeter wall artifacts.
+// Lagged-receiver point-implicit O(N) FastScape stream-power + Freeman (1991) MFD parameters (Braun & Willett 2013,
+// Geomorphology 180-181:170-179, DOI 10.1016/j.geomorph.2012.10.008; Freeman 1991, Computers & Geosciences
+// 17(3):413-422, DOI 10.1016/0098-3004(91)90048-I; Whipple & Tucker 1999, JGR Solid Earth 104(B8):17661-17674).
+// Point-implicit lagged update z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) is unconditionally monotone
+// (z_{r(i)}^n <= z_i^{n+1} <= z_i^n + U_i * dt) with exact 1-cell/step causal PDE domain of dependence:
+// 6 lagged incision steps + 6 explicit 1-cell Roering diffusion substeps + 10-cell local zero-mean box radius = 22
+// cells, strictly inside the 22-cell apron margin outside the 10-cell seam blend zone.
 inline constexpr std::uint32_t landscapeEvolutionStepCount = 6U;
 inline constexpr std::uint32_t hillslopeDiffusionSubstepCount = 1U;
+inline constexpr std::uint32_t localMassRedistributionHalfWindowCells = 10U;
+static_assert(landscapeEvolutionStepCount * (1U + hillslopeDiffusionSubstepCount) +
+                  localMassRedistributionHalfWindowCells <=
+              regionalTileApronCells - regionalTileSeamBlendHalfCells);
 inline constexpr double streamPowerAreaExponent = 0.5;
 inline constexpr double streamPowerSlopeExponent = 1.0;
 inline constexpr double multipleFlowDirectionSlopeExponent = 1.25;
-inline constexpr double evolutionStepDurationYears = 80'000.0;
+inline constexpr double evolutionStepDurationYears = 100'000.0;
 inline constexpr double referenceBedrockErodibilityPerYear = 4.6e-6;
+inline constexpr double referenceOrogenicUpliftMetersPerYear = 1.5e-3; // 1.5 mm/yr active Alpine/Andean rock uplift
 inline constexpr double channelInitiationAreaCellThreshold = 1.4;
-inline constexpr double saturatedIncisionDrainageAreaCells = 48.0;
-inline constexpr double maximumCausalImplicitStepCoefficient = 1.35;
 inline constexpr double referencePrecipitationMetersPerSecond = 2.5e-8; // ~0.79 m/yr temperate continental baseline
 inline constexpr double maximumClimateRunoffMultiplier = 3.0;
 inline constexpr double minimumEffectiveSlopeGradient = 1.0e-4;
@@ -94,25 +99,39 @@ inline constexpr double talusProductionCriticalSlopeFraction = 0.72;
 // DOI 10.1016/j.cageo.2013.04.024).
 inline constexpr float priorityFloodSpillSlopeIncrementMeters = 1.0e-3f;
 
-// 3D differential lithology, global world-space doubly-plunging massifs, fault valleys & sparse igneous dikes.
-inline constexpr double faultLatticeSpacingMeters = 11'500.0;
-inline constexpr double faultSupportRadiusMeters = 14'500.0;
+// Exact 3x3x3 shell-lattice containment (matching GlacialAndVolcanicLandformConstants.hpp): jitter in [0.25, 0.75]
+// and shell half-thickness <= 0.45 * spacing ensure every unvisited +-2 site projects >= 0.80 * spacing away;
+// compact support <= 0.76 * spacing guarantees global C^2 continuity across all world lattice planes.
+inline constexpr double shellLatticeJitterMinimum = 0.25;
+inline constexpr double shellLatticeJitterSpan = 0.50;
+inline constexpr double shellLatticeHalfThicknessRatio = 0.45;
+inline constexpr double shellLatticeMaximumSupportRadiusRatio = 0.76;
+
+// 3D differential rock erodibility and stratigraphic bedding tilt (fault damage zones, folded strata, sparse hard
+// igneous dikes/necks) — zero seeded elevation stamps; all relief is carved by the physical landscape PDE solver.
+inline constexpr double faultLatticeSpacingMeters = 18'000.0;
+inline constexpr double faultSupportRadiusMeters = 13'500.0;
 inline constexpr double faultDamageHalfWidthMeters = 1'350.0;
-inline constexpr double faultAlongStrikeHalfLengthMeters = 13'000.0;
-inline constexpr double maximumFaultErodibilityMultiplier = 2.4;
-inline constexpr double maximumFaultTroughDepthMeters = 140.0;
-inline constexpr double foldHingeLatticeSpacingMeters = 24'000.0;
-inline constexpr double foldHingeSupportRadiusMeters = 28'000.0;
+inline constexpr double faultAlongStrikeHalfLengthMeters = 12'500.0;
+inline constexpr double maximumFaultErodibilityMultiplier = 2.2;
+static_assert(faultSupportRadiusMeters <= shellLatticeMaximumSupportRadiusRatio * faultLatticeSpacingMeters);
+static_assert(faultAlongStrikeHalfLengthMeters <= faultSupportRadiusMeters);
+
+inline constexpr double foldHingeLatticeSpacingMeters = 36'000.0;
+inline constexpr double foldHingeSupportRadiusMeters = 27'000.0;
 inline constexpr double foldStratigraphicWavelengthMeters = 13'000.0;
 inline constexpr double maximumFoldDipDegrees = 34.0;
-inline constexpr double maximumOrogenicFoldReliefMeters = 560.0;
-inline constexpr double maximumSecondarySpurReliefMeters = 300.0;
-inline constexpr double igneousDikeLatticeSpacingMeters = 19'000.0;
-inline constexpr double igneousDikeSupportRadiusMeters = 21'000.0;
+static_assert(foldHingeSupportRadiusMeters <= shellLatticeMaximumSupportRadiusRatio * foldHingeLatticeSpacingMeters);
+
+inline constexpr double igneousDikeLatticeSpacingMeters = 26'000.0;
+inline constexpr double igneousDikeSupportRadiusMeters = 19'500.0;
+inline constexpr double igneousDikeAlongStrikeHalfLengthMeters = 14'000.0;
 inline constexpr double igneousDikeHalfWidthMeters = 750.0;
 inline constexpr double igneousNeckRadiusMeters = 1'150.0;
-inline constexpr double igneousIntrusionErodibilityMultiplier = 0.40;
-inline constexpr double maximumIgneousDikeReliefMeters = 105.0;
+inline constexpr double igneousIntrusionErodibilityMultiplier = 0.45;
+static_assert(igneousDikeSupportRadiusMeters <=
+              shellLatticeMaximumSupportRadiusRatio * igneousDikeLatticeSpacingMeters);
+static_assert(igneousDikeAlongStrikeHalfLengthMeters <= igneousDikeSupportRadiusMeters);
 inline constexpr double maximumVegetationErodibilityReduction = 0.42;
 
 // Tiny deterministic world-space 3D initial symmetry-breaking seed (strictly <= 0.80 m, gated to active terrain only).
