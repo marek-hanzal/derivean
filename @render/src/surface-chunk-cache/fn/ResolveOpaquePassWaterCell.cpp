@@ -55,7 +55,10 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
         .solidBedElevationMeters = solidBedElevationMeters,
         .stillWaterReferenceElevationMeters = stillWaterReferenceElevationMeters,
         .liquidWaterElevationMeters = liquidWaterElevationMeters,
-        .waterDepthMeters = decomposition.hasWater ? std::max(0.0, decomposition.effectiveWaterDepthMeters) : 0.0,
+        .waterDepthMeters = decomposition.hasWater
+                                ? std::max(std::max(0.0, decomposition.effectiveWaterDepthMeters),
+                                           std::max(0.0, liquidWaterElevationMeters - solidBedElevationMeters))
+                                : 0.0,
         .seaIceFreeboardDeltaMeters =
             decomposition.hasWater ? std::max(0.0, decomposition.seaIceFreeboardDeltaMeters) : 0.0,
         .seaIceDraftMeters = decomposition.hasWater ? std::max(0.0, decomposition.seaIceDraftMeters) : 0.0,

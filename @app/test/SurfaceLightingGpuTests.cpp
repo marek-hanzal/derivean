@@ -680,7 +680,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f &&
         airlessCalmFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f;
 
-    // 4. Verify <= 32 m foreground translucent water chunks include downward -70 m seabed padding for culling bounds.
+    // 4. Verify <= 32 m foreground translucent water chunks and 64 m underwater closing-skirt chunks cover -72 m.
     std::uint32_t cullingHint = invalidDelaunayTriangleHint;
     const auto fineWaterChunkBounds =
         computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 4, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
@@ -688,8 +688,12 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto mediumWaterChunkBounds =
         computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 32, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
                                         oceanPlanetary.get(), &explorer, cullingHint);
-    const bool translucentWaterCullingBoundsValid =
-        fineWaterChunkBounds.minimumElevationMeters <= -70.0 && mediumWaterChunkBounds.minimumElevationMeters <= -70.0;
+    const auto closingSkirtWaterChunkBounds =
+        computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 64, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
+                                        oceanPlanetary.get(), &explorer, cullingHint);
+    const bool translucentWaterCullingBoundsValid = fineWaterChunkBounds.minimumElevationMeters <= -72.0 &&
+                                                    mediumWaterChunkBounds.minimumElevationMeters <= -72.0 &&
+                                                    closingSkirtWaterChunkBounds.minimumElevationMeters <= -72.0;
 
     std::printf("[surface-lighting] lunar-and-coastal crescentRatio=%.4f(exp=%.4f) "
                 "eclipseAtm=(%.3f,%.3f,%.3f) eclipseAirless=(%.3f,%.3f,%.3f) "

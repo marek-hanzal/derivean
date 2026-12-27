@@ -25,7 +25,6 @@ namespace derivean::application {
     // 3D surface rendering always uses physical solar, lunar, and atmospheric optics; frame.view.daylight
     // controls only orbital/flat-map solar vs. flat inspection lighting.
     const render::world::PlanetSurfaceDrawOptions options{
-        .waterRenderingVisible = frame.surface.waterRenderingVisible,
         .allowProgressiveChunkStreaming = true,
         .allowStaggeredClipmapReset = !landingGenerationChanged,
         .flashlightMode = frame.surface.flashlightMode,

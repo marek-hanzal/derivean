@@ -117,7 +117,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
 
     // Strictly preserve authoritative per-vertex mineralogy albedo & iron-oxide strata bands with bounded micro-contrast
     // aligned to SurfacePhysicalLayerStack so the 1,536 m volumetric-to-heightfield handoff has zero brightness step.
-    const float3 authoritativeAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.015), float3(0.96));
+    const float3 authoritativeAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.0015), float3(0.96));
     const float mineralMicroContrast = lerp(0.70, 0.45, vegetationTurfWeight);
     const float cryosphereIceShare = snowIceCover > 1.0e-4 ? saturate(glacialBlueIceWeight / snowIceCover) : 0.0;
     const float cryosphereMicroContrast = lerp(0.24, 0.32, cryosphereIceShare);
@@ -137,7 +137,9 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     if (mineralRockWeight > 0.05) {
         const float fractureEdgeWear = blendedDetail.edgeWear * mineralRockWeight * (1.0 - snowIceCover);
         const float edgeWearStrength = lerp(0.22, 0.36, saturate(talusWeight / mineralRockWeight));
-        shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.28, float3(0.17, 0.165, 0.16)),
+        const float dryEdgeFloorWeight = smoothstep(
+            0.028, 0.050, max(authoritativeAlbedo.r, max(authoritativeAlbedo.g, authoritativeAlbedo.b)));
+        shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.28, float3(0.17, 0.165, 0.16) * dryEdgeFloorWeight),
                             fractureEdgeWear * edgeWearStrength);
     }
 

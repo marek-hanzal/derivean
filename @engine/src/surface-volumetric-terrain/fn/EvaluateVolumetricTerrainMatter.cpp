@@ -55,6 +55,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         return sample;
     }
 
+    if (column.hasWater && !column.consolidatedSeaIce) {
+        return sample;
+    }
+
     const double upwardNormal = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
     const bool aboveSnowRepose = upwardNormal >= volumetricSnowReposeMinimumUpwardNormal;
 

@@ -181,7 +181,9 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
     }
     float skirtDepthMeters = 0.0;
     if (isUnderwaterClosingSkirt) {
-        skirtDepthMeters = clamp(0.18 * chunkEdgeMeters, 4.0, 14.0);
+        // Seal the full -64 m Pass-1 seabed clamp (+8 m quantization/wave margin) so grazing views at 32 m <-> 64 m
+        // never expose an open void window behind Pass-2 translucent water.
+        skirtDepthMeters = 72.0;
     } else {
         // Only drop downward skirts on solid terrain: Pass-1 opaque water vertices on non-finer edges must never hang
         // sky-reflecting vertical curtains below waterline where adjacent Pass-2 refraction rays could sample them.

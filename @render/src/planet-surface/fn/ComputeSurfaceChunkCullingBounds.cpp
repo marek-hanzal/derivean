@@ -153,12 +153,13 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         }
         const double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum));
         // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit
-        // submerged sea-ice keels; add +6.0 m padding (70.0 m total) to cover maximum sea-ice freeboard plus the 8 m
-        // abyssal quantization half-step so grazing views from sea-ice floes never frustum-cull them.
+        // submerged sea-ice keels, while 64 m Pass 1 water chunks drop a 72 m underwater closing skirt along the
+        // 32 m <-> 64 m boundary. Cover both with 72.0 m downward padding so grazing/steep views never frustum-cull
+        // submerged seabeds or closing skirts.
         const double translucentSeabedPadding =
             (planetary->hasAuthoritativeSurfaceWater &&
-             static_cast<float>(chunk.edgeMeters) <= maximumTranslucentWaterChunkMeters)
-                ? (maximumOpaqueSeabedDepthBelowWaterMeters + 6.0)
+             static_cast<float>(chunk.edgeMeters) <= 2.0f * maximumTranslucentWaterChunkMeters)
+                ? (maximumOpaqueSeabedDepthBelowWaterMeters + 8.0)
                 : 0.0;
         const double downwardVerticalMargin = std::max(verticalMargin, translucentSeabedPadding);
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - downwardVerticalMargin);

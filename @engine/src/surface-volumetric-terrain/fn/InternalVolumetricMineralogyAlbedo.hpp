@@ -70,13 +70,22 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                                                  double fractureCarveWeight,
                                                                  double horizontalSlope) noexcept {
     using namespace surfaceExplorer;
-    glm::vec3 substrate = column.layerStack.mineralSubstrateAlbedoRgb;
+    const bool isSubmergedSeabed = column.hasWater && !column.consolidatedSeaIce;
+    glm::vec3 substrate = isSubmergedSeabed ? column.matteAlbedoRgb : column.layerStack.mineralSubstrateAlbedoRgb;
     if (glm::dot(substrate, substrate) < 1.0e-6f) {
         substrate = column.matteAlbedoRgb;
     }
+    const float solidSeabedVisibility =
+        isSubmergedSeabed
+            ? static_cast<float>(1.0 - simulation::math::evaluateSmoothStep(
+                                           volumetricAbyssalSeabedBlendStartDepthMeters,
+                                           volumetricOpaqueSeabedMaximumDepthMeters, column.waterDepthMeters))
+            : 1.0f;
     // Exposed cross-bed iron-oxide & resistance color bands emerge on slopes/cliffs where erosion cuts across strata;
-    // gentle flats stay faithful to mineralSubstrateAlbedoRgb for 100% seamless handoff to the far-field heightfield.
-    const double slopeCrossSection = simulation::math::evaluateSmoothStep(0.18, 0.50, horizontalSlope);
+    // gentle flats and deep submerged seabeds stay faithful to authoritative substrate/abyssal albedo for 0-seam
+    // handoff.
+    const double slopeCrossSection =
+        simulation::math::evaluateSmoothStep(0.18, 0.50, horizontalSlope) * static_cast<double>(solidSeabedVisibility);
     const double oxygenation =
         simulation::math::evaluateSmoothStep(redbedOxygenationLowerPascals, redbedOxygenationUpperPascals,
                                              static_cast<double>(column.processPoint.oxygenPartialPressurePascals));
@@ -98,8 +107,10 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         bandedAlbedo =
             glm::mix(bandedAlbedo, weatheredKarstLimestoneAlbedoRgb, static_cast<float>(0.26 * slopeCrossSection));
     }
-    const float cleftDarkening = 1.0f - 0.34f * static_cast<float>(std::clamp(fractureCarveWeight, 0.0, 1.0));
-    return glm::clamp(bandedAlbedo * cleftDarkening, glm::vec3{0.02f}, glm::vec3{0.92f});
+    const float cleftDarkening =
+        1.0f - 0.34f * solidSeabedVisibility * static_cast<float>(std::clamp(fractureCarveWeight, 0.0, 1.0));
+    const glm::vec3 minimumAlbedoRgb = isSubmergedSeabed ? glm::vec3{0.0015f} : glm::vec3{0.02f};
+    return glm::clamp(bandedAlbedo * cleftDarkening, minimumAlbedoRgb, glm::vec3{0.92f});
 }
 
 [[nodiscard]] inline glm::vec3 resolveSoilMantleAlbedoRgb(const VolumetricTerrainColumnContext& column,

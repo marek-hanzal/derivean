@@ -370,6 +370,112 @@ using namespace derivean::engine::test::volumetricFixtures;
     return passed;
 }
 
+[[nodiscard]] bool checkSubmergedVolumetricSeabedAndAbyssalExclusion() {
+    const auto explorer = makeMidLatitudeVolumetricExplorer();
+    const SyntheticVolumetricPlanetConfiguration dryBareBedrockConfiguration{
+        .baseElevationMeters = -8.0,
+        .eastSlopeGradient = 0.0,
+        .surfaceTemperatureKelvin = 286.0f,
+        .coarseSiliciclasticMeters = 120.0f,
+        .lithificationFraction = 0.85f,
+    };
+    const SyntheticVolumetricPlanetConfiguration shallowConfiguration{
+        .baseElevationMeters = -8.0,
+        .eastSlopeGradient = 0.0,
+        .surfaceTemperatureKelvin = 286.0f,
+        .coarseSiliciclasticMeters = 120.0f,
+        .lithificationFraction = 0.85f,
+        .soilThicknessMeters = 1.25f,
+        .vegetationBiomass = 4.0f,
+        .snowIceFraction = 0.85f,
+    };
+    const auto dryControlPlanet = buildSyntheticVolumetricPlanet(explorer, dryBareBedrockConfiguration);
+    const auto shallowOceanPlanet = buildSyntheticVolumetricPlanet(explorer, shallowConfiguration);
+    const std::size_t shallowCellCount = shallowOceanPlanet->grid->totalCellCount;
+    shallowOceanPlanet->hydrosphere.cellWaterDepthMeters.assign(shallowCellCount, 8.0f);
+    shallowOceanPlanet->hydrosphere.cellWaterSurfaceElevationMeters.assign(shallowCellCount, 0.0);
+    surfaceExplorer::refreshPlanetarySurfaceReliefBounds(*shallowOceanPlanet);
+
+    const auto deepAbyssalPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                                .baseElevationMeters = -2'353.59,
+                                                                                .eastSlopeGradient = 0.0,
+                                                                                .surfaceTemperatureKelvin = 576.0f,
+                                                                                .coarseSiliciclasticMeters = 120.0f,
+                                                                                .lithificationFraction = 0.85f,
+                                                                                .soilThicknessMeters = 0.80f,
+                                                                            });
+    const std::size_t deepCellCount = deepAbyssalPlanet->grid->totalCellCount;
+    deepAbyssalPlanet->hydrosphere.cellWaterDepthMeters.assign(deepCellCount, 2'353.59f);
+    deepAbyssalPlanet->hydrosphere.cellWaterSurfaceElevationMeters.assign(deepCellCount, 0.0);
+    surfaceExplorer::refreshPlanetarySurfaceReliefBounds(*deepAbyssalPlanet);
+
+    std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricHorizontalFootprintPlan shallowPlan = evaluateVolumetricHorizontalFootprintPlan(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, 0, 0, 32U, hint);
+    hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricHorizontalFootprintPlan deepPlan =
+        evaluateVolumetricHorizontalFootprintPlan(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, 0, 0, 32U, hint);
+
+    hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext dryColumn =
+        sampleVolumetricTerrainColumn(explorer, *dryControlPlanet, testEarthRadiusMeters, {4.0, 4.0}, hint, 0.25, 1.0);
+    hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext shallowColumn = sampleVolumetricTerrainColumn(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, {4.0, 4.0}, hint, 0.25, 1.0);
+    hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext deepColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, {4.0, 4.0}, hint, 0.25, 1.0);
+
+    const detail::PreparedVolumetricColumn shallowPrepared = detail::prepareVolumetricColumn(shallowColumn);
+    const detail::PreparedVolumetricColumn deepPrepared = detail::prepareVolumetricColumn(deepColumn);
+    const VolumetricTerrainMatterSample shallowMatter = evaluateVolumetricTerrainMatterPrepared(
+        shallowColumn, shallowPrepared, {4.0, shallowColumn.solidBedElevationMeters, 4.0}, {0.0, 1.0, 0.0});
+    const VolumetricTerrainMatterSample deepMatter = evaluateVolumetricTerrainMatterPrepared(
+        deepColumn, deepPrepared, {4.0, deepColumn.solidBedElevationMeters, 4.0}, {0.0, 1.0, 0.0});
+
+    const auto computeLuminance = [](glm::vec3 linearAlbedoRgb) noexcept {
+        return 0.2126f * linearAlbedoRgb.r + 0.7152f * linearAlbedoRgb.g + 0.0722f * linearAlbedoRgb.b;
+    };
+    const float dryBedrockLuminance = computeLuminance(dryColumn.matteAlbedoRgb);
+    const float shallowSeabedLuminance = computeLuminance(shallowMatter.mineralogyAlbedoRgb);
+    const float abyssalScatterLuminance = computeLuminance(volumetricDeepOceanAbyssalScatterRgb);
+    const float deepAbyssalColorError =
+        glm::length(deepMatter.mineralogyAlbedoRgb - volumetricDeepOceanAbyssalScatterRgb);
+
+    const bool footprintExclusionValid = shallowPlan.valid && shallowPlan.hasWater &&
+                                         !shallowPlan.hasConsolidatedSeaIce && !shallowPlan.allProbesAbyssalWater &&
+                                         deepPlan.valid && deepPlan.hasWater && !deepPlan.hasConsolidatedSeaIce &&
+                                         deepPlan.allProbesAbyssalWater;
+    const bool shallowSubmergedValid =
+        shallowColumn.hasWater && shallowColumn.soilThicknessMeters == 0.0 &&
+        shallowColumn.snowBlanketThicknessMeters == 0.0 && shallowMatter.wetness == 0.0f &&
+        shallowMatter.primaryMatterClass != volumetricMatterSoilClayLoam &&
+        shallowMatter.primaryMatterClass != volumetricMatterOrganicTurfMoss &&
+        shallowMatter.primaryMatterClass != volumetricMatterSnowFirn &&
+        shallowMatter.primaryMatterClass != volumetricMatterTalusScree &&
+        shallowSeabedLuminance < dryBedrockLuminance && shallowSeabedLuminance > abyssalScatterLuminance * 1.5f;
+    const bool deepAbyssalValid = deepColumn.hasWater && std::abs(deepColumn.solidBedElevationMeters + 64.0) < 1.0e-6 &&
+                                  deepColumn.waterDepthMeters > 2'300.0 && deepPrepared.sculptingWeight == 0.0 &&
+                                  deepAbyssalColorError < 1.0e-4f && deepMatter.wetness == 0.0f;
+
+    surfaceExplorer::SurfaceChunkStream singleChunkStream{};
+    singleChunkStream.chunks.push_back(surfaceExplorer::SurfaceChunk{0, 0, 32, 0U, 0U});
+    const std::vector<VolumetricTerrainBrickKey> shallowPlannedBricks = planVolumetricTerrainBricks(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0});
+    const std::vector<VolumetricTerrainBrickKey> deepPlannedBricks =
+        planVolumetricTerrainBricks(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0});
+    const bool brickPlannerParityValid = !shallowPlannedBricks.empty() && deepPlannedBricks.empty();
+
+    const bool passed = footprintExclusionValid && shallowSubmergedValid && deepAbyssalValid && brickPlannerParityValid;
+    std::printf(
+        "[volumetric-terrain] submerged-seabed shallowAbyssal=%d deepAbyssal=%d shallowBricks=%zu deepBricks=%zu "
+        "shallowLuma=(dry=%.3f wet=%.3f) deepBed=%.1f m deepDepth=%.1f m deepSculpt=%.2f deepErr=%.5f pass=%d\n",
+        shallowPlan.allProbesAbyssalWater ? 1 : 0, deepPlan.allProbesAbyssalWater ? 1 : 0, shallowPlannedBricks.size(),
+        deepPlannedBricks.size(), dryBedrockLuminance, shallowSeabedLuminance, deepColumn.solidBedElevationMeters,
+        deepColumn.waterDepthMeters, deepPrepared.sculptingWeight, deepAbyssalColorError, passed ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool checkSurfaceVolumetricTerrain() {
@@ -378,6 +484,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = checkSnowSheddingAndGlacierContinuity() && allPassed;
     allPassed = checkRegionalCanyonAndFaultCoupling() && allPassed;
     allPassed = checkSteepCliffFootprintEnvelopeCoversColumnGrid() && allPassed;
+    allPassed = checkSubmergedVolumetricSeabedAndAbyssalExclusion() && allPassed;
     allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLevelOfDetailHandoff() && allPassed;
     allPassed = volumetricInvariance::checkThreeDimensionalMeshNyquistAttenuation() && allPassed;
     allPassed = volumetricInvariance::checkChartRebaseInvariance() && allPassed;

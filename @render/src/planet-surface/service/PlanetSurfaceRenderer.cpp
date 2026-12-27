@@ -107,8 +107,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     bool staticTransitionsUpdated = false, dynamicChanged = false;
     preparePlanetSurfaceGeometry(chunkCache_, geometryState_, explorer, stream, radiusMeters, relief,
                                  preparedFrame.displayTimeSeconds, options.allowProgressiveChunkStreaming,
-                                 options.waterRenderingVisible, workQueue_.get(), staticTransitionsUpdated,
-                                 dynamicChanged);
+                                 workQueue_.get(), staticTransitionsUpdated, dynamicChanged);
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;

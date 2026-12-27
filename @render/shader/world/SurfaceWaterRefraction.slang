@@ -42,11 +42,12 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
     const float refractedDownwardCosine = max(-dot(refractedRayUnit, radialUpUnit), 0.35);
     const bool useLinearHdrPipeline = projectionNearFarAndOutputFlags.z > 0.5;
     const bool hasOpaqueSceneCopies = projectionNearFarAndOutputFlags.w > 0.5;
+    const float abyssalClampDepthWeight = smoothstep(48.0, 62.0, opticalDepthHintMeters);
     float underwaterViewPathMeters = 0.0, submergedDepthMeters = 0.0;
     bool hasUnrefractedSolidSeabedSample = false;
     float3 seabedLinearRadianceRgb = float3(0.0, 0.0, 0.0), unrefractedSeabedLinearRadianceRgb = float3(0.0, 0.0, 0.0);
 
-    if (hasOpaqueSceneCopies) {
+    if (hasOpaqueSceneCopies && abyssalClampDepthWeight < 0.999) {
         const float nearPlaneMeters = max(projectionNearFarAndOutputFlags.x, 0.01);
         const float farPlaneMeters = max(projectionNearFarAndOutputFlags.y, nearPlaneMeters + 1.0);
         const float2 inverseDepthSize = viewportOriginAndInverseDepthSize.zw;
@@ -100,28 +101,27 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
                    : (rawFarSampleHitSolid ? rawFarVerticalDepthMeters : rawNearVerticalDepthMeters))
             : max(opticalDepthHintMeters, 0.0);
 
-        // Foreshorten the 3D Snell refraction probe along the underwater ray and feather smoothly to 0 over a 4%
-        // viewport edge margin so refracted taps never pop at screen borders or waste texture fetches off-screen.
+        // Foreshorten the 3D Snell refraction probe smoothly inside viewport margins and fade it out before the -64 m
+        // abyssal seabed clamp so grazing views never exhibit curved viewport-clipping arcs or proxy-floor refraction.
         const float2 currentViewportFraction =
             saturate((screenCoordinate - viewportMinimumCoordinate) / max(viewportExtentCoordinate, inverseDepthSize));
         const float edgeClearance = min(min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
                                         min(currentViewportFraction.y, 1.0 - currentViewportFraction.y));
-        const float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
-                                      smoothstep(0.0, 0.04, edgeClearance) * (1.0 - passTwoToPassOneHandoff);
-        const float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMeters;
-        const float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMeters, 1.0));
-        const float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
-        const float2 refractedViewportFraction =
-            float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
-        const bool refractedInViewport =
-            all(refractedViewportFraction >= float2(0.0, 0.0)) && all(refractedViewportFraction <= float2(1.0, 1.0));
+        float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
+                                smoothstep(0.0, 0.04, edgeClearance) * (1.0 - passTwoToPassOneHandoff) *
+                                (1.0 - abyssalClampDepthWeight);
+        float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters;
+        float2 refractedViewportFraction = currentViewportFraction;
+        const bool refractedProbeValid = projectViewportBoundedRefractionProbe(
+            viewProjection, surfaceOffsetFromEyeMeters, refractedRayUnit, probePathMeters,
+            refractedOffsetFromEyeMeters, refractedViewportFraction);
 
         bool refractedDepthSafe = false;
         float2 refractedScreenCoordinate = screenCoordinate;
         float refractedOpaqueRayDistanceMeters = rawOpaqueRayDistanceMeters;
         float3 refractedDeltaFromWaterMeters = float3(0.0, 0.0, 0.0);
         float refractedHitHeightAboveWaterMeters = 0.0;
-        if (probePathMeters > 1.0e-4 && refractedInViewport && refractedClip.w > 0.0) {
+        if (refractedProbeValid) {
             refractedScreenCoordinate = clamp(viewportMinimumCoordinate + refractedViewportFraction * viewportExtentCoordinate,
                                               clampedMinimumCoordinate, clampedMaximumCoordinate);
             const float2 refractedPixelPosition = refractedScreenCoordinate / max(inverseDepthSize, float2(1.0e-6, 1.0e-6));
@@ -209,7 +209,6 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         unrefractedSeabedLinearRadianceRgb = seabedLinearRadianceRgb;
     }
 
-    const float abyssalClampDepthWeight = smoothstep(48.0, 62.0, opticalDepthHintMeters);
     const float resolvedOpticalDepthMeters =
         lerp(submergedDepthMeters, max(submergedDepthMeters, opticalDepthHintMeters), abyssalClampDepthWeight);
     const float resolvedViewPathMeters = lerp(underwaterViewPathMeters,
@@ -225,14 +224,16 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
     const float3 volumeScatterAlbedoRgb =
         lerp(shallowShelfVolumeScatterAlbedoRgb, deepOceanVolumeScatterAlbedoRgb, depthTransition);
     const float3 volumeScatterRadianceRgb = volumeScatterAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
+    const float3 resolvedSeabedRadianceRgb = lerp(seabedLinearRadianceRgb, volumeScatterRadianceRgb, abyssalClampDepthWeight);
 
-    float3 underwaterRadianceRgb = twoWayTransmittance * seabedLinearRadianceRgb +
+    float3 underwaterRadianceRgb = twoWayTransmittance * resolvedSeabedRadianceRgb +
                                    (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
     if (passTwoToPassOneHandoff > 1.0e-4) {
         const float3 analyticTransmittance = exp(-popeFryAbsorptionPerMeter * min(2.0 * volumeScatterDepthMeters, 2.0e4));
-        const float3 analyticSeabedRgb = hasUnrefractedSolidSeabedSample
+        const float3 rawAnalyticSeabedRgb = hasUnrefractedSolidSeabedSample
             ? (unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission)
             : (fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb);
+        const float3 analyticSeabedRgb = lerp(rawAnalyticSeabedRgb, volumeScatterRadianceRgb, abyssalClampDepthWeight);
         const float3 analyticRadianceRgb =
             analyticTransmittance * analyticSeabedRgb + (float3(1.0, 1.0, 1.0) - analyticTransmittance) * volumeScatterRadianceRgb;
         underwaterRadianceRgb = lerp(underwaterRadianceRgb, analyticRadianceRgb, passTwoToPassOneHandoff);

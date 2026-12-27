@@ -107,8 +107,12 @@ inline constexpr double volumetricGlacialIceMinimumThicknessMeters = 0.35;
 inline constexpr double volumetricGlacialIceMaximumThicknessMeters = 2.60;
 inline constexpr double volumetricCryosphereWarmCutoffKelvin = 278.5;
 
-// Pass-1 solid seabed depth clamp and consolidated sea-ice threshold matching Render Pass-2 translucent water.
+// Pass-1 solid seabed depth clamp, abyssal albedo transition, and consolidated sea-ice threshold matching Render
+// Pass-2.
+inline constexpr double volumetricAbyssalSeabedBlendStartDepthMeters = 40.0;
 inline constexpr double volumetricOpaqueSeabedMaximumDepthMeters = 64.0;
+inline constexpr double volumetricAbyssalExclusionDepthMeters = 72.0;
+inline constexpr glm::vec3 volumetricDeepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f};
 inline constexpr float volumetricConsolidatedSeaIceThreshold = 0.50f;
 
 // Molten magma-ocean temperature and melt-fraction gates (0.000 m displacement on active magma oceans).

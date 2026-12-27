@@ -9,6 +9,7 @@ struct VolumetricHorizontalFootprintPlan {
     std::int64_t maximumSlabIndex = -1;
     bool hasWater = false;
     bool hasConsolidatedSeaIce = false;
+    bool allProbesAbyssalWater = false;
     bool valid = false;
 };
 

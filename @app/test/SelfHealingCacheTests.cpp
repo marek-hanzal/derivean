@@ -27,6 +27,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowPassHelpers.hpp"
@@ -47,6 +48,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateCachedMagmaCrust.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -440,6 +442,113 @@ struct SharedEdgeAuditMetrics {
                 deepDryInlandHalfMeter.surfaceTemperatureKelvin, uniformBitExact ? 1 : 0);
     if (!passed) {
         std::fprintf(stderr, "[4G-4f] FAILED dynamic flow crisp shoreline verification.\n");
+    }
+    return passed;
+}
+
+// Verifies that deep-ocean dynamic water cells inside the 16 m SWE active-layer cap preserve the full planetary ocean
+// column depth (e.g., 2,353.59 m -> opticalDepthHint = 256 m), while shallow and drained cells keep exact shallow
+// depth.
+[[nodiscard]] bool verifyDynamicWaterFullColumnDepthPreservation() {
+    const auto makeWaterSnapshot = [](float mobileDepthMeters, double surfaceElevationMeters, bool initiallyWetOcean) {
+        LocalSurfaceFlowSnapshot snapshot{};
+        snapshot.fluidKind = SurfaceFlowFluidKind::Water;
+        snapshot.gridSideCells = 2U;
+        snapshot.cellSpacingMeters = 2.0;
+        snapshot.halfExtentMeters = 2.0;
+        snapshot.hasActiveMobileFlow = true;
+        snapshot.surfaceElevationMeters.assign(4U, surfaceElevationMeters);
+        snapshot.mobileDepthMeters.assign(4U, mobileDepthMeters);
+        snapshot.temperatureKelvin.assign(4U, 576.0f);
+        snapshot.matteAlbedoRgb.assign(4U, glm::vec3{0.02f, 0.03f, 0.05f});
+        snapshot.initialWaterMask.assign(4U, initiallyWetOcean ? 1U : 0U);
+        return snapshot;
+    };
+
+    const auto probeWaterColumn = [](const LocalSurfaceFlowSnapshot& snapshot, double solidBedElevationMeters,
+                                     double planetaryWaterDepthMeters, bool planetaryHasWater) {
+        DynamicFlowCellTemplate cellTemplate{};
+        cellTemplate.southWestIndex = 0U;
+        cellTemplate.weightEast = 0.5f;
+        cellTemplate.weightSouth = 0.5f;
+        cellTemplate.blendWeight = 1.0f;
+        cellTemplate.baseElevationMeters = planetaryHasWater ? 0.0 : solidBedElevationMeters;
+        cellTemplate.baseTemperatureKelvin = 576.0f;
+        cellTemplate.baseMatteAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        cellTemplate.oceanSurfaceDecomposition.hasWater = planetaryHasWater;
+        cellTemplate.oceanSurfaceDecomposition.hasNearbyWaterSurface = planetaryHasWater;
+        cellTemplate.oceanSurfaceDecomposition.solidBedElevationMeters = solidBedElevationMeters;
+        cellTemplate.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
+        cellTemplate.oceanSurfaceDecomposition.effectiveWaterDepthMeters = planetaryWaterDepthMeters;
+        cellTemplate.oceanSurfaceDecomposition.dryBedAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        cellTemplate.oceanSurfaceDecomposition.seabedWetnessFraction = planetaryHasWater ? 1.0f : 0.0f;
+        SampledSurfaceCell baseCell{};
+        baseCell.column = makeSurfaceVoxelColumn(cellTemplate.baseElevationMeters);
+        baseCell.surfaceTemperatureKelvin = 576.0f;
+        baseCell.matteAlbedoRgb = cellTemplate.baseMatteAlbedoRgb;
+        PackedAlbedoCache albedoCache{};
+        TranslucentWaterSample waterSample{};
+        static_cast<void>(
+            evaluateDynamicFlowCell(snapshot, cellTemplate, baseCell, albedoCache, nullptr, &waterSample, true));
+        return waterSample;
+    };
+
+    const TranslucentWaterSample deepAbyssalSample =
+        probeWaterColumn(makeWaterSnapshot(16.0f, 0.0, true), -2'353.59, 2'353.59, true);
+    const TranslucentWaterSample shallowShelfSample =
+        probeWaterColumn(makeWaterSnapshot(5.0f, 0.0, true), -5.0, 5.0, true);
+    const TranslucentWaterSample drainedCellSample =
+        probeWaterColumn(makeWaterSnapshot(0.0f, -5.0, true), -5.0, 5.0, true);
+    const TranslucentWaterSample dryOverlandFloodSample =
+        probeWaterColumn(makeWaterSnapshot(1.25f, 11.25, false), 10.0, 0.0, false);
+
+    const float deepOpticalDepthHint = std::clamp(static_cast<float>(deepAbyssalSample.waterDepthMeters), 0.0f, 256.0f);
+    const auto probeUncachedFlowOverlayFallback = [](double solidBedElevationMeters, double planetaryWaterDepthMeters,
+                                                     double dynamicWaterDepthMeters,
+                                                     double pureLiquidWaterElevationMeters) {
+        SurfaceMaterialSample materialSample{};
+        materialSample.column = makeSurfaceVoxelColumn(pureLiquidWaterElevationMeters);
+        materialSample.surfaceTemperatureKelvin = 576.0f;
+        materialSample.matteAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        materialSample.oceanSurfaceDecomposition.hasWater = planetaryWaterDepthMeters > 0.0;
+        materialSample.oceanSurfaceDecomposition.hasNearbyWaterSurface = planetaryWaterDepthMeters > 0.0;
+        materialSample.oceanSurfaceDecomposition.solidBedElevationMeters = solidBedElevationMeters;
+        materialSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
+        materialSample.oceanSurfaceDecomposition.planetaryWaterDepthMeters = planetaryWaterDepthMeters;
+        materialSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters = planetaryWaterDepthMeters;
+        materialSample.oceanSurfaceDecomposition.dryBedAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        materialSample.oceanSurfaceDecomposition.seabedWetnessFraction = 1.0f;
+        updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind::Water, dynamicWaterDepthMeters, 0.0f, 0.0f,
+                                                     materialSample, pureLiquidWaterElevationMeters, 0.0, 0.0, true);
+        TranslucentWaterSample fallbackWaterSample{};
+        static_cast<void>(resolveOpaquePassCellFromMaterialSample(materialSample, pureLiquidWaterElevationMeters,
+                                                                  &fallbackWaterSample, nullptr));
+        return fallbackWaterSample;
+    };
+    const TranslucentWaterSample uncachedDeepFallback =
+        probeUncachedFlowOverlayFallback(-2'353.59, 2'353.59, 16.0, 0.0);
+    const TranslucentWaterSample uncachedShallowFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 5.0, 0.0);
+    const TranslucentWaterSample uncachedTroughFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 0.5, -4.5);
+    const TranslucentWaterSample uncachedDrainedFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 0.0, -5.0);
+
+    const bool uncachedFallbackPassed =
+        uncachedDeepFallback.hasWater && uncachedDeepFallback.waterDepthMeters > 2'350.0 &&
+        uncachedShallowFallback.hasWater && std::abs(uncachedShallowFallback.waterDepthMeters - 5.0) < 1.0e-3 &&
+        uncachedTroughFallback.hasWater && std::abs(uncachedTroughFallback.waterDepthMeters - 0.5) < 1.0e-3 &&
+        !uncachedDrainedFallback.hasWater && uncachedDrainedFallback.waterDepthMeters == 0.0;
+    const bool passed = deepAbyssalSample.hasWater && deepAbyssalSample.waterDepthMeters > 2'350.0 &&
+                        deepOpticalDepthHint == 256.0f && shallowShelfSample.hasWater &&
+                        std::abs(shallowShelfSample.waterDepthMeters - 5.0) < 1.0e-3 && !drainedCellSample.hasWater &&
+                        drainedCellSample.waterDepthMeters == 0.0 && dryOverlandFloodSample.hasWater &&
+                        std::abs(dryOverlandFloodSample.waterDepthMeters - 1.25) < 1.0e-3 && uncachedFallbackPassed;
+    std::printf("  [dynamic-water-depth] deep2354m=%.2f m (hint=%.1f m) shallow5m=%.2f m drained=%.2f m "
+                "overland1.25m=%.2f m | uncached(deep=%.2f m shallow=%.2f m trough=%.2f m drained=%.2f m) pass=%d\n",
+                deepAbyssalSample.waterDepthMeters, deepOpticalDepthHint, shallowShelfSample.waterDepthMeters,
+                drainedCellSample.waterDepthMeters, dryOverlandFloodSample.waterDepthMeters,
+                uncachedDeepFallback.waterDepthMeters, uncachedShallowFallback.waterDepthMeters,
+                uncachedTroughFallback.waterDepthMeters, uncachedDrainedFallback.waterDepthMeters, passed ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[dynamic-water-depth] FAILED full water column depth preservation check.\n");
     }
     return passed;
 }
@@ -3191,7 +3300,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
     //    clipmap disjoint scroll / live bolide / cache identity checks.
     HighReliefColumnFixture highReliefFixture = buildHighReliefColumnFixture();
     return verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
-           verifyDynamicFlowCellCrispShoreline() && verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture) &&
+           verifyDynamicFlowCellCrispShoreline() && verifyDynamicWaterFullColumnDepthPreservation() &&
+           verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture) &&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
            verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
            verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture) &&

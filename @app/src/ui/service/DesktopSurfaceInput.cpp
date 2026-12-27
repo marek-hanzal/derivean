@@ -159,9 +159,6 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_F:
         reportIfFailed(planet_->cycleSurfaceFlashlightMode());
         break;
-    case SDLK_O:
-        reportIfFailed(planet_->toggleSurfaceWaterRenderingVisible());
-        break;
     case SDLK_P:
         reportIfFailed(planet_->toggleSurfaceLiveTime());
         break;
