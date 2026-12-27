@@ -30,6 +30,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.edgeStrainRatePerSecond.resize(edgeCount);
     workspace.edgePlasticStrainRatePerSecond.resize(edgeCount);
     workspace.edgeNormalVelocityMetersPerSecond.resize(edgeCount);
+    workspace.edgeConvergenceMetersPerSecond.resize(edgeCount);
     workspace.edgeRiftOpeningFactor.resize(edgeCount);
     workspace.edgeEffectiveStressPascals.resize(edgeCount);
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);

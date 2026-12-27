@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 namespace derivean::simulation::columnTectonics {
 
 // Substep-constant rate factors and reference physical parameters shared across crustal differentiation passes.
@@ -10,8 +12,12 @@ struct CrustalDifferentiationParameters {
     double decompressionMeltRateFactor = 0.0;
     double meanMantleTemperatureKelvin = 1600.0;
     double ambientReferenceMantleTemperatureKelvin = 1600.0;
+    double planetaryHydrationFraction = 1.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
     double zeroLiquidSolidFraction = 1.0;
+    std::span<const double> cellEdgeSubductedBasaltMassKilograms;
+    std::span<const double> cellExtensionalDivergenceGate;
+    std::span<const double> cellLateralDivergenceFraction;
 };
 
 } // namespace derivean::simulation::columnTectonics

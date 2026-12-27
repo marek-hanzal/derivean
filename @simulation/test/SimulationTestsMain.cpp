@@ -32,6 +32,7 @@ int runColumnHydrosphereCoreTests();
 int runColumnHydrosphereIntegrationTests();
 int runColumnImpactsTests();
 int runColumnMantleAndPlatePhysicsCoreTests();
+int runColumnSubductionOrogenyCoreTests();
 int runColumnThermalCoreTests();
 int runColumnThermalIntegrationTests();
 int runDayTimeContinuityTests();
@@ -100,6 +101,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .integration = runColumnHydrosphereIntegrationTests},
     {.name = "columnImpacts", .core = runColumnImpactsTests},
     {.name = "columnMantleAndPlatePhysics", .core = runColumnMantleAndPlatePhysicsCoreTests},
+    {.name = "columnSubductionOrogeny", .core = runColumnSubductionOrogenyCoreTests},
     {.name = "columnThermal", .core = runColumnThermalCoreTests, .integration = runColumnThermalIntegrationTests},
     {.name = "dayTimeContinuity", .integration = runDayTimeContinuityTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},

@@ -1,4 +1,4 @@
-// Cohesive sub-decadal quasi-static secular plate kinematics and committed-flux evaluator (282 lines).
+// Cohesive sub-decadal quasi-static secular plate kinematics and committed-flux evaluator (300 lines).
 #include "column-tectonics/fn/EvaluateSecularPlateKinematics.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -8,6 +8,8 @@
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
+#include "column-tectonics/fn/RefreshSubcycleWaterLoadedElevation.hpp"
+#include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -103,6 +105,7 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
 
     output.plateVelocity3dMetersPerSecond.resize(cellCount);
     output.edgeNormalVelocityMetersPerSecond.resize(edgeCount);
+    output.edgeConvergenceMetersPerSecond.resize(edgeCount);
     output.edgeTectonicStrainRatePerSecond.resize(edgeCount);
     output.edgePlasticStrainRatePerSecond.resize(edgeCount);
     output.edgeYieldFraction.resize(edgeCount);
@@ -174,6 +177,7 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
     const auto* edgeShearEntries = strainRateGeometry->edgeShearEntries.data();
     const auto* velocityGradientData = secularRheologyWorkspace.intactCellVelocityGradientsPerSecond.data();
     double* edgeNormalVelocityData = output.edgeNormalVelocityMetersPerSecond.data();
+    double* edgeConvergenceData = output.edgeConvergenceMetersPerSecond.data();
     double* edgeStrainRateData = output.edgeTectonicStrainRatePerSecond.data();
     double* edgePlasticStrainRateData = output.edgePlasticStrainRatePerSecond.data();
     double* edgeEffectiveStressData = output.edgeEffectiveStressPascals.data();
@@ -188,6 +192,7 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
                 const double strainRate = kinematics.strainRatePerSecond;
                 edgeNormalVelocityData[edgeIndex] =
                     0.5 * (kinematics.velocityFromFirstMetersPerSecond - kinematics.velocityFromSecondMetersPerSecond);
+                edgeConvergenceData[edgeIndex] = kinematics.edgeConvergenceMetersPerSecond;
                 edgeStrainRateData[edgeIndex] = strainRate;
 
                 double effectiveViscosity = staticEdge.damagedViscosityPascalSeconds;
@@ -266,17 +271,29 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
     scratch.previousBrittleDamage = columns.brittleDamage;
     updateAdvectedPlateDamage(columns, scratch.velocityOutput.edgePlasticStrainRatePerSecond, durationSeconds,
                               workQueue);
-    const double rawSubsteps =
+    const double authoritativeWaterVolumeCubicMeters =
+        refreshIsostasy ? computeAuthoritativeLiquidWaterVolumeCubicMeters(columns, workQueue) : 0.0;
+    const double maximumLowerCrustDiffusionRatePerSecond =
+        computeMaximumLowerCrustDiffusionRatePerSecond(columns, compactGeometry, workQueue, elapsedSeconds);
+    const double advectionSubsteps =
         std::ceil((scratch.velocityOutput.maximumCellFluxRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
-    const std::uint32_t substepCount =
-        static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
+    const double diffusionSubsteps =
+        std::min(std::ceil((maximumLowerCrustDiffusionRatePerSecond * durationSeconds) / lowerCrustDiffusionCflNumber),
+                 static_cast<double>(maximumLowerCrustDiffusionSubsteps));
+    const std::uint32_t substepCount = static_cast<std::uint32_t>(std::clamp(
+        std::max(advectionSubsteps, diffusionSubsteps), 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps += substepCount;
     advectAndDifferentiateCrustalColumns(
         columns, scratch.velocityOutput.edgeNormalVelocityMetersPerSecond, durationSeconds, substepCount, summary,
-        workQueue, scratch.velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds);
+        workQueue, scratch.velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds,
+        scratch.velocityOutput.edgeConvergenceMetersPerSecond, scratch.velocityOutput.edgeYieldFraction);
     synchronizeAdvectedEdgeDamage(columns, compactGeometry, edgeChunkSize, edgeChunkCount, scratch, summary, workQueue);
     if (refreshIsostasy) {
         planetColumns::computeColumnIsostasy(columns, workQueue);
+        if (authoritativeWaterVolumeCubicMeters > 0.0) {
+            refreshSubcycleWaterLoadedElevation(columns, authoritativeWaterVolumeCubicMeters,
+                                                scratch.subcycleDryElevationMeters, workQueue);
+        }
     }
 }
 

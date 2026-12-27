@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-tectonics/schema/CellAdvectionTransferTotals.hpp"
+#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/CrustalAdvectionWorkspace.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -19,11 +20,14 @@ namespace derivean::simulation::columnTectonics::detail {
 struct CrustalAdvectionSubstepFlags {
     bool hasAnyActiveOrogen = false;
     bool hasAnySurfaceIron = false;
+    bool hasAnyEdgeSubduction = false;
 };
 
-void prepareCrustalAdvectionEdges(const world::voronoiSphere::VoronoiSphereGrid& grid,
+void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
                                   std::span<const double> edgeNormalVelocityMetersPerSecond,
-                                  std::span<const double> edgeRiftOpeningFactor, double substepDuration,
+                                  std::span<const double> edgeRiftOpeningFactor,
+                                  std::span<const double> edgeConvergenceMetersPerSecond,
+                                  std::span<const double> edgeYieldFraction, double substepDuration,
                                   std::size_t edgeChunkSize, CrustalAdvectionWorkspace& workspace,
                                   core::WorkQueue* workQueue);
 
@@ -48,7 +52,9 @@ void prepareCrustalAdvectionEdges(const world::voronoiSphere::VoronoiSphereGrid&
 
 void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    const CrustalAdvectionSubstepFlags& substepFlags,
-                                   std::uint8_t globalActiveLithologyMask, std::size_t cellChunkSize,
-                                   const CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue);
+                                   std::uint8_t globalActiveLithologyMask, double substepDuration,
+                                   std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
+                                   core::WorkQueue* workQueue,
+                                   ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
 
 } // namespace derivean::simulation::columnTectonics::detail

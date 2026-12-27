@@ -21,15 +21,20 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         cellFreshRidgeFraction.resize(cellCount);
         cellDecompressionMeltMass.resize(cellCount);
         cellArcheanTtgMass.resize(cellCount);
+        cellDelaminatedLithosphereMeters.resize(cellCount);
         cellSubductionFelsicRecycleFraction.resize(cellCount);
         cellSurfaceRecycleFraction.resize(cellCount);
         cellArcFelsicMass.resize(cellCount);
+        cellLocalArcFelsicMass.resize(cellCount);
         cellSelfArcCeilingMeters.resize(cellCount);
         cellCrustSpecificEnergy.resize(cellCount);
         cellMantleSpecificEnergy.resize(cellCount);
+        cellTotalIncomingArcRawMass.resize(cellCount);
         cellIncomingArcLimiter.resize(cellCount);
         cellIncomingArcMass.resize(cellCount);
-        cellRawOverridingShare.resize(cellCount);
+        cellArcTargetCount.resize(cellCount);
+        cellArcTargetCells.resize(cellCount);
+        cellArcRawShares.resize(cellCount);
         cellBaseActivityFlags.resize(cellCount);
         cellHasOverridingArc.resize(cellCount);
     }
@@ -39,9 +44,12 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkDecompressionMeltEmplaced.resize(chunkCount);
         chunkMeanMantleWeightedTemperature.resize(chunkCount);
         chunkMeanMantleSolidAngle.resize(chunkCount);
+        chunkMeanSurfaceWeightedTemperature.resize(chunkCount);
+        chunkSpatialWaterMass.resize(chunkCount);
         chunkAmbientReferenceWeightedTemperature.resize(chunkCount);
         chunkAmbientReferenceWeight.resize(chunkCount);
         chunkBasaltRecycled.resize(chunkCount);
+        chunkEdgeSubductedBasalt.resize(chunkCount);
         chunkArcProduced.resize(chunkCount);
         chunkArcheanTtgProduced.resize(chunkCount);
         chunkOverflowRecycled.resize(chunkCount);
@@ -54,7 +62,10 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
                                         const planetColumns::CompactColumnGridGeometry* externalGeometry,
                                         double archeanTtgRateFactor, double decompressionMeltRateFactor,
-                                        ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
+                                        ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+                                        std::span<const double> cellEdgeSubductedBasaltMassKilograms,
+                                        std::span<const double> cellExtensionalDivergenceGate,
+                                        std::span<const double> cellLateralDivergenceFraction) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t cellChunkCount =
@@ -68,10 +79,14 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         compactGeometry = ownedGeometry.get();
     }
 
+    const bool hasEdgeSubductionInput = !cellEdgeSubductedBasaltMassKilograms.empty();
+    const bool needsAmbientReference = (decompressionMeltRateFactor > 0.0) || (ridgeRateFactor > 0.0);
+    const bool needsHydration = columns.parameters.enableAtmosphere &&
+                                (subductionRateFactor > 0.0 || archeanTtgRateFactor > 0.0 || hasEdgeSubductionInput);
     detail::MantleReferenceTemperatures referenceTemperatures{};
-    if (archeanTtgRateFactor > 0.0 || decompressionMeltRateFactor > 0.0) {
-        referenceTemperatures = detail::computeMantleReferenceTemperatures(columns, decompressionMeltRateFactor > 0.0,
-                                                                           workspace, workQueue);
+    if (needsAmbientReference || archeanTtgRateFactor > 0.0 || needsHydration) {
+        referenceTemperatures = detail::computeMantleReferenceTemperatures(columns, needsAmbientReference,
+                                                                           needsHydration, workspace, workQueue);
     }
 
     const CrustalDifferentiationParameters parameters{
@@ -81,33 +96,47 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         .decompressionMeltRateFactor = decompressionMeltRateFactor,
         .meanMantleTemperatureKelvin = referenceTemperatures.meanMantleTemperatureKelvin,
         .ambientReferenceMantleTemperatureKelvin = referenceTemperatures.ambientReferenceMantleTemperatureKelvin,
+        .planetaryHydrationFraction = referenceTemperatures.planetaryHydrationFraction,
         .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
         .zeroLiquidSolidFraction = 1.0 - rheology::smoothMeltMobilityFactor(0.0),
+        .cellEdgeSubductedBasaltMassKilograms = cellEdgeSubductedBasaltMassKilograms,
+        .cellExtensionalDivergenceGate = cellExtensionalDivergenceGate,
+        .cellLateralDivergenceFraction = cellLateralDivergenceFraction,
     };
 
-    // Pass 1 (Cells): Sparse read-only evaluation of ridge/decompression melt, Archean nucleation, subduction
-    // recycling, delamination, and overriding-plate arc routing.
+    // Pass 1 (Cells): Sparse read-only evaluation of extensional MORB ridge / decompression melt, physical basalt-
+    // melting Archean TTG nucleation, Katz (2003) hydrous subduction arcs, gravity-scaled eclogitic root delamination,
+    // and Syracuse & Abers (2006) geodesic overriding-plate arc routing.
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localRidgeEmplaced{};
             world::CompensatedSum localDecompressionEmplaced{};
             world::CompensatedSum localBasaltRecycled{};
+            world::CompensatedSum localEdgeSubductedBasalt{};
             std::uint8_t localHasActiveArc = 0U;
 
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 workspace.cellBaseActivityFlags[cellIndex] = 0U;
                 workspace.cellHasOverridingArc[cellIndex] = 0U;
+                workspace.cellArcTargetCount[cellIndex] = 0U;
                 workspace.cellArcheanTtgMass[cellIndex] = 0.0;
+                workspace.cellDelaminatedLithosphereMeters[cellIndex] = 0.0;
 
                 CellDifferentiationDelta delta{};
+                if (cellIndex < parameters.cellEdgeSubductedBasaltMassKilograms.size()) {
+                    delta.edgeSubductedBasaltMassKilograms = parameters.cellEdgeSubductedBasaltMassKilograms[cellIndex];
+                }
                 detail::evaluateCellRidgeAndDecompressionMagmatism(columns, cellIndex, parameters, workspace, delta);
-                if (!delta.needsFelsicDelamination && parameters.archeanCratonRateFactor > 0.0 &&
+                if (!delta.needsEclogiteDelamination && parameters.archeanCratonRateFactor > 0.0 &&
                     columns.mantleTemperatureKelvin[cellIndex] > archeanTtgMinimumMantleTemperatureKelvin &&
-                    delta.solidFraction > 0.25 && columns.lithosphereThicknessMeters[cellIndex] > 8'000.0) {
+                    delta.solidFraction > 0.25 && columns.lithosphereThicknessMeters[cellIndex] > 8'000.0 &&
+                    columns.basaltThicknessMeters[cellIndex] > archeanTtgMinimumBasaltThicknessMeters) {
                     detail::evaluateCellArcheanCratonNucleation(columns, cellIndex, parameters, workspace, delta);
                 }
-                if ((delta.needsBasaltSubduction || delta.needsFelsicDelamination) && delta.solidFraction > 0.05) {
+                if ((delta.needsBasaltSubduction || delta.needsEclogiteDelamination ||
+                     delta.edgeSubductedBasaltMassKilograms > 0.0) &&
+                    delta.solidFraction > 0.05) {
                     detail::evaluateCellSubductionAndDelamination(columns, cellIndex, parameters, workspace, delta);
                     if (delta.hasSubductionOrDelamination && delta.arcFelsicMassKilograms > 0.0) {
                         detail::routeCellSubductionArcMagma(columns, *compactGeometry, cellIndex, workspace, delta);
@@ -120,8 +149,11 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                 if (delta.decompressionEmplacedMassKilograms > 0.0) {
                     world::accumulate(localDecompressionEmplaced, delta.decompressionEmplacedMassKilograms);
                 }
-                if (delta.hasSubductionOrDelamination) {
+                if (delta.hasSubductionOrDelamination && delta.basaltRecycledMassKilograms > 0.0) {
                     world::accumulate(localBasaltRecycled, delta.basaltRecycledMassKilograms);
+                }
+                if (delta.edgeSubductedBasaltMassKilograms > 0.0) {
+                    world::accumulate(localEdgeSubductedBasalt, delta.edgeSubductedBasaltMassKilograms);
                 }
                 if (delta.hasOverridingArc) {
                     localHasActiveArc = 1U;
@@ -140,6 +172,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
             workspace.chunkRidgeEmplaced[chunkIndex] = world::combined(localRidgeEmplaced);
             workspace.chunkDecompressionMeltEmplaced[chunkIndex] = world::combined(localDecompressionEmplaced);
             workspace.chunkBasaltRecycled[chunkIndex] = world::combined(localBasaltRecycled);
+            workspace.chunkEdgeSubductedBasalt[chunkIndex] = world::combined(localEdgeSubductedBasalt);
         });
 
     bool hasAnyActiveArc = false;
@@ -147,7 +180,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         hasAnyActiveArc = hasAnyActiveArc || (workspace.chunkHasActiveArc[chunkIndex] != 0U);
     }
 
-    // Pass 2 (Cells, skipped if no active overriding arc): O(1) reverse-slot gather of incoming arc shares.
+    // Pass 2 (Cells, skipped if no active overriding arc): deterministic multi-ring incoming arc gather & limiters.
     if (hasAnyActiveArc) {
         detail::computeIncomingArcLimiters(columns, *compactGeometry, workspace, workQueue);
     }

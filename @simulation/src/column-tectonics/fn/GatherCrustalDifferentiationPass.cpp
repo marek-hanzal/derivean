@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
+#include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -12,14 +13,13 @@
 namespace derivean::simulation::columnTectonics::detail {
 
 void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& columns,
-                                               const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                               bool hasAnyActiveArc, CrustalDifferentiationWorkspace& workspace,
+                                               const planetColumns::CompactColumnGridGeometry&, bool hasAnyActiveArc,
+                                               CrustalDifferentiationWorkspace& workspace,
                                                ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
                                                ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::uint32_t* incidentNeighbors = compactGeometry.cellIncidentNeighbors.data();
     const std::uint8_t* baseFlagsPointer = workspace.cellBaseActivityFlags.data();
     const std::uint8_t* hasArcPointer = workspace.cellHasOverridingArc.data();
     const double* incomingArcMassPointer = workspace.cellIncomingArcMass.data();
@@ -30,7 +30,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             world::CompensatedSum localArcProduced{};
             world::CompensatedSum localArcheanCratonProduced{};
             world::CompensatedSum localOverflowRecycled{};
-            world::CompensatedSum localBuriedVegetationCarbon{};
+            world::CompensatedSum localDestroyedVegetationCarbon{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
                 const std::uint8_t baseFlag = baseFlagsPointer[selfCell];
@@ -40,21 +40,6 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                 }
 
                 CellDifferentiationCommitInputs commitInputs{};
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[selfCell];
-                const std::size_t baseSlot = cellIndex * 6U;
-
-                // Apply pre-summed limited incoming overriding arc mass FIRST so local anatexis shares the remaining
-                // magmatic ceiling capacity without scanning 6 incident neighbors on inactive columns.
-                if (incomingArcMass > 0.0) {
-                    const double magmaticArcEnergyJoules =
-                        incomingArcMass * workspace.cellMantleSpecificEnergy[selfCell];
-                    commitInputs.incomingArcFelsicMassKilograms = incomingArcMass;
-                    commitInputs.felsicChangeKilograms = incomingArcMass;
-                    commitInputs.mantleChangeKilograms = -incomingArcMass;
-                    commitInputs.crustEnergyChangeJoules = magmaticArcEnergyJoules;
-                    commitInputs.mantleEnergyChangeJoules = -magmaticArcEnergyJoules;
-                }
-
                 if (baseFlag != 0U) {
                     commitInputs.basaltChangeKilograms += workspace.baseBasaltDelta[selfCell];
                     commitInputs.felsicChangeKilograms += workspace.baseFelsicDelta[selfCell];
@@ -71,34 +56,59 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                         commitInputs.archeanCratonMassKilograms = workspace.cellArcheanTtgMass[selfCell];
                         world::accumulate(localArcheanCratonProduced, commitInputs.archeanCratonMassKilograms);
                     }
-                    if ((baseFlag & CrustalDifferentiationWorkspace::activitySubductionBit) != 0U) {
-                        commitInputs.recycleFraction = workspace.cellSubductionFelsicRecycleFraction[selfCell];
-                        commitInputs.surfaceRecycleFraction = workspace.cellSurfaceRecycleFraction[selfCell];
-                        const double arcFelsicMass = workspace.cellArcFelsicMass[selfCell];
-                        if (arcFelsicMass > 0.0) {
-                            const double selfCrustSpecificEnergy = workspace.cellCrustSpecificEnergy[selfCell];
-                            double distributedMass = 0.0;
-                            if (hasArcPointer[selfCell] != 0U) {
-                                const auto& rawShares = workspace.cellRawOverridingShare[selfCell];
-                                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                                    const double rawShare = rawShares[slot];
-                                    if (!(rawShare > 0.0)) {
-                                        continue;
-                                    }
-                                    const std::uint32_t neighbor = incidentNeighbors[baseSlot + slot];
-                                    const double share = rawShare * workspace.cellIncomingArcLimiter[neighbor];
-                                    if (!(share > 0.0)) {
-                                        continue;
-                                    }
-                                    // Cold subducted slab basalt sinks into sender's mantle carrying its own slab
-                                    // enthalpy (exact cell-local energy conservation: deltaCrustE + deltaMantleE == 0).
-                                    const double subductedSlabEnergyJoules = share * selfCrustSpecificEnergy;
-                                    commitInputs.mantleChangeKilograms += share;
-                                    commitInputs.crustEnergyChangeJoules -= subductedSlabEnergyJoules;
-                                    commitInputs.mantleEnergyChangeJoules += subductedSlabEnergyJoules;
+                    if ((baseFlag & CrustalDifferentiationWorkspace::activityDelaminationBit) != 0U) {
+                        commitInputs.delaminatedLithosphereMeters =
+                            workspace.cellDelaminatedLithosphereMeters[selfCell];
+                    }
+                }
+
+                // Extract incoming overriding-plate subduction arc magma from overriding mantle wedge, accounting for
+                // Katz et al. (2003) melting latent heat and c_{p,mantle} <-> c_{p,crust} enthalpy closure.
+                if (incomingArcMass > 0.0) {
+                    const double availableMantleEnergyJoules = std::max(
+                        0.0, columns.mantleInternalEnergyJoules[selfCell] + commitInputs.mantleEnergyChangeJoules);
+                    const double magmaticArcEnergyJoules = computeConservativeMantleToCrustMeltEnergyJoules(
+                        columns.mantleTemperatureKelvin[selfCell], workspace.cellMantleSpecificEnergy[selfCell],
+                        availableMantleEnergyJoules, incomingArcMass, 1.0);
+                    commitInputs.incomingArcFelsicMassKilograms = incomingArcMass;
+                    commitInputs.felsicChangeKilograms += incomingArcMass;
+                    commitInputs.mantleChangeKilograms -= incomingArcMass;
+                    commitInputs.crustEnergyChangeJoules += magmaticArcEnergyJoules;
+                    commitInputs.mantleEnergyChangeJoules -= magmaticArcEnergyJoules;
+                }
+
+                if ((baseFlag & CrustalDifferentiationWorkspace::activitySubductionBit) != 0U) {
+                    commitInputs.recycleFraction = workspace.cellSubductionFelsicRecycleFraction[selfCell];
+                    commitInputs.surfaceRecycleFraction = workspace.cellSurfaceRecycleFraction[selfCell];
+                    const double totalArcFelsicMass = workspace.cellArcFelsicMass[selfCell];
+                    const double localArcFelsicMass = workspace.cellLocalArcFelsicMass[selfCell];
+                    if (totalArcFelsicMass > 0.0) {
+                        double distributedMass = 0.0;
+                        if (hasArcPointer[selfCell] != 0U) {
+                            const std::uint8_t targetCount = workspace.cellArcTargetCount[selfCell];
+                            const auto& targetCells = workspace.cellArcTargetCells[selfCell];
+                            const auto& rawShares = workspace.cellArcRawShares[selfCell];
+                            for (std::uint8_t slot = 0U; slot < targetCount; ++slot) {
+                                const double rawShare = rawShares[slot];
+                                if (!(rawShare > 0.0)) {
+                                    continue;
+                                }
+                                const std::uint32_t targetCell = targetCells[slot];
+                                const double share = rawShare * workspace.cellIncomingArcLimiter[targetCell];
+                                if (share > 0.0) {
                                     distributedMass += share;
                                 }
                             }
+                        }
+
+                        // Edge-subducted basalt already entered mantle[selfCell] during advection; only the
+                        // localArcFelsicMass held out of Pass 1 local recycling must be closed on selfCell between
+                        // deep-root local anatexis (felsic > 12 km) and return to mantle[selfCell].
+                        double localFelsic = 0.0;
+                        if (localArcFelsicMass > 0.0) {
+                            const double localDistributed =
+                                distributedMass * std::clamp(localArcFelsicMass / totalArcFelsicMass, 0.0, 1.0);
+                            const double remainingLocalArc = std::max(0.0, localArcFelsicMass - localDistributed);
                             const double area = std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
                             const double selfArcCeilingMeters = workspace.cellSelfArcCeilingMeters[selfCell];
                             const double localCapacity =
@@ -107,50 +117,66 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                             const double remainingLocalCapacity =
                                 std::max(0.0, localCapacity - commitInputs.incomingArcFelsicMassKilograms -
                                                   workspace.cellArcheanTtgMass[selfCell]);
-                            const double remainingArc = std::max(0.0, arcFelsicMass - distributedMass);
-                            // Emplace local anatectic felsic melt ONLY inside already-thickened crust (> 12 km,
-                            // lower-crustal delamination/anatexis; Moyen & Martin 2012); any un-routed trench excess
-                            // on thin oceanic crust recycles cleanly into the mantle rather than painting a buoyant
-                            // felsic veneer onto the subducting ocean floor (Stern 2002; Rapp & Watson 1995).
                             const bool hasLocalAnatecticRoot = columns.felsicThicknessMeters[selfCell] > 12'000.0;
-                            const double localFelsic =
-                                hasLocalAnatecticRoot ? std::min(remainingArc, remainingLocalCapacity) : 0.0;
-                            const double overflowToMantle = remainingArc - localFelsic;
+                            localFelsic =
+                                hasLocalAnatecticRoot ? std::min(remainingLocalArc, remainingLocalCapacity) : 0.0;
+                            const double localOverflow = std::max(0.0, remainingLocalArc - localFelsic);
+                            const double localToMantleMass = std::max(0.0, localArcFelsicMass - localFelsic);
+
                             commitInputs.felsicChangeKilograms += localFelsic;
-                            if (overflowToMantle > 0.0) {
-                                const double overflowEnergy = overflowToMantle * selfCrustSpecificEnergy;
-                                commitInputs.mantleChangeKilograms += overflowToMantle;
-                                commitInputs.crustEnergyChangeJoules -= overflowEnergy;
-                                commitInputs.mantleEnergyChangeJoules += overflowEnergy;
-                                world::accumulate(localOverflowRecycled, overflowToMantle);
+                            if (localToMantleMass > 0.0) {
+                                const double currentCrustEnergyJoules =
+                                    std::max(0.0, columns.crustInternalEnergyJoules[selfCell] +
+                                                      commitInputs.crustEnergyChangeJoules);
+                                const double currentCrustMassKilograms = std::max(
+                                    localToMantleMass, columns.basaltMassKilograms[selfCell] +
+                                                           columns.felsicMassKilograms[selfCell] +
+                                                           columns.surfaceIronMassKilograms[selfCell] +
+                                                           commitInputs.basaltChangeKilograms +
+                                                           commitInputs.felsicChangeKilograms + localToMantleMass);
+                                const double remainingCrustSpecificEnergy =
+                                    currentCrustMassKilograms > 0.0
+                                        ? (currentCrustEnergyJoules / currentCrustMassKilograms)
+                                        : 0.0;
+                                const double returnedSlabEnergyJoules =
+                                    computeConservativeCrustToMantleTransferEnergyJoules(
+                                        columns.crustTemperatureKelvin[selfCell], remainingCrustSpecificEnergy,
+                                        currentCrustMassKilograms, currentCrustEnergyJoules, localToMantleMass);
+                                commitInputs.mantleChangeKilograms += localToMantleMass;
+                                commitInputs.crustEnergyChangeJoules -= returnedSlabEnergyJoules;
+                                commitInputs.mantleEnergyChangeJoules += returnedSlabEnergyJoules;
                             }
-                            world::accumulate(localArcProduced, distributedMass + localFelsic);
+                            if (localOverflow > 0.0) {
+                                world::accumulate(localOverflowRecycled, localOverflow);
+                            }
                         }
+                        world::accumulate(localArcProduced, distributedMass + localFelsic);
                     }
                 }
 
                 if (commitInputs.basaltChangeKilograms == 0.0 && commitInputs.felsicChangeKilograms == 0.0 &&
                     commitInputs.mantleChangeKilograms == 0.0 && commitInputs.freshRidgeFraction == 0.0 &&
-                    commitInputs.decompressionMeltMassKilograms == 0.0 && commitInputs.recycleFraction == 0.0) {
+                    commitInputs.decompressionMeltMassKilograms == 0.0 && commitInputs.recycleFraction == 0.0 &&
+                    commitInputs.delaminatedLithosphereMeters == 0.0) {
                     continue;
                 }
 
-                const double buriedVegetationCarbon =
+                const double destroyedVegetationCarbon =
                     commitCellDifferentiationColumnState(columns, selfCell, commitInputs, surfaceResurfacingOut);
-                if (buriedVegetationCarbon > 0.0) {
-                    world::accumulate(localBuriedVegetationCarbon, buriedVegetationCarbon);
+                if (destroyedVegetationCarbon > 0.0) {
+                    world::accumulate(localDestroyedVegetationCarbon, destroyedVegetationCarbon);
                 }
             }
             workspace.chunkArcProduced[chunkIndex] = world::combined(localArcProduced);
             workspace.chunkArcheanTtgProduced[chunkIndex] = world::combined(localArcheanCratonProduced);
             workspace.chunkOverflowRecycled[chunkIndex] = world::combined(localOverflowRecycled);
-            workspace.chunkBuriedVegetationCarbon[chunkIndex] = world::combined(localBuriedVegetationCarbon);
+            workspace.chunkBuriedVegetationCarbon[chunkIndex] = world::combined(localDestroyedVegetationCarbon);
         });
 
-    const double totalBuriedVegetationCarbon =
+    const double totalDestroyedVegetationCarbon =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBuriedVegetationCarbon);
-    if (totalBuriedVegetationCarbon > 0.0) {
-        columns.atmosphere.buriedOrganicCarbonMassKilograms += totalBuriedVegetationCarbon;
+    if (totalDestroyedVegetationCarbon > 0.0) {
+        reconcileTectonicDestroyedVegetationCarbon(columns, totalDestroyedVegetationCarbon);
     }
 
     summary.ridgeBasaltEmplacedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkRidgeEmplaced);
@@ -158,6 +184,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
         planetColumns::sumDeterministicChunkTotals(workspace.chunkDecompressionMeltEmplaced);
     summary.subductedBasaltRecycledKilograms +=
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBasaltRecycled) +
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkEdgeSubductedBasalt) +
         planetColumns::sumDeterministicChunkTotals(workspace.chunkOverflowRecycled);
     summary.arcFelsicProducedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkArcProduced);
     summary.archeanTtgFelsicProducedKilograms +=

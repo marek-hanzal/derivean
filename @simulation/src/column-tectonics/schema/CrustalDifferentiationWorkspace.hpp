@@ -13,6 +13,8 @@ struct CrustalDifferentiationWorkspace {
     static constexpr std::uint8_t activitySubductionBit = 1U << 1U;
     static constexpr std::uint8_t activityArcheanTtgBit = 1U << 2U;
     static constexpr std::uint8_t activityDecompressionMeltBit = 1U << 3U;
+    static constexpr std::uint8_t activityDelaminationBit = 1U << 4U;
+    static constexpr std::size_t maximumOverridingArcTargetsPerTrench = 12U;
 
     std::vector<double> baseBasaltDelta;
     std::vector<double> baseFelsicDelta;
@@ -22,15 +24,20 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> cellFreshRidgeFraction;
     std::vector<double> cellDecompressionMeltMass;
     std::vector<double> cellArcheanTtgMass;
+    std::vector<double> cellDelaminatedLithosphereMeters;
     std::vector<double> cellSubductionFelsicRecycleFraction;
     std::vector<double> cellSurfaceRecycleFraction;
     std::vector<double> cellArcFelsicMass;
+    std::vector<double> cellLocalArcFelsicMass;
     std::vector<double> cellSelfArcCeilingMeters;
     std::vector<double> cellCrustSpecificEnergy;
     std::vector<double> cellMantleSpecificEnergy;
+    std::vector<double> cellTotalIncomingArcRawMass;
     std::vector<double> cellIncomingArcLimiter;
     std::vector<double> cellIncomingArcMass;
-    std::vector<std::array<double, 6U>> cellRawOverridingShare;
+    std::vector<std::uint8_t> cellArcTargetCount;
+    std::vector<std::array<std::uint32_t, maximumOverridingArcTargetsPerTrench>> cellArcTargetCells;
+    std::vector<std::array<double, maximumOverridingArcTargetsPerTrench>> cellArcRawShares;
     std::vector<std::uint8_t> cellBaseActivityFlags; // Bitmask of activity*Bit flags
     std::vector<std::uint8_t> cellHasOverridingArc;  // 0 = none, 1 = distributes positive overriding arc flux
     std::vector<std::uint8_t> chunkHasActiveArc;
@@ -38,9 +45,12 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkDecompressionMeltEmplaced;
     std::vector<double> chunkMeanMantleWeightedTemperature;
     std::vector<double> chunkMeanMantleSolidAngle;
+    std::vector<double> chunkMeanSurfaceWeightedTemperature;
+    std::vector<double> chunkSpatialWaterMass;
     std::vector<double> chunkAmbientReferenceWeightedTemperature;
     std::vector<double> chunkAmbientReferenceWeight;
     std::vector<double> chunkBasaltRecycled;
+    std::vector<double> chunkEdgeSubductedBasalt;
     std::vector<double> chunkArcProduced;
     std::vector<double> chunkArcheanTtgProduced;
     std::vector<double> chunkOverflowRecycled;

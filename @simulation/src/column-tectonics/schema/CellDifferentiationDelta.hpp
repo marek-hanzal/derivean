@@ -14,14 +14,17 @@ struct CellDifferentiationDelta {
     double ridgeEmplacedMassKilograms = 0.0;
     double decompressionEmplacedMassKilograms = 0.0;
     double basaltRecycledMassKilograms = 0.0;
+    double edgeSubductedBasaltMassKilograms = 0.0;
+    double delaminatedLithosphereMeters = 0.0;
     double effectiveRecyclingThresholdMeters = 0.0;
     double eclogiteMaturityFraction = 0.0;
     double solidFraction = 0.0;
     double arcFelsicMassKilograms = 0.0;
+    double localArcFelsicMassKilograms = 0.0;
     double slabLoadKilogramsPerSquareMeter = 0.0;
     std::uint8_t activityMask = 0U;
     bool needsBasaltSubduction = false;
-    bool needsFelsicDelamination = false;
+    bool needsEclogiteDelamination = false;
     bool hasSubductionOrDelamination = false;
     bool hasOverridingArc = false;
 };

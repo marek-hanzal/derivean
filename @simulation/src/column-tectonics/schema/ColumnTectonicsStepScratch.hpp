@@ -18,6 +18,7 @@ struct ColumnTectonicsStepScratch {
     std::vector<std::uint32_t> chunkNewlyFractured;
     std::vector<std::uint32_t> chunkActiveDamaged;
     std::vector<double> chunkMaximumDamage;
+    std::vector<double> subcycleDryElevationMeters;
 };
 
 } // namespace derivean::simulation::columnTectonics

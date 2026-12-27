@@ -32,6 +32,7 @@ struct PlateVelocityWorkspace {
     std::vector<double> edgeStrainRatePerSecond;
     std::vector<double> edgePlasticStrainRatePerSecond;
     std::vector<double> edgeNormalVelocityMetersPerSecond;
+    std::vector<double> edgeConvergenceMetersPerSecond;
     std::vector<double> edgeRiftOpeningFactor;
     std::vector<double> edgeEffectiveStressPascals;
     std::vector<CellVelocityGradient2D> intactCellVelocityGradientsPerSecond;
@@ -51,6 +52,12 @@ struct PlateVelocityWorkspace {
     std::vector<double> chunkVelocityDifferenceSquared;
     std::vector<double> chunkVelocityNormSquared;
     std::vector<double> chunkMaximumTensileStress;
+    std::vector<double> cellBackArcWeakening;
+    std::vector<double> cellBackArcSourceStrength;
+    std::vector<double> cellBackArcSourceStrengthScratch;
+    std::vector<core::Vector3Double> cellBackArcTrenchMidpoint;
+    std::vector<core::Vector3Double> cellBackArcTrenchMidpointScratch;
+    std::vector<std::uint8_t> chunkHasActiveTrench;
     std::vector<double> chunkMaximumSpeed;
     std::vector<double> chunkMaximumFluxRate;
 };

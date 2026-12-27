@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
@@ -94,19 +95,21 @@ inline constexpr double mantleAdvectionCflNumber = 0.40;
 inline constexpr double maximumMantleAdvectionSubstepFraction = 0.45;
 inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 512U;
 
-// Arrhenian convecting upper-mantle viscosity from credited olivine EOS (Karato & Wu 1993; docs/credits.md).
+// Arrhenian convecting upper-mantle viscosity evaluated through shared Karato & Wu (1993) solid creep rheology
+// (@simulation/src/rheology/fn/SolidCreepViscosity.cpp; docs/credits.md).
 [[nodiscard]] inline double computeUpperMantleViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {
-    constexpr double gasConstant = material::universalGasConstantJoulesPerMoleKelvin;
-    constexpr double activationEnergy = thermodynamics::forsteriteEquationOfState.solidActivationEnergyJoulesPerMole;
-    constexpr double referenceViscosity =
+    constexpr double referenceUpperMantleViscosity =
+        upperMantleToBulkReferenceViscosityRatio *
         thermodynamics::forsteriteEquationOfState.solidReferenceViscosityPascalSeconds;
-    constexpr double referenceTemperature = thermodynamics::forsteriteEquationOfState.solidReferenceTemperatureKelvin;
-
     const double clampedTemperature = std::max(mantleTemperatureKelvin, 600.0);
-    const double exponent = std::clamp(
-        (activationEnergy / gasConstant) * ((1.0 / clampedTemperature) - (1.0 / referenceTemperature)), -12.0, 12.0);
-    return std::clamp(upperMantleToBulkReferenceViscosityRatio * referenceViscosity * std::exp(exponent),
-                      minimumConvectingMantleViscosityPascalSeconds, maximumConvectingMantleViscosityPascalSeconds);
+    const double creepViscosity = rheology::computePressureTemperatureCreepViscosityPascalSeconds(
+        referenceUpperMantleViscosity, thermodynamics::forsteriteEquationOfState.solidReferencePressurePascals,
+        clampedTemperature, thermodynamics::forsteriteEquationOfState.solidActivationEnergyJoulesPerMole,
+        thermodynamics::forsteriteEquationOfState.activationVolumeCubicMetersPerMole,
+        thermodynamics::forsteriteEquationOfState.solidReferenceTemperatureKelvin,
+        thermodynamics::forsteriteEquationOfState.solidReferencePressurePascals);
+    return std::clamp(creepViscosity, minimumConvectingMantleViscosityPascalSeconds,
+                      maximumConvectingMantleViscosityPascalSeconds);
 }
 
 // Boundary-layer Ra^(2/3) effective overturning viscosity (Turcotte & Schubert 2014 Ch. 6 Eqs. 6.369-6.370):

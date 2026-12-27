@@ -18,16 +18,17 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                                             ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double ironDensity = planetColumns::referenceIronDensityKilogramsPerCubicMeter;
     constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
     constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
-    double buriedVegetationCarbonKilograms = 0.0;
-    const auto buryVegetationFraction = [&](double fraction) noexcept {
+    double destroyedVegetationCarbonKilograms = 0.0;
+    const auto destroyVegetationFraction = [&](double fraction) noexcept {
         const double clampedFraction = std::clamp(fraction, 0.0, 1.0);
         const double currentVegetation = columns.vegetationCarbonMassKilograms[selfCell];
         if (clampedFraction > 0.0 && currentVegetation > 0.0) {
-            const double buried = currentVegetation * clampedFraction;
-            columns.vegetationCarbonMassKilograms[selfCell] = std::max(0.0, currentVegetation - buried);
-            buriedVegetationCarbonKilograms += buried;
+            const double destroyed = currentVegetation * clampedFraction;
+            columns.vegetationCarbonMassKilograms[selfCell] = std::max(0.0, currentVegetation - destroyed);
+            destroyedVegetationCarbonKilograms += destroyed;
         }
     };
 
@@ -42,14 +43,20 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     columns.mantleInternalEnergyJoules[selfCell] =
         std::max(1.0, columns.mantleInternalEnergyJoules[selfCell] + commitInputs.mantleEnergyChangeJoules);
 
+    const double updatedCrustMassKilograms = columns.basaltMassKilograms[selfCell] +
+                                             columns.felsicMassKilograms[selfCell] +
+                                             columns.surfaceIronMassKilograms[selfCell];
+    if (!(updatedCrustMassKilograms > 0.0) && columns.crustInternalEnergyJoules[selfCell] > 0.0) {
+        columns.mantleInternalEnergyJoules[selfCell] += columns.crustInternalEnergyJoules[selfCell];
+        columns.crustInternalEnergyJoules[selfCell] = 0.0;
+    }
+
     const double inverseArea = 1.0 / std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
-    const double updatedCrustMassPerArea =
-        (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell] +
-         columns.surfaceIronMassKilograms[selfCell]) *
-        inverseArea;
+    const double updatedCrustMassPerArea = updatedCrustMassKilograms * inverseArea;
     const double addedDecompressionMassPerArea = commitInputs.decompressionMeltMassKilograms * inverseArea;
-    const double addedMantleFelsicMassPerArea =
-        (commitInputs.incomingArcFelsicMassKilograms + commitInputs.archeanCratonMassKilograms) * inverseArea;
+    // Physical Archean TTG melts pre-existing thickened basalt in place; only incoming overriding-plate arc magma
+    // represents net mantle-derived felsic mass added on top of pre-existing crust.
+    const double addedMantleFelsicMassPerArea = commitInputs.incomingArcFelsicMassKilograms * inverseArea;
 
     if (commitInputs.freshRidgeFraction > 0.0) {
         const double postRidgeCrustMassPerArea =
@@ -67,12 +74,29 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
                          youngRidgeLithosphereThicknessMeters * commitInputs.freshRidgeFraction);
         planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.freshRidgeFraction);
-        buryVegetationFraction(commitInputs.freshRidgeFraction);
+        destroyVegetationFraction(commitInputs.freshRidgeFraction);
     }
 
     if (commitInputs.surfaceRecycleFraction > 0.0) {
         planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.surfaceRecycleFraction);
-        buryVegetationFraction(commitInputs.surfaceRecycleFraction);
+        destroyVegetationFraction(commitInputs.surfaceRecycleFraction);
+    }
+
+    if (commitInputs.delaminatedLithosphereMeters > 0.0) {
+        // Dense sub-Moho mantle-lithosphere root delamination (Kay & Kay 1993; Bird 1979) thins H_L without disturbing
+        // surface soils, sediments, or vegetation carbon.
+        const double updatedTotalCrustThicknessMeters =
+            ((columns.basaltMassKilograms[selfCell] * inverseArea) / basaltDensity) +
+            ((columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity) +
+            ((columns.surfaceIronMassKilograms[selfCell] * inverseArea) / ironDensity);
+        const double updatedLithosphereMeters =
+            std::max(minimumLithosphereMeters,
+                     columns.lithosphereThicknessMeters[selfCell] - commitInputs.delaminatedLithosphereMeters);
+        columns.lithosphereThicknessMeters[selfCell] = updatedLithosphereMeters;
+        const double remainingSubMohoLidMeters =
+            std::max(0.0, updatedLithosphereMeters - updatedTotalCrustThicknessMeters);
+        columns.cratonicKeelThicknessMeters[selfCell] =
+            std::min(columns.cratonicKeelThicknessMeters[selfCell], remainingSubMohoLidMeters);
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
@@ -109,9 +133,9 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     if (commitInputs.felsicChangeKilograms > 0.0) {
         const double addedFelsicMeters = (commitInputs.felsicChangeKilograms * inverseArea) / felsicDensity;
         const double newFelsicMeters = (columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity;
-        // Net mantle-derived magmatic arc / proto-craton emplacement (excluding in-place basalt-to-felsic anatexis
-        // whose mass is already accounted in pre-existing relaxed crust) partitions ~50% into deep Moho underplating
-        // (locally compensated; Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading.
+        // Net mantle-derived magmatic arc emplacement (excluding in-place basalt-to-felsic anatexis & TTG whose mass
+        // is already accounted in pre-existing relaxed crust) partitions ~50% into deep Moho underplating (locally
+        // compensated; Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading.
         if (addedMantleFelsicMassPerArea > 0.0) {
             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] += 0.5 * addedMantleFelsicMassPerArea;
         }
@@ -177,11 +201,11 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     if (columns.surfaceLiquidFraction[selfCell] > 0.05) {
         columns.soilRegolithMassKilograms[selfCell] = 0.0;
         columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] = 0.0;
-        buryVegetationFraction(1.0);
+        destroyVegetationFraction(1.0);
     }
     columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =
         computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, selfCell);
-    return buriedVegetationCarbonKilograms;
+    return destroyedVegetationCarbonKilograms;
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

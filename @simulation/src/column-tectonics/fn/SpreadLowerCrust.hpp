@@ -42,6 +42,12 @@ namespace derivean::simulation::columnTectonics {
     std::span<const double> cellTrappedBasinEnclosureWeight = {},
     const planetColumns::CompactColumnGridGeometry* compactGeometryForLazyEnclosure = nullptr) noexcept;
 
+// Evaluates the maximum discrete explicit parabolic lower-crustal diffusion rate max_i[(D_lc(i)/A_i)*sum(L_e/d_e)]
+// [s^-1] across all columns so coupled crustal advection substeps respect the Bird (1991) diffusion CFL bound.
+[[nodiscard]] double computeMaximumLowerCrustDiffusionRatePerSecond(
+    const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
+    core::WorkQueue* workQueue = nullptr, double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+
 // Standalone parallel bitwise-deterministic (1T == NT) Bird (1991) lower-crustal Poiseuille spreading solver.
 void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumns& columns, double substepDuration,
                                                LowerCrustalSpreadingWorkspace& workspace,

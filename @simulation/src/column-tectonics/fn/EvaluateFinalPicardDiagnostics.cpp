@@ -70,6 +70,7 @@ double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
 
             workspace.edgeNormalVelocityMetersPerSecond[edgeIndex] =
                 0.5 * (kinematics.velocityFromFirstMetersPerSecond - kinematics.velocityFromSecondMetersPerSecond);
+            workspace.edgeConvergenceMetersPerSecond[edgeIndex] = kinematics.edgeConvergenceMetersPerSecond;
             workspace.edgeStrainRatePerSecond[edgeIndex] = strainRate;
 
             const double currentViscosity = edgeState.effectiveViscosityPascalSeconds;

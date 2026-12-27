@@ -1,8 +1,10 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-tectonics/constant/ColumnTectonicsMagmatismConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
@@ -51,76 +53,6 @@ inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.002 / chronology::secondsPerJulianYear;
-
-// Equilibrium mid-ocean ridge decompression basalt thickness (White, McKenzie & O'Nions 1992; docs/credits.md)
-// and smooth rifting emplacement timescale (~1 Myr ridge magmatism).
-inline constexpr double equilibriumRidgeBasaltThicknessMeters = planetColumns::initialPrimordialBasaltThicknessMeters;
-inline constexpr double ridgeDecompressionEmplacementTimescaleSeconds = 1.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
-
-// Subduction recycling, lower-crustal eclogite delamination, and arc felsic differentiation (Rapp & Watson 1995;
-// Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002 Sec. 6; Stern & Scholl 2010; Jagoutz & Kelemen 2015; Profeta et
-// al. 2015 Fig. 1; Ryan 1987; Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013): excess thickened
-// mafic crust (> 9-11 km) recycles rapidly (4 Myr) along damaged convergent boundaries (brittleDamage >= 0.25) and
-// a model deep-Moho ramp (24-34 km total crust, ~0.68-0.95 GPa, bridging shallow plateaus into the Rapp & Watson 1995
-// 8-32 kbar metabasalt dehydration-melting and >= 12 kbar garnet/eclogitic restite regime) while relaxing 4x slower
-// (tau / 0.25 = 16 Myr) in intact shallow plate interiors so drifting hotspot chains persist across basins without
-// spawning spurious arc felsic differentiation. Model overriding-plate magmatic felsic ceilings saturate
-// hydrostatically with lateral continental backstop confinement: 20 km unconfined to 36 km continent-backed felsic
-// (Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1 Andean Moho-depth arc trends); higher collisional roots delaminate
-// nonlinearly above 60 km (12 km scale; Kay & Kay 1993; Houseman & Molnar 1997) so 4-6 km alpine/Andean ranges live.
-inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
-inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
-inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 60'000.0;
-inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 12'000.0;
-inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double subductionArcFelsicConversionFraction = 0.095;
-inline constexpr double unconfinedMagmaticFelsicCeilingMeters = 20'000.0;
-inline constexpr double confinedMagmaticFelsicCeilingMeters = 36'000.0;
-inline constexpr double intactInteriorCrustRecyclingMobility = 0.25;
-inline constexpr double recyclingBoundaryDamageScale = 0.25;
-inline constexpr double deepMohoEclogiteTotalCrustThresholdMeters = 24'000.0;
-inline constexpr double deepMohoEclogiteTotalCrustRampMeters = 10'000.0;
-
-// Anhydrous peridotite adiabatic decompression melting beneath buoyant mantle upwellings and thinned rifts (White &
-// McKenzie 1995, JGR 100(B9):17543-17585; McKenzie & Bickle 1988, J. Petrol. 29:625-679; Katz, Spiegelman & Langmuir
-// 2003 Table 2 via catalog forsteriteEquationOfState; Stolper, Walker, Hager & Hays 1981 3.5 GPa basalt-melt neutral
-// buoyancy; Detrick & Crough 1978; Watts 2001): integrated directly over the super-solidus upwelling interval
-// [H_lid, z_sol] up to 3.5 GPa with clinopyroxene-out basaltic fertility limit F <= 0.22, strictly zero when
-// sub-solidus, partitioned 35% Moho underplating / 65% surface flexural load with semigroup-invariant lid thinning.
-inline constexpr double decompressionMeltMaximumPressurePascals = 3.5e9;
-inline constexpr double maximumMantleBasaltMeltFertilityFraction = 0.22;
-inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 35'000.0;
-inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double decompressionMeltUnderplateFraction = 0.35;
-// Extrusive surface volcanic edifice fractions (Crisp 1984 JVGR 20:177-211; White et al. 2006): continental/arc
-// plutonic:volcanic ratio ~5:1-10:1 yields 0.15 extrusive stratovolcano contribution for subduction arcs (deep-Moho
-// lower-crustal anatexis is plutonic batholith -> 0.0), while plume decompression basalt erupts 0.35 as surface
-// shields.
-inline constexpr double decompressionMeltExtrusiveEdificeFraction = 0.35;
-inline constexpr double subductionArcExtrusiveEdificeFraction = 0.15;
-inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
-inline constexpr double decompressionMeltLithosphereRejuvenationScaleMeters = 20'000.0;
-inline constexpr double decompressionMeltKeelRejuvenationScaleMeters = 45'000.0;
-inline constexpr double decompressionAmbientReferenceFelsicScaleMeters = 5'000.0;
-// Model separation threshold for passive ambient upper-mantle convective scatter (+25 K within the ~250 K global
-// ridge temperature variability of Dalton, Langmuir & Gale 2014 and Farnetani 1997): prevents mild background
-// convection cells from triggering intraplate oceanic plateau volcanism while keeping genuine buoyant plumes active.
-inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
-
-// Hot early-Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin
-// 2012): active strictly during the hot Archean (T_m > 1810 K) over buoyant upwellings (T_m - T_mean > 25 K) and
-// sharp fractal peaks (lithosphereFabric > 0.40), seeding compact irregular proto-craton terranes conservatively from
-// mantle mass without sealing rifting plumes or growing smooth Proterozoic plateau balloons.
-inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1810.0;
-inline constexpr double archeanTtgTemperatureRampKelvin = 50.0;
-inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 25.0;
-inline constexpr double archeanTtgPlumeExcessRampKelvin = 30.0;
-inline constexpr double archeanTtgFabricThreshold = 0.40;
-inline constexpr double archeanTtgFabricRamp = 0.16;
-inline constexpr double archeanTtgBasaltPrecursorSaturationMeters = 6'000.0;
-inline constexpr double archeanTtgTargetThicknessMeters = 18'000.0;
-inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;
 
 // Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
 // flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
@@ -235,14 +167,17 @@ inline constexpr double plateVelocitySolverRelativeTolerance = 2.0e-4;
 inline constexpr double crustalAdvectionCflNumber = 0.22;
 inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 256U;
 
-[[nodiscard]] inline double computeLowerCrustFelsicViscosityPascalSeconds(double mohoTemperatureKelvin) noexcept {
-    constexpr double gasConstant = material::universalGasConstantJoulesPerMoleKelvin;
+// Lower-crustal ductile felsic creep viscosity evaluated via shared Karato & Wu (1993) / Gleason & Tullis (1995) solid
+// creep law (@simulation/src/rheology/fn/SolidCreepViscosity.cpp; docs/credits.md).
+[[nodiscard]] inline double computeLowerCrustFelsicViscosityPascalSeconds(double mohoTemperatureKelvin,
+                                                                          double mohoPressurePascals = 0.0) noexcept {
     const double clampedTemperature = std::max(mohoTemperatureKelvin, 300.0);
-    const double exponent = std::clamp((lowerCrustActivationEnergyJoulesPerMole / gasConstant) *
-                                           ((1.0 / clampedTemperature) - (1.0 / lowerCrustReferenceTemperatureKelvin)),
-                                       -14.0, 14.0);
-    return std::clamp(lowerCrustReferenceViscosityPascalSeconds * std::exp(exponent),
-                      minimumLowerCrustViscosityPascalSeconds, maximumLowerCrustViscosityPascalSeconds);
+    const double creepViscosity = rheology::computePressureTemperatureCreepViscosityPascalSeconds(
+        lowerCrustReferenceViscosityPascalSeconds, std::max(0.0, mohoPressurePascals), clampedTemperature,
+        lowerCrustActivationEnergyJoulesPerMole,
+        thermodynamics::felsicEquationOfState.activationVolumeCubicMetersPerMole, lowerCrustReferenceTemperatureKelvin,
+        thermodynamics::felsicEquationOfState.solidReferencePressurePascals);
+    return std::clamp(creepViscosity, minimumLowerCrustViscosityPascalSeconds, maximumLowerCrustViscosityPascalSeconds);
 }
 
 } // namespace derivean::simulation::columnTectonics

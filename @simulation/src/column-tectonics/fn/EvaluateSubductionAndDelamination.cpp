@@ -1,8 +1,16 @@
+// Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, and gravity-scaled
+// Kay & Kay (1993) / Bird (1979) dense sub-Moho eclogite root delamination evaluator (315 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
+#include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+#include "thermodynamics/fn/HydrousSolidusDepression.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,27 +18,117 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics::detail {
+namespace {
+
+[[nodiscard]] double computeSubductionWedgeHydrousMeltFraction(const planetColumns::PlanetColumns& columns,
+                                                               std::size_t cellIndex, double cellAreaSquareMeters,
+                                                               double planetaryHydrationFraction) noexcept {
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    const double localWaterDepthMeters =
+        std::max(0.0, columns.waterMassKilograms[cellIndex]) / (cellAreaSquareMeters * waterDensity);
+    const double localSeafloorHydration = localWaterDepthMeters / (localWaterDepthMeters + 500.0);
+    // Vacuum Earth analytical controls (enableAtmosphere == false) retain hydrated-Earth reference arc efficiency while
+    // still responding monotonically if local water mass is explicitly supplied; atmospheric planets scale strictly
+    // with planetary surface hydration and local slab seafloor water (Schmidt & Poli 1998; Katz et al. 2003).
+    const double slabHydrationFactor = columns.parameters.enableAtmosphere
+                                           ? (planetaryHydrationFraction * (0.40 + 0.60 * localSeafloorHydration))
+                                           : (0.75 + 0.50 * localSeafloorHydration);
+    const double bulkWedgeWaterWeightPercent = referenceSubductionWedgeWaterWeightPercent * slabHydrationFactor;
+    const double pressureGigaPascals = subductionWedgeMeltingPressurePascals * 1.0e-9;
+    const double solidusDepressionKelvin = thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(
+        bulkWedgeWaterWeightPercent, thermodynamics::referenceHydrousPartialMeltFraction, pressureGigaPascals);
+
+    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    const auto& solidus = mantleEquation.solidus;
+    const auto& liquidus = *mantleEquation.liquidus;
+    const double drySolidusKelvin =
+        solidus.referenceTemperatureKelvin *
+        std::pow(1.0 + subductionWedgeMeltingPressurePascals / solidus.pressureScalePascals, solidus.exponent);
+    const double dryLiquidusKelvin =
+        liquidus.referenceTemperatureKelvin *
+        std::pow(1.0 + subductionWedgeMeltingPressurePascals / liquidus.pressureScalePascals, liquidus.exponent);
+    const double adiabaticExponent =
+        (mantleEquation.thermalExpansionCoefficientPerKelvin * subductionWedgeMeltingPressurePascals) /
+        (mantleEquation.referenceDensityKilogramsPerCubicMeter *
+         mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin);
+    const double wedgeTemperatureKelvin = columns.mantleTemperatureKelvin[cellIndex] * std::exp(adiabaticExponent);
+    const double hydrousSolidusKelvin = std::max(600.0, drySolidusKelvin - solidusDepressionKelvin);
+    if (!(wedgeTemperatureKelvin > hydrousSolidusKelvin)) {
+        return 0.0;
+    }
+    const double meltingEnthalpySpanKelvin = std::max(
+        1.0, (dryLiquidusKelvin - drySolidusKelvin) + (silicateMantleMeltingLatentHeatJoulesPerKilogram /
+                                                       mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin));
+    return std::clamp(primaryArcMeltToFelsicEfficiency *
+                          ((wedgeTemperatureKelvin - hydrousSolidusKelvin) / meltingEnthalpySpanKelvin),
+                      0.0, maximumSubductionArcFelsicConversionFraction);
+}
+
+[[nodiscard]] double computeDelaminationThermalLidUpliftMeters(const planetColumns::PlanetColumns& columns,
+                                                               std::uint32_t columnIndex, double totalCrustThickness,
+                                                               double delaminatedLidMeters) noexcept {
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double keelBuoyancyFactor =
+        planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity;
+    const double coolingContrastKelvin =
+        std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
+    const double thermalSubsidenceSlope =
+        0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin;
+    const auto evaluateNetThermalSubsidence = [&](double thermalLidMeters, double effectiveKeelMeters) noexcept {
+        const double thermalSubsidence = thermalSubsidenceSlope * thermalLidMeters;
+        const double keelUplift = keelBuoyancyFactor * effectiveKeelMeters;
+        return (thermalSubsidence > 0.0 && keelUplift > 0.0)
+                   ? planetColumns::smoothExcessAboveThreshold(thermalSubsidence, keelUplift, 0.05 * thermalSubsidence)
+                   : thermalSubsidence;
+    };
+
+    const auto beforeGeometry =
+        planetColumns::computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThickness);
+    const double netSubsidenceBefore = evaluateNetThermalSubsidence(beforeGeometry.thermalLithosphereThicknessMeters,
+                                                                    beforeGeometry.effectiveSubMohoKeelThicknessMeters);
+
+    const double updatedLithosphereMeters =
+        std::max(planetColumns::minimumLithosphereThicknessMeters,
+                 columns.lithosphereThicknessMeters[columnIndex] - delaminatedLidMeters);
+    const double afterThermalLidMeters = std::max(updatedLithosphereMeters, totalCrustThickness);
+    const double afterEffectiveKeelMeters = std::min(beforeGeometry.effectiveSubMohoKeelThicknessMeters,
+                                                     std::max(0.0, afterThermalLidMeters - totalCrustThickness));
+    const double netSubsidenceAfter = evaluateNetThermalSubsidence(afterThermalLidMeters, afterEffectiveKeelMeters);
+    return std::max(0.0, netSubsidenceBefore - netSubsidenceAfter);
+}
+
+} // namespace
 
 void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& columns, std::size_t cellIndex,
                                            const CrustalDifferentiationParameters& parameters,
                                            CrustalDifferentiationWorkspace& workspace,
                                            CellDifferentiationDelta& delta) noexcept {
-    // 4. Convergent subduction recycling, deep-Moho eclogite anatexis, and nonlinear Rayleigh-Taylor delamination.
-    if ((!delta.needsBasaltSubduction && !delta.needsFelsicDelamination) || !(delta.solidFraction > 0.05)) {
+    // 4. Convergent subduction recycling, Katz et al. (2003) / Grove et al. (2006) hydrous sub-arc wedge melting,
+    //    and gravity-scaled Kay & Kay (1993) / Bird (1979) dense root & eclogitized lower-crust delamination.
+    const bool hasEdgeSubduction = delta.edgeSubductedBasaltMassKilograms > 0.0;
+    if ((!delta.needsBasaltSubduction && !delta.needsEclogiteDelamination && !hasEdgeSubduction) ||
+        !(delta.solidFraction > 0.05)) {
         return;
     }
 
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double basaltBuoyancyFactor = (mantleDensity - basaltDensity) / mantleDensity;
     const double basaltThickness = columns.basaltThicknessMeters[cellIndex];
     const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
     const double totalCrustThickness = basaltThickness + felsicThickness;
     const double area = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
     const double preSubductionBasaltMass = columns.basaltMassKilograms[cellIndex];
+    const double availableBasaltMass = std::max(0.0, preSubductionBasaltMass + delta.basaltMassDeltaKilograms);
     const double preSubductionFelsicMass = columns.felsicMassKilograms[cellIndex];
+    const double preSubductionCrustMass =
+        preSubductionBasaltMass + preSubductionFelsicMass + columns.surfaceIronMassKilograms[cellIndex];
+    const double preSubductionCrustEnergy = columns.crustInternalEnergyJoules[cellIndex];
+    const double crustSpecificEnergy =
+        preSubductionCrustMass > 0.0 ? (preSubductionCrustEnergy / preSubductionCrustMass) : 0.0;
     const double baseRetention = std::clamp(1.0 - parameters.subductionRateFactor, 1.0e-12, 1.0);
 
-    double totalSubductedBasalt = 0.0;
+    double localRecycledBasaltMass = 0.0;
     if (delta.needsBasaltSubduction) {
         const double excessThickness = basaltThickness - delta.effectiveRecyclingThresholdMeters;
         const double startMobility =
@@ -40,8 +138,10 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], minimumPossibleTotalCrust);
         double remainingExcessMeters = excessThickness;
         if (std::abs(endMobility - startMobility) <= 1.0e-12) {
-            const double exponent = startMobility * delta.solidFraction;
-            remainingExcessMeters *= (exponent == 1.0) ? baseRetention : std::pow(baseRetention, exponent);
+            if (startMobility > 0.0) {
+                const double exponent = startMobility * delta.solidFraction;
+                remainingExcessMeters *= (exponent == 1.0) ? baseRetention : std::pow(baseRetention, exponent);
+            }
         } else {
             // 4-stage 2nd-order exponential-midpoint sub-integration across the 24-34 km deep-Moho mobility ramp
             // keeps 1x5 Myr vs 4x1.25 Myr substep drift below ~30 m (~3 m isostatic).
@@ -59,7 +159,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             }
         }
         const double removedExcessMeters = std::max(0.0, excessThickness - remainingExcessMeters);
-        totalSubductedBasalt = std::min(preSubductionBasaltMass, removedExcessMeters * basaltDensity * area);
+        localRecycledBasaltMass = std::min(availableBasaltMass, removedExcessMeters * basaltDensity * area);
     }
 
     const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
@@ -67,11 +167,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     const double damageRatio = std::clamp(columns.brittleDamage[cellIndex] / recyclingBoundaryDamageScale, 0.0, 1.0);
     const double boundaryDamageWeight = damageRatio * damageRatio * (3.0 - 2.0 * damageRatio);
 
-    // Gate mafic arc/anatectic felsic differentiation strictly on (a) damaged convergent plate boundaries (subducting
-    // slab pull OR thickened > 9.35-12.1 km basalt in active Archean/Proterozoic convergent zones, both multiplied by
-    // boundaryDamageWeight) OR (b) deep eclogite Moho pressure (> 24-34 km total crust, ~0.68-0.95 GPa; Rapp & Watson
-    // 1995), so intact drifting 10-19 km oceanic plateaus (damage == 0, totalCrust < 24 km) produce exact 0.0 spurious
-    // arc felsic and keels.
+    const double hydrousMeltFraction =
+        computeSubductionWedgeHydrousMeltFraction(columns, cellIndex, area, parameters.planetaryHydrationFraction);
     const double boundaryBasaltAnatexisScale =
         std::clamp((basaltThickness - 0.85 * lowerCrustEclogiteAnatexisBasaltThresholdMeters) /
                        std::max(0.25 * lowerCrustEclogiteAnatexisBasaltThresholdMeters, 1.0),
@@ -83,71 +180,133 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
                                                     0.0, 1.0);
     const double deepAnatexisWeight =
         deepMohoAnatexisScale * deepMohoAnatexisScale * (3.0 - 2.0 * deepMohoAnatexisScale);
-    const double effectiveArcConversion =
-        subductionArcFelsicConversionFraction *
-        std::max(std::max(slabLoadCoupling * boundaryDamageWeight, boundaryBasaltAnatexisWeight), deepAnatexisWeight);
-    const double arcFelsicMass = effectiveArcConversion * totalSubductedBasalt;
-    const double recycledToMantleMass = totalSubductedBasalt - arcFelsicMass;
-    const double preSubductionCrustMass =
-        preSubductionBasaltMass + preSubductionFelsicMass + columns.surfaceIronMassKilograms[cellIndex];
-    const double crustSpecificEnergy =
-        preSubductionCrustMass > 0.0 ? (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass) : 0.0;
+    const double dryDeepAnatexisConversion =
+        subductionArcFelsicConversionFraction * deepAnatexisWeight *
+        math::evaluateSmoothStep(1550.0, 1750.0, columns.mantleTemperatureKelvin[cellIndex]);
+    // Hydrothermal seawater alteration hydrates the upper ~7 km of oceanic crust (Alt 1995; Schmidt & Poli 1998);
+    // thicker Archean oceanic plateaus (> 7 km) do not scale slab water flux proportionally with dry lower gabbro.
+    const double hydratedSlabBasaltFraction = std::min(
+        1.0, equilibriumRidgeBasaltThicknessMeters / std::max(basaltThickness, equilibriumRidgeBasaltThicknessMeters));
+    const double localEffectiveArcConversion =
+        std::max(hydrousMeltFraction * hydratedSlabBasaltFraction *
+                     std::max(slabLoadCoupling * boundaryDamageWeight, boundaryBasaltAnatexisWeight),
+                 dryDeepAnatexisConversion);
+    const double localArcFelsicMass = localEffectiveArcConversion * localRecycledBasaltMass;
+    const double edgeArcFelsicMass =
+        hydrousMeltFraction * hydratedSlabBasaltFraction * delta.edgeSubductedBasaltMassKilograms;
+    const double totalArcFelsicMass = localArcFelsicMass + edgeArcFelsicMass;
+    const double localRecycledToMantleMass = localRecycledBasaltMass - localArcFelsicMass;
 
-    const double subductedBasaltFraction = totalSubductedBasalt / std::max(preSubductionBasaltMass, 1.0);
-    constexpr double subductableVeneerThicknessLimitMeters = 2'500.0;
+    // Oceanic veneer guard (felsic < 2.5 km, smoothstep [1.5, 2.5] km) on ALL felsic subduction recycling prevents
+    // buoyant continental crust from being recycled by slabLoadCoupling while preserving pelagic veneer subduction.
+    const double oceanicVeneerGuard =
+        1.0 - math::evaluateSmoothStep(subductableOceanicVeneerThicknessLimitMeters -
+                                           subductableOceanicVeneerTransitionWidthMeters,
+                                       subductableOceanicVeneerThicknessLimitMeters, felsicThickness);
+    const double subductedBasaltFraction = localRecycledBasaltMass / std::max(preSubductionBasaltMass, 1.0);
     double veneerSubductability = 0.0;
-    if (delta.needsBasaltSubduction && felsicThickness < subductableVeneerThicknessLimitMeters) {
-        const double thinFraction =
-            (subductableVeneerThicknessLimitMeters - felsicThickness) / subductableVeneerThicknessLimitMeters;
-        // Pelagic veneer subduction requires active slab negative buoyancy or a damaged convergent boundary so intact
-        // Archean upwelling proto-cratons are not recycled into the mantle.
+    if (localRecycledBasaltMass > 0.0 && oceanicVeneerGuard > 0.0) {
+        const double thinFraction = std::clamp((subductableOceanicVeneerThicknessLimitMeters - felsicThickness) /
+                                                   subductableOceanicVeneerThicknessLimitMeters,
+                                               0.0, 1.0);
         veneerSubductability = thinFraction * thinFraction * delta.eclogiteMaturityFraction *
                                std::max(slabLoadCoupling, boundaryDamageWeight);
     }
     const double subductionFelsicRecycleFraction =
-        delta.needsBasaltSubduction
-            ? std::clamp(std::max(subductedBasaltFraction * slabLoadCoupling,
+        (localRecycledBasaltMass > 0.0 && oceanicVeneerGuard > 0.0)
+            ? std::clamp(std::max(subductedBasaltFraction * slabLoadCoupling * oceanicVeneerGuard,
                                   0.15 * parameters.subductionRateFactor * delta.solidFraction * veneerSubductability),
                          0.0, 0.95)
             : 0.0;
-    double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
+    const double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
 
-    // Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) conservative nonlinear Rayleigh-Taylor
-    // lower-crustal eclogite delamination above 60 km felsic crust (~67 km total crust): exact closed-form Bernoulli
-    // ODE solution for dx/du = -x * (1 + 2*(x/S)^2) with u = f_solid*dt/tau, strictly semigroup-invariant in substeps.
-    if (delta.needsFelsicDelamination) {
-        const double excessDelaminationMeters = felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;
-        const double normalizedExcess = excessDelaminationMeters / lowerCrustDelaminationNonlinearExcessScaleMeters;
-        const double decayFactor =
-            (delta.solidFraction == 1.0) ? baseRetention : std::pow(baseRetention, delta.solidFraction);
-        const double decayFactorSquared = decayFactor * decayFactor;
-        const double remainingExcessMeters =
-            (excessDelaminationMeters * decayFactor) /
-            std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
-        const double removedExcessMeters = std::max(0.0, excessDelaminationMeters - remainingExcessMeters);
-        const double delaminatedFelsicMass = std::min(std::max(0.0, preSubductionFelsicMass - recycledFelsicMass),
-                                                      removedExcessMeters * felsicDensity * area);
-        recycledFelsicMass += delaminatedFelsicMass;
+    // Gravity-scaled Kay & Kay (1993) / Bird (1979) / Houseman & Molnar (1997) Rayleigh-Taylor delamination of dense
+    // sub-Moho mantle lithosphere + eclogitized mafic lower-crustal root above P_ecl = 1.40 GPa (z_ecl =
+    // P_ecl/(rho*g)): removes ZERO buoyant felsic crust and ZERO surface soil/vegetation, guaranteeing net isostatic
+    // uplift.
+    double delaminatedLidMeters = 0.0;
+    double delaminatedBasaltMass = 0.0;
+    if (delta.needsEclogiteDelamination) {
+        const double gravity = parameters.surfaceGravityMetersPerSecondSquared;
+        const double mohoPressurePascals =
+            computeLithostaticPressurePascals(totalCrustThickness, basaltThickness, felsicThickness, gravity);
+        const double pressureOverdrive = math::evaluateSmoothStep(eclogiteDelaminationPressureThresholdPascals,
+                                                                  eclogiteDelaminationPressureThresholdPascals +
+                                                                      eclogiteDelaminationPressureRampPascals,
+                                                                  mohoPressurePascals);
+        const double subMohoLidMeters =
+            std::max(0.0, columns.lithosphereThicknessMeters[cellIndex] - totalCrustThickness);
+        const double excessLidMeters = std::max(0.0, subMohoLidMeters - minimumDelaminatedSubMohoLidMeters);
+        if (pressureOverdrive > 0.0 && excessLidMeters > 0.0) {
+            const double normalizedExcess = excessLidMeters / eclogiteDelaminationNonlinearExcessScaleMeters;
+            const double rateExponent = delta.solidFraction * pressureOverdrive;
+            const double decayFactor = (rateExponent == 1.0) ? baseRetention : std::pow(baseRetention, rateExponent);
+            const double decayFactorSquared = decayFactor * decayFactor;
+            const double remainingExcessLidMeters =
+                (excessLidMeters * decayFactor) /
+                std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
+            delaminatedLidMeters = std::max(0.0, excessLidMeters - remainingExcessLidMeters);
+            const double lidUpliftMeters = computeDelaminationThermalLidUpliftMeters(
+                columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness, delaminatedLidMeters);
+            const double eclogitizedBasaltMeters =
+                std::clamp((mohoPressurePascals - eclogiteDelaminationPressureThresholdPascals) /
+                               std::max(basaltDensity * gravity, 1.0),
+                           0.0, basaltThickness);
+            const double rawDetachedBasaltMeters = eclogitizedBasaltMeters * (1.0 - decayFactor);
+            const double upliftSafeBasaltMeters =
+                std::max(0.0, (0.40 * lidUpliftMeters) / std::max(basaltBuoyancyFactor, 1.0e-6));
+            const double detachedBasaltMeters = std::min(rawDetachedBasaltMeters, upliftSafeBasaltMeters);
+            const double remainingBasaltAfterSubduction = std::max(0.0, availableBasaltMass - localRecycledBasaltMass);
+            delaminatedBasaltMass =
+                std::min(remainingBasaltAfterSubduction, detachedBasaltMeters * basaltDensity * area);
+            const double appliedDetachedBasaltMeters = delaminatedBasaltMass / (basaltDensity * area);
+            // Total LAB ascent equals sub-Moho mantle-lid detachment plus co-detached mafic lower-crust thickness so
+            // subMohoLidMeters = H_L - H_crust follows the exact semigroup-invariant Bernoulli ODE across substeps.
+            delaminatedLidMeters += appliedDetachedBasaltMeters;
+        }
     }
 
-    if (totalSubductedBasalt > 0.0 || recycledFelsicMass > 0.0) {
-        const double felsicRecycleFraction =
-            preSubductionFelsicMass > 0.0 ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95) : 0.0;
-        const double recycledEnergy = (recycledToMantleMass + recycledFelsicMass) * crustSpecificEnergy;
-
-        delta.basaltMassDeltaKilograms -= totalSubductedBasalt;
+    const double totalDirectToMantleMass = localRecycledToMantleMass + recycledFelsicMass + delaminatedBasaltMass;
+    const double totalRemovedBasaltMass = localRecycledBasaltMass + delaminatedBasaltMass;
+    if (totalRemovedBasaltMass > 0.0 || recycledFelsicMass > 0.0 || delaminatedLidMeters > 0.0 ||
+        totalArcFelsicMass > 0.0) {
+        const double transferredEnergyJoules = computeConservativeCrustToMantleTransferEnergyJoules(
+            columns.crustTemperatureKelvin[cellIndex], crustSpecificEnergy, preSubductionCrustMass,
+            preSubductionCrustEnergy, totalDirectToMantleMass);
+        delta.basaltMassDeltaKilograms -= totalRemovedBasaltMass;
         delta.felsicMassDeltaKilograms -= recycledFelsicMass;
-        delta.mantleMassDeltaKilograms += recycledToMantleMass + recycledFelsicMass;
-        delta.crustEnergyDeltaJoules -= recycledEnergy;
-        delta.mantleEnergyDeltaJoules += recycledEnergy;
-        workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
-        workspace.cellSurfaceRecycleFraction[cellIndex] =
-            std::clamp((totalSubductedBasalt + recycledFelsicMass) / std::max(preSubductionCrustMass, 1.0), 0.0, 1.0);
-        workspace.cellArcFelsicMass[cellIndex] = arcFelsicMass;
-        workspace.cellCrustSpecificEnergy[cellIndex] = crustSpecificEnergy;
-        delta.activityMask |= CrustalDifferentiationWorkspace::activitySubductionBit;
-        delta.basaltRecycledMassKilograms = recycledToMantleMass;
-        delta.arcFelsicMassKilograms = arcFelsicMass;
+        delta.mantleMassDeltaKilograms += totalDirectToMantleMass;
+        delta.crustEnergyDeltaJoules -= transferredEnergyJoules;
+        delta.mantleEnergyDeltaJoules += transferredEnergyJoules;
+
+        if (localRecycledBasaltMass > 0.0 || recycledFelsicMass > 0.0 || totalArcFelsicMass > 0.0) {
+            const double felsicRecycleFraction =
+                preSubductionFelsicMass > 0.0 ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95)
+                                              : 0.0;
+            workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
+            // Deep Moho delamination and deep-crustal eclogite root recycling NEVER wipe surface cover/vegetation:
+            // surfaceRecycleFraction tracks ONLY active oceanic-slab subduction recycling (felsic < 2.5 km, B_slab >
+            // 0).
+            workspace.cellSurfaceRecycleFraction[cellIndex] =
+                (oceanicVeneerGuard > 0.0 && slabLoadCoupling > 0.0)
+                    ? std::clamp(
+                          ((localRecycledBasaltMass + recycledFelsicMass) / std::max(preSubductionCrustMass, 1.0)) *
+                              oceanicVeneerGuard,
+                          0.0, 1.0)
+                    : 0.0;
+            workspace.cellArcFelsicMass[cellIndex] = totalArcFelsicMass;
+            workspace.cellLocalArcFelsicMass[cellIndex] = localArcFelsicMass;
+            workspace.cellCrustSpecificEnergy[cellIndex] = crustSpecificEnergy;
+            delta.activityMask |= CrustalDifferentiationWorkspace::activitySubductionBit;
+            delta.arcFelsicMassKilograms = totalArcFelsicMass;
+            delta.localArcFelsicMassKilograms = localArcFelsicMass;
+        }
+        if (delaminatedLidMeters > 0.0) {
+            workspace.cellDelaminatedLithosphereMeters[cellIndex] = delaminatedLidMeters;
+            delta.delaminatedLithosphereMeters = delaminatedLidMeters;
+            delta.activityMask |= CrustalDifferentiationWorkspace::activityDelaminationBit;
+        }
+        delta.basaltRecycledMassKilograms = localRecycledToMantleMass + delaminatedBasaltMass;
         delta.slabLoadKilogramsPerSquareMeter = slabLoad;
         delta.hasSubductionOrDelamination = true;
     }

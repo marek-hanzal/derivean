@@ -30,7 +30,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     double durationSeconds, std::uint32_t substepCount, ColumnTectonicsStepSummary& summary,
     CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
     std::span<const double> edgeRiftOpeningFactor = {}, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+    std::span<const double> edgeConvergenceMetersPerSecond = {}, std::span<const double> edgeYieldFraction = {});
 
 void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           std::span<const double> edgeNormalVelocityMetersPerSecond,
@@ -38,6 +39,8 @@ void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue = nullptr,
                                           std::span<const double> edgeRiftOpeningFactor = {},
                                           ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
-                                          double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+                                          double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+                                          std::span<const double> edgeConvergenceMetersPerSecond = {},
+                                          std::span<const double> edgeYieldFraction = {});
 
 } // namespace derivean::simulation::columnTectonics

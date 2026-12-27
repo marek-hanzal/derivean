@@ -6,6 +6,7 @@
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "rheology/constant/RheologyConstants.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/HighwayMathBatch.hpp"
 
@@ -105,10 +106,12 @@ inline void evaluateAsthenosphereDragRateBatchHighway(const double* mantleTemper
     constexpr double referenceUpperMantleViscosity =
         columnMantle::upperMantleToBulkReferenceViscosityRatio *
         thermodynamics::forsteriteEquationOfState.solidReferenceViscosityPascalSeconds;
-    const double minimumUpperExponent = std::max(
-        -12.0, std::log(columnMantle::minimumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity));
-    const double maximumUpperExponent = std::min(
-        12.0, std::log(columnMantle::maximumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity));
+    const double minimumUpperExponent =
+        std::max(rheology::minimumSolidArrheniusExponent,
+                 std::log(columnMantle::minimumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity));
+    const double maximumUpperExponent =
+        std::min(rheology::maximumSolidArrheniusExponent,
+                 std::log(columnMantle::maximumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity));
     constexpr double dragPrefactor = (columnMantle::asthenosphereViscosityRatio * referenceUpperMantleViscosity) /
                                      columnMantle::asthenosphereChannelThicknessMeters;
     for (std::size_t index = 0U; index < count; ++index) {

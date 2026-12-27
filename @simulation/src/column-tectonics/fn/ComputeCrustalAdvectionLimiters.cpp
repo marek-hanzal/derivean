@@ -18,10 +18,12 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
+    const auto* edgeSubductionPointer = workspace.edgeSubductionSinks.data();
     auto* snapshotsPointer = workspace.cellSnapshots.data();
     auto* lithologySnapshotsPointer = workspace.cellLithologySnapshots.data();
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
+    const bool hasAnyEdgeSubduction = substepFlags.hasAnyEdgeSubduction;
     const bool scanCoarseFine = (candidateLithologyMask & lithologyCoarseFineBit) != 0U;
     const bool scanSoil = (candidateLithologyMask & lithologySoilBit) != 0U;
     const bool scanVegetation = (candidateLithologyMask & lithologyVegetationBit) != 0U;
@@ -64,6 +66,14 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     } else if (signedDirection < 0.0) {
                         incomingCrust +=
                             raw.rawBasaltMassKilograms + raw.rawFelsicMassKilograms + raw.rawSurfaceIronMassKilograms;
+                    }
+                    if (hasAnyEdgeSubduction) {
+                        const auto& subduction = edgeSubductionPointer[edgeIndex];
+                        if (subduction.subductingEndSign != 0 &&
+                            (sign * static_cast<double>(subduction.subductingEndSign) > 0.0)) {
+                            outgoingBasalt += subduction.rawSubductedBasaltMassKilograms;
+                            outgoingFelsic += subduction.rawSubductedVeneerFelsicMassKilograms;
+                        }
                     }
                     if (hasAnyActiveOrogen) {
                         const double signedSpread = sign * raw.rawSignedSpreadMassKilograms;
@@ -184,20 +194,14 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     .inLimiter = incomingCrust > maximumReturnMantle ? (maximumReturnMantle / incomingCrust) : 1.0,
                     .spreadDonorLimiter = spreadDonorLimiter,
                     .spreadReceiverLimiter = spreadReceiverLimiter,
-                    .keelVolumePerFelsicMassCubicMetersPerKilogram =
-                        felsicMass > 0.0 ? ((columns.cratonicKeelThicknessMeters[cellIndex] * cellArea) / felsicMass)
-                                         : 0.0,
                     .crustSpecificEnergyJoulesPerKilogram =
                         crustMass > 0.0 ? (columns.crustInternalEnergyJoules[cellIndex] / crustMass) : 0.0,
                     .mantleSpecificEnergyJoulesPerKilogram =
                         columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0),
+                    .crustTemperatureKelvin = columns.crustTemperatureKelvin[cellIndex],
                     .crustAgeSeconds = columns.crustAgeSeconds[cellIndex],
-                    .relaxedMassPerCrustMass =
-                        crustMass > 0.0
-                            ? std::max(0.0, (columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] *
-                                             cellArea) /
-                                                crustMass)
-                            : 1.0,
+                    .relaxedCrustalMassPerAreaKilogramsPerSquareMeter =
+                        std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex]),
                     .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
                     .brittleDamage = columns.brittleDamage[cellIndex],
                     .lithosphereFabric = columns.lithosphereFabric[cellIndex],

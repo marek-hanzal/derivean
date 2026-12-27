@@ -1,3 +1,6 @@
+// Cohesive finite-volume crustal advection transfer accumulator (272 lines): couples Pass-1 tectonic rock/surface
+// advection with Pass-2 Bird (1991) lower-crustal Poiseuille flow and intensive relaxed-crust material-derivative
+// advection in one owner so edge conservation signs stay provably matched.
 #pragma once
 
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
@@ -18,11 +21,13 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
     std::uint8_t globalActiveLithologyMask) noexcept {
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
+    const auto* edgeSubductionPointer = workspace.edgeSubductionSinks.data();
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
     const auto* lithologySnapshotsPointer = workspace.cellLithologySnapshots.data();
     const auto& selfSnapshot = snapshotsPointer[columnIndex];
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
+    const bool hasAnyEdgeSubduction = substepFlags.hasAnyEdgeSubduction;
     const bool hasCoarseFine = (globalActiveLithologyMask & lithologyCoarseFineBit) != 0U;
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
@@ -71,7 +76,8 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 totals.biogenicCarbonateDeltaKilograms += deltaSign * movedBiogenicCarbonate;
             }
         }
-        if (hasSedimentOrCarbonate && (donorLithologyMask & (lithologyCoarseFineBit | lithologyCarbonateBit)) != 0U) {
+        if (hasSedimentOrCarbonate && ((donorLithologyMask & lithologyCoarseFineBit) != 0U ||
+                                       (donorLithologyMask & lithologyCarbonateBit) != 0U)) {
             const double movedSediment =
                 movedCoarse + movedFine + planetColumns::computeStoichiometricCarbonateMassKilograms(movedCarbonate);
             totals.lithificationSedimentDeltaKilograms +=
@@ -99,7 +105,6 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
 
     double selfOutgoingCrustMass = 0.0;
     double selfOutgoingSilicateMass = 0.0;
-    double selfOutgoingSpreadMass = 0.0;
     double selfIncomingCrustMass = 0.0;
 
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
@@ -115,13 +120,20 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
         const std::uint32_t neighborIndex = selfIsFirst ? commitEdge.secondCellIndex : commitEdge.firstCellIndex;
         const auto& neighborSnapshot = snapshotsPointer[neighborIndex];
         const double neighborDamage = commitEdge.riftRetention * neighborSnapshot.brittleDamage;
+        totals.maximumIncidentRiftOpeningFactor =
+            std::max(totals.maximumIncidentRiftOpeningFactor, std::clamp(1.0 - commitEdge.riftRetention, 0.0, 1.0));
         totals.minimumNeighborDamage = std::min(totals.minimumNeighborDamage, neighborDamage);
         totals.maximumNeighborDamage = std::max(totals.maximumNeighborDamage, neighborDamage);
         const double neighborFabric = neighborSnapshot.lithosphereFabric;
         totals.minimumNeighborFabric = std::min(totals.minimumNeighborFabric, neighborFabric);
         totals.maximumNeighborFabric = std::max(totals.maximumNeighborFabric, neighborFabric);
 
-        if (raw.directionSign != 0) {
+        const double effectiveSweptArea =
+            (hasAnyEdgeSubduction && edgeSubductionPointer[edgeIndex].subductingEndSign != 0)
+                ? edgeSubductionPointer[edgeIndex].effectiveLateralSweptAreaSquareMeters
+                : commitEdge.sweptAreaSquareMeters;
+
+        if (raw.directionSign != 0 && effectiveSweptArea > 0.0) {
             const bool forward = raw.directionSign > 0;
             const bool selfIsUpwind = (forward == selfIsFirst);
             const auto& upwindSnapshot = selfIsUpwind ? selfSnapshot : neighborSnapshot;
@@ -142,7 +154,7 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 raw.rawKeelVolumeCubicMeters * std::min(upwindSnapshot.keelOutLimiter, inLimiter);
 
             const double signedFlow = sign * static_cast<double>(raw.directionSign);
-            const double signedSweptArea = signedFlow * commitEdge.sweptAreaSquareMeters;
+            const double signedSweptArea = signedFlow * effectiveSweptArea;
             totals.netOutflowAreaSquareMeters += signedSweptArea;
             totals.damageAdvectionAreaSumSquareMeters -=
                 signedSweptArea * (raw.faceDamage - selfSnapshot.brittleDamage);
@@ -171,7 +183,12 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 totals.keelVolumeDeltaCubicMeters += movedKeelVolume;
                 totals.crustEnergyDeltaJoules += movedCrustMass * neighborSnapshot.crustSpecificEnergyJoulesPerKilogram;
                 totals.ageMassDeltaKilogramSeconds += movedCrustMass * neighborSnapshot.crustAgeSeconds;
-                totals.relaxedMassDeltaKilograms += movedCrustMass * neighborSnapshot.relaxedMassPerCrustMass;
+                // Intensive material-derivative upwind advection (D sigma_rel / Dt = 0): preserves nonzero unrelaxed
+                // load q_unrelaxed = sigma_crust - sigma_rel under convergence (forelands) and rifting (rift flanks).
+                totals.totalRelaxedInflowAreaSquareMeters += effectiveSweptArea;
+                totals.relaxedInflowWeightedDifference +=
+                    effectiveSweptArea * (neighborSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter -
+                                          selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
                 selfIncomingCrustMass += movedCrustMass;
                 if (globalActiveLithologyMask != 0U && neighborSnapshot.activeLithologyMask != 0U) {
                     accumulateLithologyDelta(1.0, movedSilicateMass, lithologySnapshotsPointer[neighborIndex],
@@ -179,13 +196,40 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 }
                 const double upwindLithosphere = neighborSnapshot.lithosphereThicknessMeters;
                 const double downwindLithosphere = selfSnapshot.lithosphereThicknessMeters;
-                const double inflowArea = commitEdge.downwindLithosphereAreaFactor;
+                const double inflowArea = commitEdge.sweptAreaSquareMeters > 0.0
+                                              ? (commitEdge.downwindLithosphereAreaFactor *
+                                                 (effectiveSweptArea / commitEdge.sweptAreaSquareMeters))
+                                              : 0.0;
                 totals.totalLithosphereInflowAreaSquareMeters += inflowArea;
                 totals.lithosphereSquaredAreaDeltaCubicMetersSquared +=
                     inflowArea * (upwindLithosphere * upwindLithosphere - downwindLithosphere * downwindLithosphere);
             }
         }
 
+        if (hasAnyEdgeSubduction) {
+            const auto& subduction = edgeSubductionPointer[edgeIndex];
+            if (subduction.subductingEndSign != 0 && (sign * static_cast<double>(subduction.subductingEndSign) > 0.0)) {
+                const double subductedBasalt =
+                    subduction.rawSubductedBasaltMassKilograms * selfSnapshot.basaltOutLimiter;
+                const double subductedVeneerFelsic =
+                    subduction.rawSubductedVeneerFelsicMassKilograms * selfSnapshot.felsicOutLimiter;
+                const double appliedAreaScale = subduction.rawSubductedBasaltMassKilograms > 0.0
+                                                    ? selfSnapshot.basaltOutLimiter
+                                                    : selfSnapshot.felsicOutLimiter;
+                const double appliedSubductedArea = subduction.subductedAreaSquareMeters * appliedAreaScale;
+                totals.basaltDeltaKilograms -= subductedBasalt;
+                totals.felsicDeltaKilograms -= subductedVeneerFelsic;
+                totals.mantleDeltaKilograms += subductedBasalt + subductedVeneerFelsic;
+                totals.edgeSubductedBasaltMassKilograms += subductedBasalt;
+                totals.edgeSubductedVeneerFelsicMassKilograms += subductedVeneerFelsic;
+                totals.edgeSubductedAreaSquareMeters += appliedSubductedArea;
+                totals.netOutflowAreaSquareMeters += appliedSubductedArea;
+            }
+        }
+
+        // Bird (1991) ductile lower-crustal Poiseuille spreading near the Moho: transfers strictly deep crustal rock
+        // and its thermal energy/age, leaving surficial sediments/soil/vegetation/carbonate/edifices and sub-Moho
+        // cratonic keel untouched.
         if (hasAnyActiveOrogen && raw.rawSignedSpreadMassKilograms != 0.0) {
             const bool firstIsDonor = raw.rawSignedSpreadMassKilograms > 0.0;
             const bool selfIsDonor = (firstIsDonor == selfIsFirst);
@@ -199,34 +243,20 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 totals.felsicDeltaKilograms -= spreadMass;
                 totals.mantleDeltaKilograms += spreadMass;
                 totals.mantleEnergyDeltaJoules += spreadMass * neighborSnapshot.mantleSpecificEnergyJoulesPerKilogram;
-                selfOutgoingSpreadMass += spreadMass;
                 selfOutgoingCrustMass += spreadMass;
-                selfOutgoingSilicateMass += spreadMass;
             } else {
                 totals.felsicDeltaKilograms += spreadMass;
                 totals.mantleDeltaKilograms -= spreadMass;
-                totals.keelVolumeDeltaCubicMeters +=
-                    spreadMass * neighborSnapshot.keelVolumePerFelsicMassCubicMetersPerKilogram;
                 totals.crustEnergyDeltaJoules += spreadMass * neighborSnapshot.crustSpecificEnergyJoulesPerKilogram;
                 totals.ageMassDeltaKilogramSeconds += spreadMass * neighborSnapshot.crustAgeSeconds;
-                totals.relaxedMassDeltaKilograms += spreadMass * neighborSnapshot.relaxedMassPerCrustMass;
                 selfIncomingCrustMass += spreadMass;
-                if (globalActiveLithologyMask != 0U && neighborSnapshot.activeLithologyMask != 0U) {
-                    accumulateLithologyDelta(1.0, spreadMass, lithologySnapshotsPointer[neighborIndex],
-                                             neighborSnapshot.activeLithologyMask);
-                }
             }
         }
     }
 
-    if (selfOutgoingSpreadMass > 0.0) {
-        totals.keelVolumeDeltaCubicMeters -=
-            selfOutgoingSpreadMass * selfSnapshot.keelVolumePerFelsicMassCubicMetersPerKilogram;
-    }
     if (selfOutgoingCrustMass > 0.0) {
         totals.crustEnergyDeltaJoules -= selfOutgoingCrustMass * selfSnapshot.crustSpecificEnergyJoulesPerKilogram;
         totals.ageMassDeltaKilogramSeconds -= selfOutgoingCrustMass * selfSnapshot.crustAgeSeconds;
-        totals.relaxedMassDeltaKilograms -= selfOutgoingCrustMass * selfSnapshot.relaxedMassPerCrustMass;
     }
     if (selfIncomingCrustMass > 0.0) {
         totals.mantleEnergyDeltaJoules -= selfIncomingCrustMass * selfSnapshot.mantleSpecificEnergyJoulesPerKilogram;

@@ -12,7 +12,12 @@ struct CellAdvectionTransferTotals {
     double mantleEnergyDeltaJoules = 0.0;
     double keelVolumeDeltaCubicMeters = 0.0;
     double ageMassDeltaKilogramSeconds = 0.0;
-    double relaxedMassDeltaKilograms = 0.0;
+    double relaxedInflowWeightedDifference = 0.0;
+    double totalRelaxedInflowAreaSquareMeters = 0.0;
+    double edgeSubductedBasaltMassKilograms = 0.0;
+    double edgeSubductedVeneerFelsicMassKilograms = 0.0;
+    double edgeSubductedAreaSquareMeters = 0.0;
+    double maximumIncidentRiftOpeningFactor = 0.0;
     double coarseSiliciclasticDeltaKilograms = 0.0;
     double fineSiliciclasticDeltaKilograms = 0.0;
     double soilRegolithDeltaKilograms = 0.0;

@@ -1,6 +1,6 @@
-// Deterministic spherical initial-field generator: builds zero-mean solid-angle-normalized spherical harmonic mantle
-// thermal perturbations and an advected 6-octave fractal lithospheric fabric (Turcotte 1989; Scholz 2002; exact 0.0
-// for seed == 0) with zero mesh-index bias.
+// Cohesive deterministic Nyquist-band-limited spherical initial-field generator (290 lines): builds zero-mean
+// solid-angle-normalized spherical harmonic mantle thermal perturbations and a Voronoi Nyquist-filtered 6-octave
+// fractal lithospheric fabric (Turcotte 1989; Scholz 2002; Shannon 1949; exact 0.0 for seed == 0) with zero index bias.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -23,6 +23,54 @@ inline constexpr std::uint32_t fractalFabricOctaveCount = 6U;
 inline constexpr std::uint32_t fractalFabricWavesPerOctave = 18U;
 inline constexpr double fractalFabricBaseAngularFrequency = 6.0;
 inline constexpr double fractalFabricHurstExponent = 0.45;
+// Shannon-Nyquist anti-aliasing band-limit fractions relative to the Voronoi mesh Nyquist angular wavenumber
+// k_Nyquist = pi / meanAngularSpacing: full weight <= 0.55 * k_Nyquist, smooth cubic rolloff to exact 0.0 at
+// 0.78 * k_Nyquist (strictly below local Nyquist even at wider pentagon cells so L4..L6 have zero grid-scale
+// metaball aliasing at t = 0).
+inline constexpr double seedAntiAliasingLowerNyquistFraction = 0.55;
+inline constexpr double seedAntiAliasingUpperNyquistFraction = 0.78;
+
+// Computes the Voronoi sphere Nyquist angular wavenumber k_Nyquist = pi / meanAngularSpacing [rad^-1] directly from
+// the actual grid edge center distances (falling back to the hexagonal mean spacing sqrt(8*pi / (sqrt(3)*N))).
+[[nodiscard]] inline double computeVoronoiNyquistAngularWavenumber(
+    const world::voronoiSphere::VoronoiSphereGrid& grid) noexcept {
+    if (grid.totalCellCount == 0U) {
+        return 0.0;
+    }
+    const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
+    if (!grid.edges.empty()) {
+        world::CompensatedSum angularSpacingSum{};
+        for (const auto& edge : grid.edges) {
+            world::accumulate(angularSpacingSum, std::max(edge.centerDistanceMeters, 1.0e-6) / planetRadiusMeters);
+        }
+        const double meanAngularSpacingRadians =
+            world::combined(angularSpacingSum) / static_cast<double>(grid.edges.size());
+        if (meanAngularSpacingRadians > 0.0) {
+            return std::numbers::pi / meanAngularSpacingRadians;
+        }
+    }
+    constexpr double hexagonalAreaFactor = 8.0 * std::numbers::pi / 1.7320508075688772935;
+    const double meanAngularSpacingRadians = std::sqrt(hexagonalAreaFactor / static_cast<double>(grid.totalCellCount));
+    return std::numbers::pi / std::max(meanAngularSpacingRadians, 1.0e-9);
+}
+
+// Smooth C^1 anti-aliasing spectral weight in [0, 1]: 1.0 below 0.55 * k_Nyquist, exact 0.0 at/above 0.78 * k_Nyquist.
+[[nodiscard]] inline double computeSeedWaveAntiAliasingWeight(double angularWavenumber,
+                                                              double nyquistAngularWavenumber) noexcept {
+    if (!(nyquistAngularWavenumber > 0.0) || !(angularWavenumber >= 0.0)) {
+        return 0.0;
+    }
+    const double lowerCutoff = seedAntiAliasingLowerNyquistFraction * nyquistAngularWavenumber;
+    const double upperCutoff = seedAntiAliasingUpperNyquistFraction * nyquistAngularWavenumber;
+    if (angularWavenumber <= lowerCutoff) {
+        return 1.0;
+    }
+    if (angularWavenumber >= upperCutoff) {
+        return 0.0;
+    }
+    const double normalized = (angularWavenumber - lowerCutoff) / std::max(upperCutoff - lowerCutoff, 1.0e-12);
+    return 1.0 - (normalized * normalized * (3.0 - 2.0 * normalized));
+}
 
 namespace detail {
 
@@ -97,19 +145,27 @@ struct EdgeFabricWave {
     }
 
     // Domain-separated seed mixing (SplitMix64 multiplier; Steele, Lea & Flood 2014).
+    const double nyquistAngularWavenumber = computeVoronoiNyquistAngularWavenumber(grid);
     std::uint64_t randomState = seed ^ 0xbf58476d1ce4e5b9ULL;
     std::vector<detail::ZonalHarmonicWave> waves;
     waves.reserve(117U);
     for (std::uint32_t degree = minimumSeedHarmonicDegree; degree <= maximumSeedHarmonicDegree; ++degree) {
         const std::uint32_t modeCount = 2U * degree + 1U;
-        const double degreeWeight = std::pow(static_cast<double>(degree), -seedSpectrumAmplitudeExponent) /
+        const double antiAliasingWeight =
+            computeSeedWaveAntiAliasingWeight(static_cast<double>(degree), nyquistAngularWavenumber);
+        const double degreeWeight = antiAliasingWeight *
+                                    std::pow(static_cast<double>(degree), -seedSpectrumAmplitudeExponent) /
                                     std::sqrt(static_cast<double>(modeCount));
         for (std::uint32_t mode = 0U; mode < modeCount; ++mode) {
-            waves.push_back(detail::ZonalHarmonicWave{
-                .axis = detail::sampleUniformSphereDirection(randomState),
-                .degree = degree,
-                .amplitude = detail::sampleUniformSignedUnit(randomState) * degreeWeight,
-            });
+            const core::Vector3Double axis = detail::sampleUniformSphereDirection(randomState);
+            const double signedSample = detail::sampleUniformSignedUnit(randomState);
+            if (antiAliasingWeight > 0.0) {
+                waves.push_back(detail::ZonalHarmonicWave{
+                    .axis = axis,
+                    .degree = degree,
+                    .amplitude = signedSample * degreeWeight,
+                });
+            }
         }
     }
 
@@ -160,25 +216,39 @@ struct EdgeFabricWave {
         return fabric;
     }
 
+    const double nyquistAngularWavenumber = computeVoronoiNyquistAngularWavenumber(grid);
     std::uint64_t randomState = seed ^ 0x94d049bb133111ebULL;
     constexpr std::size_t totalWaveCount =
         static_cast<std::size_t>(fractalFabricOctaveCount) * fractalFabricWavesPerOctave;
-    std::array<detail::EdgeFabricWave, totalWaveCount> waves{};
-    std::size_t writeIndex = 0U;
+    std::vector<detail::EdgeFabricWave> waves;
+    waves.reserve(totalWaveCount);
     for (std::uint32_t octave = 0U; octave < fractalFabricOctaveCount; ++octave) {
         const double octaveBaseFrequency =
             fractalFabricBaseAngularFrequency * std::pow(2.0, static_cast<double>(octave));
         const double octaveAmplitude = std::pow(octaveBaseFrequency, -fractalFabricHurstExponent);
         for (std::uint32_t mode = 0U; mode < fractalFabricWavesPerOctave; ++mode) {
+            // Always advance PRNG identically across subdivision levels so low-frequency modes stay
+            // resolution-invariant while high-frequency modes above the Voronoi Nyquist band-limit are smoothly
+            // filtered to exact 0.0.
             const double jitteredFrequency =
                 octaveBaseFrequency * (0.75 + 0.50 * detail::sampleUniformUnit(randomState));
-            waves[writeIndex++] = detail::EdgeFabricWave{
-                .axis = detail::sampleUniformSphereDirection(randomState),
-                .angularFrequency = jitteredFrequency,
-                .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
-                .amplitude = octaveAmplitude * detail::sampleUniformSignedUnit(randomState),
-            };
+            const core::Vector3Double axis = detail::sampleUniformSphereDirection(randomState);
+            const double phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState);
+            const double signedSample = detail::sampleUniformSignedUnit(randomState);
+            const double antiAliasingWeight =
+                computeSeedWaveAntiAliasingWeight(jitteredFrequency, nyquistAngularWavenumber);
+            if (antiAliasingWeight > 0.0) {
+                waves.push_back(detail::EdgeFabricWave{
+                    .axis = axis,
+                    .angularFrequency = jitteredFrequency,
+                    .phaseRadians = phaseRadians,
+                    .amplitude = antiAliasingWeight * octaveAmplitude * signedSample,
+                });
+            }
         }
+    }
+    if (waves.empty()) {
+        return fabric;
     }
 
     world::CompensatedSum weightedSum{};

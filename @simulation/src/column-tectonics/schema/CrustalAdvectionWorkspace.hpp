@@ -6,6 +6,7 @@
 #include "column-tectonics/schema/CellTransferSnapshot.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
 #include "column-tectonics/schema/EdgeRawTransferPacket.hpp"
+#include "column-tectonics/schema/EdgeSubductionSinkPacket.hpp"
 #include "column-tectonics/schema/PreparedAdvectionEdge.hpp"
 #include "column-tectonics/schema/PreparedCommitEdge.hpp"
 
@@ -24,6 +25,7 @@ struct CrustalAdvectionWorkspace {
     std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
     std::vector<PreparedCommitEdge> preparedCommitEdges;
     std::vector<EdgeRawTransferPacket> edgeRawTransfers;
+    std::vector<EdgeSubductionSinkPacket> edgeSubductionSinks;
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<CellLithologyTransferSnapshot> cellLithologySnapshots;
     std::vector<double> cellDenudationExcessMeters;
@@ -31,11 +33,16 @@ struct CrustalAdvectionWorkspace {
     std::vector<double> cellLowerCrustExcessMeters;
     std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
     std::vector<double> cellEffectiveExcessOrogenMeters;
+    std::vector<double> cellEdgeSubductedBasaltMassKilograms;
+    std::vector<double> cellExtensionalDivergenceGate;
+    std::vector<double> cellLateralDivergenceFraction;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
     std::vector<std::uint8_t> chunkHasSurfaceIron;
+    std::vector<std::uint8_t> chunkHasEdgeSubduction;
     std::vector<std::uint8_t> chunkActiveLithologyMask;
+    std::vector<double> chunkSubductedVegetationCarbon;
 
-    void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount);
+    void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount, std::size_t edgeChunkCount);
 };
 
 } // namespace derivean::simulation::columnTectonics

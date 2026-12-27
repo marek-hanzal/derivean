@@ -1,11 +1,15 @@
+// Cohesive Bird (1991) ductile lower-crustal Poiseuille diffusivity, continental confinement, and parabolic CFL rate
+// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (288 lines).
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,7 +82,10 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
             const double mohoTemperature = planetColumns::computeColumnMohoTemperatureKelvin(
                 surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, totalCrustThickness,
                 thermalLidMeters, elapsedSeconds);
-            const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
+            const double mohoPressurePascals = computeLithostaticPressurePascals(
+                totalCrustThickness, columns.basaltThicknessMeters[columnIndex], felsicThickness, gravity);
+            const double lowerCrustViscosity =
+                computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature, mohoPressurePascals);
 
             const double thermalGradient =
                 std::max((mohoTemperature - surfaceTemperature) / std::max(totalCrustThickness, 1000.0), 1.0e-3);
@@ -193,9 +200,89 @@ double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
         denudationDiffusivity * std::min(absoluteDifference, cellDenudationExcessMeters[donor]);
     const double lowerCrustFluxRate =
         lowerCrustDiffusivity * std::min(absoluteDifference, cellLowerCrustExcessMeters[donor]);
-    const double rawMass = continentalConfinement * (denudationFluxRate + lowerCrustFluxRate) *
-                           edgeMetrics.edgeLengthOverCenterDistance * substepDuration * felsicDensity;
+    const double donorArea = std::max(columns.grid->cellAreasSquareMeters[donor], 1.0);
+    const double receiverArea = std::max(columns.grid->cellAreasSquareMeters[receiver], 1.0);
+    // Discrete parabolic monotonicity cap: guarantees one edge transfer can never invert donor > receiver thickness.
+    const double maximumNonInvertingMass =
+        0.45 * absoluteDifference * felsicDensity * ((donorArea * receiverArea) / (donorArea + receiverArea));
+    const double rawMass = std::min(continentalConfinement * (denudationFluxRate + lowerCrustFluxRate) *
+                                        edgeMetrics.edgeLengthOverCenterDistance * substepDuration * felsicDensity,
+                                    maximumNonInvertingMass);
     return firstIsDonor ? rawMass : -rawMass;
+}
+
+double computeMaximumLowerCrustDiffusionRatePerSecond(const planetColumns::PlanetColumns& columns,
+                                                      const planetColumns::CompactColumnGridGeometry& compactGeometry,
+                                                      core::WorkQueue* workQueue, double elapsedSeconds) {
+    if (!columns.grid || columns.columnCount() == 0U) {
+        return 0.0;
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
+    const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkMaximumRates(cellChunkCount, 0.0);
+    double* chunkRatesPointer = chunkMaximumRates.data();
+    const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumRate = 0.0;
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                if (!(columns.felsicThicknessMeters[columnIndex] > 1000.0)) {
+                    continue;
+                }
+                const auto properties = computeColumnLowerCrustSpreadingProperties(
+                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
+                if (!(properties.totalDiffusivitySquareMetersPerSecond > 0.0)) {
+                    continue;
+                }
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
+                const auto& incidentEdges = grid.cellIncidentEdgeIndices[columnIndex];
+                const std::size_t baseSlot = cellIndex * 6U;
+                const double selfFelsic = columns.felsicThicknessMeters[columnIndex];
+                double effectiveConductanceSum = 0.0;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighborIndex = compactGeometry.cellIncidentNeighbors[baseSlot + slot];
+                    const double neighborFelsic = columns.felsicThicknessMeters[neighborIndex];
+                    const double felsicDrop = selfFelsic - neighborFelsic;
+                    if (!(felsicDrop > 1.0)) {
+                        continue;
+                    }
+                    const double enclosureWeight =
+                        computeColumnContinentalEnclosureWeight(columns, compactGeometry, neighborIndex);
+                    const double confinement = computeReceiverContinentalConfinement(neighborFelsic, enclosureWeight);
+                    if (!(confinement > 0.0)) {
+                        continue;
+                    }
+                    const double excessSlopeFactor = std::min(1.0, properties.effectiveExcessOrogenMeters / felsicDrop);
+                    effectiveConductanceSum += edgeMetricsPointer[incidentEdges[slot]].edgeLengthOverCenterDistance *
+                                               confinement * excessSlopeFactor;
+                }
+                if (!(effectiveConductanceSum > 0.0)) {
+                    continue;
+                }
+                const double cellArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                const double cellRatePerSecond =
+                    (properties.totalDiffusivitySquareMetersPerSecond / cellArea) * effectiveConductanceSum;
+                localMaximumRate = std::max(localMaximumRate, cellRatePerSecond);
+            }
+            chunkRatesPointer[chunkIndex] = localMaximumRate;
+        });
+
+    double globalMaximumRate = 0.0;
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        globalMaximumRate = std::max(globalMaximumRate, chunkRatesPointer[chunkIndex]);
+    }
+    return globalMaximumRate;
 }
 
 } // namespace derivean::simulation::columnTectonics

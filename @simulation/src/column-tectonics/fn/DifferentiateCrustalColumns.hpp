@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <span>
 
 namespace derivean::simulation::columnTectonics {
 
@@ -66,6 +67,9 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue = nullptr,
                                         const planetColumns::CompactColumnGridGeometry* externalGeometry = nullptr,
                                         double archeanTtgRateFactor = 0.0, double decompressionMeltRateFactor = 0.0,
-                                        ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
+                                        ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
+                                        std::span<const double> cellEdgeSubductedBasaltMassKilograms = {},
+                                        std::span<const double> cellExtensionalDivergenceGate = {},
+                                        std::span<const double> cellLateralDivergenceFraction = {});
 
 } // namespace derivean::simulation::columnTectonics

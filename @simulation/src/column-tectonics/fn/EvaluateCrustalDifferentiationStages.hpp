@@ -21,10 +21,11 @@ namespace derivean::simulation::columnTectonics::detail {
 struct MantleReferenceTemperatures {
     double meanMantleTemperatureKelvin = 1600.0;
     double ambientReferenceMantleTemperatureKelvin = 1600.0;
+    double planetaryHydrationFraction = 1.0;
 };
 
 [[nodiscard]] MantleReferenceTemperatures computeMantleReferenceTemperatures(
-    const planetColumns::PlanetColumns& columns, bool computeAmbientReference,
+    const planetColumns::PlanetColumns& columns, bool computeAmbientReference, bool computeHydrationFraction,
     CrustalDifferentiationWorkspace& workspace, core::WorkQueue* workQueue);
 
 void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColumns& columns, std::size_t cellIndex,

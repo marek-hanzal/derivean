@@ -1119,10 +1119,10 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
         }
         requireSimulationCondition(failures, maximumPressureJumpFraction < 1.0e-6,
                                    "Bird lower-crustal spreading flux is continuous across P_surface -> 0+");
-        requireSimulationCondition(failures, maximumAbsoluteKeelTransport > 1.0e12,
-                                   "Bird lower-crustal orogen spreading transports cratonic keel volume");
+        requireSimulationNear(failures, "Bird lower-crustal orogen spreading leaves sub-Moho cratonic keel untouched",
+                              maximumAbsoluteKeelTransport, 0.0, 1.0e-12, "m^3");
         requireSimulationNear(failures, "Bird lower-crustal spreading conserves total cratonic keel volume",
-                              totalKeelVolumeDelta, 0.0, maximumAbsoluteKeelTransport * 1.0e-12, "m^3");
+                              totalKeelVolumeDelta, 0.0, 1.0e-12, "m^3");
 
         // 5b. Production AdvectCrustalColumns must execute the exact same Bird (1991) lower-crustal spreading law as
         //     accumulateLowerCrustalSpreadingFluxes with zero atmospheric denudation double-counting.

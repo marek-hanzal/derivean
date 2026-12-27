@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
+#include "column-tectonics/fn/PropagateBackArcWeakening.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
@@ -30,6 +31,9 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
     //    Kaus, Muhlhaus & May 2010 theta = 1.0 implicit GPE stabilization weights) into one packed edge stream.
     workspace.staticEdgeRheology.resize(edgeCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    const bool hasAnyActiveBackArc =
+        propagateOverridingBackArcWeakening(columns, *compactGeometry, workspace, workQueue);
+    const double* cellBackArcWeakeningPointer = hasAnyActiveBackArc ? workspace.cellBackArcWeakening.data() : nullptr;
     const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     auto* staticEdgePointer = workspace.staticEdgeRheology.data();
     const double* solidFractionPointer = workspace.cellSolidFraction.data();
@@ -99,11 +103,18 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                                                  plumeThermalWeakeningFullExcessKelvin, mantleExcessKelvin);
                     const double thermalCratonRetention =
                         1.0 - plumeCratonStiffeningWeakeningFraction * thermalWeakeningFraction;
+                    const double overridingEdgeBackArcWeakening =
+                        (cellBackArcWeakeningPointer != nullptr)
+                            ? (0.5 * (cellBackArcWeakeningPointer[first] + cellBackArcWeakeningPointer[second]))
+                            : 0.0;
+                    const double effectiveBackArcWeakening =
+                        std::max(subductionTrenchContrast, overridingEdgeBackArcWeakening);
                     const double backArcCratonRetention =
-                        1.0 - backArcCratonStiffeningWeakeningFraction * subductionTrenchContrast;
+                        1.0 - backArcCratonStiffeningWeakeningFraction * effectiveBackArcWeakening;
                     const double cratonStiffeningRetention = thermalCratonRetention * backArcCratonRetention;
                     const double magmaAssistedYieldFactor =
-                        1.0 - plumeMagmaAssistedYieldReductionFraction * thermalWeakeningFraction;
+                        (1.0 - plumeMagmaAssistedYieldReductionFraction * thermalWeakeningFraction) *
+                        (1.0 - backArcHydrousYieldReductionFraction * overridingEdgeBackArcWeakening);
 
                     const double rawCratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
                     const double cratonFactor = 1.0 + cratonStiffeningRetention * (rawCratonFactor - 1.0);

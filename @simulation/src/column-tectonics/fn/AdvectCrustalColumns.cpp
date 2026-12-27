@@ -12,12 +12,14 @@
 
 namespace derivean::simulation::columnTectonics {
 
-void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
+void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount,
+                                       std::size_t edgeChunkCount) {
     differentiationWorkspace.resize(cellCount, cellChunkCount);
     if (preparedAdvectionEdges.size() != edgeCount) {
         preparedAdvectionEdges.resize(edgeCount);
         preparedCommitEdges.resize(edgeCount);
         edgeRawTransfers.resize(edgeCount);
+        edgeSubductionSinks.resize(edgeCount);
     }
     if (cellSnapshots.size() != cellCount) {
         cellAdvectionScalars.resize(cellCount);
@@ -30,11 +32,18 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         cellLowerCrustExcessMeters.resize(cellCount);
         cellLowerCrustDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellEffectiveExcessOrogenMeters.resize(cellCount);
+        cellEdgeSubductedBasaltMassKilograms.resize(cellCount);
+        cellExtensionalDivergenceGate.resize(cellCount);
+        cellLateralDivergenceFraction.resize(cellCount);
     }
     if (chunkHasActiveOrogen.size() != cellChunkCount) {
         chunkHasActiveOrogen.resize(cellChunkCount);
         chunkHasSurfaceIron.resize(cellChunkCount);
         chunkActiveLithologyMask.resize(cellChunkCount);
+        chunkSubductedVegetationCarbon.resize(cellChunkCount);
+    }
+    if (chunkHasEdgeSubduction.size() != edgeChunkCount) {
+        chunkHasEdgeSubduction.resize(edgeChunkCount);
     }
 }
 
@@ -42,7 +51,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     planetColumns::PlanetColumns& columns, std::span<const double> edgeNormalVelocityMetersPerSecond,
     double durationSeconds, std::uint32_t substepCount, ColumnTectonicsStepSummary& summary,
     CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue, std::span<const double> edgeRiftOpeningFactor,
-    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, double elapsedSeconds) {
+    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, double elapsedSeconds,
+    std::span<const double> edgeConvergenceMetersPerSecond, std::span<const double> edgeYieldFraction) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -53,7 +63,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
-    workspace.resize(cellCount, edgeCount, cellChunkCount);
+    const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
+    workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
@@ -69,8 +80,9 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicPotentialFactor = 0.5 * gravity * felsicBuoyancyDensity;
 
-    detail::prepareCrustalAdvectionEdges(grid, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
-                                         substepDuration, edgeChunkSize, workspace, workQueue);
+    detail::prepareCrustalAdvectionEdges(columns, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
+                                         edgeConvergenceMetersPerSecond, edgeYieldFraction, substepDuration,
+                                         edgeChunkSize, workspace, workQueue);
 
     std::uint8_t candidateLithologyMask = 0xFFU;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
@@ -81,14 +93,17 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
         const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
             columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
 
-        detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, cellChunkSize,
-                                              workspace, workQueue);
+        detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
+                                              cellChunkSize, workspace, workQueue, surfaceResurfacingOut);
 
-        // Sparse differentiation pass (ridge basalt, adiabatic decompression melt, subduction recycling,
-        // Rayleigh-Taylor delamination, Archean proto-craton nucleation).
+        // Sparse differentiation pass (extensional MORB ridge basalt, adiabatic decompression melt, Katz 2003 hydrous
+        // subduction arc melting driven by edge subduction flux, gravity-scaled eclogitic root delamination, and
+        // physical basalt-melting Archean TTG proto-cratons).
         differentiateCrustalColumnsSubstep(
             columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
-            compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut);
+            compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
+            workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
+            workspace.cellLateralDivergenceFraction);
 
         // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
         // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).
@@ -101,13 +116,15 @@ void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           double durationSeconds, std::uint32_t substepCount,
                                           ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
                                           std::span<const double> edgeRiftOpeningFactor,
-                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
-                                          double elapsedSeconds) {
+                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, double elapsedSeconds,
+                                          std::span<const double> edgeConvergenceMetersPerSecond,
+                                          std::span<const double> edgeYieldFraction) {
     // Thread-local persistent workspace eliminates ~24 MB heap allocation + page-fault churn on every tectonic step.
     thread_local CrustalAdvectionWorkspace reusableWorkspace{};
     advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
                                                       substepCount, summary, reusableWorkspace, workQueue,
-                                                      edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds);
+                                                      edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds,
+                                                      edgeConvergenceMetersPerSecond, edgeYieldFraction);
 }
 
 } // namespace derivean::simulation::columnTectonics

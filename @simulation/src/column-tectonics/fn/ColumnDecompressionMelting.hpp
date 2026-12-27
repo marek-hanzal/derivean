@@ -23,10 +23,10 @@ namespace derivean::simulation::columnTectonics {
            smoothBacking * (confinedMagmaticFelsicCeilingMeters - unconfinedMagmaticFelsicCeilingMeters);
 }
 
-// Monotonic crust-recycling mobility factor in [intactInteriorCrustRecyclingMobility, 1.0] (Ito & Kennedy 1971;
-// Rapp & Watson 1995; Stern 2002): intact shallow plate interiors relax 4x slower (tau / 0.25 = 16 Myr) so drifting
-// hotspot volcanic chains persist across basins, while damaged convergent boundaries (brittleDamage >= 0.25) and
-// deep Moho eclogite roots (24-34 km total crust, ~0.68-0.95 GPa) recycle at full 4 Myr rate.
+// Monotonic crust-recycling mobility factor in [0, 1] (Ito & Kennedy 1971; Rapp & Watson 1995; Stern 2002):
+// immobile intact shallow plate interiors (brittleDamage == 0, totalCrust <= deepMohoThreshold) have exact 0.0
+// spontaneous disappearance so drifting oceanic plateaus persist, while damaged convergent boundaries
+// (brittleDamage >= 0.25) and deep Moho eclogite roots recycle at full rate.
 [[nodiscard]] inline double computeCrustRecyclingMobility(double brittleDamage,
                                                           double totalCrustThicknessMeters) noexcept {
     const double damageRatio = std::clamp(brittleDamage / recyclingBoundaryDamageScale, 0.0, 1.0);

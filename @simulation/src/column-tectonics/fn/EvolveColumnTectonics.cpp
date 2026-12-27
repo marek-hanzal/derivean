@@ -1,11 +1,13 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (266 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (289 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/EvaluateSecularPlateKinematics.hpp"
+#include "column-tectonics/fn/RefreshSubcycleWaterLoadedElevation.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
+#include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
 #include "column-tectonics/schema/ColumnTectonicsStepScratch.hpp"
@@ -63,6 +65,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     tectonicsScratch.chunkActiveDamaged.assign(edgeChunkCount, 0U);
     tectonicsScratch.chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
+    const double authoritativeWaterVolumeCubicMeters =
+        detail::computeAuthoritativeLiquidWaterVolumeCubicMeters(columns, workQueue);
     const double intervalBeginSeconds = interval.beginSeconds.toDouble();
     // Sub-geological quasi-static secular plate flow (dt <= 10 yr << 210 kyr Maxwell time): keep committed velocity,
     // strain rate, and slab pull continuous and integrate O(dt) damage, advection, and magmatism without Picard jitter.
@@ -233,17 +237,25 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         updateAdvectedPlateDamage(columns, velocityOutput.edgePlasticStrainRatePerSecond, subcycleDurationSeconds,
                                   workQueue);
 
-        // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge
-        //    basalt emplacement, and subduction recycling + arc felsic differentiation.
-        const double rawSubsteps = std::ceil((velocityOutput.maximumCellFluxRatePerSecond * subcycleDurationSeconds) /
-                                             crustalAdvectionCflNumber);
-        const std::uint32_t substepCount = static_cast<std::uint32_t>(
-            std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
-        summary.advectionSubsteps += substepCount;
+        // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading (bounded
+        //    jointly by advective and parabolic lower-crustal diffusion CFL), ridge basalt emplacement, and one-sided
+        //    convergent edge subduction + Katz (2003) hydrous arc differentiation.
         const double subcycleMidpointElapsedSeconds = subcycleBeginSeconds + 0.5 * subcycleDurationSeconds;
+        const double maximumLowerCrustDiffusionRatePerSecond = computeMaximumLowerCrustDiffusionRatePerSecond(
+            columns, *compactGeometry, workQueue, subcycleMidpointElapsedSeconds);
+        const double advectionSubsteps = std::ceil(
+            (velocityOutput.maximumCellFluxRatePerSecond * subcycleDurationSeconds) / crustalAdvectionCflNumber);
+        const double diffusionSubsteps =
+            std::min(std::ceil((maximumLowerCrustDiffusionRatePerSecond * subcycleDurationSeconds) /
+                               lowerCrustDiffusionCflNumber),
+                     static_cast<double>(maximumLowerCrustDiffusionSubsteps));
+        const std::uint32_t substepCount = static_cast<std::uint32_t>(std::clamp(
+            std::max(advectionSubsteps, diffusionSubsteps), 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
+        summary.advectionSubsteps += substepCount;
         advectAndDifferentiateCrustalColumns(
             columns, velocityOutput.edgeNormalVelocityMetersPerSecond, subcycleDurationSeconds, substepCount, summary,
-            workQueue, velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, subcycleMidpointElapsedSeconds);
+            workQueue, velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, subcycleMidpointElapsedSeconds,
+            velocityOutput.edgeConvergenceMetersPerSecond, velocityOutput.edgeYieldFraction);
 
         // 5. Summarize derived geometric-mean edge damage and newly fractured edges from advected brittleDamage.
         detail::synchronizeAdvectedEdgeDamage(columns, *compactGeometry, edgeChunkSize, edgeChunkCount,
@@ -251,9 +263,14 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
         subcycleBeginSeconds += subcycleDurationSeconds;
         remainingDurationSeconds -= subcycleDurationSeconds;
-        // Refresh Airy+Pratt elevation between coupled subcycles or on the final subcycle when caller requests it.
+        // Refresh Airy+Pratt elevation and equilibrium subcycle ocean water load (preserving authoritative
+        // waterMassKilograms) between coupled subcycles or on the final subcycle when caller requests it.
         if (refreshIsostasy || remainingDurationSeconds > 0.0) {
             planetColumns::computeColumnIsostasy(columns, workQueue);
+            if (authoritativeWaterVolumeCubicMeters > 0.0) {
+                detail::refreshSubcycleWaterLoadedElevation(columns, authoritativeWaterVolumeCubicMeters,
+                                                            tectonicsScratch.subcycleDryElevationMeters, workQueue);
+            }
         }
     }
 

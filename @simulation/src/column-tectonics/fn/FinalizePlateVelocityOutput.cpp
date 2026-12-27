@@ -209,6 +209,7 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
     output.maximumCellFluxRatePerSecond = 0.0;
     output.plateVelocity3dMetersPerSecond.swap(workspace.membraneWorkspace.displacementMeters);
     output.edgeNormalVelocityMetersPerSecond.swap(workspace.edgeNormalVelocityMetersPerSecond);
+    output.edgeConvergenceMetersPerSecond.swap(workspace.edgeConvergenceMetersPerSecond);
     output.edgeTectonicStrainRatePerSecond.swap(workspace.edgeStrainRatePerSecond);
     output.edgePlasticStrainRatePerSecond.swap(workspace.edgePlasticStrainRatePerSecond);
     output.edgeYieldFraction.swap(workspace.edgeEffectiveYieldFraction);

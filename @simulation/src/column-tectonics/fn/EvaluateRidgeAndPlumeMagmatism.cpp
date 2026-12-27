@@ -1,14 +1,19 @@
+// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (341
+// lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
+#include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
+#include "thermodynamics/constant/CrustalSilicateEquationsOfState.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -20,6 +25,7 @@ namespace derivean::simulation::columnTectonics::detail {
 
 MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColumns::PlanetColumns& columns,
                                                                bool computeAmbientReference,
+                                                               bool computeHydrationFraction,
                                                                CrustalDifferentiationWorkspace& workspace,
                                                                core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
@@ -31,6 +37,8 @@ MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColum
             world::CompensatedSum localMeanSolidAngle{};
             world::CompensatedSum localAmbientWeightedTemperature{};
             world::CompensatedSum localAmbientWeight{};
+            world::CompensatedSum localSurfaceWeightedTemperature{};
+            world::CompensatedSum localSpatialWaterMass{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
                 const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
@@ -43,6 +51,11 @@ MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColum
                     world::accumulate(localAmbientWeightedTemperature, smoothWeight * mantleTemperature);
                     world::accumulate(localAmbientWeight, smoothWeight);
                 }
+                if (computeHydrationFraction) {
+                    world::accumulate(localSurfaceWeightedTemperature,
+                                      solidAngle * columns.surfaceTemperatureKelvin[cellIndex]);
+                    world::accumulate(localSpatialWaterMass, std::max(0.0, columns.waterMassKilograms[cellIndex]));
+                }
             }
             workspace.chunkMeanMantleWeightedTemperature[chunkIndex] = world::combined(localMeanWeightedTemperature);
             workspace.chunkMeanMantleSolidAngle[chunkIndex] = world::combined(localMeanSolidAngle);
@@ -50,6 +63,11 @@ MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColum
                 workspace.chunkAmbientReferenceWeightedTemperature[chunkIndex] =
                     world::combined(localAmbientWeightedTemperature);
                 workspace.chunkAmbientReferenceWeight[chunkIndex] = world::combined(localAmbientWeight);
+            }
+            if (computeHydrationFraction) {
+                workspace.chunkMeanSurfaceWeightedTemperature[chunkIndex] =
+                    world::combined(localSurfaceWeightedTemperature);
+                workspace.chunkSpatialWaterMass[chunkIndex] = world::combined(localSpatialWaterMass);
             }
         });
     const double totalSolidAngle = planetColumns::sumDeterministicChunkTotals(workspace.chunkMeanMantleSolidAngle);
@@ -68,9 +86,22 @@ MantleReferenceTemperatures computeMantleReferenceTemperatures(const planetColum
                 totalReferenceWeight;
         }
     }
+    double planetaryHydrationFraction = 1.0;
+    if (computeHydrationFraction) {
+        const double meanSurfaceTemperatureKelvin =
+            totalSolidAngle > 0.0
+                ? (planetColumns::sumDeterministicChunkTotals(workspace.chunkMeanSurfaceWeightedTemperature) /
+                   totalSolidAngle)
+                : 288.0;
+        const double totalSpatialWaterMass =
+            planetColumns::sumDeterministicChunkTotals(workspace.chunkSpatialWaterMass);
+        planetaryHydrationFraction = planetColumns::computePlanetarySurfaceHydrationFraction(
+            columns, meanSurfaceTemperatureKelvin, totalSpatialWaterMass);
+    }
     return MantleReferenceTemperatures{
         .meanMantleTemperatureKelvin = meanMantleTemperatureKelvin,
         .ambientReferenceMantleTemperatureKelvin = ambientReferenceMantleTemperatureKelvin,
+        .planetaryHydrationFraction = planetaryHydrationFraction,
     };
 }
 
@@ -85,26 +116,60 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const double lithosphereThickness = columns.lithosphereThicknessMeters[cellIndex];
     const double area = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
     const double mantleMass = columns.mantleMassKilograms[cellIndex];
-    const double mantleSpecificEnergy = columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0);
+    const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
+    const double mantleInternalEnergy = columns.mantleInternalEnergyJoules[cellIndex];
+    const double mantleSpecificEnergy = mantleInternalEnergy / std::max(mantleMass, 1.0);
+    const double gravity = parameters.surfaceGravityMetersPerSecondSquared;
 
-    // 1. Passive mid-ocean ridge decompression replenishment gated strictly on physical adiabatic decompression
-    //    melting of upwelling mantle at (T_m, H_ridge, g) (McKenzie & Bickle 1988; White, McKenzie & O'Nions 1992;
-    //    Stolper et al. 1981): cold sub-solidus planets produce exact 0 m ridge basalt while 1600 K Earth mantle
-    //    generates ~7 km oceanic basalt crust.
+    const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
+    const double solidFraction = liquidFraction == 0.0 ? parameters.zeroLiquidSolidFraction
+                                                       : (1.0 - rheology::smoothMeltMobilityFactor(liquidFraction));
+
+    // 1. Passive mid-ocean ridge decompression replenishment gated on extensional divergence and adiabatic melting
+    //    (McKenzie & Bickle 1988; White, McKenzie & O'Nions 1992; Herzberg, Condie & Korenaga 2010; Korenaga 2008):
+    //    lifting the hard 7 km cap lets hot Archean mantle (~1800 K) form ~15-25 km oceanic crust while modern ~1600 K
+    //    mantle forms ~6-7 km MORB, drawing Katz et al. (2003) melting latent heat conservatively from residual mantle.
+    const double extensionalDivergenceGate = (cellIndex < parameters.cellExtensionalDivergenceGate.size())
+                                                 ? parameters.cellExtensionalDivergenceGate[cellIndex]
+                                                 : 1.0;
+    const double lateralDivergenceFraction = (cellIndex < parameters.cellLateralDivergenceFraction.size())
+                                                 ? parameters.cellLateralDivergenceFraction[cellIndex]
+                                                 : 0.0;
+    const double passiveRidgeTemperatureKelvin =
+        (parameters.decompressionMeltRateFactor > 0.0)
+            ? std::min(mantleTemperature,
+                       parameters.ambientReferenceMantleTemperatureKelvin + decompressionMeltAmbientScatterBandKelvin)
+            : mantleTemperature;
+    const double physicalRidgeMeltMeters =
+        (lithosphereThickness > 1000.0)
+            ? computeAdiabaticDecompressionMeltMeters(passiveRidgeTemperatureKelvin,
+                                                      youngRidgeLithosphereThicknessMeters, 0.0, 0.0, gravity)
+            : equilibriumRidgeBasaltThicknessMeters;
+    const double ridgeTargetBasaltThicknessMeters =
+        std::min(maximumRidgeDecompressionBasaltThicknessMeters, physicalRidgeMeltMeters);
+    const double ambientRidgeTargetMeters =
+        std::max(equilibriumRidgeBasaltThicknessMeters, ridgeTargetBasaltThicknessMeters);
     double postRidgeBasaltThickness = basaltThickness;
-    if (parameters.ridgeRateFactor > 0.0 && totalCrustThickness < equilibriumRidgeBasaltThicknessMeters &&
-        lithosphereThickness > 1000.0) {
-        const double physicalRidgeMeltMeters = computeAdiabaticDecompressionMeltMeters(
-            columns.mantleTemperatureKelvin[cellIndex], youngRidgeLithosphereThicknessMeters, basaltThickness,
-            felsicThickness, parameters.surfaceGravityMetersPerSecondSquared);
-        const double ridgeTargetBasaltThicknessMeters =
-            std::min(equilibriumRidgeBasaltThicknessMeters, physicalRidgeMeltMeters);
-        if (totalCrustThickness < ridgeTargetBasaltThicknessMeters) {
-            const double missingThickness = ridgeTargetBasaltThicknessMeters - totalCrustThickness;
-            const double emplacedMass =
-                std::min(parameters.ridgeRateFactor * missingThickness * basaltDensity * area, 0.10 * mantleMass);
+    if (parameters.ridgeRateFactor > 0.0 && extensionalDivergenceGate > 0.0 && lithosphereThickness > 1000.0 &&
+        solidFraction > 0.10) {
+        const double equilibriumReplenishMeters = (totalCrustThickness < ridgeTargetBasaltThicknessMeters)
+                                                      ? (parameters.ridgeRateFactor * extensionalDivergenceGate *
+                                                         (ridgeTargetBasaltThicknessMeters - totalCrustThickness))
+                                                      : 0.0;
+        // Finite-volume rift-area MORB emplacement: when an oceanic plate actively diverges, upwelling asthenosphere
+        // fills the newly opened area fraction with fresh MORB crust of thickness ridgeTargetBasaltThicknessMeters even
+        // if older flanking Archean crust is thicker, relaxing thick ancient seafloor smoothly toward modern MORB.
+        const double activeRiftOpeningMeters =
+            (felsicThickness < 5'000.0 && lateralDivergenceFraction > 0.0 && ridgeTargetBasaltThicknessMeters > 0.0)
+                ? (std::min(lateralDivergenceFraction, 0.50) * extensionalDivergenceGate *
+                   ridgeTargetBasaltThicknessMeters)
+                : 0.0;
+        const double emplacedThicknessMeters = std::max(equilibriumReplenishMeters, activeRiftOpeningMeters);
+        if (emplacedThicknessMeters > 0.0) {
+            const double emplacedMass = std::min(emplacedThicknessMeters * basaltDensity * area, 0.10 * mantleMass);
             if (emplacedMass > 0.0) {
-                const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
+                const double transferredEnergy = computeConservativeMantleToCrustMeltEnergyJoules(
+                    mantleTemperature, mantleSpecificEnergy, mantleInternalEnergy, emplacedMass, 0.0);
                 delta.basaltMassDeltaKilograms += emplacedMass;
                 delta.mantleMassDeltaKilograms -= emplacedMass;
                 delta.crustEnergyDeltaJoules += transferredEnergy;
@@ -131,34 +196,41 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const double effectiveThermalLid = lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double decompressionExcessMeters =
         (parameters.decompressionMeltRateFactor > 0.0 && lithosphereThickness > 1000.0)
-            ? computeBuoyantDecompressionMeltExcessMeters(columns.mantleTemperatureKelvin[cellIndex],
-                                                          parameters.ambientReferenceMantleTemperatureKelvin,
-                                                          effectiveThermalLid, basaltThickness, felsicThickness,
-                                                          parameters.surfaceGravityMetersPerSecondSquared)
+            ? computeBuoyantDecompressionMeltExcessMeters(
+                  mantleTemperature, parameters.ambientReferenceMantleTemperatureKelvin, effectiveThermalLid,
+                  basaltThickness, felsicThickness, gravity)
             : 0.0;
     const double baselineRidgeBasaltMeters = std::max(0.0, equilibriumRidgeBasaltThicknessMeters - felsicThickness);
     const double decompressionTargetBasaltMeters =
         decompressionExcessMeters > 0.0 ? (baselineRidgeBasaltMeters + decompressionExcessMeters) : 0.0;
-    const double effectiveRecyclingThreshold = std::max(effectiveThreshold, decompressionTargetBasaltMeters);
+    // Protect undamaged ambient Archean oceanic crust (up to ridgeTargetBasaltThicknessMeters) from self-recycling on
+    // the same substep while keeping damaged convergent trenches and ridgeRateFactor == 0 controls at
+    // effectiveThreshold.
+    const double damageRatio = std::clamp(columns.brittleDamage[cellIndex] / recyclingBoundaryDamageScale, 0.0, 1.0);
+    const double boundaryDamageWeight = damageRatio * damageRatio * (3.0 - 2.0 * damageRatio);
+    const double undamagedEquilibriumOceanThreshold =
+        (parameters.ridgeRateFactor > 0.0) ? ((1.0 - boundaryDamageWeight) * ambientRidgeTargetMeters) : 0.0;
+    const double effectiveRecyclingThreshold =
+        std::max({effectiveThreshold, undamagedEquilibriumOceanThreshold, decompressionTargetBasaltMeters});
     const bool needsBasaltSubduction =
         (parameters.subductionRateFactor > 0.0) && (basaltThickness > effectiveRecyclingThreshold);
-    const bool needsFelsicDelamination =
-        (parameters.subductionRateFactor > 0.0) && (felsicThickness > lowerCrustDelaminationFelsicThresholdMeters);
 
-    const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
-    const double solidFraction = liquidFraction == 0.0 ? parameters.zeroLiquidSolidFraction
-                                                       : (1.0 - rheology::smoothMeltMobilityFactor(liquidFraction));
+    const double mohoPressurePascals =
+        computeLithostaticPressurePascals(totalCrustThickness, basaltThickness, felsicThickness, gravity);
+    const double subMohoLidMeters = std::max(0.0, lithosphereThickness - totalCrustThickness);
+    const bool needsEclogiteDelamination = (parameters.subductionRateFactor > 0.0) &&
+                                           (mohoPressurePascals > eclogiteDelaminationPressureThresholdPascals) &&
+                                           (subMohoLidMeters > minimumDelaminatedSubMohoLidMeters);
 
     delta.effectiveRecyclingThresholdMeters = effectiveRecyclingThreshold;
     delta.eclogiteMaturityFraction = eclogiteMaturityFraction;
     delta.solidFraction = solidFraction;
     delta.needsBasaltSubduction = needsBasaltSubduction;
-    delta.needsFelsicDelamination = needsFelsicDelamination;
+    delta.needsEclogiteDelamination = needsEclogiteDelamination;
 
     // 2. Buoyant mantle-upwelling & thinned-rift adiabatic decompression melting (White & McKenzie 1995; McKenzie &
-    //    Bickle 1988; Katz et al. 2003): evaluated jointly with ridge replenishment (zero 7 km rift cliff), strictly
-    //    zero when sub-solidus, and semigroup-invariant in solidFraction.
-    if (!needsBasaltSubduction && !needsFelsicDelamination) {
+    //    Bickle 1988; Katz et al. 2003): draws Katz (2003) latent heat from residual mantle with exact energy closure.
+    if (!needsBasaltSubduction && !needsEclogiteDelamination) {
         const double missingDecompressionBasalt =
             decompressionExcessMeters > 0.0
                 ? std::min(decompressionExcessMeters,
@@ -166,6 +238,7 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
                 : 0.0;
         if (missingDecompressionBasalt > 0.0 && solidFraction > 0.10) {
             const double remainingMantleMass = std::max(0.0, mantleMass + delta.mantleMassDeltaKilograms);
+            const double remainingMantleEnergy = std::max(0.0, mantleInternalEnergy + delta.mantleEnergyDeltaJoules);
             const double effectiveDecompressionFraction =
                 (solidFraction == 1.0)
                     ? parameters.decompressionMeltRateFactor
@@ -175,7 +248,8 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
                 std::min(effectiveDecompressionFraction * missingDecompressionBasalt * basaltDensity * area,
                          0.05 * remainingMantleMass);
             if (emplacedMass > 0.0) {
-                const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
+                const double transferredEnergy = computeConservativeMantleToCrustMeltEnergyJoules(
+                    mantleTemperature, mantleSpecificEnergy, remainingMantleEnergy, emplacedMass, 0.0);
                 delta.basaltMassDeltaKilograms += emplacedMass;
                 delta.mantleMassDeltaKilograms -= emplacedMass;
                 delta.crustEnergyDeltaJoules += transferredEnergy;
@@ -192,59 +266,76 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
                                          const CrustalDifferentiationParameters& parameters,
                                          CrustalDifferentiationWorkspace& workspace,
                                          CellDifferentiationDelta& delta) noexcept {
-    // 3. Hot early-Archean upwelling tonalite-trondhjemite-granodiorite proto-craton nucleation (Bedard 2006; Condie
-    //    2005; Moyen & Martin 2012): strictly gated by hot Archean mantle (> 1810 K), buoyant upwelling (> +25 K above
-    //    global mean), and sharp fractal fabric peaks (> 0.40). Evaluated independently of needsBasaltSubduction so
-    //    relaxing Archean mafic plateaus never starve proto-craton growth.
-    if (delta.needsFelsicDelamination || !(parameters.archeanCratonRateFactor > 0.0) ||
-        !(columns.lithosphereThicknessMeters[cellIndex] > 8'000.0) || !(delta.solidFraction > 0.25)) {
+    // 3. Physical Archean TTG proto-craton differentiation by partial melting of thickened hydrated basaltic crust
+    //    (Moyen & Martin 2012; Rapp & Watson 1995; Bedard 2006): converts thickened basalt into 30% buoyant TTG felsic
+    //    crust + 70% dense garnet-amphibolite/eclogitic restite returning to the mantle (never mantle alchemy or static
+    //    lithosphereFabric printing), conserving exact silicate mass and thermal energy.
+    const double basaltThickness = columns.basaltThicknessMeters[cellIndex];
+    const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
+    if (delta.needsEclogiteDelamination || !(parameters.archeanCratonRateFactor > 0.0) ||
+        !(columns.lithosphereThicknessMeters[cellIndex] > 8'000.0) || !(delta.solidFraction > 0.25) ||
+        !(basaltThickness > archeanTtgMinimumBasaltThicknessMeters) ||
+        !(felsicThickness < archeanTtgTargetThicknessMeters)) {
         return;
     }
 
     const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
     const double archeanTemperatureGate = math::evaluateSmoothStep01(
         (mantleTemperature - archeanTtgMinimumMantleTemperatureKelvin) / archeanTtgTemperatureRampKelvin);
+    const double basaltThicknessGate = math::evaluateSmoothStep(archeanTtgMinimumBasaltThicknessMeters,
+                                                                archeanTtgFullBasaltThicknessMeters, basaltThickness);
+    const double mohoPressurePascals =
+        computeLithostaticPressurePascals(basaltThickness + felsicThickness, basaltThickness, felsicThickness,
+                                          parameters.surfaceGravityMetersPerSecondSquared);
+    const double mohoPressureGate = math::evaluateSmoothStep(archeanTtgMinimumMohoPressurePascals,
+                                                             archeanTtgFullMohoPressurePascals, mohoPressurePascals);
+    // Localize Archean TTG strictly to hot buoyant mantle-plume oceanic plateaus (T_m > T_mean + 25 K) or deep
+    // garnet-bearing tectonic/sagduction roots (P_Moho > 0.85 GPa; Moyen & Martin 2012; Rapp & Watson 1995; Bedard
+    // 2006) so ambient Archean seafloor remains mafic basalt rather than painting the entire ocean into continent.
     const double plumeUpwellingGate = math::evaluateSmoothStep01(
         ((mantleTemperature - parameters.meanMantleTemperatureKelvin) - archeanTtgPlumeExcessThresholdKelvin) /
         archeanTtgPlumeExcessRampKelvin);
-    const double fabricValue = columns.lithosphereFabric[cellIndex];
-    const double fabricGate =
-        math::evaluateSmoothStep01((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
-    // Require a physical mafic basalt precursor for Archean partial melting (Bedard 2006; Moyen & Martin 2012):
-    // smoothly scales from exact 0.0 at 0 m basalt to 1.0 across a mature mafic plateau.
-    const double basaltPrecursorGate = math::evaluateSmoothStep01(columns.basaltThicknessMeters[cellIndex] /
-                                                                  archeanTtgBasaltPrecursorSaturationMeters);
-    const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate * basaltPrecursorGate;
+    const double deepSagductionRootGate = math::evaluateSmoothStep(
+        archeanTtgDeepRootMinimumPressurePascals, archeanTtgDeepRootFullPressurePascals, mohoPressurePascals);
+    const double localizationGate = std::max(plumeUpwellingGate, deepSagductionRootGate);
+    const double combinedGate = archeanTemperatureGate * basaltThicknessGate * mohoPressureGate *
+                                parameters.planetaryHydrationFraction * localizationGate;
     if (!(combinedGate > 1.0e-4)) {
         return;
     }
 
-    const double fractalExcess = std::clamp(
-        (fabricValue - archeanTtgFabricThreshold) / std::max(1.0 - archeanTtgFabricThreshold, 0.1), 0.0, 1.0);
-    const double targetCratonThickness = archeanTtgTargetThicknessMeters * fabricGate * (0.45 + 0.55 * fractalExcess);
-    const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
-    if (!(felsicThickness < targetCratonThickness)) {
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double felsicMeltFraction = thermodynamics::basaltEquationOfState.partialMeltDifferentiationFraction;
+    const double area = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
+    const double availableExcessBasaltMass =
+        std::max(0.0, (basaltThickness - equilibriumRidgeBasaltThicknessMeters) * basaltDensity * area);
+    const double currentBasaltMass = columns.basaltMassKilograms[cellIndex] + delta.basaltMassDeltaKilograms;
+    const double maximumMeltableBasaltMass =
+        std::min(availableExcessBasaltMass, 0.50 * std::max(0.0, currentBasaltMass));
+    const double desiredFelsicMass = parameters.archeanCratonRateFactor * combinedGate * delta.solidFraction *
+                                     (archeanTtgTargetThicknessMeters - felsicThickness) * felsicDensity * area;
+    const double meltedBasaltMass = std::min(desiredFelsicMass / felsicMeltFraction, maximumMeltableBasaltMass);
+    if (!(meltedBasaltMass > 0.0)) {
         return;
     }
 
-    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    const double area = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
-    const double mantleMass = columns.mantleMassKilograms[cellIndex];
-    const double mantleSpecificEnergy = columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0);
-    const double remainingMantleMass = std::max(0.0, mantleMass + delta.mantleMassDeltaKilograms);
-    const double missingThickness = targetCratonThickness - felsicThickness;
-    const double differentiatedMass = std::min(parameters.archeanCratonRateFactor * combinedGate * delta.solidFraction *
-                                                   missingThickness * felsicDensity * area,
-                                               0.05 * remainingMantleMass);
-    if (differentiatedMass > 0.0) {
-        const double transferredEnergy = differentiatedMass * mantleSpecificEnergy;
-        delta.felsicMassDeltaKilograms += differentiatedMass;
-        delta.mantleMassDeltaKilograms -= differentiatedMass;
-        delta.crustEnergyDeltaJoules += transferredEnergy;
-        delta.mantleEnergyDeltaJoules -= transferredEnergy;
-        workspace.cellArcheanTtgMass[cellIndex] = differentiatedMass;
-        delta.activityMask |= CrustalDifferentiationWorkspace::activityArcheanTtgBit;
-    }
+    const double ttgFelsicMass = meltedBasaltMass * felsicMeltFraction;
+    const double denseRestiteMass = meltedBasaltMass - ttgFelsicMass;
+    const double totalCrustMass = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex] +
+                                  columns.surfaceIronMassKilograms[cellIndex];
+    const double crustEnergy = columns.crustInternalEnergyJoules[cellIndex];
+    const double crustSpecificEnergy = totalCrustMass > 0.0 ? (crustEnergy / totalCrustMass) : 0.0;
+    const double restiteEnergyJoules = computeConservativeCrustToMantleTransferEnergyJoules(
+        columns.crustTemperatureKelvin[cellIndex], crustSpecificEnergy, totalCrustMass, crustEnergy, denseRestiteMass);
+
+    delta.basaltMassDeltaKilograms -= meltedBasaltMass;
+    delta.felsicMassDeltaKilograms += ttgFelsicMass;
+    delta.mantleMassDeltaKilograms += denseRestiteMass;
+    delta.crustEnergyDeltaJoules -= restiteEnergyJoules;
+    delta.mantleEnergyDeltaJoules += restiteEnergyJoules;
+    workspace.cellArcheanTtgMass[cellIndex] = ttgFelsicMass;
+    delta.activityMask |= CrustalDifferentiationWorkspace::activityArcheanTtgBit;
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

@@ -11,6 +11,7 @@ namespace derivean::simulation::columnTectonics {
 struct PlateVelocitySolveOutput {
     std::vector<core::Vector3Double> plateVelocity3dMetersPerSecond;
     std::vector<double> edgeNormalVelocityMetersPerSecond;
+    std::vector<double> edgeConvergenceMetersPerSecond;
     std::vector<double> edgeTectonicStrainRatePerSecond;
     std::vector<double> edgePlasticStrainRatePerSecond;
     std::vector<double> edgeYieldFraction;

@@ -13,6 +13,7 @@ struct CellDifferentiationCommitInputs {
     double decompressionMeltMassKilograms = 0.0;
     double recycleFraction = 0.0;
     double surfaceRecycleFraction = 0.0;
+    double delaminatedLithosphereMeters = 0.0;
     double incomingArcFelsicMassKilograms = 0.0;
     double archeanCratonMassKilograms = 0.0;
 };

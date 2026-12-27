@@ -165,34 +165,12 @@ void accumulateLowerCrustalSpreadingFluxes(
         crustEnergyDelta[receiver] += spreadCrustEnergy;
         mantleEnergyDelta[receiver] -= spreadMantleEnergy;
         mantleEnergyDelta[donor] += spreadMantleEnergy;
-        if (donor < cratonicKeelVolumeDelta.size() && receiver < cratonicKeelVolumeDelta.size() &&
-            columns.felsicMassKilograms[donor] > 0.0) {
-            const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
-            const double spreadKeelVolume = spreadMass * ((columns.cratonicKeelThicknessMeters[donor] * donorArea) /
-                                                          columns.felsicMassKilograms[donor]);
-            cratonicKeelVolumeDelta[donor] -= spreadKeelVolume;
-            cratonicKeelVolumeDelta[receiver] += spreadKeelVolume;
-        }
-        const double donorSilicateMass = columns.basaltMassKilograms[donor] + columns.felsicMassKilograms[donor];
-        if (donorSilicateMass > 0.0) {
-            const double spreadSilicateFraction = std::clamp(spreadMass / donorSilicateMass, 0.0, 1.0);
-            if (donor < coarseSiliciclasticDelta.size() && receiver < coarseSiliciclasticDelta.size()) {
-                const double spreadCoarse = columns.coarseSiliciclasticMassKilograms[donor] * spreadSilicateFraction;
-                coarseSiliciclasticDelta[donor] -= spreadCoarse;
-                coarseSiliciclasticDelta[receiver] += spreadCoarse;
-            }
-            if (donor < fineSiliciclasticDelta.size() && receiver < fineSiliciclasticDelta.size()) {
-                const double spreadFine = columns.fineSiliciclasticMassKilograms[donor] * spreadSilicateFraction;
-                fineSiliciclasticDelta[donor] -= spreadFine;
-                fineSiliciclasticDelta[receiver] += spreadFine;
-            }
-            if (donor < crustCarbonateDelta.size() && receiver < crustCarbonateDelta.size()) {
-                const double spreadCarbonate =
-                    columns.crustCarbonateCarbonDioxideMassKilograms[donor] * spreadSilicateFraction;
-                crustCarbonateDelta[donor] -= spreadCarbonate;
-                crustCarbonateDelta[receiver] += spreadCarbonate;
-            }
-        }
+        // Bird (1991) ductile lower-crustal Poiseuille flow occurs near the Moho and transfers strictly deep crustal
+        // rock + thermal energy (zero transfer of sub-Moho cratonic keel or surficial sedimentary/soil/biotic cover).
+        static_cast<void>(cratonicKeelVolumeDelta);
+        static_cast<void>(coarseSiliciclasticDelta);
+        static_cast<void>(fineSiliciclasticDelta);
+        static_cast<void>(crustCarbonateDelta);
     }
 }
 
