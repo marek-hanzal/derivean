@@ -43,20 +43,60 @@ struct CoastlineMetrics {
     std::uint32_t coastlineEdgeCount = 0U;
 };
 
-[[nodiscard]] CoastlineMetrics computeCoastlineAndHypsometryMetrics(
-    const planetColumns::PlanetColumns& columns) noexcept {
+[[nodiscard]] CoastlineMetrics computeCoastlineAndHypsometryMetrics(const planetColumns::PlanetColumns& columns) {
     CoastlineMetrics metrics{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return metrics;
     }
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+
+    // Identify the connected planetary ocean basin (largest connected submerged component by surface area) so
+    // isolated endorheic inland mountain lakes/puddles do not inject artificial coastline edges into the marine
+    // spherical isoperimetric ruggedness P^2 / (4 * pi * A * (1 - A / A_sphere)).
+    std::vector<std::int32_t> wetComponentIds(cellCount, -1);
+    std::vector<std::uint32_t> floodFillStack;
+    floodFillStack.reserve(cellCount);
+    std::int32_t largestWetComponentId = -1;
+    double largestWetComponentAreaSquareMeters = 0.0;
+    std::int32_t nextComponentId = 0;
+    for (std::uint32_t seedCellIndex = 0U; seedCellIndex < cellCount; ++seedCellIndex) {
+        if (wetComponentIds[seedCellIndex] >= 0 || !(columns.waterMassKilograms[seedCellIndex] > 0.0)) {
+            continue;
+        }
+        const std::int32_t currentComponentId = nextComponentId++;
+        wetComponentIds[seedCellIndex] = currentComponentId;
+        floodFillStack.clear();
+        floodFillStack.push_back(seedCellIndex);
+        world::CompensatedSum componentAreaSum{};
+        while (!floodFillStack.empty()) {
+            const std::uint32_t currentCell = floodFillStack.back();
+            floodFillStack.pop_back();
+            world::accumulate(componentAreaSum, std::max(grid.cellAreasSquareMeters[currentCell], 0.0));
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[currentCell];
+            for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+                const std::uint32_t neighborIndex = grid.cellNeighborIndices[currentCell][neighborSlot];
+                if (neighborIndex < cellCount && wetComponentIds[neighborIndex] < 0 &&
+                    columns.waterMassKilograms[neighborIndex] > 0.0) {
+                    wetComponentIds[neighborIndex] = currentComponentId;
+                    floodFillStack.push_back(neighborIndex);
+                }
+            }
+        }
+        const double componentArea = world::combined(componentAreaSum);
+        if (componentArea > largestWetComponentAreaSquareMeters) {
+            largestWetComponentAreaSquareMeters = componentArea;
+            largestWetComponentId = currentComponentId;
+        }
+    }
+
     world::CompensatedSum dryAreaSum{};
     world::CompensatedSum totalAreaSum{};
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
         world::accumulate(totalAreaSum, area);
-        if (!(columns.waterMassKilograms[cellIndex] > 0.0)) {
+        const bool isOceanCell = largestWetComponentId >= 0 && wetComponentIds[cellIndex] == largestWetComponentId;
+        if (!isOceanCell) {
             world::accumulate(dryAreaSum, area);
         }
         metrics.maximumElevationMeters = std::max(metrics.maximumElevationMeters, columns.elevationMeters[cellIndex]);
@@ -64,9 +104,11 @@ struct CoastlineMetrics {
     }
     world::CompensatedSum perimeterSum{};
     for (const auto& edge : grid.edges) {
-        const bool firstIsWet = columns.waterMassKilograms[edge.firstCellIndex] > 0.0;
-        const bool secondIsWet = columns.waterMassKilograms[edge.secondCellIndex] > 0.0;
-        if (firstIsWet != secondIsWet) {
+        const bool firstIsOcean =
+            largestWetComponentId >= 0 && wetComponentIds[edge.firstCellIndex] == largestWetComponentId;
+        const bool secondIsOcean =
+            largestWetComponentId >= 0 && wetComponentIds[edge.secondCellIndex] == largestWetComponentId;
+        if (firstIsOcean != secondIsOcean) {
             world::accumulate(perimeterSum, edge.edgeLengthMeters);
             ++metrics.coastlineEdgeCount;
         }
@@ -875,8 +917,8 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
 
         // Also measure standalone evolveColumnSurfaceErosion time directly on L5.
         columnHydrosphere::HydrosphereErosionClimateContext levelFiveClimate{};
-        static_cast<void>(columnHydrosphere::evolveColumnHydrosphere(levelFiveState, levelFiveInterval, {}, &workQueue,
-                                                                     true, &levelFiveClimate));
+        const auto levelFiveHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
+            levelFiveState, levelFiveInterval, {}, &workQueue, true, &levelFiveClimate);
         const auto standaloneBegin = std::chrono::steady_clock::now();
         auto standaloneResult = columnErosion::evolveColumnSurfaceErosion(levelFiveState, levelFiveInterval,
                                                                           levelFiveClimate, {}, &workQueue);
@@ -887,7 +929,8 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
                                            : 0.0;
         requireSimulationCondition(failures,
                                    timedControl.has_value() && timedEroded.has_value() &&
-                                       standaloneResult.has_value() && overheadPercent < 5.0,
+                                       levelFiveHydrosphere.has_value() && standaloneResult.has_value() &&
+                                       overheadPercent < 5.0,
                                    "L5 surface erosion runtime overhead stays strictly < 5% of coupled step time");
         if (currentTest.verbose) {
             std::printf(
