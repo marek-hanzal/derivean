@@ -85,7 +85,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
 
     const auto& ocean = materialSample.oceanSurfaceDecomposition;
     context.hasWater = ocean.hasWater;
-    context.waterSurfaceElevationMeters = ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : -1.0e6;
+    context.stillWaterReferenceElevationMeters = ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : -1.0e6;
+    context.waterSurfaceElevationMeters = context.stillWaterReferenceElevationMeters;
     context.dryBedAlbedoRgb = context.matteAlbedoRgb;
     if (!ocean.hasWater) {
         context.solidBedElevationMeters = sampledElevationMeters;

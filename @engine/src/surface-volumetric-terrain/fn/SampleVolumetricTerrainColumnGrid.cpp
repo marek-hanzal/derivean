@@ -112,7 +112,7 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         interpolated.planetFixedSurfaceMeters = exactDirectionUnit * radiusMeters;
         modifiedOut = detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels, interpolated,
-            &interpolated.dryBedAlbedoRgb);
+            &interpolated.dryBedAlbedoRgb, liveOverlayOverlap.touchesLiveWaterFlow);
         return interpolated;
     };
 

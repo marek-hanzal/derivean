@@ -67,8 +67,8 @@ struct VolumetricTerrainCollisionState {
                                         feetMeters.z - volumetricCollisionOverlayProbeHalfExtentMeters};
     const glm::dvec2 maximumChartMeters{feetMeters.x + volumetricCollisionOverlayProbeHalfExtentMeters,
                                         feetMeters.z + volumetricCollisionOverlayProbeHalfExtentMeters};
-    if (surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief->planetaryCells, radiusMeters,
-                                                                     minimumChartMeters, maximumChartMeters, 0.25)) {
+    if (surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(
+            explorer, *relief->planetaryCells, radiusMeters, minimumChartMeters, maximumChartMeters, 0.25, relief)) {
         return false;
     }
     return true;
@@ -87,8 +87,9 @@ struct VolumetricTerrainCollisionState {
 collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
     constexpr std::uint32_t brickEdgeUnsigned = surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters;
     constexpr std::int32_t brickEdgeSigned = static_cast<std::int32_t>(brickEdgeUnsigned);
-    constexpr std::size_t horizontalWidth = static_cast<std::size_t>(2 * volumetricCollisionHorizontalReachBricks + 1);
-    constexpr std::size_t verticalWidth = static_cast<std::size_t>(2 * volumetricCollisionVerticalReachBricks + 1);
+    constexpr std::size_t horizontalWidth =
+        2U * static_cast<std::size_t>(volumetricCollisionHorizontalReachBricks) + 1U;
+    constexpr std::size_t verticalWidth = 2U * static_cast<std::size_t>(volumetricCollisionVerticalReachBricks) + 1U;
 
     std::vector<surfaceVolumetricTerrain::VolumetricTerrainBrickKey> brickKeys;
     brickKeys.reserve(horizontalWidth * horizontalWidth * verticalWidth);

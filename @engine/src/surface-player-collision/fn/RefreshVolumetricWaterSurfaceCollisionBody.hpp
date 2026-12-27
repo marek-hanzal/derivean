@@ -1,5 +1,3 @@
-// Cohesive companion Jolt liquid-water collision body lifecycle, live bolide/seismic geometry-signature invalidation,
-// and body swap owner for volumetric terrain (260 lines).
 #pragma once
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
@@ -7,6 +5,8 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/fn/BuildVolumetricWaterSurfaceCollisionShape.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
+#include "surface-player-collision/fn/InternalVolumetricWaterCollisionSignatures.hpp"
+#include "surface-player-collision/schema/VolumetricWaterSurfaceCollisionState.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -18,7 +18,6 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -26,93 +25,7 @@
 #include <stdexcept>
 
 namespace derivean::engine::surfaceExplorer {
-
-struct VolumetricWaterSurfaceCollisionState {
-    glm::ivec2 centerBrickHorizontalCoordinates{0, 0};
-    const PlanetarySurfaceRelief* planetaryCells = nullptr;
-    std::uint64_t baseRevision = 0U;
-    std::uint64_t localFlowRevision = 0U;
-    std::uint64_t liveBolideLedgerRevision = 0U;
-    std::uint64_t liveSeismicLedgerRevision = 0U;
-    std::uint64_t liveBolideGeometrySignature = 0U;
-    std::uint64_t liveSeismicGeometrySignature = 0U;
-    bool localFlowAffectsSolidCollision = false;
-    bool patchTouchedLiveBolideEdits = false;
-    bool patchTouchedLiveSeismicEdits = false;
-    glm::dvec3 chartUp{};
-    glm::dvec3 chartEast{};
-    double chartRadiusMeters = 0.0;
-    bool active = false;
-    bool valid = false;
-};
-
 namespace detail {
-
-inline void mixWaterCollisionSignatureValue(std::uint64_t& signatureInOut, std::uint64_t value) noexcept {
-    signatureInOut ^= value + 0x9E3779B97F4A7C15ULL + (signatureInOut << 6U) + (signatureInOut >> 2U);
-}
-
-inline void mixWaterCollisionSignatureDouble(std::uint64_t& signatureInOut, double value) noexcept {
-    mixWaterCollisionSignatureValue(signatureInOut, std::bit_cast<std::uint64_t>(value == 0.0 ? 0.0 : value));
-}
-
-inline void mixDepositedVoxelPatchSignature(std::uint64_t& signatureInOut,
-                                            const depositedVoxelGrid::DepositedVoxelChartPatch& patch) noexcept {
-    mixWaterCollisionSignatureValue(signatureInOut, patch.columns.size());
-    mixWaterCollisionSignatureValue(signatureInOut, static_cast<std::uint32_t>(patch.minimumCellX));
-    mixWaterCollisionSignatureValue(signatureInOut, static_cast<std::uint32_t>(patch.minimumCellY));
-    mixWaterCollisionSignatureValue(signatureInOut, static_cast<std::uint32_t>(patch.maximumCellX));
-    mixWaterCollisionSignatureValue(signatureInOut, static_cast<std::uint32_t>(patch.maximumCellY));
-    mixWaterCollisionSignatureDouble(signatureInOut, patch.maximumAddedHeightMeters);
-}
-
-[[nodiscard]] inline std::uint64_t computeLiveBolideLedgerGeometrySignature(
-    const surfaceBolides::LiveBolideCraterLedger& ledger) noexcept {
-    std::uint64_t signature = 0x517CC1B727220A95ULL;
-    mixWaterCollisionSignatureValue(signature, ledger.craters.size());
-    for (const auto& craterEdit : ledger.craters) {
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.centerDirectionX);
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.centerDirectionY);
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.centerDirectionZ);
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.rimRadiusMeters);
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.excavationDepthMeters);
-        mixWaterCollisionSignatureDouble(signature, craterEdit.crater.rimHeightMeters);
-        mixWaterCollisionSignatureValue(
-            signature, static_cast<std::uint64_t>(
-                           surfaceBolides::evaluateBolideCraterExcavationStep(craterEdit, ledger.currentTimestamp)));
-    }
-    mixWaterCollisionSignatureValue(signature, ledger.depositedVoxelPatches.size());
-    for (const auto& patch : ledger.depositedVoxelPatches) {
-        mixDepositedVoxelPatchSignature(signature, patch);
-    }
-    return signature;
-}
-
-[[nodiscard]] inline std::uint64_t computeLiveSeismicLedgerGeometrySignature(
-    const seismicMechanics::LiveSeismicLedger& ledger) noexcept {
-    std::uint64_t signature = 0x2545F4914F6CDD1DULL;
-    mixWaterCollisionSignatureValue(signature, ledger.fissures.size());
-    for (const auto& fissure : ledger.fissures) {
-        mixWaterCollisionSignatureValue(signature, fissure.eventIdentifier);
-        mixWaterCollisionSignatureDouble(signature, fissure.centerDirectionUnit.x);
-        mixWaterCollisionSignatureDouble(signature, fissure.centerDirectionUnit.y);
-        mixWaterCollisionSignatureDouble(signature, fissure.centerDirectionUnit.z);
-        mixWaterCollisionSignatureDouble(signature, fissure.halfLengthMeters);
-        mixWaterCollisionSignatureDouble(signature, fissure.maximumHalfWidthMeters);
-        mixWaterCollisionSignatureDouble(signature, fissure.maximumDepthMeters);
-    }
-    mixWaterCollisionSignatureValue(signature, ledger.rockfallCarves.size());
-    for (const auto& carve : ledger.rockfallCarves) {
-        mixWaterCollisionSignatureValue(signature, carve.eventIdentifier);
-        mixWaterCollisionSignatureValue(signature, carve.columns.size());
-        mixWaterCollisionSignatureDouble(signature, carve.maximumRemovedHeightMeters);
-    }
-    mixWaterCollisionSignatureValue(signature, ledger.depositedTalusPatches.size());
-    for (const auto& patch : ledger.depositedTalusPatches) {
-        mixDepositedVoxelPatchSignature(signature, patch);
-    }
-    return signature;
-}
 
 [[nodiscard]] inline bool destroyVolumetricWaterSurfaceBodyIfPresent(JPH::PhysicsSystem& world,
                                                                      JPH::BodyID& waterSurfaceBody) noexcept {
@@ -144,7 +57,9 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, double radiusMeters, glm::dvec3 feetMeters) {
     const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     const LocalSurfaceFlowSnapshot* activeFlow =
-        (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ? relief.localFlow.get() : nullptr;
+        (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) && !relief.localFlow->ambientOnly)
+            ? relief.localFlow.get()
+            : nullptr;
     const bool activeWaterFlow = activeFlow != nullptr && activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
     if (!planetary.hasAuthoritativeSurfaceWater && !activeWaterFlow) {
         const bool removedBody = detail::destroyVolumetricWaterSurfaceBodyIfPresent(world, waterSurfaceBody);
@@ -168,11 +83,17 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     const double patchExtentMeters = static_cast<double>(patchWidthBricks * brickEdgeSigned);
     const glm::dvec2 patchMinimumMeters{originEastMeters, originSouthMeters};
     const glm::dvec2 patchMaximumMeters{originEastMeters + patchExtentMeters, originSouthMeters + patchExtentMeters};
+    const bool activeNonWaterFlowOverlapsPatch =
+        activeFlow != nullptr && activeFlow->fluidKind != SurfaceFlowFluidKind::Water &&
+        chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters, patchMinimumMeters, patchMaximumMeters);
     const bool localFlowAffectsSolidCollision =
-        activeWaterFlow &&
-        doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters);
+        (activeWaterFlow &&
+         doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters)) ||
+        activeNonWaterFlowOverlapsPatch;
     const std::uint64_t observedLocalFlowRevision =
-        (activeWaterFlow && localFlowAffectsSolidCollision) ? activeFlow->patchRevision : 0U;
+        localFlowAffectsSolidCollision ? std::max<std::uint64_t>(activeFlow->patchRevision, 1U) : 0U;
+    const std::uint64_t observedLocalFlowAnchorSignature =
+        localFlowAffectsSolidCollision ? detail::computeLocalFlowWaterCollisionSignature(*activeFlow) : 0U;
     const surfaceBolides::LiveBolideCraterLedger* activeBolideLedger =
         (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()))
             ? relief.liveBolideCraters.get()
@@ -202,7 +123,8 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
                                   state.chartEast == explorer.east && state.chartRadiusMeters == radiusMeters;
     const bool flowStateUnchanged =
         (localFlowAffectsSolidCollision == state.localFlowAffectsSolidCollision) &&
-        (!localFlowAffectsSolidCollision || observedLocalFlowRevision == state.localFlowRevision);
+        (!localFlowAffectsSolidCollision || (observedLocalFlowRevision == state.localFlowRevision &&
+                                             observedLocalFlowAnchorSignature == state.localFlowAnchorSignature));
     const bool bolideStateUnchanged = (!state.patchTouchedLiveBolideEdits && !patchTouchesLiveBolideEdits) ||
                                       (observedBolideLedgerRevision == state.liveBolideLedgerRevision &&
                                        patchTouchesLiveBolideEdits == state.patchTouchedLiveBolideEdits &&
@@ -223,8 +145,8 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     }
 
     const JPH::RefConst<JPH::Shape> waterShape = buildVolumetricWaterSurfaceCollisionShape(
-        explorer, relief, activeWaterFlow ? activeFlow : nullptr, localFlowAffectsSolidCollision, radiusMeters,
-        originEastMeters, originSouthMeters);
+        explorer, relief, localFlowAffectsSolidCollision ? activeFlow : nullptr, localFlowAffectsSolidCollision,
+        radiusMeters, originEastMeters, originSouthMeters);
 
     JPH::BodyID nextBody{};
     if (waterShape) {
@@ -242,6 +164,7 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     state.planetaryCells = &planetary;
     state.baseRevision = relief.baseRevision;
     state.localFlowRevision = observedLocalFlowRevision;
+    state.localFlowAnchorSignature = observedLocalFlowAnchorSignature;
     state.liveBolideLedgerRevision = observedBolideLedgerRevision;
     state.liveSeismicLedgerRevision = observedSeismicLedgerRevision;
     state.liveBolideGeometrySignature = observedBolideGeometrySignature;

@@ -93,8 +93,8 @@ struct RayMarchSample {
                                         std::min(startChart.y, endChart.y) - nearFieldOverlayPaddingMeters};
     const glm::dvec2 maximumChartMeters{std::max(startChart.x, endChart.x) + nearFieldOverlayPaddingMeters,
                                         std::max(startChart.y, endChart.y) + nearFieldOverlayPaddingMeters};
-    return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief.planetaryCells, radiusMeters,
-                                                                         minimumChartMeters, maximumChartMeters, 0.25);
+    return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(
+        explorer, *relief.planetaryCells, radiusMeters, minimumChartMeters, maximumChartMeters, 0.25, &relief);
 }
 
 } // namespace

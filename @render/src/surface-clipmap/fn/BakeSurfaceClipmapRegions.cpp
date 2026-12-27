@@ -1,5 +1,6 @@
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
@@ -58,6 +59,7 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
                                    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
                                    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
                                    const engine::surfaceBolides::LiveBolideCraterLedger* activeLiveBolides,
+                                   const engine::seismicMechanics::LiveSeismicLedger* activeLiveSeismicEdits,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                    core::WorkQueue* workQueue) {
     // Emit heaviest rings first (Ring 3 -> Ring 2 -> Ring 1 -> Ring 0) and distribute tiles with 1-tile dynamic
@@ -113,6 +115,10 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
             activeLiveBolides != nullptr &&
             engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeLiveBolides, explorer, radiusMeters,
                                                                         minimumChartMeters, maximumChartMeters, false);
+        const bool tileOverlapsLiveSeismicEdits =
+            activeLiveSeismicEdits != nullptr &&
+            engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+                *activeLiveSeismicEdits, explorer, radiusMeters, minimumChartMeters, maximumChartMeters, false);
 
         for (std::uint32_t localY = 0U; localY < job.heightTexels; ++localY) {
             const std::int64_t gridY = tileStartGridY + static_cast<std::int64_t>(localY);
@@ -132,7 +138,7 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
                                           {chartEastMeters, chartSouthMeters}, ring.baseElevationMeters,
                                           hintTriangleIndex, rowPointer + texelOffset, albedoRowPointer + texelOffset,
                                           activeRegionalCraters, activeSingleTriangle, tileOverlapsLiveBolides,
-                                          spacingMeters);
+                                          spacingMeters, tileOverlapsLiveSeismicEdits);
             }
         }
     };

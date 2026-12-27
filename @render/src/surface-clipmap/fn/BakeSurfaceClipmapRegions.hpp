@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapGridRegionTask.hpp"
@@ -23,6 +24,7 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
                                    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
                                    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
                                    const engine::surfaceBolides::LiveBolideCraterLedger* activeLiveBolides,
+                                   const engine::seismicMechanics::LiveSeismicLedger* activeLiveSeismicEdits,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                    core::WorkQueue* workQueue);
 

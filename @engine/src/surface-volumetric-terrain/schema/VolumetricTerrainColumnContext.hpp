@@ -33,6 +33,7 @@ struct VolumetricTerrainColumnContext {
     bool hasWater = false;
     bool consolidatedSeaIce = false;
     float seaIceBlendWeight = 0.0f;
+    double stillWaterReferenceElevationMeters = -1.0e6;
     double waterSurfaceElevationMeters = -1.0e6;
     double waterDepthMeters = 0.0;
     float seabedWetnessFraction = 0.0f;

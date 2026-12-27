@@ -1,6 +1,7 @@
-// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (981 lines).
+// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (984 lines).
 #pragma once
 
+#include "SurfaceClipmapSeismicAndDrawdownTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -550,12 +551,14 @@ namespace derivean::application::test {
     const bool transitionBlendValid = std::abs(blendedWaterAtOneThird - (1.0f / 3.0f)) < 1.0e-5f &&
                                       std::abs(blendedWaterAtTwoThirds - (2.0f / 3.0f)) < 1.0e-5f;
 
+    const bool clipmapSeismicAndDrawdownValid = verifySurfaceClipmapSeismicAndCoastalDrawdownParity();
     std::printf("[surface-lighting] water-pack-heightfield safeFloat=%d foamPack=%d "
-                "slopedPlan=%d overlayClear=%d transitionBlend=%d\n",
+                "slopedPlan=%d overlayClear=%d transitionBlend=%d clipmapSeismicDrawdown=%d\n",
                 safeFloatValid ? 1 : 0, breakingFoamPackingValid ? 1 : 0, slopedWaterSamplingGuardValid ? 1 : 0,
-                liveOverlayWaterClearingValid ? 1 : 0, transitionBlendValid ? 1 : 0);
+                liveOverlayWaterClearingValid ? 1 : 0, transitionBlendValid ? 1 : 0,
+                clipmapSeismicAndDrawdownValid ? 1 : 0);
     return safeFloatValid && breakingFoamPackingValid && slopedWaterSamplingGuardValid &&
-           liveOverlayWaterClearingValid && transitionBlendValid;
+           liveOverlayWaterClearingValid && transitionBlendValid && clipmapSeismicAndDrawdownValid;
 }
 
 [[nodiscard]] inline bool verifyOceanFresnelAndOvercastExposureContract(

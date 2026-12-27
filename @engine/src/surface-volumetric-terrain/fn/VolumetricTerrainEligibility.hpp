@@ -22,11 +22,10 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 
 // Probes 5 points (4 corners + center) across a chart-space footprint and returns true whenever consolidated polar
 // sea ice touches the footprint so WALK collision, aim-teleport, and Pass-1 rendering stay in strict parity.
-[[nodiscard]] inline bool footprintTouchesConsolidatedSeaIce(const surfaceExplorer::SurfaceExplorer& explorer,
-                                                             const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                                             double radiusMeters, glm::dvec2 minimumChartMeters,
-                                                             glm::dvec2 maximumChartMeters,
-                                                             double filterWidthMeters = 0.25) noexcept {
+[[nodiscard]] inline bool footprintTouchesConsolidatedSeaIce(
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters, double filterWidthMeters = 0.25,
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr) noexcept {
     if (!planetary.hasAuthoritativeSeaIce || !planetary.grid || !(radiusMeters > 0.0)) {
         return false;
     }
@@ -40,8 +39,9 @@ namespace derivean::engine::surfaceVolumetricTerrain {
     }};
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
     for (const glm::dvec2& probePoint : probePoints) {
-        const VolumetricTerrainColumnContext sample = sampleVolumetricTerrainColumn(
-            explorer, planetary, radiusMeters, probePoint, triangleHint, filterWidthMeters, 0.0);
+        const VolumetricTerrainColumnContext sample =
+            sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoint, triangleHint,
+                                          filterWidthMeters, 0.0, nullptr, nullptr, liveRelief, true);
         if (sample.consolidatedSeaIce) {
             return true;
         }

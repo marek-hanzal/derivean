@@ -8,6 +8,7 @@
 #include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
 #include "surface-player-collision/fn/RefreshVolumetricWaterSurfaceCollisionBody.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
+#include "surface-player-collision/schema/VolumetricWaterSurfaceCollisionState.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 

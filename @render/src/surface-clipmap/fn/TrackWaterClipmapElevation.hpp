@@ -102,8 +102,8 @@ struct ClipmapFlowRefreshPolicy {
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
     const SurfaceChunkCacheIdentity& currentBaseIdentity, double currentAmbientSkinKelvin,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow, bool baseChanged, bool ambientSkinShifted,
-    bool activeFlowPresenceChanged, bool flowAnchorChanged, bool flowPatchRevisionChanged, bool liveBolideLedgerChanged,
-    bool allowStaggeredReanchorReset, bool isReanchorBaseShift) noexcept {
+    bool activeFlowPresenceChanged, bool flowAnchorChanged, bool flowPatchRevisionChanged,
+    bool liveSurfaceEditLedgerChanged, bool allowStaggeredReanchorReset, bool isReanchorBaseShift) noexcept {
     const bool isWaterFlow =
         activeFlow != nullptr && activeFlow->fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water;
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
@@ -111,7 +111,7 @@ struct ClipmapFlowRefreshPolicy {
     const bool flowElevationRequiresClipmapRefresh =
         evaluateWaterClipmapElevationRefresh(tracking, activeFlow,
                                              fullResetRequired || activeFlowPresenceChanged ||
-                                                 (!isWaterFlow && flowAnchorChanged) || liveBolideLedgerChanged,
+                                                 (!isWaterFlow && flowAnchorChanged) || liveSurfaceEditLedgerChanged,
                                              flowFluidKindChanged);
     if (fullResetRequired) {
         tracking.baseIdentity = currentBaseIdentity;

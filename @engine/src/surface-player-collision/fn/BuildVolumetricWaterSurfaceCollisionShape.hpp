@@ -37,17 +37,21 @@ struct VolumetricWaterSurfaceSampleCorner {
 
 [[nodiscard]] inline VolumetricWaterSurfaceSampleCorner sampleVolumetricWaterSurfaceCorner(
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
-    const LocalSurfaceFlowSnapshot* activeFlow, bool sampleLiveWaterFlow, double radiusMeters, double chartEastMeters,
+    const LocalSurfaceFlowSnapshot* activeFlow, bool sampleLiveSurfaceFlow, double radiusMeters, double chartEastMeters,
     double chartSouthMeters, std::uint32_t& delaunayHintInOut) noexcept {
     const glm::dvec3 unitDirection = glm::normalize(
         surfaceDirectionToWorld(explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
     double surfaceElevationMeters = 0.0;
     SurfaceMaterialSample sample = samplePlanetarySurfaceWithHint(planetary, unitDirection, delaunayHintInOut,
                                                                   &surfaceElevationMeters, nullptr, nullptr, true);
-    if (activeFlow != nullptr && sampleLiveWaterFlow) {
-        static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(*activeFlow, unitDirection,
-                                                                      volumetricWaterSurfaceCellSpacingMeters, false,
-                                                                      sample, surfaceElevationMeters));
+    if (activeFlow != nullptr && sampleLiveSurfaceFlow) {
+        const bool applyFlowOverlay = activeFlow->fluidKind == SurfaceFlowFluidKind::Water ||
+                                      sampleLocalSurfaceFlowMagmaThicknessMeters(*activeFlow, unitDirection) > 1.0e-4;
+        if (applyFlowOverlay) {
+            static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(*activeFlow, unitDirection,
+                                                                          volumetricWaterSurfaceCellSpacingMeters,
+                                                                          false, sample, surfaceElevationMeters));
+        }
     }
     static_cast<void>(
         applyLiveSurfaceEditLedgersToSample(relief, unitDirection, true, sample, surfaceElevationMeters, true));
@@ -74,7 +78,7 @@ struct VolumetricWaterSurfaceSampleCorner {
 // level.
 [[nodiscard]] inline JPH::RefConst<JPH::Shape> buildVolumetricWaterSurfaceCollisionShape(
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, const LocalSurfaceFlowSnapshot* activeFlow,
-    bool sampleLiveWaterFlow, double radiusMeters, double originEastMeters, double originSouthMeters) {
+    bool sampleLiveSurfaceFlow, double radiusMeters, double originEastMeters, double originSouthMeters) {
     if (!relief.planetaryCells) {
         return nullptr;
     }
@@ -96,7 +100,7 @@ struct VolumetricWaterSurfaceSampleCorner {
             const double chartEastMeters =
                 originEastMeters + static_cast<double>(eastIndex) * volumetricWaterSurfaceCellSpacingMeters;
             const auto corner = detail::sampleVolumetricWaterSurfaceCorner(
-                explorer, relief, planetary, activeFlow, sampleLiveWaterFlow, radiusMeters, chartEastMeters,
+                explorer, relief, planetary, activeFlow, sampleLiveSurfaceFlow, radiusMeters, chartEastMeters,
                 chartSouthMeters, delaunayHint);
             anyLiquidWaterCorner = anyLiquidWaterCorner || corner.hasLiquidWater;
             corners[southIndex * gridSideVertices + eastIndex] = corner;

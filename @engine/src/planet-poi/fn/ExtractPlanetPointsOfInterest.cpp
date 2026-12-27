@@ -136,12 +136,18 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                  summary.damage, 1.55, LandmarkNamingMetadata{});
     }
 
-    const double temperatureSpanKelvin = computeFiniteColumnSpan(columns->surfaceTemperatureKelvin);
-    const double elevationSpanMeters = computeFiniteColumnSpan(columns->elevationMeters);
+    const std::size_t activeColumnCount = static_cast<std::size_t>(count);
+    const std::size_t temperatureCount = std::min(columns->surfaceTemperatureKelvin.size(), activeColumnCount);
+    const std::size_t elevationCount = std::min(columns->elevationMeters.size(), activeColumnCount);
+    const double temperatureSpanKelvin =
+        computeFiniteColumnSpan(std::span<const double>{columns->surfaceTemperatureKelvin}.first(temperatureCount));
+    const double elevationSpanMeters =
+        computeFiniteColumnSpan(std::span<const double>{columns->elevationMeters}.first(elevationCount));
 
     if (temperatureSpanKelvin > 5.0) {
         std::vector<detail::ScoredColumn> thermalCandidates;
-        for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        for (std::uint32_t columnIndex = 0U; columnIndex < static_cast<std::uint32_t>(temperatureCount);
+             ++columnIndex) {
             if (detail::isLocalColumnExtremum(grid, columns->surfaceTemperatureKelvin, columnIndex, true)) {
                 thermalCandidates.push_back({columnIndex, columns->surfaceTemperatureKelvin[columnIndex]});
             }
@@ -158,7 +164,7 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     if (elevationSpanMeters > 20.0) {
         std::vector<detail::ScoredColumn> peakCandidates;
         std::vector<detail::ScoredColumn> basinCandidates;
-        for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        for (std::uint32_t columnIndex = 0U; columnIndex < static_cast<std::uint32_t>(elevationCount); ++columnIndex) {
             if (detail::isLocalColumnExtremum(grid, columns->elevationMeters, columnIndex, true)) {
                 peakCandidates.push_back({columnIndex, columns->elevationMeters[columnIndex]});
             }

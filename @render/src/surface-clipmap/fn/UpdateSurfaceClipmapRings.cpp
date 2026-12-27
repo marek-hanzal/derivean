@@ -1,9 +1,11 @@
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
+#include "surface-clipmap/fn/EvaluateClipmapLiveLedgerChanges.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
 #include "surface-clipmap/fn/TrackWaterClipmapElevation.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapGridRegionTask.hpp"
@@ -48,6 +50,11 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
                 engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get())
             ? relief->liveBolideCraters.get()
             : nullptr;
+    const engine::seismicMechanics::LiveSeismicLedger* activeLiveSeismicEdits =
+        relief != nullptr && relief->liveSeismicEdits &&
+                engine::seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get())
+            ? relief->liveSeismicEdits.get()
+            : nullptr;
 
     const SurfaceChunkCacheIdentity currentBaseIdentity = makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief);
     const bool baseChanged = !tracking.hasBaseIdentity || !(currentBaseIdentity == tracking.baseIdentity);
@@ -79,26 +86,15 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         tracking.lastFlowPatchRevision = 0U;
         tracking.hasLastFlowFootprint = false;
     }
-    const bool liveBolidePresenceChanged = tracking.hadActiveLiveBolides != (activeLiveBolides != nullptr);
-    const std::uint64_t currentLiveBolideLedgerRevision =
-        activeLiveBolides != nullptr ? activeLiveBolides->ledgerRevision : 0U;
-    const std::uint64_t currentLiveBolideThermalRevision =
-        activeLiveBolides != nullptr ? activeLiveBolides->thermalBucketRevision : 0U;
-    const bool liveBolideLedgerChanged =
-        liveBolidePresenceChanged ||
-        (activeLiveBolides != nullptr && currentLiveBolideLedgerRevision != tracking.lastLiveBolideLedgerRevision);
-    const bool liveBolideThermalChanged =
-        activeLiveBolides != nullptr && currentLiveBolideThermalRevision != tracking.lastLiveBolideThermalRevision;
-    tracking.hadActiveLiveBolides = (activeLiveBolides != nullptr);
-    tracking.lastLiveBolideLedgerRevision = currentLiveBolideLedgerRevision;
-    tracking.lastLiveBolideThermalRevision = currentLiveBolideThermalRevision;
+    const detail::ClipmapLiveLedgerChanges liveLedgerChanges =
+        detail::evaluateAndRecordClipmapLiveLedgerChanges(tracking, activeLiveBolides, activeLiveSeismicEdits);
 
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
     const bool isReanchorBaseShift = baseChanged && !ambientSkinShifted && tracking.hasBaseIdentity &&
                                      isChartReanchorIdentityTransition(tracking.baseIdentity, currentBaseIdentity);
     const detail::ClipmapFlowRefreshPolicy flowRefreshPolicy = detail::resolveClipmapFlowRefreshPolicy(
         rings, tracking, currentBaseIdentity, currentAmbientSkinKelvin, activeFlow, baseChanged, ambientSkinShifted,
-        activeFlowPresenceChanged, flowAnchorChanged, flowPatchRevisionChanged, liveBolideLedgerChanged,
+        activeFlowPresenceChanged, flowAnchorChanged, flowPatchRevisionChanged, liveLedgerChanges.anyLedgerChanged(),
         allowStaggeredReanchorReset, isReanchorBaseShift);
     const bool flowOverlayInvalidated = flowRefreshPolicy.flowOverlayInvalidated;
     flowPatchRevisionChanged = flowRefreshPolicy.flowPatchRevisionChanged;
@@ -137,10 +133,17 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             !ring.initialized || std::abs(observerElevationMeters - ring.baseElevationMeters) >
                                      surfaceClipmapBaseElevationRebaseThresholdMeters;
         const bool liveBolideThermalRefresh =
-            !liveBolideLedgerChanged && liveBolideThermalChanged &&
+            activeLiveBolides != nullptr && !liveLedgerChanges.bolideLedgerChanged &&
+            liveLedgerChanges.bolideThermalChanged &&
             (ring.hasEmission ||
              engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeLiveBolides, explorer, radiusMeters,
                                                                          ringMinimumMeters, ringMaximumMeters, true));
+        const bool liveSeismicThermalRefresh =
+            activeLiveSeismicEdits != nullptr && !liveLedgerChanges.seismicLedgerChanged &&
+            liveLedgerChanges.seismicThermalChanged &&
+            (ring.hasEmission ||
+             engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+                 *activeLiveSeismicEdits, explorer, radiusMeters, ringMinimumMeters, ringMaximumMeters, true));
         const std::int64_t oldOriginX = ring.originGridX;
         const std::int64_t oldOriginY = ring.originGridY;
         const std::int64_t deltaX = targetOriginX - oldOriginX;
@@ -149,8 +152,9 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             flowOverlayInvalidated && ringIndex <= 1U &&
             ((activeFlowPresenceChanged && activeFlow == nullptr && !hadPreviousFlowFootprint) ||
              (hadPreviousFlowFootprint && glm::dot(previousFlowCenterDirection, explorer.up) <= 0.2));
-        const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired || liveBolideLedgerChanged ||
-                                     liveBolideThermalRefresh || flowInvalidationRequiresFullRebuild ||
+        const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired ||
+                                     liveLedgerChanges.anyLedgerChanged() || liveBolideThermalRefresh ||
+                                     liveSeismicThermalRefresh || flowInvalidationRequiresFullRebuild ||
                                      std::abs(deltaX) >= static_cast<std::int64_t>(surfaceClipmapResolution) ||
                                      std::abs(deltaY) >= static_cast<std::int64_t>(surfaceClipmapResolution);
 
@@ -234,8 +238,8 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         tracking.staggeredRingResetActive = false;
     }
     if (!tasks.empty()) {
-        bakeSurfaceClipmapGridRegions(tasks, rings, relief, planetary, activeFlow, activeLiveBolides, explorer,
-                                      radiusMeters, workQueue);
+        bakeSurfaceClipmapGridRegions(tasks, rings, relief, planetary, activeFlow, activeLiveBolides,
+                                      activeLiveSeismicEdits, explorer, radiusMeters, workQueue);
     }
     result.uniforms = buildSurfaceClipmapUniforms(rings);
     return result;

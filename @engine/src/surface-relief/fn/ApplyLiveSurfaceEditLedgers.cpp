@@ -27,6 +27,15 @@ void applyRetainedFloatingSeaIceSurfaceOptics(const glm::vec3& surfaceAlbedoRgb,
                                               float surfaceTemperatureKelvin,
                                               SurfaceOpticalProperties& opticalPropertiesInOut,
                                               SurfaceMaterialLayerStack& layerStackInOut) noexcept {
+    if (std::isfinite(surfaceTemperatureKelvin) && surfaceTemperatureKelvin >= hotVolcanicDrySurfaceThresholdKelvin) {
+        opticalPropertiesInOut =
+            applyVolcanicOverlaySurfaceOpticalProperties(opticalPropertiesInOut, 1.0f, surfaceTemperatureKelvin);
+        layerStackInOut = applyVolcanicOverlayToSurfaceMaterialLayerStack(layerStackInOut, surfaceAlbedoRgb, 1.0f,
+                                                                          surfaceTemperatureKelvin);
+        layerStackInOut.snowBlanketFraction = 0.0f;
+        layerStackInOut.glacialBlueIceFraction = 0.0f;
+        return;
+    }
     applySeaIceSurfaceOpticalProperties(opticalPropertiesInOut, preservedSeaIceBlendWeight,
                                         static_cast<double>(surfaceTemperatureKelvin));
     opticalPropertiesInOut = sanitizeSurfaceOpticalProperties(opticalPropertiesInOut, surfaceTemperatureKelvin);

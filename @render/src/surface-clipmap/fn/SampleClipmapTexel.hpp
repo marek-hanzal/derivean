@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
@@ -30,8 +31,8 @@ namespace derivean::render::world {
 }
 
 // Samples authoritative terrain elevation, strictly matte linear diffuse albedo, and physical Planck blackbody
-// emission directly from SurfaceRelief (unified L_surface crustal relief, active LocalSurfaceFlowSnapshot, and
-// active live bolide craters).
+// emission directly from SurfaceRelief (unified L_surface crustal relief, active LocalSurfaceFlowSnapshot, active
+// live bolide craters, and active live seismic fissures/landslides).
 inline void sampleSurfaceClipmapTexel(
     const engine::surfaceExplorer::SurfaceRelief* relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
@@ -41,7 +42,7 @@ inline void sampleSurfaceClipmapTexel(
     std::uint8_t* destinationAlbedoFourBytes,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
-    bool sampleLiveBolides = true, double filterWidthMeters = 0.25) noexcept {
+    bool sampleLiveBolides = true, double filterWidthMeters = 0.25, bool sampleLiveSeismicEdits = true) noexcept {
     using namespace engine::surfaceExplorer;
 
     double elevationMeters = relief != nullptr ? surfaceVoxelColumnElevationMeters(relief->reference) : 0.0;
@@ -108,6 +109,20 @@ inline void sampleSurfaceClipmapTexel(
                                                                   pureLiquidWaterElevationMeters, isDryCoastalWaterCell,
                                                                   blendedTemperatureKelvin, flowBlendWeight,
                                                                   matteAlbedo, opticalProperties);
+                } else if (isWaterFlow && oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
+                    // Coastal SWE drawdown exposed dry seabed: restore solid seabed elevation and dry bed albedo
+                    // instead of baking drained SWE water surface elevation and dark open-water RGB.
+                    elevationMeters = std::isfinite(oceanSurfaceDecomposition.solidBedElevationMeters)
+                                          ? oceanSurfaceDecomposition.solidBedElevationMeters
+                                          : blendedElevationMeters;
+                    matteAlbedo = glm::dot(oceanSurfaceDecomposition.dryBedAlbedoRgb,
+                                           oceanSurfaceDecomposition.dryBedAlbedoRgb) > 1.0e-12f
+                                      ? oceanSurfaceDecomposition.dryBedAlbedoRgb
+                                      : blendedAlbedo;
+                    skinTemperatureKelvin = blendedTemperatureKelvin;
+                    opticalProperties.snowIceCover = 0.0f;
+                    opticalProperties.wetness = 0.0f;
+                    oceanSurfaceDecomposition = {};
                 } else {
                     // Store wave-free equilibrium sea level for open liquid ocean cells so transient SWE wave crests
                     // frozen in the static clipmap never self-shelter downwind far-field ocean waves; preserve full
@@ -153,8 +168,13 @@ inline void sampleSurfaceClipmapTexel(
         }
     }
 
-    if (sampleLiveBolides && relief != nullptr && relief->liveBolideCraters &&
-        engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get())) {
+    const bool hasActiveBolideEdits =
+        sampleLiveBolides && relief != nullptr && relief->liveBolideCraters &&
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get());
+    const bool hasActiveSeismicEdits =
+        sampleLiveSeismicEdits && relief != nullptr && relief->liveSeismicEdits &&
+        engine::seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get());
+    if (hasActiveBolideEdits || hasActiveSeismicEdits) {
         const glm::dvec3 direction = resolveDirection();
         SurfaceMaterialSample liveSample{
             .surfaceTemperatureKelvin = skinTemperatureKelvin,
@@ -163,7 +183,8 @@ inline void sampleSurfaceClipmapTexel(
             .oceanSurfaceDecomposition = oceanSurfaceDecomposition,
             .opticalProperties = opticalProperties,
         };
-        if (applyLiveSurfaceEditLedgersToSample(*relief, direction, false, liveSample, elevationMeters, false)) {
+        if (applyLiveSurfaceEditLedgersToSample(*relief, direction, false, liveSample, elevationMeters,
+                                                hasActiveSeismicEdits)) {
             skinTemperatureKelvin = liveSample.surfaceTemperatureKelvin;
             matteAlbedo = liveSample.matteAlbedoRgb;
             impactCraterOptical = liveSample.impactCraterOptical;

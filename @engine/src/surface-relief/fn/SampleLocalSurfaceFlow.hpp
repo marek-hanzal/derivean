@@ -67,4 +67,10 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
                                                              glm::dvec3 surfaceDirection) noexcept;
 
+// Bilinearly evaluates total active non-water magma thickness (mobile lava + solidified accreted lava) [m] on the
+// exact 2x2 cell stencil used by sampleLocalSurfaceFlowOverlay. Returns a positive sentinel when a synthetic magma
+// snapshot omits both depth fields so untouched ocean/sea-ice cells with mobileDepth == 0 are never overwritten.
+[[nodiscard]] double sampleLocalSurfaceFlowMagmaThicknessMeters(const LocalSurfaceFlowSnapshot& patch,
+                                                                glm::dvec3 surfaceDirection) noexcept;
+
 } // namespace derivean::engine::surfaceExplorer

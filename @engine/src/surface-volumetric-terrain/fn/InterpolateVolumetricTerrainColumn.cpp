@@ -1,8 +1,10 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
+#include "surface-volumetric-terrain/fn/InternalVolumetricAnchorWaterBlend.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
@@ -140,6 +142,15 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
     output.opticalProperties.exposedBedrockStrata = stencil.blendFloat(
         corner00.opticalProperties.exposedBedrockStrata, corner10.opticalProperties.exposedBedrockStrata,
         corner01.opticalProperties.exposedBedrockStrata, corner11.opticalProperties.exposedBedrockStrata);
+    output.opticalProperties.snowIceCover =
+        stencil.blendFloat(corner00.opticalProperties.snowIceCover, corner10.opticalProperties.snowIceCover,
+                           corner01.opticalProperties.snowIceCover, corner11.opticalProperties.snowIceCover);
+    output.opticalProperties.mineralGrainScale =
+        stencil.blendFloat(corner00.opticalProperties.mineralGrainScale, corner10.opticalProperties.mineralGrainScale,
+                           corner01.opticalProperties.mineralGrainScale, corner11.opticalProperties.mineralGrainScale);
+    detail::blendAnchorWaterAndSeaIceState({&corner00, &corner10, &corner01, &corner11},
+                                           {stencil.weight00, stencil.weight10, stencil.weight01, stencil.weight11},
+                                           output);
     output.processPoint.soilThicknessMeters =
         stencil.blendFloat(corner00.processPoint.soilThicknessMeters, corner10.processPoint.soilThicknessMeters,
                            corner01.processPoint.soilThicknessMeters, corner11.processPoint.soilThicknessMeters);

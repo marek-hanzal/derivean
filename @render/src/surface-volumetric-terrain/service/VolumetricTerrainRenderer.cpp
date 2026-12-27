@@ -1,4 +1,4 @@
-// Cohesive single-owner renderer service (273 lines): owns GPU pipeline lifecycle, selective live-overlay cache
+// Cohesive single-owner renderer service (277 lines): owns GPU pipeline lifecycle, selective live-overlay cache
 // synchronization, arena upload orchestration, and depth/opaque draw dispatch for 3D volumetric terrain bricks.
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
@@ -131,9 +131,14 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceEx
                 .edgeMeters = static_cast<std::int32_t>(evictedKey.brickEdgeMeters),
             });
         }
+        const bool waterFlowSolidStateChanged = activeFrameSignature_.revision.localWaterFlowSolidStateSignature !=
+                                                nextSignature.revision.localWaterFlowSolidStateSignature;
         std::erase_if(chunkPlanCache_, [&](const auto& cacheEntry) noexcept {
             const SurfaceChunkBoundsKey& bounds = cacheEntry.first;
             if (evictedChunkBounds.contains(bounds)) {
+                return true;
+            }
+            if (waterFlowSolidStateChanged && (cacheEntry.second.hasWater || cacheEntry.second.hasConsolidatedSeaIce)) {
                 return true;
             }
             const glm::dvec2 minimumChart{static_cast<double>(bounds.westMeters),

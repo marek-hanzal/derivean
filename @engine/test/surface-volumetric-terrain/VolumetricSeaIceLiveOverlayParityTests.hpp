@@ -1,5 +1,5 @@
 // Cohesive volumetric sea-ice Jolt companion water-surface collision invalidation, punch-through parity, Scale C
-// 3D voxel retained sea-ice optics, and active Water SWE wave/drawdown regression suite (488 lines).
+// 3D voxel retained sea-ice optics, and active Water SWE wave/drawdown regression suite (493 lines).
 #pragma once
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -11,6 +11,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
+#include "surface-volumetric-terrain/VolumetricSweAndAnchorParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
@@ -474,6 +475,10 @@ namespace derivean::engine::test::volumetricSeaIceParity {
                      craterWaterHit ? 1 : 0, craterWaterHitMeters, minimumEdgeHitMeters, fissureWaterHit ? 1 : 0,
                      fissureWaterHitMeters, crestDentColumn.solidBedElevationMeters, troughWaterHit ? 1 : 0,
                      troughWaterHitMeters, coastalDrawdownColumn.solidBedElevationMeters, expectedCoastalTrueBedMeters);
+        return false;
+    }
+    if (!volumetricSweParity::verifyVolumetricWaterBrickGridSeamAndEligibility() ||
+        !volumetricSweParity::verifyMagmaCoastalBilinearStillWaterAndHotRimParity()) {
         return false;
     }
     std::printf(

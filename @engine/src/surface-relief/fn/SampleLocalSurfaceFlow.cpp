@@ -1,5 +1,7 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
+#include "surface-relief/fn/InternalLocalFlowBilinearStencil.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -52,31 +54,18 @@ bool sampleLocalSurfaceFlowOverlay(
     float* blendedMoltenPlateWeightOut, float* blendedMoltenBulkTemperatureKelvinOut,
     float* blendedMagmaLiquidMassFractionOut, bool* hasAuthoritativeMagmaLiquidFractionOut,
     double* patchOverlayBlendWeightOut) noexcept {
-    glm::dvec2 localMeters{};
-    if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
+    detail::LocalFlowBilinearCellStencil stencil{};
+    if (!detail::resolveLocalFlowBilinearCellStencil(patch, surfaceDirection, stencil)) {
         return false;
     }
-    const double radialDistance = std::hypot(localMeters.x, localMeters.y);
-    if (radialDistance >= patch.halfExtentMeters) {
-        return false;
-    }
-    const double side = static_cast<double>(patch.gridSideCells);
-    const double continuousEast =
-        std::clamp((localMeters.x + patch.halfExtentMeters) / patch.cellSpacingMeters - 0.5, 0.0, side - 1.000001);
-    const double continuousSouth =
-        std::clamp((localMeters.y + patch.halfExtentMeters) / patch.cellSpacingMeters - 0.5, 0.0, side - 1.000001);
-    const std::size_t firstColumnIndex = static_cast<std::size_t>(continuousEast);
-    const std::size_t firstRowIndex = static_cast<std::size_t>(continuousSouth);
-    const std::size_t maximumIndex = static_cast<std::size_t>(patch.gridSideCells - 1U);
-    const std::size_t secondColumnIndex = std::min(firstColumnIndex + 1U, maximumIndex);
-    const std::size_t secondRowIndex = std::min(firstRowIndex + 1U, maximumIndex);
-    const std::size_t stride = patch.gridSideCells;
+    const std::size_t stride = stencil.stride;
     double patchElevation = 0.0;
-    const BlendedShorelineOverlayAttributes blended = sampleLocalFlowGridAttributes(
-        patch, firstRowIndex * stride + firstColumnIndex, firstRowIndex * stride + secondColumnIndex,
-        secondRowIndex * stride + firstColumnIndex, secondRowIndex * stride + secondColumnIndex,
-        continuousEast - static_cast<double>(firstColumnIndex), continuousSouth - static_cast<double>(firstRowIndex),
-        patchElevation);
+    const BlendedShorelineOverlayAttributes blended =
+        sampleLocalFlowGridAttributes(patch, stencil.firstRowIndex * stride + stencil.firstColumnIndex,
+                                      stencil.firstRowIndex * stride + stencil.secondColumnIndex,
+                                      stencil.secondRowIndex * stride + stencil.firstColumnIndex,
+                                      stencil.secondRowIndex * stride + stencil.secondColumnIndex, stencil.weightEast,
+                                      stencil.weightSouth, patchElevation);
     float patchTemperature = blended.temperatureKelvin;
     glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
     float patchMoltenPlateWeight = 0.0f;
@@ -87,7 +76,7 @@ bool sampleLocalSurfaceFlowOverlay(
             patchElevation, patchTemperature, patchAlbedo, false, photometricAreaAverageOnly, 0.0, 0.0, 0.0, nullptr,
             nullptr, &patchMoltenPlateWeight));
     }
-    const double radialClearance = patch.halfExtentMeters - radialDistance;
+    const double radialClearance = patch.halfExtentMeters - stencil.radialDistanceMeters;
     double radialBlendWeight = 1.0;
     if (patch.edgeBlendMarginMeters > 0.0 && radialClearance < patch.edgeBlendMarginMeters) {
         const double normalized = std::clamp(radialClearance / patch.edgeBlendMarginMeters, 0.0, 1.0);

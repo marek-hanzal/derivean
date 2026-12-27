@@ -27,6 +27,9 @@ struct SurfaceClipmapTrackingState {
     bool hadActiveLiveBolides = false;
     std::uint64_t lastLiveBolideLedgerRevision = 0U;
     std::uint64_t lastLiveBolideThermalRevision = 0U;
+    bool hadActiveLiveSeismicEdits = false;
+    std::uint64_t lastLiveSeismicLedgerRevision = 0U;
+    std::uint64_t lastLiveSeismicThermalRevision = 0U;
     double lastBakedAmbientSkinTemperatureKelvin = 0.0;
     glm::dvec3 lastFlowCenterDirectionUnit{0.0};
     double lastFlowHalfExtentMeters = 0.0;

@@ -100,6 +100,11 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
     if (!std::isfinite(seaIceBlendWeight) || !(seaIceBlendWeight > 0.0f)) {
         return;
     }
+    if (std::isfinite(surfaceTemperatureKelvin) &&
+        surfaceTemperatureKelvin >= static_cast<double>(hotVolcanicDrySurfaceThresholdKelvin)) {
+        opticalPropertiesInOut.snowIceCover = 0.0f;
+        return;
+    }
     const float clampedIce = std::clamp(seaIceBlendWeight, 0.0f, 1.0f);
     const double coldRange = std::max(1.0, simulation::columnHydrosphere::seaIceSeawaterFreezingPointKelvin -
                                                simulation::columnHydrosphere::seaIceColdSnowAlbedoTemperatureKelvin);

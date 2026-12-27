@@ -1,5 +1,5 @@
 // Cohesive planetary point-of-interest extraction, magma-ocean suppression, active edifice/fault classification, and
-// empty/non-finite column span guard test suite (284 lines).
+// empty/non-finite/oversized column span guard test suite (292 lines).
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
@@ -257,10 +257,18 @@ bool checkPlanetPointsOfInterest() {
             nonFiniteOutputsFinite = false;
         }
     }
+    auto oversizedSpanColumns = makeQuiescentSolidColumns(baseColumns, 6U);
+    oversizedSpanColumns->surfaceTemperatureKelvin.push_back(10'000.0);
+    oversizedSpanColumns->elevationMeters.push_back(50'000.0);
+    const auto oversizedSpanCatalog = planetPointOfInterest::extractPlanetPointsOfInterest(
+        cloneWithModifiedColumns(baseSnapshot, oversizedSpanColumns), configuration.seed, false);
     const bool spanSafetyValid =
         countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Anomaly) == 0U &&
         countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Peak) == 0U &&
         countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Basin) == 0U &&
+        countCategory(oversizedSpanCatalog, planetPointOfInterest::PointOfInterestCategory::Anomaly) == 0U &&
+        countCategory(oversizedSpanCatalog, planetPointOfInterest::PointOfInterestCategory::Peak) == 0U &&
+        countCategory(oversizedSpanCatalog, planetPointOfInterest::PointOfInterestCategory::Basin) == 0U &&
         nonFiniteOutputsFinite &&
         countCategory(nonFiniteFieldCatalog, planetPointOfInterest::PointOfInterestCategory::Anomaly) >= 1U &&
         countCategory(nonFiniteFieldCatalog, planetPointOfInterest::PointOfInterestCategory::Peak) >= 1U;

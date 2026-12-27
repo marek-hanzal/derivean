@@ -1,4 +1,4 @@
-// Cohesive single-owner LRU cache service (274 lines): owns thread-safe brick storage, selective live-overlay
+// Cohesive single-owner LRU cache service (279 lines): owns thread-safe brick storage, selective live-overlay
 // revision eviction, and footprint-batched parallel Dual Contouring brick builds.
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
 
@@ -89,6 +89,9 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
              : 0U) |
         (cacheRevision.localFlowPatchRevision != activeFrame_.revision.localFlowPatchRevision
              ? static_cast<unsigned int>(detail::liveOverlayBitMagmaFlow)
+             : 0U) |
+        (cacheRevision.localWaterFlowSolidStateSignature != activeFrame_.revision.localWaterFlowSolidStateSignature
+             ? static_cast<unsigned int>(detail::liveOverlayBitWaterFlow)
              : 0U);
 
     bool anyEvicted = false;

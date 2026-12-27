@@ -118,10 +118,19 @@ inline constexpr glm::vec3 volumetricDeepOceanAbyssalScatterRgb{0.0022f, 0.0105f
 inline constexpr float volumetricConsolidatedSeaIceThreshold = 0.50f;
 
 [[nodiscard]] inline double clampVolumetricSubmergedBedElevationMeters(double trueBedElevationMeters,
-                                                                       double waterSurfaceElevationMeters) noexcept {
+                                                                       double stillWaterReferenceElevationMeters,
+                                                                       double liquidWaterElevationMeters) noexcept {
+    // Quantize the deep-ocean abyssal proxy floor in 8 m steps anchored to wave-free still-water elevation (matching
+    // 2.5D ResolveOpaquePassWaterCell) so cm-scale waves near (8k + 4) m never flip the 3D floor by 8 m.
     const double quantizedFloor =
-        std::round((waterSurfaceElevationMeters - volumetricOpaqueSeabedMaximumDepthMeters) / 8.0) * 8.0;
-    return std::max(trueBedElevationMeters, std::min(quantizedFloor, waterSurfaceElevationMeters));
+        std::round((stillWaterReferenceElevationMeters - volumetricOpaqueSeabedMaximumDepthMeters) / 8.0) * 8.0;
+    return std::max(trueBedElevationMeters, std::min(quantizedFloor, liquidWaterElevationMeters));
+}
+
+[[nodiscard]] inline double clampVolumetricSubmergedBedElevationMeters(
+    double trueBedElevationMeters, double stillWaterReferenceElevationMeters) noexcept {
+    return clampVolumetricSubmergedBedElevationMeters(trueBedElevationMeters, stillWaterReferenceElevationMeters,
+                                                      stillWaterReferenceElevationMeters);
 }
 
 // Molten magma-ocean temperature and melt-fraction gates (0.000 m displacement on active magma oceans).
