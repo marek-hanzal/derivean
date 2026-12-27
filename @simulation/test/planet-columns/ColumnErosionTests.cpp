@@ -160,6 +160,9 @@ void setColumnCrustMassAndTemperature(planetColumns::PlanetColumns& columns, std
                                          uniformSurfaceTemperatureKelvin);
         columns.brittleDamage[cellIndex] = brittleDamage;
         columns.cratonicKeelThicknessMeters[cellIndex] = cratonicKeelMeters;
+        if (cratonicKeelMeters > 0.0) {
+            columns.lithosphereThicknessMeters[cellIndex] = 160'000.0;
+        }
         columns.waterMassKilograms[cellIndex] =
             waterDepthMeters * std::max(grid.cellAreasSquareMeters[cellIndex], 1.0) * waterDensity;
         columns.surfaceIceMassKilograms[cellIndex] = 0.0;

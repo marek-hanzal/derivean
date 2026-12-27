@@ -2,6 +2,7 @@
 
 #include "column-thermal/constant/ColumnThermalConstants.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
+#include "column-thermal/schema/ColumnLithosphereThermalUpdate.hpp"
 #include "column-thermal/schema/ImplicitTwoNodeParameters.hpp"
 #include "column-thermal/schema/ImplicitTwoNodeResult.hpp"
 
@@ -54,11 +55,6 @@ namespace derivean::simulation::columnThermal {
 [[nodiscard]] double advanceLithosphereThicknessMetersSmooth(double currentThicknessMeters,
                                                              double equilibriumThicknessMeters, double liquidFraction,
                                                              double durationSeconds) noexcept;
-
-struct ColumnLithosphereThermalUpdate {
-    double lithosphereThicknessMeters = planetColumns::minimumLithosphereThicknessMeters;
-    double cratonicKeelThicknessMeters = 0.0;
-};
 
 // Coupled crust-and-mantle thermal lithosphere & cratonic keel evolution respecting separate crust and upper-mantle
 // rheological lock-up thresholds (Costa et al. 2009; Solomatov 2000; Jordan 1978): prevents solid mantle lithosphere

@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,806 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,829 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -24,6 +24,7 @@
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -1465,8 +1466,9 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
         flexureColumns->slabPullDirectionNorth[cell] = 0.0;
     }
     planetColumns::computeColumnIsostasy(*flexureColumns);
-    const time::PhysicalInterval zeroInterval{.beginSeconds = time::ExactSeconds{0},
-                                              .durationSeconds = time::ExactSeconds{0}};
+    const time::PhysicalInterval zeroInterval{
+        .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+        .durationSeconds = time::ExactSeconds{0}};
     auto mountainFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
     requireSimulationCondition(failures, mountainFlexure.has_value(), "Orogenic mountain flexure step succeeds");
     if (mountainFlexure) {
@@ -2155,6 +2157,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
             denudationColumns->felsicMassKilograms[0U] =
                 peakFelsicMeters * felsicDensity * grid.cellAreasSquareMeters[0U];
             denudationColumns->cratonicKeelThicknessMeters[0U] = keelMeters;
+            denudationColumns->lithosphereThicknessMeters[0U] = std::max(70'000.0, peakFelsicMeters + keelMeters);
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
             std::vector<double> outMass(cellCount, 0.0);
             std::vector<double> inMass(cellCount, 0.0);
@@ -2954,12 +2957,15 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         double minimumVelocityCorrelation = 1.0;
         double peakFelsicMeters = 45'000.0;
         std::uint32_t staleSlabForceColumns = 0U;
+        const std::int64_t presentEpochSeconds =
+            static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds);
         for (std::uint32_t stepIndex = 0U; stepIndex < 4U; ++stepIndex) {
             planetColumns::computeColumnIsostasy(*columns);
             const auto status = columnTectonics::evolveColumnTectonics(
                 *columns,
                 time::PhysicalInterval{
-                    .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(stepIndex) * stepSeconds},
+                    .beginSeconds =
+                        time::ExactSeconds{presentEpochSeconds + static_cast<std::int64_t>(stepIndex) * stepSeconds},
                     .durationSeconds = time::ExactSeconds{stepSeconds},
                 },
                 {}, nullptr);

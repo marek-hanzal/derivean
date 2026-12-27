@@ -11,6 +11,7 @@
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -156,9 +157,12 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
                     computeCoastalWindwardIncidenceFactor(core::computeDotProduct(waveDirection, wetToLandUnit));
                 const double pairEdgeDamage = planetColumns::evaluatePairEdgeDamage(
                     columns.brittleDamage[metrics.firstCellIndex], columns.brittleDamage[metrics.secondCellIndex]);
+                const double landEffectiveKeelMeters =
+                    planetColumns::computeColumnLithosphereGeometry(columns, landCell)
+                        .effectiveSubMohoKeelThicknessMeters;
                 const double structuralWeakness = computeCoastalStructuralWeaknessFactor(
                     columns.brittleDamage[landCell], pairEdgeDamage, columns.lithosphereFabric[landCell],
-                    columns.cratonicKeelThicknessMeters[landCell]);
+                    landEffectiveKeelMeters);
                 const double freeboardMeters = std::max(0.0, columns.elevationMeters[landCell] -
                                                                  (columns.elevationMeters[wetCell] + wetWaterDepth));
                 const double exposureFactor = coastalOpenExposureBaseFactor +

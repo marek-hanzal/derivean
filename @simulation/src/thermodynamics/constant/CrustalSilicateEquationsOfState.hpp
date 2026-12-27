@@ -11,9 +11,10 @@ namespace derivean::simulation::thermodynamics {
 
 // Helper scaling Bulk Silicate Earth radiogenic concentrations from Turcotte & Schubert (2014) Table 4.2 verbatim
 // (30.8 ppb 238U, 0.22 ppb 235U, 124 ppb 232Th, 36.9 ppb 40K -> 7.39e-12 W/kg; cf. McDonough & Sun 1995 ~4.91e-12
-// W/kg). Differentiated crustal enrichment factors (~2x BSE basalt/eclogite, ~8x volume-diluted coarse-shell felsic
-// vs Rudnick & Gao 2003 ~42x bulk / ~82x upper continental crust) strictly conserve total silicate-family radiogenic
-// inventory via depleted-mantle mass balance (Lyubetskaya & Korenaga 2007) in ComputeRadiogenicHeating.
+// W/kg). Differentiated crustal enrichment factors (2x BSE basalt/eclogite, 42x BSE bulk continental felsic crust
+// giving ~0.88 uW/m^3 at 4.568 Gyr matching Rudnick & Gao 2003 ~0.9-1.0 uW/m^3 and Jaupart & Mareschal 2003) strictly
+// conserve total silicate-family radiogenic inventory via depleted-mantle mass balance (Lyubetskaya & Korenaga 2007) in
+// ComputeRadiogenicHeating and AdvanceSingleThermalColumn.
 [[nodiscard]] constexpr std::array<RadiogenicIsotope, 4> scaledBulkSilicateRadiogenicIsotopes(
     double enrichmentFactor) noexcept {
     return {{
@@ -122,7 +123,7 @@ inline constexpr MaterialEquationOfState felsicEquationOfState{
     // Dry granite / granodiorite broadband Bond albedo (~0.18-0.30; Kokaly et al. 2017 USGS Spectral Library).
     .surfaceBondAlbedo = 0.26,
     .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
-    .radiogenicIsotopes = scaledBulkSilicateRadiogenicIsotopes(8.0),
+    .radiogenicIsotopes = scaledBulkSilicateRadiogenicIsotopes(42.0),
     .liquidViscosityPascalSeconds = 1.0e6,
     .solidReferenceViscosityPascalSeconds = 5.0e19,
     .solidActivationEnergyJoulesPerMole = 2.23e5,

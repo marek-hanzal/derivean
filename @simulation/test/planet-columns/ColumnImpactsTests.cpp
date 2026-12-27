@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (7,090 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (7,106 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // newly fractured edge counting and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2
@@ -29,6 +29,7 @@
 #include "crustal-impacts/fn/PrepareRegionalImpactCraterSet.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -353,7 +354,8 @@ void checkResolvedBasinCenterEdgeVertexAndNoVanishingCraters(int& failures) {
         return;
     }
 
-    configureColdSolidPlanetColumns(*baseState, 30'000.0, 7'000.0, 280.0, 120'000.0);
+    // Mature cold cratonic lithosphere (unified H_L = 180 km enclosing 37 km crust + 120 km sub-Moho keel).
+    configureColdSolidPlanetColumns(*baseState, 30'000.0, 7'000.0, 280.0, 180'000.0);
     std::fill(baseState->cratonicKeelThicknessMeters.begin(), baseState->cratonicKeelThicknessMeters.end(), 120'000.0);
     planetColumns::computeColumnIsostasy(*baseState);
 
@@ -419,9 +421,11 @@ void checkResolvedBasinCenterEdgeVertexAndNoVanishingCraters(int& failures) {
             planetColumns::computeColumnIsostasy(state);
             const auto flexure = columnFlexure::evolveColumnFlexure(
                 state,
-                time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0},
-                                       .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(
-                                           1.0e6 * chronology::secondsPerJulianYear)}},
+                time::PhysicalInterval{
+                    .beginSeconds =
+                        time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+                    .durationSeconds =
+                        time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)}},
                 {});
             requireSimulationCondition(failures, flexure.has_value(), "Flexure succeeds over freshly excavated basin");
             double maximumRimAnnulusElevation = -1.0e9;

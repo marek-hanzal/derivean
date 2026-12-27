@@ -1,4 +1,4 @@
-// Cohesive Batch D geodynamics unit verification suite (2,711 lines): mantle channel scaling, multigrid cache, L6
+// Cohesive Batch D geodynamics unit verification suite (2,814 lines): mantle channel scaling, multigrid cache, L6
 // scalar multigrid aliasing & zero-RHS replay determinism, conservative transport, resolution-independent spherical
 // flexure, direct trench stencil conservation, scale-free planetary hydration, shallow-shell membrane admittance,
 // thin-viscous-sheet tectonics, fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle
@@ -1162,8 +1162,8 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
         // 5c. Shared ColumnGeotherm.hpp includes basaltThickness in Moho fraction inside SpreadLowerCrust.hpp.
         auto basalColumns = *spreadColumns;
         basalColumns.parameters.enableAtmosphere = false;
-        setUniformThermalColumn(basalColumns, 0U, 285.0, 1680.0, 100'000.0, 0.0, 56'000.0, 20'000.0);
-        setUniformThermalColumn(basalColumns, 1U, 285.0, 1680.0, 100'000.0, 20'000.0, 56'000.0, 20'000.0);
+        setUniformThermalColumn(basalColumns, 0U, 285.0, 1680.0, 100'000.0, 0.0, 48'000.0, 40'000.0);
+        setUniformThermalColumn(basalColumns, 1U, 285.0, 1680.0, 100'000.0, 20'000.0, 48'000.0, 40'000.0);
         planetColumns::computeColumnIsostasy(basalColumns);
         const double basalGravity = basalColumns.parameters.surfaceGravityMetersPerSecondSquared;
         constexpr double basalFelsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -2457,7 +2457,6 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
     auto unifiedColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, unifiedColumns.has_value(), "Unified geometry fixture initializes");
     if (unifiedColumns) {
-        const auto& grid = *unifiedColumns->grid;
         const std::uint32_t cellCount = unifiedColumns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             setUniformThermalColumn(*unifiedColumns, cellIndex, 270.0, 1660.0, 160'000.0, 7'000.0, 35'000.0, 118'000.0);
@@ -2470,7 +2469,7 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         setUniformThermalColumn(*unifiedColumns, 2U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 3'000.0);
         setUniformThermalColumn(*unifiedColumns, 3U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 100'000.0);
         // Cell 4: moderately cold craton where 623 K < T_Moho < 740 K so h_c < H_crust while Moho stays coupled.
-        setUniformThermalColumn(*unifiedColumns, 4U, 270.0, 1660.0, 135'000.0, 7'000.0, 35'000.0, 90'000.0);
+        setUniformThermalColumn(*unifiedColumns, 4U, 270.0, 1660.0, 180'000.0, 7'000.0, 35'000.0, 130'000.0);
         // Cell 5 & Cell 6: active hot orogen (H_L = 90 km, 7 km basalt + 55 km felsic -> 28 km sub-Moho) with
         // H_keel = 28 km vs 150 km so non-zero lower-crust spreading diffusivity agrees identically (zero H_L +
         // H_keel).
@@ -2481,9 +2480,15 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         const auto geometryExact = planetColumns::computeColumnLithosphereGeometry(*unifiedColumns, 0U);
         const auto geometryOversized = planetColumns::computeColumnLithosphereGeometry(*unifiedColumns, 1U);
         requireSimulationNear(failures, "Unified geometry caps thermal lid strictly at H_L without stacking H_keel",
-                              geometryOversized.thermalLithosphereThicknessMeters, 160'000.0, 1.0e-9, "m");
+                              geometryOversized.thermalLithosphereThicknessMeters,
+                              geometryExact.thermalLithosphereThicknessMeters, 1.0e-9, "m");
+        requireSimulationNear(failures, "Unified geometry exact thermal lid matches H_L = 160 km",
+                              geometryExact.thermalLithosphereThicknessMeters, 160'000.0, 1.0e-9, "m");
         requireSimulationNear(failures, "Unified geometry bounds effectiveSubMohoKeel strictly to H_L - H_crust",
-                              geometryOversized.effectiveSubMohoKeelThicknessMeters, 118'000.0, 1.0e-9, "m");
+                              geometryOversized.effectiveSubMohoKeelThicknessMeters,
+                              geometryExact.effectiveSubMohoKeelThicknessMeters, 1.0e-9, "m");
+        requireSimulationNear(failures, "Unified geometry exact effective sub-Moho keel matches 118 km",
+                              geometryExact.effectiveSubMohoKeelThicknessMeters, 118'000.0, 1.0e-9, "m");
         requireSimulationNear(failures, "ColumnIsostasy elevation agrees identically for clamped sub-Moho keels",
                               unifiedColumns->elevationMeters[0U], unifiedColumns->elevationMeters[1U], 1.0e-9, "m");
         const double exactLithosphericPotential =
@@ -2493,10 +2498,13 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         requireSimulationNear(failures, "ColumnLithosphericPotential agrees identically for clamped sub-Moho keels",
                               exactLithosphericPotential, oversizedLithosphericPotential,
                               1.0e-12 * std::abs(exactLithosphericPotential), "N/m");
+        const double exactContinentalSupport =
+            planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 0U);
+        const double oversizedContinentalSupport =
+            planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 1U);
         requireSimulationNear(failures, "ColumnContinentalSupport agrees identically for clamped sub-Moho keels",
-                              planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 0U),
-                              planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 1U),
-                              1.0e-3, "N/m");
+                              exactContinentalSupport, oversizedContinentalSupport,
+                              1.0e-12 * std::abs(exactContinentalSupport), "N/m");
         requireSimulationNear(
             failures, "ComputeSlabPullLoad agrees identically for clamped sub-Moho keels",
             columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*unifiedColumns, 0U),
@@ -2522,7 +2530,7 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
                               spreadOversized.lowerCrustDiffusivitySquareMetersPerSecond,
                               1.0e-12 * spreadExact.lowerCrustDiffusivitySquareMetersPerSecond, "m^2/s");
 
-        // Verify hot-ridge annealing in UpdatePlateBoundaryDamage uses unified H_L = 20 km, NOT H_L + H_keel = 120 km.
+        // Verify hot-ridge annealing in UpdatePlateBoundaryDamage uses unified H_L = 10 km, NOT H_L + H_keel = 110 km.
         auto damageColumns = *unifiedColumns;
         damageColumns.brittleDamage[0U] = 0.80;
         damageColumns.brittleDamage[2U] = 0.80;
@@ -2550,11 +2558,11 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         // Verify Burov & Diament (1995) Eq. 9 coupled-Moho lower-crust inclusion on cell 4 (623 K < T_Moho < 740 K).
         const auto cellFourSupport = planetColumns::computeContinentalBrittleSupport(*unifiedColumns, 4U);
         const double cellFourMohoKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
-            270.0, 1660.0, 35'000.0, 42'000.0, 135'000.0, chronology::planetGenerationEnd.epochSeconds);
+            270.0, 1660.0, 35'000.0, 42'000.0, 180'000.0, chronology::planetGenerationEnd.epochSeconds);
         const double cellFourCoupling =
             0.5 * (1.0 - std::tanh((cellFourMohoKelvin - columnFlexure::mohoMechanicalDecouplingMidpointKelvin) /
                                    columnFlexure::mohoMechanicalDecouplingWidthKelvin));
-        const double cellFourDehydration = 90'000.0 / (90'000.0 + planetColumns::cratonicKeelStiffeningScaleMeters);
+        const double cellFourDehydration = 130'000.0 / (130'000.0 + planetColumns::cratonicKeelStiffeningScaleMeters);
         const double cellFourDryFraction =
             1.0 - planetColumns::computePlanetarySurfaceHydrationFraction(*unifiedColumns, 270.0);
         const double cellFourMantleIsotherm =
@@ -2563,7 +2571,7 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
                      columnFlexure::oceanicElasticIsothermKelvin +
                          columnFlexure::dryCratonicKeelElasticIsothermBoostKelvin * cellFourDehydration);
         const double cellFourMantleElastic =
-            93'000.0 *
+            138'000.0 *
             std::clamp((cellFourMantleIsotherm - cellFourMohoKelvin) / (1660.0 - cellFourMohoKelvin), 0.0, 1.0);
         const double cellFourLegacyDroppedLowerCrustElasticMeters =
             cellFourCoupling * (cellFourSupport.brittleCrustThicknessMeters + cellFourMantleElastic) +
@@ -2576,7 +2584,6 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
             cellFourSupport.brittleCrustThicknessMeters < 40'000.0 && cellFourCoupling > 0.70 &&
                 cellFourElasticThickness > cellFourLegacyDroppedLowerCrustElasticMeters + 1'500.0,
             "Burov & Diament (1995) coupled-Moho flexure includes competent cold lower crust [h_c, H_crust]");
-        (void)grid;
     }
 
     // 8c. Cratonic keel lifecycle (Jordan 1978; Lee, Luffi & Chin 2011): modern cool Phanerozoic subduction arcs
@@ -2618,22 +2625,98 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
             archeanKeelGainMeters > 2.5 * archeanFelsicGainMeters,
         "Cool Phanerozoic subduction arcs (1,600 K) grow 0 m Archean keel while hot Archean arcs (1,850 K) grow roots");
 
-    // 8d. Thermal remelting eliminates zombie keels and enforces crust-vs-mantle lock-up separation.
+    // 8d. Thermal remelting eliminates zombie keels, enforces crust-vs-mantle lock-up separation, preserves exact
+    //     dt -> 0+ continuity, and maintains < 0.1% step-splitting invariance across 1x vs 10x vs 100x subdivisions.
     const double halfMillionYearSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+    const double oneHundredThousandYearSeconds = 0.1e6 * chronology::secondsPerJulianYear;
+    const double fiftyThousandYearSeconds = 5.0e4 * chronology::secondsPerJulianYear;
     const auto remeltedCraton = columnThermal::advanceColumnLithosphereAndKeelSmooth(
         200'000.0, 160'000.0, 35'000.0, 2250.0, 0.0, 1.0, halfMillionYearSeconds);
     const auto chilledCrustOverMagmaOcean = columnThermal::advanceColumnLithosphereAndKeelSmooth(
         2'000.0, 0.0, 7'000.0, 2250.0, 0.0, 1.0, halfMillionYearSeconds);
     const auto shallowCrustalMeltOverColdCraton = columnThermal::advanceColumnLithosphereAndKeelSmooth(
-        180'000.0, 140'000.0, 35'000.0, 1600.0, 0.90, 0.0, 0.1e6 * chronology::secondsPerJulianYear);
+        180'000.0, 140'000.0, 35'000.0, 1600.0, 0.90, 0.0, halfMillionYearSeconds);
+    const double survivingEffectiveSubMohoKeelMeters = planetColumns::computeEffectiveSubMohoKeelDepthMeters(
+        shallowCrustalMeltOverColdCraton.cratonicKeelThicknessMeters,
+        shallowCrustalMeltOverColdCraton.lithosphereThicknessMeters, 35'000.0);
+    const auto moltenCrustWithoutSubMohoLid = columnThermal::advanceColumnLithosphereAndKeelSmooth(
+        7'000.0, 0.0, 7'000.0, 1600.0, 1.0, 0.0, fiftyThousandYearSeconds);
     requireSimulationCondition(
         failures,
         remeltedCraton.cratonicKeelThicknessMeters < 1.0e-6 && remeltedCraton.lithosphereThicknessMeters <= 35'001.0 &&
             chilledCrustOverMagmaOcean.lithosphereThicknessMeters <= 7'001.0 &&
             shallowCrustalMeltOverColdCraton.cratonicKeelThicknessMeters == 140'000.0 &&
-            shallowCrustalMeltOverColdCraton.lithosphereThicknessMeters >= 140'000.0,
-        "Magma-ocean remelting eliminates zombie keels and blocks sub-Moho growth while shallow crustal melt preserves "
-        "cold sub-Moho cratonic lids");
+            survivingEffectiveSubMohoKeelMeters == 140'000.0 &&
+            moltenCrustWithoutSubMohoLid.lithosphereThicknessMeters < 1'000.0,
+        "Magma-ocean remelting eliminates zombie keels and blocks sub-Moho growth, shallow crustal melt preserves "
+        "140 km effective sub-Moho keel at 500 kyr, and molten crust with H_L <= H_crust erodes toward 100 m");
+
+    // Regression (a): dt = 0 s vs dt = 1 s continuity when H_keel > H_L - H_crust and mantle is partially molten.
+    const auto zeroDurationUpdate =
+        columnThermal::advanceColumnLithosphereAndKeelSmooth(100'000.0, 140'000.0, 35'000.0, 2060.0, 0.0, 0.70, 0.0);
+    const auto oneSecondUpdate =
+        columnThermal::advanceColumnLithosphereAndKeelSmooth(100'000.0, 140'000.0, 35'000.0, 2060.0, 0.0, 0.70, 1.0);
+    requireSimulationCondition(
+        failures,
+        zeroDurationUpdate.lithosphereThicknessMeters == 100'000.0 &&
+            zeroDurationUpdate.cratonicKeelThicknessMeters == 140'000.0 &&
+            std::abs(oneSecondUpdate.lithosphereThicknessMeters - zeroDurationUpdate.lithosphereThicknessMeters) <
+                1.0 &&
+            std::abs(oneSecondUpdate.cratonicKeelThicknessMeters - zeroDurationUpdate.cratonicKeelThicknessMeters) <
+                1.0,
+        "advanceColumnLithosphereAndKeelSmooth is strictly continuous as dt -> 0+ with zero keel clamp jump");
+
+    // Regression (b): 1x dt vs 10x (dt / 10) vs 100x (dt / 100) stepwise invariance (< 0.1% relative error).
+    const auto evaluateSubdividedLithosphereStep =
+        [](double initialLithosphereMeters, double initialKeelMeters, double crustMeters,
+           double mantleTemperatureKelvin, double crustLiquidFraction, double mantleLiquidFraction,
+           double totalDurationSeconds,
+           std::uint32_t subdivisions) noexcept -> columnThermal::ColumnLithosphereThermalUpdate {
+        columnThermal::ColumnLithosphereThermalUpdate state{
+            .lithosphereThicknessMeters = initialLithosphereMeters,
+            .cratonicKeelThicknessMeters = initialKeelMeters,
+        };
+        const double stepDurationSeconds = totalDurationSeconds / static_cast<double>(subdivisions);
+        for (std::uint32_t stepIndex = 0U; stepIndex < subdivisions; ++stepIndex) {
+            state = columnThermal::advanceColumnLithosphereAndKeelSmooth(
+                state.lithosphereThicknessMeters, state.cratonicKeelThicknessMeters, crustMeters,
+                mantleTemperatureKelvin, crustLiquidFraction, mantleLiquidFraction, stepDurationSeconds);
+        }
+        return state;
+    };
+    const auto checkStepSplittingInvariance = [&](double initialLithosphereMeters, double initialKeelMeters,
+                                                  double crustMeters, double mantleTemperatureKelvin,
+                                                  double crustLiquidFraction, double mantleLiquidFraction,
+                                                  double totalDurationSeconds, const char* description) {
+        const auto singleStep = evaluateSubdividedLithosphereStep(
+            initialLithosphereMeters, initialKeelMeters, crustMeters, mantleTemperatureKelvin, crustLiquidFraction,
+            mantleLiquidFraction, totalDurationSeconds, 1U);
+        const auto tenSteps = evaluateSubdividedLithosphereStep(
+            initialLithosphereMeters, initialKeelMeters, crustMeters, mantleTemperatureKelvin, crustLiquidFraction,
+            mantleLiquidFraction, totalDurationSeconds, 10U);
+        const auto hundredSteps = evaluateSubdividedLithosphereStep(
+            initialLithosphereMeters, initialKeelMeters, crustMeters, mantleTemperatureKelvin, crustLiquidFraction,
+            mantleLiquidFraction, totalDurationSeconds, 100U);
+        const double lithosphereScale = std::max(hundredSteps.lithosphereThicknessMeters, 1.0);
+        const double keelScale = std::max(hundredSteps.cratonicKeelThicknessMeters, 1.0);
+        const double maximumLithosphereRelativeError =
+            std::max(std::abs(singleStep.lithosphereThicknessMeters - hundredSteps.lithosphereThicknessMeters),
+                     std::abs(tenSteps.lithosphereThicknessMeters - hundredSteps.lithosphereThicknessMeters)) /
+            lithosphereScale;
+        const double maximumKeelRelativeError =
+            std::max(std::abs(singleStep.cratonicKeelThicknessMeters - hundredSteps.cratonicKeelThicknessMeters),
+                     std::abs(tenSteps.cratonicKeelThicknessMeters - hundredSteps.cratonicKeelThicknessMeters)) /
+            keelScale;
+        requireSimulationCondition(
+            failures, maximumLithosphereRelativeError < 1.0e-3 && maximumKeelRelativeError < 1.0e-3, description);
+    };
+    checkStepSplittingInvariance(
+        150'000.0, 140'000.0, 35'000.0, 2060.0, 0.0, 0.70, oneHundredThousandYearSeconds,
+        "advanceColumnLithosphereAndKeelSmooth stays < 0.1% step-splitting invariant at phi_m = 0.70 over 100 kyr");
+    checkStepSplittingInvariance(
+        35'200.0, 10'000.0, 35'000.0, 1600.0, 0.90, 0.0, fiftyThousandYearSeconds,
+        "advanceColumnLithosphereAndKeelSmooth stays < 0.1% step-splitting invariant at phi_c = 0.90, phi_m = 0.0 over "
+        "50 kyr");
 
     auto remeltThermalColumns = planetEvolution::initializePlanetColumns(parameters);
     if (remeltThermalColumns) {

@@ -9,6 +9,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -188,10 +189,11 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                 const double basementLithology = evaluateCrystallineBasementErodibilityMultiplier(columns, cellIndex);
                 const double brittleQuarryingFactor =
                     1.0 + glacialBrittleDamageQuarryingGain * std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0);
-                const double keelResistance = 1.0 + glacialCratonicKeelResistanceGain *
-                                                        std::clamp(columns.cratonicKeelThicknessMeters[cellIndex] /
-                                                                       fluvialCratonicKeelResistanceScaleMeters,
-                                                                   0.0, 1.0);
+                const double effectiveKeelMeters = planetColumns::computeColumnLithosphereGeometry(columns, cellIndex)
+                                                       .effectiveSubMohoKeelThicknessMeters;
+                const double keelResistance =
+                    1.0 + glacialCratonicKeelResistanceGain *
+                              std::clamp(effectiveKeelMeters / fluvialCratonicKeelResistanceScaleMeters, 0.0, 1.0);
                 const double rawUncappedDepth =
                     (effectiveCover * halletGlacialAbrasionCoefficientSecondsPerMeter * lithologyFactor *
                      brittleQuarryingFactor * slidingSpeed * slidingSpeed * competence *

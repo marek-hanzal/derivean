@@ -12,6 +12,7 @@
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -96,9 +97,11 @@ bool prepareFluvialDrainageAndErodibility(const planetColumns::PlanetColumns& co
                             surfaceLithologyMultiplier = lithologyFactor;
                             const double structuralFactor = 1.0 + fluvialBrittleDamageErodibilityGain * damage +
                                                             fluvialRegolithErodibilityGain * regolith;
-                            const double keelRatio = std::clamp(columns.cratonicKeelThicknessMeters[cellIndex] /
-                                                                    fluvialCratonicKeelResistanceScaleMeters,
-                                                                0.0, 1.0);
+                            const double effectiveKeelMeters =
+                                planetColumns::computeColumnLithosphereGeometry(columns, cellIndex)
+                                    .effectiveSubMohoKeelThicknessMeters;
+                            const double keelRatio =
+                                std::clamp(effectiveKeelMeters / fluvialCratonicKeelResistanceScaleMeters, 0.0, 1.0);
                             const double keelResistanceDenominator =
                                 1.0 + fluvialCratonicKeelResistanceGain * keelRatio;
                             effectiveErodibility = (fluvialReferenceErodibilityMetersPerSecond * gravityScale *
