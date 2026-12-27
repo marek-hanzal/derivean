@@ -1,22 +1,9 @@
-#include "planet-surface/AtmosphereLookupUniforms.slang"
-#include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
+#include "planet-surface/SurfaceFragmentUniformBindings.slang"
 #include "planet-surface/SurfaceMagmaCrustShading.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
-
-#ifdef DERIVEAN_DXIL
-ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
-ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
-ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms : register(b2, space3);
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b3, space3);
-#else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
-ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
-#endif
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);

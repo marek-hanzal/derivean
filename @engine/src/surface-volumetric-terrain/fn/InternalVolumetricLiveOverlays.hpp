@@ -1,3 +1,5 @@
+// Cohesive single-owner live-overlay compositor (257 lines): footprint overlap, vertical envelope expansion, and
+// per-column live magma/water/bolide/seismic overlay application for 3D volumetric terrain.
 #pragma once
 
 #include "math/fn/Smoothstep.hpp"
@@ -187,17 +189,19 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                 modified = true;
             }
         } else {
-            double blendedElevationMeters = contextInOut.solidBedElevationMeters;
-            double flowBlendWeight = 0.0;
-            double dynamicWaterDepthMeters = 0.0;
-            double appliedFreeboardMeters = 0.0;
-            double appliedDraftMeters = 0.0;
-            float blendedTemperatureKelvin = contextInOut.surfaceTemperatureKelvin;
-            float breakingFoamFraction = 0.0f;
-            float effectiveSeaIceBlend = 0.0f;
+            const double trueBedElevationMeters =
+                contextInOut.hasWater ? (contextInOut.waterSurfaceElevationMeters - contextInOut.waterDepthMeters)
+                                      : contextInOut.solidBedElevationMeters;
+            const double baseSurfaceElevationMeters =
+                contextInOut.hasWater ? contextInOut.waterSurfaceElevationMeters : trueBedElevationMeters;
+            double blendedElevationMeters = baseSurfaceElevationMeters;
+            double flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0, appliedFreeboardMeters = 0.0,
+                   appliedDraftMeters = 0.0;
+            float blendedTemperatureKelvin = contextInOut.surfaceTemperatureKelvin, breakingFoamFraction = 0.0f,
+                  effectiveSeaIceBlend = 0.0f;
             glm::vec3 blendedAlbedo = contextInOut.matteAlbedoRgb;
             surfaceExplorer::OceanAndSeaIceSurfaceDecomposition ocean{
-                .solidBedElevationMeters = contextInOut.solidBedElevationMeters,
+                .solidBedElevationMeters = trueBedElevationMeters,
                 .effectiveWaterDepthMeters = contextInOut.waterDepthMeters,
                 .planetaryWaterDepthMeters = contextInOut.waterDepthMeters,
                 .waterSurfaceReferenceElevationMeters = contextInOut.waterSurfaceElevationMeters,
@@ -207,20 +211,23 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                 .hasNearbyWaterSurface = contextInOut.hasWater,
             };
             if (surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
-                    localFlow, ocean, surfaceDirectionUnit, contextInOut.solidBedElevationMeters,
+                    localFlow, ocean, surfaceDirectionUnit, baseSurfaceElevationMeters,
                     contextInOut.surfaceTemperatureKelvin, contextInOut.matteAlbedoRgb, blendedElevationMeters,
                     blendedTemperatureKelvin, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight, nullptr,
                     &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
                     &appliedDraftMeters)) {
                 const double pureLiquidElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
                 const double clampedDepthMeters = surfaceExplorer::clampDynamicWaterDepthOverDryBedMeters(
-                    localFlow.fluidKind, ocean, dynamicWaterDepthMeters, contextInOut.solidBedElevationMeters,
+                    localFlow.fluidKind, ocean, dynamicWaterDepthMeters, trueBedElevationMeters,
                     pureLiquidElevationMeters);
                 if (clampedDepthMeters > 1.0e-4 && std::isfinite(pureLiquidElevationMeters)) {
                     contextInOut.hasWater = true;
                     contextInOut.waterSurfaceElevationMeters = pureLiquidElevationMeters;
-                    contextInOut.waterDepthMeters =
-                        std::max(0.0, pureLiquidElevationMeters - contextInOut.solidBedElevationMeters);
+                    contextInOut.waterDepthMeters = std::max(0.0, pureLiquidElevationMeters - trueBedElevationMeters);
+                } else {
+                    contextInOut.hasWater = false;
+                    contextInOut.waterDepthMeters = 0.0;
+                    contextInOut.waterSurfaceElevationMeters = -1.0e6;
                 }
             }
         }

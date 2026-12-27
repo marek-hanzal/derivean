@@ -51,7 +51,9 @@ struct VolumetricWaterSurfaceSampleCorner {
     const double solidBedElevationMeters = ocean.solidBedElevationMeters;
     double waterSurfaceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
     if (activeFlow != nullptr && sampleLiveWaterFlow && !isConsolidatedSeaIce) {
-        double blendedElevationMeters = solidBedElevationMeters;
+        const double baseSurfaceElevationMeters =
+            ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : solidBedElevationMeters;
+        double blendedElevationMeters = baseSurfaceElevationMeters;
         double flowBlendWeight = 0.0;
         double dynamicWaterDepthMeters = 0.0;
         double appliedFreeboardMeters = 0.0;
@@ -61,7 +63,7 @@ struct VolumetricWaterSurfaceSampleCorner {
         float effectiveSeaIceBlend = 0.0f;
         glm::vec3 blendedAlbedoRgb = sample.matteAlbedoRgb;
         if (sampleLocalSurfaceFlowOverlayWithSeaIce(
-                *activeFlow, ocean, unitDirection, solidBedElevationMeters, sample.surfaceTemperatureKelvin,
+                *activeFlow, ocean, unitDirection, baseSurfaceElevationMeters, sample.surfaceTemperatureKelvin,
                 sample.matteAlbedoRgb, blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedoRgb,
                 volumetricWaterSurfaceCellSpacingMeters, false, &flowBlendWeight, nullptr, &breakingFoamFraction,
                 &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters, &appliedDraftMeters)) {

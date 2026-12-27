@@ -99,24 +99,24 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     const bool grounded =
         !explorer.flying && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
     const double requestedMeters = grounded ? afterElevationMeters : std::max(afterElevationMeters, feetMeters);
-    double fittedMeters = requestedMeters;
-    if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-            explorer, next, radiusMeters, explorer.chartMeters)) {
-        fittedMeters = std::max(requestedMeters, *volumetricFootprintMaximum);
-        if (requestedMeters == feetMeters && !chartChanged && *volumetricFootprintMaximum > requestedMeters) {
-            const auto previousFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                previousExplorer, previous, radiusMeters, previousExplorer.chartMeters);
-            if (previousFootprintMaximum.has_value() &&
-                std::abs(*volumetricFootprintMaximum - *previousFootprintMaximum) <=
-                    surfacePlayerContactToleranceMeters) {
-                fittedMeters = requestedMeters;
+    const double fittedMeters = [&]() noexcept -> double {
+        if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
+                explorer, next, radiusMeters, explorer.chartMeters)) {
+            if (requestedMeters == feetMeters && !chartChanged && *volumetricFootprintMaximum > requestedMeters) {
+                const auto previousFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
+                    previousExplorer, previous, radiusMeters, previousExplorer.chartMeters);
+                if (previousFootprintMaximum.has_value() &&
+                    std::abs(*volumetricFootprintMaximum - *previousFootprintMaximum) <=
+                        surfacePlayerContactToleranceMeters) {
+                    return requestedMeters;
+                }
             }
+            return std::max(requestedMeters, *volumetricFootprintMaximum);
         }
-    } else {
-        fittedMeters =
-            detail::fitSurfaceFeetElevationMeters(explorer, radiusMeters, next, requestedMeters,
-                                                  requestedMeters == feetMeters && !chartChanged ? &previous : nullptr);
-    }
+        return detail::fitSurfaceFeetElevationMeters(explorer, radiusMeters, next, requestedMeters,
+                                                     requestedMeters == feetMeters && !chartChanged ? &previous
+                                                                                                    : nullptr);
+    }();
     if (fittedMeters != feetMeters || beforeElevationMeters != afterElevationMeters || explorer.insideSurfaceGap) {
         placeFeet(explorer, afterElevationMeters, feetMeters, fittedMeters);
         if (!grounded || std::abs(fittedMeters - feetMeters) > maximumStepSmoothingTriggerMeters) {

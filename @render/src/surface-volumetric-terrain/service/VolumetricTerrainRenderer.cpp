@@ -73,8 +73,7 @@ std::size_t VolumetricTerrainRenderer::allocatedGpuBytes() const noexcept {
 
 void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                          const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                         double planetRadiusMeters,
-                                                         std::uint64_t landingGeneration) noexcept {
+                                                         double planetRadiusMeters, std::uint64_t landingGeneration) {
     const auto& planetary = *relief.planetaryCells;
     const bool chartAxesChanged =
         activeFrameSignature_.initialized &&

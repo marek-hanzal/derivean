@@ -139,7 +139,8 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
     const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
     const double minimumFeetElevationMeters =
         floorElevationMeters + std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
-    const double maximumFeetElevationMeters = supportElevationMeters + safeMaximumAltitudeMeters;
+    const double maximumFeetElevationMeters =
+        std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
     const double candidateFeetElevationMeters = feetElevationMeters + verticalVelocity * stepSeconds;
     const double resolvedFeetElevationMeters =
         std::clamp(candidateFeetElevationMeters, minimumFeetElevationMeters, maximumFeetElevationMeters);

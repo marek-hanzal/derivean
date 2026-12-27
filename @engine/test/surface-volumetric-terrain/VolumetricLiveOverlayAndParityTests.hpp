@@ -15,7 +15,9 @@
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
+#include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
@@ -26,6 +28,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -74,7 +77,9 @@ namespace derivean::engine::test::volumetricParity {
     craterEdit.planetRadiusMeters = testEarthRadiusMeters;
     craterEdit.outerBoundingRadiusMeters = 18.0;
     craterEdit.minimumNormalDot = std::cos(18.0 / testEarthRadiusMeters);
-    static_cast<void>(bolideLedger->craters.append(craterEdit));
+    if (!bolideLedger->craters.append(craterEdit).has_value()) {
+        return false;
+    }
 
     SurfaceRelief bolideRelief{
         .planetaryCells = plateauPlanetary, .liveBolideCraters = bolideLedger, .baseRevision = 1U, .revision = 2U};
@@ -147,7 +152,9 @@ namespace derivean::engine::test::volumetricParity {
     fissureEdit.maximumHalfWidthMeters = 1.25;
     fissureEdit.maximumDepthMeters = 2.75;
     fissureEdit.branchHalfLengthMeters = 0.0;
-    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+    if (!seismicLedger->fissures.append(fissureEdit).has_value()) {
+        return false;
+    }
 
     SurfaceRelief seismicRelief{
         .planetaryCells = plateauPlanetary, .liveSeismicEdits = seismicLedger, .baseRevision = 1U, .revision = 3U};
@@ -215,7 +222,9 @@ namespace derivean::engine::test::volumetricParity {
     fissureEdit.maximumHalfWidthMeters = 1.5;
     fissureEdit.maximumDepthMeters = 2.75;
     fissureEdit.branchHalfLengthMeters = 0.0;
-    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+    if (!seismicLedger->fissures.append(fissureEdit).has_value()) {
+        return false;
+    }
 
     relief.liveSeismicEdits = seismicLedger;
     relief.revision = 11U;
@@ -426,14 +435,222 @@ namespace derivean::engine::test::volumetricParity {
     return true;
 }
 
+[[nodiscard]] inline bool verifyAbyssalOceanSwePatchExclusion() {
+    using namespace surfaceExplorer;
+    using namespace surfaceVolumetricTerrain;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    const auto deepAbyssalPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                                .baseElevationMeters = -2'353.59,
+                                                                                .eastSlopeGradient = 0.0,
+                                                                                .surfaceTemperatureKelvin = 576.0f,
+                                                                                .coarseSiliciclasticMeters = 120.0f,
+                                                                                .lithificationFraction = 0.85f,
+                                                                            });
+    const std::size_t cellCount = deepAbyssalPlanet->grid->totalCellCount;
+    deepAbyssalPlanet->hasAuthoritativeSurfaceWater = true;
+    deepAbyssalPlanet->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2'353.59f);
+    deepAbyssalPlanet->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    refreshPlanetarySurfaceReliefBounds(*deepAbyssalPlanet);
+
+    // 16 m local shallow-water wave patch over a 2,353.59 m abyssal ocean must retain true abyssal depth (> 72 m)
+    // rather than collapsing depth to the 64 m clamped opaque seabed floor.
+    auto swePatch = std::make_shared<LocalSurfaceFlowSnapshot>();
+    swePatch->fluidKind = SurfaceFlowFluidKind::Water;
+    swePatch->centerDirectionUnit = explorer.up;
+    swePatch->eastAxisUnit = explorer.east;
+    swePatch->southAxisUnit = explorer.south;
+    swePatch->planetRadiusMeters = testEarthRadiusMeters;
+    swePatch->halfExtentMeters = 16.0;
+    swePatch->cellSpacingMeters = 2.0;
+    swePatch->edgeBlendMarginMeters = 2.0;
+    swePatch->minimumNormalDot = std::cos(32.0 / testEarthRadiusMeters);
+    swePatch->gridSideCells = 16U;
+    swePatch->patchRevision = 5U;
+    swePatch->hasActiveMobileFlow = true;
+    swePatch->minimumElevationMeters = -16.0;
+    swePatch->maximumElevationMeters = 0.15;
+    constexpr std::size_t sweCellCount = 256U;
+    swePatch->surfaceElevationMeters.assign(sweCellCount, 0.15);
+    swePatch->temperatureKelvin.assign(sweCellCount, 576.0f);
+    swePatch->liquidMassFraction.assign(sweCellCount, 1.0f);
+    swePatch->mobileDepthMeters.assign(sweCellCount, 16.0f);
+    swePatch->matteAlbedoRgb.assign(sweCellCount, glm::vec3{0.02f, 0.04f, 0.08f});
+    swePatch->initialWaterMask.assign(sweCellCount, 1U);
+
+    SurfaceRelief abyssalRelief{
+        .planetaryCells = deepAbyssalPlanet,
+        .localFlow = swePatch,
+        .sourceRunIdentity = 7U,
+        .sourceMatterRevision = 11U,
+        .baseRevision = 3U,
+        .revision = 5U,
+    };
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext abyssalColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, {2.0, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &abyssalRelief, true);
+    const VolumetricTerrainColumnContext abyssalMarginColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, {15.5, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &abyssalRelief, true);
+    hint = invalidDelaunayTriangleHint;
+    const VolumetricHorizontalFootprintPlan abyssalPlan = evaluateVolumetricHorizontalFootprintPlan(
+        explorer, *deepAbyssalPlanet, testEarthRadiusMeters, 0, 0, 32U, hint, &abyssalRelief);
+
+    SurfaceRelief bumpedBaseRelief = abyssalRelief;
+    bumpedBaseRelief.baseRevision = 4U;
+    SurfaceRelief bumpedMatterRelief = abyssalRelief;
+    bumpedMatterRelief.sourceMatterRevision = 12U;
+    SurfaceRelief bumpedRunRelief = abyssalRelief;
+    bumpedRunRelief.sourceRunIdentity = 8U;
+    const VolumetricTerrainCacheRevision baseCacheRevision = buildVolumetricTerrainCacheRevision(abyssalRelief, 1U);
+    const bool revisionsInvalidateBase =
+        !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedBaseRelief, 1U)) &&
+        !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedMatterRelief, 1U)) &&
+        !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedRunRelief, 1U));
+
+    if (!abyssalColumn.hasWater || !(abyssalColumn.waterDepthMeters > volumetricAbyssalExclusionDepthMeters) ||
+        !(abyssalColumn.waterDepthMeters > 2'300.0) || !abyssalMarginColumn.hasWater ||
+        !(abyssalMarginColumn.waterDepthMeters > 2'300.0) || !abyssalPlan.valid || !abyssalPlan.allProbesAbyssalWater ||
+        !revisionsInvalidateBase) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: abyssal SWE exclusion or base revision failed (hasWater=%d "
+                     "depth=%.2f m marginDepth=%.2f m allAbyssal=%d baseRevOk=%d)\n",
+                     static_cast<int>(abyssalColumn.hasWater), abyssalColumn.waterDepthMeters,
+                     abyssalMarginColumn.waterDepthMeters, static_cast<int>(abyssalPlan.allProbesAbyssalWater),
+                     static_cast<int>(revisionsInvalidateBase));
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool verifyLiveOverlayStraddlingBrickSeamZeroGap() {
+    using namespace surfaceExplorer;
+    using namespace surfaceVolumetricTerrain;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    const auto slopePlanetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                             .baseElevationMeters = 120.0,
+                                                                             .eastSlopeGradient = 0.85,
+                                                                             .coarseSiliciclasticMeters = 200.0f,
+                                                                             .lithificationFraction = 0.90f,
+                                                                             .brittleDamage = 0.35f,
+                                                                         });
+
+    const glm::dvec3 seamDirection = glm::normalize(
+        surfaceDirectionToWorld(explorer, {4.0 / testEarthRadiusMeters, 1.0, 2.0 / testEarthRadiusMeters}));
+    auto bolideLedger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+    bolideLedger->ledgerRevision = 1U;
+    surfaceBolides::PersistentBolideCraterEdit seamCrater{};
+    seamCrater.crater.centerDirectionX = static_cast<float>(seamDirection.x);
+    seamCrater.crater.centerDirectionY = static_cast<float>(seamDirection.y);
+    seamCrater.crater.centerDirectionZ = static_cast<float>(seamDirection.z);
+    seamCrater.crater.rimRadiusMeters = 3.5f;
+    seamCrater.crater.excavationDepthMeters = 2.2f;
+    seamCrater.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(seamCrater.crater);
+    seamCrater.planetRadiusMeters = testEarthRadiusMeters;
+    seamCrater.outerBoundingRadiusMeters = 8.0;
+    seamCrater.minimumNormalDot = std::cos(8.0 / testEarthRadiusMeters);
+    if (!bolideLedger->craters.append(seamCrater).has_value()) {
+        return false;
+    }
+
+    // Deposited boulder straddling x = 4.0 m (cells 15..16 = [3.75..4.25 m]) right on the brick seam.
+    surfaceBolides::ActiveBallisticEjectaVoxel seamBoulder{};
+    seamBoulder.chartUpUnit = explorer.up;
+    seamBoulder.chartEastUnit = explorer.east;
+    seamBoulder.chartSouthUnit = explorer.south;
+    seamBoulder.targetBaseCellX = 15;
+    seamBoulder.targetBaseCellY = 7;
+    seamBoulder.targetSpanCells = 2U;
+    seamBoulder.targetCellAddedHeightMeters = {1.25f, 1.25f, 1.25f, 1.25f};
+    seamBoulder.initialTemperatureKelvin = 320.0f;
+    seamBoulder.temperatureKelvin = 320.0f;
+    seamBoulder.ambientTemperatureKelvin = 290.0f;
+    surfaceBolides::commitLandedBallisticEjectaIntoLedger(*bolideLedger, seamBoulder, testEarthRadiusMeters);
+
+    auto seismicLedger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
+    seismicLedger->ledgerRevision = 1U;
+    seismicLedger->currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
+    seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
+    seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{.surfaceSkinTemperatureKelvin = 285.0};
+    seismicMechanics::PersistentSeismicFissureEdit seamFissure = seismicMechanics::buildBrittleSeismicFissureEdit(
+        77U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, seamDirection, explorer.east,
+        testEarthRadiusMeters, 6.0, elasticProperties, dryMelt);
+    seamFissure.halfLengthMeters = 8.0;
+    seamFissure.maximumHalfWidthMeters = 0.85;
+    seamFissure.maximumDepthMeters = 2.0;
+    seamFissure.branchHalfLengthMeters = 0.0;
+    if (!seismicLedger->fissures.append(seamFissure).has_value()) {
+        return false;
+    }
+
+    const SurfaceRelief straddlingRelief{
+        .planetaryCells = slopePlanetary,
+        .liveBolideCraters = bolideLedger,
+        .liveSeismicEdits = seismicLedger,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+
+    const VolumetricTerrainColumnGrid leftGrid = sampleVolumetricTerrainColumnGrid(
+        explorer, *slopePlanetary, testEarthRadiusMeters, 0, 0, 4U, &straddlingRelief);
+    const VolumetricTerrainColumnGrid rightGrid = sampleVolumetricTerrainColumnGrid(
+        explorer, *slopePlanetary, testEarthRadiusMeters, 4, 0, 4U, &straddlingRelief);
+    const VolumetricTerrainElevationRange leftRange = computeActiveVolumetricBrickElevationRange(leftGrid);
+    const VolumetricTerrainElevationRange rightRange = computeActiveVolumetricBrickElevationRange(rightGrid);
+    const std::int32_t minimumOriginY =
+        std::min(leftRange.minimumBrickOriginElevationMeters, rightRange.minimumBrickOriginElevationMeters);
+    const std::int32_t maximumOriginY =
+        std::max(leftRange.maximumBrickOriginElevationMeters, rightRange.maximumBrickOriginElevationMeters);
+
+    std::vector<glm::dvec3> leftBoundaryVertices;
+    std::vector<glm::dvec3> rightBoundaryVertices;
+    for (std::int32_t originY = minimumOriginY; originY <= maximumOriginY; originY += 4) {
+        const auto leftVertices =
+            collectBrickOpenBoundaryVertices(buildVolumetricTerrainBrickMesh(leftGrid, {0, originY, 0, 4U, 0U}));
+        leftBoundaryVertices.insert(leftBoundaryVertices.end(), leftVertices.begin(), leftVertices.end());
+        const auto rightVertices =
+            collectBrickOpenBoundaryVertices(buildVolumetricTerrainBrickMesh(rightGrid, {4, originY, 0, 4U, 0U}));
+        rightBoundaryVertices.insert(rightBoundaryVertices.end(), rightVertices.begin(), rightVertices.end());
+    }
+
+    double maximumSeamGapMeters = 0.0;
+    std::uint32_t matchedSeamVertices = 0U;
+    for (const glm::dvec3& leftPoint : leftBoundaryVertices) {
+        if (std::abs(leftPoint.x - 4.0) >= 0.30 || leftPoint.z <= 0.30 || leftPoint.z >= 3.70) {
+            continue;
+        }
+        double nearestDistanceMeters = std::numeric_limits<double>::infinity();
+        for (const glm::dvec3& rightPoint : rightBoundaryVertices) {
+            nearestDistanceMeters = std::min(nearestDistanceMeters, glm::length(leftPoint - rightPoint));
+        }
+        maximumSeamGapMeters = std::max(maximumSeamGapMeters, nearestDistanceMeters);
+        ++matchedSeamVertices;
+    }
+    if (matchedSeamVertices < 8U || maximumSeamGapMeters != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: straddling live-overlay brick seam gap non-zero (verts=%u gap=%.6e m)\n",
+                     matchedSeamVertices, maximumSeamGapMeters);
+        return false;
+    }
+    return true;
+}
+
 [[nodiscard]] inline bool checkVolumetricLiveOverlayAndParityContracts() {
     bool allPassed = verifyVolumetricCacheRevisionAndLiveOverlayMeshing();
     allPassed = verifySurfaceCollisionPatchTracksSeismicLedgerRevision() && allPassed;
     allPassed = verifyVolumetricCoastalCliffAndWaterCollisionParity() && allPassed;
     allPassed = verifyVolumetricLandingAndFlightSupportParity() && allPassed;
+    allPassed = verifyAbyssalOceanSwePatchExclusion() && allPassed;
+    allPassed = verifyLiveOverlayStraddlingBrickSeamZeroGap() && allPassed;
     if (allPassed) {
         std::printf("[volumetric-parity] PASS cacheRevision=ok depositedVoxel=ok seismic2dPatch=ok "
-                    "coastalCliffAndWater=ok snowLandingAndFly=ok\n");
+                    "coastalCliffAndWater=ok snowLandingAndFly=ok abyssalSwe=ok straddlingSeam=0.0m\n");
     }
     return allPassed;
 }

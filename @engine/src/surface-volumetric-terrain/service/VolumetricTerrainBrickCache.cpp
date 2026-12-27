@@ -78,24 +78,26 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
         return generationCounter_;
     }
 
-    const std::uint8_t changedOverlayBits = static_cast<std::uint8_t>(
+    const unsigned int changedOverlayBits =
         ((cacheRevision.liveBolideLedgerRevision != activeFrame_.revision.liveBolideLedgerRevision ||
           cacheRevision.liveBolideThermalBucketRevision != activeFrame_.revision.liveBolideThermalBucketRevision)
-             ? detail::liveOverlayBitBolide
+             ? static_cast<unsigned int>(detail::liveOverlayBitBolide)
              : 0U) |
         ((cacheRevision.liveSeismicLedgerRevision != activeFrame_.revision.liveSeismicLedgerRevision ||
           cacheRevision.liveSeismicThermalBucketRevision != activeFrame_.revision.liveSeismicThermalBucketRevision)
-             ? detail::liveOverlayBitSeismic
+             ? static_cast<unsigned int>(detail::liveOverlayBitSeismic)
              : 0U) |
         (cacheRevision.localFlowPatchRevision != activeFrame_.revision.localFlowPatchRevision
-             ? detail::liveOverlayBitMagmaFlow
-             : 0U));
+             ? static_cast<unsigned int>(detail::liveOverlayBitMagmaFlow)
+             : 0U);
 
     bool anyEvicted = false;
     for (auto iterator = recencyList_.begin(); iterator != recencyList_.end();) {
-        const std::uint8_t currentOverlapMask =
-            detail::computeBrickLiveOverlayMask(liveRelief, explorer, radiusMeters, iterator->key);
-        if (((iterator->liveOverlayMask | currentOverlapMask) & changedOverlayBits) != 0U) {
+        const unsigned int currentOverlapMask = static_cast<unsigned int>(
+            detail::computeBrickLiveOverlayMask(liveRelief, explorer, radiusMeters, iterator->key));
+        const unsigned int combinedOverlayMask =
+            static_cast<unsigned int>(iterator->liveOverlayMask) | currentOverlapMask;
+        if ((combinedOverlayMask & changedOverlayBits) != 0U) {
             if (evictedKeysOut != nullptr) {
                 evictedKeysOut->push_back(iterator->key);
             }
