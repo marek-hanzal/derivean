@@ -10,7 +10,7 @@ namespace derivean::simulation::columnFracture::detail {
 
 void applyBlock3x3MatrixVector(const RigidPlateMultigridLevel& level, const double* inputData, double* outputData,
                                core::WorkQueue* workQueue) {
-    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelAggregateThreshold, workQueue,
+    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelDispatchAggregateThreshold, workQueue,
                             [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
                                 for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
                                     const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
@@ -22,7 +22,7 @@ void applyBlock3x3MatrixVector(const RigidPlateMultigridLevel& level, const doub
 
 void smoothBlock3x3JacobiPre(const RigidPlateMultigridLevel& level, const double* rightHandSideData,
                              double* solutionData, double dampingFactor, core::WorkQueue* workQueue) {
-    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelAggregateThreshold, workQueue,
+    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelDispatchAggregateThreshold, workQueue,
                             [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
                                 for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
                                     const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
@@ -40,7 +40,7 @@ void smoothBlock3x3JacobiPost(const RigidPlateMultigridLevel& level, const doubl
                               std::vector<double>& scratchInOut, core::WorkQueue* workQueue) {
     const double* currentData = solutionInOut.data();
     double* updatedData = scratchInOut.data();
-    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelAggregateThreshold, workQueue,
+    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelDispatchAggregateThreshold, workQueue,
                             [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
                                 for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
                                     const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
@@ -115,8 +115,8 @@ void restrictCoarseResidualToNextLevel(const RigidPlateMultigridLevel& fineLevel
             nextRightHandSideOut[parentBase + 2U] = sumZ;
         }
     };
-    if (workQueue != nullptr && fineLevel.aggregateCount >= rigidPlateParallelAggregateThreshold &&
-        nextAggregateCount >= 32U) {
+    if (workQueue != nullptr && fineLevel.aggregateCount >= rigidPlateParallelDispatchAggregateThreshold &&
+        nextAggregateCount >= rigidPlateCoarseRestrictParallelParentThreshold) {
         const std::size_t chunkSize = rigidPlateCoarseRestrictParallelChunkSize;
         const std::size_t chunkCount = (static_cast<std::size_t>(nextAggregateCount) + chunkSize - 1U) / chunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {

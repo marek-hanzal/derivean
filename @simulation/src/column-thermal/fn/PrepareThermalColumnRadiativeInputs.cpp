@@ -29,6 +29,8 @@ constexpr double fluidLidThermalGrowthRatio = 1.25;
 constexpr double solidThinLidSteamThermalGrowthRatio = 1.50;
 constexpr double hotAtmosphericSkinThresholdTemperatureKelvin = 2000.0;
 constexpr double hotAtmosphericSilicateVaporPressureThresholdPascals = 100.0;
+constexpr double surfaceAccessibleFluidLidTemperatureKelvin = 800.0;
+constexpr double surfaceAccessibleFluidLidThicknessMeters = 5'000.0;
 
 } // namespace
 
@@ -129,6 +131,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     world::CompensatedSum totalInsolationSolidAngleSum{};
     world::CompensatedSum spatialSurfaceWaterMassSum{};
     world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
+    world::CompensatedSum initialWeightedLiquidFractionSum{};
     world::CompensatedSum weightedBareBondAlbedoSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
@@ -136,7 +139,12 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
         minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, surfaceTemperature);
         maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
-        if (liquidFraction > planetColumns::crustMeltPercolationThreshold || lithosphereMeters < 2000.0) {
+        // Restrict thin-lid and 5 yr magma-ocean geometric ramps strictly to surface-accessible molten or thin lids
+        // (never cool ocean/continental planets carrying deep lower-crustal partial melt beneath a thick solid lid).
+        const bool hasSurfaceAccessibleMelt = surfaceTemperature > surfaceAccessibleFluidLidTemperatureKelvin ||
+                                              lithosphereMeters < surfaceAccessibleFluidLidThicknessMeters;
+        if (lithosphereMeters < 2000.0 ||
+            (liquidFraction > planetColumns::crustMeltPercolationThreshold && hasSurfaceAccessibleMelt)) {
             ++thinLidColumnCount;
         }
         if (liquidFraction > 0.0 ||
@@ -144,8 +152,10 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
             hasAnyMoltenSurfaceColumn = true;
         }
-        if (smoothMeltMobilityFactor(liquidFraction) > 0.05 ||
-            surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
+        const bool hasSurfaceAccessibleFluidLid =
+            surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin ||
+            (smoothMeltMobilityFactor(liquidFraction) > 0.05 && hasSurfaceAccessibleMelt);
+        if (hasSurfaceAccessibleFluidLid) {
             ++activeFluidLidColumnCount;
         }
         const double columnBareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, columnIndex);
@@ -158,6 +168,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             world::accumulate(spatialSurfaceWaterMassSum, columns.waterMassKilograms[columnIndex]);
         }
         world::accumulate(initialWeightedSurfaceTemperatureSum, solidAngle * surfaceTemperature);
+        world::accumulate(initialWeightedLiquidFractionSum, solidAngle * liquidFraction);
         world::accumulate(weightedBareBondAlbedoSum, insolationWeight * columnBareAlbedo);
     }
 
@@ -166,6 +177,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     const double totalSpatialSurfaceWaterMass = world::combined(spatialSurfaceWaterMassSum);
     const double initialMeanSurfaceTemperature =
         world::combined(initialWeightedSurfaceTemperatureSum) / totalSolidAngle;
+    const double initialMeanLiquidFraction = world::combined(initialWeightedLiquidFractionSum) / totalSolidAngle;
     const double meanBareBondAlbedo =
         std::clamp(world::combined(weightedBareBondAlbedoSum) / totalInsolationSolidAngle, 0.0, 0.95);
     double initialGreenhouseBlanketing = 1.0;
@@ -207,6 +219,8 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         .totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass,
         .meanBareBondAlbedo = meanBareBondAlbedo,
         .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,
+        .currentMinimumSurfaceTemperatureKelvin = minimumSurfaceTemperature,
+        .currentMeanLiquidFraction = initialMeanLiquidFraction,
         .initialGreenhouseBlanketingFactor = initialGreenhouseBlanketing,
         .hasAnyMoltenSurfaceColumn = hasAnyMoltenSurfaceColumn,
         .hasActiveFluidLidMelt = hasActiveFluidLidMelt,

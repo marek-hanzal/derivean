@@ -17,11 +17,17 @@
 
 namespace derivean::simulation::columnFracture::detail {
 
+// Smoother choice threshold (strictly aggregateCount-dependent, independent of workQueue, for 1T == NT parity).
 inline constexpr std::uint32_t rigidPlateParallelAggregateThreshold = 1024U;
+// WorkQueue dispatch thresholds for coarse 3-DOF levels (all coarse kernels write disjoint ranges, preserving exact
+// 1T == NT parity): first-level assembly/restriction touches all fine cells so stays parallel at >= 1,024 aggregates,
+// while pure coarse-level 3x3 sweeps and coarse restriction stay serial on small < 2,048 / < 1,024 levels.
+inline constexpr std::uint32_t rigidPlateParallelDispatchAggregateThreshold = 2048U;
 inline constexpr std::uint32_t rigidPlateFirstLevelAssemblyThreshold = 1024U;
+inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelParentThreshold = 1024U;
 inline constexpr std::uint32_t rigidPlateParallelProlongationThreshold = 4096U;
-inline constexpr std::uint32_t rigidPlateParallelAggregateChunkSize = 128U;
-inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelChunkSize = 16U;
+inline constexpr std::uint32_t rigidPlateParallelAggregateChunkSize = 256U;
+inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelChunkSize = 64U;
 inline constexpr double rigidPlateFineSmootherDampingFactor = 0.78;
 inline constexpr double rigidPlateCoarseJacobiDampingFactor = 0.78;
 inline constexpr double rigidPlateStrongConnectionThreshold = 0.20;

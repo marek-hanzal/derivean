@@ -118,10 +118,12 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
     const double solidSurfaceConductance = 1.0 / solidSurfaceResistance;
     const double solidMantleCrustConductance = 1.0 / solidMantleCrustResistance;
 
-    const double effectiveMantleCrustMobility = crustMeltMobility * mantleMeltMobility;
     double surfaceConductance = solidSurfaceConductance;
     double mantleCrustConductancePerArea = solidMantleCrustConductance;
-    if (crustMeltMobility > 1.0e-12) {
+    if (crustMeltMobility > minimumTurbulentMagmaConvectionMobility) {
+        const double activeCrustMobility = std::clamp((crustMeltMobility - minimumTurbulentMagmaConvectionMobility) /
+                                                          (1.0 - minimumTurbulentMagmaConvectionMobility),
+                                                      0.0, 1.0);
         const double surfaceTurbulentPrefactor = computeTurbulentMagmaConvectivePrefactor(
             parameters.crustConductivityWattsPerMeterKelvin,
             planetColumns::referenceBasaltDensityKilogramsPerCubicMeter,
@@ -133,9 +135,14 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
         const double moltenSurfaceConductance = surfaceTurbulentPrefactor * std::cbrt(surfaceTurbulentDropKelvin);
         surfaceConductance =
             solidSurfaceConductance *
-            std::pow(std::max(1.0, moltenSurfaceConductance / solidSurfaceConductance), crustMeltMobility);
+            std::pow(std::max(1.0, moltenSurfaceConductance / solidSurfaceConductance), activeCrustMobility);
 
-        if (effectiveMantleCrustMobility > 1.0e-12) {
+        const double activeMantleCrustMobility = activeCrustMobility * mantleMeltMobility;
+        if (activeMantleCrustMobility > minimumTurbulentMagmaConvectionMobility) {
+            const double adjustedMantleCrustMobility =
+                std::clamp((activeMantleCrustMobility - minimumTurbulentMagmaConvectionMobility) /
+                               (1.0 - minimumTurbulentMagmaConvectionMobility),
+                           0.0, 1.0);
             const double mantleTurbulentPrefactor = computeTurbulentMagmaConvectivePrefactor(
                 planetColumns::mantleThermalConductivityWattsPerMeterKelvin,
                 planetColumns::referenceMantleDensityKilogramsPerCubicMeter,
@@ -151,7 +158,7 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
             mantleCrustConductancePerArea =
                 solidMantleCrustConductance *
                 std::pow(std::max(1.0, moltenMantleCrustConductance / solidMantleCrustConductance),
-                         effectiveMantleCrustMobility);
+                         adjustedMantleCrustMobility);
         }
     }
 

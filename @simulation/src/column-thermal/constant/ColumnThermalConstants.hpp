@@ -31,6 +31,10 @@ inline constexpr double minimumMantleCrustTurbulentTemperatureDropKelvin = 10.0;
 // Rheological lock-up transition width for smooth erf mobility (Costa et al. 2009; docs/credits.md).
 inline constexpr double meltMobilityTransitionWidth = rheology::defaultRheologicalTransitionWidth;
 
+// Minimum melt mobility activating turbulent magma-ocean boundary-layer convection and midpoint Picard re-solve:
+// below 1e-4 (phi <= 0.19), solid-state conduction differs by < 0.1% and blends continuously from 0.0 at threshold.
+inline constexpr double minimumTurbulentMagmaConvectionMobility = 1.0e-4;
+
 // Present-day asymptotic oceanic thermal lithosphere thickness at reference 1600 K upper mantle (Parsons & Sclater
 // 1977; Stein & Stein 1992). Intentional simplification: omits explicit (g * Delta T)^(-1/3) gravity/contrast factor in
 // Ra.

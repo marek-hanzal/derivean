@@ -45,7 +45,8 @@ namespace derivean::simulation::columnTectonics::detail {
 // Refreshes columns.elevationMeters during multi-subcycle tectonic stepping using the current subcycle's hydrostatic
 // Airy ocean equilibrium against authoritativeWaterVolumeCubicMeters WITHOUT mutating columns.waterMassKilograms:
 //   - Removes the stale pre-subcycle water load (rho_w/rho_m * d_stale) from columns.elevationMeters.
-//   - Solves sum_i A_i * max(0, z_sea - h_dry,i) / (1 - rho_w/rho_m) = V_water via deterministic bisection.
+//   - Solves sum_i A_i * max(0, z_sea - h_dry,i) / (1 - rho_w/rho_m) = V_water via safeguarded bracketed
+//     Newton-secant-bisection (exact < 1e-10 m sea-level precision in ~5-8 iterations).
 //   - Writes zero-mean equilibrium water-loaded elevations so newly uplifted mountains shed stale ocean load and newly
 //     subsided basins receive consistent water load for subduction polarity and GPE on subsequent subcycles.
 inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& columns,
@@ -69,6 +70,7 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
     planetColumns::DeterministicChunkBuffer<double> chunkMinimumDry(chunkCount, 1.0e30);
     planetColumns::DeterministicChunkBuffer<double> chunkMaximumDry(chunkCount, -1.0e30);
     planetColumns::DeterministicChunkBuffer<double> chunkArea(chunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkAreaWeightedDry(chunkCount, 0.0);
 
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
     const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
@@ -78,6 +80,7 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
             double localMinimum = 1.0e30;
             double localMaximum = -1.0e30;
             world::CompensatedSum localArea{};
+            world::CompensatedSum localAreaWeightedDry{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 const double inverseArea = hasInverseAreas ? inverseAreas[cellIndex] : (1.0 / cellArea);
@@ -89,10 +92,12 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
                 localMinimum = std::min(localMinimum, dryElevationMeters);
                 localMaximum = std::max(localMaximum, dryElevationMeters);
                 world::accumulate(localArea, cellArea);
+                world::accumulate(localAreaWeightedDry, cellArea * dryElevationMeters);
             }
             chunkMinimumDry[chunkIndex] = localMinimum;
             chunkMaximumDry[chunkIndex] = localMaximum;
             chunkArea[chunkIndex] = world::combined(localArea);
+            chunkAreaWeightedDry[chunkIndex] = world::combined(localAreaWeightedDry);
         });
 
     double minimumDryElevation = 1.0e30;
@@ -103,28 +108,109 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
     }
     const double totalSurfaceArea = std::max(
         1.0, planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkArea.data(), chunkCount)));
+    const double meanDryElevation =
+        planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkAreaWeightedDry.data(), chunkCount)) /
+        totalSurfaceArea;
 
     double lowSeaLevel = minimumDryElevation;
     double highSeaLevel =
         maximumDryElevation + (1.0 - waterLoadFactor) * (authoritativeWaterVolumeCubicMeters / totalSurfaceArea);
-    constexpr std::uint32_t bisectionIterations = 52U;
-    for (std::uint32_t iteration = 0U; iteration < bisectionIterations; ++iteration) {
-        const double midSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
-        world::CompensatedSum volumeSum{};
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double freeboardGap = midSeaLevel - dryElevationScratch[cellIndex];
-            if (freeboardGap > 0.0) {
-                world::accumulate(volumeSum,
-                                  grid.cellAreasSquareMeters[cellIndex] * (freeboardGap * inverseFreeboardFactor));
+    double equilibriumSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+    const double allWetSeaLevel =
+        meanDryElevation + (1.0 - waterLoadFactor) * (authoritativeWaterVolumeCubicMeters / totalSurfaceArea);
+    if (allWetSeaLevel >= maximumDryElevation) {
+        equilibriumSeaLevel = allWetSeaLevel;
+    } else {
+        // Safeguarded bracketed Newton-secant-bisection hybrid on strictly increasing, convex, piecewise-linear V(z).
+        constexpr std::uint32_t maximumSeaLevelIterations = 52U;
+        constexpr double seaLevelToleranceMeters = 1.0e-10;
+        double lowVolume = 0.0;
+        double highVolume = 0.0;
+        bool hasHighVolume = false;
+        double candidateSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+        double previousBracketWidth = highSeaLevel - lowSeaLevel;
+        std::uint32_t consecutiveNonBisectionSteps = 0U;
+
+        for (std::uint32_t iteration = 0U; iteration < maximumSeaLevelIterations; ++iteration) {
+            world::CompensatedSum volumeSum{};
+            world::CompensatedSum wetAreaSum{};
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double freeboardGap = candidateSeaLevel - dryElevationScratch[cellIndex];
+                if (freeboardGap > 0.0) {
+                    const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+                    world::accumulate(volumeSum, cellArea * (freeboardGap * inverseFreeboardFactor));
+                    world::accumulate(wetAreaSum, cellArea);
+                }
             }
-        }
-        if (world::combined(volumeSum) < authoritativeWaterVolumeCubicMeters) {
-            lowSeaLevel = midSeaLevel;
-        } else {
-            highSeaLevel = midSeaLevel;
+            const double candidateVolume = world::combined(volumeSum);
+            const double residualVolume = candidateVolume - authoritativeWaterVolumeCubicMeters;
+            const double volumeSlope = world::combined(wetAreaSum) * inverseFreeboardFactor;
+            if (residualVolume < 0.0) {
+                lowSeaLevel = candidateSeaLevel;
+                lowVolume = candidateVolume;
+            } else {
+                highSeaLevel = candidateSeaLevel;
+                highVolume = candidateVolume;
+                hasHighVolume = true;
+            }
+            const double bracketWidth = highSeaLevel - lowSeaLevel;
+            if (residualVolume == 0.0) {
+                equilibriumSeaLevel = candidateSeaLevel;
+                break;
+            }
+            if (bracketWidth <= seaLevelToleranceMeters) {
+                equilibriumSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+                break;
+            }
+            if (volumeSlope > 0.0 && residualVolume < 0.0 &&
+                (-residualVolume) <= seaLevelToleranceMeters * volumeSlope) {
+                // Convexity guarantees V'(z) >= volumeSlope for z >= candidateSeaLevel, bounding error <= 1e-10 m.
+                equilibriumSeaLevel = candidateSeaLevel - (residualVolume / volumeSlope);
+                break;
+            }
+
+            const double midpointSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+            const double interiorMargin = std::min(1.0e-12 * bracketWidth, 0.25 * seaLevelToleranceMeters);
+            double nextCandidate = midpointSeaLevel;
+            bool usedNonBisectionStep = false;
+            if (consecutiveNonBisectionSteps < 2U || bracketWidth <= 0.5 * previousBracketWidth) {
+                if (volumeSlope > 0.0) {
+                    double newtonCandidate = candidateSeaLevel - (residualVolume / volumeSlope);
+                    if (residualVolume > 0.0 && (highSeaLevel - newtonCandidate) <= 0.5 * seaLevelToleranceMeters) {
+                        // Probe one half-tolerance below highSeaLevel to prove the bracket width <= 1e-10 m in 1 pass.
+                        newtonCandidate = highSeaLevel - 0.5 * seaLevelToleranceMeters;
+                    }
+                    if (newtonCandidate > lowSeaLevel + interiorMargin &&
+                        newtonCandidate < highSeaLevel - interiorMargin) {
+                        nextCandidate = newtonCandidate;
+                        usedNonBisectionStep = true;
+                    }
+                }
+                if (!usedNonBisectionStep && hasHighVolume && highVolume > lowVolume) {
+                    const double secantFraction =
+                        (authoritativeWaterVolumeCubicMeters - lowVolume) / (highVolume - lowVolume);
+                    const double secantCandidate = lowSeaLevel + secantFraction * bracketWidth;
+                    if (secantCandidate > lowSeaLevel + interiorMargin &&
+                        secantCandidate < highSeaLevel - interiorMargin) {
+                        nextCandidate = secantCandidate;
+                        usedNonBisectionStep = true;
+                    }
+                }
+            }
+            if (usedNonBisectionStep) {
+                ++consecutiveNonBisectionSteps;
+                if (bracketWidth <= 0.5 * previousBracketWidth) {
+                    previousBracketWidth = bracketWidth;
+                    consecutiveNonBisectionSteps = 1U;
+                }
+            } else {
+                previousBracketWidth = bracketWidth;
+                consecutiveNonBisectionSteps = 0U;
+            }
+            candidateSeaLevel = nextCandidate;
+            equilibriumSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
         }
     }
-    const double equilibriumSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
 
     planetColumns::DeterministicChunkBuffer<double> chunkWeightedElevation(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);

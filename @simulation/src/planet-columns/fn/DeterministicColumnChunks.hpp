@@ -119,7 +119,9 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
         const std::size_t endIndex = std::min(itemCount, beginIndex + chunkSize);
         callback(chunkIndex, beginIndex, endIndex);
     };
-    if (workQueue != nullptr && chunkCount > 1U) {
+    // Keep tiny <= 3 chunk grids (L1-L3) serial while preserving identical chunk boundaries and reduction order so
+    // 1T == NT stays 100% bitwise identical without multi-worker OS wakeup thrashing.
+    if (workQueue != nullptr && chunkCount >= 4U) {
         workQueue->runBatch(chunkCount, executeChunk);
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {

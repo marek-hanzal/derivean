@@ -1,12 +1,16 @@
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
+#include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-climate/fn/StepClimateCacheHelpers.hpp"
+#include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
+#include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -93,6 +97,123 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
             stepClimateCache->hasOceanCirculationField = false;
         }
     }
+}
+
+void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& columns,
+                                            ThermalEvolutionContext& context, double solarConstantWattsPerSquareMeter,
+                                            double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
+                                            double substepAtmosphericShortwaveAlbedo,
+                                            double substepGlobalEffectiveBondAlbedo,
+                                            std::span<const double> latitudeFactors,
+                                            std::span<const double> activeSnowCover, core::WorkQueue* workQueue) {
+    constexpr double magmaLateralTemperatureDriftThresholdKelvin = 15.0;
+    constexpr double magmaLateralLiquidFractionDriftThreshold = 0.02;
+    constexpr double magmaLateralRelativeGreenhouseDriftThreshold = 0.02;
+    constexpr double magmaLateralRelativeSolarDriftThreshold = 0.005;
+    constexpr double magmaLateralBareAlbedoDriftThreshold = 0.005;
+    constexpr std::uint32_t magmaLateralMaximumCachedSubsteps = 8U;
+
+    const bool needsRefresh =
+        !context.hasCachedMagmaOceanLateralFlux ||
+        context.substepsSinceMagmaLateralRefresh >= magmaLateralMaximumCachedSubsteps ||
+        std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedMagmaLateralMeanTemperatureKelvin) >=
+            magmaLateralTemperatureDriftThresholdKelvin ||
+        std::abs(context.currentMeanLiquidFraction - context.cachedMagmaLateralMeanLiquidFraction) >=
+            magmaLateralLiquidFractionDriftThreshold ||
+        std::abs(substepGreenhouseBlanketing - context.cachedMagmaLateralGreenhouseFactor) >=
+            magmaLateralRelativeGreenhouseDriftThreshold * std::max(context.cachedMagmaLateralGreenhouseFactor, 1.0) ||
+        std::abs(solarConstantWattsPerSquareMeter - context.cachedMagmaLateralSolarConstantWattsPerSquareMeter) >=
+            magmaLateralRelativeSolarDriftThreshold *
+                std::max(context.cachedMagmaLateralSolarConstantWattsPerSquareMeter, 1.0) ||
+        std::abs(context.meanBareBondAlbedo - context.cachedMagmaLateralBareBondAlbedo) >=
+            magmaLateralBareAlbedoDriftThreshold;
+    if (!needsRefresh) {
+        ++context.substepsSinceMagmaLateralRefresh;
+        return;
+    }
+
+    evaluateMagmaOceanLateralHeatFlux(
+        columns, context.atmosphereActive, context.mantleDepthMeters, solarConstantWattsPerSquareMeter,
+        substepGreenhouseBlanketing, substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo,
+        context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo, latitudeFactors, activeSnowCover,
+        context.magmaOceanAbsorbedSolarFluxScratch, context.magmaOceanRedistributionEfficiencyScratch,
+        context.magmaOceanLateralHeatFluxWattsPerSquareMeter, workQueue);
+    context.hasCachedMagmaOceanLateralFlux = true;
+    context.cachedMagmaLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
+    context.cachedMagmaLateralMeanLiquidFraction = context.currentMeanLiquidFraction;
+    context.cachedMagmaLateralGreenhouseFactor = substepGreenhouseBlanketing;
+    context.cachedMagmaLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
+    context.cachedMagmaLateralBareBondAlbedo = context.meanBareBondAlbedo;
+    context.substepsSinceMagmaLateralRefresh = 0U;
+}
+
+const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateForcing(
+    const planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context,
+    double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
+    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo,
+    std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
+    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue) {
+    const std::uint32_t count = columns.columnCount();
+    const bool steamTransientRegime =
+        context.currentMeanSurfaceTemperatureKelvin > postSolidificationSteamResolutionTemperatureKelvin;
+    const bool snowFreeWarmRegime = context.currentMinimumSurfaceTemperatureKelvin > 300.0;
+    const double temperatureRefreshThresholdKelvin =
+        steamTransientRegime ? (snowFreeWarmRegime ? 15.0 : 2.0) : (snowFreeWarmRegime ? 4.0 : 0.5);
+    const double relativeRefreshThreshold =
+        steamTransientRegime ? (snowFreeWarmRegime ? 0.05 : 0.02) : (snowFreeWarmRegime ? 0.015 : 0.005);
+    const double albedoRefreshThreshold =
+        steamTransientRegime ? (snowFreeWarmRegime ? 0.02 : 0.008) : (snowFreeWarmRegime ? 0.006 : 0.002);
+    bool anyLocalSnowCoverShifted = false;
+    if (context.hasCachedLateralForcing && terrestrialSnowCoverFraction.size() == count &&
+        context.cachedLateralForcing.terrestrialSnowCoverFraction.size() == count) {
+        constexpr double localSnowRefreshThreshold = 0.12;
+        const double* cachedSnow = context.cachedLateralForcing.terrestrialSnowCoverFraction.data();
+        for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+            if (std::abs(terrestrialSnowCoverFraction[cellIndex] - cachedSnow[cellIndex]) >=
+                localSnowRefreshThreshold) {
+                anyLocalSnowCoverShifted = true;
+                break;
+            }
+        }
+    }
+    const bool needsLateralRefresh =
+        !context.hasCachedLateralForcing || anyLocalSnowCoverShifted ||
+        context.substepsSinceLateralForcingRefresh >= 10U ||
+        std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedLateralMeanTemperatureKelvin) >=
+            temperatureRefreshThresholdKelvin ||
+        std::abs(substepGreenhouseBlanketing - context.cachedLateralGreenhouseFactor) >=
+            relativeRefreshThreshold * std::max(context.cachedLateralGreenhouseFactor, 1.0) ||
+        std::abs(solarConstantWattsPerSquareMeter - context.cachedLateralSolarConstantWattsPerSquareMeter) >=
+            relativeRefreshThreshold * std::max(context.cachedLateralSolarConstantWattsPerSquareMeter, 1.0) ||
+        std::abs(context.meanBareBondAlbedo - context.cachedLateralBareBondAlbedo) >= albedoRefreshThreshold;
+    if (needsLateralRefresh) {
+        const columnClimate::LateralClimateHeatTransportInputs heatInputs{
+            .solarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter,
+            .baseGreenhouseBlanketingFactor = substepGreenhouseBlanketing,
+            .atmosphericInfraredOpticalDepth = substepInfraredOpticalDepth,
+            .atmosphericShortwaveAlbedo = substepAtmosphericShortwaveAlbedo,
+            .meanBareBondAlbedo = context.meanBareBondAlbedo,
+            .globalEffectiveBondAlbedo = substepGlobalEffectiveBondAlbedo,
+            .meanSurfaceTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin,
+            .totalSpatialSurfaceWaterMassKilograms = context.totalSpatialSurfaceWaterMassKilograms,
+            .latitudeInsolationFactors = latitudeFactors,
+            .precomputedTerrestrialSnowCoverFraction = terrestrialSnowCoverFraction,
+            .precomputedSurfaceScan = hasPrecomputedSurfaceScan ? &context.surfaceScan : nullptr,
+            .atmosphereActive = context.atmosphereActive,
+        };
+        context.cachedLateralForcing = columnClimate::evaluateLateralClimateHeatTransport(
+            columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, workQueue,
+            &context.lateralClimateWorkspace);
+        context.hasCachedLateralForcing = true;
+        context.cachedLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
+        context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
+        context.cachedLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
+        context.cachedLateralBareBondAlbedo = context.meanBareBondAlbedo;
+        context.substepsSinceLateralForcingRefresh = 0U;
+    } else {
+        ++context.substepsSinceLateralForcingRefresh;
+    }
+    return &context.cachedLateralForcing;
 }
 
 } // namespace derivean::simulation::columnThermal::detail

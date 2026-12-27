@@ -1,4 +1,4 @@
-// Cohesive grounded continental ice sheet solver (439 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
+// Cohesive grounded continental ice sheet solver (440 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
 // plastic and Arrhenius Glen n = 3 Shallow Ice Approximation equilibrium thickness, Bassis & Walker (2012)
 // marine-margin calving boundary, Hock (2003) degree-day melt, exact eustatic ocean withdrawal/return, and local
 // Feistel & Wagner (2006) fusion latent-heat exchange.
@@ -344,7 +344,8 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
                 if (std::abs(actualDelta) > 0.0) {
                     columns.surfaceIceMassKilograms[columnIndex] = nextIce;
                     const double nextThickness = nextIce / (area * seaIceDensityKilogramsPerCubicMeter);
-                    columns.surfaceIceFraction[columnIndex] = computeContinentalIceCoverFraction(nextThickness);
+                    columns.surfaceIceFraction[columnIndex] =
+                        nextIce > 0.0 ? std::max(1.0e-12, computeContinentalIceCoverFraction(nextThickness)) : 0.0;
                     localFusionEnergyJoules[columnIndex] = actualDelta * waterLatentHeatOfFusionJoulesPerKilogram;
                     if (actualDelta > 0.0) {
                         world::accumulate(accumulatedSum, actualDelta);

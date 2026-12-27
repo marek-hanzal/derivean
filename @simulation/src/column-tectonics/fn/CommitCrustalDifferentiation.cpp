@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
+#include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
@@ -52,6 +53,10 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
 
     const double inverseArea = 1.0 / std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
+    const double updatedTotalCrustThicknessMeters =
+        ((columns.basaltMassKilograms[selfCell] * inverseArea) / basaltDensity) +
+        ((columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity) +
+        ((columns.surfaceIronMassKilograms[selfCell] * inverseArea) / ironDensity);
     const double updatedSilicateAndIronMassPerArea = updatedCrustMassKilograms * inverseArea;
     const double carbonateRockMassPerArea =
         planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, selfCell, inverseArea) -
@@ -77,10 +82,15 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] = std::max(
             0.0, postRidgeTotalCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
         columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
+        // Enforce ColumnLithosphereGeometry (H_L >= H_crust) on thick Archean MORB ridges so emplacing ~20 km basalt
+        // never pulls thermal lithosphere thinner than the new crust and destroys the sub-Moho mantle lid.
+        const double effectiveYoungRidgeLithosphereMeters =
+            std::min(planetColumns::maximumLithosphereThicknessMeters,
+                     std::max(youngRidgeLithosphereThicknessMeters, updatedTotalCrustThicknessMeters));
         columns.lithosphereThicknessMeters[selfCell] =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
-                         youngRidgeLithosphereThicknessMeters * commitInputs.freshRidgeFraction);
+                         effectiveYoungRidgeLithosphereMeters * commitInputs.freshRidgeFraction);
         planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.freshRidgeFraction);
         destroyVegetationFraction(commitInputs.freshRidgeFraction);
     }
@@ -93,10 +103,6 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     if (commitInputs.delaminatedLithosphereMeters > 0.0) {
         // Dense sub-Moho mantle-lithosphere root delamination (Kay & Kay 1993; Bird 1979) thins H_L without disturbing
         // surface soils, sediments, or vegetation carbon.
-        const double updatedTotalCrustThicknessMeters =
-            ((columns.basaltMassKilograms[selfCell] * inverseArea) / basaltDensity) +
-            ((columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity) +
-            ((columns.surfaceIronMassKilograms[selfCell] * inverseArea) / ironDensity);
         const double updatedLithosphereMeters =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] - commitInputs.delaminatedLithosphereMeters);
@@ -111,7 +117,7 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         // Adiabatic decompression melt partitions strictly 35% into locally compensated Moho underplating and 65% into
         // unrelaxed surface volcanic edifice load flexing a Watts (2001) moat, preserving any pre-existing Weissel &
         // Karner (1989) flexural rift unloading (R_0 > M_0) continuously at decompressionMeltMass -> 0^+, with exact
-        // semigroup-invariant conductive swell lid thinning toward 25 km (Detrick & Crough 1978).
+        // semigroup-invariant conductive swell lid thinning toward max(25 km, H_crust) (Detrick & Crough 1978).
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] +=
             decompressionMeltUnderplateFraction * addedDecompressionMassPerArea;
         const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
@@ -119,12 +125,15 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
             std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
                      columns.maficVolcanicEdificeThicknessMeters[selfCell] +
                          decompressionMeltExtrusiveEdificeFraction * addedDecompressionBasaltMeters);
-        if (columns.lithosphereThicknessMeters[selfCell] > decompressionMeltLithosphereThinningFloorMeters) {
+        const double effectiveDecompressionThinningFloorMeters =
+            std::min(planetColumns::maximumLithosphereThicknessMeters,
+                     std::max(decompressionMeltLithosphereThinningFloorMeters, updatedTotalCrustThicknessMeters));
+        if (columns.lithosphereThicknessMeters[selfCell] > effectiveDecompressionThinningFloorMeters) {
             const double rejuvenationRetention =
                 std::exp(-addedDecompressionBasaltMeters / decompressionMeltLithosphereRejuvenationScaleMeters);
             columns.lithosphereThicknessMeters[selfCell] =
-                decompressionMeltLithosphereThinningFloorMeters +
-                (columns.lithosphereThicknessMeters[selfCell] - decompressionMeltLithosphereThinningFloorMeters) *
+                effectiveDecompressionThinningFloorMeters +
+                (columns.lithosphereThicknessMeters[selfCell] - effectiveDecompressionThinningFloorMeters) *
                     rejuvenationRetention;
         }
         // Thermochemical cratonic keel erosion by plume & rift decompression magmatism (Buck 2004, 2006).
@@ -206,9 +215,23 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
 
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
-    if (columns.surfaceLiquidFraction[selfCell] > 0.05) {
+    // Wipe surficial soil, biogenic reefs, and flora only on an actually thermally sterilized or molten-lid surface
+    // (never on a cool ocean/continental skin sitting over deep radiogenic or lower-crustal partial melt; partial
+    // ridge/subduction resurfacing already attenuated lithology proportionally above).
+    constexpr double surfaceAccessibleMoltenLidThicknessMeters = 5'000.0;
+    const double currentSurfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[selfCell];
+    const bool hasSurfaceAccessibleMelt =
+        columns.surfaceLiquidFraction[selfCell] > planetColumns::crustMeltPercolationThreshold &&
+        columns.lithosphereThicknessMeters[selfCell] < surfaceAccessibleMoltenLidThicknessMeters;
+    const bool hasSterilizedOrMoltenSurface =
+        currentSurfaceTemperatureKelvin > columnBiosphere::terrestrialSterilizationTemperatureKelvin ||
+        hasSurfaceAccessibleMelt;
+    if (hasSterilizedOrMoltenSurface) {
         columns.soilRegolithMassKilograms[selfCell] = 0.0;
-        columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] = 0.0;
+        if (currentSurfaceTemperatureKelvin > planetColumns::felsicSolidusTemperatureKelvin ||
+            hasSurfaceAccessibleMelt) {
+            columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] = 0.0;
+        }
         destroyVegetationFraction(1.0);
     }
     columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =

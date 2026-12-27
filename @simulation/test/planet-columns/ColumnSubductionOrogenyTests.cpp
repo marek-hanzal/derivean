@@ -1,4 +1,4 @@
-// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1326 lines).
+// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1417 lines).
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -1057,6 +1057,97 @@ void checkSubcycleWaterLoadedElevationConsistency(int& failures) {
             refreshedSubsidedElevation < staleSubsidedElevation - 500.0,
         "Subcycle water-loaded elevation refresh sheds stale ocean load on uplifted cells and loads newly subsided "
         "basins without mutating authoritative waterMassKilograms");
+
+    // Verify safeguarded bracketed Newton-secant-bisection sea-level solver matches an independent 52-iteration pure
+    // bisection reference to < 1e-9 m across smooth, shelf-kink, all-wet global ocean, and tiny-puddle regimes, and
+    // preserves exact 1T == 4T bitwise parity.
+    {
+        core::WorkQueue parityWorkQueue(4U);
+        constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        constexpr double waterLoadVolumeFactor = 1.0 / (1.0 - waterLoadFactor);
+        const auto computePureBisectionReferenceElevations = [&](const planetColumns::PlanetColumns& baseState,
+                                                                 double targetWaterVolumeCubicMeters) {
+            const auto& referenceGrid = *baseState.grid;
+            const std::uint32_t count = baseState.columnCount();
+            std::vector<double> dryElevations(count, 0.0);
+            double minimumDry = std::numeric_limits<double>::infinity();
+            double maximumDry = -std::numeric_limits<double>::infinity();
+            double totalArea = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+                const double area = std::max(referenceGrid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double priorDepth =
+                    std::max(0.0, baseState.waterMassKilograms[cellIndex]) / (area * waterDensity);
+                const double dryElevation = baseState.elevationMeters[cellIndex] + waterLoadFactor * priorDepth;
+                dryElevations[cellIndex] = dryElevation;
+                minimumDry = std::min(minimumDry, dryElevation);
+                maximumDry = std::max(maximumDry, dryElevation);
+                totalArea += area;
+            }
+            double lowSeaLevel = minimumDry;
+            double highSeaLevel =
+                maximumDry + (targetWaterVolumeCubicMeters / std::max(totalArea * waterLoadVolumeFactor, 1.0)) + 1.0;
+            for (int iteration = 0; iteration < 52; ++iteration) {
+                const double midSeaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+                double submergedVolume = 0.0;
+                for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+                    if (midSeaLevel > dryElevations[cellIndex]) {
+                        submergedVolume += referenceGrid.cellAreasSquareMeters[cellIndex] *
+                                           (midSeaLevel - dryElevations[cellIndex]) * waterLoadVolumeFactor;
+                    }
+                }
+                if (submergedVolume < targetWaterVolumeCubicMeters) {
+                    lowSeaLevel = midSeaLevel;
+                } else {
+                    highSeaLevel = midSeaLevel;
+                }
+            }
+            const double seaLevel = 0.5 * (lowSeaLevel + highSeaLevel);
+            std::vector<double> loadedElevations(count, 0.0);
+            double weightedSum = 0.0;
+            double totalSolidAngle = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+                const double loadedDepth = seaLevel > dryElevations[cellIndex]
+                                               ? ((seaLevel - dryElevations[cellIndex]) * waterLoadVolumeFactor)
+                                               : 0.0;
+                loadedElevations[cellIndex] = dryElevations[cellIndex] - waterLoadFactor * loadedDepth;
+                const double solidAngle = referenceGrid.cellSolidAnglesSteradians[cellIndex];
+                weightedSum += solidAngle * loadedElevations[cellIndex];
+                totalSolidAngle += solidAngle;
+            }
+            const double meanShift = totalSolidAngle > 0.0 ? (weightedSum / totalSolidAngle) : 0.0;
+            for (double& elevation : loadedElevations) {
+                elevation -= meanShift;
+            }
+            return loadedElevations;
+        };
+
+        double worstCaseDifferenceMeters = 0.0;
+        bool allRegimesBitwiseParity = true;
+        for (const double volumeScale : {1.0, 0.55, 5.0, 1.0e-4}) {
+            const double regimeVolume = authoritativeWaterVolume * volumeScale;
+            const std::vector<double> referenceElevations =
+                computePureBisectionReferenceElevations(*columns, regimeVolume);
+            auto singleThreadState = *columns;
+            auto multiThreadState = *columns;
+            std::vector<double> scratchSingle;
+            std::vector<double> scratchMulti;
+            columnTectonics::detail::refreshSubcycleWaterLoadedElevation(singleThreadState, regimeVolume, scratchSingle,
+                                                                         nullptr);
+            columnTectonics::detail::refreshSubcycleWaterLoadedElevation(multiThreadState, regimeVolume, scratchMulti,
+                                                                         &parityWorkQueue);
+            allRegimesBitwiseParity &=
+                doubleVectorsBitwiseIdentical(singleThreadState.elevationMeters, multiThreadState.elevationMeters);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                worstCaseDifferenceMeters =
+                    std::max(worstCaseDifferenceMeters,
+                             std::abs(singleThreadState.elevationMeters[cellIndex] - referenceElevations[cellIndex]));
+            }
+        }
+        requireSimulationCondition(
+            failures, worstCaseDifferenceMeters < 1.0e-9 && allRegimesBitwiseParity,
+            "Safeguarded Newton-secant-bisection subcycle water-load refresh matches 52-iteration pure bisection to < "
+            "1e-9 m across smooth, shelf-kink, global-ocean, and puddle regimes with exact 1T == 4T bitwise parity");
+    }
 
     // Verify evolveColumnTectonics(..., refreshIsostasy = true) ALWAYS restores authoritative elevationMeters
     // consistent with columns.waterMassKilograms on exit across both Deep-Time (5 Myr wet L4 subduction) and Day-Time

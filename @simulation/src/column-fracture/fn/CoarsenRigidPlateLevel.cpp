@@ -139,7 +139,7 @@ bool refreshCoarseRigidPlateLevels(RigidPlateMultigridHierarchy& hierarchyInOut,
             }
         };
         if (workQueue != nullptr && fineLevel.aggregateCount >= rigidPlateFirstLevelAssemblyThreshold &&
-            coarseCount >= 32U) {
+            coarseCount >= rigidPlateCoarseRestrictParallelParentThreshold) {
             const std::size_t chunkSize = rigidPlateCoarseRestrictParallelChunkSize;
             const std::size_t chunkCount = (static_cast<std::size_t>(coarseCount) + chunkSize - 1U) / chunkSize;
             workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {

@@ -29,6 +29,12 @@ namespace derivean::simulation::columnTectonics::detail {
 
 inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / chronology::secondsPerJulianYear;
 
+// Scales the rigid-plate AMG topology rupture rebuild threshold with mesh edge count (0.5% of edges, floor 24)
+// so L5+ solves do not rebuild the full aggregation hierarchy on 0.08% edge fluctuations.
+[[nodiscard]] inline constexpr std::size_t computeTopologyRuptureRebuildThreshold(std::size_t edgeCount) noexcept {
+    return std::max<std::size_t>(24U, edgeCount / 200U);
+}
+
 [[nodiscard]] inline double computeSolidYieldGate(double meanSolid) noexcept {
     const double ramp = std::clamp((meanSolid - 0.15) / 0.20, 0.0, 1.0);
     return ramp * ramp * (3.0 - 2.0 * ramp);
@@ -148,7 +154,8 @@ struct InitializedPlateVelocitySystem {
     const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
     std::uint32_t picardIteration, bool isFinalPicardPass, bool useAitkenSecantOnThisPass,
     bool usePreSlabRefreshUnderRelaxation, double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
-    std::size_t edgeChunkCount, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+    std::size_t edgeChunkCount, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue,
+    bool freezeStabilizationWeights = false);
 
 [[nodiscard]] double evaluateFinalPicardEdgeChunk(
     std::size_t beginEdge, std::size_t endEdge, const StaticEdgeShearEntry* edgeShearEntries,

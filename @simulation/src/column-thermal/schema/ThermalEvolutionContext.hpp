@@ -18,6 +18,8 @@ struct ThermalEvolutionContext {
     double totalSpatialSurfaceWaterMassKilograms = 0.0;
     double meanBareBondAlbedo = 0.0;
     double currentMeanSurfaceTemperatureKelvin = 0.0;
+    double currentMinimumSurfaceTemperatureKelvin = 0.0;
+    double currentMeanLiquidFraction = 0.0;
     double initialGreenhouseBlanketingFactor = 1.0;
     bool hasAnyMoltenSurfaceColumn = false;
     bool hasActiveFluidLidMelt = false;
@@ -42,6 +44,13 @@ struct ThermalEvolutionContext {
     std::vector<double> magmaOceanAbsorbedSolarFluxScratch{};
     std::vector<double> magmaOceanRedistributionEfficiencyScratch{};
     std::vector<double> magmaOceanLateralHeatFluxWattsPerSquareMeter{};
+    bool hasCachedMagmaOceanLateralFlux = false;
+    double cachedMagmaLateralMeanTemperatureKelvin = 0.0;
+    double cachedMagmaLateralMeanLiquidFraction = 0.0;
+    double cachedMagmaLateralGreenhouseFactor = 1.0;
+    double cachedMagmaLateralSolarConstantWattsPerSquareMeter = 0.0;
+    double cachedMagmaLateralBareBondAlbedo = 0.0;
+    std::uint32_t substepsSinceMagmaLateralRefresh = 0U;
 };
 
 } // namespace derivean::simulation::columnThermal

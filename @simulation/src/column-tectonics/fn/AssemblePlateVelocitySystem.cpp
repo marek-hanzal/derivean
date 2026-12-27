@@ -34,6 +34,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.edgeRiftOpeningFactor.resize(edgeCount);
     workspace.edgeEffectiveStressPascals.resize(edgeCount);
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);
+    workspace.chunkLogViscosityChangeSquaredSum.resize(edgeChunkCount);
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyRupturedEdgeCount.resize(edgeChunkCount);
@@ -157,7 +158,8 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                 totalTopologyShifted += workspace.chunkTopologyShiftedEdgeCount[chunkIndex];
                 totalTopologyRuptured += workspace.chunkTopologyRupturedEdgeCount[chunkIndex];
             }
-            if (totalTopologyRuptured < 24U && totalTopologyShifted * 24U <= edgeCount) {
+            const std::size_t topologyRuptureThreshold = computeTopologyRuptureRebuildThreshold(edgeCount);
+            if (totalTopologyRuptured < topologyRuptureThreshold && totalTopologyShifted * 24U <= edgeCount) {
                 return InitializedPlateVelocitySystem{
                     .canReuseTopology = true,
                     .initialTopologyShiftedEdgeCount = totalTopologyShifted,

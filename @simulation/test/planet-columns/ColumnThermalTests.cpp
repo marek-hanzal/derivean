@@ -1,12 +1,14 @@
-// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (564 lines): verifies zero-sum
+// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (709 lines): verifies zero-sum
 // lateral energy conservation, non-negative downwelling forcing, solid airless invariance, partial melt pool isolation,
-// uniform-insolation control invariance, 1T == 4T bitwise parity, and elimination of the early magma-ocean polar
-// mantle imprint and polar continent lock-in.
+// uniform-insolation control invariance, surface-accessible fluid-lid gating and warm lower-crust fast path, 1T == 4T
+// bitwise parity, and elimination of the early magma-ocean polar mantle imprint and polar continent lock-in.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
+#include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
@@ -396,6 +398,148 @@ void checkSolidAirlessPartialMeltAndUniformBounds(int& failures, core::WorkQueue
     }
 }
 
+void checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(int& failures, core::WorkQueue& workQueue) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.enableAtmosphere = true;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "L3 Earth initializes for surface-accessible fluid-lid vs deep lower-crust melt check");
+    if (!initialized) {
+        return;
+    }
+
+    auto warmLowerCrustOceanPlanet = *initialized;
+    const auto& grid = *warmLowerCrustOceanPlanet.grid;
+    const std::uint32_t cellCount = warmLowerCrustOceanPlanet.columnCount();
+    constexpr double coolSurfaceTemperatureKelvin = 280.0;
+    constexpr double thickLithosphereMeters = 40'000.0;
+    constexpr double thickArcheanBasaltMeters = 21'000.0;
+    constexpr double deepCrustPartialMeltTemperatureKelvin = 1380.0;
+    const double deepCrustSpecificEnthalpy =
+        planetColumns::crustSpecificEnthalpyJoulesPerKilogram(deepCrustPartialMeltTemperatureKelvin, 0.0, 0.0);
+    const auto deepCrustState = planetColumns::invertCrustSpecificEnthalpy(deepCrustSpecificEnthalpy, 0.0, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+        const double basaltMass =
+            thickArcheanBasaltMeters * area * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+        warmLowerCrustOceanPlanet.basaltMassKilograms[columnIndex] = basaltMass;
+        warmLowerCrustOceanPlanet.felsicMassKilograms[columnIndex] = 0.0;
+        warmLowerCrustOceanPlanet.surfaceIronMassKilograms[columnIndex] = 0.0;
+        warmLowerCrustOceanPlanet.basaltThicknessMeters[columnIndex] = thickArcheanBasaltMeters;
+        warmLowerCrustOceanPlanet.felsicThicknessMeters[columnIndex] = 0.0;
+        warmLowerCrustOceanPlanet.crustInternalEnergyJoules[columnIndex] = basaltMass * deepCrustSpecificEnthalpy;
+        warmLowerCrustOceanPlanet.crustTemperatureKelvin[columnIndex] = deepCrustState.temperatureKelvin;
+        warmLowerCrustOceanPlanet.surfaceLiquidFraction[columnIndex] = deepCrustState.liquidFraction;
+        warmLowerCrustOceanPlanet.surfaceTemperatureKelvin[columnIndex] = coolSurfaceTemperatureKelvin;
+        warmLowerCrustOceanPlanet.lithosphereThicknessMeters[columnIndex] = thickLithosphereMeters;
+        warmLowerCrustOceanPlanet.waterMassKilograms[columnIndex] =
+            (columnIndex % 2U == 0U) ? (3'000.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                                     : 0.0;
+        warmLowerCrustOceanPlanet.soilRegolithMassKilograms[columnIndex] =
+            (columnIndex % 2U == 1U) ? (1.0e3 * area) : 0.0;
+        warmLowerCrustOceanPlanet.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
+            (columnIndex % 2U == 0U) ? (1.0e3 * area) : 0.0;
+        warmLowerCrustOceanPlanet.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
+            (columnIndex % 2U == 0U) ? (5.0e2 * area) : 0.0;
+        warmLowerCrustOceanPlanet.vegetationCarbonMassKilograms[columnIndex] =
+            (columnIndex % 2U == 1U) ? (5.0 * area) : 0.0;
+    }
+    warmLowerCrustOceanPlanet.atmosphere.surfacePressurePascals = 1.0e5;
+    warmLowerCrustOceanPlanet.atmosphere.nitrogenPartialPressurePascals = 8.0e4;
+    warmLowerCrustOceanPlanet.atmosphere.carbonDioxidePartialPressurePascals = 2.0e4;
+    warmLowerCrustOceanPlanet.atmosphere.silicateVaporPartialPressurePascals = 0.0;
+
+    const double halfMillionYearSeconds = 5.0e5 * chronology::secondsPerJulianYear;
+    std::vector<double> latitudeFactors;
+    const auto coolContext = columnThermal::detail::prepareThermalColumnRadiativeInputs(
+        warmLowerCrustOceanPlanet, 0.0, halfMillionYearSeconds, latitudeFactors, &workQueue);
+    const auto coolSubsteps = columnThermal::detail::buildThermalSubstepForcings(
+        0.0, halfMillionYearSeconds, warmLowerCrustOceanPlanet.parameters.presentSolarConstantWattsPerSquareMeter,
+        coolContext.needsThinLidResolution, coolContext.hasActiveFluidLidMelt,
+        coolContext.initialGreenhouseBlanketingFactor);
+    requireSimulationCondition(
+        failures,
+        deepCrustState.liquidFraction > 0.20 && !coolContext.hasActiveFluidLidMelt &&
+            !coolContext.needsThinLidResolution && coolSubsteps.size() == 1U &&
+            coolContext.surfaceWindField.windEastMetersPerSecond.size() == cellCount,
+        "Cool 280 K ocean world with deep lower-crust partial melt keeps hasActiveFluidLidMelt == false, runs 1 "
+        "thermal substep, and keeps atmospheric/oceanic climate circulation active");
+
+    auto thermalSingleThread = warmLowerCrustOceanPlanet;
+    auto thermalMultiThread = warmLowerCrustOceanPlanet;
+    const time::PhysicalInterval halfMillionYearInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(halfMillionYearSeconds)},
+    };
+    const auto singleOutcome = columnThermal::evolveColumnThermal(thermalSingleThread, halfMillionYearInterval);
+    const auto multiOutcome =
+        columnThermal::evolveColumnThermal(thermalMultiThread, halfMillionYearInterval, {}, &workQueue);
+    requireSimulationCondition(failures,
+                               singleOutcome.has_value() && multiOutcome.has_value() &&
+                                   doubleBuffersBitwiseEqual(thermalSingleThread.surfaceTemperatureKelvin,
+                                                             thermalMultiThread.surfaceTemperatureKelvin) &&
+                                   doubleBuffersBitwiseEqual(thermalSingleThread.crustInternalEnergyJoules,
+                                                             thermalMultiThread.crustInternalEnergyJoules) &&
+                                   doubleBuffersBitwiseEqual(thermalSingleThread.mantleInternalEnergyJoules,
+                                                             thermalMultiThread.mantleInternalEnergyJoules),
+                               "Warm lower-crust thermal fast path preserves exact 1T == 4T bitwise parity");
+
+    // Verify ridge differentiation enforces H_L >= H_crust and preserves surficial soil, carbonates, and vegetation on
+    // a cool 280 K surface over deep warm lower crust, while still clearing surficial pools on a truly molten skin.
+    auto differentiationPlanet = warmLowerCrustOceanPlanet;
+    const std::uint32_t coolLandCell = 1U;
+    const std::uint32_t coolOceanCell = 0U;
+    const std::uint32_t moltenSurfaceCell = 3U;
+    differentiationPlanet.surfaceTemperatureKelvin[moltenSurfaceCell] = 1450.0;
+    const double initialLandSoil = differentiationPlanet.soilRegolithMassKilograms[coolLandCell];
+    const double initialLandVegetation = differentiationPlanet.vegetationCarbonMassKilograms[coolLandCell];
+    const double initialOceanCarbonate =
+        differentiationPlanet.biogenicCarbonateCarbonDioxideMassKilograms[coolOceanCell];
+    columnTectonics::CellDifferentiationCommitInputs ridgeCommitInputs{
+        .freshRidgeFraction = 0.50,
+    };
+    static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(differentiationPlanet, coolLandCell,
+                                                                                    ridgeCommitInputs, nullptr));
+    static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(
+        differentiationPlanet, coolOceanCell, ridgeCommitInputs, nullptr));
+    static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(
+        differentiationPlanet, moltenSurfaceCell, ridgeCommitInputs, nullptr));
+    const double coolLandTotalCrustThickness = differentiationPlanet.basaltThicknessMeters[coolLandCell] +
+                                               differentiationPlanet.felsicThicknessMeters[coolLandCell];
+    requireSimulationCondition(
+        failures,
+        differentiationPlanet.lithosphereThicknessMeters[coolLandCell] >= coolLandTotalCrustThickness - 1.0e-6 &&
+            differentiationPlanet.soilRegolithMassKilograms[coolLandCell] > 0.25 * initialLandSoil &&
+            differentiationPlanet.vegetationCarbonMassKilograms[coolLandCell] > 0.25 * initialLandVegetation &&
+            differentiationPlanet.biogenicCarbonateCarbonDioxideMassKilograms[coolOceanCell] >
+                0.25 * initialOceanCarbonate &&
+            differentiationPlanet.soilRegolithMassKilograms[moltenSurfaceCell] == 0.0 &&
+            differentiationPlanet.vegetationCarbonMassKilograms[moltenSurfaceCell] == 0.0,
+        "Ridge crustal differentiation enforces H_L >= H_crust and preserves surficial soil/carbonates/vegetation on a "
+        "cool 280 K surface while still sterilizing truly molten-skin cells");
+
+    // Verify genuine surface-accessible magma ocean (T_surf > solidus) still activates full geometric thermal substeps
+    // and suspends temperate climate circulation.
+    auto surfaceMagmaPlanet = warmLowerCrustOceanPlanet;
+    std::fill(surfaceMagmaPlanet.surfaceTemperatureKelvin.begin(), surfaceMagmaPlanet.surfaceTemperatureKelvin.end(),
+              1500.0);
+    std::fill(surfaceMagmaPlanet.lithosphereThicknessMeters.begin(),
+              surfaceMagmaPlanet.lithosphereThicknessMeters.end(), 1'000.0);
+    const auto magmaContext = columnThermal::detail::prepareThermalColumnRadiativeInputs(
+        surfaceMagmaPlanet, 0.0, halfMillionYearSeconds, latitudeFactors, &workQueue);
+    const auto magmaSubsteps = columnThermal::detail::buildThermalSubstepForcings(
+        0.0, halfMillionYearSeconds, surfaceMagmaPlanet.parameters.presentSolarConstantWattsPerSquareMeter,
+        magmaContext.needsThinLidResolution, magmaContext.hasActiveFluidLidMelt,
+        magmaContext.initialGreenhouseBlanketingFactor);
+    requireSimulationCondition(
+        failures,
+        magmaContext.hasActiveFluidLidMelt && magmaContext.needsThinLidResolution && magmaSubsteps.size() > 10U &&
+            magmaContext.surfaceWindField.windEastMetersPerSecond.empty(),
+        "Surface-accessible magma ocean (T_surf > solidus) retains full multi-substep geometric thermal ramp");
+}
+
 void checkEarlyMagmaOceanConservationAndBitwiseParity(int& failures, core::WorkQueue& workQueue) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 42U;
@@ -550,6 +694,7 @@ int runColumnThermalCoreTests() {
     core::WorkQueue workQueue(4U);
     checkMagmaOceanRedistributionLawsAndZeroSumConservation(failures, workQueue);
     checkSolidAirlessPartialMeltAndUniformBounds(failures, workQueue);
+    checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(failures, workQueue);
     checkEarlyMagmaOceanConservationAndBitwiseParity(failures, workQueue);
     return failures;
 }

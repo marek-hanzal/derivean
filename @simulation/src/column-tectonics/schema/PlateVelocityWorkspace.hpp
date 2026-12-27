@@ -42,6 +42,7 @@ struct PlateVelocityWorkspace {
     std::vector<double> refreshedSlabDragStiffness;
 
     std::vector<double> chunkMaximumLogViscosityChange;
+    std::vector<double> chunkLogViscosityChangeSquaredSum;
     std::vector<std::uint32_t> chunkShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyRupturedEdgeCount;

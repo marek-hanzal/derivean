@@ -67,7 +67,7 @@ void smoothFirstLevelPostAndProlongateToFine(const MembraneSolverWorkspace& memb
         const double* currentData = firstLevelSolutionInOut;
         // Fuses L0 post-smooth with L0->fine Euler prolongation into one barrierless pass over disjoint child cells.
         dispatchAggregateChunks(
-            level.aggregateCount, rigidPlateParallelAggregateThreshold, workQueue,
+            level.aggregateCount, rigidPlateFirstLevelAssemblyThreshold, workQueue,
             [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
                 for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
                     double updatedX = 0.0;

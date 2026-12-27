@@ -194,7 +194,7 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
         const double* eulerVectors = firstLevelSolution.data();
         const std::uint32_t firstLevelCount = firstLevel.aggregateCount;
         detail::dispatchAggregateChunks(
-            firstLevelCount, detail::rigidPlateParallelAggregateThreshold, workQueue,
+            firstLevelCount, detail::rigidPlateParallelDispatchAggregateThreshold, workQueue,
             [&](std::uint32_t beginAggregate, std::uint32_t endAggregate) noexcept {
                 for (std::uint32_t aggregateIndex = beginAggregate; aggregateIndex < endAggregate; ++aggregateIndex) {
                     const std::size_t base = static_cast<std::size_t>(aggregateIndex) * 3U;

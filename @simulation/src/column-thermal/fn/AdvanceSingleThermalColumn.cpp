@@ -144,6 +144,8 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         .coreHeatExtractedJoules = solved.coreHeatExtractedJoules,
         .weightedSurfaceTemperature = solidAngle * solved.skinTemperatureKelvin,
         .weightedBareBondAlbedo = solidAngle * rawLatitudeFactor * postSubstepBareBondAlbedo,
+        .weightedLiquidFraction = solidAngle * solved.liquidFraction,
+        .minimumSurfaceTemperatureKelvin = solved.skinTemperatureKelvin,
     };
 }
 

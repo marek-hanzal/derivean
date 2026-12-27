@@ -41,6 +41,21 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
                                              ThermalEvolutionContext& context, core::WorkQueue* workQueue,
                                              columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
+void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& columns,
+                                            ThermalEvolutionContext& context, double solarConstantWattsPerSquareMeter,
+                                            double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
+                                            double substepAtmosphericShortwaveAlbedo,
+                                            double substepGlobalEffectiveBondAlbedo,
+                                            std::span<const double> latitudeFactors,
+                                            std::span<const double> activeSnowCover, core::WorkQueue* workQueue);
+
+[[nodiscard]] const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateForcing(
+    const planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context,
+    double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
+    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo,
+    std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
+    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue);
+
 [[nodiscard]] ThermalEvolutionContext prepareThermalColumnRadiativeInputs(
     const planetColumns::PlanetColumns& columns, double beginSeconds, double durationSeconds,
     std::vector<double>& latitudeFactorsOutput, core::WorkQueue* workQueue,

@@ -1,4 +1,4 @@
-// Cohesive Batch D geodynamics unit verification suite (2,814 lines): mantle channel scaling, multigrid cache, L6
+// Cohesive Batch D geodynamics unit verification suite (2,891 lines): mantle channel scaling, multigrid cache, L6
 // scalar multigrid aliasing & zero-RHS replay determinism, conservative transport, resolution-independent spherical
 // flexure, direct trench stencil conservation, scale-free planetary hydration, shallow-shell membrane admittance,
 // thin-viscous-sheet tectonics, fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle
@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1948,6 +1949,64 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
                 relativeVelocityErrorVersusTwentyPass < 0.025 && relativeVelocityEuclideanError < 0.03,
             "Fractured L4 plate reorganization converges tightly against fixed-point Picard reference without "
             "premature Eisenstat-Walker exit");
+
+        // Verify Picard early exit has zero deadlock when warm-started with an initial linear residual in the
+        // (2e-3, 5e-3] band where intermediate FPCG exits with 0 iterations, converges tightly against the converged
+        // solution, and preserves exact 1T == 4T bitwise parity.
+        auto warmPerturbedColumns = *reorganizationColumns;
+        for (std::uint32_t cellIndex = 0U; cellIndex < reorganizationCellCount; ++cellIndex) {
+            const auto& convergedVelocity = singleSolve.plateVelocity3dMetersPerSecond[cellIndex];
+            const double perturbedScale = 1.0 + 0.003 * ((cellIndex % 2U == 0U) ? 1.0 : -1.0);
+            warmPerturbedColumns.plateVelocityEastMetersPerSecond[cellIndex] =
+                perturbedScale *
+                core::computeDotProduct(convergedVelocity, reorganizationGrid.cellEastTangents[cellIndex]);
+            warmPerturbedColumns.plateVelocityNorthMetersPerSecond[cellIndex] =
+                perturbedScale *
+                core::computeDotProduct(convergedVelocity, reorganizationGrid.cellNorthTangents[cellIndex]);
+        }
+        const auto warmSolveSingleThread = columnTectonics::solveThinViscousSheetPlateVelocity(
+            warmPerturbedColumns, reorganizationSlabForces, stepDurationSeconds, nullptr, false);
+        const auto warmSolveMultiThread = columnTectonics::solveThinViscousSheetPlateVelocity(
+            warmPerturbedColumns, reorganizationSlabForces, stepDurationSeconds, &workQueue, false);
+        double warmDifferenceSquared = 0.0;
+        double singleSolveNormSquared = 0.0;
+        const auto doublesBitwiseEqual = [](double first, double second) noexcept -> bool {
+            return std::bit_cast<std::uint64_t>(first) == std::bit_cast<std::uint64_t>(second);
+        };
+        bool warmBitwiseParity =
+            warmSolveSingleThread.solverIterations == warmSolveMultiThread.solverIterations &&
+            doublesBitwiseEqual(warmSolveSingleThread.finalLinearRelativeResidual,
+                                warmSolveMultiThread.finalLinearRelativeResidual) &&
+            warmSolveSingleThread.plateVelocity3dMetersPerSecond.size() ==
+                warmSolveMultiThread.plateVelocity3dMetersPerSecond.size() &&
+            warmSolveSingleThread.edgeYieldFraction.size() == warmSolveMultiThread.edgeYieldFraction.size();
+        if (warmBitwiseParity) {
+            for (std::size_t edgeIndex = 0U; edgeIndex < warmSolveSingleThread.edgeYieldFraction.size(); ++edgeIndex) {
+                warmBitwiseParity &= doublesBitwiseEqual(warmSolveSingleThread.edgeYieldFraction[edgeIndex],
+                                                         warmSolveMultiThread.edgeYieldFraction[edgeIndex]);
+            }
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < reorganizationCellCount; ++cellIndex) {
+            const auto& leftVelocity = warmSolveSingleThread.plateVelocity3dMetersPerSecond[cellIndex];
+            const auto& rightVelocity = warmSolveMultiThread.plateVelocity3dMetersPerSecond[cellIndex];
+            warmBitwiseParity &= doublesBitwiseEqual(leftVelocity.coordinateX, rightVelocity.coordinateX) &&
+                                 doublesBitwiseEqual(leftVelocity.coordinateY, rightVelocity.coordinateY) &&
+                                 doublesBitwiseEqual(leftVelocity.coordinateZ, rightVelocity.coordinateZ);
+            const auto velocityDifference =
+                core::subtractVectors(leftVelocity, singleSolve.plateVelocity3dMetersPerSecond[cellIndex]);
+            warmDifferenceSquared += core::computeDotProduct(velocityDifference, velocityDifference);
+            singleSolveNormSquared += core::computeDotProduct(singleSolve.plateVelocity3dMetersPerSecond[cellIndex],
+                                                              singleSolve.plateVelocity3dMetersPerSecond[cellIndex]);
+        }
+        const double warmRelativeVelocityError =
+            std::sqrt(warmDifferenceSquared / std::max(singleSolveNormSquared, 1.0e-30));
+        requireSimulationCondition(
+            failures,
+            warmSolveSingleThread.solverIterations < singleSolve.solverIterations &&
+                warmSolveSingleThread.finalLinearRelativeResidual <= 2.0e-4 && warmRelativeVelocityError < 1.0e-2 &&
+                warmBitwiseParity,
+            "Warm-started Picard plate solver exits early without residual-band deadlock, matches converged velocity "
+            "to < 1%, and preserves exact 1T == 4T bitwise parity");
     }
 }
 

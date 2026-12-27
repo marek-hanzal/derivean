@@ -67,9 +67,18 @@ inline void commitUpdatedEdgeViscosity(const StaticPlateEdgeRheology& staticEdge
         computeEdgeViscousStiffness(staticEdge, edgeState, effectiveYield, stabilizationDurationSeconds);
 }
 
-inline bool updateEdgeStabilizationWeights(const StaticPlateEdgeRheology& staticEdge, PicardPlateEdgeState& edgeState,
-                                           double edgeConvergenceMetersPerSecond, double normalStrainRatePerSecond,
-                                           double strainRatePerSecond, double stabilizationRelaxation) noexcept {
+struct StabilizationWeightUpdateResult {
+    bool weightsAdjusted = false;
+    bool significantStiffnessShift = false;
+};
+
+[[nodiscard]] inline StabilizationWeightUpdateResult updateEdgeStabilizationWeights(
+    const StaticPlateEdgeRheology& staticEdge, PicardPlateEdgeState& edgeState, double effectiveYieldFraction,
+    double stabilizationDurationSeconds, double edgeConvergenceMetersPerSecond, double normalStrainRatePerSecond,
+    double strainRatePerSecond, double stabilizationRelaxation, bool freezeStabilizationWeights) noexcept {
+    if (freezeStabilizationWeights || !(stabilizationDurationSeconds > 0.0)) {
+        return {};
+    }
     const double normalStrainFraction =
         (strainRatePerSecond > 1.0e-30) ? std::clamp(normalStrainRatePerSecond / strainRatePerSecond, 0.0, 1.0) : 1.0;
     const double targetNormalStrainWeight = normalStrainFraction * normalStrainFraction;
@@ -82,6 +91,9 @@ inline bool updateEdgeStabilizationWeights(const StaticPlateEdgeRheology& static
     const double previousNormalStrainWeight = edgeState.normalStrainWeight;
     const double previousTrenchFactor = edgeState.convergentTrenchFactor;
     const double previousConvergentThickeningWeight = edgeState.convergentThickeningWeight;
+    const double previousStabilizationViscosityMeters =
+        computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+            staticEdge, edgeState, effectiveYieldFraction, stabilizationDurationSeconds);
     edgeState.normalStrainWeight =
         previousNormalStrainWeight + stabilizationRelaxation * (targetNormalStrainWeight - previousNormalStrainWeight);
     edgeState.convergentTrenchFactor =
@@ -89,9 +101,27 @@ inline bool updateEdgeStabilizationWeights(const StaticPlateEdgeRheology& static
     edgeState.convergentThickeningWeight =
         previousConvergentThickeningWeight +
         stabilizationRelaxation * (targetConvergentThickeningWeight - previousConvergentThickeningWeight);
-    return (std::abs(edgeState.normalStrainWeight - previousNormalStrainWeight) > 1.0e-3) ||
-           (std::abs(edgeState.convergentTrenchFactor - previousTrenchFactor) > 1.0e-3) ||
-           (std::abs(edgeState.convergentThickeningWeight - previousConvergentThickeningWeight) > 1.0e-3);
+    const bool weightsAdjusted =
+        (std::abs(edgeState.normalStrainWeight - previousNormalStrainWeight) > 1.0e-3) ||
+        (std::abs(edgeState.convergentTrenchFactor - previousTrenchFactor) > 1.0e-3) ||
+        (std::abs(edgeState.convergentThickeningWeight - previousConvergentThickeningWeight) > 1.0e-3);
+    if (!weightsAdjusted) {
+        return {};
+    }
+    const double updatedStabilizationViscosityMeters =
+        computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+            staticEdge, edgeState, effectiveYieldFraction, stabilizationDurationSeconds);
+    const double viscousTerm = staticEdge.fourMeanSolidLithosphere * edgeState.effectiveViscosityPascalSeconds;
+    const bool stabilizationNontrivial =
+        std::max(previousStabilizationViscosityMeters, updatedStabilizationViscosityMeters) > 0.01 * viscousTerm;
+    const bool significantStiffnessShift =
+        stabilizationNontrivial &&
+        (std::abs(updatedStabilizationViscosityMeters - previousStabilizationViscosityMeters) >
+         1.0e-2 * (viscousTerm + updatedStabilizationViscosityMeters));
+    return StabilizationWeightUpdateResult{
+        .weightsAdjusted = true,
+        .significantStiffnessShift = significantStiffnessShift,
+    };
 }
 
 // Evaluates exact asthenosphere basal drag prefactor (eta_asth / H_asth) for a tile of mantle temperatures using one
