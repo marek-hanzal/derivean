@@ -1,5 +1,7 @@
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/fn/BuildVolumetricWaterSurfaceCollisionShape.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
@@ -13,6 +15,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -26,7 +29,11 @@ struct VolumetricWaterSurfaceCollisionState {
     const PlanetarySurfaceRelief* planetaryCells = nullptr;
     std::uint64_t baseRevision = 0U;
     std::uint64_t localFlowRevision = 0U;
+    std::uint64_t liveBolideLedgerRevision = 0U;
+    std::uint64_t liveSeismicLedgerRevision = 0U;
     bool localFlowAffectsSolidCollision = false;
+    bool patchTouchedLiveBolideEdits = false;
+    bool patchTouchedLiveSeismicEdits = false;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
@@ -78,31 +85,64 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     constexpr std::int32_t brickEdgeSigned =
         static_cast<std::int32_t>(surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
     constexpr double brickEdgeMeters = static_cast<double>(brickEdgeSigned);
+    constexpr std::int32_t patchWidthBricks = 2 * volumetricWaterSurfaceHorizontalReachBricks + 1;
     const glm::ivec2 centerBrickHorizontal{
         static_cast<std::int32_t>(std::floor(feetMeters.x / brickEdgeMeters)),
         static_cast<std::int32_t>(std::floor(feetMeters.z / brickEdgeMeters)),
     };
+    const double originEastMeters =
+        static_cast<double>((centerBrickHorizontal.x - volumetricWaterSurfaceHorizontalReachBricks) * brickEdgeSigned);
+    const double originSouthMeters =
+        static_cast<double>((centerBrickHorizontal.y - volumetricWaterSurfaceHorizontalReachBricks) * brickEdgeSigned);
+    const double patchExtentMeters = static_cast<double>(patchWidthBricks * brickEdgeSigned);
+    const glm::dvec2 patchMinimumMeters{originEastMeters, originSouthMeters};
+    const glm::dvec2 patchMaximumMeters{originEastMeters + patchExtentMeters, originSouthMeters + patchExtentMeters};
     const bool localFlowAffectsSolidCollision =
         activeWaterFlow &&
         doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters);
     const std::uint64_t observedLocalFlowRevision =
         (activeWaterFlow && localFlowAffectsSolidCollision) ? activeFlow->patchRevision : 0U;
+    const surfaceBolides::LiveBolideCraterLedger* activeBolideLedger =
+        (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()))
+            ? relief.liveBolideCraters.get()
+            : nullptr;
+    const seismicMechanics::LiveSeismicLedger* activeSeismicLedger =
+        (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()))
+            ? relief.liveSeismicEdits.get()
+            : nullptr;
+    const std::uint64_t observedBolideLedgerRevision =
+        activeBolideLedger != nullptr ? std::max<std::uint64_t>(activeBolideLedger->ledgerRevision, 1U) : 0U;
+    const std::uint64_t observedSeismicLedgerRevision =
+        activeSeismicLedger != nullptr ? std::max<std::uint64_t>(activeSeismicLedger->ledgerRevision, 1U) : 0U;
+    const bool patchTouchesLiveBolideEdits =
+        activeBolideLedger != nullptr &&
+        surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeBolideLedger, explorer, radiusMeters,
+                                                            patchMinimumMeters, patchMaximumMeters);
+    const bool patchTouchesLiveSeismicEdits =
+        activeSeismicLedger != nullptr &&
+        seismicMechanics::chartBoundsOverlapLiveSeismicEdits(*activeSeismicLedger, explorer, radiusMeters,
+                                                             patchMinimumMeters, patchMaximumMeters);
     const bool sameFrameAndBase = state.valid && state.planetaryCells == &planetary &&
                                   state.baseRevision == relief.baseRevision && state.chartUp == explorer.up &&
                                   state.chartEast == explorer.east && state.chartRadiusMeters == radiusMeters;
     const bool flowStateUnchanged =
         (localFlowAffectsSolidCollision == state.localFlowAffectsSolidCollision) &&
         (!localFlowAffectsSolidCollision || observedLocalFlowRevision == state.localFlowRevision);
-    if (sameFrameAndBase && state.centerBrickHorizontalCoordinates == centerBrickHorizontal && flowStateUnchanged) {
+    const bool bolideStateUnchanged = observedBolideLedgerRevision == state.liveBolideLedgerRevision ||
+                                      (!state.patchTouchedLiveBolideEdits && !patchTouchesLiveBolideEdits);
+    const bool seismicStateUnchanged = observedSeismicLedgerRevision == state.liveSeismicLedgerRevision ||
+                                       (!state.patchTouchedLiveSeismicEdits && !patchTouchesLiveSeismicEdits);
+    if (sameFrameAndBase && state.centerBrickHorizontalCoordinates == centerBrickHorizontal && flowStateUnchanged &&
+        bolideStateUnchanged && seismicStateUnchanged) {
+        state.liveBolideLedgerRevision = observedBolideLedgerRevision;
+        state.liveSeismicLedgerRevision = observedSeismicLedgerRevision;
+        state.patchTouchedLiveBolideEdits = patchTouchesLiveBolideEdits;
+        state.patchTouchedLiveSeismicEdits = patchTouchesLiveSeismicEdits;
         return false;
     }
 
-    const double originEastMeters =
-        static_cast<double>((centerBrickHorizontal.x - volumetricWaterSurfaceHorizontalReachBricks) * brickEdgeSigned);
-    const double originSouthMeters =
-        static_cast<double>((centerBrickHorizontal.y - volumetricWaterSurfaceHorizontalReachBricks) * brickEdgeSigned);
     const JPH::RefConst<JPH::Shape> waterShape = buildVolumetricWaterSurfaceCollisionShape(
-        explorer, planetary, activeWaterFlow ? activeFlow : nullptr, localFlowAffectsSolidCollision, radiusMeters,
+        explorer, relief, activeWaterFlow ? activeFlow : nullptr, localFlowAffectsSolidCollision, radiusMeters,
         originEastMeters, originSouthMeters);
 
     JPH::BodyID nextBody{};
@@ -121,7 +161,11 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     state.planetaryCells = &planetary;
     state.baseRevision = relief.baseRevision;
     state.localFlowRevision = observedLocalFlowRevision;
+    state.liveBolideLedgerRevision = observedBolideLedgerRevision;
+    state.liveSeismicLedgerRevision = observedSeismicLedgerRevision;
     state.localFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
+    state.patchTouchedLiveBolideEdits = patchTouchesLiveBolideEdits;
+    state.patchTouchedLiveSeismicEdits = patchTouchesLiveSeismicEdits;
     state.chartUp = explorer.up;
     state.chartEast = explorer.east;
     state.chartRadiusMeters = radiusMeters;

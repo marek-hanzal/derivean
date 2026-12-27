@@ -45,8 +45,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
 
     if (column.overriddenByLiveSurfaceEdit) {
-        sample.primaryMatterClass = bedrockClass;
-        sample.secondaryMatterClass = bedrockClass;
+        const bool retainedCryosphereSurface =
+            column.consolidatedSeaIce && column.opticalProperties.snowIceCover >= volumetricConsolidatedSeaIceThreshold;
+        sample.primaryMatterClass = retainedCryosphereSurface ? volumetricMatterSnowFirn : bedrockClass;
+        sample.secondaryMatterClass = retainedCryosphereSurface ? volumetricMatterGlacialBlueIce : bedrockClass;
         sample.secondaryMatterBlend = 0.0f;
         sample.mineralogyAlbedoRgb = column.matteAlbedoRgb;
         sample.roughness = column.opticalProperties.roughness;

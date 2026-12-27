@@ -1,3 +1,5 @@
+// Cohesive planetary point-of-interest extraction, magma-ocean suppression, active edifice/fault classification, and
+// empty/non-finite column span guard test suite (284 lines).
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
@@ -233,15 +235,47 @@ bool checkPlanetPointsOfInterest() {
         planetPointOfInterest::detail::readColumnDouble(nonFiniteSamples, 1U) == 0.0 &&
         planetPointOfInterest::detail::computeMagmaticCenterScores(emptyColumns, emptyMagmatic).empty() &&
         planetPointOfInterest::detail::computeBrittleFaultZoneScores(emptyColumns, emptyFaults).empty();
+
+    // 6. Empty or non-finite (NaN/inf) temperature and elevation column arrays stay UB-free with finite outputs.
+    auto emptySpanColumns = makeQuiescentSolidColumns(baseColumns, 4U);
+    emptySpanColumns->surfaceTemperatureKelvin.clear();
+    emptySpanColumns->elevationMeters.clear();
+    const auto emptySpanCatalog = planetPointOfInterest::extractPlanetPointsOfInterest(
+        cloneWithModifiedColumns(baseSnapshot, emptySpanColumns), configuration.seed, false);
+    auto nonFiniteFieldColumns = makeQuiescentSolidColumns(baseColumns, 5U);
+    nonFiniteFieldColumns->surfaceTemperatureKelvin[0U] = std::numeric_limits<double>::quiet_NaN();
+    nonFiniteFieldColumns->surfaceTemperatureKelvin[1U] = std::numeric_limits<double>::infinity();
+    nonFiniteFieldColumns->surfaceTemperatureKelvin[2U] = 650.0;
+    nonFiniteFieldColumns->elevationMeters[0U] = std::numeric_limits<double>::quiet_NaN();
+    nonFiniteFieldColumns->elevationMeters[1U] = -std::numeric_limits<double>::infinity();
+    nonFiniteFieldColumns->elevationMeters[2U] = 1'200.0;
+    const auto nonFiniteFieldCatalog = planetPointOfInterest::extractPlanetPointsOfInterest(
+        cloneWithModifiedColumns(baseSnapshot, nonFiniteFieldColumns), configuration.seed, false);
+    bool nonFiniteOutputsFinite = true;
+    for (const auto& entry : nonFiniteFieldCatalog.pointsOfInterest) {
+        if (!std::isfinite(entry.primaryMetricValue) || !std::isfinite(entry.prominenceScore)) {
+            nonFiniteOutputsFinite = false;
+        }
+    }
+    const bool spanSafetyValid =
+        countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Anomaly) == 0U &&
+        countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Peak) == 0U &&
+        countCategory(emptySpanCatalog, planetPointOfInterest::PointOfInterestCategory::Basin) == 0U &&
+        nonFiniteOutputsFinite &&
+        countCategory(nonFiniteFieldCatalog, planetPointOfInterest::PointOfInterestCategory::Anomaly) >= 1U &&
+        countCategory(nonFiniteFieldCatalog, planetPointOfInterest::PointOfInterestCategory::Peak) >= 1U;
+
     if (volcanoCount < 3U || faultCount < 2U || !foundShieldVolcano || !foundEruptiveVent || !foundPureVent ||
-        !foundConvergentFault || !foundTransformFault || shieldClassifiedAsFault || !deterministic || !guardsValid) {
-        std::fprintf(
-            stderr,
-            "[FAIL] PlanetPointOfInterestTests: active Volcano/Fault POI failed (volcanoes=%zu faults=%zu "
-            "shield=%d vent=%d pure=%d convergent=%d transform=%d shieldFault=%d deterministic=%d guards=%d)\n",
-            volcanoCount, faultCount, foundShieldVolcano ? 1 : 0, foundEruptiveVent ? 1 : 0, foundPureVent ? 1 : 0,
-            foundConvergentFault ? 1 : 0, foundTransformFault ? 1 : 0, shieldClassifiedAsFault ? 1 : 0,
-            deterministic ? 1 : 0, guardsValid ? 1 : 0);
+        !foundConvergentFault || !foundTransformFault || shieldClassifiedAsFault || !deterministic || !guardsValid ||
+        !spanSafetyValid) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetPointOfInterestTests: active Volcano/Fault POI failed (volcanoes=%zu faults=%zu "
+                     "shield=%d vent=%d pure=%d convergent=%d transform=%d shieldFault=%d deterministic=%d guards=%d "
+                     "spanSafe=%d)\n",
+                     volcanoCount, faultCount, foundShieldVolcano ? 1 : 0, foundEruptiveVent ? 1 : 0,
+                     foundPureVent ? 1 : 0, foundConvergentFault ? 1 : 0, foundTransformFault ? 1 : 0,
+                     shieldClassifiedAsFault ? 1 : 0, deterministic ? 1 : 0, guardsValid ? 1 : 0,
+                     spanSafetyValid ? 1 : 0);
         return false;
     }
     return true;

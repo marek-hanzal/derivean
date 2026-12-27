@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -114,6 +116,13 @@ inline constexpr double volumetricOpaqueSeabedMaximumDepthMeters = 64.0;
 inline constexpr double volumetricAbyssalExclusionDepthMeters = 72.0;
 inline constexpr glm::vec3 volumetricDeepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f};
 inline constexpr float volumetricConsolidatedSeaIceThreshold = 0.50f;
+
+[[nodiscard]] inline double clampVolumetricSubmergedBedElevationMeters(double trueBedElevationMeters,
+                                                                       double waterSurfaceElevationMeters) noexcept {
+    const double quantizedFloor =
+        std::round((waterSurfaceElevationMeters - volumetricOpaqueSeabedMaximumDepthMeters) / 8.0) * 8.0;
+    return std::max(trueBedElevationMeters, std::min(quantizedFloor, waterSurfaceElevationMeters));
+}
 
 // Molten magma-ocean temperature and melt-fraction gates (0.000 m displacement on active magma oceans).
 inline constexpr double volumetricMoltenTemperatureLowerKelvin = 880.0;

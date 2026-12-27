@@ -89,20 +89,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.dryBedAlbedoRgb = context.matteAlbedoRgb;
     if (!ocean.hasWater) {
         context.solidBedElevationMeters = sampledElevationMeters;
-    } else if (ocean.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
-        context.consolidatedSeaIce = true;
-        context.solidBedElevationMeters = ocean.waterSurfaceReferenceElevationMeters +
-                                          ocean.liquidWaveDisplacementMeters +
-                                          std::max(0.0, ocean.seaIceFreeboardDeltaMeters);
-        if (glm::dot(ocean.seaIceSurfaceAlbedoRgb, ocean.seaIceSurfaceAlbedoRgb) > 1.0e-12f) {
-            context.matteAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb;
-        }
     } else {
-        const double quantizedFloor =
-            std::round((ocean.waterSurfaceReferenceElevationMeters - volumetricOpaqueSeabedMaximumDepthMeters) / 8.0) *
-            8.0;
-        const double clampedFloor = std::min(quantizedFloor, ocean.waterSurfaceReferenceElevationMeters);
-        context.solidBedElevationMeters = std::max(ocean.solidBedElevationMeters, clampedFloor);
         const double trueWaterDepthMeters =
             std::max(ocean.effectiveWaterDepthMeters,
                      ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
@@ -111,13 +98,26 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         context.dryBedAlbedoRgb = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f
                                       ? ocean.dryBedAlbedoRgb
                                       : context.matteAlbedoRgb;
-        const glm::vec3 wettedRockAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
-            context.dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
-        const float abyssalBlendWeight = static_cast<float>(
-            simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
-                                                 volumetricOpaqueSeabedMaximumDepthMeters, context.waterDepthMeters));
-        context.matteAlbedoRgb =
-            glm::mix(wettedRockAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
+        if (ocean.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
+            context.consolidatedSeaIce = true;
+            context.seaIceBlendWeight = std::clamp(ocean.seaIceBlendWeight, 0.0f, 1.0f);
+            context.solidBedElevationMeters = ocean.waterSurfaceReferenceElevationMeters +
+                                              ocean.liquidWaveDisplacementMeters +
+                                              std::max(0.0, ocean.seaIceFreeboardDeltaMeters);
+            if (glm::dot(ocean.seaIceSurfaceAlbedoRgb, ocean.seaIceSurfaceAlbedoRgb) > 1.0e-12f) {
+                context.matteAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb;
+            }
+        } else {
+            context.solidBedElevationMeters = clampVolumetricSubmergedBedElevationMeters(
+                ocean.solidBedElevationMeters, ocean.waterSurfaceReferenceElevationMeters);
+            const glm::vec3 wettedRockAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+                context.dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
+            const float abyssalBlendWeight = static_cast<float>(simulation::math::evaluateSmoothStep(
+                volumetricAbyssalSeabedBlendStartDepthMeters, volumetricOpaqueSeabedMaximumDepthMeters,
+                context.waterDepthMeters));
+            context.matteAlbedoRgb =
+                glm::mix(wettedRockAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
+        }
     }
 
     const double moltenTemperatureGate = simulation::math::evaluateSmoothStep(

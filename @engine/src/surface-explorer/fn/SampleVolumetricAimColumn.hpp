@@ -43,12 +43,8 @@ namespace derivean::engine::surfaceExplorer::detail {
         return ocean.waterSurfaceReferenceElevationMeters + ocean.liquidWaveDisplacementMeters +
                std::max(0.0, ocean.seaIceFreeboardDeltaMeters);
     }
-    const double quantizedFloor = std::round((ocean.waterSurfaceReferenceElevationMeters -
-                                              surfaceVolumetricTerrain::volumetricOpaqueSeabedMaximumDepthMeters) /
-                                             8.0) *
-                                  8.0;
-    return std::max(ocean.solidBedElevationMeters,
-                    std::min(quantizedFloor, ocean.waterSurfaceReferenceElevationMeters));
+    return surfaceVolumetricTerrain::clampVolumetricSubmergedBedElevationMeters(
+        ocean.solidBedElevationMeters, ocean.waterSurfaceReferenceElevationMeters);
 }
 
 // Populates finite-difference macro slope gradients matching InterpolateVolumetricTerrainColumn so overhangs,

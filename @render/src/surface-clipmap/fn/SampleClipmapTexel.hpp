@@ -89,12 +89,13 @@ inline void sampleSurfaceClipmapTexel(
             double flowBlendWeight = 0.0;
             double dynamicWaterDepthMeters = 0.0;
             double appliedFreeboardMeters = 0.0;
+            float effectiveSeaIceBlend = 0.0f;
             glm::vec3 flowPatchAlbedo{0.0f};
-            if (sampleLocalSurfaceFlowOverlayWithSeaIce(*activeFlow, oceanSurfaceDecomposition, direction,
-                                                        elevationMeters, skinTemperatureKelvin, matteAlbedo,
-                                                        blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo,
-                                                        0.25, false, &flowBlendWeight, &flowPatchAlbedo, nullptr,
-                                                        nullptr, &dynamicWaterDepthMeters, &appliedFreeboardMeters)) {
+            if (sampleLocalSurfaceFlowOverlayWithSeaIce(
+                    *activeFlow, oceanSurfaceDecomposition, direction, elevationMeters, skinTemperatureKelvin,
+                    matteAlbedo, blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo, 0.25, false,
+                    &flowBlendWeight, &flowPatchAlbedo, nullptr, &effectiveSeaIceBlend, &dynamicWaterDepthMeters,
+                    &appliedFreeboardMeters)) {
                 const bool isWaterFlow = activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
                 const double pureLiquidWaterElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
                 const double rawDynamicWaterDepthMeters = dynamicWaterDepthMeters;
@@ -119,15 +120,25 @@ inline void sampleSurfaceClipmapTexel(
                                               : blendedElevationMeters;
                     if (!isWaterFlow || !(dynamicWaterDepthMeters > 1.0e-4)) {
                         oceanSurfaceDecomposition = {};
-                    } else if (!oceanSurfaceDecomposition.hasWater) {
-                        oceanSurfaceDecomposition.solidBedElevationMeters = elevationMeters;
-                        oceanSurfaceDecomposition.dryBedAlbedoRgb = matteAlbedo;
-                        oceanSurfaceDecomposition.hasWater = true;
-                        oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
-                        oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters = pureLiquidWaterElevationMeters;
-                        oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                    } else {
+                        if (!oceanSurfaceDecomposition.hasWater) {
+                            oceanSurfaceDecomposition.solidBedElevationMeters = elevationMeters;
+                            oceanSurfaceDecomposition.dryBedAlbedoRgb = matteAlbedo;
+                            oceanSurfaceDecomposition.hasWater = true;
+                            oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
+                            oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters =
+                                pureLiquidWaterElevationMeters;
+                            oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                        } else {
+                            oceanSurfaceDecomposition.liquidWaveDisplacementMeters =
+                                isOpenLiquidOceanCell
+                                    ? 0.0
+                                    : (pureLiquidWaterElevationMeters -
+                                       oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters);
+                        }
                         oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
                         oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters = appliedFreeboardMeters;
+                        oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
                     }
                     elevationMeters = nextElevationMeters;
                     skinTemperatureKelvin = blendedTemperatureKelvin;

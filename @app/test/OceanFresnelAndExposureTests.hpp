@@ -1,4 +1,4 @@
-// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (906 lines).
+// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (981 lines).
 #pragma once
 
 #include "SurfaceLightingFixtures.hpp"
@@ -166,7 +166,9 @@ namespace derivean::application::test {
     oceanCraterEdit.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
     oceanCraterEdit.excavationDurationSeconds = 1.0;
     oceanCraterEdit.analyticalEjectaVolumeScale = 1.0;
-    static_cast<void>(bolideLedger->craters.append(oceanCraterEdit));
+    if (!bolideLedger->craters.append(oceanCraterEdit).has_value()) {
+        return false;
+    }
 
     SurfaceRelief bolideOceanRelief{};
     bolideOceanRelief.planetaryCells = flatOceanPlanetary;
@@ -256,7 +258,9 @@ namespace derivean::application::test {
     oceanFissureEdit.maximumHalfWidthMeters = 4.0;
     oceanFissureEdit.maximumDepthMeters = 3.0;
     oceanFissureEdit.roughnessSeed = 1U;
-    static_cast<void>(seismicLedger->fissures.append(oceanFissureEdit));
+    if (!seismicLedger->fissures.append(oceanFissureEdit).has_value()) {
+        return false;
+    }
     SurfaceRelief seismicOceanRelief{};
     seismicOceanRelief.planetaryCells = flatOceanPlanetary;
     seismicOceanRelief.liveSeismicEdits = seismicLedger;
@@ -383,7 +387,9 @@ namespace derivean::application::test {
     polarFissureEdit.maximumHalfWidthMeters = 8.0;
     polarFissureEdit.maximumDepthMeters = 4.0;
     polarFissureEdit.roughnessSeed = 1U;
-    static_cast<void>(polarFissureLedger->fissures.append(polarFissureEdit));
+    if (!polarFissureLedger->fissures.append(polarFissureEdit).has_value()) {
+        return false;
+    }
     SurfaceRelief polarFissureRelief{};
     polarFissureRelief.planetaryCells = polarSeaIcePlanetary;
     polarFissureRelief.liveSeismicEdits = polarFissureLedger;
@@ -441,11 +447,80 @@ namespace derivean::application::test {
     sampleSurfaceClipmapTexel(&shoalBolideRelief, shoalOceanPlanetary.get(), nullptr, false, waterExplorer,
                               unitCheckRadiusMeters, shoalRimChart, 0.0, clipmapHint, shoalRimClipmapHalfs.data(),
                               shoalRimClipmapAlbedo.data());
+
+    // Verify already-wet ocean and floating sea ice with an active +0.50 m SWE wave update liquidWaveDisplacementMeters
+    // consistently before live bolide ledger edits: open ocean stays at equilibrium 0.0 m while floating sea ice riding
+    // the +0.50 m wave punches through to +0.50 m liquid waterline under a 0.45 m crater excavation.
+    auto clipmapWaveFlow = std::make_shared<LocalSurfaceFlowSnapshot>();
+    clipmapWaveFlow->fluidKind = SurfaceFlowFluidKind::Water;
+    clipmapWaveFlow->centerDirectionUnit = waterExplorer.up;
+    clipmapWaveFlow->eastAxisUnit = waterExplorer.east;
+    clipmapWaveFlow->southAxisUnit = waterExplorer.south;
+    clipmapWaveFlow->planetRadiusMeters = unitCheckRadiusMeters;
+    clipmapWaveFlow->halfExtentMeters = 16.0;
+    clipmapWaveFlow->cellSpacingMeters = 2.0;
+    clipmapWaveFlow->edgeBlendMarginMeters = 2.0;
+    clipmapWaveFlow->minimumNormalDot = std::cos(32.0 / unitCheckRadiusMeters);
+    clipmapWaveFlow->gridSideCells = 16U;
+    clipmapWaveFlow->patchRevision = 1U;
+    clipmapWaveFlow->hasActiveMobileFlow = true;
+    clipmapWaveFlow->carriesObstacleAwareWaves = true;
+    clipmapWaveFlow->surfaceElevationMeters.assign(256U, 0.50);
+    clipmapWaveFlow->temperatureKelvin.assign(256U, 252.0f);
+    clipmapWaveFlow->liquidMassFraction.assign(256U, 1.0f);
+    clipmapWaveFlow->mobileDepthMeters.assign(256U, 80.5f);
+    clipmapWaveFlow->matteAlbedoRgb.assign(256U, glm::vec3{0.02f, 0.05f, 0.09f});
+    clipmapWaveFlow->initialWaterMask.assign(256U, 1U);
+    clipmapWaveFlow->waveExposureFraction.assign(256U, 0.0f);
+    clipmapWaveFlow->breakingFoamFraction.assign(256U, 0.0f);
+    auto polarWaveCraterLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    polarWaveCraterLedger->ledgerRevision = 1U;
+    engine::surfaceBolides::PersistentBolideCraterEdit polarWaveCrater{};
+    const glm::dvec3 waveCraterCenter =
+        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 0.0}, unitCheckRadiusMeters);
+    polarWaveCrater.crater.centerDirectionX = static_cast<float>(waveCraterCenter.x);
+    polarWaveCrater.crater.centerDirectionY = static_cast<float>(waveCraterCenter.y);
+    polarWaveCrater.crater.centerDirectionZ = static_cast<float>(waveCraterCenter.z);
+    polarWaveCrater.crater.rimRadiusMeters = 6.0f;
+    polarWaveCrater.crater.excavationDepthMeters = 0.45f;
+    polarWaveCrater.crater.rimHeightMeters = 0.10f;
+    polarWaveCrater.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(polarWaveCrater.crater);
+    polarWaveCrater.planetRadiusMeters = unitCheckRadiusMeters;
+    polarWaveCrater.outerBoundingRadiusMeters = 15.0;
+    polarWaveCrater.minimumNormalDot = std::cos(15.0 / unitCheckRadiusMeters);
+    polarWaveCrater.peakShockFloorTemperatureKelvin = 252.0;
+    polarWaveCrater.ambientFloorTemperatureKelvin = 252.0;
+    if (!polarWaveCraterLedger->craters.append(polarWaveCrater).has_value()) {
+        return false;
+    }
+    const SurfaceRelief polarWaveCraterRelief{
+        .planetaryCells = polarSeaIcePlanetary,
+        .localFlow = clipmapWaveFlow,
+        .liveBolideCraters = polarWaveCraterLedger,
+    };
+    const SurfaceRelief openOceanWaveCraterRelief{
+        .planetaryCells = flatOceanPlanetary,
+        .localFlow = clipmapWaveFlow,
+        .liveBolideCraters = polarWaveCraterLedger,
+    };
+    std::array<std::uint16_t, 4U> polarWavePunchedHalfs{};
+    std::array<std::uint8_t, 4U> polarWavePunchedAlbedo{};
+    sampleSurfaceClipmapTexel(&polarWaveCraterRelief, polarSeaIcePlanetary.get(), clipmapWaveFlow.get(), true,
+                              waterExplorer, unitCheckRadiusMeters, glm::dvec2{0.0, 0.0}, 0.0, clipmapHint,
+                              polarWavePunchedHalfs.data(), polarWavePunchedAlbedo.data());
+    std::array<std::uint16_t, 4U> openOceanWaveCraterHalfs{};
+    std::array<std::uint8_t, 4U> openOceanWaveCraterAlbedo{};
+    sampleSurfaceClipmapTexel(&openOceanWaveCraterRelief, flatOceanPlanetary.get(), clipmapWaveFlow.get(), true,
+                              waterExplorer, unitCheckRadiusMeters, glm::dvec2{0.0, 0.0}, 0.0, clipmapHint,
+                              openOceanWaveCraterHalfs.data(), openOceanWaveCraterAlbedo.data());
+    const float polarWavePunchedElevation = core::decodeHalfBitsToSinglePrecision(polarWavePunchedHalfs[0U]);
+    const float openOceanWaveCraterElevation = core::decodeHalfBitsToSinglePrecision(openOceanWaveCraterHalfs[0U]);
     const bool clipmapSubmergedWaterValid =
         std::abs(core::decodeHalfBitsToSinglePrecision(deepCenterHalfs[0U])) < 1.0e-3f &&
         std::abs(core::decodeHalfBitsToSinglePrecision(deepRimHalfs[0U])) < 1.0e-3f &&
         std::abs(core::decodeHalfBitsToSinglePrecision(shoalBowlClipmapHalfs[0U])) < 1.0e-3f &&
-        core::decodeHalfBitsToSinglePrecision(shoalRimClipmapHalfs[0U]) > 0.5f;
+        core::decodeHalfBitsToSinglePrecision(shoalRimClipmapHalfs[0U]) > 0.5f &&
+        std::abs(polarWavePunchedElevation - 0.50f) < 0.02f && std::abs(openOceanWaveCraterElevation) < 1.0e-3f;
 
     const bool liveOverlayWaterClearingValid =
         bolideStaticSample.primary.oceanSurfaceDecomposition.hasWater &&

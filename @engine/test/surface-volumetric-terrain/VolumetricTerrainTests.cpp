@@ -1,9 +1,10 @@
 // Cohesive 3D volumetric terrain entry suite: overhangs, clay cracks, cryosphere, regional coupling, submerged seabed,
-// and orchestration of volumetric invariance, seam, collision, and live-overlay parity sub-suites (504 lines).
+// and orchestration of volumetric invariance, seam, collision, and live-overlay parity sub-suites (506 lines).
 #include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricLiveOverlayAndParityTests.hpp"
+#include "surface-volumetric-terrain/VolumetricSeaIceLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainBenchmarkTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainInvarianceTests.hpp"
@@ -498,6 +499,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = volumetricCollision::checkVolumetricTerrainCollisionAndFlight() && allPassed;
     allPassed = volumetricParity::checkVolumetricLiveOverlayAndParityContracts() && allPassed;
     allPassed = submergedOverlayParity::checkSubmergedLiveOverlayAndSeaIceCollisionParity() && allPassed;
+    allPassed = volumetricSeaIceParity::checkVolumetricSeaIceLiveOverlayAndWaterCollisionParity() && allPassed;
     return allPassed;
 }
 

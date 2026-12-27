@@ -1,5 +1,5 @@
 // Cohesive submerged live-edit water preservation, shoal emerging-rim clearing, polar sea-ice punch-through & dent
-// retention, and SWE coastal wave run-up parity regression suite (416 lines).
+// retention, and SWE coastal wave run-up parity regression suite (428 lines).
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
@@ -28,6 +28,76 @@
 
 namespace derivean::engine::test::submergedOverlayParity {
 
+[[nodiscard]] inline std::shared_ptr<surfaceExplorer::PlanetarySurfaceRelief> buildSyntheticWaterBasinPlanet(
+    const surfaceExplorer::SurfaceExplorer& explorer, double bedElevationMeters, float surfaceTemperatureKelvin,
+    float seaIceFraction = 0.0f, float seaIceThicknessMeters = 0.0f) {
+    auto planet = volumetricFixtures::buildSyntheticVolumetricPlanet(
+        explorer, volumetricFixtures::SyntheticVolumetricPlanetConfiguration{
+                      .baseElevationMeters = bedElevationMeters,
+                      .eastSlopeGradient = 0.0,
+                      .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
+                      .coarseSiliciclasticMeters = 120.0f,
+                      .lithificationFraction = 0.85f,
+                  });
+    const std::size_t cellCount = planet->grid->totalCellCount;
+    planet->hasAuthoritativeSurfaceWater = true;
+    planet->hydrosphere.cellWaterDepthMeters.assign(cellCount, static_cast<float>(std::max(0.0, -bedElevationMeters)));
+    planet->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    if (seaIceFraction > 0.0f && seaIceThicknessMeters > 0.0f) {
+        planet->hasAuthoritativeSeaIce = true;
+        planet->hydrosphere.cellSurfaceIceFraction.assign(cellCount, seaIceFraction);
+        planet->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, seaIceThicknessMeters);
+    }
+    surfaceExplorer::refreshPlanetarySurfaceReliefBounds(*planet);
+    return planet;
+}
+
+[[nodiscard]] inline std::shared_ptr<surfaceBolides::LiveBolideCraterLedger> buildSyntheticLiveCraterLedger(
+    glm::dvec3 centerDirectionUnit, float rimRadiusMeters, float excavationDepthMeters, float rimHeightMeters,
+    double peakShockFloorTemperatureKelvin = 1900.0, double ambientFloorTemperatureKelvin = 290.0,
+    std::uint64_t ledgerRevision = 1U) {
+    auto ledger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+    ledger->ledgerRevision = ledgerRevision;
+    surfaceBolides::PersistentBolideCraterEdit edit{};
+    edit.crater.centerDirectionX = static_cast<float>(centerDirectionUnit.x);
+    edit.crater.centerDirectionY = static_cast<float>(centerDirectionUnit.y);
+    edit.crater.centerDirectionZ = static_cast<float>(centerDirectionUnit.z);
+    edit.crater.rimRadiusMeters = rimRadiusMeters;
+    edit.crater.excavationDepthMeters = excavationDepthMeters;
+    edit.crater.rimHeightMeters = rimHeightMeters;
+    edit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(edit.crater);
+    edit.planetRadiusMeters = volumetricFixtures::testEarthRadiusMeters;
+    edit.outerBoundingRadiusMeters = static_cast<double>(rimRadiusMeters) * 2.5;
+    edit.minimumNormalDot = std::cos(edit.outerBoundingRadiusMeters / volumetricFixtures::testEarthRadiusMeters);
+    edit.peakShockFloorTemperatureKelvin = peakShockFloorTemperatureKelvin;
+    edit.ambientFloorTemperatureKelvin = ambientFloorTemperatureKelvin;
+    if (!ledger->craters.append(edit).has_value()) {
+        return {};
+    }
+    return ledger;
+}
+
+[[nodiscard]] inline std::shared_ptr<seismicMechanics::LiveSeismicLedger> buildSyntheticLiveFissureLedger(
+    const surfaceExplorer::SurfaceExplorer& explorer, glm::dvec3 centerDirectionUnit, double maximumDepthMeters,
+    std::uint64_t ledgerRevision = 1U) {
+    auto ledger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
+    ledger->ledgerRevision = ledgerRevision;
+    ledger->currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
+    seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
+    seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{.surfaceSkinTemperatureKelvin = 286.0};
+    auto fissure = seismicMechanics::buildBrittleSeismicFissureEdit(
+        409U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, centerDirectionUnit, explorer.east,
+        volumetricFixtures::testEarthRadiusMeters, 6.2, elasticProperties, dryMelt);
+    fissure.halfLengthMeters = 14.0;
+    fissure.maximumHalfWidthMeters = 1.8;
+    fissure.maximumDepthMeters = maximumDepthMeters;
+    fissure.branchHalfLengthMeters = 0.0;
+    if (!ledger->fissures.append(fissure).has_value()) {
+        return {};
+    }
+    return ledger;
+}
+
 [[nodiscard]] inline bool checkSubmergedLiveOverlayAndSeaIceCollisionParity() {
     using namespace surfaceExplorer;
     using namespace volumetricFixtures;
@@ -35,81 +105,16 @@ namespace derivean::engine::test::submergedOverlayParity {
     SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
     static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
 
-    const auto makeWaterBasinPlanet = [&](double bedElevationMeters, float surfaceTemperatureKelvin,
-                                          float seaIceFraction = 0.0f, float seaIceThicknessMeters = 0.0f) {
-        auto planet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                   .baseElevationMeters = bedElevationMeters,
-                                                                   .eastSlopeGradient = 0.0,
-                                                                   .surfaceTemperatureKelvin = surfaceTemperatureKelvin,
-                                                                   .coarseSiliciclasticMeters = 120.0f,
-                                                                   .lithificationFraction = 0.85f,
-                                                               });
-        const std::size_t cellCount = planet->grid->totalCellCount;
-        planet->hasAuthoritativeSurfaceWater = true;
-        planet->hydrosphere.cellWaterDepthMeters.assign(cellCount, static_cast<float>(-bedElevationMeters));
-        planet->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
-        if (seaIceFraction > 0.0f && seaIceThicknessMeters > 0.0f) {
-            planet->hasAuthoritativeSeaIce = true;
-            planet->hydrosphere.cellSurfaceIceFraction.assign(cellCount, seaIceFraction);
-            planet->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, seaIceThicknessMeters);
-        }
-        refreshPlanetarySurfaceReliefBounds(*planet);
-        return planet;
-    };
-
     const auto directionAtChart = [&](glm::dvec2 chartMeters) noexcept -> glm::dvec3 {
         return glm::normalize(surfaceDirectionToWorld(
             explorer, {chartMeters.x / testEarthRadiusMeters, 1.0, chartMeters.y / testEarthRadiusMeters}));
     };
 
-    const auto makeCraterLedgerAt =
-        [&](glm::dvec3 centerDirectionUnit, float rimRadiusMeters, float excavationDepthMeters, float rimHeightMeters,
-            double peakShockFloorTemperatureKelvin = 1900.0, double ambientFloorTemperatureKelvin = 290.0) {
-            auto ledger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
-            ledger->ledgerRevision = 1U;
-            surfaceBolides::PersistentBolideCraterEdit edit{};
-            edit.crater.centerDirectionX = static_cast<float>(centerDirectionUnit.x);
-            edit.crater.centerDirectionY = static_cast<float>(centerDirectionUnit.y);
-            edit.crater.centerDirectionZ = static_cast<float>(centerDirectionUnit.z);
-            edit.crater.rimRadiusMeters = rimRadiusMeters;
-            edit.crater.excavationDepthMeters = excavationDepthMeters;
-            edit.crater.rimHeightMeters = rimHeightMeters;
-            edit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(edit.crater);
-            edit.planetRadiusMeters = testEarthRadiusMeters;
-            edit.outerBoundingRadiusMeters = static_cast<double>(rimRadiusMeters) * 2.5;
-            edit.minimumNormalDot = std::cos(edit.outerBoundingRadiusMeters / testEarthRadiusMeters);
-            edit.peakShockFloorTemperatureKelvin = peakShockFloorTemperatureKelvin;
-            edit.ambientFloorTemperatureKelvin = ambientFloorTemperatureKelvin;
-            if (!ledger->craters.append(edit).has_value()) {
-                return std::shared_ptr<surfaceBolides::LiveBolideCraterLedger>{};
-            }
-            return ledger;
-        };
-
-    const auto makeFissureLedgerAt = [&](glm::dvec3 centerDirectionUnit, double maximumDepthMeters) {
-        auto ledger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
-        ledger->ledgerRevision = 1U;
-        ledger->currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
-        seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
-        seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{.surfaceSkinTemperatureKelvin = 286.0};
-        auto fissure = seismicMechanics::buildBrittleSeismicFissureEdit(
-            409U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, centerDirectionUnit, explorer.east,
-            testEarthRadiusMeters, 6.2, elasticProperties, dryMelt);
-        fissure.halfLengthMeters = 14.0;
-        fissure.maximumHalfWidthMeters = 1.8;
-        fissure.maximumDepthMeters = maximumDepthMeters;
-        fissure.branchHalfLengthMeters = 0.0;
-        if (!ledger->fissures.append(fissure).has_value()) {
-            return std::shared_ptr<seismicMechanics::LiveSeismicLedger>{};
-        }
-        return ledger;
-    };
-
     // 1. Shallow -4 m basin: submerged 2.5D crater, fissure, and combined crater+fissure preserve open water,
     //    deepen effectiveWaterDepthMeters accurately, keep elevation at 0.0 m, and avoid double-darkening.
-    const auto shallowPlanet = makeWaterBasinPlanet(-4.0, 286.0f);
-    const auto shallowCraterLedger = makeCraterLedgerAt(explorer.up, 8.0f, 3.0f, 0.8f);
-    const auto shallowFissureLedger = makeFissureLedgerAt(explorer.up, 2.75);
+    const auto shallowPlanet = buildSyntheticWaterBasinPlanet(explorer, -4.0, 286.0f);
+    const auto shallowCraterLedger = buildSyntheticLiveCraterLedger(explorer.up, 8.0f, 3.0f, 0.8f);
+    const auto shallowFissureLedger = buildSyntheticLiveFissureLedger(explorer, explorer.up, 2.75);
     if (!shallowCraterLedger || !shallowFissureLedger) {
         return false;
     }
@@ -167,8 +172,8 @@ namespace derivean::engine::test::submergedOverlayParity {
             craterSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters + 1.0;
 
     // 2. Shoal -0.6 m basin with raised rim (+2.4 m): bowl stays submerged at 0.0 m; rim emerges dry above sea level.
-    const auto shoalPlanet = makeWaterBasinPlanet(-0.6, 286.0f);
-    const auto shoalCraterLedger = makeCraterLedgerAt(explorer.up, 8.0f, 3.0f, 2.4f);
+    const auto shoalPlanet = buildSyntheticWaterBasinPlanet(explorer, -0.6, 286.0f);
+    const auto shoalCraterLedger = buildSyntheticLiveCraterLedger(explorer.up, 8.0f, 3.0f, 2.4f);
     if (!shoalCraterLedger) {
         return false;
     }
@@ -190,8 +195,9 @@ namespace derivean::engine::test::submergedOverlayParity {
 
     // 3. Continuous polar sea ice punched through by a live crater and a live fissure:
     //    yields open liquid water at 0.0 m (seaIceBlendWeight == 0.0f) across 2.5D relief, 2.5D collision tiles,
-    //    volumetric support, and Jolt WALK fallback (no -3.7 m solid-bottom drop), while the raised rim emerges dry.
-    const auto polarSeaIcePlanet = makeWaterBasinPlanet(-80.0, 252.0f, 0.99f, 2.4f);
+    //    volumetric support, and Jolt WALK fallback (no -3.7 m solid-bottom drop), while the raised rim retains
+    //    floating sea ice and defers cleanly to 2.5D continuous support.
+    const auto polarSeaIcePlanet = buildSyntheticWaterBasinPlanet(explorer, -80.0, 252.0f, 0.99f, 2.4f);
     const SurfaceRelief polarBaseRelief{.planetaryCells = polarSeaIcePlanet, .baseRevision = 2U, .revision = 1U};
     glm::dvec2 floeChartMeters{0.0, 0.0};
     double preEditIceElevationMeters = 0.0;
@@ -208,8 +214,8 @@ namespace derivean::engine::test::submergedOverlayParity {
         }
     }
     const glm::dvec3 floeCenterDirection = directionAtChart(floeChartMeters);
-    const auto polarCraterLedger = makeCraterLedgerAt(floeCenterDirection, 8.0f, 4.0f, 0.8f);
-    const auto polarFissureLedger = makeFissureLedgerAt(floeCenterDirection, 2.75);
+    const auto polarCraterLedger = buildSyntheticLiveCraterLedger(floeCenterDirection, 8.0f, 4.0f, 0.8f);
+    const auto polarFissureLedger = buildSyntheticLiveFissureLedger(explorer, floeCenterDirection, 2.75);
     if (!foundConsolidatedFloe || !polarCraterLedger || !polarFissureLedger) {
         return false;
     }
@@ -249,6 +255,10 @@ namespace derivean::engine::test::submergedOverlayParity {
         explorer, polarCraterRelief, testEarthRadiusMeters, floeChartMeters, hint);
     const auto volumetricRimSupport = detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
         explorer, polarCraterRelief, testEarthRadiusMeters, polarRimChartMeters, hint);
+    SurfaceExplorer rimSupportProbeExplorer = explorer;
+    rimSupportProbeExplorer.chartMeters = polarRimChartMeters;
+    const double resolvedRimGroundElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(rimSupportProbeExplorer, testEarthRadiusMeters, &polarCraterRelief);
 
     SurfaceExplorer polarWalker = explorer;
     polarWalker.flying = false;
@@ -287,13 +297,15 @@ namespace derivean::engine::test::submergedOverlayParity {
         std::abs(polarRimSample.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters - polarRimElevationMeters) <
             1.0e-6 &&
         polarRimSample.opticalProperties.snowIceCover > 0.5f && polarRimElevationMeters > 0.5 &&
-        volumetricRimSupport.has_value() && std::abs(*volumetricRimSupport - polarRimElevationMeters) < 0.05 &&
+        !volumetricRimSupport.has_value() &&
+        std::abs(resolvedRimGroundElevationMeters - polarRimElevationMeters) < 1.0e-4 &&
         !collision.hasActiveVolumetricTerrainCollision() && lastWalkStep.onGround && std::abs(walkFeet.y) < 0.12;
 
     // 4. Shallow non-punching crater dent, shallow non-punching fissure, and outer ejecta apron on thick polar sea ice
     //    retain floating ocean+sea-ice state, updated freeboard, and snow/ice optics with exact collision parity.
-    const auto shallowPolarDentLedger = makeCraterLedgerAt(floeCenterDirection, 8.0f, 0.12f, 0.05f, 252.0, 252.0);
-    const auto shallowPolarFissureLedger = makeFissureLedgerAt(floeCenterDirection, 0.16);
+    const auto shallowPolarDentLedger =
+        buildSyntheticLiveCraterLedger(floeCenterDirection, 8.0f, 0.12f, 0.05f, 252.0, 252.0);
+    const auto shallowPolarFissureLedger = buildSyntheticLiveFissureLedger(explorer, floeCenterDirection, 0.16);
     if (!shallowPolarDentLedger || !shallowPolarFissureLedger) {
         return false;
     }
@@ -343,7 +355,7 @@ namespace derivean::engine::test::submergedOverlayParity {
     // 5. SWE coastal wave run-up onto dry beach (solidBed=+0.20 m, waterRef=0.0 m, waveDisp=+0.50 m, depth=0.30 m):
     //    preEditTrueBedElevationMeters must compare against liquidWaterElevationMeters (+0.50 m), not waterRef (0.0 m),
     //    so bowl excavation preserves the exact +0.20 m bed and a +0.50 m rim emerges dry above the +0.50 m run-up.
-    const auto runupCraterLedger = makeCraterLedgerAt(explorer.up, 8.0f, 1.0f, 0.6f, 286.0, 286.0);
+    const auto runupCraterLedger = buildSyntheticLiveCraterLedger(explorer.up, 8.0f, 1.0f, 0.6f, 286.0, 286.0);
     if (!runupCraterLedger) {
         return false;
     }

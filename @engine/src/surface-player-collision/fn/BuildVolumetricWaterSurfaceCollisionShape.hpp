@@ -2,9 +2,9 @@
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 
@@ -36,51 +36,32 @@ struct VolumetricWaterSurfaceSampleCorner {
 };
 
 [[nodiscard]] inline VolumetricWaterSurfaceSampleCorner sampleVolumetricWaterSurfaceCorner(
-    const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary,
+    const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
     const LocalSurfaceFlowSnapshot* activeFlow, bool sampleLiveWaterFlow, double radiusMeters, double chartEastMeters,
     double chartSouthMeters, std::uint32_t& delaunayHintInOut) noexcept {
     const glm::dvec3 unitDirection = glm::normalize(
         surfaceDirectionToWorld(explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
-    double planetarySurfaceElevationMeters = 0.0;
-    const SurfaceMaterialSample sample = samplePlanetarySurfaceWithHint(
-        planetary, unitDirection, delaunayHintInOut, &planetarySurfaceElevationMeters, nullptr, nullptr, true);
+    double surfaceElevationMeters = 0.0;
+    SurfaceMaterialSample sample = samplePlanetarySurfaceWithHint(planetary, unitDirection, delaunayHintInOut,
+                                                                  &surfaceElevationMeters, nullptr, nullptr, true);
+    if (activeFlow != nullptr && sampleLiveWaterFlow) {
+        static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(*activeFlow, unitDirection,
+                                                                      volumetricWaterSurfaceCellSpacingMeters, false,
+                                                                      sample, surfaceElevationMeters));
+    }
+    static_cast<void>(
+        applyLiveSurfaceEditLedgersToSample(relief, unitDirection, true, sample, surfaceElevationMeters, true));
     const auto& ocean = sample.oceanSurfaceDecomposition;
     const bool isConsolidatedSeaIce =
         ocean.hasWater && ocean.seaIceBlendWeight >= surfaceVolumetricTerrain::volumetricConsolidatedSeaIceThreshold;
-    bool hasLiquidWater = ocean.hasWater && !isConsolidatedSeaIce;
-    const double solidBedElevationMeters = ocean.solidBedElevationMeters;
-    double waterSurfaceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
-    if (activeFlow != nullptr && sampleLiveWaterFlow && !isConsolidatedSeaIce) {
-        const double baseSurfaceElevationMeters =
-            ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : solidBedElevationMeters;
-        double blendedElevationMeters = baseSurfaceElevationMeters;
-        double flowBlendWeight = 0.0;
-        double dynamicWaterDepthMeters = 0.0;
-        double appliedFreeboardMeters = 0.0;
-        double appliedDraftMeters = 0.0;
-        float blendedTemperatureKelvin = sample.surfaceTemperatureKelvin;
-        float breakingFoamFraction = 0.0f;
-        float effectiveSeaIceBlend = 0.0f;
-        glm::vec3 blendedAlbedoRgb = sample.matteAlbedoRgb;
-        if (sampleLocalSurfaceFlowOverlayWithSeaIce(
-                *activeFlow, ocean, unitDirection, baseSurfaceElevationMeters, sample.surfaceTemperatureKelvin,
-                sample.matteAlbedoRgb, blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedoRgb,
-                volumetricWaterSurfaceCellSpacingMeters, false, &flowBlendWeight, nullptr, &breakingFoamFraction,
-                &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters, &appliedDraftMeters)) {
-            const double pureLiquidElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
-            const double clampedDepthMeters =
-                clampDynamicWaterDepthOverDryBedMeters(activeFlow->fluidKind, ocean, dynamicWaterDepthMeters,
-                                                       solidBedElevationMeters, pureLiquidElevationMeters);
-            if (clampedDepthMeters > 1.0e-4 && std::isfinite(pureLiquidElevationMeters)) {
-                hasLiquidWater = true;
-                waterSurfaceElevationMeters = pureLiquidElevationMeters;
-            } else {
-                hasLiquidWater = false;
-            }
-        }
-    }
+    const bool hasLiquidWater = ocean.hasWater && !isConsolidatedSeaIce;
+    const double liquidWaveDisplacementMeters =
+        std::isfinite(ocean.liquidWaveDisplacementMeters) ? ocean.liquidWaveDisplacementMeters : 0.0;
+    const double waterSurfaceElevationMeters =
+        ocean.waterSurfaceReferenceElevationMeters + liquidWaveDisplacementMeters;
+    const double solidSupportElevationMeters = hasLiquidWater ? ocean.solidBedElevationMeters : surfaceElevationMeters;
     return VolumetricWaterSurfaceSampleCorner{
-        .solidBedElevationMeters = solidBedElevationMeters,
+        .solidBedElevationMeters = solidSupportElevationMeters,
         .waterSurfaceElevationMeters = waterSurfaceElevationMeters,
         .hasLiquidWater = hasLiquidWater && std::isfinite(waterSurfaceElevationMeters),
     };
@@ -92,9 +73,12 @@ struct VolumetricWaterSurfaceSampleCorner {
 // over the local volumetric collision neighborhood, intersecting coastal cliffs and overhangs horizontally at sea
 // level.
 [[nodiscard]] inline JPH::RefConst<JPH::Shape> buildVolumetricWaterSurfaceCollisionShape(
-    const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary,
-    const LocalSurfaceFlowSnapshot* activeFlow, bool sampleLiveWaterFlow, double radiusMeters, double originEastMeters,
-    double originSouthMeters) {
+    const SurfaceExplorer& explorer, const SurfaceRelief& relief, const LocalSurfaceFlowSnapshot* activeFlow,
+    bool sampleLiveWaterFlow, double radiusMeters, double originEastMeters, double originSouthMeters) {
+    if (!relief.planetaryCells) {
+        return nullptr;
+    }
+    const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     constexpr std::int32_t brickEdgeSigned =
         static_cast<std::int32_t>(surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
     constexpr std::int32_t patchWidthBricks = 2 * volumetricWaterSurfaceHorizontalReachBricks + 1;
@@ -112,8 +96,8 @@ struct VolumetricWaterSurfaceSampleCorner {
             const double chartEastMeters =
                 originEastMeters + static_cast<double>(eastIndex) * volumetricWaterSurfaceCellSpacingMeters;
             const auto corner = detail::sampleVolumetricWaterSurfaceCorner(
-                explorer, planetary, activeFlow, sampleLiveWaterFlow, radiusMeters, chartEastMeters, chartSouthMeters,
-                delaunayHint);
+                explorer, relief, planetary, activeFlow, sampleLiveWaterFlow, radiusMeters, chartEastMeters,
+                chartSouthMeters, delaunayHint);
             anyLiquidWaterCorner = anyLiquidWaterCorner || corner.hasLiquidWater;
             corners[southIndex * gridSideVertices + eastIndex] = corner;
         }

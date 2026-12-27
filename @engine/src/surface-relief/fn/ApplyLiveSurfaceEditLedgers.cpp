@@ -23,6 +23,23 @@ constexpr float consolidatedFloatingSurfaceIceThreshold = 0.50f;
 
 } // namespace
 
+void applyRetainedFloatingSeaIceSurfaceOptics(const glm::vec3& surfaceAlbedoRgb, float preservedSeaIceBlendWeight,
+                                              float surfaceTemperatureKelvin,
+                                              SurfaceOpticalProperties& opticalPropertiesInOut,
+                                              SurfaceMaterialLayerStack& layerStackInOut) noexcept {
+    applySeaIceSurfaceOpticalProperties(opticalPropertiesInOut, preservedSeaIceBlendWeight,
+                                        static_cast<double>(surfaceTemperatureKelvin));
+    opticalPropertiesInOut = sanitizeSurfaceOpticalProperties(opticalPropertiesInOut, surfaceTemperatureKelvin);
+    layerStackInOut.mineralSubstrateAlbedoRgb = surfaceAlbedoRgb;
+    layerStackInOut.soilCoverFraction = 0.0f;
+    layerStackInOut.vegetationCoverFraction = 0.0f;
+    layerStackInOut.soilRegime = surfaceSoilRegimeNone;
+    layerStackInOut.vegetationRegime = surfaceVegetationRegimeNone;
+    layerStackInOut.snowBlanketFraction =
+        std::clamp(std::max(layerStackInOut.snowBlanketFraction, opticalPropertiesInOut.snowIceCover), 0.0f, 1.0f);
+    layerStackInOut = sanitizeSurfaceMaterialLayerStack(layerStackInOut);
+}
+
 bool applyLiveSurfaceEditLedgersToSample(const SurfaceRelief& relief, glm::dvec3 surfaceDirection,
                                          bool includeDepositedBolideVoxels, SurfaceMaterialSample& sampleInOut,
                                          double& elevationMetersInOut, bool includeLiveSeismicEdits) noexcept {
@@ -167,19 +184,9 @@ bool applyLiveSurfaceEditLedgersToSample(const SurfaceRelief& relief, glm::dvec3
         elevationMetersInOut = editedSolidElevationMeters;
         sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
         sampleInOut.matteAlbedoRgb = editedAlbedoRgb;
-        applySeaIceSurfaceOpticalProperties(sampleInOut.opticalProperties, preservedSeaIceBlendWeight,
-                                            static_cast<double>(sampleInOut.surfaceTemperatureKelvin));
-        sampleInOut.opticalProperties =
-            sanitizeSurfaceOpticalProperties(sampleInOut.opticalProperties, sampleInOut.surfaceTemperatureKelvin);
-        sampleInOut.layerStack.mineralSubstrateAlbedoRgb = editedAlbedoRgb;
-        sampleInOut.layerStack.soilCoverFraction = 0.0f;
-        sampleInOut.layerStack.vegetationCoverFraction = 0.0f;
-        sampleInOut.layerStack.soilRegime = surfaceSoilRegimeNone;
-        sampleInOut.layerStack.vegetationRegime = surfaceVegetationRegimeNone;
-        sampleInOut.layerStack.snowBlanketFraction =
-            std::clamp(std::max(sampleInOut.layerStack.snowBlanketFraction, sampleInOut.opticalProperties.snowIceCover),
-                       0.0f, 1.0f);
-        sampleInOut.layerStack = sanitizeSurfaceMaterialLayerStack(sampleInOut.layerStack);
+        applyRetainedFloatingSeaIceSurfaceOptics(editedAlbedoRgb, preservedSeaIceBlendWeight,
+                                                 sampleInOut.surfaceTemperatureKelvin, sampleInOut.opticalProperties,
+                                                 sampleInOut.layerStack);
     } else {
         elevationMetersInOut = editedSolidElevationMeters;
         sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);

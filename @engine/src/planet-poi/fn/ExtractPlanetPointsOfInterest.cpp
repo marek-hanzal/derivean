@@ -8,12 +8,36 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace derivean::engine::planetPointOfInterest {
+namespace {
+
+[[nodiscard]] double computeFiniteColumnSpan(std::span<const double> values) noexcept {
+    double minimumFinite = std::numeric_limits<double>::infinity();
+    double maximumFinite = -std::numeric_limits<double>::infinity();
+    bool foundFinite = false;
+    for (const double value : values) {
+        if (!std::isfinite(value)) {
+            continue;
+        }
+        minimumFinite = std::min(minimumFinite, value);
+        maximumFinite = std::max(maximumFinite, value);
+        foundFinite = true;
+    }
+    if (!foundFinite) {
+        return 0.0;
+    }
+    const double span = maximumFinite - minimumFinite;
+    return std::isfinite(span) ? span : 0.0;
+}
+
+} // namespace
 
 PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snapshot& snapshot,
                                                            std::uint64_t planetSeed,
@@ -112,11 +136,8 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                  summary.damage, 1.55, LandmarkNamingMetadata{});
     }
 
-    const auto [minTemperatureIterator, maxTemperatureIterator] =
-        std::ranges::minmax_element(columns->surfaceTemperatureKelvin);
-    const double temperatureSpanKelvin = *maxTemperatureIterator - *minTemperatureIterator;
-    const auto [minElevationIterator, maxElevationIterator] = std::ranges::minmax_element(columns->elevationMeters);
-    const double elevationSpanMeters = *maxElevationIterator - *minElevationIterator;
+    const double temperatureSpanKelvin = computeFiniteColumnSpan(columns->surfaceTemperatureKelvin);
+    const double elevationSpanMeters = computeFiniteColumnSpan(columns->elevationMeters);
 
     if (temperatureSpanKelvin > 5.0) {
         std::vector<detail::ScoredColumn> thermalCandidates;
