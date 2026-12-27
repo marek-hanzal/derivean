@@ -94,10 +94,11 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     .volcanicExsolutionPartitionFactor = 0.0,
 };
 
-// Felsic / granite: buoyant differentiated silicic upper continental crust (Christensen & Mooney 1995 upper granitic
-// basement 2,680 kg/m^3 vs global mean continental crust 2,830 kg/m^3; Rudnick & Gao 2003; Rapp & Watson 1995;
-// Gleason & Tullis 1995; Giordano, Russell & Dingwell 2008). High liquid melt viscosity (~1e6 Pa*s) forms steep
-// volcanic domes; low density lifts continents 4-6 km above basalt basins via Airy isostasy.
+// Felsic / continental crust: buoyant differentiated bulk continental crust using Christensen & Mooney (1995, JGR
+// 100(B6):9761-9788) global mean density 2,830 kg/m^3 (Rudnick & Gao 2003; Rapp & Watson 1995; Gleason & Tullis 1995;
+// Giordano, Russell & Dingwell 2008). High liquid melt viscosity (~1e6 Pa*s) forms steep volcanic domes; bulk crustal
+// density yields realistic Airy isostatic freeboard (~0.8-1.2 km cratonic shields above 4 km oceans, shallow submerged
+// 15-20 km continental shelves, and +5-6 km Tibetan-scale 55-65 km collisional orogens).
 inline constexpr MaterialEquationOfState felsicEquationOfState{
     .component = felsicComponent,
     .solidus = {.referenceTemperatureKelvin = 1120.0, .pressureScalePascals = 10.0e9, .exponent = 0.38},
@@ -108,7 +109,7 @@ inline constexpr MaterialEquationOfState felsicEquationOfState{
     // Bottinga 1986) matching mafic/ultramafic parents under zero-offset constant-energy differentiation.
     .specificHeatCapacityJoulesPerKilogramKelvin = 1250.0,
     .latentHeatOfFusionJoulesPerKilogram = 5.0e5,
-    .referenceDensityKilogramsPerCubicMeter = 2680.0,
+    .referenceDensityKilogramsPerCubicMeter = 2830.0,
     .referenceBulkModulusPascals = 55.0e9,
     .bulkModulusPressureDerivative = 4.0,
     .thermalExpansionCoefficientPerKelvin = 2.4e-5,

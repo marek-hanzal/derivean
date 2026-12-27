@@ -67,13 +67,15 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
         columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
                                             : 0.0;
 
+    const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
     if (preserveQuasiStaticFlexure) {
         // Sub-asthenospheric-relaxation interval (dt <= 1e-5 * tau_asthen ~ 18 days): integrate viscoelastic Maxwell
         // load relaxation over dt and preserve the committed zero-mean flexural deflection without biharmonic PCG
         // jitter or unphysical instantaneous flexural snapping (Cathles 1975; Watts 2001).
         return detail::evaluateQuasiStaticFlexuralRelaxationStep(
-            columns, priorCommittedFlexuralDeflectionMeters, durationSeconds, planetaryMeanSurfaceTemperatureKelvin,
-            totalSpatialSurfaceWaterMassKilograms, cellCount, chunkSize, chunkCount, workspace, workQueue);
+            columns, priorCommittedFlexuralDeflectionMeters, durationSeconds, midpointElapsedSeconds,
+            planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms, cellCount, chunkSize,
+            chunkCount, workspace, workQueue);
     }
 
     // Apply transient Bourdin-Francfort-Marigo AT1 phase-field smoothing (l_0 = 90 km) ONLY for flexural rigidity so
@@ -107,7 +109,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
                 const double elasticThickness = computeEffectiveElasticThicknessMeters(
-                    columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
+                    columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms,
+                    midpointElapsedSeconds);
                 workspace.elasticThicknessMeters[columnIndex] = elasticThickness;
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
 

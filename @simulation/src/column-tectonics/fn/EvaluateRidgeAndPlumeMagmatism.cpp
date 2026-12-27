@@ -6,6 +6,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -125,7 +126,9 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const double effectiveThreshold = lowerCrustEclogiteAnatexisBasaltThresholdMeters +
                                       eclogiteMaturityFraction * (subductionRecyclingBasaltThresholdMeters -
                                                                   lowerCrustEclogiteAnatexisBasaltThresholdMeters);
-    const double effectiveThermalLid = lithosphereThickness + columns.cratonicKeelThicknessMeters[cellIndex];
+    const auto lithosphereGeometry =
+        planetColumns::computeColumnLithosphereGeometry(columns, static_cast<std::uint32_t>(cellIndex));
+    const double effectiveThermalLid = lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double decompressionExcessMeters =
         (parameters.decompressionMeltRateFactor > 0.0 && lithosphereThickness > 1000.0)
             ? computeBuoyantDecompressionMeltExcessMeters(columns.mantleTemperatureKelvin[cellIndex],

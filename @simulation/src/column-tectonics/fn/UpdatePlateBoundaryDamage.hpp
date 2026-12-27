@@ -4,6 +4,7 @@
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "rheology/fn/MeltMobility.hpp"
@@ -65,14 +66,17 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 }
 
                 const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
-                const double keelThickness = columns.cratonicKeelThicknessMeters[cellIndex];
-                // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km)
-                // elevates the brittle root temperature so freshly accreted seafloor anneals into rigid oceanic plates,
-                // while intact early oceans (>= 24 km), mature slabs, and continental sutures keep exact zero boost.
-                // Baseline brittle root temperature tracks the conductive mid-lithosphere geotherm 0.5 * (T_surf + T_m)
-                // (~944 K on modern Earth 288 K / 1600 K), so hot 735 K Venusian crusts anneal rapidly (~0.2 Myr) while
-                // cold 100 K cryogenic crusts preserve ancient fractures over geological timescales.
-                const double thermalLidMeters = columns.lithosphereThicknessMeters[cellIndex] + keelThickness;
+                const auto lithosphereGeometry =
+                    planetColumns::computeColumnLithosphereGeometry(columns, static_cast<std::uint32_t>(cellIndex));
+                const double keelThickness = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
+                // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (unified thermal lid
+                // H_L < 24 km) elevates the brittle root temperature so freshly accreted seafloor anneals into rigid
+                // oceanic plates, while intact early oceans (>= 24 km), mature slabs, and continental sutures keep
+                // exact zero boost. Baseline brittle root temperature tracks the conductive mid-lithosphere geotherm
+                // 0.5 * (T_surf + T_m) (~944 K on modern Earth 288 K / 1600 K), so hot 735 K Venusian crusts anneal
+                // rapidly (~0.2 Myr) while cold 100 K cryogenic crusts preserve ancient fractures over geological
+                // timescales.
+                const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double hotRidgeFraction =
                     std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /
                                    hotRidgeAnnealingThermalLidTransitionWidthMeters,

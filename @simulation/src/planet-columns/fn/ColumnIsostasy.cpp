@@ -127,8 +127,11 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                 // keels neutralize negative conductive-lid thermal subsidence without artificially levitating
                 // continents.
                 const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-                const double lithosphereThickness =
-                    std::min(columns.lithosphereThicknessMeters[columnIndex], isostaticCompensationDepthMeters);
+                const double crustThickness =
+                    std::max(0.0, basaltThickness) + std::max(0.0, felsicThickness) + std::max(0.0, ironThickness);
+                const auto lithosphereGeometry = computeColumnLithosphereGeometryForCrustThickness(
+                    columns, static_cast<std::uint32_t>(columnIndex), crustThickness);
+                const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double coolingContrastKelvin =
                     std::max(0.0, mantleTemperature - columns.surfaceTemperatureKelvin[columnIndex]);
                 const double plumeThermalElevationMeters = mantleThermalExpansionCoefficientPerKelvin *
@@ -136,9 +139,7 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                                                            (mantleTemperature - referenceMantleTemperatureKelvin);
                 const double thermalLidSubsidenceMeters =
                     0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * lithosphereThickness;
-                const double crustThickness = std::max(0.0, basaltThickness) + std::max(0.0, felsicThickness);
-                const double effectiveKeelDepthMeters = computeEffectiveSubMohoKeelDepthMeters(
-                    columns.cratonicKeelThicknessMeters[columnIndex], lithosphereThickness, crustThickness);
+                const double effectiveKeelDepthMeters = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
                 const double rawKeelUpliftMeters = keelBuoyancyFactor * effectiveKeelDepthMeters;
                 const double netThermalLidSubsidenceMeters =
                     (thermalLidSubsidenceMeters > 0.0 && rawKeelUpliftMeters > 0.0)

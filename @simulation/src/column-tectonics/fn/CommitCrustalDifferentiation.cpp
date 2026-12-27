@@ -3,6 +3,7 @@
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 
@@ -116,10 +117,16 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         }
         const double maturityRatio = newFelsicMeters / cratonicKeelMaturityFelsicScaleMeters;
         const double maturityWeight = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
-        columns.cratonicKeelThicknessMeters[selfCell] =
-            std::min(maximumCratonicKeelThicknessMeters,
-                     columns.cratonicKeelThicknessMeters[selfCell] +
-                         cratonicKeelPerFelsicThicknessRatio * maturityWeight * addedFelsicMeters);
+        // Gate chemically depleted cratonic keel formation strictly on the hot Archean high-degree melting regime
+        // (Jordan 1978; Lee, Luffi & Chin 2011; smooth ramp across T_m in [1720 K, 1850 K]): modern cool Phanerozoic
+        // subduction arcs (~1600 K) remain thin deformable crust without growing Archean cratonic roots.
+        const double highDegreeMeltingTemperatureWeight = math::evaluateSmoothStep(
+            cratonicKeelFormationMinimumMantleTemperatureKelvin, cratonicKeelFormationFullMantleTemperatureKelvin,
+            columns.mantleTemperatureKelvin[selfCell]);
+        columns.cratonicKeelThicknessMeters[selfCell] = std::min(
+            maximumCratonicKeelThicknessMeters,
+            columns.cratonicKeelThicknessMeters[selfCell] + cratonicKeelPerFelsicThicknessRatio * maturityWeight *
+                                                                highDegreeMeltingTemperatureWeight * addedFelsicMeters);
     }
 
     // Deep-Moho lower-crustal anatexis and Archean TTG crystallize as plutonic batholiths at depth (0.0 volcanic cone

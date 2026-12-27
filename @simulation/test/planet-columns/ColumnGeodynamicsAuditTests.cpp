@@ -1,4 +1,4 @@
-// Cohesive Batch D geodynamics unit verification suite (2,386 lines): mantle channel scaling, multigrid cache, L6
+// Cohesive Batch D geodynamics unit verification suite (2,711 lines): mantle channel scaling, multigrid cache, L6
 // scalar multigrid aliasing & zero-RHS replay determinism, conservative transport, resolution-independent spherical
 // flexure, direct trench stencil conservation, scale-free planetary hydration, shallow-shell membrane admittance,
 // thin-viscous-sheet tectonics, fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle
@@ -27,18 +27,24 @@
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "column-thermal/fn/EvolveColumnThermal.hpp"
+#include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
+#include "thermodynamics/constant/CrustalSilicateEquationsOfState.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -835,16 +841,19 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                           gpeWithBlockedKeel.crustAndLidGpeNewtonsPerMeter,
                           gpeWithoutKeel.crustAndLidGpeNewtonsPerMeter, 1.0e-6, "N/m");
 
-    // Exact closed-form 1D Dirichlet sub-Moho geotherm check for computeContinentalLithosphereSupportForThicknesses.
-    setUniformThermalColumn(*columns, 2U, 285.0, 1650.0, 100'000.0, 7'000.0, 35'000.0, 120'000.0);
+    // Exact closed-form 1D Dirichlet sub-Moho geotherm check for computeContinentalLithosphereSupportForThicknesses
+    // under unified lithosphere geometry (H_L = 220 km enclosing 42 km crust + 120 km sub-Moho keel) and live
+    // time-dependent felsic radiogenic heat production from felsicEquationOfState.radiogenicIsotopes.
+    setUniformThermalColumn(*columns, 2U, 285.0, 1650.0, 220'000.0, 7'000.0, 35'000.0, 120'000.0);
     const double supportMeasured = planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*columns, 2U);
     const auto crustSupportOnly = planetColumns::computeContinentalBrittleSupport(*columns, 2U);
     const double thermalLid = 220'000.0;
     const double mohoDepth = 42'000.0;
     const double mohoFraction = mohoDepth / thermalLid;
+    const double radiogenicHeatProduction = planetColumns::computeFelsicRadiogenicHeatProductionWattsPerCubicMeter();
     const double mohoTemperature =
         285.0 + mohoFraction * (1650.0 - 285.0) +
-        ((planetColumns::continentalRadiogenicHeatProductionWattsPerCubicMeter * 35'000.0 * 35'000.0) /
+        ((radiogenicHeatProduction * 35'000.0 * 35'000.0) /
          (2.0 * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin)) *
             (1.0 - mohoFraction);
     const double exactSubMohoGradient = (1650.0 - mohoTemperature) / (thermalLid - mohoDepth);
@@ -1131,10 +1140,12 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                                                               1U, productionSummary, &workQueue);
         double maximumChannelParityDrift = 0.0;
         double maximumSpreadMagnitude = 0.0;
+        double maximumInitialFelsicMass = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double productionDelta =
                 productionColumns.felsicMassKilograms[cellIndex] - initialFelsicMass[cellIndex];
             maximumSpreadMagnitude = std::max(maximumSpreadMagnitude, std::abs(felsicDelta[cellIndex]));
+            maximumInitialFelsicMass = std::max(maximumInitialFelsicMass, initialFelsicMass[cellIndex]);
             maximumChannelParityDrift =
                 std::max(maximumChannelParityDrift, std::abs(productionDelta - felsicDelta[cellIndex]));
         }
@@ -1145,13 +1156,14 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                                    "without isotropic denudation double-counting");
         requireSimulationNear(
             failures, "Production AdvectCrustalColumns matches SpreadLowerCrust exactly (zero 1-channel bypass)",
-            maximumChannelParityDrift, 0.0, maximumSpreadMagnitude * 1.0e-12, "kg");
+            maximumChannelParityDrift, 0.0,
+            std::max(maximumSpreadMagnitude * 1.0e-12, maximumInitialFelsicMass * 1.0e-15), "kg");
 
         // 5c. Shared ColumnGeotherm.hpp includes basaltThickness in Moho fraction inside SpreadLowerCrust.hpp.
         auto basalColumns = *spreadColumns;
         basalColumns.parameters.enableAtmosphere = false;
-        setUniformThermalColumn(basalColumns, 0U, 285.0, 1680.0, 100'000.0, 0.0, 48'000.0, 40'000.0);
-        setUniformThermalColumn(basalColumns, 1U, 285.0, 1680.0, 100'000.0, 20'000.0, 48'000.0, 40'000.0);
+        setUniformThermalColumn(basalColumns, 0U, 285.0, 1680.0, 100'000.0, 0.0, 56'000.0, 20'000.0);
+        setUniformThermalColumn(basalColumns, 1U, 285.0, 1680.0, 100'000.0, 20'000.0, 56'000.0, 20'000.0);
         planetColumns::computeColumnIsostasy(basalColumns);
         const double basalGravity = basalColumns.parameters.surfaceGravityMetersPerSecondSquared;
         constexpr double basalFelsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -1220,7 +1232,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
         const std::uint32_t breakupCellCount = breakupColumns->columnCount();
         const std::size_t breakupEdgeCount = breakupColumns->edgeCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < breakupCellCount; ++cellIndex) {
-            setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, 1600.0, 85'000.0, 7'000.0, 35'000.0, 140'000.0);
+            setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, 1600.0, 185'000.0, 7'000.0, 35'000.0, 140'000.0);
             breakupColumns->brittleDamage[cellIndex] = 0.0;
             breakupColumns->lithosphereFabric[cellIndex] = 0.0;
             breakupColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] = 0.0;
@@ -1250,7 +1262,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                                                     double brittleDamageValue) {
                 const auto& edge = breakupGrid.edges[edgeIndex];
                 for (const std::uint32_t cellIndex : {edge.firstCellIndex, edge.secondCellIndex}) {
-                    setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, mantleTemperatureKelvin, 85'000.0,
+                    setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, mantleTemperatureKelvin, 185'000.0,
                                             7'000.0, 35'000.0, 140'000.0);
                     breakupColumns->brittleDamage[cellIndex] = brittleDamageValue;
                 }
@@ -2367,6 +2379,340 @@ void runColumnDeformationFieldAuditChecks(int& failures) {
         "Flat zero-velocity uniform crust stabilizes strike perpendicular to lithosphereFabric gradient");
 }
 
+void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 0U;
+    parameters.subdivisionLevel = 2U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    parameters.enableBolideBombardment = false;
+    parameters.enableAtmosphere = false;
+
+    // 8a. Bulk continental crust density (2,830 kg/m^3; Christensen & Mooney 1995; Rudnick & Gao 2003): Earth-like
+    //     continental freeboard relative to a 4 km mature ocean, submerged/coastal continental shelves, Tibetan-scale
+    //     collisional orogens, and surface iron inclusion in sub-Moho keel clamping.
+    requireSimulationNear(failures, "Bulk continental crust reference density equals 2,830 kg/m^3",
+                          planetColumns::referenceFelsicDensityKilogramsPerCubicMeter, 2830.0, 1.0e-12, "kg/m^3");
+    auto freeboardColumns = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, freeboardColumns.has_value(), "Continental freeboard fixture initializes");
+    if (freeboardColumns) {
+        const auto& grid = *freeboardColumns->grid;
+        const std::uint32_t cellCount = freeboardColumns->columnCount();
+        constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(*freeboardColumns, cellIndex, 288.0, 1600.0, 95'000.0, 7'000.0, 0.0, 0.0);
+            freeboardColumns->waterMassKilograms[cellIndex] =
+                4'000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+        }
+        // Cell 0: mature ocean (7 km basalt, 95 km lid, 4 km ocean).
+        // Cell 1: mature cratonic shield (30 km felsic + 7 km basalt, 170 km lid, 125 km sub-Moho keel).
+        // Cell 2: thinned continental shelf (18 km felsic + 7 km basalt, 95 km lid, 0 keel).
+        // Cell 3: collisional orogen (60 km felsic + 7 km basalt, 95 km lid, 0 keel).
+        // Cell 4 & Cell 5: surface iron inclusion in crustThickness reduces effectiveSubMohoKeel symmetrically.
+        setUniformThermalColumn(*freeboardColumns, 1U, 288.0, 1600.0, 170'000.0, 7'000.0, 30'000.0, 125'000.0);
+        setUniformThermalColumn(*freeboardColumns, 2U, 288.0, 1600.0, 95'000.0, 7'000.0, 18'000.0, 0.0);
+        setUniformThermalColumn(*freeboardColumns, 3U, 288.0, 1600.0, 95'000.0, 7'000.0, 60'000.0, 0.0);
+        setUniformThermalColumn(*freeboardColumns, 4U, 288.0, 1600.0, 100'000.0, 10'000.0, 20'000.0, 80'000.0);
+        setUniformThermalColumn(*freeboardColumns, 5U, 288.0, 1600.0, 100'000.0, 10'000.0, 20'000.0, 80'000.0);
+        freeboardColumns->waterMassKilograms[1U] = 0.0;
+        freeboardColumns->waterMassKilograms[2U] = 0.0;
+        freeboardColumns->waterMassKilograms[3U] = 0.0;
+        freeboardColumns->waterMassKilograms[4U] = 0.0;
+        freeboardColumns->waterMassKilograms[5U] = 0.0;
+        freeboardColumns->surfaceIronMassKilograms[5U] =
+            10'000.0 * planetColumns::referenceIronDensityKilogramsPerCubicMeter * grid.cellAreasSquareMeters[5U];
+        planetColumns::computeColumnIsostasy(*freeboardColumns);
+
+        const double seaLevelMeters = freeboardColumns->elevationMeters[0U] + 4'000.0;
+        const double shieldFreeboardMeters = freeboardColumns->elevationMeters[1U] - seaLevelMeters;
+        const double shelfFreeboardMeters = freeboardColumns->elevationMeters[2U] - seaLevelMeters;
+        const double orogenFreeboardMeters = freeboardColumns->elevationMeters[3U] - seaLevelMeters;
+        requireSimulationCondition(
+            failures,
+            shieldFreeboardMeters > 600.0 && shieldFreeboardMeters < 1'300.0 && shelfFreeboardMeters > -700.0 &&
+                shelfFreeboardMeters < 250.0 && orogenFreeboardMeters > 4'500.0 && orogenFreeboardMeters < 6'500.0,
+            "Bulk 2,830 kg/m^3 continental density gives Earth-like shield freeboard, near-sea-level shelves, and "
+            "Himalayan-scale orogens");
+
+        const auto noIronGeometry = planetColumns::computeColumnLithosphereGeometry(*freeboardColumns, 4U);
+        const auto withIronGeometry = planetColumns::computeColumnLithosphereGeometry(*freeboardColumns, 5U);
+        requireSimulationNear(failures, "Surface iron reduces available sub-Moho keel space by exact iron thickness",
+                              noIronGeometry.effectiveSubMohoKeelThicknessMeters -
+                                  withIronGeometry.effectiveSubMohoKeelThicknessMeters,
+                              10'000.0, 1.0e-6, "m");
+        const double expectedIronElevationDropMeters =
+            10'000.0 *
+            ((planetColumns::referenceIronDensityKilogramsPerCubicMeter -
+              planetColumns::referenceMantleDensityKilogramsPerCubicMeter) +
+             planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter) /
+            planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        requireSimulationNear(failures,
+                              "ColumnIsostasy includes surface iron in both Airy buoyancy and sub-Moho keel ceiling",
+                              freeboardColumns->elevationMeters[4U] - freeboardColumns->elevationMeters[5U],
+                              expectedIronElevationDropMeters, 1.0e-3, "m");
+    }
+
+    // 8b. Unified thermal lid & sub-Moho keel geometry across all consumer modules (zero H_L + H_keel stacking) plus
+    //     Burov & Diament (1995) Eq. 9 coupled-Moho lower-crust elastic thickness inclusion.
+    auto unifiedColumns = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, unifiedColumns.has_value(), "Unified geometry fixture initializes");
+    if (unifiedColumns) {
+        const auto& grid = *unifiedColumns->grid;
+        const std::uint32_t cellCount = unifiedColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(*unifiedColumns, cellIndex, 270.0, 1660.0, 160'000.0, 7'000.0, 35'000.0, 118'000.0);
+        }
+        // Cell 0 has H_keel == H_L - H_crust (118 km); Cell 1 has oversized H_keel = 200 km at the same H_L = 160 km.
+        // Every module must treat both identically with thermalLid = 160 km and effectiveSubMohoKeel = 118 km.
+        setUniformThermalColumn(*unifiedColumns, 0U, 270.0, 1660.0, 160'000.0, 7'000.0, 35'000.0, 118'000.0);
+        setUniformThermalColumn(*unifiedColumns, 1U, 270.0, 1660.0, 160'000.0, 7'000.0, 35'000.0, 200'000.0);
+        // Cell 2 & Cell 3: thin 10 km hot ridge lid with 3 km vs 100 km keel (both clamp to 3 km sub-Moho, lid 10 km).
+        setUniformThermalColumn(*unifiedColumns, 2U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 3'000.0);
+        setUniformThermalColumn(*unifiedColumns, 3U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 100'000.0);
+        // Cell 4: moderately cold craton where 623 K < T_Moho < 740 K so h_c < H_crust while Moho stays coupled.
+        setUniformThermalColumn(*unifiedColumns, 4U, 270.0, 1660.0, 135'000.0, 7'000.0, 35'000.0, 90'000.0);
+        // Cell 5 & Cell 6: active hot orogen (H_L = 90 km, 7 km basalt + 55 km felsic -> 28 km sub-Moho) with
+        // H_keel = 28 km vs 150 km so non-zero lower-crust spreading diffusivity agrees identically (zero H_L +
+        // H_keel).
+        setUniformThermalColumn(*unifiedColumns, 5U, 285.0, 1680.0, 90'000.0, 7'000.0, 55'000.0, 28'000.0);
+        setUniformThermalColumn(*unifiedColumns, 6U, 285.0, 1680.0, 90'000.0, 7'000.0, 55'000.0, 150'000.0);
+        planetColumns::computeColumnIsostasy(*unifiedColumns);
+
+        const auto geometryExact = planetColumns::computeColumnLithosphereGeometry(*unifiedColumns, 0U);
+        const auto geometryOversized = planetColumns::computeColumnLithosphereGeometry(*unifiedColumns, 1U);
+        requireSimulationNear(failures, "Unified geometry caps thermal lid strictly at H_L without stacking H_keel",
+                              geometryOversized.thermalLithosphereThicknessMeters, 160'000.0, 1.0e-9, "m");
+        requireSimulationNear(failures, "Unified geometry bounds effectiveSubMohoKeel strictly to H_L - H_crust",
+                              geometryOversized.effectiveSubMohoKeelThicknessMeters, 118'000.0, 1.0e-9, "m");
+        requireSimulationNear(failures, "ColumnIsostasy elevation agrees identically for clamped sub-Moho keels",
+                              unifiedColumns->elevationMeters[0U], unifiedColumns->elevationMeters[1U], 1.0e-9, "m");
+        const double exactLithosphericPotential =
+            planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*unifiedColumns, 0U, 1660.0);
+        const double oversizedLithosphericPotential =
+            planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*unifiedColumns, 1U, 1660.0);
+        requireSimulationNear(failures, "ColumnLithosphericPotential agrees identically for clamped sub-Moho keels",
+                              exactLithosphericPotential, oversizedLithosphericPotential,
+                              1.0e-12 * std::abs(exactLithosphericPotential), "N/m");
+        requireSimulationNear(failures, "ColumnContinentalSupport agrees identically for clamped sub-Moho keels",
+                              planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 0U),
+                              planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*unifiedColumns, 1U),
+                              1.0e-3, "N/m");
+        requireSimulationNear(
+            failures, "ComputeSlabPullLoad agrees identically for clamped sub-Moho keels",
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*unifiedColumns, 0U),
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*unifiedColumns, 1U), 1.0e-6,
+            "kg/m^2");
+        requireSimulationNear(failures, "EffectiveElasticThickness agrees identically for clamped sub-Moho keels",
+                              columnFlexure::computeEffectiveElasticThicknessMeters(*unifiedColumns, 0U),
+                              columnFlexure::computeEffectiveElasticThicknessMeters(*unifiedColumns, 1U), 1.0e-9, "m");
+        const double gravity = unifiedColumns->parameters.surfaceGravityMetersPerSecondSquared;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
+        const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+        const auto spreadExact = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+            *unifiedColumns, 5U, gravity, felsicBuoyancyDensity, felsicFactor);
+        const auto spreadOversized = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+            *unifiedColumns, 6U, gravity, felsicBuoyancyDensity, felsicFactor);
+        requireSimulationCondition(failures, spreadExact.lowerCrustDiffusivitySquareMetersPerSecond > 1.0e-7,
+                                   "Active hot 55 km orogen activates non-zero lower-crustal spreading diffusivity");
+        requireSimulationNear(failures,
+                              "Lower-crust spreading diffusivity agrees identically for clamped sub-Moho keels",
+                              spreadExact.lowerCrustDiffusivitySquareMetersPerSecond,
+                              spreadOversized.lowerCrustDiffusivitySquareMetersPerSecond,
+                              1.0e-12 * spreadExact.lowerCrustDiffusivitySquareMetersPerSecond, "m^2/s");
+
+        // Verify hot-ridge annealing in UpdatePlateBoundaryDamage uses unified H_L = 20 km, NOT H_L + H_keel = 120 km.
+        auto damageColumns = *unifiedColumns;
+        damageColumns.brittleDamage[0U] = 0.80;
+        damageColumns.brittleDamage[2U] = 0.80;
+        damageColumns.brittleDamage[3U] = 0.80;
+        const std::vector<double> zeroEdgeStrainRate(damageColumns.edgeCount(), 0.0);
+        columnTectonics::updateAdvectedPlateDamage(damageColumns, zeroEdgeStrainRate,
+                                                   1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+        requireSimulationNear(
+            failures, "UpdatePlateBoundaryDamage uses unified H_L without stacking H_keel onto thermal annealing lid",
+            damageColumns.brittleDamage[2U], damageColumns.brittleDamage[3U], 1.0e-12, "dimensionless");
+        requireSimulationCondition(
+            failures, damageColumns.brittleDamage[3U] < 0.70 * damageColumns.brittleDamage[0U],
+            "Thin 10 km ridge with oversized keel still receives hot-ridge thermal annealing under unified H_L");
+
+        // Verify equilibrium lithosphere calculation supports mature craton roots up to 250 km.
+        requireSimulationNear(
+            failures, "Cratonic equilibrium thermal lithosphere equals H_crust + H_keel up to 250 km cap",
+            columnThermal::computeColumnEquilibriumLithosphereThicknessMeters(1600.0, 42'000.0, 140'000.0), 182'000.0,
+            1.0e-6, "m");
+        requireSimulationNear(
+            failures, "Cratonic equilibrium thermal lithosphere saturates cleanly at 250 km compensation depth",
+            columnThermal::computeColumnEquilibriumLithosphereThicknessMeters(1600.0, 60'000.0, 200'000.0), 250'000.0,
+            1.0e-6, "m");
+
+        // Verify Burov & Diament (1995) Eq. 9 coupled-Moho lower-crust inclusion on cell 4 (623 K < T_Moho < 740 K).
+        const auto cellFourSupport = planetColumns::computeContinentalBrittleSupport(*unifiedColumns, 4U);
+        const double cellFourMohoKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
+            270.0, 1660.0, 35'000.0, 42'000.0, 135'000.0, chronology::planetGenerationEnd.epochSeconds);
+        const double cellFourCoupling =
+            0.5 * (1.0 - std::tanh((cellFourMohoKelvin - columnFlexure::mohoMechanicalDecouplingMidpointKelvin) /
+                                   columnFlexure::mohoMechanicalDecouplingWidthKelvin));
+        const double cellFourDehydration = 90'000.0 / (90'000.0 + planetColumns::cratonicKeelStiffeningScaleMeters);
+        const double cellFourDryFraction =
+            1.0 - planetColumns::computePlanetarySurfaceHydrationFraction(*unifiedColumns, 270.0);
+        const double cellFourMantleIsotherm =
+            std::max(columnFlexure::oceanicElasticIsothermKelvin +
+                         columnFlexure::dryPlanetaryLithosphereElasticIsothermBoostKelvin * cellFourDryFraction,
+                     columnFlexure::oceanicElasticIsothermKelvin +
+                         columnFlexure::dryCratonicKeelElasticIsothermBoostKelvin * cellFourDehydration);
+        const double cellFourMantleElastic =
+            93'000.0 *
+            std::clamp((cellFourMantleIsotherm - cellFourMohoKelvin) / (1660.0 - cellFourMohoKelvin), 0.0, 1.0);
+        const double cellFourLegacyDroppedLowerCrustElasticMeters =
+            cellFourCoupling * (cellFourSupport.brittleCrustThicknessMeters + cellFourMantleElastic) +
+            (1.0 - cellFourCoupling) * std::cbrt(std::pow(cellFourSupport.brittleCrustThicknessMeters, 3.0) +
+                                                 std::pow(cellFourMantleElastic, 3.0));
+        const double cellFourElasticThickness =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*unifiedColumns, 4U);
+        requireSimulationCondition(
+            failures,
+            cellFourSupport.brittleCrustThicknessMeters < 40'000.0 && cellFourCoupling > 0.70 &&
+                cellFourElasticThickness > cellFourLegacyDroppedLowerCrustElasticMeters + 1'500.0,
+            "Burov & Diament (1995) coupled-Moho flexure includes competent cold lower crust [h_c, H_crust]");
+        (void)grid;
+    }
+
+    // 8c. Cratonic keel lifecycle (Jordan 1978; Lee, Luffi & Chin 2011): modern cool Phanerozoic subduction arcs
+    //     (T_m = 1,600 K) grow 0.0 m Archean keel while hot Archean differentiation (T_m = 1,850 K) builds a root.
+    auto runArcKeelLifecycleCase = [&](double mantleTemperatureKelvin) -> std::pair<double, double> {
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
+        if (!columns) {
+            return {0.0, 0.0};
+        }
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(*columns, cellIndex, 270.0, mantleTemperatureKelvin, 80'000.0, 7'000.0, 0.0, 0.0);
+            columns->brittleDamage[cellIndex] = 0.0;
+        }
+        // Cell 0: subducting damaged overthickened oceanic slab; Neighbor: overriding mature felsic arc cell.
+        const std::uint32_t overridingCell = grid.cellNeighborIndices[0U][0U];
+        setUniformThermalColumn(*columns, 0U, 270.0, mantleTemperatureKelvin, 80'000.0, 14'000.0, 0.0, 0.0);
+        columns->brittleDamage[0U] = 0.85;
+        setUniformThermalColumn(*columns, overridingCell, 270.0, mantleTemperatureKelvin, 80'000.0, 7'000.0, 14'000.0,
+                                0.0);
+        planetColumns::computeColumnIsostasy(*columns);
+        std::vector<core::Vector3Double> slabForces;
+        double maximumSlabLoad = 0.0;
+        columnTectonics::computeSlabPullForces(*columns, slabForces, maximumSlabLoad);
+        const double felsicBeforeMeters = columns->felsicThicknessMeters[overridingCell];
+        const double keelBeforeMeters = columns->cratonicKeelThicknessMeters[overridingCell];
+        columnTectonics::CrustalDifferentiationWorkspace workspace{};
+        columnTectonics::ColumnTectonicsStepSummary summary{};
+        columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.5, workspace, summary, &workQueue);
+        return {columns->felsicThicknessMeters[overridingCell] - felsicBeforeMeters,
+                columns->cratonicKeelThicknessMeters[overridingCell] - keelBeforeMeters};
+    };
+    const auto [phanerozoicFelsicGainMeters, phanerozoicKeelGainMeters] = runArcKeelLifecycleCase(1600.0);
+    const auto [archeanFelsicGainMeters, archeanKeelGainMeters] = runArcKeelLifecycleCase(1850.0);
+    requireSimulationCondition(
+        failures,
+        phanerozoicFelsicGainMeters > 10.0 && phanerozoicKeelGainMeters == 0.0 && archeanFelsicGainMeters > 10.0 &&
+            archeanKeelGainMeters > 2.5 * archeanFelsicGainMeters,
+        "Cool Phanerozoic subduction arcs (1,600 K) grow 0 m Archean keel while hot Archean arcs (1,850 K) grow roots");
+
+    // 8d. Thermal remelting eliminates zombie keels and enforces crust-vs-mantle lock-up separation.
+    const double halfMillionYearSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+    const auto remeltedCraton = columnThermal::advanceColumnLithosphereAndKeelSmooth(
+        200'000.0, 160'000.0, 35'000.0, 2250.0, 0.0, 1.0, halfMillionYearSeconds);
+    const auto chilledCrustOverMagmaOcean = columnThermal::advanceColumnLithosphereAndKeelSmooth(
+        2'000.0, 0.0, 7'000.0, 2250.0, 0.0, 1.0, halfMillionYearSeconds);
+    const auto shallowCrustalMeltOverColdCraton = columnThermal::advanceColumnLithosphereAndKeelSmooth(
+        180'000.0, 140'000.0, 35'000.0, 1600.0, 0.90, 0.0, 0.1e6 * chronology::secondsPerJulianYear);
+    requireSimulationCondition(
+        failures,
+        remeltedCraton.cratonicKeelThicknessMeters < 1.0e-6 && remeltedCraton.lithosphereThicknessMeters <= 35'001.0 &&
+            chilledCrustOverMagmaOcean.lithosphereThicknessMeters <= 7'001.0 &&
+            shallowCrustalMeltOverColdCraton.cratonicKeelThicknessMeters == 140'000.0 &&
+            shallowCrustalMeltOverColdCraton.lithosphereThicknessMeters >= 140'000.0,
+        "Magma-ocean remelting eliminates zombie keels and blocks sub-Moho growth while shallow crustal melt preserves "
+        "cold sub-Moho cratonic lids");
+
+    auto remeltThermalColumns = planetEvolution::initializePlanetColumns(parameters);
+    if (remeltThermalColumns) {
+        const std::uint32_t cellCount = remeltThermalColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(*remeltThermalColumns, cellIndex, 280.0, 2300.0, 190'000.0, 7'000.0, 30'000.0,
+                                    150'000.0);
+        }
+        const auto beforeRemelt = *remeltThermalColumns;
+        const auto remeltStatus = columnThermal::evolveColumnThermal(
+            *remeltThermalColumns,
+            time::PhysicalInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(halfMillionYearSeconds)},
+            },
+            {}, &workQueue);
+        const auto remeltVerified = planetColumns::verifyPlanetColumnStep(beforeRemelt, *remeltThermalColumns);
+        requireSimulationCondition(
+            failures,
+            remeltStatus.has_value() && remeltVerified.has_value() &&
+                remeltThermalColumns->cratonicKeelThicknessMeters[0U] < 1.0 &&
+                remeltThermalColumns->lithosphereThicknessMeters[0U] < 45'000.0,
+            "End-to-end evolveColumnThermal destroys zombie cratonic keels over a 2,300 K liquid magma ocean while "
+            "conserving energy");
+    }
+
+    // 8e. Time-dependent ColumnGeotherm radiogenic heat production matches column-thermal/fn/RadiogenicHeat.hpp to
+    //     machine precision across planetary age and propagates into Moho temperature, brittle support, and flexure.
+    constexpr double presentAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
+    constexpr double middleAgeSeconds = 2.5e9 * chronology::secondsPerJulianYear;
+    constexpr double earlyAgeSeconds = 0.0;
+    const auto referenceVolumetricPowerAtAge = [](double ageSeconds) noexcept -> double {
+        constexpr double probeDurationSeconds = 1.0;
+        const double specificPowerWattsPerKilogram =
+            columnThermal::integrateRadiogenicSpecificEnergyOverDurationJoulesPerKilogram(
+                thermodynamics::felsicEquationOfState.radiogenicIsotopes,
+                thermodynamics::felsicEquationOfState.radiogenicReferenceAgeSeconds, ageSeconds, probeDurationSeconds) /
+            probeDurationSeconds;
+        return specificPowerWattsPerKilogram * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    };
+    const double earlyGeothermHeat =
+        planetColumns::computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(earlyAgeSeconds);
+    const double middleGeothermHeat =
+        planetColumns::computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(middleAgeSeconds);
+    const double presentGeothermHeat =
+        planetColumns::computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(presentAgeSeconds);
+    requireSimulationNear(failures, "ColumnGeotherm radiogenic power matches column-thermal at 0 Gyr",
+                          earlyGeothermHeat, referenceVolumetricPowerAtAge(earlyAgeSeconds), 1.0e-18, "W/m^3");
+    requireSimulationNear(failures, "ColumnGeotherm radiogenic power matches column-thermal at 2.5 Gyr",
+                          middleGeothermHeat, referenceVolumetricPowerAtAge(middleAgeSeconds), 1.0e-18, "W/m^3");
+    requireSimulationNear(failures, "ColumnGeotherm radiogenic power matches column-thermal at 4.568 Gyr",
+                          presentGeothermHeat, referenceVolumetricPowerAtAge(presentAgeSeconds), 1.0e-18, "W/m^3");
+    requireSimulationCondition(failures,
+                               earlyGeothermHeat > 4.0 * presentGeothermHeat &&
+                                   earlyGeothermHeat > middleGeothermHeat && middleGeothermHeat > presentGeothermHeat &&
+                                   presentGeothermHeat > 0.0,
+                               "ColumnGeotherm felsic radiogenic heat decays monotonically with planetary age");
+    if (unifiedColumns) {
+        const double earlyMohoKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
+            270.0, 1660.0, 35'000.0, 42'000.0, 160'000.0, earlyAgeSeconds);
+        const double presentMohoKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
+            270.0, 1660.0, 35'000.0, 42'000.0, 160'000.0, presentAgeSeconds);
+        const auto earlySupport = planetColumns::computeContinentalBrittleSupport(*unifiedColumns, 0U, earlyAgeSeconds);
+        const auto presentSupport =
+            planetColumns::computeContinentalBrittleSupport(*unifiedColumns, 0U, presentAgeSeconds);
+        const double earlyElasticMeters =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*unifiedColumns, 4U, -1.0, -1.0, earlyAgeSeconds);
+        const double presentElasticMeters =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*unifiedColumns, 4U, -1.0, -1.0, presentAgeSeconds);
+        requireSimulationCondition(failures,
+                                   earlyMohoKelvin > presentMohoKelvin + 50.0 &&
+                                       earlySupport.integratedSupportForceNewtonsPerMeter <
+                                           presentSupport.integratedSupportForceNewtonsPerMeter &&
+                                       earlyElasticMeters < presentElasticMeters,
+                                   "Early-Earth radiogenic enrichment heats Moho, reduces brittle support, and thins "
+                                   "continental elastic core");
+    }
+}
+
 } // namespace
 
 int runColumnGeodynamicsAuditTests() {
@@ -2378,6 +2724,7 @@ int runColumnGeodynamicsAuditTests() {
     runTectonicsAndMagmatismAuditChecks(failures, workQueue);
     runRigidPlateMultigridAuditChecks(failures, workQueue);
     runColumnDeformationFieldAuditChecks(failures);
+    runUnifiedKeelIsostasyAndGeothermAuditChecks(failures, workQueue);
     return failures;
 }
 

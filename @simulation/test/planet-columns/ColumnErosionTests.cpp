@@ -259,9 +259,10 @@ void checkResolutionInvarianceAndDeltaDeposition(int& failures) {
         }
         auto columns = std::move(*built);
         const std::uint32_t cellCount = columns.columnCount();
-        // Build a single isolated conical plateau step centered on cell 0 with identical peak drop across L4 and L5.
+        // Build a single isolated conical plateau step centered on cell 0 with identical ~2.0 km peak drop across L4
+        // and L5 at bulk continental density 2,830 kg/m^3.
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            setColumnCrustMassAndTemperature(columns, cellIndex, 7'000.0, cellIndex == 0U ? 30'000.0 : 20'000.0, 0.0,
+            setColumnCrustMassAndTemperature(columns, cellIndex, 7'000.0, cellIndex == 0U ? 34'000.0 : 20'000.0, 0.0,
                                              450.0, 290.0);
             columns.waterMassKilograms[cellIndex] = 0.0;
             columns.brittleDamage[cellIndex] = 0.0;

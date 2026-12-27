@@ -3,6 +3,7 @@
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -33,7 +34,8 @@ namespace derivean::simulation::columnTectonics {
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
-    const double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
+    const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
+    const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double coolingContrast =
         std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
     const double thermalExcessLoad =
@@ -55,17 +57,11 @@ namespace derivean::simulation::columnTectonics {
         eclogitizedBasaltThickness;
     const double felsicBuoyancy = (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
                                   columns.felsicThicknessMeters[columnIndex];
-    const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
-    double ironExcessLoad = 0.0;
-    if (surfaceIronMass > 0.0) {
-        const double area = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
-        const double ironThickness =
-            surfaceIronMass / (planetColumns::referenceIronDensityKilogramsPerCubicMeter * area);
-        ironExcessLoad =
-            std::max(0.0, planetColumns::referenceIronDensityKilogramsPerCubicMeter - mantleDensity) * ironThickness;
-    }
+    const double ironThickness = planetColumns::computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+    const double ironExcessLoad =
+        std::max(0.0, planetColumns::referenceIronDensityKilogramsPerCubicMeter - mantleDensity) * ironThickness;
     const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
-                                columns.cratonicKeelThicknessMeters[columnIndex];
+                                lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
     return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad + ironExcessLoad - basaltBuoyancy - felsicBuoyancy -
                              keelBuoyancy);
 }

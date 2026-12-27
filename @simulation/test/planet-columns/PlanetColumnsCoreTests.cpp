@@ -767,25 +767,34 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         failures, coldCratonViscosity > 1.0e23 && hotOrogenViscosity < 1.0e20,
         "Moho Arrhenius rheology keeps cold cratonic margins sharp while relaxing hot thickened orogens");
 
-    // 4. Jordan (1978) isopycnic cratonic keel compensation: a 35 km felsic + 140 km keel continent cancels oceanic
-    // thermal subsidence and stands > 5.5 km above mature 7 km oceanic crust at the same thermal lithosphere depth.
+    // 4. Jordan (1978) isopycnic cratonic keel compensation: a mature 35 km felsic + 140 km sub-Moho keel craton
+    //    (unified thermal lid H_L = 175 km) compensates thermal subsidence by ~1.27 km relative to a keel-free 175 km
+    //    lid and stands realistically above mature 7 km oceanic crust (H_L = 95 km) at bulk density 2,830 kg/m^3.
     auto isopycnicTest = planetEvolution::initializePlanetColumns(parameters);
     if (isopycnicTest) {
         const double area = isopycnicTest->grid->cellAreasSquareMeters[0U];
         for (std::uint32_t cell = 0U; cell < isopycnicTest->columnCount(); ++cell) {
             isopycnicTest->surfaceTemperatureKelvin[cell] = 260.0;
             isopycnicTest->mantleTemperatureKelvin[cell] = 1660.0;
-            isopycnicTest->lithosphereThicknessMeters[cell] = 70'000.0;
+            isopycnicTest->lithosphereThicknessMeters[cell] = 95'000.0;
         }
+        isopycnicTest->lithosphereThicknessMeters[0U] = 175'000.0;
         isopycnicTest->basaltMassKilograms[0U] = 0.0;
         isopycnicTest->felsicMassKilograms[0U] =
             35'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] = 0.0;
+        planetColumns::computeColumnIsostasy(*isopycnicTest);
+        const double keelFreeStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
         isopycnicTest->cratonicKeelThicknessMeters[0U] =
             columnTectonics::cratonicKeelPerFelsicThicknessRatio * 35'000.0;
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         const double shelfStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
-        requireSimulationCondition(failures, shelfStepMeters > 5500.0 && shelfStepMeters < 8000.0,
-                                   "Jordan (1978) cratonic keel produces > 5.5 km sharp ocean-to-continent step");
+        const double keelCompensationMeters = shelfStepMeters - keelFreeStepMeters;
+        requireSimulationCondition(failures,
+                                   shelfStepMeters > 3500.0 && shelfStepMeters < 4500.0 &&
+                                       keelCompensationMeters > 1200.0 && keelCompensationMeters < 1350.0,
+                                   "Jordan (1978) cratonic keel lifts 175 km craton by ~1.27 km and produces realistic "
+                                   "3.5-4.5 km dry ocean-to-continent step");
 
         // 5. Gurnis (1988) / Coltice et al. (2007) continental thermal blanketing: placing a 35 km felsic continent
         // over uniform mantle warms its underlying upper mantle while strictly conserving global mantle energy.
@@ -1177,6 +1186,9 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                     7'000.0 * basaltDensity * monotonicGrid.cellAreasSquareMeters[cell];
                 monotonicColumns->felsicMassKilograms[cell] = 0.0;
                 monotonicColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+                monotonicColumns->mantleInternalEnergyJoules[cell] =
+                    monotonicColumns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1660.0;
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, cell);
                 monotonicColumns->mantleTemperatureKelvin[cell] = 1660.0;
                 monotonicColumns->surfaceLiquidFraction[cell] = 0.0;
@@ -1398,10 +1410,10 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
         sphereColumns->cratonicKeelThicknessMeters[cell] = keelMeters;
         sphereColumns->brittleDamage[cell] = 0.0;
     };
-    setColumnState(0U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 0.0);        // Young ridge
-    setColumnState(1U, 270.0, 1660.0, 95'000.0, 7'000.0, 0.0, 0.0);        // Mature ocean
-    setColumnState(2U, 270.0, 1660.0, 55'000.0, 0.0, 55'000.0, 0.0);       // Hot thickened orogen
-    setColumnState(3U, 270.0, 1660.0, 95'000.0, 0.0, 35'000.0, 160'000.0); // Cold cratonic shield
+    setColumnState(0U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 0.0);         // Young ridge
+    setColumnState(1U, 270.0, 1660.0, 95'000.0, 7'000.0, 0.0, 0.0);         // Mature ocean
+    setColumnState(2U, 270.0, 1660.0, 55'000.0, 0.0, 55'000.0, 0.0);        // Hot thickened orogen
+    setColumnState(3U, 270.0, 1660.0, 195'000.0, 0.0, 35'000.0, 160'000.0); // Cold cratonic shield (unified H_L)
     const double ridgeElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 0U);
     const double oceanElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 1U);
     const double orogenElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 2U);
@@ -1442,7 +1454,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
         flexureColumns->surfaceTemperatureKelvin[cell] = 270.0;
         flexureColumns->mantleTemperatureKelvin[cell] = 1660.0;
         flexureColumns->surfaceLiquidFraction[cell] = 0.0;
-        flexureColumns->lithosphereThicknessMeters[cell] = 95'000.0;
+        flexureColumns->lithosphereThicknessMeters[cell] = 190'000.0;
         flexureColumns->cratonicKeelThicknessMeters[cell] = 140'000.0;
         flexureColumns->basaltMassKilograms[cell] = 0.0;
         flexureColumns->felsicMassKilograms[cell] = felsicThickness * felsicDensity * area;
@@ -2849,8 +2861,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     requireSimulationNear(failures, "L4 vs L3 resolution-independent fault-slip damage growth", damageLevelFour,
                           damageLevelThree, 1.0e-12 * damageLevelThree, "");
 
-    // 8. Unified Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (F2): a mature 150 km
-    //    cratonic keel reduces 1D mantle-to-crust basal heat flux while strictly conserving total energy.
+    // 8. Unified Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid:
+    //    - A mature cratonic thermal lid (H_L = 200 km containing a 150 km sub-Moho keel) reduces 1D mantle-to-crust
+    //      basal heat flux relative to oceanic lithosphere (H_L = 80 km) while strictly conserving total energy.
+    //    - Starting from H_L = 80 km with a 150 km chemically depleted keel, the thermal solver grows H_L strictly
+    //      thicker than the keel-free oceanic column toward H_crust + H_keel.
     auto cratonThermal = planetEvolution::initializePlanetColumns(uniformParameters);
     if (cratonThermal) {
         const std::uint32_t cellCount = cratonThermal->columnCount();
@@ -2869,7 +2884,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 cratonThermal->mantleMassKilograms[cellIndex] *
                 planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
         }
+        cratonThermal->lithosphereThicknessMeters[0U] = 200'000.0;
         cratonThermal->cratonicKeelThicknessMeters[0U] = 150'000.0;
+        cratonThermal->cratonicKeelThicknessMeters[2U] = 150'000.0;
         const auto beforeThermal = *cratonThermal;
         const auto thermalStatus = columnThermal::evolveColumnThermal(
             *cratonThermal,
@@ -2886,8 +2903,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         requireSimulationCondition(
             failures,
             cratonThermal->basalHeatFluxWattsPerSquareMeter[0U] <
-                0.55 * cratonThermal->basalHeatFluxWattsPerSquareMeter[1U],
-            "150 km cratonic keel insulates mantle-to-crust basal heat flux in 1D column thermal solver");
+                    0.55 * cratonThermal->basalHeatFluxWattsPerSquareMeter[1U] &&
+                cratonThermal->lithosphereThicknessMeters[2U] > cratonThermal->lithosphereThicknessMeters[1U] + 100.0,
+            "Unified cratonic thermal lid insulates basal heat flux and grows above the oceanic asymptote");
     }
 
     // 9. L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 GPE stabilization across a steep damaged
@@ -2911,7 +2929,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->mantleTemperatureKelvin[cellIndex] = 1620.0;
             columns->crustTemperatureKelvin[cellIndex] = 550.0;
             columns->surfaceLiquidFraction[cellIndex] = 0.0;
-            columns->lithosphereThicknessMeters[cellIndex] = 65'000.0;
+            columns->lithosphereThicknessMeters[cellIndex] = insideArc ? 145'000.0 : 65'000.0;
             columns->basaltThicknessMeters[cellIndex] = 7'000.0;
             columns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
             columns->felsicThicknessMeters[cellIndex] = insideArc ? 45'000.0 : 0.0;

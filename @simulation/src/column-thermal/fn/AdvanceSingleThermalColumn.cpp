@@ -6,6 +6,7 @@
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -68,11 +69,13 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     const double radiogenicCrust = std::min(rawCrustRadiogenic, totalSilicateRadiogenic);
     const double radiogenicMantle = std::max(0.0, totalSilicateRadiogenic - radiogenicCrust);
 
-    // Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (H_L + H_keel, consistent with
-    // EffectiveElasticThickness.hpp and SpreadLowerCrust.hpp): thick depleted harzburgite roots insulate sub-cratonic
-    // mantle while shallow crustal radiogenic heat conducts freely to the radiating surface.
-    const double thermalConductionLidMeters =
-        columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex];
+    // Unified total thermal lithosphere lid H_L (ColumnLithosphereGeometry.hpp; no H_L + H_keel stacking): mature
+    // cratonic keels stabilize a thicker equilibrium H_L up to 250 km so 1D conduction, isostasy, GPE, flexure, and
+    // spreading share one exact thermal lid thickness.
+    const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
+        columns, columnIndex, bulk.totalThicknessMeters);
+    const double thermalConductionLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters,
+                                                       planetColumns::minimumLithosphereThicknessMeters);
 
     const ImplicitTwoNodeParameters solverParameters{
         .areaSquareMeters = areaSquareMeters,
@@ -111,19 +114,23 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         (solved.radiatedEnergyJoules - solved.solarEnergyJoules - solved.lateralHeatEnergyJoules) * inverseAreaDuration;
     columns.basalHeatFluxWattsPerSquareMeter[columnIndex] = solved.mantleToCrustEnergyJoules * inverseAreaDuration;
 
-    const double mobility = solved.endMeltMobility;
-    const double equilibriumThickness = computeEquilibriumLithosphereThicknessMeters(solved.mantleTemperatureKelvin);
-    columns.lithosphereThicknessMeters[columnIndex] = advanceLithosphereThicknessMetersSmoothWithMobility(
-        columns.lithosphereThicknessMeters[columnIndex], equilibriumThickness, mobility, substep.durationSeconds);
+    const double crustMeltMobility = solved.endMeltMobility;
+    const ColumnLithosphereThermalUpdate lithosphereUpdate = advanceColumnLithosphereAndKeelSmooth(
+        columns.lithosphereThicknessMeters[columnIndex], columns.cratonicKeelThicknessMeters[columnIndex],
+        bulk.totalThicknessMeters, solved.mantleTemperatureKelvin, solved.liquidFraction,
+        solved.endMantleLiquidFraction, substep.durationSeconds);
+    columns.lithosphereThicknessMeters[columnIndex] = lithosphereUpdate.lithosphereThicknessMeters;
+    columns.cratonicKeelThicknessMeters[columnIndex] = lithosphereUpdate.cratonicKeelThicknessMeters;
 
     // Exact phi_1 exponential integrator for dA/dt = (1 - m) - (m / tau) * A so crust age stays strictly dt-invariant
     // across partial-melt mobility regimes while collapsing smoothly to A += dt (solid) and A *= exp(-dt/tau) (molten).
-    const double erosionRatePerSecond = mobility / moltenLithosphereErosionTimescaleSeconds;
+    const double erosionRatePerSecond = crustMeltMobility / moltenLithosphereErosionTimescaleSeconds;
     const double erosionOpticalDepth = erosionRatePerSecond * substep.durationSeconds;
     const double ageRetention = std::exp(-erosionOpticalDepth);
-    const double ageIncrement = erosionOpticalDepth <= 1.0e-8
-                                    ? ((1.0 - mobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))
-                                    : ((1.0 - mobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
+    const double ageIncrement =
+        erosionOpticalDepth <= 1.0e-8
+            ? ((1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))
+            : ((1.0 - crustMeltMobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
     columns.crustAgeSeconds[columnIndex] = columns.crustAgeSeconds[columnIndex] * ageRetention + ageIncrement;
 
     const double postSubstepBareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(

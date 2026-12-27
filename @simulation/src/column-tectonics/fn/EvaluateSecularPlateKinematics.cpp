@@ -196,7 +196,8 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
                                             std::size_t edgeChunkSize, std::size_t edgeChunkCount, bool refreshIsostasy,
                                             ColumnTectonicsStepScratch& scratch, ColumnTectonicsStepSummary& summary,
                                             core::WorkQueue* workQueue,
-                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
+                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+                                            double elapsedSeconds) {
     const std::uint32_t cellCount = columns.columnCount();
     summary.maximumSlabPullLoadKilogramsPerSquareMeter = recomputeColumnSlabPullBuoyancyLoads(columns, workQueue);
     evaluateCommittedSecularPlateKinematics(columns, scratch.velocityOutput, workQueue);
@@ -213,9 +214,9 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
     const std::uint32_t substepCount =
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps += substepCount;
-    advectAndDifferentiateCrustalColumns(columns, scratch.velocityOutput.edgeNormalVelocityMetersPerSecond,
-                                         durationSeconds, substepCount, summary, workQueue,
-                                         scratch.velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut);
+    advectAndDifferentiateCrustalColumns(
+        columns, scratch.velocityOutput.edgeNormalVelocityMetersPerSecond, durationSeconds, substepCount, summary,
+        workQueue, scratch.velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds);
     synchronizeAdvectedEdgeDamage(columns, compactGeometry, edgeChunkSize, edgeChunkCount, scratch, summary, workQueue);
     if (refreshIsostasy) {
         planetColumns::computeColumnIsostasy(columns, workQueue);

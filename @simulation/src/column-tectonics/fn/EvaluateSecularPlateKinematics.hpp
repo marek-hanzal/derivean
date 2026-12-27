@@ -4,6 +4,7 @@
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-tectonics/schema/ColumnTectonicsStepScratch.hpp"
 #include "column-tectonics/schema/PlateVelocitySolveOutput.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -29,6 +30,7 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
                                             std::size_t edgeChunkSize, std::size_t edgeChunkCount, bool refreshIsostasy,
                                             ColumnTectonicsStepScratch& scratch, ColumnTectonicsStepSummary& summary,
                                             core::WorkQueue* workQueue,
-                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut);
+                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+                                            double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics::detail

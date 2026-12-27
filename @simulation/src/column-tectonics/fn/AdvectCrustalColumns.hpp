@@ -13,6 +13,7 @@
 #include "column-tectonics/schema/EdgeRawTransferPacket.hpp"
 #include "column-tectonics/schema/PreparedAdvectionEdge.hpp"
 #include "column-tectonics/schema/PreparedCommitEdge.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -24,20 +25,19 @@ namespace derivean::simulation::columnTectonics {
 // Parallel strictly conservative CFL-substepped second-order unstructured TVD MUSCL (Darwish & Moukalled 2003; van Leer
 // 1977 MC / Roe 1986 Superbee) finite-volume crustal transport, Bird (1991) lower-crustal felsic spreading, and sparse
 // per-substep ridge/subduction differentiation. Bitwise 1T == NT identical with exact mass/energy conservation.
-void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColumns& columns,
-                                                       std::span<const double> edgeNormalVelocityMetersPerSecond,
-                                                       double durationSeconds, std::uint32_t substepCount,
-                                                       ColumnTectonicsStepSummary& summary,
-                                                       CrustalAdvectionWorkspace& workspace,
-                                                       core::WorkQueue* workQueue = nullptr,
-                                                       std::span<const double> edgeRiftOpeningFactor = {},
-                                                       ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
+void advectAndDifferentiateCrustalColumnsWithWorkspace(
+    planetColumns::PlanetColumns& columns, std::span<const double> edgeNormalVelocityMetersPerSecond,
+    double durationSeconds, std::uint32_t substepCount, ColumnTectonicsStepSummary& summary,
+    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
+    std::span<const double> edgeRiftOpeningFactor = {}, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           std::span<const double> edgeNormalVelocityMetersPerSecond,
                                           double durationSeconds, std::uint32_t substepCount,
                                           ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue = nullptr,
                                           std::span<const double> edgeRiftOpeningFactor = {},
-                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
+                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
+                                          double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics

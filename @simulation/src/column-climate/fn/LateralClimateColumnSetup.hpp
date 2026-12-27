@@ -10,6 +10,7 @@
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -135,8 +136,9 @@ inline void prepareLateralClimateColumnParameters(
                     basaltFraction * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
                     felsicFraction * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin +
                     ironFraction * thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin;
-                const double thermalLidMeters =
-                    columns.lithosphereThicknessMeters[index] + columns.cratonicKeelThicknessMeters[index];
+                const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
+                    columns, static_cast<std::uint32_t>(index), bulk.totalThicknessMeters);
+                const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double crustThicknessMeters = std::max(1.0, bulk.totalThicknessMeters);
                 const double crustHalfDepthMeters =
                     std::max(1.0, 0.5 * std::min(crustThicknessMeters, thermalLidMeters));

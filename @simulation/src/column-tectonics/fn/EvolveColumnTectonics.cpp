@@ -62,12 +62,13 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     tectonicsScratch.chunkActiveDamaged.assign(edgeChunkCount, 0U);
     tectonicsScratch.chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
+    const double intervalBeginSeconds = interval.beginSeconds.toDouble();
     // Sub-geological quasi-static secular plate flow (dt <= 10 yr << 210 kyr Maxwell time): keep committed velocity,
     // strain rate, and slab pull continuous and integrate O(dt) damage, advection, and magmatism without Picard jitter.
     if (detail::canUseQuasiStaticSecularPlateFlow(columns, durationSeconds)) {
-        detail::executeQuasiStaticSecularTectonicsStep(columns, durationSeconds, *compactGeometry, edgeChunkSize,
-                                                       edgeChunkCount, refreshIsostasy, tectonicsScratch, summary,
-                                                       workQueue, surfaceResurfacingOut);
+        detail::executeQuasiStaticSecularTectonicsStep(
+            columns, durationSeconds, *compactGeometry, edgeChunkSize, edgeChunkCount, refreshIsostasy,
+            tectonicsScratch, summary, workQueue, surfaceResurfacingOut, intervalBeginSeconds + 0.5 * durationSeconds);
         return summary;
     }
 
@@ -80,6 +81,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     const std::uint32_t maximumCoupledTectonicSubcycles = std::max(16U, minimumStabilizedSubcycles * 4U);
 
     double remainingDurationSeconds = durationSeconds;
+    double subcycleBeginSeconds = intervalBeginSeconds;
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
         // 1. Refresh Archimedes negative-buoyancy slab loads; skip the redundant pre-Picard trench-force pass when a
@@ -115,8 +117,10 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         const std::span<const double> initialSlabDragSpan =
             hasCommittedPlateVelocity ? std::span<const double>{}
                                       : std::span<const double>(slabDragStiffnessNewtonsSecondsPerMeter);
+        const double velocitySolveMidpointElapsedSeconds = subcycleBeginSeconds + 0.5 * stabilizationStepSeconds;
         solveThinViscousSheetPlateVelocityInto(columns, initialSlabPullSpan, velocityOutput, stabilizationStepSeconds,
-                                               workQueue, true, initialSlabDragSpan, subcycle > 0U);
+                                               workQueue, true, initialSlabDragSpan, subcycle > 0U,
+                                               velocitySolveMidpointElapsedSeconds);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);
@@ -202,14 +206,16 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         const std::uint32_t substepCount = static_cast<std::uint32_t>(
             std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
         summary.advectionSubsteps += substepCount;
-        advectAndDifferentiateCrustalColumns(columns, velocityOutput.edgeNormalVelocityMetersPerSecond,
-                                             subcycleDurationSeconds, substepCount, summary, workQueue,
-                                             velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut);
+        const double subcycleMidpointElapsedSeconds = subcycleBeginSeconds + 0.5 * subcycleDurationSeconds;
+        advectAndDifferentiateCrustalColumns(
+            columns, velocityOutput.edgeNormalVelocityMetersPerSecond, subcycleDurationSeconds, substepCount, summary,
+            workQueue, velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut, subcycleMidpointElapsedSeconds);
 
         // 5. Summarize derived geometric-mean edge damage and newly fractured edges from advected brittleDamage.
         detail::synchronizeAdvectedEdgeDamage(columns, *compactGeometry, edgeChunkSize, edgeChunkCount,
                                               tectonicsScratch, summary, workQueue);
 
+        subcycleBeginSeconds += subcycleDurationSeconds;
         remainingDurationSeconds -= subcycleDurationSeconds;
         // Refresh Airy+Pratt elevation between coupled subcycles or on the final subcycle when caller requests it.
         if (refreshIsostasy || remainingDurationSeconds > 0.0) {

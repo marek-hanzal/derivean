@@ -11,6 +11,7 @@
 #include "column-tectonics/schema/PlateVelocityWorkspace.hpp"
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -103,7 +104,8 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
 
 [[nodiscard]] PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(
     const planetColumns::PlanetColumns& columns, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
-    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 [[nodiscard]] bool assembleRightHandSideWithSlabPull(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                      std::span<const core::Vector3Double> activeSlabPullForces,

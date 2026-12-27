@@ -143,11 +143,15 @@ inline constexpr double lowerCrustActivationEnergyJoulesPerMole =
 inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
-// Depleted cratonic mantle keel formation beneath maturing felsic arcs (Jordan 1978 Isopycnic Hypothesis; Schutt &
-// Lesher 2006): ~4x felsic crust thickness (up to 200 km cratonic tectosphere) so the 30 kg/m^3 harzburgite density
-// deficit cancels oceanic thermal subsidence beneath mature 35-45 km continents, creating a sharp bimodal shelf step.
+// Depleted cratonic mantle keel formation beneath hot Archean high-degree melting terranes (Jordan 1978 Isopycnic
+// Hypothesis; Schutt & Lesher 2006; Lee, Luffi & Chin 2011): ~4x felsic crust thickness (up to 200 km depleted
+// sub-Moho harzburgite root inside the 250 km unified thermal lithosphere) gated smoothly across mantle potential
+// temperature [1720 K, 1850 K] so modern cool Phanerozoic subduction arcs (~1600 K) stay thin and deformable while hot
+// Archean differentiation builds genuine cratonic roots.
 inline constexpr double cratonicKeelPerFelsicThicknessRatio = 4.0;
 inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
+inline constexpr double cratonicKeelFormationMinimumMantleTemperatureKelvin = 1720.0;
+inline constexpr double cratonicKeelFormationFullMantleTemperatureKelvin = 1850.0;
 
 // Smooth cratonic block stiffening (Lenardic, Moresi & Muhlhaus 2003, JGR 108, 2303: cold dry cratonic blocks are
 // ~11x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
@@ -197,9 +201,10 @@ inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 300.0e6 * chronology::secondsPerJulianYear;
-// Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km, smoothly ramped over
-// 14 km) shifts the brittle shear-zone root temperature by up to 25% of (T_mantle - T_root,baseline) so newly accreted
-// oceanic ridge flanks anneal rapidly into rigid plates without altering >= 24 km early oceans, slabs, or cratons.
+// Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (unified thermal lid H_L < 24 km, smoothly
+// ramped over 14 km) shifts the brittle shear-zone root temperature by up to 25% of (T_mantle - T_root,baseline) so
+// newly accreted oceanic ridge flanks anneal rapidly into rigid plates without altering >= 24 km early oceans, slabs,
+// or cratons.
 inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 24'000.0;
 inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 14'000.0;
 inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;

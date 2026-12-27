@@ -7,6 +7,7 @@
 #pragma once
 
 #include "column-tectonics/schema/PlateVelocitySolveOutput.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -26,11 +27,13 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                                             PlateVelocitySolveOutput& output, double durationSeconds = 0.0,
                                             core::WorkQueue* workQueue = nullptr, bool enableLiveSlabRefresh = false,
                                             std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter = {},
-                                            bool reusePreviousHierarchyTopology = false);
+                                            bool reusePreviousHierarchyTopology = false,
+                                            double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 [[nodiscard]] PlateVelocitySolveOutput solveThinViscousSheetPlateVelocity(
     const planetColumns::PlanetColumns& columns, std::span<const core::Vector3Double> slabPullForcesNewtons,
     double durationSeconds = 0.0, core::WorkQueue* workQueue = nullptr, bool enableLiveSlabRefresh = false,
-    std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter = {});
+    std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter = {},
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics

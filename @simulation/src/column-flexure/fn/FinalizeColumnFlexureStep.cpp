@@ -178,9 +178,9 @@ ColumnFlexureStepSummary commitZeroMeanFlexuralDeflection(
 
 ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
     planetColumns::PlanetColumns& columns, std::span<const double> priorCommittedFlexuralDeflectionMeters,
-    double durationSeconds, double planetaryMeanSurfaceTemperatureKelvin, double totalSpatialSurfaceWaterMassKilograms,
-    std::uint32_t cellCount, std::size_t chunkSize, std::size_t chunkCount, ColumnFlexureEvolutionWorkspace& workspace,
-    core::WorkQueue* workQueue) {
+    double durationSeconds, double midpointElapsedSeconds, double planetaryMeanSurfaceTemperatureKelvin,
+    double totalSpatialSurfaceWaterMassKilograms, std::uint32_t cellCount, std::size_t chunkSize,
+    std::size_t chunkCount, ColumnFlexureEvolutionWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const double* priorDeflectionPointer = priorCommittedFlexuralDeflectionMeters.data();
     planetColumns::dispatchDeterministicChunks(
@@ -193,7 +193,8 @@ ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
                 const double elasticThickness = computeEffectiveElasticThicknessMeters(
-                    columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
+                    columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms,
+                    midpointElapsedSeconds);
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
                 const double currentCrustMassPerArea =
                     (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +

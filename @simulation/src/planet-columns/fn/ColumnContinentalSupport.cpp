@@ -12,9 +12,9 @@ namespace derivean::simulation::planetColumns {
 
 ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const PlanetColumns& columns,
                                                                        std::uint32_t columnIndex,
-                                                                       double felsicThickness) noexcept {
+                                                                       double felsicThickness,
+                                                                       double elapsedSeconds) noexcept {
     constexpr double quartzBrittleDuctileTransitionKelvin = 623.0;
-    constexpr double continentalRadiogenicWattsPerCubicMeter = continentalRadiogenicHeatProductionWattsPerCubicMeter;
     constexpr double continentalConductivityWattsPerMeterKelvin =
         thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
     constexpr double frictionCoefficient = 0.60;
@@ -26,12 +26,13 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
         return {};
     }
 
-    // Full Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal depth H_L + H_keel protects mature
-    // Archean cratons from thermal softening even when oceanic upper-mantle potential temperatures reach 1800-1900 K.
-    const double thermalLidMeters = std::max(
-        columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex], 1000.0);
-    const double surfaceGeothermKelvinPerMeter = computeColumnSurfaceGeothermKelvinPerMeter(
-        surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, thermalLidMeters);
+    const double continentalRadiogenicWattsPerCubicMeter =
+        computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
+    const auto lithosphereGeometry = computeColumnLithosphereGeometry(columns, columnIndex);
+    const double thermalLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters, 1000.0);
+    const double surfaceGeothermKelvinPerMeter =
+        computeColumnSurfaceGeothermKelvinPerMeter(surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex],
+                                                   felsicThickness, thermalLidMeters, elapsedSeconds);
     const double quadraticCoefficient =
         continentalRadiogenicWattsPerCubicMeter / (2.0 * continentalConductivityWattsPerMeterKelvin);
     const double deltaTemperature = quartzBrittleDuctileTransitionKelvin - surfaceTemperature;
@@ -63,31 +64,36 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
     };
 }
 
-ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns,
-                                                           std::uint32_t columnIndex) noexcept {
+ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns, std::uint32_t columnIndex,
+                                                           double elapsedSeconds) noexcept {
     return computeContinentalBrittleSupportForThickness(columns, columnIndex,
-                                                        columns.felsicThicknessMeters[columnIndex]);
+                                                        columns.felsicThicknessMeters[columnIndex], elapsedSeconds);
 }
 
 double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& columns, std::uint32_t columnIndex,
-                                                          double basaltThickness, double felsicThickness) noexcept {
+                                                          double basaltThickness, double felsicThickness,
+                                                          double elapsedSeconds) noexcept {
     constexpr double olivineBrittleDuctileTransitionKelvin = 973.0;
     constexpr double mantlePeierlsYieldLimitPascals = 300.0e6;
     constexpr double normalFaultStressFactor = 0.6794; // 2*sin(atan(0.6)) / (1 + sin(atan(0.6)))
 
-    const double keelThickness = columns.cratonicKeelThicknessMeters[columnIndex];
-    if (!(felsicThickness > 1.0) && !(keelThickness > 1.0)) {
+    const double totalCrustThicknessMeters = std::max(0.0, felsicThickness) + std::max(0.0, basaltThickness) +
+                                             computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+    const auto lithosphereGeometry =
+        computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
+    if (!(felsicThickness > 1.0) && !(lithosphereGeometry.effectiveSubMohoKeelThicknessMeters > 1.0)) {
         return 0.0;
     }
-    const auto crustSupport = computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness);
+    const auto crustSupport =
+        computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness, elapsedSeconds);
     double totalSupportForce = crustSupport.integratedSupportForceNewtonsPerMeter;
 
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
     const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-    const double thermalLidMeters = std::max(columns.lithosphereThicknessMeters[columnIndex] + keelThickness, 1000.0);
-    const double mohoDepthMeters = felsicThickness + basaltThickness;
+    const double thermalLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters, 1000.0);
+    const double mohoDepthMeters = lithosphereGeometry.totalCrustThicknessMeters;
     const double mohoTemperatureKelvin = computeColumnMohoTemperatureKelvin(
-        surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters, thermalLidMeters);
+        surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters, thermalLidMeters, elapsedSeconds);
 
     if (mohoTemperatureKelvin < olivineBrittleDuctileTransitionKelvin && thermalLidMeters > mohoDepthMeters) {
         const double subMohoThicknessMeters = thermalLidMeters - mohoDepthMeters;
@@ -110,10 +116,11 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     return totalSupportForce;
 }
 
-double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns,
-                                                           std::uint32_t columnIndex) noexcept {
+double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns, std::uint32_t columnIndex,
+                                                           double elapsedSeconds) noexcept {
     return computeContinentalLithosphereSupportForThicknesses(
-        columns, columnIndex, columns.basaltThicknessMeters[columnIndex], columns.felsicThicknessMeters[columnIndex]);
+        columns, columnIndex, columns.basaltThicknessMeters[columnIndex], columns.felsicThicknessMeters[columnIndex],
+        elapsedSeconds);
 }
 
 } // namespace derivean::simulation::planetColumns

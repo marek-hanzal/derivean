@@ -1,7 +1,9 @@
 #pragma once
 
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -58,15 +60,6 @@ inline void invokeBedrockElevationRefresh(PlanetColumns& columns, core::WorkQueu
     return transitionScale * std::log1p(std::exp(scaled));
 }
 
-// Effective chemically depleted sub-Moho cratonic keel depth strictly bounded inside [H_crust, H_L] so isostatic
-// elevation and lithospheric GPE share an identical Jordan (1978) sub-Moho keel geometry.
-[[nodiscard]] inline double computeEffectiveSubMohoKeelDepthMeters(double cratonicKeelThicknessMeters,
-                                                                   double lithosphereThicknessMeters,
-                                                                   double crustThicknessMeters) noexcept {
-    return std::min(std::max(0.0, cratonicKeelThicknessMeters),
-                    std::max(0.0, lithosphereThicknessMeters - std::max(0.0, crustThicknessMeters)));
-}
-
 // Coupled continental conductive + radiogenic brittle upper-crust lid thickness [m] and Anderson (1905) / Byerlee
 // (1978) / Molnar & Lyon-Caen (1988) integrated normal-faulting lithospheric support force F_support [N/m] down to the
 // quartz brittle-ductile transition (623 K; Kohlstedt, Evans & Mackwell 1995; Jaupart & Mareschal 2003).
@@ -75,25 +68,26 @@ struct ContinentalBrittleSupport {
     double integratedSupportForceNewtonsPerMeter = 0.0;
 };
 
-[[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const PlanetColumns& columns,
-                                                                                     std::uint32_t columnIndex,
-                                                                                     double felsicThickness) noexcept;
+[[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double felsicThickness,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
-[[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns,
-                                                                         std::uint32_t columnIndex) noexcept;
+[[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupport(
+    const PlanetColumns& columns, std::uint32_t columnIndex,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
 // Total integrated continental lithospheric normal-faulting support force F_lith [N/m] combining the upper-crust
 // quartz brittle lid (623 K BDT; Molnar & Lyon-Caen 1988) with the cold dry sub-Moho cratonic olivine lid down to the
 // 973 K olivine brittle-ductile transition capped by the 300 MPa Peierls plasticity limit (Kohlstedt, Evans & Mackwell
 // 1995; Burov & Diament 1995). Cold mature 30-40 km cratons remain intact at passive margins without oozing into
 // abyssal oceans, while hot thickened 50-60 km orogens (T_Moho > 973 K) lose sub-Moho support and collapse naturally.
-[[nodiscard]] double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& columns,
-                                                                        std::uint32_t columnIndex,
-                                                                        double basaltThickness,
-                                                                        double felsicThickness) noexcept;
+[[nodiscard]] double computeContinentalLithosphereSupportForThicknesses(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double basaltThickness, double felsicThickness,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
-[[nodiscard]] double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns,
-                                                                         std::uint32_t columnIndex) noexcept;
+[[nodiscard]] double computeContinentalLithosphereSupportNewtonsPerMeter(
+    const PlanetColumns& columns, std::uint32_t columnIndex,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
 // Exact conservative depth-integrated lithospheric Gravitational Potential Energy U_GPE [N/m] integrated across the
 // load-bearing lithospheric column [0, H_L] relative to compensation depth Z_c (Turcotte & Schubert 2014 Ch. 6 Eq.
@@ -107,11 +101,12 @@ struct ColumnLithosphericGpeComponents {
 // Pure conservative decomposition U_GPE = plumeGpe + crustAndLidGpe paired with the column's Molnar & Lyon-Caen (1988)
 // integrated lithospheric support force F_lith [N/m].
 [[nodiscard]] ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
-    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin) noexcept;
+    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
-[[nodiscard]] double computeColumnLithosphericGpeNewtonsPerMeter(const PlanetColumns& columns,
-                                                                 std::uint32_t columnIndex,
-                                                                 double referenceMantleTemperatureKelvin) noexcept;
+[[nodiscard]] double computeColumnLithosphericGpeNewtonsPerMeter(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
 // Consistent crustal thickness stiffness H_b * (dU_GPE/dH_b) + H_f * (dU_GPE/dH_f) [N/m] for Kaus, Muhlhaus & May
 // (2010, PEPI) implicit free-surface/GPE stabilization of the thin-viscous-sheet velocity solve.

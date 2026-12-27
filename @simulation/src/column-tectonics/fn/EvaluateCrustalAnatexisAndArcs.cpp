@@ -3,6 +3,7 @@
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -36,14 +37,19 @@ namespace {
         (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) / mantleDensity;
     constexpr double felsicBuoyancyFactor =
         (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) / mantleDensity;
+    constexpr double ironBuoyancyFactor =
+        (mantleDensity - planetColumns::referenceIronDensityKilogramsPerCubicMeter) / mantleDensity;
+    const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, index);
+    const double ironThickness = planetColumns::computeColumnSurfaceIronThicknessMeters(columns, index);
     const double thermalSubsidence =
         0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin *
         std::max(0.0, columns.mantleTemperatureKelvin[index] - columns.surfaceTemperatureKelvin[index]) *
-        columns.lithosphereThicknessMeters[index];
+        lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double keelLift = (planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity) *
-                            columns.cratonicKeelThicknessMeters[index];
+                            lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
     return basaltBuoyancyFactor * columns.basaltThicknessMeters[index] +
-           felsicBuoyancyFactor * columns.felsicThicknessMeters[index] - std::max(0.0, thermalSubsidence - keelLift);
+           felsicBuoyancyFactor * columns.felsicThicknessMeters[index] + ironBuoyancyFactor * ironThickness -
+           std::max(0.0, thermalSubsidence - keelLift);
 }
 
 } // namespace

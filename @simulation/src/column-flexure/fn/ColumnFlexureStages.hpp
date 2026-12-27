@@ -27,8 +27,8 @@ void applyElastoplasticFlexuralYielding(const world::voronoiSphere::VoronoiSpher
 
 [[nodiscard]] ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
     planetColumns::PlanetColumns& columns, std::span<const double> priorCommittedFlexuralDeflectionMeters,
-    double durationSeconds, double planetaryMeanSurfaceTemperatureKelvin, double totalSpatialSurfaceWaterMassKilograms,
-    std::uint32_t cellCount, std::size_t chunkSize, std::size_t chunkCount, ColumnFlexureEvolutionWorkspace& workspace,
-    core::WorkQueue* workQueue);
+    double durationSeconds, double midpointElapsedSeconds, double planetaryMeanSurfaceTemperatureKelvin,
+    double totalSpatialSurfaceWaterMassKilograms, std::uint32_t cellCount, std::size_t chunkSize,
+    std::size_t chunkCount, ColumnFlexureEvolutionWorkspace& workspace, core::WorkQueue* workQueue);
 
 } // namespace derivean::simulation::columnFlexure::detail

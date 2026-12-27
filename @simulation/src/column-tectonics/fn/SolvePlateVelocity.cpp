@@ -54,7 +54,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                                             PlateVelocitySolveOutput& output, double durationSeconds,
                                             core::WorkQueue* workQueue, bool enableLiveSlabRefresh,
                                             std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter,
-                                            bool reusePreviousHierarchyTopology) {
+                                            bool reusePreviousHierarchyTopology, double elapsedSeconds) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -71,7 +71,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
 
     thread_local PlateVelocityWorkspace workspace{};
     const PlateDrivingForcePreparation drivingForcePreparation = detail::preparePlateDrivingForcesAndWarmStart(
-        columns, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
+        columns, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue, elapsedSeconds);
     detail::evaluateStaticPlateEdgeRheology(columns, drivingForcePreparation.dryYieldStiffeningMultiplier,
                                             drivingForcePreparation.meanMantleTemperatureKelvin, adaptiveEdgeChunkSize,
                                             workspace, workQueue);
@@ -232,10 +232,11 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
 PlateVelocitySolveOutput solveThinViscousSheetPlateVelocity(
     const planetColumns::PlanetColumns& columns, std::span<const core::Vector3Double> slabPullForcesNewtons,
     double durationSeconds, core::WorkQueue* workQueue, bool enableLiveSlabRefresh,
-    std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter) {
+    std::span<const double> slabDragStiffnessNewtonsSecondsPerMeter, double elapsedSeconds) {
     PlateVelocitySolveOutput output{};
     solveThinViscousSheetPlateVelocityInto(columns, slabPullForcesNewtons, output, durationSeconds, workQueue,
-                                           enableLiveSlabRefresh, slabDragStiffnessNewtonsSecondsPerMeter);
+                                           enableLiveSlabRefresh, slabDragStiffnessNewtonsSecondsPerMeter, false,
+                                           elapsedSeconds);
     return output;
 }
 

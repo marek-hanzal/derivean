@@ -111,7 +111,8 @@ void checkTemperateGlacialFjordOverdeepening(int& failures) {
         }
     }
     rockCycle::configureColumnCrustAndThermalState(columns, mountainCell, 7'000.0, 38'000.0, 420.0, 263.0);
-    rockCycle::configureColumnCrustAndThermalState(columns, fjordCell, 7'000.0, 12'000.0, 420.0, 266.0);
+    // 15.8 km felsic + 7 km basalt stands ~+300 m above the 2,800 m ocean at bulk continental density 2,830 kg/m^3.
+    rockCycle::configureColumnCrustAndThermalState(columns, fjordCell, 7'000.0, 15'800.0, 420.0, 266.0);
     columns.waterMassKilograms[mountainCell] = 0.0;
     columns.waterMassKilograms[fjordCell] = 0.0;
     columns.brittleDamage[fjordCell] = 0.70;

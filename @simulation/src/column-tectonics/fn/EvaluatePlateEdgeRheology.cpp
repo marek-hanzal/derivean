@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -54,12 +55,14 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                     const std::uint32_t first = edgeMetrics.firstCellIndex;
                     const std::uint32_t second = edgeMetrics.secondCellIndex;
 
+                    const auto firstGeometry = planetColumns::computeColumnLithosphereGeometry(columns, first);
+                    const auto secondGeometry = planetColumns::computeColumnLithosphereGeometry(columns, second);
                     const double meanSolid = 0.5 * (solidFractionPointer[first] + solidFractionPointer[second]);
-                    const double meanLithosphere =
-                        0.5 * (columns.lithosphereThicknessMeters[first] + columns.lithosphereThicknessMeters[second]);
+                    const double meanLithosphere = 0.5 * (firstGeometry.thermalLithosphereThicknessMeters +
+                                                          secondGeometry.thermalLithosphereThicknessMeters);
                     const double meanBrittle = 0.5 * (brittleThicknessPointer[first] + brittleThicknessPointer[second]);
-                    const double meanKeel = 0.5 * (columns.cratonicKeelThicknessMeters[first] +
-                                                   columns.cratonicKeelThicknessMeters[second]);
+                    const double meanKeel = 0.5 * (firstGeometry.effectiveSubMohoKeelThicknessMeters +
+                                                   secondGeometry.effectiveSubMohoKeelThicknessMeters);
                     const double meanFelsic =
                         0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
 
@@ -133,8 +136,8 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                              (meanOverburdenPascals /
                               (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
                         fractalStrengthFactor * dryYieldStiffeningMultiplier;
-                    const double interiorKeel = std::min(columns.cratonicKeelThicknessMeters[first],
-                                                         columns.cratonicKeelThicknessMeters[second]);
+                    const double interiorKeel = std::min(firstGeometry.effectiveSubMohoKeelThicknessMeters,
+                                                         secondGeometry.effectiveSubMohoKeelThicknessMeters);
                     const double keelFraction = interiorKeel / (interiorKeel + cratonicSutureKeelScaleMeters);
                     const double cratonYieldMultiplier = 1.0 + cratonStiffeningRetention *
                                                                    cratonicYieldStiffeningFactor *

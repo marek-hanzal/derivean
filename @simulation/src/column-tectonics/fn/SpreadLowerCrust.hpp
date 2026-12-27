@@ -3,6 +3,7 @@
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/schema/ColumnLowerCrustSpreadingProperties.hpp"
 #include "column-tectonics/schema/LowerCrustalSpreadingWorkspace.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -19,7 +20,8 @@ namespace derivean::simulation::columnTectonics {
 // as surface pressure P -> 0+.
 [[nodiscard]] ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
-    double felsicBuoyancyDensity, double felsicFactor) noexcept;
+    double felsicBuoyancyDensity, double felsicFactor,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
 
 // Evaluates a C^1-continuous continental enclosure weight in [0, 1] for intermontane/foreland pockets: smoothly 1.0
 // when <= 1 neighbor is non-continental (enclosed suture pocket) and smoothly 0.0 when >= 1.8 neighbors are open
@@ -43,7 +45,8 @@ namespace derivean::simulation::columnTectonics {
 // Standalone parallel bitwise-deterministic (1T == NT) Bird (1991) lower-crustal Poiseuille spreading solver.
 void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumns& columns, double substepDuration,
                                                LowerCrustalSpreadingWorkspace& workspace,
-                                               core::WorkQueue* workQueue = nullptr);
+                                               core::WorkQueue* workQueue = nullptr,
+                                               double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 // Compatibility helper for unit tests verifying isolated lower-crustal spreading fluxes, keel transport, and
 // conservation.
@@ -53,6 +56,6 @@ void accumulateLowerCrustalSpreadingFluxes(
     std::span<double> felsicDelta, std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
     std::span<double> mantleEnergyDelta, std::span<double> cratonicKeelVolumeDelta = {},
     std::span<double> coarseSiliciclasticDelta = {}, std::span<double> fineSiliciclasticDelta = {},
-    std::span<double> crustCarbonateDelta = {});
+    std::span<double> crustCarbonateDelta = {}, double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics

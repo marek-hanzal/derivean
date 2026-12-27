@@ -10,7 +10,8 @@
 namespace derivean::simulation::columnTectonics {
 
 void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumns& columns, double substepDuration,
-                                               LowerCrustalSpreadingWorkspace& workspace, core::WorkQueue* workQueue) {
+                                               LowerCrustalSpreadingWorkspace& workspace, core::WorkQueue* workQueue,
+                                               double elapsedSeconds) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -33,8 +34,8 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
                     computeColumnContinentalEnclosureWeight(columns, *compactGeometry, columnIndex);
-                const auto properties = computeColumnLowerCrustSpreadingProperties(columns, columnIndex, gravity,
-                                                                                   felsicBuoyancyDensity, felsicFactor);
+                const auto properties = computeColumnLowerCrustSpreadingProperties(
+                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
                 workspace.cellDenudationExcessMeters[columnIndex] = properties.denudationExcessMeters;
                 workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
                     properties.denudationDiffusivitySquareMetersPerSecond;
@@ -131,9 +132,9 @@ void accumulateLowerCrustalSpreadingFluxes(
     std::span<double> felsicDelta, std::span<double> mantleDelta, std::span<double> crustEnergyDelta,
     std::span<double> mantleEnergyDelta, std::span<double> cratonicKeelVolumeDelta,
     std::span<double> coarseSiliciclasticDelta, std::span<double> fineSiliciclasticDelta,
-    std::span<double> crustCarbonateDelta) {
+    std::span<double> crustCarbonateDelta, double elapsedSeconds) {
     LowerCrustalSpreadingWorkspace workspace{};
-    computeLowerCrustalSpreadingEdgeTransfers(columns, substepDuration, workspace, nullptr);
+    computeLowerCrustalSpreadingEdgeTransfers(columns, substepDuration, workspace, nullptr, elapsedSeconds);
     edgeRawSpreadMass = workspace.edgeSignedRawSpreadMassKilograms;
     cellOutgoingSpreadMass.assign(columns.columnCount(), 0.0);
     cellIncomingSpreadMass.assign(columns.columnCount(), 0.0);

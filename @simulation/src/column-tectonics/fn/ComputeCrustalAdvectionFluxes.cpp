@@ -79,7 +79,7 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     std::span<const double> edgeRiftOpeningFactor, double substepDuration, double gravity, double felsicBuoyancyDensity,
     double felsicPotentialFactor, std::size_t cellChunkSize, std::size_t edgeChunkSize,
-    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue) {
+    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue, double elapsedSeconds) {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
@@ -107,7 +107,7 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                 }
                 if (packedScalarsPointer[columnIndex].felsicThicknessMeters > 1000.0) {
                     const auto spreadingProperties = computeColumnLowerCrustSpreadingProperties(
-                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor);
+                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor, elapsedSeconds);
                     workspace.cellDenudationExcessMeters[columnIndex] = spreadingProperties.denudationExcessMeters;
                     workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
                         spreadingProperties.denudationDiffusivitySquareMetersPerSecond;

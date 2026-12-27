@@ -5,6 +5,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,7 @@ namespace {
 
 ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
-    double felsicBuoyancyDensity, double felsicFactor) noexcept {
+    double felsicBuoyancyDensity, double felsicFactor, double elapsedSeconds) noexcept {
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     if (!(felsicThickness > 1000.0)) {
         return {};
@@ -62,7 +63,7 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     //    replacing hard 100 m cutoffs and exact 1D Dirichlet radiogenic Moho boundary condition.
     double lowerCrustExcess = 0.0;
     double lowerCrustDiffusivity = 0.0;
-    const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
+    const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
     const double felsicPotential = felsicFactor * felsicThickness * felsicThickness;
     if (felsicPotential > support.integratedSupportForceNewtonsPerMeter) {
         const double supportedThickness =
@@ -70,13 +71,13 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
         const double candidateLowerCrustExcess = std::max(0.0, felsicThickness - supportedThickness);
         const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
         if (candidateLowerCrustExcess > 0.0 && ductileChannel > 0.0) {
-            const double thermalLidMeters =
-                columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex];
-            const double totalCrustThickness = felsicThickness + columns.basaltThicknessMeters[columnIndex];
+            const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
+            const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
+            const double totalCrustThickness = lithosphereGeometry.totalCrustThicknessMeters;
             const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
             const double mohoTemperature = planetColumns::computeColumnMohoTemperatureKelvin(
                 surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, totalCrustThickness,
-                thermalLidMeters);
+                thermalLidMeters, elapsedSeconds);
             const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
 
             const double thermalGradient =

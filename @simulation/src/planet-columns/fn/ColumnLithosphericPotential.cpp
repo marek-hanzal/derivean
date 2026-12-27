@@ -24,22 +24,24 @@ struct ConductiveLidBalance {
                                                                                   double felsicThickness) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = mantleThermalExpansionCoefficientPerKelvin;
-    constexpr double compensationDepth = isostaticCompensationDepthMeters;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double coolingContrast =
         std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
-    const double lithosphereThickness = std::min(columns.lithosphereThicknessMeters[columnIndex], compensationDepth);
+    const double clampedBasaltThickness = std::max(0.0, basaltThickness);
+    const double clampedFelsicThickness = std::max(0.0, felsicThickness);
+    const double surfaceIronThickness = computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+    const double crustThickness = clampedBasaltThickness + clampedFelsicThickness + surfaceIronThickness;
+    const auto lithosphereGeometry =
+        computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, crustThickness);
+    const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double conductiveLidDeficit = (1.0 / 6.0) * mantleDensity * gravity * thermalExpansionCoefficient *
                                         coolingContrast * lithosphereThickness * lithosphereThickness;
     const double keelDeficit = cratonicKeelDensityDeficitKilogramsPerCubicMeter;
-    const double clampedBasaltThickness = std::max(0.0, basaltThickness);
-    const double clampedFelsicThickness = std::max(0.0, felsicThickness);
-    const double crustThickness = clampedBasaltThickness + clampedFelsicThickness;
-    const double effectiveKeelDepthMeters = computeEffectiveSubMohoKeelDepthMeters(
-        columns.cratonicKeelThicknessMeters[columnIndex], lithosphereThickness, crustThickness);
+    const double effectiveKeelDepthMeters = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
     const double crustRootDepthMeters =
         (referenceFelsicDensityKilogramsPerCubicMeter / mantleDensity) * clampedFelsicThickness +
-        (referenceBasaltDensityKilogramsPerCubicMeter / mantleDensity) * clampedBasaltThickness;
+        (referenceBasaltDensityKilogramsPerCubicMeter / mantleDensity) * clampedBasaltThickness +
+        (referenceIronDensityKilogramsPerCubicMeter / mantleDensity) * surfaceIronThickness;
     const double rawKeelNeutralization =
         gravity * keelDeficit * effectiveKeelDepthMeters *
         (crustRootDepthMeters + 0.5 * (1.0 - keelDeficit / mantleDensity) * effectiveKeelDepthMeters);
@@ -81,8 +83,10 @@ struct ConductiveLidBalance {
 
 } // namespace
 
-ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
-    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin) noexcept {
+ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const PlanetColumns& columns,
+                                                                       std::uint32_t columnIndex,
+                                                                       double referenceMantleTemperatureKelvin,
+                                                                       double elapsedSeconds) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = mantleThermalExpansionCoefficientPerKelvin;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -101,10 +105,10 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
         (isostaticCompensationDepthMeters * lithosphereThickness - 0.5 * lithosphereThickness * lithosphereThickness);
     const double crustAndLidPotential =
         computeColumnCrustalAndLidPotentialNewtonsPerMeter(columns, lidBalance, basaltThickness, felsicThickness);
-    const double supportForce =
-        felsicThickness > 1.0
-            ? computeContinentalLithosphereSupportForThicknesses(columns, columnIndex, basaltThickness, felsicThickness)
-            : 0.0;
+    const double supportForce = felsicThickness > 1.0
+                                    ? computeContinentalLithosphereSupportForThicknesses(
+                                          columns, columnIndex, basaltThickness, felsicThickness, elapsedSeconds)
+                                    : 0.0;
     return ColumnLithosphericGpeComponents{
         .plumeGpeNewtonsPerMeter = plumeLithospherePotential,
         .crustAndLidGpeNewtonsPerMeter = crustAndLidPotential,
@@ -113,9 +117,10 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
 }
 
 double computeColumnLithosphericGpeNewtonsPerMeter(const PlanetColumns& columns, std::uint32_t columnIndex,
-                                                   double referenceMantleTemperatureKelvin) noexcept {
+                                                   double referenceMantleTemperatureKelvin,
+                                                   double elapsedSeconds) noexcept {
     const auto components =
-        computeColumnLithosphericGpeComponents(columns, columnIndex, referenceMantleTemperatureKelvin);
+        computeColumnLithosphericGpeComponents(columns, columnIndex, referenceMantleTemperatureKelvin, elapsedSeconds);
     return components.plumeGpeNewtonsPerMeter + components.crustAndLidGpeNewtonsPerMeter;
 }
 

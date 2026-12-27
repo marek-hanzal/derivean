@@ -1,10 +1,12 @@
 #pragma once
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 
@@ -29,15 +31,16 @@ namespace derivean::simulation::columnFlexure {
 //    core. When planetaryMeanSurfaceTemperatureKelvin > 0, hydrothermal hydration is gated by the global planetary
 //    mean surface temperature to avoid local single-column T_e inversions on wet ocean worlds; otherwise standalone
 //    single-column calls fall back to columns.surfaceTemperatureKelvin[columnIndex].
-//  - Continental lithosphere couples/decouples upper-crust quartz elastic layer (623 K BDT via ColumnIsostasy.hpp) and
-//    sub-Moho mantle elastic core smoothly across Dirichlet radiogenic Moho temperature via Burov & Diament (1995)
-//    Eq. 9:
-//      T_e,decoupled = (h_c^3 + h_m^3)^(1/3)   (hot orogens / rifts -> ~12-20 km)
-//      T_e,coupled   = h_c + h_m               (cold cratonic shields -> ~45-80 km)
+//  - Continental lithosphere uses the unified total thermal lithosphere depth H_L (ColumnLithosphereGeometry.hpp; no
+//    H_L + H_keel stacking) and couples/decouples upper-crust quartz elastic layer (623 K BDT via ColumnIsostasy.hpp),
+//    cold lower crust [h_c, H_crust], and sub-Moho mantle elastic core smoothly across Dirichlet radiogenic Moho
+//    temperature via Burov & Diament (1995) Eq. 9:
+//      T_e,decoupled = (h_c^3 + h_m^3)^(1/3)         (hot orogens / rifts -> ~12-20 km)
+//      T_e,coupled   = min(H_cap, H_crust + h_m)     (cold cratonic shields -> ~50-80 km monolithic beam)
 [[nodiscard]] inline double computeEffectiveElasticThicknessMeters(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    double planetaryMeanSurfaceTemperatureKelvin = -1.0,
-    double precomputedSpatialSurfaceWaterMassKilograms = -1.0) noexcept {
+    double planetaryMeanSurfaceTemperatureKelvin = -1.0, double precomputedSpatialSurfaceWaterMassKilograms = -1.0,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept {
     const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
     const double solidFraction = 1.0 - rheology::smoothMeltMobilityFactor(liquidFraction);
     if (!(solidFraction > 1.0e-4)) {
@@ -54,9 +57,11 @@ namespace derivean::simulation::columnFlexure {
     const double oceanicBaseElasticIsothermKelvin =
         oceanicElasticIsothermKelvin + dryPlanetaryLithosphereElasticIsothermBoostKelvin * dryPlanetaryFraction;
 
-    const double keelThicknessMeters = columns.cratonicKeelThicknessMeters[columnIndex];
+    const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
+    const double effectiveKeelThicknessMeters = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
     const double cratonicDehydrationFraction =
-        keelThicknessMeters / (keelThicknessMeters + planetColumns::cratonicKeelStiffeningScaleMeters);
+        effectiveKeelThicknessMeters /
+        (effectiveKeelThicknessMeters + planetColumns::cratonicKeelStiffeningScaleMeters);
     const double mantleElasticIsothermKelvin = std::max(
         oceanicBaseElasticIsothermKelvin,
         oceanicElasticIsothermKelvin + dryCratonicKeelElasticIsothermBoostKelvin * cratonicDehydrationFraction);
@@ -65,40 +70,32 @@ namespace derivean::simulation::columnFlexure {
         return 0.0;
     }
 
-    // Pure oceanic end-member uses strictly the oceanic thermal lithosphere H_L (without cratonic keel) so thickened
-    // hot continental orogens sitting on basal mafic crust are never polluted by a phantom oceanic-keel thickness.
-    const double pureOceanicLidMeters = std::max(columns.lithosphereThicknessMeters[columnIndex], 0.0);
+    const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
     const double oceanicOlivineFraction = std::clamp(
         (oceanicBaseElasticIsothermKelvin - surfaceTemperature) / (mantleTemperature - surfaceTemperature), 0.0, 1.0);
-    const double pureOceanicElasticThickness = solidFraction * pureOceanicLidMeters * oceanicOlivineFraction;
+    const double pureOceanicElasticThickness = solidFraction * thermalLidMeters * oceanicOlivineFraction;
 
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     if (!(felsicThickness > 0.0)) {
         return std::clamp(pureOceanicElasticThickness, 0.0, maximumEffectiveElasticThicknessMeters);
     }
 
-    // Full Jordan (1978) cratonic tectosphere thermal depth H_L + H_keel (~180-260 km Archean shields) yields Jaupart
-    // & Mareschal (2003) cratonic Moho temperatures (~350-450 C) and Burov & Diament (1995) shield elastic thicknesses
-    // (50-80 km) while hot thickened 55+ km orogens decouple via steady-state Dirichlet radiogenic Moho heating.
-    const double thermalLidMeters = std::max(pureOceanicLidMeters + keelThicknessMeters, 0.0);
     const double mantleOlivineFraction = std::clamp(
         (mantleElasticIsothermKelvin - surfaceTemperature) / (mantleTemperature - surfaceTemperature), 0.0, 1.0);
     const double fullThermalLidElasticCap = solidFraction * thermalLidMeters * mantleOlivineFraction;
 
-    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
-    const double totalCrustThickness = basaltThickness + felsicThickness;
+    const double totalCrustThickness = lithosphereGeometry.totalCrustThicknessMeters;
 
-    const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
+    const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
     const double crustElasticMeters = solidFraction * brittleSupport.brittleCrustThicknessMeters;
 
     const double mohoTemperatureKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
-        surfaceTemperature, mantleTemperature, felsicThickness, totalCrustThickness, thermalLidMeters);
+        surfaceTemperature, mantleTemperature, felsicThickness, totalCrustThickness, thermalLidMeters, elapsedSeconds);
 
     // Sub-Moho mantle elastic core thickness follows the continuous radiogenic geotherm from T_Moho to T_mantle
-    // across (H_L + H_keel - H_crust), collapsing smoothly to 0 in hot thickened radiogenic orogens where
-    // T_Moho >= T_e,mantle while reducing identically to max(0, fullThermalLidElasticCap - H_crust) when radiogenic
-    // self-heating is zero.
-    const double mantleLidThicknessMeters = std::max(0.0, thermalLidMeters - totalCrustThickness);
+    // across (H_L - H_crust), collapsing smoothly to 0 in hot thickened radiogenic orogens where T_Moho >= T_e,mantle
+    // while reducing identically to max(0, fullThermalLidElasticCap - H_crust) when radiogenic self-heating is zero.
+    const double mantleLidThicknessMeters = lithosphereGeometry.subMohoMantleLidThicknessMeters;
     const double subMohoTemperatureSpan = std::max(0.0, mantleTemperature - mohoTemperatureKelvin);
     const double mantleElasticMeters =
         (mohoTemperatureKelvin < mantleElasticIsothermKelvin && subMohoTemperatureSpan > 1.0)
@@ -111,7 +108,13 @@ namespace derivean::simulation::columnFlexure {
                                mohoMechanicalDecouplingWidthKelvin));
     const double decoupledElasticThickness = std::cbrt(crustElasticMeters * crustElasticMeters * crustElasticMeters +
                                                        mantleElasticMeters * mantleElasticMeters * mantleElasticMeters);
-    const double coupledElasticThickness = std::min(fullThermalLidElasticCap, crustElasticMeters + mantleElasticMeters);
+    // Burov & Diament (1995) Eq. 9 coupled monolithic plate includes the cold mechanically competent lower crust
+    // [h_c, H_crust] bridging the upper crust and sub-Moho mantle elastic core, bounded continuously by
+    // fullThermalLidElasticCap.
+    const double coupledCrustThicknessMeters =
+        std::max(crustElasticMeters, solidFraction * std::min(totalCrustThickness, thermalLidMeters));
+    const double coupledElasticThickness =
+        std::min(fullThermalLidElasticCap, coupledCrustThicknessMeters + mantleElasticMeters);
     const double continentalElasticThickness =
         mohoCouplingFraction * coupledElasticThickness + (1.0 - mohoCouplingFraction) * decoupledElasticThickness;
 

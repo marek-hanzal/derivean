@@ -24,7 +24,7 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                                                                    std::size_t adaptiveCellChunkSize,
                                                                    std::size_t cellChunkCount,
                                                                    PlateVelocityWorkspace& workspace,
-                                                                   core::WorkQueue* workQueue) {
+                                                                   core::WorkQueue* workQueue, double elapsedSeconds) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
 
@@ -121,7 +121,7 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                             columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
                             columns.surfaceLiquidFraction[columnIndex]);
                     const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
-                        columns, columnIndex, referenceMantleTemperature);
+                        columns, columnIndex, referenceMantleTemperature, elapsedSeconds);
                     workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
                         potentialComponents.plumeGpeNewtonsPerMeter;
                     workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
