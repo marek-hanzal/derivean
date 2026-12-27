@@ -20,10 +20,10 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Canonical input bundle for the shared Regional Physical Landscape Solver (and synthetic fallback cascade) coupled
-// with Stage 3 coastal & aeolian surficial laws. filterWidthMeters defaults to 0.0 so all 3D chunks, volumetric
-// terrain, Jolt collision, surface-flow patches, teleport, and inspector queries agree to < 1e-12 m, while coarse
-// whole-globe overview tiles (>= 7.5 km) skip mesoscale relief cleanly.
+// Canonical input bundle for the shared Regional Physical Landscape Solver coupled with Stage 3 coastal & aeolian
+// surficial laws. filterWidthMeters defaults to 0.0 so all 3D chunks, volumetric terrain, Jolt collision, surface-flow
+// patches, teleport, and inspector queries agree to < 1e-12 m, while coarse whole-globe overview tiles (>= 7.5 km)
+// skip mesoscale relief cleanly.
 struct MultiscaleLandformReliefInputs {
     const SurfaceProcessReliefFields* processFields = nullptr;
     std::span<const float> cellPlasticDamages{};
@@ -75,26 +75,6 @@ struct MultiscaleLandformReliefInputs {
 }
 
 namespace detail {
-
-[[nodiscard]] inline double evaluateBedrockRoughnessBurialScale(const SurfaceProcessPointSample& processSample,
-                                                                bool hasAtmosphere,
-                                                                bool hasSurfaceHydrosphere) noexcept {
-    const auto smoothUnit = [](double lowerEdge, double upperEdge, double value) noexcept -> double {
-        const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
-        return fraction * fraction * (3.0 - 2.0 * fraction);
-    };
-    const double macroFlatness =
-        1.0 - smoothUnit(0.004, 0.018, std::max<double>(0.0, processSample.macroSlopeMagnitude));
-    const double sandBurial =
-        hasAtmosphere ? smoothUnit(0.35, 0.72, std::clamp<double>(processSample.sandAccumulationPotential, 0.0, 1.0)) *
-                            macroFlatness
-                      : 0.0;
-    const double evaporiteBurial =
-        (hasAtmosphere && hasSurfaceHydrosphere)
-            ? smoothUnit(0.20, 0.60, std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0))
-            : 0.0;
-    return 1.0 - 0.85 * std::max(sandBurial, evaporiteBurial);
-}
 
 [[nodiscard]] inline double interpolateClampedUnitTriangleField(
     std::span<const float> cellValues, const std::array<std::uint32_t, 3U>& vertexCellIndices,

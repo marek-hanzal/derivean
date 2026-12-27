@@ -8,7 +8,7 @@ const char* timeModeName(simulation::time::TimeMode mode) {
     return mode == simulation::time::TimeMode::DeepTime ? "deepTime" : "dayTime";
 }
 
-nlohmann::json describeBoundary(const engine::planetRun::Revision& boundary) {
+nlohmann::json describeBoundary(const engine::planetInterval::Revision& boundary) {
     const auto& time = boundary.time;
     return {{"runIdentity", std::to_string(boundary.runIdentity)},
             {"revision", std::to_string(boundary.revision)},

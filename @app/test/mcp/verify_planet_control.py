@@ -221,7 +221,11 @@ def verify_active_run(client, previous_run):
     assert interval["start"] == {key: state[key] for key in IDENTITY}, interval
     assert interval["end"] == {key: later[key] for key in IDENTITY}, interval
     assert interval["endpointBalance"]["availability"] == "available", interval
-    assert math.isfinite(interval["gravitationalPotentialEnergyChange"]["joules"]), interval
+    assert math.isfinite(interval["endpointBalance"]["internalEnergyJoules"]), interval
+    assert "gravitationalPotentialEnergyChange" not in interval, interval
+    assert {"resolvedMotion", "homogeneousMotion", "gravitationalPotentialEnergy"}.isdisjoint(
+        report["instant"]["inventory"]
+    ), report["instant"]["inventory"]
     query = client.call("game_query")
     assert all(query[key] == later[key] for key in IDENTITY), query
     assert query["reading"]["positionMeters"] == position, query

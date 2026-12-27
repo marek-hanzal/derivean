@@ -13,14 +13,9 @@ EndpointBalance compareMaterialEndpointsFromBalances(
     return EndpointBalance{
         .components = std::move(change.componentMasses),
         .internalEnergyJoules = change.internalEnergyJoules,
-        .resolvedKineticEnergyJoules = change.resolvedMotion.kineticEnergyJoules,
-        .linearMomentumKilogramMetersPerSecond = change.momentumKilogramMetersPerSecond,
-        .angularMomentumKilogramMetersSquaredPerSecond =
-            change.resolvedMotion.angularMomentumKilogramMetersSquaredPerSecond,
         .externalLinearMomentumKilogramMetersPerSecond = change.externalLinearMomentumKilogramMetersPerSecond,
         .externalAngularMomentumKilogramMetersSquaredPerSecond =
             change.externalAngularMomentumKilogramMetersSquaredPerSecond,
-        .spatiallyVarying = false,
     };
 }
 
@@ -33,14 +28,9 @@ std::optional<EndpointBalance> compareMaterialEndpoints(const simulation::planet
     return EndpointBalance{
         .components = std::move(change->componentMasses),
         .internalEnergyJoules = change->internalEnergyJoules,
-        .resolvedKineticEnergyJoules = change->resolvedMotion.kineticEnergyJoules,
-        .linearMomentumKilogramMetersPerSecond = change->momentumKilogramMetersPerSecond,
-        .angularMomentumKilogramMetersSquaredPerSecond =
-            change->resolvedMotion.angularMomentumKilogramMetersSquaredPerSecond,
         .externalLinearMomentumKilogramMetersPerSecond = change->externalLinearMomentumKilogramMetersPerSecond,
         .externalAngularMomentumKilogramMetersSquaredPerSecond =
             change->externalAngularMomentumKilogramMetersSquaredPerSecond,
-        .spatiallyVarying = false,
     };
 }
 

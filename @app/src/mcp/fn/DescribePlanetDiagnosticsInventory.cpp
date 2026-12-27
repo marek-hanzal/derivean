@@ -6,7 +6,6 @@
 
 #include <nlohmann/json.hpp>
 #include <string>
-#include <string_view>
 
 namespace derivean::application {
 namespace {
@@ -24,29 +23,18 @@ json describeMaterial(const engine::planetDiagnostics::PlanetMaterialTotals& mat
             {"componentMasses", describeDiagnosticComponentMasses(material.componentMasses)},
             {"massKilograms", material.massKilograms},
             {"internalEnergyJoules", material.internalEnergyJoules},
-            {"linearMomentumKilogramMetersPerSecond", coordinates(material.momentumKilogramMetersPerSecond)},
             {"externalLinearMomentumKilogramMetersPerSecond",
              coordinates(material.externalLinearMomentumKilogramMetersPerSecond)},
             {"externalAngularMomentumKilogramMetersSquaredPerSecond",
              coordinates(material.externalAngularMomentumKilogramMetersSquaredPerSecond)}};
 }
 
-json describeMotion(const engine::planetDiagnostics::ResolvedMotion& motion, std::string_view scope) {
-    return {{"availability", "available"},
-            {"scope", scope},
-            {"kineticEnergyJoules", motion.kineticEnergyJoules},
-            {"angularMomentumOriginMeters", {0, 0, 0}},
-            {"angularMomentumKilogramMetersSquaredPerSecond",
-             coordinates(motion.angularMomentumKilogramMetersSquaredPerSecond)}};
-}
-
 json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamics& thermodynamics) {
     return {{"availability", "available"},
-            {"scope", "committedOccupiedVolumeEstimates"},
+            {"scope", "committedColumnReservoirEstimates"},
             {"valueKind", "modelEstimate"},
             {"temperatureKelvin", describeRange(thermodynamics.temperatureKelvin)},
             {"pressurePascals", describeRange(thermodynamics.pressurePascals)},
-            {"measurementOrExtrapolation", unavailableDiagnostic("provenanceNotRetained")},
             {"liquidMassKilograms", thermodynamics.liquidMassKilograms},
             {"coveredMassKilograms", thermodynamics.coveredMassKilograms},
             {"liquidMassFraction", thermodynamics.liquidMassFraction}};
@@ -108,23 +96,11 @@ nlohmann::json describePlanetDiagnosticAtmosphere(const engine::planetRun::Snaps
 }
 
 nlohmann::json describePlanetDiagnosticInventory(const engine::planetRun::Snapshot& snapshot) {
-    const auto inventory = engine::planetDiagnostics::readPlanetInventory(snapshot);
-    const auto& potential = inventory.gravitationalPotentialEnergyJoules;
+    const auto inventory = engine::planetDiagnostics::readPlanetInventory(snapshot.columns());
     return {{"material", inventory.material ? describeMaterial(*inventory.material)
                                             : unavailableDiagnostic(inventory.material.error())},
-            {"resolvedMotion", inventory.resolvedMotion
-                                   ? describeMotion(*inventory.resolvedMotion, "wholePlanetMaterial")
-                                   : unavailableDiagnostic(inventory.resolvedMotion.error())},
-            {"homogeneousMotion", inventory.homogeneousMotion
-                                      ? describeMotion(*inventory.homogeneousMotion, "wholePlanetHomogeneousMaterial")
-                                      : unavailableDiagnostic(inventory.homogeneousMotion.error())},
             {"thermodynamics", inventory.thermodynamics ? describeThermodynamics(*inventory.thermodynamics)
-                                                        : unavailableDiagnostic(inventory.thermodynamics.error())},
-            {"gravitationalPotentialEnergy", potential ? json{{"availability", "available"},
-                                                              {"scope", "wholePlanetS05Sources"},
-                                                              {"valueKind", "numericalEstimate"},
-                                                              {"joules", *potential}}
-                                                       : unavailableDiagnostic(potential.error())}};
+                                                        : unavailableDiagnostic(inventory.thermodynamics.error())}};
 }
 
 } // namespace derivean::application

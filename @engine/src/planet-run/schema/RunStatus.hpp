@@ -1,7 +1,7 @@
 #pragma once
+#include "planet-interval/schema/Revision.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetRunHistory.hpp"
-#include "planet-run/schema/Revision.hpp"
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,7 +20,7 @@ template <class State> struct RunStatus {
     Phase phase = Phase::empty;
     std::string error;
     std::shared_ptr<const State> snapshot;
-    std::optional<Revision> origin = {};
+    std::optional<planetInterval::Revision> origin = {};
     HistoryView history{};
 };
 } // namespace derivean::engine::planetRun

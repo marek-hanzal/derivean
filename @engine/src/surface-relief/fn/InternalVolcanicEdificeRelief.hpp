@@ -12,13 +12,11 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
 // strike with asymmetric ridge buttresses, gravitational sector-collapse horseshoe breaches, and volume-conserving
 // lithospheric flexural moats (Watts 2001; Grosse et al. 2009; Rowland & Garbeil 2000), preserving exact DualScalar
 // analytical gradients and global C^2 compact support strictly inside the 3x3x3 shell lattice (<= 0.76 * L).
-[[nodiscard]] inline DualScalar evaluateConstructiveVolcanicEdifices(const GlacialAndVolcanicReliefQuery& query,
-                                                                     const fluvial::SphericalTangentFrame& frame,
-                                                                     const WarpedSpatialPoint& worldPoint,
-                                                                     double radiusMeters, std::uint64_t seed,
-                                                                     double& volcanicConeWeightOut,
-                                                                     double& volcanicCalderaWeightOut) noexcept {
-    using namespace fluvial;
+[[nodiscard]] inline DualScalar evaluateConstructiveVolcanicEdifices(
+    const GlacialAndVolcanicReliefQuery& query, const analyticalRelief::SphericalTangentFrame& frame,
+    const WarpedSpatialPoint& worldPoint, double radiusMeters, std::uint64_t seed, double& volcanicConeWeightOut,
+    double& volcanicCalderaWeightOut) noexcept {
+    using namespace analyticalRelief;
     namespace constants = surfaceExplorer::glacialVolcanic;
     const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
     const double bathymetricTaper =

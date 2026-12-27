@@ -2,8 +2,7 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-poi/fn/AssignLandmarkNames.hpp"
-#include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "planet-poi/fn/InternalPointOfInterestScoring.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,62 +14,6 @@
 #include <vector>
 
 namespace derivean::engine::planetPointOfInterest {
-namespace {
-
-struct ScoredColumn {
-    std::uint32_t columnIndex = 0U;
-    double score = 0.0;
-};
-
-[[nodiscard]] bool isLocalColumnExtremum(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                         std::span<const double> values, std::uint32_t columnIndex,
-                                         bool findMaximum) noexcept {
-    if (columnIndex >= values.size() || columnIndex >= grid.cellPolygonVertexCounts.size()) {
-        return false;
-    }
-    const double centerValue = values[columnIndex];
-    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
-    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-        const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
-        if (neighborIndex >= values.size()) {
-            continue;
-        }
-        const double neighborValue = values[neighborIndex];
-        if (findMaximum ? (neighborValue > centerValue) : (neighborValue < centerValue)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] std::vector<std::uint32_t> selectSeparatedColumns(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                                std::vector<ScoredColumn> candidates,
-                                                                std::size_t maximumCount, double separationCosine) {
-    std::ranges::sort(candidates, [](const ScoredColumn& left, const ScoredColumn& right) noexcept {
-        return left.score != right.score ? (left.score > right.score) : (left.columnIndex < right.columnIndex);
-    });
-    std::vector<std::uint32_t> selected;
-    selected.reserve(maximumCount);
-    for (const auto& candidate : candidates) {
-        if (selected.size() >= maximumCount) {
-            break;
-        }
-        bool tooClose = false;
-        const auto& direction = grid.cellDirections[candidate.columnIndex];
-        for (const std::uint32_t chosen : selected) {
-            if (core::computeDotProduct(direction, grid.cellDirections[chosen]) > separationCosine) {
-                tooClose = true;
-                break;
-            }
-        }
-        if (!tooClose) {
-            selected.push_back(candidate.columnIndex);
-        }
-    }
-    return selected;
-}
-
-} // namespace
 
 PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snapshot& snapshot,
                                                            std::uint64_t planetSeed,
@@ -119,6 +62,56 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         namingMetadata.push_back(hint);
     };
 
+    // 1. Constructive magmatic edifices and localized eruptive surface vents (suppressed on uniform magma oceans).
+    std::vector<detail::MagmaticActivitySummary> magmaticSummaries;
+    const std::vector<double> magmaticScores = detail::computeMagmaticCenterScores(*columns, magmaticSummaries);
+    std::vector<detail::ScoredColumn> magmaticCandidates;
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        if (magmaticScores[columnIndex] > 0.0 &&
+            detail::isLocalColumnExtremum(grid, magmaticScores, columnIndex, true)) {
+            magmaticCandidates.push_back({columnIndex, magmaticScores[columnIndex]});
+        }
+    }
+    for (const std::uint32_t columnIndex :
+         detail::selectSeparatedColumns(grid, std::move(magmaticCandidates), 8U, separationCosine)) {
+        const detail::MagmaticActivitySummary& summary = magmaticSummaries[columnIndex];
+        std::string detailText;
+        double primaryMetric = summary.totalEdificeMeters;
+        if (summary.totalEdificeMeters >= detail::minimumEdificeThicknessMeters && summary.isActiveVent) {
+            detailText = std::format("Active vent · {:.0f} m edifice · {:.0f} K", summary.totalEdificeMeters,
+                                     summary.surfaceTemperatureKelvin);
+        } else if (summary.totalEdificeMeters >= detail::minimumEdificeThicknessMeters) {
+            detailText = std::format("{} edifice · {:.0f} m",
+                                     summary.felsicEdificeMeters > summary.maficEdificeMeters ? "Felsic" : "Mafic",
+                                     summary.totalEdificeMeters);
+        } else {
+            detailText = std::format("Magmatic vent · {:.0f} K · {:.0f}% melt", summary.surfaceTemperatureKelvin,
+                                     100.0 * summary.liquidFraction);
+            primaryMetric = summary.surfaceTemperatureKelvin;
+        }
+        addEntry(PointOfInterestCategory::Volcano, columnIndex, std::move(detailText), primaryMetric,
+                 summary.isActiveVent ? 1.8 : 1.65,
+                 LandmarkNamingMetadata{.isActiveVolcanicVent = summary.isActiveVent});
+    }
+
+    // 2. Active brittle fault belts and high-relief fracture scarps derived from authoritative deformation & damage.
+    std::vector<detail::BrittleFaultZoneSummary> faultSummaries;
+    const std::vector<double> faultScores = detail::computeBrittleFaultZoneScores(*columns, faultSummaries);
+    std::vector<detail::ScoredColumn> faultCandidates;
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        if (faultScores[columnIndex] > 0.0 && detail::isLocalColumnExtremum(grid, faultScores, columnIndex, true)) {
+            faultCandidates.push_back({columnIndex, faultScores[columnIndex]});
+        }
+    }
+    for (const std::uint32_t columnIndex :
+         detail::selectSeparatedColumns(grid, std::move(faultCandidates), 8U, separationCosine)) {
+        const detail::BrittleFaultZoneSummary& summary = faultSummaries[columnIndex];
+        addEntry(PointOfInterestCategory::Fault, columnIndex,
+                 std::format("{} · {:.0f}% damage · {:.0f} m relief", summary.regimeLabel, 100.0 * summary.damage,
+                             summary.reliefContrastMeters),
+                 summary.damage, 1.55, LandmarkNamingMetadata{});
+    }
+
     const auto [minTemperatureIterator, maxTemperatureIterator] =
         std::ranges::minmax_element(columns->surfaceTemperatureKelvin);
     const double temperatureSpanKelvin = *maxTemperatureIterator - *minTemperatureIterator;
@@ -126,14 +119,14 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     const double elevationSpanMeters = *maxElevationIterator - *minElevationIterator;
 
     if (temperatureSpanKelvin > 5.0) {
-        std::vector<ScoredColumn> thermalCandidates;
+        std::vector<detail::ScoredColumn> thermalCandidates;
         for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-            if (isLocalColumnExtremum(grid, columns->surfaceTemperatureKelvin, columnIndex, true)) {
+            if (detail::isLocalColumnExtremum(grid, columns->surfaceTemperatureKelvin, columnIndex, true)) {
                 thermalCandidates.push_back({columnIndex, columns->surfaceTemperatureKelvin[columnIndex]});
             }
         }
         for (const std::uint32_t columnIndex :
-             selectSeparatedColumns(grid, std::move(thermalCandidates), 6U, separationCosine)) {
+             detail::selectSeparatedColumns(grid, std::move(thermalCandidates), 6U, separationCosine)) {
             addEntry(PointOfInterestCategory::Anomaly, columnIndex,
                      std::format("Thermal peak · {:.0f} K", columns->surfaceTemperatureKelvin[columnIndex]),
                      columns->surfaceTemperatureKelvin[columnIndex], 1.5,
@@ -142,17 +135,18 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     }
 
     if (elevationSpanMeters > 20.0) {
-        std::vector<ScoredColumn> peakCandidates;
-        std::vector<ScoredColumn> basinCandidates;
+        std::vector<detail::ScoredColumn> peakCandidates;
+        std::vector<detail::ScoredColumn> basinCandidates;
         for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-            if (isLocalColumnExtremum(grid, columns->elevationMeters, columnIndex, true)) {
+            if (detail::isLocalColumnExtremum(grid, columns->elevationMeters, columnIndex, true)) {
                 peakCandidates.push_back({columnIndex, columns->elevationMeters[columnIndex]});
             }
-            if (isLocalColumnExtremum(grid, columns->elevationMeters, columnIndex, false)) {
+            if (detail::isLocalColumnExtremum(grid, columns->elevationMeters, columnIndex, false)) {
                 basinCandidates.push_back({columnIndex, -columns->elevationMeters[columnIndex]});
             }
         }
-        const auto selectedPeaks = selectSeparatedColumns(grid, std::move(peakCandidates), 8U, separationCosine);
+        const auto selectedPeaks =
+            detail::selectSeparatedColumns(grid, std::move(peakCandidates), 8U, separationCosine);
         for (std::size_t index = 0U; index < selectedPeaks.size(); ++index) {
             const std::uint32_t columnIndex = selectedPeaks[index];
             addEntry(PointOfInterestCategory::Peak, columnIndex,
@@ -161,7 +155,7 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                      LandmarkNamingMetadata{.isHighestSummit = (index == 0U)});
         }
         for (const std::uint32_t columnIndex :
-             selectSeparatedColumns(grid, std::move(basinCandidates), 8U, separationCosine)) {
+             detail::selectSeparatedColumns(grid, std::move(basinCandidates), 8U, separationCosine)) {
             addEntry(PointOfInterestCategory::Basin, columnIndex,
                      std::format("{:+.0f} m", columns->elevationMeters[columnIndex]),
                      columns->elevationMeters[columnIndex], 1.3, LandmarkNamingMetadata{.isRiftBasin = true});

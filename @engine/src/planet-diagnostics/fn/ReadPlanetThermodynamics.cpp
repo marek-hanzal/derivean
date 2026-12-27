@@ -4,26 +4,25 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
-#include "planet-run/schema/Snapshot.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
 #include <limits>
 
 namespace derivean::engine::planetDiagnostics::detail {
 
-std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(const planetRun::Snapshot& snapshot,
-                                                                               double totalMassKilograms) {
-    const auto* columns = snapshot.columns();
-    if (columns == nullptr || columns->columnCount() == 0U || !(totalMassKilograms > 0.0)) {
+std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(
+    const simulation::planetColumns::PlanetColumns& columns, double totalMassKilograms) {
+    if (!columns.grid || columns.columnCount() == 0U || !(totalMassKilograms > 0.0)) {
         return std::unexpected("No committed planet column thermodynamics");
     }
 
     using namespace simulation::planetColumns;
-    const double surfaceGravity = std::max(columns->parameters.surfaceGravityMetersPerSecondSquared, 0.0);
+    const double surfaceGravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0);
     const double surfacePressurePascals =
-        columns->parameters.enableAtmosphere ? std::max(0.0, columns->atmosphere.surfacePressurePascals) : 0.0;
-    const double referenceRadiusMeters = std::max(columns->parameters.referenceRadiusMeters, 1.0);
-    const double coreRadiusMeters = std::clamp(columns->core.radiusMeters, 0.0, referenceRadiusMeters);
+        columns.parameters.enableAtmosphere ? std::max(0.0, columns.atmosphere.surfacePressurePascals) : 0.0;
+    const double referenceRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double coreRadiusMeters = std::clamp(columns.core.radiusMeters, 0.0, referenceRadiusMeters);
     const double mantleThicknessMeters = std::max(0.0, referenceRadiusMeters - coreRadiusMeters);
     const double coreMantleBoundaryPressurePascals =
         surfacePressurePascals +
@@ -31,7 +30,7 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
     const double coreBoundaryGravity =
         coreRadiusMeters > 1.0
             ? (simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-               columns->core.massKilograms / (coreRadiusMeters * coreRadiusMeters))
+               columns.core.massKilograms / (coreRadiusMeters * coreRadiusMeters))
             : 0.0;
     const double coreSelfGravityIncrementPascals =
         0.5 * meanCompressedCoreDensityKilogramsPerCubicMeter * coreBoundaryGravity * coreRadiusMeters;
@@ -47,31 +46,31 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         surfacePressurePascals + meanCompressedSilicateDensityKilogramsPerCubicMeter * surfaceGravity *
                                      std::max(0.0, referenceRadiusMeters - mantleMeanRadiusMeters);
 
-    double minimumTemperature = columns->core.temperatureKelvin;
-    double maximumTemperature = columns->core.temperatureKelvin;
+    double minimumTemperature = columns.core.temperatureKelvin;
+    double maximumTemperature = columns.core.temperatureKelvin;
     world::CompensatedSum weightedTemperature{};
     world::CompensatedSum weightedPressure{};
     world::CompensatedSum liquidMass{};
     world::CompensatedSum weightedSurfaceTemperature{};
     world::CompensatedSum weightedMantleTemperature{};
     world::CompensatedSum totalSolidAngle{};
-    world::accumulate(weightedTemperature, columns->core.massKilograms * columns->core.temperatureKelvin);
-    world::accumulate(weightedPressure, columns->core.massKilograms * coreMeanPressurePascals);
+    world::accumulate(weightedTemperature, columns.core.massKilograms * columns.core.temperatureKelvin);
+    world::accumulate(weightedPressure, columns.core.massKilograms * coreMeanPressurePascals);
 
-    const auto& solidAngles = columns->grid->cellSolidAnglesSteradians;
-    const auto& cellAreas = columns->grid->cellAreasSquareMeters;
-    const std::uint32_t count = columns->columnCount();
+    const auto& solidAngles = columns.grid->cellSolidAnglesSteradians;
+    const auto& cellAreas = columns.grid->cellAreasSquareMeters;
+    const std::uint32_t count = columns.columnCount();
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        const double mantleMass = columns->mantleMassKilograms[columnIndex];
-        const double crustMass = columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex] +
-                                 columns->surfaceIronMassKilograms[columnIndex];
-        const double waterMass = columns->waterMassKilograms[columnIndex];
-        const double vegetationCarbonMass = columnIndex < columns->vegetationCarbonMassKilograms.size()
-                                                ? std::max(0.0, columns->vegetationCarbonMassKilograms[columnIndex])
+        const double mantleMass = columns.mantleMassKilograms[columnIndex];
+        const double crustMass = columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
+                                 columns.surfaceIronMassKilograms[columnIndex];
+        const double waterMass = columns.waterMassKilograms[columnIndex];
+        const double vegetationCarbonMass = columnIndex < columns.vegetationCarbonMassKilograms.size()
+                                                ? std::max(0.0, columns.vegetationCarbonMassKilograms[columnIndex])
                                                 : 0.0;
-        const double mantleTemperature = columns->mantleTemperatureKelvin[columnIndex];
-        const double crustTemperature = columns->crustTemperatureKelvin[columnIndex];
-        const double surfaceTemperature = columns->surfaceTemperatureKelvin[columnIndex];
+        const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
+        const double crustTemperature = columns.crustTemperatureKelvin[columnIndex];
+        const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
         minimumTemperature = std::min({minimumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
         maximumTemperature = std::max({maximumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
         world::accumulate(weightedTemperature, mantleMass * mantleTemperature + crustMass * crustTemperature +
@@ -82,10 +81,10 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         world::accumulate(weightedPressure, mantleMass * mantleMeanPressurePascals + crustMass * crustMidpointPressure +
                                                 waterMass * waterMidpointPressure +
                                                 vegetationCarbonMass * surfacePressurePascals);
-        const double crustLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+        const double crustLiquidFraction = std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         const double mantleLiquidFraction =
             mantleMass > 0.0
-                ? invertMantleSpecificEnthalpy(columns->mantleInternalEnergyJoules[columnIndex] / mantleMass)
+                ? invertMantleSpecificEnthalpy(columns.mantleInternalEnergyJoules[columnIndex] / mantleMass)
                       .liquidFraction
                 : 0.0;
         world::accumulate(liquidMass, crustMass * crustLiquidFraction + mantleMass * mantleLiquidFraction);
@@ -100,7 +99,7 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         solidAngleTotal > 0.0 ? (world::combined(weightedSurfaceTemperature) / solidAngleTotal) : 0.0;
     const double meanMantleTemperature =
         solidAngleTotal > 0.0 ? (world::combined(weightedMantleTemperature) / solidAngleTotal) : 0.0;
-    const auto& atmosphere = columns->atmosphere;
+    const auto& atmosphere = columns.atmosphere;
     const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
                                       atmosphere.mantleCarbonDioxideMassKilograms +
                                       atmosphere.mantleNitrogenMassKilograms;

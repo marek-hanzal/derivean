@@ -3,7 +3,6 @@
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
-#include "ui/planet/fn/PlanetViewport.hpp"
 #include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
 #include <algorithm>

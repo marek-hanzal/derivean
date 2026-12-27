@@ -14,8 +14,8 @@ void DiagnosticHud::updateLayout() {
     const bool inThreeDimensionalSurface = visibility.surfaceModeActive && !visibility.surfaceMapOverlayOpen;
     const bool hideChromeForSurface = inThreeDimensionalSurface && !visibility.setupVisible;
     const auto viewport =
-        ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                           visibility.inspectorVisible || visibility.helpVisible, hideChromeForSurface);
+        computePlanetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
+                              visibility.inspectorVisible || visibility.helpVisible, hideChromeForSurface);
     document.SetClass("home", home);
     const float width = static_cast<float>(viewportWidthPixels_) / displayDensityScale_;
     document.SetClass("narrow", width < 768.0f);

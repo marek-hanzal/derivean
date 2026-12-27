@@ -49,7 +49,7 @@ bool checkPlanetEngine() {
         return false;
     }
 
-    const auto initialInventory = planetDiagnostics::readPlanetInventory(*initialStatus.snapshot);
+    const auto initialInventory = planetDiagnostics::readPlanetInventory(initialStatus.snapshot->columns());
     if (!initialInventory.material || !initialInventory.thermodynamics) {
         std::fprintf(stderr, "[FAIL] PlanetEngineTests: initial material or thermodynamics inventory unavailable\n");
         return false;
@@ -130,7 +130,12 @@ bool checkPlanetEngine() {
         return false;
     }
 
-    const auto steppedInventory = planetDiagnostics::readPlanetInventory(*steppedStatus.snapshot);
+    const auto steppedInventory = planetDiagnostics::readPlanetInventory(steppedStatus.snapshot->columns());
+    if (!steppedStatus.snapshot->lastInterval || !steppedStatus.snapshot->lastInterval->endpointBalance ||
+        !std::isfinite(steppedStatus.snapshot->lastInterval->endpointBalance->internalEnergyJoules)) {
+        std::fprintf(stderr, "[FAIL] PlanetEngineTests: missing or non-finite committed interval endpoint balance\n");
+        return false;
+    }
     const auto* steppedColumns = steppedStatus.snapshot->columns();
     const double expectedMass =
         initialMass + (steppedColumns != nullptr

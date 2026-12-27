@@ -42,7 +42,8 @@ struct StratigraphicTableEntry {
     const auto bedValue = [&](std::int64_t layerIndex) noexcept {
         const double polarity = (static_cast<std::uint64_t>(layerIndex) & 1ULL) == 0ULL ? 1.0 : -1.0;
         const double strength =
-            0.58 + 0.42 * std::abs(surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(layerIndex, seed));
+            0.58 +
+            0.42 * std::abs(surfaceExplorer::detail::stratigraphy::hashStratigraphicLayerValue(layerIndex, seed));
         return polarity * strength;
     };
     const double lowerValue = bedValue(baseLayerIndex);

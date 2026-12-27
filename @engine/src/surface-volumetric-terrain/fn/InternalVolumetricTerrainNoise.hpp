@@ -76,8 +76,9 @@ struct SteppedQuinticTransition {
     const double floorCoordinate = std::floor(scaled);
     const double localFraction = scaled - floorCoordinate;
     const auto baseLayerIndex = static_cast<std::int64_t>(floorCoordinate);
-    const double lowerValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayerIndex, seed);
-    const double upperValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayerIndex + 1, seed);
+    const double lowerValue = surfaceExplorer::detail::stratigraphy::hashStratigraphicLayerValue(baseLayerIndex, seed);
+    const double upperValue =
+        surfaceExplorer::detail::stratigraphy::hashStratigraphicLayerValue(baseLayerIndex + 1, seed);
     const SteppedQuinticTransition transition = evaluateSteppedQuinticTransition(localFraction, stepGain);
     const double delta = upperValue - lowerValue;
     return StratigraphicWaveSample{

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "planet/fn/PlanetViewport.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
-#include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
 #include "ui/schema/HudNoticeBannerState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"

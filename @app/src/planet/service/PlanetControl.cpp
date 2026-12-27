@@ -1,8 +1,8 @@
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
+#include "planet/fn/PlanetViewport.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
-#include "ui/planet/fn/PlanetViewport.hpp"
 
 namespace derivean::application {
 
@@ -158,8 +158,8 @@ bool PlanetControl::inspectorVisible() const {
 
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {
     const bool fullViewport = surfaceSession_.surface.active && !surfaceSession_.surface.mapOverlayOpen;
-    return ui::planetViewport(viewport_.widthPixels, viewport_.heightPixels, viewport_.pixelDensity,
-                              viewport_.inspectorVisible || viewport_.guideVisible, fullViewport);
+    return computePlanetViewport(viewport_.widthPixels, viewport_.heightPixels, viewport_.pixelDensity,
+                                 viewport_.inspectorVisible || viewport_.guideVisible, fullViewport);
 }
 
 double PlanetControl::currentViewportAspectRatio() const noexcept {

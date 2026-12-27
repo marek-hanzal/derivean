@@ -6,7 +6,6 @@
 #include "regional-landscape/fn/RegionalShellSiteCache.hpp"
 #include "regional-landscape/fn/RegionalTileEarlyOut.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
-#include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 

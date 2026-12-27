@@ -1,7 +1,7 @@
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
-#include "mcp/constant/PlanetLayers.hpp"
+#include "planet/constant/PlanetLayers.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"

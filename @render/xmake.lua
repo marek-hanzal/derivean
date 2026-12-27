@@ -1,6 +1,7 @@
 -- Pure C++23 SDL_GPU + Slang hardware renderer (`derivean-render`).
 -- Slang compiles native Metal libraries and DXIL at build time. C23 `#embed` embeds shaders & textures.
 
+includes("../@engine")
 includes("packages/WebpDecoder.lua")
 
 add_requires("libsdl3 release-3.4.22", {configs = {shared = false}})
@@ -8,12 +9,13 @@ add_requires("glm 1.0.3")
 add_requires("derivean-webp-decoder 1.6.0")
 
 target("derivean-render")
+    set_default(false)
     set_kind("static")
     set_warnings("all", "extra")
     set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
-    add_deps("derivean-engine")
+    add_deps("derivean-engine", {public = true})
     add_packages("libsdl3", "glm", "derivean-webp-decoder", {public = true})
 
     on_load(function (target)

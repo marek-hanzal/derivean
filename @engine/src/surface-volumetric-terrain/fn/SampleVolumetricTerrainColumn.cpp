@@ -138,12 +138,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.macroSlopeMagnitude = std::max<double>({0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude),
                                                     static_cast<double>(landform.combinedSlopeMagnitude)});
 
-    const double aridClimate =
-        simulation::math::evaluateSmoothStep(0.85, 2.20, static_cast<double>(context.processPoint.budykoAridityIndex));
-    const double humidRatio = 1.0 - simulation::math::evaluateSmoothStep(
-                                        0.75, 1.85, static_cast<double>(context.processPoint.budykoAridityIndex));
-    context.stratigraphyContext = surfaceExplorer::detail::fluvial::buildSedimentaryStratigraphyContext(
-        context.processPoint, context.macroSlopeMagnitude, context.brittleDamage, aridClimate, humidRatio);
+    context.stratigraphyContext =
+        surfaceExplorer::detail::stratigraphy::buildSedimentaryStratigraphyContext(context.processPoint);
     const double signedScarpPolarity = std::clamp<double>(context.processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
     const double deformationTilt = 0.04 + 0.24 * context.brittleDamage +
                                    0.12 * static_cast<double>(context.regionalFaultFractureWeight) +

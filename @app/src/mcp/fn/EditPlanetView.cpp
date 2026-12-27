@@ -1,8 +1,8 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
-#include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet/constant/PlanetLayers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
 #include <cmath>

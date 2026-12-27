@@ -1,3 +1,5 @@
+// Cohesive volumetric terrain live-overlay cache revision, coastal/water collision parity, landing/flight support,
+// abyssal SWE exclusion, and straddling brick-seam watertightness regression suite (682 lines).
 #pragma once
 
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
@@ -608,16 +610,31 @@ namespace derivean::engine::test::volumetricParity {
     const std::int32_t maximumOriginY =
         std::max(leftRange.maximumBrickOriginElevationMeters, rightRange.maximumBrickOriginElevationMeters);
 
-    std::vector<glm::dvec3> leftBoundaryVertices;
-    std::vector<glm::dvec3> rightBoundaryVertices;
+    const auto appendBrickMesh = [](VolumetricTerrainBrickMesh& combinedInOut,
+                                    const VolumetricTerrainBrickMesh& brickMesh) {
+        const auto baseVertexIndex = static_cast<std::uint32_t>(combinedInOut.vertices.size());
+        combinedInOut.vertices.insert(combinedInOut.vertices.end(), brickMesh.vertices.begin(),
+                                      brickMesh.vertices.end());
+        for (const std::uint32_t index : brickMesh.triangleIndices) {
+            combinedInOut.triangleIndices.push_back(baseVertexIndex + index);
+        }
+    };
+
+    VolumetricTerrainBrickMesh leftColumnMesh{};
+    VolumetricTerrainBrickMesh rightColumnMesh{};
+    VolumetricTerrainBrickMesh combinedSeamMesh{};
     for (std::int32_t originY = minimumOriginY; originY <= maximumOriginY; originY += 4) {
-        const auto leftVertices =
-            collectBrickOpenBoundaryVertices(buildVolumetricTerrainBrickMesh(leftGrid, {0, originY, 0, 4U, 0U}));
-        leftBoundaryVertices.insert(leftBoundaryVertices.end(), leftVertices.begin(), leftVertices.end());
-        const auto rightVertices =
-            collectBrickOpenBoundaryVertices(buildVolumetricTerrainBrickMesh(rightGrid, {4, originY, 0, 4U, 0U}));
-        rightBoundaryVertices.insert(rightBoundaryVertices.end(), rightVertices.begin(), rightVertices.end());
+        const VolumetricTerrainBrickMesh leftBrick = buildVolumetricTerrainBrickMesh(leftGrid, {0, originY, 0, 4U, 0U});
+        const VolumetricTerrainBrickMesh rightBrick =
+            buildVolumetricTerrainBrickMesh(rightGrid, {4, originY, 0, 4U, 0U});
+        appendBrickMesh(leftColumnMesh, leftBrick);
+        appendBrickMesh(rightColumnMesh, rightBrick);
+        appendBrickMesh(combinedSeamMesh, leftBrick);
+        appendBrickMesh(combinedSeamMesh, rightBrick);
     }
+    const std::vector<glm::dvec3> leftBoundaryVertices = collectBrickOpenBoundaryVertices(leftColumnMesh);
+    const std::vector<glm::dvec3> rightBoundaryVertices = collectBrickOpenBoundaryVertices(rightColumnMesh);
+    const std::vector<glm::dvec3> combinedBoundaryVertices = collectBrickOpenBoundaryVertices(combinedSeamMesh);
 
     double maximumSeamGapMeters = 0.0;
     std::uint32_t matchedSeamVertices = 0U;
@@ -632,10 +649,17 @@ namespace derivean::engine::test::volumetricParity {
         maximumSeamGapMeters = std::max(maximumSeamGapMeters, nearestDistanceMeters);
         ++matchedSeamVertices;
     }
-    if (matchedSeamVertices < 8U || maximumSeamGapMeters != 0.0) {
+    std::uint32_t interiorOpenBoundaryVertices = 0U;
+    for (const glm::dvec3& boundaryPoint : combinedBoundaryVertices) {
+        if (boundaryPoint.x > 0.30 && boundaryPoint.x < 7.70 && boundaryPoint.z > 0.30 && boundaryPoint.z < 3.70) {
+            ++interiorOpenBoundaryVertices;
+        }
+    }
+    if (matchedSeamVertices < 8U || maximumSeamGapMeters != 0.0 || interiorOpenBoundaryVertices != 0U) {
         std::fprintf(stderr,
-                     "[FAIL] VolumetricParity: straddling live-overlay brick seam gap non-zero (verts=%u gap=%.6e m)\n",
-                     matchedSeamVertices, maximumSeamGapMeters);
+                     "[FAIL] VolumetricParity: straddling live-overlay brick seam gap non-zero "
+                     "(verts=%u gap=%.6e m interiorOpen=%u)\n",
+                     matchedSeamVertices, maximumSeamGapMeters, interiorOpenBoundaryVertices);
         return false;
     }
     return true;

@@ -35,8 +35,8 @@ namespace detail {
     const double layerFloor = std::floor(scaled);
     const double localFraction = scaled - layerFloor;
     const auto baseLayer = static_cast<std::int64_t>(layerFloor);
-    const double lowerValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayer, seed);
-    const double upperValue = surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(baseLayer + 1, seed);
+    const double lowerValue = surfaceExplorer::detail::stratigraphy::hashStratigraphicLayerValue(baseLayer, seed);
+    const double upperValue = surfaceExplorer::detail::stratigraphy::hashStratigraphicLayerValue(baseLayer + 1, seed);
     const double fade =
         localFraction * localFraction * localFraction * (localFraction * (localFraction * 6.0 - 15.0) + 10.0);
     return lowerValue + fade * (upperValue - lowerValue);
@@ -122,7 +122,7 @@ namespace detail {
     double bedrockResistance = static_cast<double>(inputs.baseBedrockResistance);
     double strataErodibilityScale = 1.0;
     if (inputs.sedimentaryStratigraphyWeight > 1.0e-4f) {
-        using namespace surfaceExplorer::fluvialCanyon;
+        using namespace surfaceExplorer::stratigraphy;
         const std::uint64_t effectiveSeed = planetSeed != 0U ? planetSeed : defaultRegionalLandscapeSeed;
         const double stratigraphicElevation =
             static_cast<double>(currentElevationMeters) + static_cast<double>(inputs.stratigraphicTiltOffsetMeters);

@@ -1,11 +1,10 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (6,371 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,366 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
 #include "surface-relief/PureShallowWaterOceanPhysicsTests.hpp"
 #include "surface-relief/RealEarthGeomorphologyTests.hpp"
-#include "surface-relief/TectonicLandformTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -51,7 +50,6 @@
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
-#include "surface-relief/FluvialCanyonTests.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -543,7 +541,7 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     const auto interpolatedFlowColumn1 = surfaceFlowPatch::interpolateAuthoritativeFlowColumnData(
         {&flowColumn1, &flowColumn1, &flowColumn1}, {0.25, 0.50, 0.25});
     const auto updatedCraterRelief = surfaceExplorer::prepareSurfaceRelief(craterSnapshot);
-    const auto planetInventory1 = planetDiagnostics::readPlanetInventory(craterSnapshot);
+    const auto planetInventory1 = planetDiagnostics::readPlanetInventory(craterSnapshot.columns());
     double expectedPlanetaryLiquidMass = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < modifiedColumns->columnCount(); ++cellIndex) {
         const double cellCrustMass = modifiedColumns->basaltMassKilograms[cellIndex] +
@@ -1464,8 +1462,6 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     const double expectedAngularMagnitude = core::computeVectorLength(
         bolideAfterColumns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
     if (!materialTotals || !endpointBalance || !(expectedLinearMagnitude > 0.0) || !(expectedAngularMagnitude > 0.0) ||
-        core::computeVectorLength(materialTotals->momentumKilogramMetersPerSecond) != 0.0 ||
-        core::computeVectorLength(endpointBalance->linearMomentumKilogramMetersPerSecond) != 0.0 ||
         core::computeVectorLength(core::subtractVectors(
             materialTotals->externalLinearMomentumKilogramMetersPerSecond,
             bolideAfterColumns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond)) > 1.0e-6 ||
@@ -2089,7 +2085,7 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
 
     // (c) 2400 K magma-ocean planet: ReadPlanetThermodynamics.liquidMassFraction must include molten 3 GPa mantle +
     // crust (~65-75% planetary liquid fraction, agreeing with PlanetView).
-    const auto magmaOceanInventory = planetDiagnostics::readPlanetInventory(baseSnapshot);
+    const auto magmaOceanInventory = planetDiagnostics::readPlanetInventory(baseSnapshot.columns());
     if (!magmaOceanInventory.thermodynamics || magmaOceanInventory.thermodynamics->liquidMassFraction < 0.65 ||
         magmaOceanInventory.thermodynamics->liquidMassFraction > 0.75) {
         std::fprintf(stderr,
@@ -6363,8 +6359,7 @@ bool checkUnifiedSurfaceRelief() {
            checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot) &&
            checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
            checkObstacleAwareCoastalShallowWaterWaves(**snapshot) &&
-           checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runTectonicLandformTests() &&
-           runFluvialCanyonTests() && runCoastalAndAeolianTests() &&
+           checkSurfaceProcessReliefAndGeologicalOptics(**snapshot) && runCoastalAndAeolianTests() &&
            runMultiscaleLandformIntegrationTests(**snapshot) && runRealEarthGeomorphologyTests();
 }
 

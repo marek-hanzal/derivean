@@ -6,6 +6,7 @@
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/PlanetRunHistory.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 
@@ -21,8 +22,13 @@ PlanetModel::Result publishSnapshot(Snapshot state, const Snapshot* previous = n
         return std::unexpected("Incomplete planet column state");
     }
     auto snapshot = std::make_shared<Snapshot>(std::move(state));
-    if (previous != nullptr) {
-        planetInterval::recordCommittedInterval(*previous, *snapshot, std::nullopt);
+    if (previous != nullptr && previous->columns() != nullptr && snapshot->columns() != nullptr) {
+        snapshot->lastInterval = planetInterval::buildCommittedInterval(
+            describeRevision(*previous), describeRevision(*snapshot),
+            static_cast<std::size_t>(previous->columns()->columnCount()) + 1U,
+            static_cast<std::size_t>(snapshot->columns()->columnCount()) + 1U, previous->balance, snapshot->balance);
+    } else {
+        snapshot->lastInterval.reset();
     }
     return snapshot;
 }

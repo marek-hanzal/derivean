@@ -66,8 +66,8 @@ struct VolcanicTectonicContext {
 };
 
 [[nodiscard]] inline VolcanicTectonicContext buildVolcanicTectonicContext(
-    const GlacialAndVolcanicReliefQuery& query, const fluvial::SphericalTangentFrame& frame) noexcept {
-    using namespace fluvial;
+    const GlacialAndVolcanicReliefQuery& query, const analyticalRelief::SphericalTangentFrame& frame) noexcept {
+    using namespace analyticalRelief;
     namespace constants = surfaceExplorer::glacialVolcanic;
     const auto safeDouble = [](float value, double fallback) noexcept {
         return std::isfinite(value) ? static_cast<double>(value) : fallback;
@@ -140,8 +140,8 @@ inline void forEachSparseVolcanicVentCenter(const glm::dvec3& worldPositionMeter
                 if (!(radialDistance > 1.0) || std::abs(radialDistance - planetRadiusMeters) > maximumShellOffset) {
                     continue;
                 }
-                const double occupancyWeight = fluvial::smoothStep(0.0, constants::volcanicOccupancyFadeWidth,
-                                                                   occupancyProbability - occupancyRoll);
+                const double occupancyWeight = analyticalRelief::smoothStep(0.0, constants::volcanicOccupancyFadeWidth,
+                                                                            occupancyProbability - occupancyRoll);
                 if (occupancyWeight > 0.0) {
                     visitor(rawPosition * (planetRadiusMeters / radialDistance), attributeHash, occupancyWeight);
                 }
@@ -166,7 +166,7 @@ struct AnisotropicVentFootprint {
     const VolcanicTectonicContext& context, const WarpedSpatialPoint& worldPoint, const glm::dvec3& centerMeters,
     std::uint64_t attributeHash, double baseRadiusMeters, double minimumAspectRatio, double aspectRatioSpan,
     double regularizationMeters, double flexuralMoatRadiusScale = 1.0) noexcept {
-    using namespace fluvial;
+    using namespace analyticalRelief;
     namespace constants = surfaceExplorer::glacialVolcanic;
     const double targetAspectRatio = minimumAspectRatio + aspectRatioSpan * extractHashUnitFloat(attributeHash, 16U);
     const DualScalar aspectRatio = (targetAspectRatio - 1.0) * context.effectiveCoherence + 1.0;

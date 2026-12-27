@@ -1,10 +1,10 @@
 #pragma once
 
-#include "planet-run/schema/Revision.hpp"
+#include "planet-interval/schema/Revision.hpp"
 
 namespace derivean::engine::planetRun {
 
-template <class State> [[nodiscard]] Revision describeRevision(const State& snapshot) {
+template <class State> [[nodiscard]] planetInterval::Revision describeRevision(const State& snapshot) {
     if constexpr (requires { snapshot.sample->columns->revision; }) {
         return {snapshot.runIdentity, snapshot.sample->columns->revision, snapshot.sample->time};
     } else {

@@ -136,7 +136,7 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     auto verified = verifyPublication<State>(std::move(advanced), base.runIdentity, revision + 1, prepared->after);
     if (verified && runHistory != nullptr) {
         std::uint64_t intervalPayloadIndex = simulation::history::invalidHistoryPayloadIndex;
-        double potentialEnergyChangeJoules = 0.0;
+        double internalEnergyChangeJoules = 0.0;
         if constexpr (requires { (*verified)->lastInterval; }) {
             if ((*verified)->lastInterval.has_value()) {
                 auto appendedInterval = runHistory->intervals.append(*(*verified)->lastInterval);
@@ -144,7 +144,9 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
                     return std::unexpected(std::move(appendedInterval.error()));
                 }
                 intervalPayloadIndex = static_cast<std::uint64_t>(*appendedInterval);
-                potentialEnergyChangeJoules = (*verified)->lastInterval->gravitationalPotentialEnergyChangeJoules;
+                if ((*verified)->lastInterval->endpointBalance.has_value()) {
+                    internalEnergyChangeJoules = (*verified)->lastInterval->endpointBalance->internalEnergyJoules;
+                }
             }
         }
         const simulation::history::HistoryEventRecord intervalEvent{
@@ -163,7 +165,7 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
                     .carrierKind = simulation::history::CarrierKind::GlobalPlanet,
                 },
             .primaryQuantity = prepared->physical.durationSeconds.toDouble(),
-            .secondaryQuantity = potentialEnergyChangeJoules,
+            .secondaryQuantity = internalEnergyChangeJoules,
             .payloadChannelIndex = intervalPayloadIndex,
         };
         if (auto recordedInterval = runHistory->ledger.recordEvent(intervalEvent); !recordedInterval) {

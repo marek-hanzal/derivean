@@ -25,7 +25,7 @@ if is_plat("windows") then
     end
 end
 
-includes("../@engine", "../@simulation", "../@render")
+includes("../@render")
 
 add_requires("nlohmann_json v3.12.0")
 
@@ -97,17 +97,25 @@ rule("embed-application-resources")
         end
     end)
 
-target("derivean")
-    set_kind("binary")
+target("derivean-app-core")
+    set_kind("static")
+    set_default(false)
     set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("src/**.cpp")
-    add_includedirs("src")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core", "derivean-render")
-    add_packages("libsdl3", "rmlui", "nlohmann_json")
+    remove_files("src/main.cpp")
+    add_includedirs("src", {public = true})
+    add_deps("derivean-render", {public = true})
+    add_packages("libsdl3", "rmlui", "nlohmann_json", {public = true})
     if is_plat("windows") then
-        add_syslinks("ws2_32", "advapi32")
+        add_syslinks("ws2_32", "advapi32", {public = true})
     end
+
+target("derivean")
+    set_kind("binary")
+    set_warnings("all", "extra")
+    add_files("src/main.cpp")
+    add_deps("derivean-app-core")
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then
@@ -121,13 +129,9 @@ target("derivean-gpu-tests")
     set_kind("binary")
     set_default(false)
     set_warnings("all", "extra")
-    add_rules("embed-application-resources")
-    add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/planet/**.cpp",
-        "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp",
-        "src/mcp/fn/EditPlanetView.cpp")
-    add_includedirs("src", "test", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core", "derivean-render")
-    add_packages("libsdl3", "rmlui", "nlohmann_json")
+    add_files("test/**.cpp")
+    add_includedirs("test", "../@simulation/test", "../@engine/test")
+    add_deps("derivean-app-core")
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then

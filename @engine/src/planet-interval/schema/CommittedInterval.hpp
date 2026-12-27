@@ -1,20 +1,19 @@
 #pragma once
+
 #include "planet-interval/schema/EndpointBalance.hpp"
-#include "planet-run/schema/Revision.hpp"
-#include "vector/schema/Vector3Double.hpp"
+#include "planet-interval/schema/Revision.hpp"
+
 #include <cstddef>
 #include <optional>
 
 namespace derivean::engine::planetInterval {
+
 struct CommittedInterval {
-    planetRun::Revision before;
-    planetRun::Revision after;
-    std::size_t materialVolumesBefore;
-    std::size_t materialVolumesAfter;
+    Revision before;
+    Revision after;
+    std::size_t materialVolumesBefore = 0U;
+    std::size_t materialVolumesAfter = 0U;
     std::optional<EndpointBalance> endpointBalance;
-    // Signed endpoint difference of the S05 numerical estimates.
-    double gravitationalPotentialEnergyChangeJoules;
-    std::optional<double> gravitationalRemapAllowanceJoules;
-    std::optional<core::Vector3Double> centerOfMassDisplacementMeters{};
 };
+
 } // namespace derivean::engine::planetInterval

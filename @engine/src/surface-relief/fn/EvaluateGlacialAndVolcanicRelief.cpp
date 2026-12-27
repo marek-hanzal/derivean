@@ -1,6 +1,5 @@
 #include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
 
-#include "surface-relief/fn/InternalGlacialLandformRelief.hpp"
 #include "surface-relief/fn/InternalVolcanicEdificeRelief.hpp"
 
 #include <algorithm>
@@ -10,7 +9,7 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-using namespace detail::fluvial;
+using namespace detail::analyticalRelief;
 using namespace detail::glacialVolcanic;
 using namespace glacialVolcanic;
 
@@ -45,7 +44,8 @@ GlacialAndVolcanicReliefSample evaluateConstructiveVolcanicRelief(const GlacialA
     const SphericalTangentFrame frame = buildSphericalTangentFrame(query.unitDirection, radiusMeters);
     const WarpedSpatialPoint worldPoint{frame.normalUnit * radiusMeters, frame.eastUnit, frame.northUnit};
     const std::uint64_t seed = query.planetSeed != 0U ? query.planetSeed : defaultSeed;
-    double volcanicConeWeight = 0.0, volcanicCalderaWeight = 0.0;
+    double volcanicConeWeight = 0.0;
+    double volcanicCalderaWeight = 0.0;
     const DualScalar finalDelta =
         solidMask * evaluateConstructiveVolcanicEdifices(query, frame, worldPoint, radiusMeters, seed,
                                                          volcanicConeWeight, volcanicCalderaWeight);
@@ -61,68 +61,6 @@ GlacialAndVolcanicReliefSample evaluateConstructiveVolcanicRelief(const GlacialA
                 clampUnitFloat(std::max(0.85 * volcanicCalderaWeight, 0.45 * volcanicConeWeight) * solidMask),
             .volcanicConeWeight = clampUnitFloat(volcanicConeWeight * solidMask),
             .volcanicCalderaWeight = clampUnitFloat(volcanicCalderaWeight * solidMask),
-            .applied = true};
-}
-
-GlacialAndVolcanicReliefSample evaluateGlacialLandformRelief(const GlacialAndVolcanicReliefQuery& query) noexcept {
-    if (!isGlacialLandformReliefPotentiallyActive(query.processSample)) {
-        return {};
-    }
-    const double solidMask = evaluateValidSolidCrustMask(query);
-    if (!(solidMask > 0.0)) {
-        return {};
-    }
-    const double glacialMask =
-        std::max(smoothStep(0.01, 0.15, std::clamp<double>(query.processSample.equilibriumGlacierFraction, 0.0, 1.0)),
-                 smoothStep(glacialErosionActivationLowerMeters, glacialErosionActivationUpperMeters,
-                            std::max<double>(0.0, query.processSample.glacialErosionDepthMeters)));
-    if (!(glacialMask > 0.0)) {
-        return {};
-    }
-    const double radiusMeters = std::max(query.planetRadiusMeters, 10'000.0);
-    const SphericalTangentFrame frame = buildSphericalTangentFrame(query.unitDirection, radiusMeters);
-    const WarpedSpatialPoint worldPoint{frame.normalUnit * radiusMeters, frame.eastUnit, frame.northUnit};
-    const std::uint64_t seed = query.planetSeed != 0U ? query.planetSeed : defaultSeed;
-    double cirqueWallWeight = 0.0, moraineWeight = 0.0;
-    const DualScalar totalDelta =
-        evaluateAlpineCirquesAretesAndHorns(query, worldPoint, radiusMeters, glacialMask, seed, cirqueWallWeight) +
-        evaluateDrownedFjordsAndMoraines(query, frame, worldPoint, seed, cirqueWallWeight, moraineWeight);
-    const DualScalar finalDelta = solidMask * totalDelta;
-    const bool active = finalDelta.value != 0.0 ||
-                        glm::dot(finalDelta.gradientEastNorth, finalDelta.gradientEastNorth) > 0.0 ||
-                        cirqueWallWeight > 0.0 || moraineWeight > 0.0;
-    if (!active) {
-        return {};
-    }
-    return {.elevationDeltaMeters = finalDelta.value,
-            .analyticalGradientEastNorth = finalDelta.gradientEastNorth,
-            .exposedBedrockBoost = clampUnitFloat(0.90 * cirqueWallWeight * solidMask),
-            .glacialCirqueWallWeight = clampUnitFloat(cirqueWallWeight * solidMask),
-            .glacialMoraineWeight = clampUnitFloat(moraineWeight * solidMask),
-            .applied = true};
-}
-
-GlacialAndVolcanicReliefSample evaluateGlacialAndVolcanicRelief(const GlacialAndVolcanicReliefQuery& query) noexcept {
-    if (!isGlacialOrVolcanicReliefPotentiallyActive(query.processSample)) {
-        return {};
-    }
-    const GlacialAndVolcanicReliefSample volcanic = evaluateConstructiveVolcanicRelief(query);
-    GlacialAndVolcanicReliefQuery glacialQuery = query;
-    if (volcanic.applied) {
-        glacialQuery.preElevationMeters += volcanic.elevationDeltaMeters;
-        glacialQuery.preGradientEastNorth += volcanic.analyticalGradientEastNorth;
-    }
-    const GlacialAndVolcanicReliefSample glacial = evaluateGlacialLandformRelief(glacialQuery);
-    if (!volcanic.applied && !glacial.applied) {
-        return {};
-    }
-    return {.elevationDeltaMeters = volcanic.elevationDeltaMeters + glacial.elevationDeltaMeters,
-            .analyticalGradientEastNorth = volcanic.analyticalGradientEastNorth + glacial.analyticalGradientEastNorth,
-            .exposedBedrockBoost = std::max(volcanic.exposedBedrockBoost, glacial.exposedBedrockBoost),
-            .glacialCirqueWallWeight = glacial.glacialCirqueWallWeight,
-            .glacialMoraineWeight = glacial.glacialMoraineWeight,
-            .volcanicConeWeight = volcanic.volcanicConeWeight,
-            .volcanicCalderaWeight = volcanic.volcanicCalderaWeight,
             .applied = true};
 }
 

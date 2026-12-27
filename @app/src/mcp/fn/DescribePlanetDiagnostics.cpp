@@ -21,7 +21,7 @@ namespace {
 
 using engine::planetInterval::CommittedInterval;
 using engine::planetInterval::EndpointBalance;
-using engine::planetRun::Revision;
+using engine::planetInterval::Revision;
 using nlohmann::json;
 
 json gap(std::string_view reason) {
@@ -80,30 +80,14 @@ std::string_view missingIntervalReason(const engine::planetRun::Status& status, 
 
 json describeEndpointBalance(const EndpointBalance& balance) {
     return {{"availability", "available"},
-            {"scope",
-             balance.spatiallyVarying ? "wholePlanetMaterialEndpoints" : "wholePlanetHomogeneousMaterialEndpoints"},
+            {"scope", "wholePlanetColumnEndpoints"},
             {"quantityKind", "endMinusStart"},
             {"componentMassChanges", describeDiagnosticComponentMasses(balance.components)},
             {"internalEnergyJoules", balance.internalEnergyJoules},
-            {"resolvedKineticEnergyJoules", balance.resolvedKineticEnergyJoules},
-            {"linearMomentumKilogramMetersPerSecond", coordinates(balance.linearMomentumKilogramMetersPerSecond)},
-            {"angularMomentumOriginMeters", {0, 0, 0}},
-            {"angularMomentumKilogramMetersSquaredPerSecond",
-             coordinates(balance.angularMomentumKilogramMetersSquaredPerSecond)},
             {"externalLinearMomentumKilogramMetersPerSecond",
              coordinates(balance.externalLinearMomentumKilogramMetersPerSecond)},
             {"externalAngularMomentumKilogramMetersSquaredPerSecond",
              coordinates(balance.externalAngularMomentumKilogramMetersSquaredPerSecond)}};
-}
-
-json describePotentialChange(const CommittedInterval& interval) {
-    const auto& allowance = interval.gravitationalRemapAllowanceJoules;
-    return {{"availability", "available"},
-            {"scope", "wholePlanetS05SourceEndpoints"},
-            {"quantityKind", "endMinusStart"},
-            {"valueKind", "numericalEstimateDifference"},
-            {"joules", interval.gravitationalPotentialEnergyChangeJoules},
-            {"remapAllowanceJoules", allowance ? json(*allowance) : json(nullptr)}};
 }
 
 json describeInterval(const CommittedInterval& interval) {
@@ -113,12 +97,7 @@ json describeInterval(const CommittedInterval& interval) {
             {"materialVolumesBefore", std::to_string(interval.materialVolumesBefore)},
             {"materialVolumesAfter", std::to_string(interval.materialVolumesAfter)},
             {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
-                                                         : unavailableDiagnostic("materialEndpointReductionFailed")},
-            {"contactTransfers", unavailableDiagnostic("evidenceNotRetained")},
-            {"externalWork", unavailableDiagnostic("mechanismInactive")},
-            {"gravitationalPotentialEnergyChange", describePotentialChange(interval)},
-            {"subintervalBalances", unavailableDiagnostic("evidenceNotRetained")},
-            {"spatialPrecision", unavailableDiagnostic("errorEstimateNotRetained")}};
+                                                         : unavailableDiagnostic("materialEndpointReductionFailed")}};
 }
 
 json describeConfiguration(const engine::planetRun::Status& status) {

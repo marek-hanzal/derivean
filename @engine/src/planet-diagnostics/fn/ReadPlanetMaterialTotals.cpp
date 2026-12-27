@@ -56,7 +56,6 @@ std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
         .componentMasses = makeComponentMassList(balance),
         .massKilograms = balance.totalMassKilograms,
         .internalEnergyJoules = balance.totalInternalEnergyJoules,
-        .momentumKilogramMetersPerSecond = {},
         .externalLinearMomentumKilogramMetersPerSecond =
             balance.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
         .externalAngularMomentumKilogramMetersSquaredPerSecond =
@@ -85,8 +84,6 @@ PlanetMaterialChange readPlanetMaterialChangeFromBalances(const simulation::plan
     return PlanetMaterialChange{
         .componentMasses = std::move(deltas),
         .internalEnergyJoules = end.totalInternalEnergyJoules - start.totalInternalEnergyJoules,
-        .momentumKilogramMetersPerSecond = {},
-        .resolvedMotion = {},
         .externalLinearMomentumKilogramMetersPerSecond =
             core::subtractVectors(end.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
                                   start.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond),

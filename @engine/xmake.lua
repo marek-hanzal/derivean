@@ -76,10 +76,13 @@ else
     add_requires("joltphysics 5.7.0", {configs = jolt})
 end
 
+includes("../@simulation")
+
 add_requires("glm 1.0.3")
 
 target("derivean-engine")
-    add_deps("derivean-simulation", "derivean-world", "derivean-core")
+    set_default(false)
+    add_deps("derivean-simulation", {public = true})
     set_kind("static")
     set_warnings("all", "extra")
     set_languages("cxx23")
@@ -94,5 +97,5 @@ target("derivean-engine-tests")
     set_languages("cxx23")
     add_files("test/**.cpp")
     add_includedirs("test", "../@simulation/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core")
+    add_deps("derivean-engine")
     set_targetdir("../.out/engine")

@@ -26,7 +26,7 @@ struct VolumetricTerrainColumnContext {
     surfaceExplorer::SurfaceMaterialLayerStack layerStack{};
     surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
     surfaceExplorer::SurfaceProcessPointSample processPoint{};
-    surfaceExplorer::detail::fluvial::SedimentaryStratigraphyContext stratigraphyContext{};
+    surfaceExplorer::detail::stratigraphy::SedimentaryStratigraphyContext stratigraphyContext{};
     bool hasAuthoritativeMoltenSurface = false;
     bool overriddenByLiveSurfaceEdit = false;
     bool hasWater = false;
