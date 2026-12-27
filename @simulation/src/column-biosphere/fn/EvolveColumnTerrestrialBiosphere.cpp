@@ -3,11 +3,11 @@
 #include "column-biosphere/fn/EvolveColumnTerrestrialBiosphere.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "atmosphere-state/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-biosphere/fn/EvaluateTerrestrialFloraLaws.hpp"
 #include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
-#include "column-biosphere/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -259,7 +259,8 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
             std::max(0.0, availableAtmosphericCarbonDioxide - actualDrawnCarbonDioxide);
         columns.atmosphere.atmosphericOxygenMassKilograms += std::max(0.0, actualDrawnCarbonDioxide - fundedCarbon);
     } else if (committedNetCarbon < 0.0) {
-        static_cast<void>(oxidizeOrBuryDestroyedVegetationCarbon(columns.atmosphere, -committedNetCarbon));
+        static_cast<void>(
+            atmosphereState::oxidizeOrBuryDestroyedVegetationCarbon(columns.atmosphere, -committedNetCarbon));
     }
 
     world::CompensatedSum totalVegetationCarbon{}, totalLand{}, totalSoil{}, totalBiomass{}, totalVegetated{};

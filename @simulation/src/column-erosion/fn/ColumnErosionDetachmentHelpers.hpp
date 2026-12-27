@@ -74,6 +74,31 @@ struct StratifiedSilicateCompositionSplit {
     return split;
 }
 
+// Exact closed-form inverse of top-down stratified Airy elevation drop (upper felsic before lower basalt, matching
+// computeStratifiedSilicateCompositionSplit), returning the maximum eroded silicate mass [kg] whose Airy unloading
+// lowers the donor column by at most dropAllowanceMeters.
+[[nodiscard]] inline double computeStratifiedAiryElevationBoundMassKilograms(double availableBasaltKilograms,
+                                                                             double availableFelsicKilograms,
+                                                                             double cellAreaSquareMeters,
+                                                                             double dropAllowanceMeters) noexcept {
+    if (!(dropAllowanceMeters > 0.0) || !(cellAreaSquareMeters > 0.0)) {
+        return 0.0;
+    }
+    const double clampedFelsic = std::max(0.0, availableFelsicKilograms);
+    const double clampedBasalt = std::max(0.0, availableBasaltKilograms);
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    const double felsicDropPerKilogram = ((1.0 / felsicDensity) - (1.0 / mantleDensity)) / cellAreaSquareMeters;
+    const double basaltDropPerKilogram = ((1.0 / basaltDensity) - (1.0 / mantleDensity)) / cellAreaSquareMeters;
+    const double felsicMass =
+        felsicDropPerKilogram > 0.0 ? std::min(clampedFelsic, dropAllowanceMeters / felsicDropPerKilogram) : 0.0;
+    const double remainingDrop = std::max(0.0, dropAllowanceMeters - felsicMass * felsicDropPerKilogram);
+    const double basaltMass =
+        basaltDropPerKilogram > 0.0 ? std::min(clampedBasalt, remainingDrop / basaltDropPerKilogram) : 0.0;
+    return felsicMass + basaltMass;
+}
+
 // Detaches conserved silicate mass, enthalpy, carbonate, and top-down layered surficial cover:
 //   1. Pedogenic soilRegolithMassKilograms (topmost layer),
 //   2. Unconsolidated/lithified (coarse, fine) siliciclastics,

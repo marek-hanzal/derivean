@@ -1472,31 +1472,40 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                                   1.0e-5, "");
         }
 
-        // 3b. Underwater (5 km ocean), ice-covered, and densely vegetated crater abrasion masking: wind MUST NEVER
-        //     abrade submerged ocean-floor or 100%-ice-covered craters, while bare dry subaerial craters abrade.
+        // 3b. Underwater (5 km ocean), sea-ice ocean, valid dry glaciated/snow-covered land (via cycle-free
+        //     column-aeolian exposure export), and densely vegetated crater abrasion masking: wind MUST NEVER abrade
+        //     submerged ocean-floor, sea-ice, or continental glacier/snowpack craters, while bare dry craters abrade.
         auto maskedCraterPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
         if (maskedCraterPlanet) {
             maskedCraterPlanet->parameters.enableBiosphere = true;
             const auto& maskedGrid = *maskedCraterPlanet->grid;
+            const std::uint32_t cellCount = maskedCraterPlanet->columnCount();
             const std::uint32_t underwaterCell = 0U;
-            const std::uint32_t iceCoveredCell = 1U;
-            const std::uint32_t denselyVegetatedCell = 2U;
-            const std::uint32_t bareSubaerialCell = 3U;
-            for (std::uint32_t cellIndex = 0U; cellIndex < maskedCraterPlanet->columnCount(); ++cellIndex) {
+            const std::uint32_t seaIceOceanCell = 1U;
+            const std::uint32_t dryGlaciatedCell = 2U;
+            const std::uint32_t drySnowCoveredCell = 3U;
+            const std::uint32_t denselyVegetatedCell = 4U;
+            const std::uint32_t bareSubaerialCell = 5U;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                 maskedCraterPlanet->waterMassKilograms[cellIndex] = 0.0;
                 maskedCraterPlanet->surfaceIceMassKilograms[cellIndex] = 0.0;
                 maskedCraterPlanet->surfaceIceFraction[cellIndex] = 0.0;
                 maskedCraterPlanet->vegetationCarbonMassKilograms[cellIndex] = 0.0;
                 maskedCraterPlanet->elevationMeters[cellIndex] = 500.0;
             }
+            const double underwaterArea = maskedGrid.cellAreasSquareMeters[underwaterCell];
             maskedCraterPlanet->elevationMeters[underwaterCell] = -5'000.0;
             maskedCraterPlanet->waterMassKilograms[underwaterCell] =
-                5'000.0 * maskedGrid.cellAreasSquareMeters[underwaterCell] *
-                planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-            maskedCraterPlanet->surfaceIceFraction[iceCoveredCell] = 1.0;
-            maskedCraterPlanet->surfaceIceMassKilograms[iceCoveredCell] =
-                100.0 * maskedGrid.cellAreasSquareMeters[iceCoveredCell] *
-                planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+                5'000.0 * underwaterArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+            const double seaIceArea = maskedGrid.cellAreasSquareMeters[seaIceOceanCell];
+            maskedCraterPlanet->elevationMeters[seaIceOceanCell] = -5'000.0;
+            maskedCraterPlanet->waterMassKilograms[seaIceOceanCell] =
+                5'000.0 * seaIceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+            maskedCraterPlanet->surfaceIceFraction[seaIceOceanCell] = 1.0;
+            maskedCraterPlanet->surfaceIceMassKilograms[seaIceOceanCell] =
+                10.0 * seaIceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
             maskedCraterPlanet->vegetationCarbonMassKilograms[denselyVegetatedCell] =
                 18.0 * maskedGrid.cellAreasSquareMeters[denselyVegetatedCell];
 
@@ -1510,49 +1519,99 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                 record.rimHeightMeters = 120.0F;
                 record.impactAngleRadians = static_cast<float>(0.25 * std::numbers::pi);
                 record.hostCellIndex = hostCell;
-                (void)maskedCraterPlanet->impactCraters.macroCraters.append(record);
+                const auto appended = maskedCraterPlanet->impactCraters.macroCraters.append(record);
+                requireSimulationCondition(failures, appended.has_value(),
+                                           "Masked crater test fixture appends macro crater record");
             };
             appendMaskedCrater(underwaterCell);
-            appendMaskedCrater(iceCoveredCell);
+            appendMaskedCrater(seaIceOceanCell);
+            appendMaskedCrater(dryGlaciatedCell);
+            appendMaskedCrater(drySnowCoveredCell);
             appendMaskedCrater(denselyVegetatedCell);
             appendMaskedCrater(bareSubaerialCell);
 
+            const auto validatedFixture = planetColumns::validatePlanetColumnsState(*maskedCraterPlanet);
+            requireSimulationCondition(failures, validatedFixture.has_value(),
+                                       "Masked crater exposure test fixture satisfies validatePlanetColumnsState");
+
+            columnHydrosphere::HydrosphereErosionClimateContext cryosphereClimate{};
+            cryosphereClimate.subBoilingMask.assign(cellCount, 1U);
+            cryosphereClimate.grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+            cryosphereClimate.potentialEvaporationMetersPerSecond.assign(cellCount, 0.0);
+            cryosphereClimate.equilibriumSnowIceFraction.assign(cellCount, 0.0F);
+            cryosphereClimate.equilibriumGlacierFraction.assign(cellCount, 0.0F);
+            cryosphereClimate.snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+            cryosphereClimate.equilibriumGlacierFraction[dryGlaciatedCell] = 1.0F;
+            cryosphereClimate.equilibriumSnowIceFraction[drySnowCoveredCell] = 1.0F;
+            cryosphereClimate.valid = true;
+
+            std::vector<float> exportedAeolianExposure{};
+            auto aeolianExposurePlanet = *maskedCraterPlanet;
+            const auto aeolianStep = columnAeolian::evolveColumnAeolian(
+                aeolianExposurePlanet, tenMillionYears, {}, nullptr, &cryosphereClimate, &exportedAeolianExposure);
+            requireSimulationCondition(
+                failures,
+                aeolianStep.has_value() && aeolianStep->craterAbrasionDiffusivitySquareMetersPerSecond > 0.0 &&
+                    exportedAeolianExposure.size() == cellCount && exportedAeolianExposure[underwaterCell] == 0.0F &&
+                    exportedAeolianExposure[seaIceOceanCell] == 0.0F &&
+                    exportedAeolianExposure[dryGlaciatedCell] == 0.0F &&
+                    exportedAeolianExposure[drySnowCoveredCell] == 0.0F &&
+                    exportedAeolianExposure[denselyVegetatedCell] > 0.0F &&
+                    exportedAeolianExposure[denselyVegetatedCell] < 0.05F &&
+                    exportedAeolianExposure[bareSubaerialCell] == 1.0F,
+                "column-aeolian exports exact 0.0 crater exposure on ocean, sea-ice, and dry glacier/snow columns");
+
+            columnImpacts::ColumnImpactSurfaceResurfacing maskedAeolianResurfacing{};
+            maskedAeolianResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond =
+                aeolianOnly.aeolianCraterDiffusivitySquareMetersPerSecond;
+            maskedAeolianResurfacing.cellStepAeolianCraterExposure = exportedAeolianExposure;
+
             auto zeroAeolianControlPlanet = *maskedCraterPlanet;
             const columnImpacts::ColumnImpactSurfaceResurfacing zeroAeolianControl{};
-            const auto maskedStep =
-                columnImpacts::advectAndRelaxColumnImpactCatalog(*maskedCraterPlanet, tenMillionYears, aeolianOnly);
+            const auto maskedStep = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                *maskedCraterPlanet, tenMillionYears, maskedAeolianResurfacing);
             const auto controlStep = columnImpacts::advectAndRelaxColumnImpactCatalog(
                 zeroAeolianControlPlanet, tenMillionYears, zeroAeolianControl);
             const auto& catalog = maskedCraterPlanet->impactCraters;
             const auto& controlCatalog = zeroAeolianControlPlanet.impactCraters;
             requireSimulationCondition(failures,
                                        maskedStep.has_value() && controlStep.has_value() &&
-                                           catalog.macroCraters.size() == 4U &&
-                                           controlCatalog.macroCraters.size() == 4U,
-                                       "Masked underwater/ice/vegetated/bare crater abrasion step succeeds");
-            if (catalog.macroCraters.size() == 4U && controlCatalog.macroCraters.size() == 4U) {
+                                           catalog.macroCraters.size() == 6U &&
+                                           controlCatalog.macroCraters.size() == 6U,
+                                       "Masked underwater/sea-ice/glacier/snow/vegetated/bare crater step succeeds");
+            if (catalog.macroCraters.size() == 6U && controlCatalog.macroCraters.size() == 6U) {
                 const double underwaterAeolianDelta =
                     catalog.macroCraters[0U].degradationFraction - controlCatalog.macroCraters[0U].degradationFraction;
-                const double iceAeolianDelta =
+                const double seaIceAeolianDelta =
                     catalog.macroCraters[1U].degradationFraction - controlCatalog.macroCraters[1U].degradationFraction;
-                const double vegetatedAeolianDelta =
+                const double dryGlacierAeolianDelta =
                     catalog.macroCraters[2U].degradationFraction - controlCatalog.macroCraters[2U].degradationFraction;
-                const double bareSubaerialAeolianDelta =
+                const double drySnowAeolianDelta =
                     catalog.macroCraters[3U].degradationFraction - controlCatalog.macroCraters[3U].degradationFraction;
+                const double vegetatedAeolianDelta =
+                    catalog.macroCraters[4U].degradationFraction - controlCatalog.macroCraters[4U].degradationFraction;
+                const double bareSubaerialAeolianDelta =
+                    catalog.macroCraters[5U].degradationFraction - controlCatalog.macroCraters[5U].degradationFraction;
                 const double underwaterMesoscaleDegradation =
                     static_cast<double>(catalog.cellImpactDegradation[underwaterCell]);
-                const double iceMesoscaleDegradation =
-                    static_cast<double>(catalog.cellImpactDegradation[iceCoveredCell]);
+                const double seaIceMesoscaleDegradation =
+                    static_cast<double>(catalog.cellImpactDegradation[seaIceOceanCell]);
+                const double dryGlacierMesoscaleDegradation =
+                    static_cast<double>(catalog.cellImpactDegradation[dryGlaciatedCell]);
+                const double drySnowMesoscaleDegradation =
+                    static_cast<double>(catalog.cellImpactDegradation[drySnowCoveredCell]);
                 const double bareSubaerialMesoscaleDegradation =
                     static_cast<double>(catalog.cellImpactDegradation[bareSubaerialCell]);
                 requireSimulationCondition(
                     failures,
-                    underwaterAeolianDelta == 0.0 && underwaterMesoscaleDegradation == 0.0 && iceAeolianDelta == 0.0 &&
-                        iceMesoscaleDegradation == 0.0 && bareSubaerialAeolianDelta > 0.10 &&
-                        bareSubaerialMesoscaleDegradation > 0.0 &&
+                    underwaterAeolianDelta == 0.0 && underwaterMesoscaleDegradation == 0.0 &&
+                        seaIceAeolianDelta == 0.0 && seaIceMesoscaleDegradation == 0.0 &&
+                        dryGlacierAeolianDelta == 0.0 && dryGlacierMesoscaleDegradation == 0.0 &&
+                        drySnowAeolianDelta == 0.0 && drySnowMesoscaleDegradation == 0.0 &&
+                        bareSubaerialAeolianDelta > 0.10 && bareSubaerialMesoscaleDegradation > 0.0 &&
                         vegetatedAeolianDelta < 0.05 * bareSubaerialAeolianDelta,
-                    "Underwater 5 km ocean and 100%-ice craters receive exact 0.0 aeolian abrasion while bare dry "
-                    "subaerial craters abrade cleanly and dense vegetation shelters wind abrasion");
+                    "Underwater 5 km ocean, sea-ice ocean, and dry glaciated/snow-covered craters receive exact 0.0 "
+                    "aeolian abrasion while bare dry craters abrade cleanly and dense vegetation shelters abrasion");
             }
         }
     }

@@ -1629,6 +1629,208 @@ void checkFocusedAtmosphereIntegrationParityAndEscape(int& failures) {
     }
 }
 
+void checkMetamorphicCarbonateDecarbonation(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 2U;
+    parameters.initialPotentialTemperatureKelvin = 1600.0;
+    parameters.enableAtmosphere = true;
+    parameters.enableBolideBombardment = false;
+    auto basePlanet = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, basePlanet.has_value(), "Metamorphic decarbonation test planet initializes");
+    if (!basePlanet) {
+        return;
+    }
+
+    auto& columns = *basePlanet;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::uint32_t trenchCell = 0U;
+    const std::uint32_t quietShelfCell = 1U;
+    constexpr double initialGlobalCarbonateKilograms = 1.0e20;
+    // Dry temperate crust (< 950 K thermal decarbonation, zero water -> zero weathering) over warm 1600 K mantle so
+    // positive basal heat flux isolates regional/burial metamorphic carbonate decarbonation cleanly.
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns.surfaceTemperatureKelvin[cellIndex] = 290.0;
+        columns.crustTemperatureKelvin[cellIndex] = 450.0;
+        columns.basalHeatFluxWattsPerSquareMeter[cellIndex] =
+            columnAtmosphere::referenceModernGeothermalBasalHeatFluxWattsPerSquareMeter;
+        columns.surfaceLiquidFraction[cellIndex] = 0.0;
+        columns.waterMassKilograms[cellIndex] = 0.0;
+        columns.surfaceIceMassKilograms[cellIndex] = 0.0;
+        columns.surfaceIceFraction[cellIndex] = 0.0;
+        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
+        columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
+        columns.slabPullLoadKilogramsPerSquareMeter[cellIndex] = 0.0;
+        columns.brittleDamage[cellIndex] = 0.0;
+        const double totalCrustMass = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex] +
+                                      columns.surfaceIronMassKilograms[cellIndex];
+        const double felsicFraction =
+            totalCrustMass > 0.0 ? std::clamp(columns.felsicMassKilograms[cellIndex] / totalCrustMass, 0.0, 1.0) : 0.0;
+        const double ironFraction =
+            totalCrustMass > 0.0 ? std::clamp(columns.surfaceIronMassKilograms[cellIndex] / totalCrustMass, 0.0, 1.0)
+                                 : 0.0;
+        columns.crustInternalEnergyJoules[cellIndex] =
+            totalCrustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(450.0, felsicFraction, ironFraction);
+    }
+    columns.crustCarbonateCarbonDioxideMassKilograms[trenchCell] = 0.5 * initialGlobalCarbonateKilograms;
+    columns.biogenicCarbonateCarbonDioxideMassKilograms[trenchCell] = 0.25 * initialGlobalCarbonateKilograms;
+    columns.slabPullLoadKilogramsPerSquareMeter[trenchCell] = 2.0e6;
+    columns.brittleDamage[trenchCell] = 0.95;
+    columns.crustCarbonateCarbonDioxideMassKilograms[quietShelfCell] = 0.5 * initialGlobalCarbonateKilograms;
+    columns.biogenicCarbonateCarbonDioxideMassKilograms[quietShelfCell] = 0.25 * initialGlobalCarbonateKilograms;
+    columns.slabPullLoadKilogramsPerSquareMeter[quietShelfCell] = 0.0;
+    columns.brittleDamage[quietShelfCell] = 0.0;
+
+    const double radius = columns.parameters.referenceRadiusMeters;
+    const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;
+    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    columns.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+    columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+    columns.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+    columns.atmosphere.atmosphericCarbonDioxideMassKilograms = (5'000.0 * surfaceArea) / gravity;
+    columns.atmosphere.atmosphericNitrogenMassKilograms = (95'000.0 * surfaceArea) / gravity;
+    columns.atmosphere.atmosphericOxygenMassKilograms = 0.0;
+    columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms = initialGlobalCarbonateKilograms;
+    columns.atmosphere.mantleCarbonDioxideMassKilograms = 1.0e20;
+    columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+        columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(columns.atmosphere, 290.0, 1600.0);
+    columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, gravity, surfaceArea, 290.0, 0.22);
+
+    const time::PhysicalInterval tenMillionYearInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+    };
+
+    // 1. Stagnant zero-tectonic control produces exact 0.0 metamorphic decarbonation.
+    {
+        auto stagnantState = columns;
+        const columnAtmosphere::VolcanicAtmosphereForcing zeroForcing{};
+        auto stagnantResult = columnAtmosphere::evolveColumnAtmosphere(stagnantState, tenMillionYearInterval,
+                                                                       zeroForcing, {}, nullptr, true);
+        requireSimulationCondition(
+            failures,
+            stagnantResult.has_value() &&
+                stagnantState.atmosphere.crustCarbonateCarbonDioxideMassKilograms == initialGlobalCarbonateKilograms &&
+                stagnantState.crustCarbonateCarbonDioxideMassKilograms[trenchCell] ==
+                    0.5 * initialGlobalCarbonateKilograms &&
+                stagnantState.crustCarbonateCarbonDioxideMassKilograms[quietShelfCell] ==
+                    0.5 * initialGlobalCarbonateKilograms,
+            "Stagnant zero-tectonic control produces exact 0.0 metamorphic carbonate decarbonation");
+    }
+
+    // 2. Active tectonic forcing + positive basal heat flux drives metamorphic decarbonation with neutral spatial
+    //    withdrawal (identical drawdown on trench vs quiet shelf) and < 1e-13 C, mass, and energy closure.
+    {
+        auto activeState = columns;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(activeState);
+        const double mantleCarbonDioxideBefore = activeState.atmosphere.mantleCarbonDioxideMassKilograms;
+        const columnAtmosphere::VolcanicAtmosphereForcing activeRidgeForcing{
+            .ridgeBasaltEmplacedKilograms = 1.0e19,
+        };
+        auto activeResult = columnAtmosphere::evolveColumnAtmosphere(activeState, tenMillionYearInterval,
+                                                                     activeRidgeForcing, {}, nullptr, true);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(activeState);
+        const double carbonateRemoved =
+            initialGlobalCarbonateKilograms - activeState.atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+        const double trenchRemaining = activeState.crustCarbonateCarbonDioxideMassKilograms[trenchCell];
+        const double quietShelfRemaining = activeState.crustCarbonateCarbonDioxideMassKilograms[quietShelfCell];
+        const double beforeCarbon = beforeBalance.totalConservedElementalCarbonMassKilograms +
+                                    columnAtmosphere::carbonMassFractionOfCarbonDioxide *
+                                        beforeBalance.cumulativeEscapedCarbonDioxideMassKilograms;
+        const double afterCarbon = afterBalance.totalConservedElementalCarbonMassKilograms +
+                                   columnAtmosphere::carbonMassFractionOfCarbonDioxide *
+                                       afterBalance.cumulativeEscapedCarbonDioxideMassKilograms;
+        const double beforeMassWithEscaped =
+            beforeBalance.totalMassKilograms + beforeBalance.cumulativeEscapedWaterMassKilograms +
+            beforeBalance.cumulativeEscapedCarbonDioxideMassKilograms +
+            beforeBalance.cumulativeEscapedNitrogenMassKilograms + beforeBalance.cumulativeEscapedOxygenMassKilograms +
+            beforeBalance.cumulativeEscapedSilicateVaporMassKilograms;
+        const double afterMassWithEscaped =
+            afterBalance.totalMassKilograms + afterBalance.cumulativeEscapedWaterMassKilograms +
+            afterBalance.cumulativeEscapedCarbonDioxideMassKilograms +
+            afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedOxygenMassKilograms +
+            afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
+        const double beforeEnergyWithEscaped =
+            beforeBalance.totalInternalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
+        const double afterEnergyWithEscaped =
+            afterBalance.totalInternalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
+        const double carbonDrift = std::abs(afterCarbon - beforeCarbon) / std::max(beforeCarbon, 1.0);
+        const double totalMassDrift =
+            std::abs(afterMassWithEscaped - beforeMassWithEscaped) / std::max(beforeMassWithEscaped, 1.0);
+        const double energyDrift =
+            std::abs(afterEnergyWithEscaped - beforeEnergyWithEscaped) / std::max(beforeEnergyWithEscaped, 1.0);
+        if (currentTest.verbose) {
+            std::printf("  [MetamorphicActive] rem=%.3e trench=%.3e shelf=%.3e dC=%.2e dM=%.2e dE=%.2e\n",
+                        carbonateRemoved, trenchRemaining, quietShelfRemaining, carbonDrift, totalMassDrift,
+                        energyDrift);
+        }
+        requireSimulationCondition(
+            failures,
+            activeResult.has_value() && carbonateRemoved > 1.0e17 &&
+                activeResult->subductedCarbonateRecycledMassKilograms == 0.0 &&
+                activeResult->thermallyDecarbonatedMassKilograms == 0.0 &&
+                activeState.atmosphere.mantleCarbonDioxideMassKilograms <= mantleCarbonDioxideBefore &&
+                std::abs(trenchRemaining - quietShelfRemaining) <= 1.0e-12 * initialGlobalCarbonateKilograms &&
+                carbonDrift < 1.0e-13 && totalMassDrift < 1.0e-13 && energyDrift < 1.0e-13,
+            "Active tectonic metamorphic decarbonation withdraws spatially neutrally (zero trench bias) and closes "
+            "C/mass/energy to < 1e-13");
+    }
+
+    // 3. Zero double-counting when resolved subduction-arc decarbonation rate >= target metamorphic rate.
+    {
+        auto arcDominatedState = columns;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(arcDominatedState);
+        const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(arcDominatedState, nullptr);
+        // Subduct 10% of total basalt over 10 Myr -> resolved arc rate (~3e-9 /yr) far exceeds target metamorphic rate.
+        const columnAtmosphere::VolcanicAtmosphereForcing arcDominatedForcing{
+            .subductedBasaltRecycledKilograms = 0.10 * surfaceSummary.totalBasaltMassKilograms,
+        };
+        auto arcResult = columnAtmosphere::evolveColumnAtmosphere(arcDominatedState, tenMillionYearInterval,
+                                                                  arcDominatedForcing, {}, nullptr, true);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(arcDominatedState);
+        const double totalCarbonateRemoved =
+            initialGlobalCarbonateKilograms - arcDominatedState.atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+        const double beforeCarbon = beforeBalance.totalConservedElementalCarbonMassKilograms +
+                                    columnAtmosphere::carbonMassFractionOfCarbonDioxide *
+                                        beforeBalance.cumulativeEscapedCarbonDioxideMassKilograms;
+        const double afterCarbon = afterBalance.totalConservedElementalCarbonMassKilograms +
+                                   columnAtmosphere::carbonMassFractionOfCarbonDioxide *
+                                       afterBalance.cumulativeEscapedCarbonDioxideMassKilograms;
+        const double beforeMassWithEscaped =
+            beforeBalance.totalMassKilograms + beforeBalance.cumulativeEscapedWaterMassKilograms +
+            beforeBalance.cumulativeEscapedCarbonDioxideMassKilograms +
+            beforeBalance.cumulativeEscapedNitrogenMassKilograms + beforeBalance.cumulativeEscapedOxygenMassKilograms +
+            beforeBalance.cumulativeEscapedSilicateVaporMassKilograms;
+        const double afterMassWithEscaped =
+            afterBalance.totalMassKilograms + afterBalance.cumulativeEscapedWaterMassKilograms +
+            afterBalance.cumulativeEscapedCarbonDioxideMassKilograms +
+            afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedOxygenMassKilograms +
+            afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
+        const double beforeEnergyWithEscaped =
+            beforeBalance.totalInternalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
+        const double afterEnergyWithEscaped =
+            afterBalance.totalInternalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
+        const double carbonDrift = std::abs(afterCarbon - beforeCarbon) / std::max(beforeCarbon, 1.0);
+        const double totalMassDrift =
+            std::abs(afterMassWithEscaped - beforeMassWithEscaped) / std::max(beforeMassWithEscaped, 1.0);
+        const double energyDrift =
+            std::abs(afterEnergyWithEscaped - beforeEnergyWithEscaped) / std::max(beforeEnergyWithEscaped, 1.0);
+        if (currentTest.verbose) {
+            std::printf("  [MetamorphicArcZeroDC] rem=%.3e subducted=%.3e dC=%.2e dM=%.2e dE=%.2e\n",
+                        totalCarbonateRemoved, arcResult ? arcResult->subductedCarbonateRecycledMassKilograms : 0.0,
+                        carbonDrift, totalMassDrift, energyDrift);
+        }
+        requireSimulationCondition(
+            failures,
+            arcResult.has_value() && arcResult->subductedCarbonateRecycledMassKilograms > 1.0e18 &&
+                std::abs(totalCarbonateRemoved - arcResult->subductedCarbonateRecycledMassKilograms) <=
+                    1.0e-12 * totalCarbonateRemoved &&
+                carbonDrift < 1.0e-13 && totalMassDrift < 1.0e-13 && energyDrift < 1.0e-13,
+            "Metamorphic decarbonation adds exact zero double-counting when resolved arc rate >= target rate "
+            "(< 1e-13 closure)");
+    }
+}
+
 } // namespace
 
 int runColumnAtmosphereCoreTests() {
@@ -1636,6 +1838,7 @@ int runColumnAtmosphereCoreTests() {
     checkSaturationVaporDaltonAndLatentHeatClosedForms(failures);
     checkRadiativeTransferSmoothnessAndControls(failures);
     checkDecarbonationRoutingJeansEscapeAndImpactErosion(failures);
+    checkMetamorphicCarbonateDecarbonation(failures);
     checkMagmaOceanPartitioningAndFierySilicateRain(failures);
     checkHeterogeneousCrustThermalCouplingAndMantleRouting(failures);
     return failures;

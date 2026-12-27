@@ -149,7 +149,6 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
     if (applySecularWeatheringAndEscape && tectonicTurnoverMassKilograms > 0.0 && durationYears > 0.0 &&
         atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
         workingSurface.meanBasalHeatFluxWattsPerSquareMeter > 0.0) {
-        constexpr double referenceTectonicTurnoverHalfSaturationKilogramsPerYear = 2.0e11;
         const double areaScale = workingSurface.totalSurfaceAreaSquareMeters / earthReferenceSurfaceAreaSquareMeters;
         const double tectonicTurnoverRateKilogramsPerYear = tectonicTurnoverMassKilograms / durationYears;
         const double halfSaturationRate =

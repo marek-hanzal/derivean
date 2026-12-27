@@ -1,6 +1,5 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
-#include "column-biosphere/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -129,7 +128,7 @@ bool excavateResolvedColumnImpactBasin(
         columns.fineSiliciclasticMassKilograms[cellIndex] =
             std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedFineKilograms);
         columns.soilRegolithMassKilograms[cellIndex] = 0.0;
-        static_cast<void>(columnBiosphere::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
+        static_cast<void>(detail::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
         const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
         planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);

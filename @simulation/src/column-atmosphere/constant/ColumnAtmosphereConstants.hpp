@@ -122,5 +122,6 @@ inline constexpr double referenceModernGeothermalBasalHeatFluxWattsPerSquareMete
 inline constexpr double referenceMetamorphicCarbonateDecarbonationRatePerYear = 3.0e-10;
 inline constexpr double metamorphicDecarbonationHeatFluxExponent = 0.25;
 inline constexpr double maximumMetamorphicDecarbonationHeatFluxScale = 2.5;
+inline constexpr double referenceTectonicTurnoverHalfSaturationKilogramsPerYear = 2.0e11;
 
 } // namespace derivean::simulation::columnAtmosphere

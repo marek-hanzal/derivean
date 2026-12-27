@@ -83,13 +83,15 @@ CoastalAbrasionStepResult evaluateCoastalWaveAbrasion(
                     neighborCount > 0U ? (static_cast<double>(wetNeighborCount) / static_cast<double>(neighborCount))
                                        : 0.0;
                 workspace.cellWetNeighborFraction[cellIndex] = wetNeighborFraction;
-                // Normalize total cell wave-refraction exposure by projected windward coastline edges
-                // (0.5 * (wetNeighborCount + 1)): a unidirectional wave train intercepts only ~half the perimeter of
-                // an island/peninsula, keeping realistic ~1.2-1.8x headland focusing (Sunamura 1992; Anderson et al.
-                // 1999) while eliminating both 8x multi-edge double-counting and unphysical leeward dilution.
+                // Normalize total cell wave-refraction exposure by the unidirectional windward-projected edge sum
+                // (1 + 0.25 * (wetNeighborCount - 1), matching sum_k (0.15 + 0.85 * max(0, cos phi_k)^2) across 1..6
+                // Voronoi edges): yields monotonic ~1.4-1.55x headland/island focusing (Sunamura 1992; Anderson et al.
+                // 1999) under matched windward fetch while eliminating both 8x multi-edge double-counting and leeward
+                // over-dilution.
                 const double totalCellExposure =
                     coastalOpenExposureBaseFactor + coastalOpenExposureGain * wetNeighborFraction;
-                const double effectiveProjectedEdges = 0.5 * (static_cast<double>(wetNeighborCount) + 1.0);
+                const double effectiveProjectedEdges =
+                    wetNeighborCount > 0U ? (1.0 + 0.25 * static_cast<double>(wetNeighborCount - 1U)) : 1.0;
                 workspace.cellCoastalPerEdgeExposureFactor[cellIndex] =
                     wetNeighborCount > 0U ? (totalCellExposure / effectiveProjectedEdges) : 0.0;
                 workspace.cellLowestAdjacentWetElevationMeters[cellIndex] = lowestWaveBaseElevation;

@@ -184,6 +184,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
             .cellStepErodedRockDepthMeters = surfaceEvolution->erosionResurfacing.cellStepErodedRockDepthMeters,
             .cellStepSedimentBurialMeters = surfaceEvolution->erosionResurfacing.cellStepSedimentBurialMeters,
+            .cellStepAeolianCraterExposure = surfaceEvolution->cellStepAeolianCraterExposure,
             .aeolianCraterDiffusivitySquareMetersPerSecond =
                 surfaceEvolution->aeolianCraterDiffusivitySquareMetersPerSecond,
         };

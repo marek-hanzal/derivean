@@ -31,7 +31,7 @@ inline void applyCarbonateDepositToCell(planetColumns::PlanetColumns& columns, s
 
 void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double massToDepositKilograms,
                                  std::vector<double>& weights, std::vector<double>& biogenicFractions,
-                                 std::size_t chunkSize, core::WorkQueue* workQueue) noexcept {
+                                 std::size_t chunkSize, core::WorkQueue* workQueue) {
     if (!(massToDepositKilograms > 0.0)) {
         return;
     }
@@ -99,7 +99,7 @@ void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double m
 
 void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double massToWithdrawKilograms,
                                   bool preferSubduction, bool preferThermal, std::vector<double>& weights,
-                                  std::size_t chunkSize, core::WorkQueue* workQueue) noexcept {
+                                  std::size_t chunkSize, core::WorkQueue* workQueue) {
     double remainingWithdrawal = massToWithdrawKilograms;
     if (!(remainingWithdrawal > 0.0)) {
         return;

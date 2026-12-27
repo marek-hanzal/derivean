@@ -40,17 +40,17 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
     }
     const std::uint32_t epoch = workspace.currentSinkOverflowEpoch;
 
-    auto& overflowQueue = workspace.sinkOverflowBreadthFirstQueue;
-    overflowQueue.clear();
+    constexpr std::size_t maximumOverflowCellsVisited = 128U;
+    std::array<std::uint32_t, maximumOverflowCellsVisited> overflowQueue{};
+    std::size_t readCursor = 0U;
+    std::size_t writeCursor = 0U;
     workspace.sinkOverflowVisitedEpoch[originCellIndex] = epoch;
-    overflowQueue.push_back(originCellIndex);
+    overflowQueue[writeCursor++] = originCellIndex;
 
     std::uint32_t deepestFallbackCell = originCellIndex;
     double deepestFallbackElevation = std::numeric_limits<double>::infinity();
-    std::size_t readCursor = 0U;
-    constexpr std::size_t maximumOverflowCellsVisited = 128U;
 
-    while (readCursor < overflowQueue.size() && remainingInOut.hasAnyMassOrEnergy()) {
+    while (readCursor < writeCursor && remainingInOut.hasAnyMassOrEnergy()) {
         const std::uint32_t currentCell = overflowQueue[readCursor++];
         const double cellArea = std::max(grid.cellAreasSquareMeters[currentCell], 1.0);
         const double projectedElevation =
@@ -77,7 +77,7 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
             }
         }
 
-        if (overflowQueue.size() >= maximumOverflowCellsVisited) {
+        if (writeCursor >= maximumOverflowCellsVisited) {
             continue;
         }
         std::array<std::uint32_t, 6U> candidateNeighbors{};
@@ -101,11 +101,10 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
                       return (leftElevation < rightElevation) ||
                              (leftElevation == rightElevation && leftCell < rightCell);
                   });
-        for (std::size_t index = 0U; index < candidateCount && overflowQueue.size() < maximumOverflowCellsVisited;
-             ++index) {
+        for (std::size_t index = 0U; index < candidateCount && writeCursor < maximumOverflowCellsVisited; ++index) {
             const std::uint32_t neighborIndex = candidateNeighbors[index];
             workspace.sinkOverflowVisitedEpoch[neighborIndex] = epoch;
-            overflowQueue.push_back(neighborIndex);
+            overflowQueue[writeCursor++] = neighborIndex;
         }
     }
 

@@ -168,8 +168,7 @@ struct DaltonCarbonOxygenPressures {
                     (1.0 - terrestrialShareForSaturation) * carbonDioxidePhotosynthesisHalfSaturationPascals +
                     terrestrialShareForSaturation * terrestrialCarbonDioxideHalfSaturationPascals;
                 const double halfSaturationMassKilograms =
-                    availableDirectAtmosphere *
-                    (effectiveHalfSaturationPascals / preBurialPressures.carbonDioxidePascals);
+                    availableAtmosphere * (effectiveHalfSaturationPascals / preBurialPressures.carbonDioxidePascals);
                 const double saturatedDemandKilograms =
                     remainingAfterWeathered *
                     ((preBurialPressures.carbonDioxidePascals + effectiveHalfSaturationPascals) /

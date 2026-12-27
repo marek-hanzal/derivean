@@ -234,8 +234,8 @@ void checkMidErosionAndMidAeolianFlexurePreservation(int& failures) {
         .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(20.0e6 * chronology::secondsPerJulianYear)},
     };
     auto aeolianDeep = columnAeolian::evolveColumnAeolian(aeolianDeepColumns, aeolianInterval, {}, &workQueue);
-    auto aeolianDay =
-        columnAeolian::evolveColumnAeolian(aeolianDayColumns, aeolianInterval, {}, &workQueue, &aeolianRefreshHook);
+    auto aeolianDay = columnAeolian::evolveColumnAeolian(aeolianDayColumns, aeolianInterval, {}, &workQueue, nullptr,
+                                                         nullptr, &aeolianRefreshHook);
     const bool aeolianPreservedFlexure =
         aeolianDeep.has_value() && aeolianDay.has_value() && aeolianDeep->transportedCrustMassKilograms > 0.0 &&
         aeolianDay->transportedCrustMassKilograms > 0.0 &&
@@ -453,10 +453,11 @@ void checkDeepTimePreSurfaceFlexureAndStepwiseMaxwellEquivalence(int& failures) 
     const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
     const planetEvolution::PlanetStepInputs inputs{.workQueue = &workQueue, .enableSurfaceErosion = false};
 
+    const std::int64_t modernEpochSeconds = static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds);
     auto singleFiveMillionYearStep =
         planetEvolution::advancePlanetColumns(maxwellPlanet,
                                               time::PhysicalInterval{
-                                                  .beginSeconds = time::ExactSeconds{0},
+                                                  .beginSeconds = time::ExactSeconds{modernEpochSeconds},
                                                   .durationSeconds = time::ExactSeconds{5 * oneMillionYearsSeconds},
                                               },
                                               inputs);
@@ -466,7 +467,7 @@ void checkDeepTimePreSurfaceFlexureAndStepwiseMaxwellEquivalence(int& failures) 
         auto stepResult = planetEvolution::advancePlanetColumns(
             splitState,
             time::PhysicalInterval{
-                .beginSeconds = time::ExactSeconds{stepIndex * oneMillionYearsSeconds},
+                .beginSeconds = time::ExactSeconds{modernEpochSeconds + stepIndex * oneMillionYearsSeconds},
                 .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds},
             },
             inputs);

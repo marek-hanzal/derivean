@@ -2,6 +2,7 @@
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
+#include "column-aeolian/fn/EvaluateAeolianCraterExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
@@ -20,8 +21,13 @@ namespace derivean::simulation::columnAeolian {
 
 std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
-    core::WorkQueue* workQueue, const planetColumns::BedrockElevationRefreshHook* bedrockRefreshHook) {
+    core::WorkQueue* workQueue, const columnHydrosphere::HydrosphereErosionClimateContext* climateContext,
+    std::vector<float>* cellStepAeolianCraterExposureOut,
+    const planetColumns::BedrockElevationRefreshHook* bedrockRefreshHook) {
     ColumnAeolianStepSummary summary{};
+    if (cellStepAeolianCraterExposureOut != nullptr) {
+        cellStepAeolianCraterExposureOut->clear();
+    }
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column aeolian evolution requires initialized PlanetColumns");
     }
@@ -83,13 +89,18 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
         columns, *compactGeometry, seaLevelElevationMeters, useAuthoritativeSpatialWater,
         localSubaerialMacroDiffusivity, true, cellChunkSize, workspace, workQueue);
 
-    // Export un-diluted local subaerial crater abrasion diffusivity whenever any subaerial land exists; per-column
-    // masking in EvolveMacroCraterCatalog / ApplyColumnImpactResurfacing enforces exact 0.0 underwater/under-ice.
+    // Export un-diluted local subaerial crater abrasion diffusivity whenever any subaerial land exists, together with
+    // per-column subaerial, cryosphere-free (sea ice + terrestrial snowpack/glaciers), and Raupach-Okin
+    // vegetation-sheltered crater exposure factors consumed cycle-free by column-impacts.
     summary.craterAbrasionDiffusivitySquareMetersPerSecond = initialProperties.subaerialSolidAngleFraction > 0.0
                                                                  ? regime.craterAbrasionDiffusivitySquareMetersPerSecond
                                                                  : 0.0;
     summary.macroTopographicDiffusivitySquareMetersPerSecond =
         regime.macroTopographicDiffusivitySquareMetersPerSecond * initialProperties.subaerialSolidAngleFraction;
+    if (cellStepAeolianCraterExposureOut != nullptr && summary.craterAbrasionDiffusivitySquareMetersPerSecond > 0.0) {
+        detail::populateColumnAeolianCraterExposure(columns, workspace.cellSubaerialExposure, climateContext,
+                                                    cellChunkSize, *cellStepAeolianCraterExposureOut, workQueue);
+    }
 
     if (!(localSubaerialMacroDiffusivity > 0.0) || !(initialProperties.subaerialSolidAngleFraction > 0.0) ||
         edgeCount == 0U || !(initialProperties.maximumFluxRatePerSecond > 0.0)) {

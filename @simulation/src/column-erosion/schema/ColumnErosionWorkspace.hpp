@@ -61,7 +61,6 @@ struct ColumnErosionWorkspace {
     std::vector<double> chunkMaximumRetreatMeters;
     std::vector<std::uint32_t> chunkActiveEdgeCounts;
     std::vector<FluvialPriorityFloodEntry> fluvialPriorityFloodHeap;
-    std::vector<std::uint32_t> sinkOverflowBreadthFirstQueue;
     std::vector<std::uint32_t> sinkOverflowVisitedEpoch;
     std::uint32_t currentSinkOverflowEpoch = 0U;
 

@@ -1,7 +1,7 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
-#include "column-biosphere/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
+#include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "rheology/fn/MeltMobility.hpp"
@@ -72,7 +72,7 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
             if (columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
                 columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
             }
-            static_cast<void>(columnBiosphere::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
+            static_cast<void>(detail::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
         }
     }
     if (mantleShockHeatAddedJoules > 0.0) {

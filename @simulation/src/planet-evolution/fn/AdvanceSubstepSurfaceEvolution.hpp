@@ -18,6 +18,7 @@ namespace derivean::simulation::planetEvolution::detail {
 struct SubstepSurfaceEvolutionOutput {
     std::vector<double> substepOceanBasalHeatFlux;
     columnErosion::ColumnErosionSurfaceResurfacingOutput erosionResurfacing;
+    std::vector<float> cellStepAeolianCraterExposure;
     double aeolianCraterDiffusivitySquareMetersPerSecond = 0.0;
     double surfaceTransportedCrustMassKilograms = 0.0;
 };

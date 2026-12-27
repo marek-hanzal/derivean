@@ -1,7 +1,6 @@
 #include "column-impacts/fn/AdvectColumnImpactCatalogInternal.hpp"
 
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
-#include "column-impacts/fn/EvaluateColumnAeolianCraterExposure.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
@@ -77,8 +76,7 @@ void applyCellSurfaceResurfacingAndRelaxation(planetColumns::PlanetColumns& colu
     const double tectonicOpticalIncrement = (columns.strainRatePerSecond[cellIndex] * parameters.durationSeconds) /
                                             crustalImpacts::craterTectonicDegradationStrainScale;
     const double aeolianExposure = parameters.aeolianBaseOpticalIncrement > 0.0
-                                       ? computeColumnAeolianCraterExposureFactor(
-                                             columns, cellIndex, parameters.unroutedAeolianSeaLevelElevationMeters)
+                                       ? resolveColumnAeolianCraterExposure(columns, surfaceResurfacing, cellIndex)
                                        : 0.0;
     const double aeolianOpticalIncrement = parameters.aeolianBaseOpticalIncrement * competence * aeolianExposure;
     const double erosionOpticalIncrement =

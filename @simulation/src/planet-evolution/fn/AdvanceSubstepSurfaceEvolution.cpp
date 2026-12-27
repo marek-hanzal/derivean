@@ -74,7 +74,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so condensed
     // oceans/lakes populate authoritative columns.waterMassKilograms BEFORE biosphere, surface erosion & aeolian.
     const bool needHydrosphereClimateContext =
-        inputs.enableSurfaceErosion || (columns.parameters.enableBiosphere && columns.parameters.enableAtmosphere);
+        inputs.enableSurfaceErosion ||
+        (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0);
     columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
@@ -120,8 +121,10 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     // post-biosphere surface pressure, air density, albedo, ocean water state, and refreshed flexed elevation.
     double substepAeolianTransportedMassKilograms = 0.0;
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
-        auto aeolian = columnAeolian::evolveColumnAeolian(columns, substepInterval, inputs.cancellation,
-                                                          inputs.workQueue, activeBedrockRefreshHook);
+        auto aeolian =
+            columnAeolian::evolveColumnAeolian(columns, substepInterval, inputs.cancellation, inputs.workQueue,
+                                               erosionClimateContext.valid ? &erosionClimateContext : nullptr,
+                                               &output.cellStepAeolianCraterExposure, activeBedrockRefreshHook);
         if (!aeolian) {
             return std::unexpected("Column aeolian: " + aeolian.error());
         }

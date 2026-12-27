@@ -1,7 +1,6 @@
 #include "column-impacts/fn/EvolveMacroCraterCatalog.hpp"
 
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
-#include "column-impacts/fn/EvaluateColumnAeolianCraterExposure.hpp"
 #include "column-impacts/fn/EvolveMacroCraterCatalogInternal.hpp"
 #include "column-impacts/fn/InterpolateColumnPlateVelocity.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
@@ -79,9 +78,6 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
     const auto incidentTriangles = detail::acquireCellIncidentTriangles(grid);
     const std::uint32_t* cellIncidentTrianglePointer = incidentTriangles->cellIncidentTriangleIndex.data();
     const double aeolianDiffusivity = std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
-    const double unroutedAeolianSeaLevelElevationMeters =
-        aeolianDiffusivity > 0.0 ? resolveUnroutedAeolianSeaLevelElevationMeters(columns, workQueue)
-                                 : -std::numeric_limits<double>::infinity();
     constexpr std::size_t macroCraterChunkSize = 256U;
     planetColumns::dispatchDeterministicChunks(
         inputCount, macroCraterChunkSize, workQueue,
@@ -202,8 +198,8 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
                 // 2014; Fassett & Thomson 2014): tau_aeolian = 4 * kappa_aeolian * dt / R_rim^2, strictly masked to
                 // subaerial, ice-free, bare or sparsely vegetated host columns (0.0 underwater).
                 if (aeolianDiffusivity > 0.0 && effectiveDurationSeconds > 0.0) {
-                    const double aeolianExposure = computeColumnAeolianCraterExposureFactor(
-                        columns, hostCell, unroutedAeolianSeaLevelElevationMeters);
+                    const double aeolianExposure =
+                        resolveColumnAeolianCraterExposure(columns, surfaceResurfacing, hostCell);
                     if (aeolianExposure > 0.0) {
                         const double rimRadius = std::max(static_cast<double>(crater.rimRadiusMeters), 1.0);
                         const double aeolianOpticalDepth =

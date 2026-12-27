@@ -5,6 +5,7 @@
 #include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -25,7 +26,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
     const std::size_t edgeCount = columns.edgeCount();
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
 
-    // 1. Per-cell donor positivity limiter (500 m bedrock floor, shelf-elevation floor, and <= 12% substep cap).
+    // 1. Per-cell donor positivity limiter (500 m bedrock floor, wave-base floor, and <= 5% substep cap).
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -50,13 +51,19 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 }
                 const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 const auto geometry = evaluateColumnSilicateErosionGeometry(columns, cellIndex, cellArea);
+                const double donorSoilMass =
+                    (cellIndex < columns.soilRegolithMassKilograms.size() &&
+                     columns.soilRegolithMassKilograms[cellIndex] > 0.0)
+                        ? std::min(columns.soilRegolithMassKilograms[cellIndex], geometry.silicateMassKilograms)
+                        : 0.0;
+                const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
+                                                           columns.fineSiliciclasticMassKilograms[cellIndex],
+                                                       std::max(0.0, geometry.silicateMassKilograms - donorSoilMass));
                 const double lowestWet = workspace.cellLowestAdjacentWetElevationMeters[cellIndex];
                 const double dropAllowance =
                     std::isfinite(lowestWet) ? std::max(0.0, columns.elevationMeters[cellIndex] - lowestWet) : 0.0;
-                const double elevationBoundMass = geometry.airyBuoyancyFactor > 0.0
-                                                      ? ((dropAllowance / geometry.airyBuoyancyFactor) *
-                                                         geometry.silicateDensityKilogramsPerCubicMeter * cellArea)
-                                                      : 0.0;
+                const double elevationBoundMass = computeStratifiedAiryElevationBoundMassKilograms(
+                    geometry.basaltMassKilograms, geometry.felsicMassKilograms, cellArea, dropAllowance);
                 const double maximumDonorMass =
                     std::min({maximumCoastalDonorCrustFractionPerSubstep * geometry.silicateMassKilograms,
                               geometry.erodibleSilicateMassKilograms, elevationBoundMass});
@@ -68,20 +75,12 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                         ? (columns.crustInternalEnergyJoules[cellIndex] / geometry.totalCrustMassKilograms)
                         : 0.0;
                 const double totalLimitedOutgoing = outgoingMass * limiter;
-                const double donorSoilMass =
-                    (cellIndex < columns.soilRegolithMassKilograms.size() &&
-                     columns.soilRegolithMassKilograms[cellIndex] > 0.0)
-                        ? std::min(columns.soilRegolithMassKilograms[cellIndex], geometry.silicateMassKilograms)
-                        : 0.0;
                 const double soilRemovedTotal = std::min(totalLimitedOutgoing, donorSoilMass);
                 workspace.cellDonorSoilStripRatio[cellIndex] =
                     (totalLimitedOutgoing > 0.0 && soilRemovedTotal > 0.0)
                         ? std::clamp(soilRemovedTotal / totalLimitedOutgoing, 0.0, 1.0)
                         : 0.0;
                 const double postSoilOutgoing = std::max(0.0, totalLimitedOutgoing - soilRemovedTotal);
-                const double donorCoverMass = std::min(columns.coarseSiliciclasticMassKilograms[cellIndex] +
-                                                           columns.fineSiliciclasticMassKilograms[cellIndex],
-                                                       std::max(0.0, geometry.silicateMassKilograms - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
                     postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
                 const StratifiedSilicateCompositionSplit donorSplit = computeStratifiedSilicateCompositionSplit(
@@ -137,11 +136,9 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 const double receiverFine = removedSoil > 0.0 ? (detachment.transportedFineKilograms + removedSoil)
                                                               : detachment.transportedFineKilograms;
                 const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
-                const auto donorGeometry = evaluateColumnSilicateErosionGeometry(columns, donor, donorArea);
-                const double erodedDepth =
-                    donorGeometry.silicateDensityKilogramsPerCubicMeter > 0.0
-                        ? (movedSilicate / (donorGeometry.silicateDensityKilogramsPerCubicMeter * donorArea))
-                        : 0.0;
+                constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+                constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+                const double erodedDepth = (movedBasalt / basaltDensity + movedFelsic / felsicDensity) / donorArea;
                 workspace.edgeTransfers[edgeIndex] = EdgeErosionTransfer{
                     .directionSign = firstIsDonor ? 1.0 : -1.0,
                     .basaltMassKilograms = movedBasalt,

@@ -169,10 +169,13 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
             workspace, cellIndex, receiver, incomingBasalt, incomingFelsic, incomingEnergy, incomingCoarse,
             incomingFine, incomingCarbonate, depositedBasalt, depositedFelsic, depositedEnergy, depositedCoarse,
             depositedFine, depositedCarbonate, eroded, incomingSoil, depositedSoil);
-        const double postIncisionElevationMeters =
-            detail::computeColumnCurrentProjectedElevationMeters(columns, workspace, cellIndex, cellArea);
-        workspace.minimumDonorPostIncisionElevationMeters[receiver] =
-            std::min(workspace.minimumDonorPostIncisionElevationMeters[receiver], postIncisionElevationMeters);
+        if (discharge > 0.0 || incomingSilicate > 0.0 ||
+            (eroded.erodedBasaltKilograms + eroded.erodedFelsicKilograms) > 0.0) {
+            const double postIncisionElevationMeters =
+                detail::computeColumnCurrentProjectedElevationMeters(columns, workspace, cellIndex, cellArea);
+            workspace.minimumDonorPostIncisionElevationMeters[receiver] =
+                std::min(workspace.minimumDonorPostIncisionElevationMeters[receiver], postIncisionElevationMeters);
+        }
         workspace.runoffDischargeCubicMetersPerSecond[receiver] += discharge;
     }
 
