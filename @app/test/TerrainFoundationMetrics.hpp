@@ -65,8 +65,13 @@ namespace derivean::application::test {
         process.valid && process.drainage.grossPrecipitationMetersPerSecond.size() == cellCount;
     const std::array<double, 4U> bandCenters{{0.0, 30.0, 45.0, 60.0}};
     std::array<std::vector<double>, 4U> bandTemperatures{}, bandPrecipitations{};
-    std::array<std::uint32_t, 4U> bestSiteCell{{cellCount, cellCount, cellCount, cellCount}};
-    std::array<double, 4U> bestSiteScore{{-1.0e12, -1.0e12, -1.0e12, -1.0e12}};
+    std::array<std::uint32_t, 5U> bestSiteCell{{cellCount, cellCount, cellCount, cellCount, cellCount}};
+    std::array<double, 5U> bestSiteScore{{-1.0e12, -1.0e12, -1.0e12, -1.0e12, -1.0e12}};
+    const auto computeDaylightBonus = [&](const auto& rawDirection) noexcept {
+        const double sunCosine = glm::dot(
+            glm::dvec3{rawDirection.coordinateX, rawDirection.coordinateY, rawDirection.coordinateZ}, sunDirectionUnit);
+        return (sunCosine >= 0.30 && sunCosine <= 0.90) ? 10'000.0 : 0.0;
+    };
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double area = grid.cellAreasSquareMeters[cellIndex];
@@ -112,9 +117,7 @@ namespace derivean::application::test {
         maficLandCount += (maficMeters > 120.0) ? 1U : 0U;
         felsicLandCount += (felsicMeters > 150.0) ? 1U : 0U;
         const auto& rawDirection = grid.cellDirections[cellIndex];
-        const double sunCosine = glm::dot(
-            glm::dvec3{rawDirection.coordinateX, rawDirection.coordinateY, rawDirection.coordinateZ}, sunDirectionUnit);
-        const double daylightBonus = (sunCosine >= 0.30 && sunCosine <= 0.90) ? 10'000.0 : 0.0;
+        const double daylightBonus = computeDaylightBonus(rawDirection);
         const double absoluteLatitude =
             std::abs(simulation::sphere::computeGeographicCoordinatesDegrees(rawDirection).latitudeDegrees);
         const double precipitationMillimetersPerYear =
@@ -153,17 +156,44 @@ namespace derivean::application::test {
             const std::uint32_t landCell =
                 isDryLand[edge.firstCellIndex] != 0U ? edge.firstCellIndex : edge.secondCellIndex;
             const auto& rawDirection = grid.cellDirections[landCell];
-            const double sunCosine =
-                glm::dot(glm::dvec3{rawDirection.coordinateX, rawDirection.coordinateY, rawDirection.coordinateZ},
-                         sunDirectionUnit);
-            const double daylightBonus = (sunCosine >= 0.30 && sunCosine <= 0.90) ? 10'000.0 : 0.0;
             const double score =
-                daylightBonus + std::min(columns->elevationMeters[landCell] - seaLevelMeters, 1'500.0) -
+                computeDaylightBonus(rawDirection) +
+                std::min(columns->elevationMeters[landCell] - seaLevelMeters, 1'500.0) -
                 std::abs(simulation::sphere::computeGeographicCoordinatesDegrees(rawDirection).latitudeDegrees) * 6.0;
             if (score > bestSiteScore[2]) {
                 bestSiteScore[2] = score;
                 bestSiteCell[2] = landCell;
             }
+        }
+    }
+    const bool hasRunoffDischarge =
+        process.valid && process.drainage.runoffDischargeCubicMetersPerSecond.size() == cellCount;
+    const bool hasTopographicReliefSlope = process.valid && process.cellTopographicReliefSlope.size() == cellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (isDryLand[cellIndex] == 0U || cellIndex == bestSiteCell[0] || cellIndex == bestSiteCell[1] ||
+            cellIndex == bestSiteCell[2] || cellIndex == bestSiteCell[3]) {
+            continue;
+        }
+        const double relativeElevation = columns->elevationMeters[cellIndex] - seaLevelMeters;
+        const auto& rawDirection = grid.cellDirections[cellIndex];
+        const double absoluteLatitude =
+            std::abs(simulation::sphere::computeGeographicCoordinatesDegrees(rawDirection).latitudeDegrees);
+        if (relativeElevation <= 180.0 || relativeElevation >= 2'600.0 || absoluteLatitude >= 60.0) {
+            continue;
+        }
+        const double runoffDischarge =
+            hasRunoffDischarge
+                ? std::max(0.0, static_cast<double>(process.drainage.runoffDischargeCubicMetersPerSecond[cellIndex]))
+                : 0.0;
+        const double topographicReliefSlope =
+            hasTopographicReliefSlope
+                ? std::max(0.0, static_cast<double>(process.cellTopographicReliefSlope[cellIndex]))
+                : 0.0;
+        const double score = computeDaylightBonus(rawDirection) + std::log1p(runoffDischarge) * 180.0 +
+                             std::min(topographicReliefSlope, 0.08) * 6000.0;
+        if (score > bestSiteScore[4]) {
+            bestSiteScore[4] = score;
+            bestSiteCell[4] = cellIndex;
         }
     }
     measureLandConnectivity(grid, isDryLand, totalArea, dryLandArea, metrics);
@@ -191,8 +221,9 @@ namespace derivean::application::test {
             static_cast<double>(felsicLandCount) / static_cast<double>(metrics.dryLandCellCount);
     }
     populateCraterAndClimateSummary(*columns, isDryLand, bandCenters, bandTemperatures, bandPrecipitations, metrics);
-    const std::array<const char*, 4U> siteIdentifiers{{"01_mountain", "02_interior", "03_coast", "04_volcanic_crater"}};
-    for (std::size_t slot = 0U; slot < 4U; ++slot) {
+    const std::array<const char*, 5U> siteIdentifiers{
+        {"01_mountain", "02_interior", "03_coast", "04_volcanic_crater", "05_canyon_valley"}};
+    for (std::size_t slot = 0U; slot < 5U; ++slot) {
         auto& site = metrics.contourSites[slot];
         site.identifier = siteIdentifiers[slot];
         if (bestSiteCell[slot] < cellCount) {

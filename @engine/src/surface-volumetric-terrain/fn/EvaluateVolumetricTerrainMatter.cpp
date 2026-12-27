@@ -33,7 +33,12 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.signedDistanceMeters = layers.signedDistanceMeters;
     sample.stratigraphicBandPhase = static_cast<float>(layers.stratigraphicBandPhase);
     sample.surfaceTemperatureKelvin = column.surfaceTemperatureKelvin;
-    sample.wetness = column.opticalProperties.wetness;
+    const float submergedWetnessRetention =
+        column.hasWater
+            ? static_cast<float>(1.0 - simulation::math::evaluateSmoothStep(
+                                           0.15, 0.35, column.waterSurfaceElevationMeters - pointChartMeters.y))
+            : 1.0f;
+    sample.wetness = column.opticalProperties.wetness * submergedWetnessRetention;
     sample.roughness = detail::resolveBedrockRoughness(bedrockClass, column.opticalProperties.roughness);
     sample.primaryMatterClass = bedrockClass;
     sample.secondaryMatterClass = bedrockClass;
@@ -88,11 +93,13 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
             (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f) &&
             column.layerStack.glacialBlueIceFraction < 0.55f && layers.glacierCrevasseFraction < 0.20;
         if (snowCappedGlacierTop) {
+            const float blueIceSurfaceTint = static_cast<float>(simulation::math::evaluateSmoothStep(
+                0.34, 0.56, static_cast<double>(column.layerStack.glacialBlueIceFraction)));
             sample.primaryMatterClass = volumetricMatterSnowFirn;
             sample.secondaryMatterClass = volumetricMatterGlacialBlueIce;
-            sample.secondaryMatterBlend = std::clamp(column.layerStack.glacialBlueIceFraction, 0.0f, 0.65f);
-            sample.mineralogyAlbedoRgb = glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb,
-                                                  sample.secondaryMatterBlend * 0.55f);
+            sample.secondaryMatterBlend = std::clamp(blueIceSurfaceTint * 0.65f, 0.0f, 0.65f);
+            sample.mineralogyAlbedoRgb =
+                glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb, blueIceSurfaceTint * 0.45f);
             sample.roughness = alpineFineSnowpackRoughness;
         } else {
             sample.primaryMatterClass = volumetricMatterGlacialBlueIce;
@@ -149,9 +156,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const double soilCoverDrive = modulateOrganicCover(static_cast<double>(column.layerStack.soilCoverFraction) *
                                                            (1.0 - 0.65 * exposedBedrockShare) * soilSlopeRetention,
                                                        0.13);
-    const bool hasDeepSimulationSoil = layers.effectiveSoilThicknessMeters > 0.18;
-    const bool hasSurficialSoilCover =
-        (column.layerStack.soilRegime != surfaceSoilRegimeNone && soilCoverDrive > 0.42) || hasDeepSimulationSoil;
+    const bool hasDeepSimulationSoil =
+        column.layerStack.soilRegime != surfaceSoilRegimeNone && layers.effectiveSoilThicknessMeters > 0.18;
+    const bool hasSurficialSoilCover = column.layerStack.soilRegime != surfaceSoilRegimeNone &&
+                                       (soilCoverDrive > 0.42 || (hasDeepSimulationSoil && soilCoverDrive > 0.25));
     if (hasSurficialSoilCover) {
         const double denominatorThickness = std::max(layers.effectiveSoilThicknessMeters, 0.35);
         const double relativeDepth = layers.depthBelowSoilTopMeters / denominatorThickness;

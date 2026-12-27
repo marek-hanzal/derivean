@@ -68,7 +68,7 @@ struct FoundationEpochMetrics {
     double midLatitudePeakBasaltMeters = 0.0;
     double midLatitudePeakElevationMeters = 0.0;
     std::array<FoundationLatitudeBandMetrics, 4U> latitudeBands{};
-    std::array<FoundationContourSite, 4U> contourSites{};
+    std::array<FoundationContourSite, 5U> contourSites{};
 };
 
 [[nodiscard]] inline double computeSampleStandardDeviation(const std::vector<double>& values) noexcept {

@@ -21,6 +21,7 @@ struct UnifiedCrustalPointEvaluation {
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
     SurfaceOpticalProperties opticalProperties{};
     SurfaceMaterialLayerStack layerStack{};
+    MultiscaleLandformEvaluation landformEvaluation{};
 };
 
 // Direct linear barycentric evaluation of authoritative 2D column elevation, skin temperature, and matte rock albedo.

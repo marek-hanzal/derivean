@@ -53,7 +53,8 @@ struct PlanetSurfaceVertexOutput {
     float3 materialCoordinatesMeters : TEXCOORD1;
     float4 matteAlbedoAndOcclusion : TEXCOORD2;
     float2 liquidWaterAndGrainScale : TEXCOORD3;
-    // x: authoritative per-vertex molten-plate weight, y: bilinear corner bulk temperature (K), z: reserved, w: skin T (K).
+    // x: authoritative per-vertex molten-plate weight, y: bilinear corner bulk temperature (K),
+    // z: bilinear per-vertex glacial blue-ice share, w: skin T (K).
     float4 surfaceThermalAndMeltCrust : TEXCOORD4;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD5;
     float3 planetCenteredPosition : TEXCOORD6;

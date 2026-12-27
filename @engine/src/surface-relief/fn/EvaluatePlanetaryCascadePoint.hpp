@@ -106,7 +106,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
     const glm::dvec3 directionUnit{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     SurfaceProcessPointSample resolvedProcessSample{};
     bool hasResolvedProcessSample = false;
-    MultiscaleLandformEvaluation landformEvaluation{};
+    MultiscaleLandformEvaluation& landformEvaluation = evaluationInOut.landformEvaluation;
+    landformEvaluation = {};
     if (relief.processFields.valid && vertexCellIndices != nullptr) {
         landformEvaluation = applyMultiscaleLandformRelief(
             MultiscaleLandformReliefInputs{
@@ -124,6 +125,9 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .cachedProcessCorners = cachedProcessCorners,
                 .cellDirections = relief.grid ? std::span<const core::Vector3Double>(relief.grid->cellDirections)
                                               : std::span<const core::Vector3Double>{},
+                // 3D meshes need >= 4*h anti-aliasing against the 488 m regional grid: exact 1.0 through 8 km chunks
+                // (0..32 km), smooth rolloff at 16 km, and exact 0.0 for aliased >= 32 km horizon chunks.
+                .filterWidthMeters = 4.0 * filterWidthMeters,
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
     }

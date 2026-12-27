@@ -176,16 +176,12 @@ struct HoistedColumnVerticalProjection {
                 combinedWave = strata.combinedWave;
                 combinedDerivative = strata.combinedDerivative;
             }
-            const double lateralScale =
-                combinedWave >= 0.0 ? volumetricMaximumCaprockProtrusionMeters : volumetricMaximumShaleRecessionMeters;
-            const double lateralDisplacementMeters =
-                std::clamp(prepared.strataStrength * lateralScale * (combinedWave / 1.25),
-                           -volumetricMaximumShaleRecessionMeters, volumetricMaximumCaprockProtrusionMeters);
+            const double lateralScale = computeStratigraphicLateralScaleMeters(prepared.strataStrength, combinedWave);
+            const double lateralDisplacementMeters = lateralScale * (combinedWave / 1.25);
             const double projectedShiftMeters = lateralDisplacementMeters * prepared.sineSlope;
             signedDistance -= projectedShiftMeters * attachment.weight;
             if (needsSnowDerivative) {
-                const double lateralSlopePerMeter =
-                    prepared.strataStrength * (lateralScale / 1.25) * combinedDerivative;
+                const double lateralSlopePerMeter = (lateralScale / 1.25) * combinedDerivative;
                 strataVerticalGradient =
                     prepared.cosineSlope * (1.0 - projectedShiftMeters * attachment.derivativePerMeter) -
                     lateralSlopePerMeter * prepared.sineSlope * attachment.weight;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
+#include "surface-relief/schema/MultiscaleLandformEvaluation.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
@@ -27,6 +28,7 @@ struct SurfaceMaterialSample {
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
     SurfaceOpticalProperties opticalProperties{};
     SurfaceMaterialLayerStack layerStack{};
+    MultiscaleLandformEvaluation landformEvaluation{};
     float breakingWaveFoamFraction = 0.0f;
 };
 

@@ -16,13 +16,13 @@ inline constexpr std::uint32_t volumetricWetnessBitShift = 24U;
 inline constexpr std::uint32_t volumetricFourBitChannelMask = 0x0FU;
 
 // Persistent GPU brick arena capacities and progressive streaming budgets for 16^3 volumetric bricks.
-inline constexpr std::uint32_t volumetricInitialVertexArenaCount = 262'144U;
-inline constexpr std::uint32_t volumetricMaximumVertexArenaCount = 2'097'152U;
-inline constexpr std::uint32_t volumetricInitialIndexArenaCount = 1'048'576U;
-inline constexpr std::uint32_t volumetricMaximumIndexArenaCount = 8'388'608U;
+inline constexpr std::uint32_t volumetricInitialVertexArenaCount = 1'048'576U;
+inline constexpr std::uint32_t volumetricMaximumVertexArenaCount = 4'194'304U;
+inline constexpr std::uint32_t volumetricInitialIndexArenaCount = 4'194'304U;
+inline constexpr std::uint32_t volumetricMaximumIndexArenaCount = 16'777'216U;
 inline constexpr std::uint32_t volumetricMaximumVerticesPerBrick = 65'535U;
-inline constexpr std::uint32_t volumetricWarmupBuildBudgetPerFrame = 96U;
-inline constexpr std::uint32_t volumetricSteadyBuildBudgetPerFrame = 24U;
+inline constexpr std::uint32_t volumetricWarmupBuildBudgetPerFrame = 48U;
+inline constexpr std::uint32_t volumetricSteadyBuildBudgetPerFrame = 16U;
 inline constexpr std::uint64_t volumetricGpuBrickStaleGraceFrames = 180U;
 inline constexpr std::size_t volumetricCpuCacheMaximumResidentBricks = 8'192U;
 inline constexpr std::size_t volumetricGpuBrickMaximumResidentCount = 6'144U;

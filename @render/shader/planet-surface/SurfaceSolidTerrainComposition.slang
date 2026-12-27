@@ -50,9 +50,10 @@ float3 evaluateSolidTerrainReflectedRadiance(
             solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, eyeDistanceMeters);
         const SurfacePhysicalLayerResult layeredSurface = evaluatePhysicalSurfaceLayerStack(
             normalHeightCavityArray, materialDetailArray, detailFrame, baseSurfaceAlbedo, resolvedOpticalChannels,
-            input.surfaceLayerCoverAndCurvature, input.chunkLayerRegimesAndIce, microRelief, solidMacroNormal,
-            radialUp, viewDirectionUnit, horizontalFootprintMeters, waterWeight, positionDerivativeX,
-            positionDerivativeY, soilAndSnowCoverDerivatives);
+            input.surfaceLayerCoverAndCurvature, input.chunkLayerRegimesAndIce,
+            saturate(input.surfaceThermalAndMeltCrust.z), microRelief, solidMacroNormal, radialUp, viewDirectionUnit,
+            horizontalFootprintMeters, waterWeight, positionDerivativeX, positionDerivativeY,
+            soilAndSnowCoverDerivatives);
         solidRadiance = evaluateDielectricSolidSurfaceRadiance(
             layeredSurface.albedoRgb, layeredSurface.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
             layeredSurface.resolvedOpticalChannels, layeredSurface.unresolvedNormalVariance,

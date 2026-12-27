@@ -4,6 +4,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricHorizontalFootprintPlan.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 
@@ -19,8 +20,14 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 [[nodiscard]] std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricksFromColumnGrid(
     const VolumetricTerrainColumnGrid& columnGrid, std::uint8_t coarseEdgesMask = 0U);
 
-// Converts balanced quadtree chunks (edgeMeters in [4, 64] within 512 m of observer) into the deterministic active set
-// of 3D volumetric brick keys with O(1) sparse vertical envelope culling.
+// Evaluates tight per-column vertical slab bounds and water/sea-ice flags for one horizontal chunk footprint.
+[[nodiscard]] VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    double radiusMeters, std::int32_t westMeters, std::int32_t northMeters, std::uint32_t brickEdgeMeters,
+    std::uint32_t& triangleHintInOut) noexcept;
+
+// Converts balanced quadtree chunks (edgeMeters in [4, 128] within volumetricTerrainCutoffRadiusMeters) into the
+// deterministic active set of 3D volumetric brick keys with O(1) sparse vertical envelope culling.
 [[nodiscard]] std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, const surfaceExplorer::SurfaceChunkStream& chunkStream, glm::dvec2 observerChartMeters);

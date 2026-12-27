@@ -110,16 +110,13 @@ struct EvaluatedStrataResponse {
 
         const VolumetricAttachmentSample attachment =
             evaluateStrataAttachmentEnvelope(baseDistance, needsSlopeDerivative);
-        const double lateralScale = strata.combinedWave >= 0.0 ? volumetricMaximumCaprockProtrusionMeters
-                                                               : volumetricMaximumShaleRecessionMeters;
-        const double lateralDisplacementMeters =
-            std::clamp(prepared.strataStrength * lateralScale * (strata.combinedWave / 1.25),
-                       -volumetricMaximumShaleRecessionMeters, volumetricMaximumCaprockProtrusionMeters);
+        const double lateralScale =
+            computeStratigraphicLateralScaleMeters(prepared.strataStrength, strata.combinedWave);
+        const double lateralDisplacementMeters = lateralScale * (strata.combinedWave / 1.25);
         const double projectedShiftMeters = lateralDisplacementMeters * prepared.sineSlope;
         signedDistance -= projectedShiftMeters * attachment.weight;
         if (needsSlopeDerivative && prepared.strataStrength > 1.0e-5) {
-            const double lateralSlopePerMeter =
-                prepared.strataStrength * (lateralScale / 1.25) * strata.combinedDerivative;
+            const double lateralSlopePerMeter = (lateralScale / 1.25) * strata.combinedDerivative;
             strataVerticalGradient =
                 prepared.cosineSlope * (1.0 - projectedShiftMeters * attachment.derivativePerMeter) -
                 lateralSlopePerMeter * prepared.sineSlope * attachment.weight;

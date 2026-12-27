@@ -111,13 +111,14 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
         bool allProbesSmoothMoltenOrAbyssal = !planetary->hasImpactCraters;
+        const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
         const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
             double sampledElevationMeters = 0.0;
             const auto sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
-                *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters,
-                true);
+                *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters, true,
+                nullptr, spacingMeters);
             localMinimum = std::min(localMinimum, sampledElevationMeters);
             localMaximum = std::max(localMaximum, sampledElevationMeters);
             if (allProbesSmoothMoltenOrAbyssal) {

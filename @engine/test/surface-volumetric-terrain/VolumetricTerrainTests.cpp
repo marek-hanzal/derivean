@@ -8,6 +8,9 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
@@ -42,9 +45,9 @@ using namespace derivean::engine::test::volumetricFixtures;
         for (std::uint32_t cornerX = 1U; cornerX <= 17U; ++cornerX) {
             const VolumetricTerrainColumnContext& column =
                 columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * columnGrid.cornerCountPerSide + cornerX];
-            const double startY = column.solidBedElevationMeters - 5.5;
-            constexpr int verticalProbeSteps = 138;
-            constexpr double verticalProbeStepMeters = 11.0 / static_cast<double>(verticalProbeSteps);
+            const double startY = column.solidBedElevationMeters - 9.0;
+            constexpr int verticalProbeSteps = 225;
+            constexpr double verticalProbeStepMeters = 18.0 / static_cast<double>(verticalProbeSteps);
             bool previousSolid =
                 evaluateVolumetricTerrainSignedDistanceMeters(
                     column, {column.chartPositionMeters.x, startY, column.chartPositionMeters.y}) < 0.0;
@@ -88,7 +91,7 @@ using namespace derivean::engine::test::volumetricFixtures;
                 columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * columnGrid.cornerCountPerSide + cornerX];
             const double inverseCosine = std::sqrt(1.0 + column.macroGradientEast * column.macroGradientEast +
                                                    column.macroGradientSouth * column.macroGradientSouth);
-            for (const double excessMeters : {3.10, 4.80}) {
+            for (const double excessMeters : {8.65, 11.50}) {
                 const double airY = column.solidBedElevationMeters + excessMeters * std::min(inverseCosine, 4.0);
                 if (evaluateVolumetricTerrainSignedDistanceMeters(
                         column, {column.chartPositionMeters.x, airY, column.chartPositionMeters.y}) <= 0.0) {
@@ -231,12 +234,95 @@ using namespace derivean::engine::test::volumetricFixtures;
     return passed;
 }
 
+[[nodiscard]] bool checkRegionalCanyonAndFaultCoupling() {
+    const auto explorer = makeMidLatitudeVolumetricExplorer();
+    const auto canyonPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                           .baseElevationMeters = 120.0,
+                                                                           .eastSlopeGradient = 1.15,
+                                                                           .coarseSiliciclasticMeters = 240.0f,
+                                                                           .fineSiliciclasticMeters = 160.0f,
+                                                                           .lithificationFraction = 0.90f,
+                                                                           .brittleDamage = 0.45f,
+                                                                       });
+    std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+    VolumetricTerrainColumnContext baseColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {6.0, 2.0}, hint, 0.25, 1.0);
+    baseColumn.macroGradientEast = 1.15;
+    baseColumn.macroGradientSouth = 0.0;
+    baseColumn.regionalCanyonWallExposure = 0.0f;
+    baseColumn.regionalExposedBedrockBoost = 0.0f;
+    baseColumn.regionalFaultFractureWeight = 0.0f;
+    baseColumn.regionalSedimentaryBedResistance = 0.5f;
+    baseColumn.regionalTalusDepthMeters = 0.0f;
+    baseColumn.usedRegionalLandscapeSolver = false;
+
+    VolumetricTerrainColumnContext regionalColumn = baseColumn;
+    regionalColumn.regionalCanyonWallExposure = 0.90f;
+    regionalColumn.regionalExposedBedrockBoost = 0.85f;
+    regionalColumn.regionalFaultFractureWeight = 0.85f;
+    regionalColumn.regionalSedimentaryBedResistance = 0.78f;
+    regionalColumn.regionalTalusDepthMeters = 8.0f;
+    regionalColumn.usedRegionalLandscapeSolver = true;
+
+    const detail::PreparedVolumetricColumn basePrepared = detail::prepareVolumetricColumn(baseColumn);
+    const detail::PreparedVolumetricColumn regionalPrepared = detail::prepareVolumetricColumn(regionalColumn);
+
+    const auto measurePeakOverhangShiftMeters = [](const VolumetricTerrainColumnContext& column,
+                                                   const detail::PreparedVolumetricColumn& prepared) noexcept {
+        double peakShiftMeters = 0.0;
+        for (int stepIndex = -90; stepIndex <= 90; ++stepIndex) {
+            const double elevationMeters = column.solidBedElevationMeters + static_cast<double>(stepIndex) * 0.10;
+            const double baseDistance = (elevationMeters - column.solidBedElevationMeters) * prepared.cosineSlope;
+            const detail::VolumetricTerrainLayerBreakdown layers = detail::evaluatePreparedVolumetricLayers(
+                prepared, {column.chartPositionMeters.x, elevationMeters, column.chartPositionMeters.y});
+            peakShiftMeters = std::max(peakShiftMeters, baseDistance - layers.signedDistanceMeters);
+        }
+        return peakShiftMeters;
+    };
+    const double basePeakOverhangShiftMeters = measurePeakOverhangShiftMeters(baseColumn, basePrepared);
+    const double regionalPeakOverhangShiftMeters = measurePeakOverhangShiftMeters(regionalColumn, regionalPrepared);
+
+    const auto plainPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                          .baseElevationMeters = 120.0,
+                                                                          .eastSlopeGradient = 0.06,
+                                                                          .coarseSiliciclasticMeters = 180.0f,
+                                                                          .lithificationFraction = 0.85f,
+                                                                      });
+    VolumetricTerrainColumnContext alluvialPlainColumn =
+        sampleVolumetricTerrainColumn(explorer, *plainPlanet, testEarthRadiusMeters, {6.0, 2.0}, hint, 0.25, 1.0);
+    alluvialPlainColumn.macroGradientEast = 0.06;
+    alluvialPlainColumn.macroGradientSouth = 0.0;
+    alluvialPlainColumn.regionalSedimentAlluviumDepthMeters = 12.0f;
+    alluvialPlainColumn.regionalCanyonWallExposure = 0.40f;
+    alluvialPlainColumn.regionalFaultFractureWeight = 0.80f;
+    alluvialPlainColumn.usedRegionalLandscapeSolver = true;
+    const detail::PreparedVolumetricColumn alluvialPrepared = detail::prepareVolumetricColumn(alluvialPlainColumn);
+    const double alluvialBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
+        alluvialPlainColumn, {6.0, alluvialPlainColumn.solidBedElevationMeters, 2.0}));
+
+    detail::StratigraphicWaveTable coarseBrickTable{};
+    coarseBrickTable.build(-90.0, 90.0, canyonPlanet->planetSeed, 0.5);
+
+    const bool passed = regionalPrepared.strataStrength > basePrepared.strataStrength + 0.30 &&
+                        regionalPrepared.fractureActivity > basePrepared.fractureActivity + 0.35 &&
+                        regionalPeakOverhangShiftMeters > basePeakOverhangShiftMeters + 1.0 &&
+                        alluvialPrepared.strataStrength == 0.0 && alluvialPrepared.fractureActivity == 0.0 &&
+                        alluvialBedErrorMeters < 1.0e-6 && coarseBrickTable.valid && coarseBrickTable.stepMeters == 0.5;
+    std::printf("[volumetric-terrain] regional-coupling strata=(%.2f->%.2f) fracture=(%.2f->%.2f) "
+                "peakShift=(%.2f->%.2f) m alluvialBedErr=%.2e m lod128TableStep=%.3f m\n",
+                basePrepared.strataStrength, regionalPrepared.strataStrength, basePrepared.fractureActivity,
+                regionalPrepared.fractureActivity, basePeakOverhangShiftMeters, regionalPeakOverhangShiftMeters,
+                alluvialBedErrorMeters, coarseBrickTable.stepMeters);
+    return passed;
+}
+
 } // namespace
 
 bool checkSurfaceVolumetricTerrain() {
     bool allPassed = checkTrueThreeDimensionalOverhangs();
     allPassed = checkSmoothClayHillAndLocalCracks() && allPassed;
     allPassed = checkSnowSheddingAndGlacierContinuity() && allPassed;
+    allPassed = checkRegionalCanyonAndFaultCoupling() && allPassed;
     allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLevelOfDetailHandoff() && allPassed;
     allPassed = volumetricInvariance::checkChartRebaseInvariance() && allPassed;
     allPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() && allPassed;

@@ -40,14 +40,14 @@ using namespace derivean::engine::test::volumetricFixtures;
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {20.0, 0.0}, hint, 0.25,
                                       computeVolumetricLevelOfDetailSculptingWeight(4U));
     const VolumetricTerrainColumnContext midColumn =
-        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {448.0, 0.0}, hint, 4.0,
-                                      computeVolumetricLevelOfDetailSculptingWeight(64U));
-    const VolumetricTerrainColumnContext cutoffColumn =
-        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {512.0, 0.0}, hint, 8.0,
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {1'024.0, 0.0}, hint, 8.0,
                                       computeVolumetricLevelOfDetailSculptingWeight(128U));
+    const VolumetricTerrainColumnContext cutoffColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {1'536.0, 0.0}, hint, 16.0,
+                                      computeVolumetricLevelOfDetailSculptingWeight(256U));
 
     const double cutoffErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
-        cutoffColumn, {512.0, cutoffColumn.solidBedElevationMeters, 0.0}));
+        cutoffColumn, {1'536.0, cutoffColumn.solidBedElevationMeters, 0.0}));
 
     const auto magmaPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
                                                                           .baseElevationMeters = 120.0,
@@ -182,9 +182,10 @@ using namespace derivean::engine::test::volumetricFixtures;
                         !collisionBricks.empty() && !firstFrame.empty() && residentAfterFirst == 6U &&
                         !secondFrame.empty() && cachedAllAfterSecond && invalidatedOnEpochBump;
     std::printf("[volumetric-terrain] perf-plan-cache bakeMs=%.4f cullMs=%.6f activeTris=%zu planned=%zu collision=%zu "
-                "cacheInvalidated=%d\n",
+                "firstFrame=%zu resident=%zu secondFrame=%zu cachedAll=%d cacheInvalidated=%d pass=%d\n",
                 averageBakeMilliseconds, cullMillisecondsPerBrick, totalTriangles / benchmarkRounds,
-                plannedBricks.size(), collisionBricks.size(), invalidatedOnEpochBump ? 1 : 0);
+                plannedBricks.size(), collisionBricks.size(), firstFrame.size(), residentAfterFirst, secondFrame.size(),
+                cachedAllAfterSecond ? 1 : 0, invalidatedOnEpochBump ? 1 : 0, passed ? 1 : 0);
     return passed;
 }
 

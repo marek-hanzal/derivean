@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -20,16 +21,14 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <vector>
 
 namespace derivean::application::test {
 namespace {
 
 [[nodiscard]] bool waitFoundationPlanetPaused(PlanetControl& planet, int timeoutSeconds) {
     const auto started = std::chrono::steady_clock::now();
-    const auto deadline = started + std::chrono::seconds(timeoutSeconds);
-    auto lastLog = started;
-    while (std::chrono::steady_clock::now() < deadline) {
+    auto lastLogTime = started;
+    while (std::chrono::steady_clock::now() - started < std::chrono::seconds(timeoutSeconds)) {
         static_cast<void>(planet.pollBackgroundState());
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
@@ -40,8 +39,8 @@ namespace {
             return false;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (now - lastLog >= std::chrono::seconds(15)) {
-            lastLog = now;
+        if (now - lastLogTime >= std::chrono::seconds(15)) {
+            lastLogTime = now;
             const std::uint64_t step = status.snapshot ? status.snapshot->sample->time.step : 0U;
             std::printf("[foundation-audit] evolving step=%llu/%llu elapsed=%.1fs\n",
                         static_cast<unsigned long long>(step), static_cast<unsigned long long>(status.targetStep),
@@ -53,27 +52,10 @@ namespace {
     return false;
 }
 
-void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesystem::path& directory,
-                       const std::string& filename) {
-    if (surface && !directory.empty()) {
-        std::filesystem::create_directories(directory);
-        static_cast<void>(SDL_SavePNG(surface.get(), (directory / filename).string().c_str()));
+void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesystem::path& filePath) {
+    if (surface) {
+        static_cast<void>(SDL_SavePNG(surface.get(), filePath.string().c_str()));
     }
-}
-
-[[nodiscard]] PresentedFrame::Surface renderConvergedOrbital(render::device::GraphicsDevice& graphicsDevice,
-                                                             ui::DiagnosticHud& desktop, PresentedFrame& frame,
-                                                             DesktopScene& scene) {
-    for (int frameIndex = 0; frameIndex < 64; ++frameIndex) {
-        if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
-            return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
-        }
-        if (!scene.globeBuffers.hasPendingGlobeTiles()) {
-            break;
-        }
-        scene.globeBuffers.waitForPendingGlobeTiles();
-    }
-    return frame.download();
 }
 
 [[nodiscard]] bool captureSurfaceViewsForEpoch(render::device::GraphicsDevice& graphicsDevice,
@@ -82,46 +64,45 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
                                                const std::filesystem::path& epochDirectory, std::FILE* reportFile,
                                                const char* epochLabel) {
     bool passed = true;
+    const auto drawFrame = [&]() {
+        return drawDesktop(graphicsDevice, desktop, &frame, &scene) == DesktopFrameResult::Complete;
+    };
     for (const auto& site : metrics.contourSites) {
         if (!site.found) {
             continue;
         }
         const core::Vector3Double direction{site.directionUnit.x, site.directionUnit.y, site.directionUnit.z};
-        const auto capturePose = [&](double altitudeMeters, double pitchRadians, const std::string& suffix,
-                                     bool timeFrames) {
-            if (!scene.planet.enterLocalSurface(direction, true, altitudeMeters, 0.35, pitchRadians).has_value()) {
+        const auto capturePose = [&](double altitudeMeters, double pitchRadians, const char* suffix, bool timeFrames) {
+            bool rendered =
+                scene.planet.enterLocalSurface(direction, true, altitudeMeters, 0.35, pitchRadians).has_value();
+            static_cast<void>(scene.planet.setSurfaceWaterRenderingVisible(false));
+            for (int warmupFrameIndex = 0; rendered && warmupFrameIndex < 40; ++warmupFrameIndex) {
+                rendered = drawFrame();
+            }
+            if (!rendered) {
                 passed = false;
                 return;
             }
-            static_cast<void>(scene.planet.setSurfaceWaterRenderingVisible(false));
-            for (int warmup = 0; warmup < 40; ++warmup) {
-                if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
-                    passed = false;
-                    return;
-                }
-            }
-            saveFoundationPng(frame.download(), epochDirectory,
-                              std::string("surface_") + site.identifier + "_" + suffix + ".png");
+            saveFoundationPng(frame.download(),
+                              epochDirectory / (std::string("surface_") + site.identifier + "_" + suffix + ".png"));
             if (!timeFrames) {
                 return;
             }
-            std::vector<double> frameMilliseconds(20U, 0.0);
+            std::array<double, 20U> frameMilliseconds{};
             for (double& sampleMilliseconds : frameMilliseconds) {
                 const auto start = std::chrono::steady_clock::now();
-                if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
-                    passed = false;
-                    return;
-                }
+                rendered &= drawFrame();
                 sampleMilliseconds =
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             }
+            passed &= rendered;
             std::ranges::sort(frameMilliseconds);
             const double medianMilliseconds = frameMilliseconds[frameMilliseconds.size() / 2U];
             const double framesPerSecond = medianMilliseconds > 0.0 ? (1000.0 / medianMilliseconds) : 0.0;
             for (std::FILE* target : {stdout, reportFile}) {
                 if (target != nullptr) {
                     std::fprintf(target, "[foundation-audit] [%s] 3D %-18s %-10s median=%.2f ms (%.1f FPS)\n",
-                                 epochLabel, site.identifier, suffix.c_str(), medianMilliseconds, framesPerSecond);
+                                 epochLabel, site.identifier, suffix, medianMilliseconds, framesPerSecond);
                 }
             }
         };
@@ -150,8 +131,8 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
         printFoundationEpochMetrics(reportFile, epochLabel, evolveSeconds, metrics);
     }
     const std::filesystem::path epochDirectory = outputDirectory / epochLabel;
+    std::filesystem::create_directories(epochDirectory);
     bool passed = true;
-
     const auto captureLayer = [&](bool flatMap, engine::planetView::Layer layer, bool showContours,
                                   const std::string& filename, double zoomValue = 1.0, double latitudeDegrees = 0.0,
                                   double longitudeDegrees = 0.0) {
@@ -166,9 +147,16 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
         view.flatCenterLongitudeRadians = longitudeDegrees * (std::numbers::pi / 180.0);
         (flatMap ? view.flatZoom : view.zoom) = zoomValue;
         passed &= scene.planet.applyView(view).has_value();
-        const auto surface = renderConvergedOrbital(graphicsDevice, desktop, frame, scene);
+        for (int frameIndex = 0; frameIndex < 64 && passed; ++frameIndex) {
+            passed &= drawDesktop(graphicsDevice, desktop, &frame, &scene) == DesktopFrameResult::Complete;
+            if (!scene.globeBuffers.hasPendingGlobeTiles()) {
+                break;
+            }
+            scene.globeBuffers.waitForPendingGlobeTiles();
+        }
+        const auto surface = frame.download();
         passed &= (surface != nullptr);
-        saveFoundationPng(surface, epochDirectory, filename);
+        saveFoundationPng(surface, epochDirectory / filename);
     };
 
     using Layer = engine::planetView::Layer;
@@ -181,10 +169,12 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
     captureLayer(true, Layer::volcanicEdifices, false, "flat_volcanic_edifices.png");
     for (const auto& site : metrics.contourSites) {
         if (site.found) {
-            captureLayer(true, Layer::natural, true, std::string("contour_zoom16_") + site.identifier + ".png", 16.0,
-                         site.latitudeDegrees, site.longitudeDegrees);
-            captureLayer(true, Layer::natural, true, std::string("contour_zoom48_") + site.identifier + ".png", 48.0,
-                         site.latitudeDegrees, site.longitudeDegrees);
+            for (const double zoomLevel : {16.0, 48.0}) {
+                const std::string filename =
+                    "contour_zoom" + std::to_string(static_cast<int>(zoomLevel)) + "_" + site.identifier + ".png";
+                captureLayer(true, Layer::natural, true, filename, zoomLevel, site.latitudeDegrees,
+                             site.longitudeDegrees);
+            }
         }
     }
     return captureSurfaceViews ? (passed && captureSurfaceViewsForEpoch(graphicsDevice, desktop, frame, scene, metrics,
@@ -195,14 +185,13 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
 } // namespace
 
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
-    const auto readEnvironment = [](const char* name) -> std::string_view {
+    const auto readEnvironment = [](const char* name) {
         const char* value = std::getenv(name);
         return value != nullptr ? std::string_view(value) : std::string_view{};
     };
     const std::string_view outputEnvironment = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_DIR");
-    const std::filesystem::path outputDirectory = !outputEnvironment.empty()
-                                                      ? std::filesystem::path(outputEnvironment)
-                                                      : std::filesystem::path(".out/foundation-audit");
+    const std::filesystem::path outputDirectory{outputEnvironment.empty() ? ".out/foundation-audit"
+                                                                          : outputEnvironment};
     std::filesystem::create_directories(outputDirectory);
     const std::string_view levelEnvironment = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_LEVEL");
     const unsigned subdivisionLevel =
@@ -211,8 +200,8 @@ bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice
             : 6U;
     const std::string_view stepsEnvironment = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_STEPS");
     const std::uint64_t totalSteps =
-        !stepsEnvironment.empty() ? std::max<std::uint64_t>(10U, std::strtoull(stepsEnvironment.data(), nullptr, 10))
-                                  : 914U;
+        stepsEnvironment.empty() ? 914U
+                                 : std::max<std::uint64_t>(10U, std::strtoull(stepsEnvironment.data(), nullptr, 10));
     const bool captureSurfaceViews = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_SKIP_3D") != "1";
 
     ui::DiagnosticHud desktop;
@@ -224,28 +213,25 @@ bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice
     static_cast<void>(scene.planet.setFastGenerationMode(true));
     PresentedFrame frame;
     std::FILE* reportFile = std::fopen((outputDirectory / "metrics.txt").string().c_str(), "w");
-    const std::uint64_t step500Myr = std::clamp<std::uint64_t>((totalSteps * 500U + 2284U) / 4568U, 1U, totalSteps);
-    engine::planetRun::Configuration configuration{
-        .seed = 42U, .surfaceRefinements = subdivisionLevel, .stepCount = totalSteps, .targetStep = step500Myr};
-
-    const auto startTime = std::chrono::steady_clock::now();
-    bool passed = scene.planet.start(configuration).has_value() && waitFoundationPlanetPaused(scene.planet, 1800);
-    if (passed) {
-        const double elapsed500Seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
-        passed = captureEpochDiagnostics(graphicsDevice, desktop, frame, scene, outputDirectory, reportFile, "500Myr",
-                                         elapsed500Seconds, captureSurfaceViews);
-        if (passed && step500Myr < totalSteps) {
-            const auto resumeTime = std::chrono::steady_clock::now();
-            passed = scene.planet.runTo(totalSteps).has_value() && waitFoundationPlanetPaused(scene.planet, 2400);
-            if (passed) {
-                const double elapsedFullSeconds =
-                    elapsed500Seconds +
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - resumeTime).count();
-                passed = captureEpochDiagnostics(graphicsDevice, desktop, frame, scene, outputDirectory, reportFile,
-                                                 "4568Myr", elapsedFullSeconds, captureSurfaceViews);
-            }
-        }
+    const std::uint64_t stepFiveHundredMillionYears =
+        std::clamp<std::uint64_t>((totalSteps * 500U + 2284U) / 4568U, 1U, totalSteps);
+    engine::planetRun::Configuration configuration{.seed = 42U,
+                                                   .surfaceRefinements = subdivisionLevel,
+                                                   .stepCount = totalSteps,
+                                                   .targetStep = stepFiveHundredMillionYears};
+    double cumulativeEvolveSeconds = 0.0;
+    const auto runEpoch = [&](const char* epochLabel, std::uint64_t targetStep, int timeoutSeconds, bool initialRun) {
+        const auto phaseStart = std::chrono::steady_clock::now();
+        const bool evolved =
+            (initialRun ? scene.planet.start(configuration) : scene.planet.runTo(targetStep)).has_value() &&
+            waitFoundationPlanetPaused(scene.planet, timeoutSeconds);
+        cumulativeEvolveSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - phaseStart).count();
+        return evolved && captureEpochDiagnostics(graphicsDevice, desktop, frame, scene, outputDirectory, reportFile,
+                                                  epochLabel, cumulativeEvolveSeconds, captureSurfaceViews);
+    };
+    bool passed = runEpoch("500Myr", stepFiveHundredMillionYears, 1800, true);
+    if (passed && stepFiveHundredMillionYears < totalSteps) {
+        passed = runEpoch("4568Myr", totalSteps, 3600, false);
     }
     if (reportFile != nullptr) {
         std::fclose(reportFile);

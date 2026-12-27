@@ -205,4 +205,20 @@ struct VolumetricAttachmentSample {
     return {1.0 - smooth, derivative};
 }
 
+// Smooth per-sign lateral bedrock scale (meters) bounded strictly by dynamic caprock protrusion (up to 8.5 m on
+// intense canyon walls) and shale recession (up to 6.0 m) so analytical vertical gradients remain exact everywhere.
+[[nodiscard]] inline double computeStratigraphicLateralScaleMeters(double strataStrength,
+                                                                   double combinedWave) noexcept {
+    if (combinedWave >= 0.0) {
+        return std::min(strataStrength * volumetricMaximumCaprockProtrusionMeters,
+                        volumetricMaximumDynamicCaprockProtrusionMeters);
+    }
+    return std::min(strataStrength * volumetricMaximumShaleRecessionMeters, volumetricMaximumShaleRecessionMeters);
+}
+
+[[nodiscard]] inline double computeStratigraphicLateralDisplacementMeters(double strataStrength,
+                                                                          double combinedWave) noexcept {
+    return computeStratigraphicLateralScaleMeters(strataStrength, combinedWave) * (combinedWave / 1.25);
+}
+
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

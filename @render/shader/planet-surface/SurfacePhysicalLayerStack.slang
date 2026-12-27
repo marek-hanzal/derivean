@@ -72,19 +72,20 @@ void compositeLayerOntoStack(inout SurfacePhysicalLayerAccumulator state, float3
 SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
     Sampler2DArray normalHeightCavityArray, Sampler2DArray materialDetailArray, PreparedSurfaceDetailFrame detailFrame,
     float3 mineralSubstrateAlbedoRgb, float4 surfaceOpticalChannels, float4 surfaceLayerCoverAndCurvature,
-    float4 chunkLayerRegimesAndIce, SurfaceMicroReliefSample macroMicroRelief, float3 solidMacroNormalUnit,
-    float3 radialUpUnit, float3 viewDirectionUnit, float horizontalFootprintMeters, float waterWeight,
-    float3 positionDerivativeX, float3 positionDerivativeY, float4 soilAndSnowCoverDerivatives
+    float4 chunkLayerRegimesAndIce, float glacialBlueIceShareInput, SurfaceMicroReliefSample macroMicroRelief,
+    float3 solidMacroNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float horizontalFootprintMeters,
+    float waterWeight, float3 positionDerivativeX, float3 positionDerivativeY, float4 soilAndSnowCoverDerivatives
 ) {
     const float rawUpwardCosine = dot(solidMacroNormalUnit, radialUpUnit);
     const float slopeGradient = rawUpwardCosine <= 0.05 ? 10.0 : (sqrt(max(1.0 - rawUpwardCosine * rawUpwardCosine, 0.0)) / rawUpwardCosine);
     const float macroCurvature = clamp(surfaceLayerCoverAndCurvature.w, -1.0, 1.0);
     const float wetness = saturate(surfaceOpticalChannels.y), exposedBedrockStrata = saturate(surfaceOpticalChannels.z), rawSnowCover = saturate(surfaceOpticalChannels.w);
     const float farFilterFactor = smoothstep(2.5, 18.0, horizontalFootprintMeters), distanceFilterFactor = smoothstep(35.0, 260.0, detailFrame.eyeDistanceMeters);
-    const float microBreakupFade = 1.0 - max(farFilterFactor, distanceFilterFactor) * 0.82, closeContactEnvelope = 1.0 - smoothstep(8.0, 24.0, detailFrame.eyeDistanceMeters);
-    const float macroVariation = detailFrame.macroPatchVariation, mediumVariation = detailFrame.mediumPatchVariation;
+    const float microBreakupFade = 1.0 - max(farFilterFactor, distanceFilterFactor) * 0.65, closeContactEnvelope = 1.0 - smoothstep(8.0, 24.0, detailFrame.eyeDistanceMeters);
+    const float patchBreakupFade = 1.0 - smoothstep(260.0, 900.0, detailFrame.eyeDistanceMeters);
+    const float macroVariation = detailFrame.macroPatchVariation * patchBreakupFade, mediumVariation = detailFrame.mediumPatchVariation * patchBreakupFade;
     const int lithologyFamily = int(round(chunkLayerRegimesAndIce.x)), soilRegime = int(round(chunkLayerRegimesAndIce.y)), vegetationRegime = int(round(chunkLayerRegimesAndIce.z));
-    const float glacialBlueIceShare = saturate(chunkLayerRegimesAndIce.w - 1.0), bedrockLayerIndex = resolveBedrockDetailLayerIndex(lithologyFamily);
+    const float glacialBlueIceShare = saturate(glacialBlueIceShareInput), bedrockLayerIndex = resolveBedrockDetailLayerIndex(lithologyFamily);
 
     // Modulate cover drives with sweeping 5-60 m organic patches so layers skip buried fetches & POM runs ONCE.
     const float rawTalusCover = saturate(surfaceLayerCoverAndCurvature.z), rawSoilCover = saturate(surfaceLayerCoverAndCurvature.x);
@@ -135,7 +136,7 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
         const BakedSurfaceDetailSample talusDetail = samplePreparedDetailLayer(
             normalHeightCavityArray, materialDetailArray, detailFrame, 4.0, talusOffset, sharedParallaxCoordinate);
         const float talusEdgeSignal = (talusDrive - 0.50) + ((talusDetail.height - 0.50) * 0.60 - (state.height - 0.50) * 0.40) * 0.28 * microBreakupFade;
-        const float talusHalfWidth = lerp(lerp(0.048, 0.18, distanceFilterFactor), 0.36, farFilterFactor), talusMask = smoothstep(-talusHalfWidth, talusHalfWidth, talusEdgeSignal);
+        const float talusHalfWidth = lerp(lerp(0.036, 0.095, distanceFilterFactor), 0.14, farFilterFactor), talusMask = smoothstep(-talusHalfWidth, talusHalfWidth, talusEdgeSignal);
         state.cavityAmbientOcclusion *= (1.0 - 0.22 * smoothstep(-0.14, -0.02, talusEdgeSignal) * (1.0 - talusMask) * closeContactEnvelope);
         float3 talusAlbedo = max(mineralSubstrateAlbedoRgb, float3(0.02, 0.02, 0.02)) * (0.94 * (1.0 + 0.70 * (talusDetail.albedoModulation - 0.5)));
         talusAlbedo = lerp(talusAlbedo, max(talusAlbedo * 1.25, float3(0.16, 0.155, 0.15)), talusDetail.edgeWear * 0.40);
@@ -159,7 +160,7 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
             }
             const float soilReliefHeight = soilUsesAeolianSandLayer ? soilDetail.height : saturate(soilDetail.height * 2.5);
             const float soilEdgeFactor = (soilDrive - 0.50) + ((soilReliefHeight - 0.50) * 0.35 - (state.height - 0.50) * 0.65) * 0.28 * microBreakupFade;
-            const float soilHalfWidth = lerp(lerp(0.044, 0.18, distanceFilterFactor), 0.38, farFilterFactor), soilMask = smoothstep(-soilHalfWidth, soilHalfWidth, soilEdgeFactor);
+            const float soilHalfWidth = lerp(lerp(0.032, 0.090, distanceFilterFactor), 0.14, farFilterFactor), soilMask = smoothstep(-soilHalfWidth, soilHalfWidth, soilEdgeFactor);
             state.cavityAmbientOcclusion *= (1.0 - 0.26 * smoothstep(-0.14, -0.02, soilEdgeFactor) * (1.0 - soilMask) * closeContactEnvelope);
             const float soilRimBand = smoothstep(-0.04, 0.06, soilEdgeFactor) * (1.0 - smoothstep(0.05, 0.16, soilEdgeFactor)) * closeContactEnvelope;
             const float3 soilBevelTiltChart = soilRimBand > 1.0e-3
@@ -176,7 +177,7 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
             const float3 foliageBaseRgb = resolveVegetationRegimeAlbedo(vegetationRegime, macroVariation);
             const float tuftThreshold = 0.46 - (0.08 * mediumVariation + 0.06 * macroVariation) * smoothstep(0.02, 0.16, vegetationDrive) + 0.08 * state.exposedRockFactor;
             const float vegetationEdgeFactor = vegetationDrive - tuftThreshold + ((turfDetail.height - 0.50) * 0.65 - state.exposedRockFactor * (state.height - 0.50) * 0.35) * 0.28 * microBreakupFade;
-            const float vegetationHalfWidth = lerp(lerp(0.038, 0.16, distanceFilterFactor), 0.28, farFilterFactor), vegetationMask = smoothstep(-vegetationHalfWidth, vegetationHalfWidth, vegetationEdgeFactor);
+            const float vegetationHalfWidth = lerp(lerp(0.030, 0.085, distanceFilterFactor), 0.13, farFilterFactor), vegetationMask = smoothstep(-vegetationHalfWidth, vegetationHalfWidth, vegetationEdgeFactor);
             state.cavityAmbientOcclusion *= (1.0 - 0.22 * smoothstep(-0.12, -0.015, vegetationEdgeFactor) * (1.0 - vegetationMask) * closeContactEnvelope);
             const float3 vegetationAlbedo = lerp(foliageBaseRgb * float3(0.76, 0.74, 0.65), foliageBaseRgb * float3(1.16, 1.12, 0.88),
                 smoothstep(0.42, 0.92, turfDetail.height)) * (1.0 + 0.12 * macroMicroRelief.broadWeatheringVariation) *
@@ -194,7 +195,7 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
         const BakedSurfaceDetailSample snowDetail = samplePreparedDetailLayer(
             normalHeightCavityArray, materialDetailArray, detailFrame, 6.0, snowOffset, sharedParallaxCoordinate);
         const float snowEdgeSignal = (snowDrive - 0.50) + ((snowDetail.height - 0.50) * 0.45 - (state.height - 0.50) * 0.55) * 0.28 * microBreakupFade;
-        const float snowHalfWidth = lerp(lerp(0.032, 0.16, distanceFilterFactor), 0.38, farFilterFactor), snowMask = smoothstep(-snowHalfWidth, snowHalfWidth, snowEdgeSignal);
+        const float snowHalfWidth = lerp(lerp(0.026, 0.075, distanceFilterFactor), 0.13, farFilterFactor), snowMask = smoothstep(-snowHalfWidth, snowHalfWidth, snowEdgeSignal);
         state.cavityAmbientOcclusion *= (1.0 - 0.30 * smoothstep(-0.12, -0.01, snowEdgeSignal) * (1.0 - snowMask) * closeContactEnvelope);
         const float snowCushionRim = smoothstep(-0.03, 0.10, snowEdgeSignal) * (1.0 - smoothstep(0.06, 0.22, snowEdgeSignal)) * closeContactEnvelope;
         const float3 snowRimTiltChart = snowCushionRim > 1.0e-3

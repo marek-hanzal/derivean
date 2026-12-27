@@ -41,6 +41,14 @@ struct VolumetricTerrainColumnContext {
     double tectonicFoldWarpMeters = 0.0;
     double sculptingLevelOfDetailWeight = 1.0;
     double moltenSuppressionWeight = 1.0;
+    float regionalSedimentaryBedResistance = 0.5f;
+    float regionalCanyonWallExposure = 0.0f;
+    float regionalExposedBedrockBoost = 0.0f;
+    float regionalFaultFractureWeight = 0.0f;
+    float regionalValleyChannelWeight = 0.0f;
+    float regionalSedimentAlluviumDepthMeters = 0.0f;
+    float regionalTalusDepthMeters = 0.0f;
+    bool usedRegionalLandscapeSolver = false;
     std::uint64_t planetSeed = 0U;
 };
 
