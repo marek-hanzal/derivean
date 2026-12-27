@@ -2,6 +2,7 @@
 // runs CPU/packing parity & isolation checks, real cooled-world uniform isolation, Year-0 1280x720 real-time frame
 // timing, physical thermal radiance distribution checks, and optional offscreen PNG captures.
 #include "GpuContractTests.hpp"
+#include "MagmaOceanConvectionAndRimChecks.hpp"
 #include "MagmaOceanCrustContractChecks.hpp"
 #include "MagmaOceanThermalContinuityChecks.hpp"
 
@@ -142,8 +143,9 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    bool passed = verifyMagmaOceanCrustContracts(*relief, snapshot->reference.meanSurfaceRadiusMeters) &&
-                  verifyMagmaOceanThermalContinuity();
+    bool passed = verifyMagmaOceanCrustContracts(*relief, snapshot->reference.meanSurfaceRadiusMeters);
+    passed &= verifyMagmaOceanThermalContinuity();
+    passed &= verifyMagmaConvectionReanchorAndRadianceParity(*relief, snapshot->reference.meanSurfaceRadiusMeters);
 
     constexpr double latitudeRadians = -5.29 * std::numbers::pi / 180.0;
     constexpr double longitudeRadians = -70.64 * std::numbers::pi / 180.0;

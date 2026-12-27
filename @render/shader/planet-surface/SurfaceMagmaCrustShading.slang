@@ -90,11 +90,11 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
     const float basePixelTemperatureKelvin =
         clamp(field.surfaceTemperatureKelvin, field.crustFloorKelvin, bulkTemperatureKelvin);
     const MagmaMoltenConvectionSample convection = evaluateMagmaMoltenConvection(
-        voxelCoordinates, originCells, cellsPerMeterUnsigned, magmaUniforms.stateParameters.y, visibilityFootprint,
-        eyeDistanceMeters, liquidExposure, field.riftCoreDepth, solidCrustMask, field.nearestFissureClearMeters,
-        field.combinedSlabAgeUnit, fracturedRockDetail.height, fracturedRockDetail.cavityAmbientOcclusion,
-        field.incandescentRiftKelvin, bulkTemperatureKelvin, field.crustFloorKelvin, basePixelTemperatureKelvin,
-        field.meltoutFraction, detailFrame.fineStochasticFade);
+        magmaUniforms.scales[0], deltaWorldMeters, chartEastWorld, chartUpWorld, chartSouthWorld, radialUpUnit,
+        magmaUniforms.stateParameters.y, visibilityFootprint, eyeDistanceMeters, liquidExposure, field.riftCoreDepth,
+        solidCrustMask, field.nearRiftEmberProximity, field.combinedSlabAgeUnit, fracturedRockDetail.height,
+        fracturedRockDetail.cavityAmbientOcclusion, field.incandescentRiftKelvin, bulkTemperatureKelvin,
+        field.crustFloorKelvin, basePixelTemperatureKelvin, field.meltoutFraction, detailFrame.fineStochasticFade);
     const float pixelTemperatureKelvin = convection.resolvedTemperatureKelvin;
 
     // C1-smooth multi-edge rim bevel + viscous molten surface convection ripples (zero Voronoi medial-axis snaps).
@@ -141,10 +141,14 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         cavityOcclusion, saturate(cavityOcclusion * (1.0 - 0.65 * roofOcclusion) * screenSpaceAmbientOcclusion), 1.0,
         true, 0.0);
 
-    // Smooth multi-edge radiative illumination from nearby incandescent rifts onto chilled basalt margins (zero V-seams).
+    // Smooth all-neighbor radiative illumination from recessed incandescent rifts onto chilled basalt margins:
+    // direct rift rays arrive strictly horizontally (fluxDirectionUnit in the tangent plane) so flat upward-facing
+    // plate interiors are geometrically occluded from recessed magma below the lip while tilted fissure banks and
+    // micro-facets facing the rift catch warm diffuse and vitreous volcanic-glass specular glints; hot overhead
+    // fissure haze and opposing-bank scatter supply soft omnidirectional wrap bounce.
     const float totalFissureExposure = min(field.fissureTotalSolidAngle, 1.35) * field.detailVisibility * solidCrustMask;
     if (totalFissureExposure > 1.0e-3) {
-        const float coreRadianceTemperature = min(field.incandescentRiftKelvin + 85.0, bulkTemperatureKelvin * 1.08);
+        const float coreRadianceTemperature = min(field.incandescentRiftKelvin, bulkTemperatureKelvin);
         const float3 fissureRadiance =
             resolveSurfaceEmissionRadiance(coreRadianceTemperature, float4(0.0, 0.0, 0.0, 0.0));
         const float3 rawFluxChart = float3(dot(field.fissureFluxVectorWorld, chartEastWorld),
@@ -158,21 +162,20 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         const float vitreousNormalReflectance = 0.044;
         if (fluxMagnitude > 1.0e-4) {
             const float3 fluxDirectionUnit = fluxTangent / max(rawFluxLength, 1.0e-5);
-            const float3 fissureLightDirection = normalize(fluxDirectionUnit + 0.22 * radialUpUnit);
             const float microfacetAlpha = clamp(resolvedRoughness * resolvedRoughness, 0.055, 0.88);
             const float specularCoherence = 1.0 - smoothstep(0.22, 0.78, resolvedRoughness);
             float3 fissureDiffuse = float3(0.0, 0.0, 0.0), fissureSpecular = float3(0.0, 0.0, 0.0);
             accumulateDielectricSolidDirectLight(
-                shadingNormal, solidMacroNormal, viewDirectionUnit, fissureLightDirection,
-                fissureRadiance * (0.48 * fluxMagnitude), microfacetAlpha, 0.08, vitreousNormalReflectance,
+                shadingNormal, solidMacroNormal, viewDirectionUnit, fluxDirectionUnit,
+                fissureRadiance * (0.58 * fluxMagnitude), microfacetAlpha, 0.08, vitreousNormalReflectance,
                 specularCoherence, cavityOcclusion, 1.0, 1.05, fissureDiffuse, fissureSpecular);
             const float rimGrazing = pow(1.0 - saturate(dot(shadingNormal, viewDirectionUnit)), 3.2);
-            const float rimFacing = saturate(dot(shadingNormal, fluxDirectionUnit) * 0.72 + 0.28);
-            reflectedRadiance += resolvedAlbedo * fissureDiffuse + fissureSpecular * 0.88 +
-                fissureRadiance * (vitreousNormalReflectance * 0.75 * rimGrazing * rimFacing * fluxMagnitude * (1.0 - resolvedRoughness));
+            const float rimFacing = saturate(dot(shadingNormal, fluxDirectionUnit));
+            reflectedRadiance += resolvedAlbedo * fissureDiffuse + fissureSpecular * 0.92 +
+                fissureRadiance * (vitreousNormalReflectance * 0.80 * rimGrazing * rimFacing * fluxMagnitude * (1.0 - resolvedRoughness));
         }
-        const float isotropicWrapExposure = max(totalFissureExposure - 0.55 * fluxMagnitude, 0.0);
-        reflectedRadiance += resolvedAlbedo * fissureRadiance * (0.28 * isotropicWrapExposure * cavityOcclusion);
+        const float overheadHazeBounceExposure = max(totalFissureExposure - 0.50 * fluxMagnitude, 0.0);
+        reflectedRadiance += resolvedAlbedo * fissureRadiance * (0.24 * overheadHazeBounceExposure * cavityOcclusion);
     }
 
     output.reflectedRadianceRgb = reflectedRadiance;

@@ -84,24 +84,28 @@ inline constexpr double canonicalMagmaElevationFilterWidthMeters = 0.25;
             : 0.0;
 
     // Temperature-independent convective turnover period prevents global phase-jump re-glowing when bulk temperature
-    // changes; slow margin-confined rollover replaces whole-plate flashing while cooling smoothly as sqrt(t).
+    // changes; strictly C1-periodic margin-confined rollover eliminates cycle-wrap jumps on rigid plate interiors.
     const double effectivePeriod = std::max(45.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * 1.45);
     const double cycleTotal = hit.platePhaseUnit + std::max(0.0, elapsedSeconds) / effectivePeriod;
     const double cycle = cycleTotal - std::floor(cycleTotal);
     constexpr double founderingEnd = 0.16;
-    const double founderingPulse = magmaCrustSmoothRamp(cycle, 0.0, 0.08) *
-                                   (1.0 - magmaCrustSmoothRamp(cycle, founderingEnd - 0.06, founderingEnd + 0.10));
+    const double founderingPulse =
+        magmaCrustSmoothRamp(cycle, 0.0, 0.12) * (1.0 - magmaCrustSmoothRamp(cycle, 0.14, 0.30));
     const double rawMargin = 1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, 0.0, 0.22 * descriptor.cellSizeMeters);
     const double marginBias = rawMargin * rawMargin;
-    const double resolvedFoundering = std::clamp(
-        std::max(founderingPulse * 0.58 * marginBias, magmaCrustSmoothRamp(cycle, 0.90, 1.0) * 0.20 * marginBias), 0.0,
-        1.0);
-    const double coolingProgress = std::clamp((cycle - founderingEnd) / std::max(0.1, 0.90 - founderingEnd), 0.0, 1.0);
-    const double shapedCooling =
-        (coolingProgress > 0.0 && coolingProgress < 1.0) ? std::pow(coolingProgress, 0.45) : coolingProgress;
-    const double resolvedAge = std::clamp(shapedCooling * (1.0 - 0.55 * resolvedFoundering) +
-                                              0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness,
-                                          0.0, 1.0);
+    const double resolvedFoundering = std::clamp(founderingPulse * 0.48 * marginBias, 0.0, 1.0);
+    const double coolingProgress = std::clamp((cycle - founderingEnd) / (0.84 - founderingEnd), 0.0, 1.0);
+    // Regularized initial thermal skin onset (t_0 = 0.04) removes the infinite t^-0.55 derivative singularity at
+    // cycle == founderingEnd while preserving sqrt(t) diffusive cooling (Hon et al. 1994).
+    const double regularizedCooling = (std::pow(coolingProgress + 0.04, 0.45) - 0.23492379) / (1.01779164 - 0.23492379);
+    const double rawShapedCooling = std::clamp(regularizedCooling, 0.0, 1.0) * magmaCrustSmoothRamp(cycle, 0.14, 0.24);
+    const double periodicCooling = rawShapedCooling * (1.0 - magmaCrustSmoothRamp(cycle, 0.84, 1.0));
+    const double steadyInteriorAge =
+        std::clamp(0.76 + 0.12 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness, 0.0, 1.0);
+    const double marginCycleAge = std::clamp(periodicCooling * (1.0 - 0.55 * resolvedFoundering) +
+                                                 0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness,
+                                             0.0, 1.0);
+    const double resolvedAge = steadyInteriorAge + marginBias * (marginCycleAge - steadyInteriorAge);
 
     const double rimDistance = std::abs(hit.edgeDistanceMeters - (riftHalfWidth + 0.085 * descriptor.cellSizeMeters)) /
                                (0.075 * descriptor.cellSizeMeters);

@@ -196,7 +196,9 @@ struct MagmaCrustActivationFactors {
         return true;
     }
 
-    const double riftKelvin = bulkTemperatureKelvin * (0.95 + 0.05 * activation.superheatFraction);
+    const double baseRiftKelvin = bulkTemperatureKelvin * (0.95 + 0.05 * activation.superheatFraction);
+    const double riftKelvin = 1.0 / ((1.0 / std::max(baseRiftKelvin, 1.0)) +
+                                     magmaCrustRiftMeanCoolingInverseKelvin * activation.persistenceWeight);
     const double baseFloor =
         std::min(solidusTemperatureKelvin * (0.436 + 0.100 * activation.superheatFraction), riftKelvin);
     const double baseCeiling =

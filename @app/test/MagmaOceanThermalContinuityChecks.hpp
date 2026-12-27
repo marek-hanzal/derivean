@@ -1,6 +1,6 @@
-// Focused regression checks locking magma-ocean thermal continuity: smooth corner bulk-temperature blending across
-// temporal chunk morphs, temperature-monotonic crust evolution without convective phase-jump spikes, and
-// margin-confined rollover without whole-plate interior flashing.
+// Focused regression checks locking magma-ocean thermal continuity: smooth mixed-quantum and molten<->cold corner
+// bulk-temperature morphing, temperature-monotonic crust evolution without phase-jump spikes, and strictly C1-periodic
+// cycle-wrap continuity in both temperature and elevation on plate interiors and margins.
 #pragma once
 
 #include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
@@ -14,26 +14,27 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::application::test {
+namespace magmaThermalDetail {
 
-[[nodiscard]] inline bool verifyMagmaOceanThermalContinuity() noexcept {
-    using namespace engine::surfaceExplorer;
+[[nodiscard]] inline float packCornerTemperatures(const std::array<float, 4U>& corners) noexcept {
     using namespace render::world;
-
-    // 1. Temporal chunk morph header blending must interpolate all 4 corner bulk temperatures smoothly (no 0.5 snap).
     constexpr int last = static_cast<int>(heightfieldVerticesPerSide - 1U);
-    SurfaceChunkMagmaCrustAccumulator coolChunk{};
-    SurfaceChunkMagmaCrustAccumulator hotChunk{};
+    constexpr std::array<std::array<int, 2U>, 4U> coordinates{{{0, 0}, {0, last}, {last, 0}, {last, last}}};
+    SurfaceChunkMagmaCrustAccumulator accumulator{};
+    for (std::size_t corner = 0U; corner < 4U; ++corner) {
+        accumulateSurfaceChunkMagmaCrustVertex(accumulator, coordinates[corner][0U], coordinates[corner][1U],
+                                               {1.0f, corners[corner], false});
+    }
+    return packSurfaceChunkMagmaCrustHeaderWord(accumulator);
+}
+
+[[nodiscard]] inline bool verifyHeaderMorphContinuity() noexcept {
+    using namespace render::world;
+    // 1a. Standard valid-to-valid smooth interpolation across [0, 1].
     constexpr std::array<float, 4U> coolCorners{1520.0f, 1524.0f, 1522.0f, 1526.0f};
     constexpr std::array<float, 4U> hotCorners{1820.0f, 1824.0f, 1822.0f, 1826.0f};
-    constexpr std::array<std::array<int, 2U>, 4U> coordinates{{{0, 0}, {0, last}, {last, 0}, {last, last}}};
-    for (std::size_t corner = 0U; corner < 4U; ++corner) {
-        accumulateSurfaceChunkMagmaCrustVertex(coolChunk, coordinates[corner][0U], coordinates[corner][1U],
-                                               {1.0f, coolCorners[corner], false});
-        accumulateSurfaceChunkMagmaCrustVertex(hotChunk, coordinates[corner][0U], coordinates[corner][1U],
-                                               {1.0f, hotCorners[corner], false});
-    }
-    const float sourceWord = packSurfaceChunkMagmaCrustHeaderWord(coolChunk);
-    const float targetWord = packSurfaceChunkMagmaCrustHeaderWord(hotChunk);
+    const float sourceWord = packCornerTemperatures(coolCorners);
+    const float targetWord = packCornerTemperatures(hotCorners);
     constexpr std::array<float, 5U> weights{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
     std::array<float, 4U> previousCorners{};
     for (std::size_t stepIndex = 0U; stepIndex < weights.size(); ++stepIndex) {
@@ -56,12 +57,88 @@ namespace derivean::application::test {
         }
     }
 
-    // 2. Increasing bulk temperature at fixed elapsedSeconds must evolve crust temperature smoothly & monotonically
-    // without phase-jump re-glowing spikes across any sampled basalt plate.
+    // 1b. Mixed fine (2 K) -> wide (16 K) morph across the 30 K span crossover must remain strictly monotonic.
+    const float fineSpanWord = packCornerTemperatures({1532.0f, 1544.0f, 1532.0f, 1532.0f});
+    const float wideSpanWord = packCornerTemperatures({1552.0f, 1600.0f, 1552.0f, 1552.0f});
+    constexpr std::array<float, 7U> mixedWeights{0.0f, 0.25f, 0.4999f, 0.5000f, 0.5001f, 0.75f, 1.0f};
+    std::array<float, 4U> previousMixed{};
+    for (std::size_t stepIndex = 0U; stepIndex < mixedWeights.size(); ++stepIndex) {
+        const auto unpacked = unpackSurfaceChunkMagmaCrustHeaderWord(
+            blendPackedSurfaceChunkMagmaCrustHeaderWord(fineSpanWord, wideSpanWord, mixedWeights[stepIndex]));
+        if (!unpacked.valid) {
+            std::fprintf(stderr, "[FAIL] magma-ocean-crust: mixed-quantum morph invalid\n");
+            return false;
+        }
+        if (stepIndex > 0U) {
+            for (std::size_t corner = 0U; corner < 4U; ++corner) {
+                if (unpacked.cornerBulkTemperaturesKelvin[corner] < previousMixed[corner]) {
+                    std::fprintf(stderr,
+                                 "[FAIL] magma-ocean-crust: mixed-quantum reversal corner=%zu prev=%.1f next=%.1f\n",
+                                 corner, previousMixed[corner], unpacked.cornerBulkTemperaturesKelvin[corner]);
+                    return false;
+                }
+            }
+        }
+        previousMixed = unpacked.cornerBulkTemperaturesKelvin;
+    }
+
+    // 1c. Molten<->cold transitions must ramp bulk temperature smoothly below solidus before the 0.5 binary flag switch
+    // while keeping cold->cold strictly 0.0f.
+    const float hotSingleWord = packCornerTemperatures({1982.0f, 1982.0f, 1982.0f, 1982.0f});
+    if (blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, 0.0f, 0.5f) != 0.0f) {
+        std::fprintf(stderr, "[FAIL] magma-ocean-crust: cold-to-cold morph non-zero\n");
+        return false;
+    }
+    const auto coolingBeforeMid =
+        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(hotSingleWord, 0.0f, 0.49f));
+    const auto coolingAtMid =
+        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(hotSingleWord, 0.0f, 0.50f));
+    const auto warmingBeforeMid =
+        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, hotSingleWord, 0.49f));
+    const auto warmingAtMid =
+        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, hotSingleWord, 0.50f));
+    const float solidusKelvin = static_cast<float>(engine::surfaceExplorer::defaultMagmaCrustSolidusKelvin);
+    if (!coolingBeforeMid.valid || coolingBeforeMid.cornerBulkTemperaturesKelvin[0U] >= solidusKelvin ||
+        coolingAtMid.valid || warmingBeforeMid.valid || !warmingAtMid.valid ||
+        warmingAtMid.cornerBulkTemperaturesKelvin[0U] >= solidusKelvin) {
+        std::fprintf(stderr, "[FAIL] magma-ocean-crust: molten<->cold morph did not ramp cleanly through solidus\n");
+        return false;
+    }
+    return true;
+}
+
+} // namespace magmaThermalDetail
+
+[[nodiscard]] inline bool verifyMagmaOceanThermalContinuity() noexcept {
+    using namespace engine::surfaceExplorer;
+    if (!magmaThermalDetail::verifyHeaderMorphContinuity()) {
+        return false;
+    }
+
+    // 2. Increasing bulk temperature at fixed elapsedSeconds must evolve crust temperature smoothly & monotonically.
     constexpr double radiusMeters = 6'398'558.0;
     constexpr std::array<double, 7U> temperatureSweep{1500.0, 1520.0, 1540.0, 1560.0, 1600.0, 1700.0, 1900.0};
     constexpr glm::vec3 basaltAlbedo{0.048f, 0.045f, 0.043f};
-    bool checkedPlateInteriorStillness = false;
+    const auto queryAt = [&](glm::dvec3 directionUnit, double bulkKelvin, double elapsedSeconds) noexcept {
+        return evaluateMagmaOceanCrust(
+            MagmaOceanCrustQuery{
+                .surfaceDirectionUnit = directionUnit,
+                .planetRadiusMeters = radiusMeters,
+                .bulkTemperatureKelvin = bulkKelvin,
+                .solidusTemperatureKelvin = defaultMagmaCrustSolidusKelvin,
+                .liquidusTemperatureKelvin = defaultMagmaCrustLiquidusKelvin,
+                .mobileDepthMeters = 2.0,
+                .liquidMassFraction = 1.0,
+                .meltPercolationThreshold = 0.40,
+                .elapsedSeconds = elapsedSeconds,
+                .filterWidthMeters = 0.25,
+                .worldCrustSeed = 0x4D41474D413031ULL,
+            },
+            basaltAlbedo);
+    };
+
+    bool checkedPlateInteriorWrap = false;
+    bool checkedPlateMarginWrap = false;
     for (int sampleX = 0; sampleX < 6; ++sampleX) {
         for (int sampleZ = 0; sampleZ < 6; ++sampleZ) {
             const glm::dvec3 directionUnit =
@@ -69,27 +146,10 @@ namespace derivean::application::test {
                                           static_cast<double>(sampleZ) * 2.7 / radiusMeters});
             float previousSurfaceKelvin = 0.0f;
             for (std::size_t stepIndex = 0U; stepIndex < temperatureSweep.size(); ++stepIndex) {
-                const MagmaOceanCrustSample sample = evaluateMagmaOceanCrust(
-                    MagmaOceanCrustQuery{
-                        .surfaceDirectionUnit = directionUnit,
-                        .planetRadiusMeters = radiusMeters,
-                        .bulkTemperatureKelvin = temperatureSweep[stepIndex],
-                        .solidusTemperatureKelvin = defaultMagmaCrustSolidusKelvin,
-                        .liquidusTemperatureKelvin = defaultMagmaCrustLiquidusKelvin,
-                        .mobileDepthMeters = 2.0,
-                        .liquidMassFraction = 1.0,
-                        .meltPercolationThreshold = 0.40,
-                        .elapsedSeconds = 63.0,
-                        .filterWidthMeters = 0.25,
-                        .worldCrustSeed = 0x4D41474D413031ULL,
-                    },
-                    basaltAlbedo);
+                const MagmaOceanCrustSample sample = queryAt(directionUnit, temperatureSweep[stepIndex], 63.0);
                 if (stepIndex > 0U) {
                     const double bulkDelta = temperatureSweep[stepIndex] - temperatureSweep[stepIndex - 1U];
                     const float surfaceDelta = sample.surfaceTemperatureKelvin - previousSurfaceKelvin;
-                    // On plate interiors temperature tracks bulk heating smoothly; on a steep rift wall (~5,000 K/m)
-                    // physical fissure widening with superheat smoothly warms the margin without negative dips or
-                    // spikes.
                     const bool isRiftEdge = sample.exposedMagmaFraction > 0.02f && sample.exposedMagmaFraction < 0.98f;
                     const float maximumAllowedJumpKelvin =
                         static_cast<float>(bulkDelta * 1.5 + (isRiftEdge ? 180.0 : 35.0));
@@ -103,54 +163,68 @@ namespace derivean::application::test {
                 previousSurfaceKelvin = sample.surfaceTemperatureKelvin;
             }
 
-            // 3. Plate interiors far from rifts must never flash like a whole-plate LED across a full turnover cycle.
-            const MagmaOceanCrustSample baseline = evaluateMagmaOceanCrust(
-                MagmaOceanCrustQuery{
-                    .surfaceDirectionUnit = directionUnit,
-                    .planetRadiusMeters = radiusMeters,
-                    .bulkTemperatureKelvin = 1600.0,
-                    .solidusTemperatureKelvin = defaultMagmaCrustSolidusKelvin,
-                    .liquidusTemperatureKelvin = defaultMagmaCrustLiquidusKelvin,
-                    .mobileDepthMeters = 2.0,
-                    .liquidMassFraction = 1.0,
-                    .meltPercolationThreshold = 0.40,
-                    .elapsedSeconds = 0.0,
-                    .filterWidthMeters = 0.25,
-                    .worldCrustSeed = 0x4D41474D413031ULL,
-                },
-                basaltAlbedo);
-            if (baseline.exposedMagmaFraction < 0.01f && baseline.surfaceTemperatureKelvin < 1050.0f) {
-                checkedPlateInteriorStillness = true;
-                for (int timeStep = 0; timeStep <= 60; ++timeStep) {
-                    const MagmaOceanCrustSample temporal = evaluateMagmaOceanCrust(
-                        MagmaOceanCrustQuery{
-                            .surfaceDirectionUnit = directionUnit,
-                            .planetRadiusMeters = radiusMeters,
-                            .bulkTemperatureKelvin = 1600.0,
-                            .solidusTemperatureKelvin = defaultMagmaCrustSolidusKelvin,
-                            .liquidusTemperatureKelvin = defaultMagmaCrustLiquidusKelvin,
-                            .mobileDepthMeters = 2.0,
-                            .liquidMassFraction = 1.0,
-                            .meltPercolationThreshold = 0.40,
-                            .elapsedSeconds = static_cast<double>(timeStep) * 2.0,
-                            .filterWidthMeters = 0.25,
-                            .worldCrustSeed = 0x4D41474D413031ULL,
-                        },
-                        basaltAlbedo);
-                    if (temporal.surfaceTemperatureKelvin > 1200.0f) {
-                        std::fprintf(stderr, "[FAIL] magma-ocean-crust: plate interior flashed to %.1f K at t=%.1f s\n",
-                                     temporal.surfaceTemperatureKelvin, static_cast<double>(timeStep) * 2.0);
+            // 3. C1-periodic temporal sweep across full turnover cycles on BOTH plate interiors and margins:
+            // checks exact phase-wrap continuity in both temperature and elevation (including sampleX=2, sampleZ=3).
+            const MagmaOceanCrustSample baseline = queryAt(directionUnit, 1600.0, 0.0);
+            const bool isInterior =
+                baseline.exposedMagmaFraction < 0.01f && baseline.surfaceTemperatureKelvin < 1050.0f;
+            const bool isMargin = baseline.exposedMagmaFraction >= 0.01f && baseline.exposedMagmaFraction < 0.90f;
+            if (isInterior || isMargin) {
+                if (isInterior) {
+                    checkedPlateInteriorWrap = true;
+                } else {
+                    checkedPlateMarginWrap = true;
+                }
+                MagmaOceanCrustSample previousTemporal = baseline;
+                for (int timeStep = 1; timeStep <= 320; ++timeStep) {
+                    const double elapsed = static_cast<double>(timeStep) * 0.5;
+                    const MagmaOceanCrustSample current = queryAt(directionUnit, 1600.0, elapsed);
+                    const float temperatureStep =
+                        std::abs(current.surfaceTemperatureKelvin - previousTemporal.surfaceTemperatureKelvin);
+                    const double elevationStep =
+                        std::abs(current.elevationDeltaMeters - previousTemporal.elevationDeltaMeters);
+                    const float maximumStepKelvin = 22.0f;
+                    const double maximumStepMeters = 0.015;
+                    if (temperatureStep > maximumStepKelvin || elevationStep > maximumStepMeters ||
+                        (isInterior && current.surfaceTemperatureKelvin > 1200.0f)) {
+                        std::fprintf(stderr,
+                                     "[FAIL] magma-ocean-crust: cycle-wrap discontinuity (%s) dT=%.2f K dZ=%.4f m at "
+                                     "t=%.2f s\n",
+                                     isInterior ? "interior" : "margin", temperatureStep, elevationStep, elapsed);
                         return false;
                     }
+                    // Refine around any active rollover step to prove genuine C1 continuity (zero wrap step at 2 ms).
+                    if (temperatureStep > 2.0f) {
+                        const MagmaOceanCrustSample refinedBefore = queryAt(directionUnit, 1600.0, elapsed - 0.001);
+                        const MagmaOceanCrustSample refinedAfter = queryAt(directionUnit, 1600.0, elapsed + 0.001);
+                        if (std::abs(refinedAfter.surfaceTemperatureKelvin - refinedBefore.surfaceTemperatureKelvin) >
+                                0.25f ||
+                            std::abs(refinedAfter.elevationDeltaMeters - refinedBefore.elevationDeltaMeters) > 1.0e-4) {
+                            std::fprintf(
+                                stderr, "[FAIL] magma-ocean-crust: 2 ms wrap jump dT=%.3f K dZ=%.5f m at t=%.3f s\n",
+                                refinedAfter.surfaceTemperatureKelvin - refinedBefore.surfaceTemperatureKelvin,
+                                refinedAfter.elevationDeltaMeters - refinedBefore.elevationDeltaMeters, elapsed);
+                            return false;
+                        }
+                    }
+                    previousTemporal = current;
                 }
             }
         }
     }
-    if (!checkedPlateInteriorStillness) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: failed to locate dark basalt plate interior sample\n");
+    // Exact Codex counterexample check at sampleX=2, sampleZ=3 across 65.641521 s -> 65.643521 s.
+    const glm::dvec3 counterexampleDirection =
+        glm::normalize(glm::dvec3{2.0 * 2.7 / radiusMeters, 1.0, 3.0 * 2.7 / radiusMeters});
+    const MagmaOceanCrustSample beforeWrap = queryAt(counterexampleDirection, 1600.0, 65.641521);
+    const MagmaOceanCrustSample afterWrap = queryAt(counterexampleDirection, 1600.0, 65.643521);
+    if (std::abs(afterWrap.surfaceTemperatureKelvin - beforeWrap.surfaceTemperatureKelvin) > 0.5f ||
+        std::abs(afterWrap.elevationDeltaMeters - beforeWrap.elevationDeltaMeters) > 1.0e-4) {
+        std::fprintf(stderr, "[FAIL] magma-ocean-crust: exact wrap counterexample jump dT=%.2f K dZ=%.5f m\n",
+                     afterWrap.surfaceTemperatureKelvin - beforeWrap.surfaceTemperatureKelvin,
+                     afterWrap.elevationDeltaMeters - beforeWrap.elevationDeltaMeters);
         return false;
     }
-    return true;
+    return checkedPlateInteriorWrap && checkedPlateMarginWrap;
 }
 
 } // namespace derivean::application::test

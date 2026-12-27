@@ -100,7 +100,9 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     constexpr glm::vec3 hotMagmaScoriaAlbedoRgb{0.064f, 0.053f, 0.047f};
     const double baseExposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
     const double exposedArea = baseExposedArea + superheatedMeltoutFraction * (1.0 - baseExposedArea);
-    const double incandescentRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
+    const double baseRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
+    const double riftSkinCoolingShift = magmaCrustRiftMeanCoolingInverseKelvin * platePersistenceWeight;
+    const double incandescentRiftKelvin = 1.0 / ((1.0 / std::max(baseRiftKelvin, 1.0)) + riftSkinCoolingShift);
     const double baseChilledFloorKelvin =
         std::min(query.solidusTemperatureKelvin * (0.436 + 0.100 * superheatFraction), incandescentRiftKelvin);
     const double baseYoungCrustCeilingKelvin =

@@ -21,6 +21,10 @@ inline constexpr double exposedMagmaPercolationRampWidth = 0.10;
 // smoothly melt completely into bare incandescent magma by 3,200 K, matching radiative silicate-vapor optics.
 inline constexpr double magmaCrustSuperheatedMeltoutStartKelvin = 2'600.0;
 inline constexpr double magmaCrustSuperheatedMeltoutCompleteKelvin = 3'200.0;
+// Calibrated 555 nm Wien reciprocal-temperature mean radiative cooling shift [K^-1] of active sub-rift viscoelastic
+// skin clots + unchilled T_bulk tearing seams (Flynn & Mouginis-Mark 1992; Flynn et al. 1993), smoothly decaying to
+// zero during supercritical meltout so near and far 555 nm linear radiance averages agree while keeping T <= T_bulk.
+inline constexpr double magmaCrustRiftMeanCoolingInverseKelvin = 2.05e-5;
 
 // Quantized thermal refresh period [s] for static molten chunks outside the dynamic wave patch.
 inline constexpr double nearStaticMagmaCrustRefreshSeconds = 2.0;
