@@ -2,6 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
@@ -163,26 +164,8 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         applyFallbackPlanetaryMagmaOceanCrust(*relief.planetaryCells, surfaceDirection, usePhotometricAreaAverage,
                                               sampleInOut, elevationMetersInOut);
     }
-    const auto finalizeVolcanicLedgerEdit = [&]() noexcept {
-        sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
-        sampleInOut.opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
-            sampleInOut.opticalProperties, 1.0f, sampleInOut.surfaceTemperatureKelvin);
-        sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
-            sampleInOut.layerStack, sampleInOut.matteAlbedoRgb, 1.0f, sampleInOut.surfaceTemperatureKelvin);
-        clearSurfaceSampleOceanWaterState(sampleInOut);
-    };
-    if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&
-        surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-            *relief.liveBolideCraters, surfaceDirection, elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
-            sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels, &sampleInOut.impactCraterOptical)) {
-        finalizeVolcanicLedgerEdit();
-    }
-    if (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()) &&
-        seismicMechanics::applyLiveSeismicLedgerOverlay(*relief.liveSeismicEdits, surfaceDirection,
-                                                        elevationMetersInOut, sampleInOut.surfaceTemperatureKelvin,
-                                                        sampleInOut.matteAlbedoRgb, includeDepositedBolideVoxels)) {
-        finalizeVolcanicLedgerEdit();
-    }
+    static_cast<void>(applyLiveSurfaceEditLedgersToSample(relief, surfaceDirection, includeDepositedBolideVoxels,
+                                                          sampleInOut, elevationMetersInOut));
 }
 
 } // namespace derivean::engine::surfaceExplorer

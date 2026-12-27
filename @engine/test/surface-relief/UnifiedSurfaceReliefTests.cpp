@@ -4525,7 +4525,8 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
         return false;
     }
 
-    // 3. Magma flow, live bolide crater, and live seismic fissure overlays over ocean must clear oceanDecomposition.
+    // 3. Magma flow and emerging crater rims clear oceanDecomposition; submerged bolide craters and seismic fissures
+    // preserve overlying liquid water at sea level while deepening the solid seabed and effective water depth.
     surfaceExplorer::SurfaceRelief magmaOverlayRelief{};
     magmaOverlayRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
     magmaOverlayRelief.localFlow =
@@ -4559,8 +4560,19 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
     bolideOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
     bolideOceanRelief.liveBolideCraters = bolideLedger;
     std::uint32_t bolideHint = surfaceExplorer::invalidDelaunayTriangleHint;
-    const auto bolideOceanSample =
-        surfaceExplorer::sampleSurfaceReliefWithHint(bolideOceanRelief, anchorVector, bolideHint);
+    double bolideOceanElevationMeters = 0.0;
+    const auto bolideOceanSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        bolideOceanRelief, anchorVector, bolideHint, &bolideOceanElevationMeters);
+
+    // Emerging shoal crater rim (0.6 m shallow water, 2.0 m rim height) clears oceanDecomposition above sea level.
+    surfaceExplorer::SurfaceRelief shoalBolideRelief{};
+    shoalBolideRelief.planetaryCells = makeOceanPlanetaryRelief(0.6, 0.0, 0.0, 0.0, 288.0, false);
+    shoalBolideRelief.liveBolideCraters = bolideLedger;
+    const glm::dvec3 shoalRimDirection = glm::normalize(anchorVector + eastVector * (40.0 / radiusMeters));
+    std::uint32_t shoalRimHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    double shoalRimElevationMeters = 0.0;
+    const auto shoalRimSample = surfaceExplorer::sampleSurfaceReliefWithHint(shoalBolideRelief, shoalRimDirection,
+                                                                             shoalRimHint, &shoalRimElevationMeters);
 
     auto seismicLedger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
     seismicMechanics::PersistentSeismicFissureEdit fissureEdit{};
@@ -4582,7 +4594,7 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
     surfaceExplorer::SurfaceRelief seismicOceanRelief{};
     seismicOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
     seismicOceanRelief.liveSeismicEdits = seismicLedger;
-    bool hitSeismicCleftAndClearedWater = false;
+    bool hitSeismicCleftAndPreservedWater = false;
     for (int stepIndex = -8; stepIndex <= 8; ++stepIndex) {
         const double crossMeters = 0.5 * static_cast<double>(stepIndex);
         const glm::dvec3 probeDirection = glm::normalize(anchorVector + southVector * (crossMeters / radiusMeters));
@@ -4590,22 +4602,30 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
         std::uint32_t seismicHint = surfaceExplorer::invalidDelaunayTriangleHint;
         const auto seismicSample = surfaceExplorer::sampleSurfaceReliefWithHint(seismicOceanRelief, probeDirection,
                                                                                 seismicHint, &probeElevation);
-        if (probeElevation < -0.2) {
-            hitSeismicCleftAndClearedWater = !seismicSample.oceanSurfaceDecomposition.hasWater &&
-                                             seismicSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters == 0.0 &&
-                                             seismicSample.breakingWaveFoamFraction == 0.0f;
+        if (seismicSample.oceanSurfaceDecomposition.solidBedElevationMeters < -500.2) {
+            hitSeismicCleftAndPreservedWater =
+                seismicSample.oceanSurfaceDecomposition.hasWater && std::abs(probeElevation) < 1.0e-6 &&
+                seismicSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 500.2 &&
+                seismicSample.breakingWaveFoamFraction == 0.0f;
             break;
         }
     }
+    const bool submergedBolidePreservedWater =
+        bolideOceanSample.oceanSurfaceDecomposition.hasWater && std::abs(bolideOceanElevationMeters) < 1.0e-6 &&
+        bolideOceanSample.oceanSurfaceDecomposition.solidBedElevationMeters < -504.0 &&
+        bolideOceanSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 504.0 &&
+        bolideOceanSample.breakingWaveFoamFraction == 0.0f;
+    const bool emergingShoalRimClearedWater =
+        !shoalRimSample.oceanSurfaceDecomposition.hasWater &&
+        shoalRimSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters == 0.0 && shoalRimElevationMeters > 0.5 &&
+        shoalRimSample.breakingWaveFoamFraction == 0.0f;
     if (magmaSample.oceanSurfaceDecomposition.hasWater || magmaSample.breakingWaveFoamFraction != 0.0f ||
-        bolideOceanSample.oceanSurfaceDecomposition.hasWater || bolideOceanSample.breakingWaveFoamFraction != 0.0f ||
-        !hitSeismicCleftAndClearedWater) {
+        !submergedBolidePreservedWater || !emergingShoalRimClearedWater || !hitSeismicCleftAndPreservedWater) {
         std::fprintf(stderr,
-                     "[FAIL] UnifiedSurfaceReliefTests: magma/bolide/seismic overlay over ocean failed to clear "
-                     "oceanSurfaceDecomposition (magmaHasWater=%d bolideHasWater=%d seismicCleared=%d)\n",
-                     magmaSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
-                     bolideOceanSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
-                     hitSeismicCleftAndClearedWater ? 1 : 0);
+                     "[FAIL] UnifiedSurfaceReliefTests: magma/bolide/seismic ocean water-overlay contract failed "
+                     "(magmaHasWater=%d bolidePreserved=%d shoalRimCleared=%d seismicPreserved=%d)\n",
+                     magmaSample.oceanSurfaceDecomposition.hasWater ? 1 : 0, submergedBolidePreservedWater ? 1 : 0,
+                     emergingShoalRimClearedWater ? 1 : 0, hitSeismicCleftAndPreservedWater ? 1 : 0);
         return false;
     }
 

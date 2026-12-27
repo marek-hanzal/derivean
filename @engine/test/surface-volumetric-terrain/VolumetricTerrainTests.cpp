@@ -1,5 +1,6 @@
 #include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 
+#include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricLiveOverlayAndParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainBenchmarkTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionTests.hpp"
@@ -494,6 +495,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = volumetricBenchmarks::checkPerformancePlanningAndCache() && allPassed;
     allPassed = volumetricCollision::checkVolumetricTerrainCollisionAndFlight() && allPassed;
     allPassed = volumetricParity::checkVolumetricLiveOverlayAndParityContracts() && allPassed;
+    allPassed = submergedOverlayParity::checkSubmergedLiveOverlayAndSeaIceCollisionParity() && allPassed;
     return allPassed;
 }
 

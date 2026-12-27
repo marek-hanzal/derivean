@@ -1,7 +1,6 @@
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 
-#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
-#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
@@ -16,7 +15,7 @@ namespace derivean::render::world {
 namespace {
 
 void finalizeNonWaterOverlaySurfaceSample(engine::surfaceExplorer::SurfaceMaterialSample& sample,
-                                          double elevationMeters, float overlayCoverageWeight = 1.0f) noexcept {
+                                          double elevationMeters, float overlayCoverageWeight) noexcept {
     sample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(elevationMeters);
     sample.opticalProperties = engine::surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
         sample.opticalProperties, overlayCoverageWeight, sample.surfaceTemperatureKelvin);
@@ -160,26 +159,11 @@ engine::surfaceExplorer::SurfaceMaterialSample sampleStaticPlanetaryWithMagmaCru
             crustContext, surfaceDirectionUnit, filterWidthMeters, sample, elevationMetersOut, magmaCrustSummaryOut);
         appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || crustApplied;
     }
-    if (usesReliefOverlay && relief.liveBolideCraters &&
-        engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-        if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                *relief.liveBolideCraters, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
-                sample.matteAlbedoRgb, includeDepositedBolideVoxels, &sample.impactCraterOptical)) {
-            finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
-            if (magmaCrustSummaryOut != nullptr) {
-                magmaCrustSummaryOut->overriddenByLiveSurfaceEdit = true;
-            }
-        }
-    }
-    if (usesReliefOverlay && relief.liveSeismicEdits &&
-        engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
-        if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
-                *relief.liveSeismicEdits, surfaceDirectionUnit, elevationMetersOut, sample.surfaceTemperatureKelvin,
-                sample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
-            finalizeNonWaterOverlaySurfaceSample(sample, elevationMetersOut);
-            if (magmaCrustSummaryOut != nullptr) {
-                magmaCrustSummaryOut->overriddenByLiveSurfaceEdit = true;
-            }
+    if (usesReliefOverlay && engine::surfaceExplorer::applyLiveSurfaceEditLedgersToSample(relief, surfaceDirectionUnit,
+                                                                                          includeDepositedBolideVoxels,
+                                                                                          sample, elevationMetersOut)) {
+        if (magmaCrustSummaryOut != nullptr) {
+            magmaCrustSummaryOut->overriddenByLiveSurfaceEdit = true;
         }
     }
     return sample;

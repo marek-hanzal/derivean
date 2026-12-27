@@ -130,8 +130,9 @@ namespace derivean::application::test {
         chunk, slopedWaterRelief, *slopedWaterPlanetary, waterExplorer, unitCheckRadiusMeters, true);
     const bool slopedWaterSamplingGuardValid = !slopedWaterPlan.uniformCell.has_value();
 
-    // 4. Live bolide crater / seismic fissure over ocean clears oceanSurfaceDecomposition so liquidWaterFraction == 0
-    // across both static and dynamic continuous heightfield chunk samplers.
+    // 4. Submerged live bolide crater / seismic fissure over ocean preserves oceanSurfaceDecomposition and Pass-2
+    // translucent water coverage (zero dry hole in rendered water mesh), while an emerging shoal crater rim clears
+    // water cleanly across both static and dynamic continuous heightfield chunk samplers.
     auto flatOceanPlanetary = std::make_shared<PlanetarySurfaceRelief>(*slopedWaterPlanetary);
     std::fill(flatOceanPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.begin(),
               flatOceanPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.end(), 0.0);
@@ -199,6 +200,22 @@ namespace derivean::application::test {
                                      std::size_t index) noexcept {
         return words[baseWord + index / 4U][static_cast<glm::length_t>(index % 4U)];
     };
+    const auto verifyDynamicBakedCenterWet = [&](const CachedSurfaceChunkGeometry& baked) noexcept {
+        if (baked.roofKind != SurfaceChunkRoofKind::Heightfield ||
+            baked.heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords ||
+            baked.waterSurfaceWords.size() != waterSurfaceChunkDrawWords) {
+            return false;
+        }
+        const float centerAlbedo =
+            readPackedScalar(baked.heightfieldRoofWords, heightfieldAlbedoBaseWord, centerVertexIndex);
+        if (unpackSurfaceLiquidWaterFractionFromSafeFloat(centerAlbedo) != 0.0f) {
+            return false;
+        }
+        const float centerWaterAttribute =
+            readPackedScalar(baked.waterSurfaceWords, waterAttributeBaseWord, centerVertexIndex);
+        return unpackWaterSurfacePresenceWeight(centerWaterAttribute) > 0.95f &&
+               unpackWaterSurfaceOpticalDepthHintMeters(centerWaterAttribute) > 10.0f;
+    };
     const auto verifyDynamicBakedCenterDry = [&](const CachedSurfaceChunkGeometry& baked) noexcept {
         if (baked.roofKind != SurfaceChunkRoofKind::Heightfield ||
             baked.heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) {
@@ -241,7 +258,7 @@ namespace derivean::application::test {
     SurfaceRelief seismicOceanRelief{};
     seismicOceanRelief.planetaryCells = flatOceanPlanetary;
     seismicOceanRelief.liveSeismicEdits = seismicLedger;
-    bool seismicOceanCleared = false;
+    bool seismicOceanPreserved = false;
     for (int stepIndex = -8; stepIndex <= 8; ++stepIndex) {
         const glm::dvec2 probeChart{2.0, 2.0 + 0.5 * static_cast<double>(stepIndex)};
         const glm::dvec3 probeDirection =
@@ -250,7 +267,7 @@ namespace derivean::application::test {
         const auto seismicStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
             seismicOceanRelief, *flatOceanPlanetary, probeDirection, seismicStaticHint,
             PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
-        if (seismicStaticSample.primaryElevationMeters < -0.2) {
+        if (seismicStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -2000.2) {
             const glm::vec4 probeChunk{static_cast<float>(probeChart.x - 2.0), static_cast<float>(probeChart.y - 2.0),
                                        4.0f, 0.0f};
             CachedDynamicChunkBase seismicDynamicBase{};
@@ -260,16 +277,83 @@ namespace derivean::application::test {
             bakeDynamicFlowChunkFromBase(seismicDynamicBaked, seismicDynamicBase, seismicOceanRelief,
                                          flatOceanPlanetary.get(), minimalWaterFlow, waterExplorer,
                                          unitCheckRadiusMeters, true);
-            seismicOceanCleared = computeSurfaceMaterialLiquidWaterFraction(seismicStaticSample.primary) == 0.0f &&
-                                  seismicDynamicBase.continuousHeightfieldTemplates.empty() &&
-                                  verifyDynamicBakedCenterDry(seismicDynamicBaked);
+            seismicOceanPreserved = seismicStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
+                                    std::abs(seismicStaticSample.primaryElevationMeters) < 1.0e-6 &&
+                                    computeSurfaceMaterialLiquidWaterFraction(seismicStaticSample.primary) == 1.0f &&
+                                    seismicDynamicBase.continuousHeightfieldTemplates.empty() &&
+                                    verifyDynamicBakedCenterWet(seismicDynamicBaked);
             break;
         }
     }
+
+    // Verify shoal ocean (-0.6 m bed, 8 m bowl depth, +2.0 m rim uplift):
+    // - Submerged bowl keeps Pass-2 transparent water at 0.0 m with deepened optical depth while lowering Pass-1 bed.
+    // - Emerging rim clears Pass-2 water cleanly at the dry rim.
+    auto shoalOceanPlanetary = std::make_shared<PlanetarySurfaceRelief>(*flatOceanPlanetary);
+    std::fill(shoalOceanPlanetary->cellElevationsMeters.begin(), shoalOceanPlanetary->cellElevationsMeters.end(), -0.6);
+    std::fill(shoalOceanPlanetary->cellColumns.begin(), shoalOceanPlanetary->cellColumns.end(),
+              makeSurfaceVoxelColumn(-0.6));
+    std::fill(shoalOceanPlanetary->hydrosphere.cellWaterDepthMeters.begin(),
+              shoalOceanPlanetary->hydrosphere.cellWaterDepthMeters.end(), 0.6f);
+    refreshPlanetarySurfaceReliefBounds(*shoalOceanPlanetary);
+    SurfaceRelief shoalBolideRelief{};
+    shoalBolideRelief.planetaryCells = shoalOceanPlanetary;
+    shoalBolideRelief.liveBolideCraters = bolideLedger;
+    std::uint32_t shoalBowlHint = invalidDelaunayTriangleHint;
+    const auto shoalBowlStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
+        shoalBolideRelief, *shoalOceanPlanetary, chartCenterDirection, shoalBowlHint,
+        PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
+    CachedDynamicChunkBase shoalBowlDynamicBase{};
+    buildDynamicChunkBase(shoalBowlDynamicBase, chunk, shoalBolideRelief, shoalOceanPlanetary.get(), minimalWaterFlow,
+                          waterExplorer, unitCheckRadiusMeters);
+    CachedSurfaceChunkGeometry shoalBowlDynamicBaked{};
+    bakeDynamicFlowChunkFromBase(shoalBowlDynamicBaked, shoalBowlDynamicBase, shoalBolideRelief,
+                                 shoalOceanPlanetary.get(), minimalWaterFlow, waterExplorer, unitCheckRadiusMeters,
+                                 true);
+    constexpr std::size_t centerPaddedIndex = 9U * heightfieldPaddedVerticesPerSide + 9U;
+    const bool shoalBowlTranslucentWaterValid =
+        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
+        std::abs(shoalBowlStaticSample.primaryElevationMeters) < 1.0e-6 &&
+        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -7.0 &&
+        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 7.0 &&
+        shoalBowlDynamicBaked.roofKind == SurfaceChunkRoofKind::Heightfield &&
+        shoalBowlDynamicBaked.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
+        shoalBowlDynamicBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
+        readPackedScalar(shoalBowlDynamicBaked.heightfieldRoofWords, 2U, centerPaddedIndex) < -7.0f &&
+        std::abs(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords, 1U, centerPaddedIndex)) < 0.05f &&
+        unpackWaterSurfacePresenceWeight(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords,
+                                                          waterAttributeBaseWord, centerVertexIndex)) > 0.95f &&
+        unpackWaterSurfaceOpticalDepthHintMeters(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords,
+                                                                  waterAttributeBaseWord, centerVertexIndex)) > 6.5f;
+
+    const glm::dvec2 shoalRimChart{42.0, 2.0};
+    const glm::dvec3 shoalRimDirection =
+        computeSurfaceChartDirection(waterExplorer, shoalRimChart, unitCheckRadiusMeters);
+    std::uint32_t shoalRimHint = invalidDelaunayTriangleHint;
+    const auto shoalRimStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
+        shoalBolideRelief, *shoalOceanPlanetary, shoalRimDirection, shoalRimHint,
+        PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
+    const glm::vec4 shoalRimChunk{static_cast<float>(shoalRimChart.x - 2.0), static_cast<float>(shoalRimChart.y - 2.0),
+                                  4.0f, 0.0f};
+    CachedDynamicChunkBase shoalRimDynamicBase{};
+    buildDynamicChunkBase(shoalRimDynamicBase, shoalRimChunk, shoalBolideRelief, shoalOceanPlanetary.get(),
+                          minimalWaterFlow, waterExplorer, unitCheckRadiusMeters);
+    CachedSurfaceChunkGeometry shoalRimDynamicBaked{};
+    bakeDynamicFlowChunkFromBase(shoalRimDynamicBaked, shoalRimDynamicBase, shoalBolideRelief,
+                                 shoalOceanPlanetary.get(), minimalWaterFlow, waterExplorer, unitCheckRadiusMeters,
+                                 true);
+
     const bool liveOverlayWaterClearingValid =
-        computeSurfaceMaterialLiquidWaterFraction(bolideStaticSample.primary) == 0.0f &&
-        bolideDynamicBase.continuousHeightfieldTemplates.empty() && verifyDynamicBakedCenterDry(bolideDynamicBaked) &&
-        seismicOceanCleared;
+        bolideStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
+        std::abs(bolideStaticSample.primaryElevationMeters) < 1.0e-6 &&
+        bolideStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -2004.0 &&
+        computeSurfaceMaterialLiquidWaterFraction(bolideStaticSample.primary) == 1.0f &&
+        bolideDynamicBase.continuousHeightfieldTemplates.empty() && verifyDynamicBakedCenterWet(bolideDynamicBaked) &&
+        seismicOceanPreserved && shoalBowlTranslucentWaterValid &&
+        !shoalRimStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
+        shoalRimStaticSample.primaryElevationMeters > 0.5 &&
+        computeSurfaceMaterialLiquidWaterFraction(shoalRimStaticSample.primary) == 0.0f &&
+        verifyDynamicBakedCenterDry(shoalRimDynamicBaked);
 
     // 5. Heightfield LOD transition blending smoothly interpolates BOTH linear RGB albedo and liquidWaterFraction.
     std::vector<glm::vec4> sourceHeightfield(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
