@@ -39,28 +39,39 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     const auto effectiveTimestamp = computeEffectiveBolideTimestamp(snapshot);
     const simulation::time::TimeMode currentTimeMode =
         snapshot.sample ? snapshot.sample->time.mode : simulation::time::TimeMode::DayTime;
-    const bool boundaryActive = run_.isBoundaryCandidateActive();
+    const auto liveCommitGuard = run_.tryAcquireLiveHistoryCommitGuard();
+    const bool allowTransientSettlement = static_cast<bool>(liveCommitGuard);
     const auto couplingTarget = makeSurfaceCouplingTarget(surfaceSession_, surfaceFlow_);
 
+    const auto previousSeismicLedger = seismicSystem.seismicLedger;
+    const auto previousRockfallBoulders = seismicSystem.rockfallBoulders;
+    const auto previousTimestamp = seismicSystem.currentTimestamp;
     LiveSeismicStepOutcome settledOutcome{};
     synchronizeLiveSeismicSystem(seismicSystem, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
                                  resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot), effectiveTimestamp,
-                                 boundaryActive ? nullptr : &settledOutcome, currentTimeMode);
-    if (!boundaryActive && !settledOutcome.pendingHistoryEvents.empty()) {
+                                 allowTransientSettlement ? &settledOutcome : nullptr, currentTimeMode,
+                                 allowTransientSettlement);
+    bool settledCommitSucceeded = true;
+    if (allowTransientSettlement && !settledOutcome.pendingHistoryEvents.empty()) {
         if (const auto commitResult = commitLiveSeismicHistoryBatch(run_, seismicSystem, settledOutcome);
             !commitResult) {
-            // A planetary boundary candidate became active concurrently; still attach the synchronized ledger below.
+            seismicSystem.seismicLedger = previousSeismicLedger;
+            seismicSystem.rockfallBoulders = previousRockfallBoulders;
+            seismicSystem.currentTimestamp = previousTimestamp;
+            settledCommitSucceeded = false;
         }
     }
-    if (settledOutcome.seismicLedgerChanged || !settledOutcome.landedIntoLiquidRockfallBoulders.empty()) {
+    if (allowTransientSettlement && settledCommitSucceeded &&
+        (settledOutcome.seismicLedgerChanged || !settledOutcome.landedIntoLiquidRockfallBoulders.empty())) {
+        const auto preFallbackSeismicLedger = seismicSystem.seismicLedger;
         bool settledTerrainChanged = false;
         LiveSeismicStepOutcome settledFallbackOutcome{};
         applySeismicOutcomeToSurfaceAndFlow(couplingTarget, &snapshot, &seismicSystem, settledOutcome, radiusMeters,
                                             settledTerrainChanged, &settledFallbackOutcome);
-        if (!boundaryActive && !settledFallbackOutcome.pendingHistoryEvents.empty()) {
+        if (!settledFallbackOutcome.pendingHistoryEvents.empty()) {
             if (const auto fallbackCommit = commitLiveSeismicHistoryBatch(run_, seismicSystem, settledFallbackOutcome);
                 !fallbackCommit) {
-                // Concurrent boundary activation; visual relief synchronization continues below.
+                seismicSystem.seismicLedger = preFallbackSeismicLedger;
             }
         }
     }
@@ -71,7 +82,9 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                 ? (radiusMeters * std::acos(std::clamp(
                                       glm::dot(observerUnit, seismicSystem.lastCatchUpRegionDirectionUnit), -1.0, 1.0)))
                 : std::numeric_limits<double>::infinity();
-        if (!boundaryActive && (!seismicSystem.hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0)) {
+        if (allowTransientSettlement &&
+            (!seismicSystem.hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0)) {
+            const auto preCatchUpLedger = seismicSystem.seismicLedger;
             const auto historyStart =
                 engine::surfaceBolides::makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, 0.0);
             const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
@@ -79,6 +92,7 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                 catchUpLiveSeismicHistoryAtRegion(seismicSystem, historyStart, effectiveTimestamp, &snapshot,
                                                   *surface.relief, observerUnit, atmosphericPressureScale);
             if (commitLiveSeismicHistoryBatch(run_, seismicSystem, catchUpOutcome).has_value()) {
+                const auto preCatchUpFallbackLedger = seismicSystem.seismicLedger;
                 bool seismicTerrainChanged = false;
                 LiveSeismicStepOutcome catchUpFallbackOutcome{};
                 applySeismicOutcomeToSurfaceAndFlow(couplingTarget, &snapshot, &seismicSystem, catchUpOutcome,
@@ -87,9 +101,12 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                     if (const auto fallbackCommit =
                             commitLiveSeismicHistoryBatch(run_, seismicSystem, catchUpFallbackOutcome);
                         !fallbackCommit) {
-                        // Concurrent boundary activation; relief attachment proceeds below.
+                        seismicSystem.seismicLedger = preCatchUpFallbackLedger;
                     }
                 }
+            } else {
+                seismicSystem.seismicLedger = preCatchUpLedger;
+                seismicSystem.hasCaughtUpRegion = false;
             }
         }
         const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(

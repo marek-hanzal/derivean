@@ -6,6 +6,7 @@
 #include "planet-run/fn/RunControllerTransitions.hpp"
 #include "planet-run/schema/RunControllerControlState.hpp"
 #include "planet-run/schema/StepInput.hpp"
+#include "planet-run/service/LiveHistoryCommitGuard.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <concepts>
@@ -20,7 +21,8 @@
 
 namespace derivean::engine::planetRun {
 
-// Commands and boundary publication share a lock. No calculation, cancellation or join runs under it.
+// Cohesive single-mutex RunController<Model> template owner (270 lines): lifecycle, commands, worker loop, and
+// scoped live-history commit exclusion. No calculation, cancellation, or join runs under the mutex.
 template <class Model> class RunController final {
   public:
     using State = typename Model::Snapshot;
@@ -54,6 +56,17 @@ template <class Model> class RunController final {
     [[nodiscard]] bool isBoundaryCandidateActive() const noexcept {
         const std::lock_guard lock(mutex);
         return detail::isBoundaryCandidateActiveLocked(control, status.phase);
+    }
+
+    // Non-blockingly acquires scoped worker exclusion for Day-Time live hazard mutations + history commits.
+    // Returns a disengaged guard if a planetary boundary candidate is already active or pending.
+    [[nodiscard]] LiveHistoryCommitGuard tryAcquireLiveHistoryCommitGuard() {
+        const std::lock_guard lock(mutex);
+        if (control.closing || detail::isBoundaryCandidateActiveLocked(control, status.phase)) {
+            return {};
+        }
+        ++control.activeLiveCommitGuards;
+        return LiveHistoryCommitGuard{this, &releaseLiveHistoryCommitGuardCallback};
     }
 
     [[nodiscard]] CommandResult start(Configuration configuration) {
@@ -144,11 +157,29 @@ template <class Model> class RunController final {
     [[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatch(
         std::uint64_t expectedRunIdentity, const simulation::history::CausalEventBatch& eventBatch) {
         const std::lock_guard lock(mutex);
-        return detail::commitLiveEventsBatchLocked(control, status.runIdentity, status.history, expectedRunIdentity,
-                                                   eventBatch);
+        return detail::commitLiveEventsBatchLocked(control, status.phase, status.runIdentity, status.history,
+                                                   expectedRunIdentity, eventBatch);
     }
 
   private:
+    static void releaseLiveHistoryCommitGuardCallback(void* rawOwner) noexcept {
+        auto* self = static_cast<RunController*>(rawOwner);
+        bool shouldNotify = false;
+        try {
+            const std::lock_guard lock(self->mutex);
+            if (self->control.activeLiveCommitGuards > 0U) {
+                --self->control.activeLiveCommitGuards;
+                shouldNotify = self->control.activeLiveCommitGuards == 0U &&
+                               detail::isWorkerWakeablePhase(self->control.closing, self->status.phase, 0U);
+            }
+        } catch (...) {
+            return;
+        }
+        if (shouldNotify) {
+            self->changed.notify_one();
+        }
+    }
+
     [[nodiscard]] const simulation::time::SampleTime* currentSampleTimeLocked() const noexcept {
         return status.snapshot ? &status.snapshot->sample->time : nullptr;
     }
@@ -189,7 +220,7 @@ template <class Model> class RunController final {
         for (;;) {
             std::unique_lock lock(mutex);
             changed.wait(lock, [this] {
-                return detail::isWorkerWakeablePhase(control.closing, status.phase);
+                return detail::isWorkerWakeablePhase(control.closing, status.phase, control.activeLiveCommitGuards);
             });
             if (control.closing) {
                 return;

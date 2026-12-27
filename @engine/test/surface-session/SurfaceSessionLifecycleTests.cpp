@@ -218,9 +218,12 @@ std::shared_ptr<const planetRun::Snapshot> buildColdDryPlanetSnapshot(std::uint6
 } // namespace detail
 
 bool checkSurfaceSessionLifecycleAndConcurrency() {
-    return verifyDayTimeFlowAndDryFissureMeltLifecycle() &&
+    return verifyDayTimeFlowAndDryFissureMeltLifecycle() && detail::verifySeamFluxConservationAcrossDayTimeRekey() &&
+           detail::verifyArchivedTileAndSubThresholdFissureMelt() &&
            detail::verifyEjectaPreservationAndDeepTimeScarRetirement() &&
+           detail::verifyDayTimeReentryClockAndDeferredAirborneSettlement() &&
            detail::verifyGuardedLiveHazardsWhileBoundaryComputing() &&
+           detail::verifyTwoThreadRunControllerHazardStress() &&
            detail::verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();
 }
 

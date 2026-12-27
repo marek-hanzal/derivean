@@ -54,7 +54,6 @@ PlanetControl::Result PlanetControl::finalizePendingDayTimeJump(const engine::pl
     // advances on the same geological epoch while rebasing session elapsed seconds to the carried sub-second remainder.
     static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
         *surfaceFlow_.store, snapshot, targetSubSecondRemainder));
-    surfaceFlow_.store->sessionElapsedSeconds = targetSubSecondRemainder;
     surface.localElapsedSeconds = targetSubSecondRemainder;
     surface.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
     synchronizeSurfaceWithSnapshot(snapshot);

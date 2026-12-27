@@ -81,6 +81,9 @@ template <class Controller>
         return std::unexpected("Wait for the current surface time transition to finish.");
     }
     const auto status = runController.read();
+    if (status.phase == planetRun::Phase::failed) {
+        return std::unexpected(status.error.empty() ? "Planet calculation failed." : status.error);
+    }
     if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available.");
     }

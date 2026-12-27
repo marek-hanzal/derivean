@@ -43,18 +43,24 @@ void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot
         snapshot.sample ? snapshot.sample->time.mode : simulation::time::TimeMode::DayTime;
 
     LiveSurfaceBolideStepOutcome settledOutcome{};
-    const bool boundaryActive = run_.isBoundaryCandidateActive();
+    const auto liveCommitGuard = run_.tryAcquireLiveHistoryCommitGuard();
+    const bool allowTransientSettlement = static_cast<bool>(liveCommitGuard);
+    const auto previousCraterLedger = liveHazards_.liveBolideSystem->craterLedger;
+    const auto previousEjecta = liveHazards_.liveBolideSystem->ejectaVoxels;
+    const auto previousTimestamp = liveHazards_.liveBolideSystem->currentTimestamp;
     synchronizeLiveSurfaceBolideSystem(
         *liveHazards_.liveBolideSystem, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
         gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond, currentTimestamp,
         ExactBolideTimestamp{snapshot.columns()->impactCraters.elapsedBombardmentWholeSeconds,
                              snapshot.columns()->impactCraters.elapsedBombardmentFractionalSeconds},
-        currentTimeMode, boundaryActive ? nullptr : &settledOutcome);
-    if (!boundaryActive && !settledOutcome.pendingHistoryEvents.empty()) {
+        currentTimeMode, allowTransientSettlement ? &settledOutcome : nullptr, allowTransientSettlement);
+    if (allowTransientSettlement && !settledOutcome.pendingHistoryEvents.empty()) {
         if (const auto commitResult =
                 commitLiveSurfaceBolideHistoryBatch(run_, *liveHazards_.liveBolideSystem, settledOutcome);
             !commitResult) {
-            // A planetary boundary candidate became active concurrently; preserve the already-updated visual ledger.
+            liveHazards_.liveBolideSystem->craterLedger = previousCraterLedger;
+            liveHazards_.liveBolideSystem->ejectaVoxels = previousEjecta;
+            liveHazards_.liveBolideSystem->currentTimestamp = previousTimestamp;
         }
     }
     if (surface.relief) {

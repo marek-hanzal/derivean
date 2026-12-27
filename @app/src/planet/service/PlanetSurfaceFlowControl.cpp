@@ -75,7 +75,6 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
         surface.localElapsedSeconds = 0.0;
     } else if (synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::PreservedAcrossDayTime) {
         cancelAsynchronousSurfaceFlowCatchUp();
-        surface.localElapsedSeconds = surfaceFlow_.store->sessionElapsedSeconds;
     }
     if (surfaceFlow_.catchUpWorker) {
         surfaceFlow_.catchUpWorker->updateLatestSessionElapsedSeconds(surfaceFlow_.store->sessionElapsedSeconds);
@@ -102,7 +101,7 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
         const auto targetKey =
             quantizeWorldSurfaceFlowTileKey(snapshot.runIdentity, matterRevision, currentDirection, radiusMeters);
         const auto targetDomainKey = canonicalDomainIdentityKey(targetKey, radiusMeters);
-        const double effectiveSessionSeconds = std::max(0.0, surface.localElapsedSeconds);
+        const double effectiveSessionSeconds = std::max(0.0, surfaceFlow_.store->sessionElapsedSeconds);
         const bool hotCachedAndUpToDate =
             isTileHotAndUpToDateInStore(*surfaceFlow_.store, targetKey, effectiveSessionSeconds);
         if (hotCachedAndUpToDate || effectiveSessionSeconds <= synchronousCatchUpThresholdSeconds) {

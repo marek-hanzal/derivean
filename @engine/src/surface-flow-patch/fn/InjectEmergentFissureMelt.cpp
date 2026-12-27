@@ -79,9 +79,41 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
         }
     }
 
-    const double totalWeightedArea = world::combined(totalWeightedAreaSum);
+    double totalWeightedArea = world::combined(totalWeightedAreaSum);
     if (!(totalWeightedArea > 0.0) || footprintCells.empty()) {
         return rejectAndRollback();
+    }
+
+    // Verify before mutating any cell that at least one cell will exceed defaultWettingThresholdMeters so tiny
+    // near-exhaustion melt withdrawals never strip static fissure fill while leaving the tile dormant.
+    bool exceedsWettingThreshold = false;
+    std::size_t strongestFootprintIndex = 0U;
+    for (std::size_t entryIndex = 0U; entryIndex < footprintCells.size(); ++entryIndex) {
+        const auto& entry = footprintCells[entryIndex];
+        if (entry.weightedArea > footprintCells[strongestFootprintIndex].weightedArea) {
+            strongestFootprintIndex = entryIndex;
+        }
+        const LocalSurfaceFlowPatch& patch = *candidatePatches[entry.patchIndex];
+        const double cellArea = std::max(patch.sharedGraph->cellAreasSquareMeters[entry.cellIndex], 1.0e-9);
+        const double projectedDepth =
+            std::max(patch.state.cells[entry.cellIndex].mobileDepthMeters, 0.0) +
+            (transaction.withdrawnVolumeCubicMeters * (entry.weightedArea / totalWeightedArea)) / cellArea;
+        if (projectedDepth > simulation::surfaceFlow::defaultWettingThresholdMeters) {
+            exceedsWettingThreshold = true;
+        }
+    }
+    if (!exceedsWettingThreshold) {
+        const FootprintCell concentratedCell = footprintCells[strongestFootprintIndex];
+        const LocalSurfaceFlowPatch& patch = *candidatePatches[concentratedCell.patchIndex];
+        const double cellArea = std::max(patch.sharedGraph->cellAreasSquareMeters[concentratedCell.cellIndex], 1.0e-9);
+        const double concentratedDepth =
+            std::max(patch.state.cells[concentratedCell.cellIndex].mobileDepthMeters, 0.0) +
+            transaction.withdrawnVolumeCubicMeters / cellArea;
+        if (!(concentratedDepth > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+            return rejectAndRollback();
+        }
+        footprintCells.assign(1U, concentratedCell);
+        totalWeightedArea = concentratedCell.weightedArea;
     }
 
     std::vector<bool> patchWasInactive(candidatePatches.size(), false);

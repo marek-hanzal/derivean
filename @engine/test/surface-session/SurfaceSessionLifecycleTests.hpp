@@ -19,7 +19,11 @@ namespace detail {
     std::uint64_t runIdentity, std::uint64_t revision, simulation::time::SampleTime sampleTime);
 
 [[nodiscard]] bool verifyEjectaPreservationAndDeepTimeScarRetirement();
+[[nodiscard]] bool verifyDayTimeReentryClockAndDeferredAirborneSettlement();
+[[nodiscard]] bool verifySeamFluxConservationAcrossDayTimeRekey();
+[[nodiscard]] bool verifyArchivedTileAndSubThresholdFissureMelt();
 [[nodiscard]] bool verifyGuardedLiveHazardsWhileBoundaryComputing();
+[[nodiscard]] bool verifyTwoThreadRunControllerHazardStress();
 [[nodiscard]] bool verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();
 
 } // namespace detail

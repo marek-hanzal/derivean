@@ -105,7 +105,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
-        surface.localElapsedSeconds = surfaceFlow_.store->sessionElapsedSeconds;
+        surface.localElapsedSeconds += deltaSeconds;
         if (surfaceFlow_.catchUpWorker) {
             surfaceFlow_.catchUpWorker->updateLatestSessionElapsedSeconds(surfaceFlow_.store->sessionElapsedSeconds);
         }

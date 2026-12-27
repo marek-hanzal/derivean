@@ -100,8 +100,8 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
                                   const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
-                                  LiveSeismicStepOutcome* settledOutcomeOut,
-                                  simulation::time::TimeMode currentTimeMode) {
+                                  LiveSeismicStepOutcome* settledOutcomeOut, simulation::time::TimeMode currentTimeMode,
+                                  bool allowTransientAirborneSettlement) {
     const liveSurfaceTime::ExactLiveSurfaceTimestamp safeTimestamp =
         currentTimestamp.wholeSeconds < 0 ? liveSurfaceTime::ExactLiveSurfaceTimestamp{0, 0.0} : currentTimestamp;
     const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
@@ -145,10 +145,18 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
     system.lastTimeMode = currentTimeMode;
 
     if (transientClockJumped) {
+        if (!allowTransientAirborneSettlement && !system.rockfallBoulders.empty()) {
+            // Defer transient rockfall settlement while a planetary boundary candidate blocks mandatory history
+            // commits so airborne boulders settle cleanly with full liquid handoff and causal history once idle.
+            ++system.visualRevision;
+            return;
+        }
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
         settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
-        system.rockfallBoulders.clear();
+        if (settledOutcomeOut == nullptr || !settledOutcomeOut->mandatoryWriteFailed) {
+            system.rockfallBoulders.clear();
+        }
         system.activePlumes.clear();
         system.latestObserverGroundMotion = {};
         ++system.visualRevision;

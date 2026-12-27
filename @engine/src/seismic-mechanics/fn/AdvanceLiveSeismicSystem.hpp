@@ -74,7 +74,8 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
                                   double surfaceGravityMetersPerSecondSquared,
                                   const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
                                   LiveSeismicStepOutcome* settledOutcomeOut = nullptr,
-                                  simulation::time::TimeMode currentTimeMode = simulation::time::TimeMode::DayTime);
+                                  simulation::time::TimeMode currentTimeMode = simulation::time::TimeMode::DayTime,
+                                  bool allowTransientAirborneSettlement = true);
 
 void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent);
 

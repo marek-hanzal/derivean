@@ -79,9 +79,6 @@ inline void attachActiveFlowState(PlanetSurfaceFrame& surface,
     }
     surface.relief =
         engine::surfaceExplorer::attachLocalSurfaceFlowSnapshot(surface.relief, std::move(snapshotToAttach));
-    if (activePatch != nullptr) {
-        surface.localElapsedSeconds = store.sessionElapsedSeconds;
-    }
 }
 
 } // namespace derivean::application

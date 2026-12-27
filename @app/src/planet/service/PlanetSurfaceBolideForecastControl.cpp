@@ -93,9 +93,6 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
 
     Result landingResult{};
     if (!surface.active) {
-        if (surfaceFlow_.store) {
-            surfaceFlow_.store->sessionElapsedSeconds = targetSubSecondRemainder;
-        }
         landingResult =
             enterLocalSurface(forecast.safeLookoutDirectionUnit, false, 0.0, forecast.recommendedLookoutYawRadians,
                               forecast.recommendedLookoutPitchRadians);
@@ -115,9 +112,6 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
 
     surface.liveTimePlaying = true;
     surface.localElapsedSeconds = targetSubSecondRemainder;
-    if (surfaceFlow_.store) {
-        surfaceFlow_.store->sessionElapsedSeconds = targetSubSecondRemainder;
-    }
 
     const auto status = read();
     if (status.snapshot && surface.relief) {

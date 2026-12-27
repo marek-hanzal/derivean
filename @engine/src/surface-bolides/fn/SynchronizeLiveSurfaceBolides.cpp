@@ -70,7 +70,8 @@ void synchronizeLiveSurfaceBolideSystem(
     LiveSurfaceBolideSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision, std::uint64_t planetSeed,
     double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared, double escapeVelocityMetersPerSecond,
     const ExactBolideTimestamp& currentTimestamp, const ExactBolideTimestamp& committedBombardmentTimestamp,
-    simulation::time::TimeMode currentTimeMode, LiveSurfaceBolideStepOutcome* settledOutcomeOut) {
+    simulation::time::TimeMode currentTimeMode, LiveSurfaceBolideStepOutcome* settledOutcomeOut,
+    bool allowTransientAirborneSettlement) {
     const ExactBolideTimestamp safeTimestamp =
         currentTimestamp.wholeSeconds < 0 ? ExactBolideTimestamp{0, 0.0} : currentTimestamp;
     const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
@@ -135,11 +136,20 @@ void synchronizeLiveSurfaceBolideSystem(
     }
 
     if (transientClockJumped) {
+        if (!allowTransientAirborneSettlement && !system.ejectaVoxels.empty()) {
+            // Defer transient airborne ejecta settlement while a planetary boundary candidate blocks mandatory
+            // history commits so airborne fragments settle cleanly with full causal history once idle.
+            reconcileCraterLedger(false);
+            ++system.visualRevision;
+            return;
+        }
         system.currentTimestamp = safeTimestamp;
         system.forcedWatchEventIdentifier = 0U;
         system.incomingBolides.clear();
         detail::settleAirborneBolideEjectaIntoLedger(system, safeTimestamp, settledOutcomeOut);
-        system.ejectaVoxels.clear();
+        if (settledOutcomeOut == nullptr || !settledOutcomeOut->mandatoryWriteFailed) {
+            system.ejectaVoxels.clear();
+        }
         reconcileCraterLedger(false);
         ++system.visualRevision;
         return;

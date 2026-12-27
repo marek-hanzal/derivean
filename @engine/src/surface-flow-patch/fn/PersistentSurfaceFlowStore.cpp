@@ -150,10 +150,11 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
         synchronizePersistentSurfaceFlowStoreForSnapshot(store, planetSnapshot, sanitizedRequestedSeconds);
     const bool sessionReset =
         synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
-    const double effectiveSessionSeconds = sessionReset ? 0.0 : sanitizedRequestedSeconds;
+    const double effectiveSessionSeconds =
+        sessionReset ? 0.0 : std::max(store.sessionElapsedSeconds, sanitizedRequestedSeconds);
     store.sessionElapsedSeconds = effectiveSessionSeconds;
     const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(effectiveSessionSeconds);
-    store.completedCanonicalSubsteps = targetSubsteps;
+    store.completedCanonicalSubsteps = std::max(store.completedCanonicalSubsteps, targetSubsteps);
 
     const double directionLength = glm::length(targetDirectionUnit);
     if (!std::isfinite(directionLength) || !(directionLength > 0.0)) {

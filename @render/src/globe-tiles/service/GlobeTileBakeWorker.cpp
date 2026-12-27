@@ -122,9 +122,12 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
             jobRelief = activeRelief_;
         }
 
-        auto utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
-        BakedGlobeTileData bakedTile = bakeGlobeTile(*jobRelief, nextTileKey, jobSourceRevision, jobRadiusMeters,
-                                                     utilityWorkQueueLease.workQueue());
+        BakedGlobeTileData bakedTile{};
+        {
+            const auto utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
+            bakedTile = bakeGlobeTile(*jobRelief, nextTileKey, jobSourceRevision, jobRadiusMeters,
+                                      utilityWorkQueueLease.workQueue());
+        }
 
         {
             const std::lock_guard lock(mutex_);

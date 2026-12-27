@@ -21,7 +21,7 @@ namespace derivean::engine::planetRun::detail {
 
 [[nodiscard]] core::threading::ThreadQualityOfService selectDeepTimeWorkerQualityOfService() noexcept;
 
-[[nodiscard]] bool isWorkerWakeablePhase(bool closing, Phase phase) noexcept;
+[[nodiscard]] bool isWorkerWakeablePhase(bool closing, Phase phase, std::size_t activeLiveCommitGuards = 0U) noexcept;
 
 [[nodiscard]] bool isBoundaryCandidateActiveLocked(const RunControllerControlState& controlState,
                                                    Phase currentPhase) noexcept;
@@ -60,7 +60,8 @@ void commitBoundarySuccessLocked(RunControllerControlState& controlState, Phase&
                                  std::uint64_t committedStep, bool hadTransition, bool hadDayDuration) noexcept;
 
 [[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatchLocked(
-    RunControllerControlState& controlState, std::uint64_t currentRunIdentity, HistoryView& historyOut,
-    std::uint64_t expectedRunIdentity, const simulation::history::CausalEventBatch& eventBatch);
+    RunControllerControlState& controlState, Phase currentPhase, std::uint64_t currentRunIdentity,
+    HistoryView& historyOut, std::uint64_t expectedRunIdentity,
+    const simulation::history::CausalEventBatch& eventBatch);
 
 } // namespace derivean::engine::planetRun::detail

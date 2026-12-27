@@ -28,6 +28,16 @@ struct MockBoundaryController {
         return boundaryActive;
     }
 
+    [[nodiscard]] planetRun::LiveHistoryCommitGuard tryAcquireLiveHistoryCommitGuard() noexcept {
+        if (boundaryActive) {
+            return {};
+        }
+        return planetRun::LiveHistoryCommitGuard{this, &noopReleaseCallback};
+    }
+
+    static void noopReleaseCallback(void* /*owner*/) noexcept {
+    }
+
     [[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatch(
         std::uint64_t /*expectedRunIdentity*/, const simulation::history::CausalEventBatch& eventBatch) {
         ++commitCallCount;

@@ -76,7 +76,7 @@ void synchronizeLiveSurfaceBolideSystem(
     double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared, double escapeVelocityMetersPerSecond,
     const ExactBolideTimestamp& currentTimestamp, const ExactBolideTimestamp& committedBombardmentTimestamp = {},
     simulation::time::TimeMode currentTimeMode = simulation::time::TimeMode::DayTime,
-    LiveSurfaceBolideStepOutcome* settledOutcomeOut = nullptr);
+    LiveSurfaceBolideStepOutcome* settledOutcomeOut = nullptr, bool allowTransientAirborneSettlement = true);
 
 // Evaluates exact gravitational ballistic position of an approaching bolide at timestamp so that
 // position(impactTimestamp) == impactGroundWorldPositionMeters identically (< 1e-6 m arrival error).

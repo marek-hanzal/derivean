@@ -2,42 +2,46 @@
 
 #include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "sample-time/schema/SampleTime.hpp"
-#include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Rekeys all resident and archived tiles plus instantaneous seam discharges to nextMatterRevision while preserving
-// resident shallow-water wave heights, momentum, emergent fissure melt, and accreted solid beds across Day-Time steps.
+// Rekeys all hot/archived tiles, seam discharges, seam-flux histories, consumer cursors, and physical apply watermarks
+// to nextMatterRevision while preserving monotonic canonical substeps, inter-tile substep lag, and unconsumed outer
+// seam-flux obligations across Day-Time advances.
 inline void rekeyPersistentSurfaceFlowStoreForDayTimeAdvance(
     PersistentSurfaceFlowStore& store, std::uint64_t nextMatterRevision,
     const liveSurfaceTime::ExactLiveSurfaceTimestamp& nextEpochTimestamp,
-    const simulation::time::SimulationClock& nextBaseClock, double rebasedSessionElapsedSeconds) {
-    const double safeRebasedSeconds =
-        (std::isfinite(rebasedSessionElapsedSeconds) && rebasedSessionElapsedSeconds > 0.0)
-            ? rebasedSessionElapsedSeconds
-            : 0.0;
-    const std::uint64_t rebasedSubsteps = computeCanonicalSurfaceFlowSubstepCount(safeRebasedSeconds);
-    const simulation::time::SimulationClock rebasedClock =
-        simulation::time::advanceSimulationClock(nextBaseClock, safeRebasedSeconds);
+    const simulation::time::SimulationClock& nextBaseClock, double clockOffsetSeconds) {
+    const double safeClockOffsetSeconds =
+        (std::isfinite(clockOffsetSeconds) && clockOffsetSeconds > 0.0) ? clockOffsetSeconds : 0.0;
+    const simulation::time::SimulationClock rebasedAstronomicalClock =
+        simulation::time::advanceSimulationClock(nextBaseClock, safeClockOffsetSeconds);
+    const auto rekeyTileKey = [nextMatterRevision](WorldSurfaceFlowTileKey tileKey) noexcept {
+        tileKey.sourceMatterRevision = nextMatterRevision;
+        return tileKey;
+    };
+    const auto rekeySeamKey = [&rekeyTileKey](WorldSurfaceFlowSeamKey seamKey) noexcept {
+        seamKey.firstTileKey = rekeyTileKey(seamKey.firstTileKey);
+        seamKey.secondTileKey = rekeyTileKey(seamKey.secondTileKey);
+        return seamKey;
+    };
 
     store.sourceMatterRevision = nextMatterRevision;
     store.hasEpochClock = true;
     store.lastEpochTimestamp = nextEpochTimestamp;
     store.lastEpochTimeMode = simulation::time::TimeMode::DayTime;
-    store.sessionElapsedSeconds = safeRebasedSeconds;
-    store.completedCanonicalSubsteps = rebasedSubsteps;
     if (store.activeTileKey) {
-        store.activeTileKey->sourceMatterRevision = nextMatterRevision;
+        store.activeTileKey = rekeyTileKey(*store.activeTileKey);
     }
 
     store.cachedCoupledDomainLayout = {};
@@ -50,13 +54,10 @@ inline void rekeyPersistentSurfaceFlowStoreForDayTimeAdvance(
 
     std::map<WorldSurfaceFlowTileKey, PersistentSurfaceFlowTileEntry> rekeyedTiles;
     for (auto& [oldKey, entry] : store.tiles) {
-        WorldSurfaceFlowTileKey updatedKey = oldKey;
-        updatedKey.sourceMatterRevision = nextMatterRevision;
+        const WorldSurfaceFlowTileKey updatedKey = rekeyTileKey(oldKey);
         entry.patch.tileKey = updatedKey;
         entry.patch.sourceMatterRevision = nextMatterRevision;
-        entry.patch.completedCanonicalSubsteps = rebasedSubsteps;
-        entry.patch.localElapsedSeconds = safeRebasedSeconds;
-        entry.patch.lastSimulationClock = rebasedClock;
+        entry.patch.lastSimulationClock = rebasedAstronomicalClock;
         entry.patch.neighborhoodGatherTable = {};
         entry.patch.snapshot.reset();
         markCommittedTileStateDigest(entry.patch);
@@ -66,36 +67,71 @@ inline void rekeyPersistentSurfaceFlowStoreForDayTimeAdvance(
 
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> rekeyedArchivedTiles;
     for (auto& [oldKey, archived] : store.archivedTiles) {
-        WorldSurfaceFlowTileKey updatedKey = oldKey;
-        updatedKey.sourceMatterRevision = nextMatterRevision;
+        const WorldSurfaceFlowTileKey updatedKey = rekeyTileKey(oldKey);
         archived.tileKey = updatedKey;
-        archived.completedCanonicalSubsteps = rebasedSubsteps;
-        archived.localElapsedSeconds = safeRebasedSeconds;
-        archived.lastSimulationClock = rebasedClock;
-        archived.seamLastPhysicallyAppliedSubsteps.clear();
+        archived.lastSimulationClock = rebasedAstronomicalClock;
+        std::map<WorldSurfaceFlowSeamKey, std::uint64_t> rekeyedApplied;
+        for (const auto& [oldSeamKey, appliedSubstep] : archived.seamLastPhysicallyAppliedSubsteps) {
+            rekeyedApplied.emplace(rekeySeamKey(oldSeamKey), appliedSubstep);
+        }
+        archived.seamLastPhysicallyAppliedSubsteps.swap(rekeyedApplied);
         rekeyedArchivedTiles.emplace(updatedKey, std::move(archived));
     }
     store.archivedTiles.swap(rekeyedArchivedTiles);
 
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> rekeyedDischarges;
     for (auto& [oldSeamKey, discharges] : store.seamEdgeDischargesSquareMetersPerSecond) {
-        WorldSurfaceFlowSeamKey updatedSeamKey = oldSeamKey;
-        updatedSeamKey.firstTileKey.sourceMatterRevision = nextMatterRevision;
-        updatedSeamKey.secondTileKey.sourceMatterRevision = nextMatterRevision;
-        rekeyedDischarges.emplace(updatedSeamKey, std::move(discharges));
+        rekeyedDischarges.emplace(rekeySeamKey(oldSeamKey), std::move(discharges));
     }
     store.seamEdgeDischargesSquareMetersPerSecond.swap(rekeyedDischarges);
 
-    store.seamFluxHistories.clear();
-    store.seamConsumerCursors.clear();
-    store.seamLastPhysicallyAppliedSubsteps.clear();
-    store.deferredOuterSeamKeys.clear();
-    store.seamFirstMandatorySubsteps.clear();
-    store.seamPendingReceiverMasks.clear();
-    store.tileLastKnownCompletedSubsteps.clear();
-    for (const auto& [tileKey, entry] : store.tiles) {
-        store.tileLastKnownCompletedSubsteps.emplace(tileKey, entry.patch.completedCanonicalSubsteps);
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> rekeyedHistories;
+    for (auto& [oldSeamKey, history] : store.seamFluxHistories) {
+        history.setSessionIdentity(store.sourceRunIdentity, nextMatterRevision);
+        rekeyedHistories.emplace(rekeySeamKey(oldSeamKey), std::move(history));
     }
+    store.seamFluxHistories.swap(rekeyedHistories);
+
+    std::map<std::pair<WorldSurfaceFlowTileKey, WorldSurfaceFlowSeamKey>, simulation::history::HistoryConsumerCursor>
+        rekeyedCursors;
+    for (const auto& [oldPair, cursor] : store.seamConsumerCursors) {
+        rekeyedCursors.emplace(std::make_pair(rekeyTileKey(oldPair.first), rekeySeamKey(oldPair.second)), cursor);
+    }
+    store.seamConsumerCursors.swap(rekeyedCursors);
+
+    std::map<SurfaceFlowSeamApplicationKey, std::uint64_t> rekeyedPhysicalWatermarks;
+    for (const auto& [oldApplicationKey, appliedSubstep] : store.seamLastPhysicallyAppliedSubsteps) {
+        SurfaceFlowSeamApplicationKey updatedApplicationKey = oldApplicationKey;
+        updatedApplicationKey.sourceMatterRevision = nextMatterRevision;
+        updatedApplicationKey.receiverTileKey = rekeyTileKey(oldApplicationKey.receiverTileKey);
+        updatedApplicationKey.seamKey = rekeySeamKey(oldApplicationKey.seamKey);
+        rekeyedPhysicalWatermarks.emplace(updatedApplicationKey, appliedSubstep);
+    }
+    store.seamLastPhysicallyAppliedSubsteps.swap(rekeyedPhysicalWatermarks);
+
+    std::set<WorldSurfaceFlowSeamKey> rekeyedDeferredOuterSeams;
+    for (const auto& oldSeamKey : store.deferredOuterSeamKeys) {
+        rekeyedDeferredOuterSeams.emplace(rekeySeamKey(oldSeamKey));
+    }
+    store.deferredOuterSeamKeys.swap(rekeyedDeferredOuterSeams);
+
+    std::map<WorldSurfaceFlowSeamKey, std::uint64_t> rekeyedFirstMandatory;
+    for (const auto& [oldSeamKey, firstSubstep] : store.seamFirstMandatorySubsteps) {
+        rekeyedFirstMandatory.emplace(rekeySeamKey(oldSeamKey), firstSubstep);
+    }
+    store.seamFirstMandatorySubsteps.swap(rekeyedFirstMandatory);
+
+    std::map<WorldSurfaceFlowSeamKey, std::uint8_t> rekeyedReceiverMasks;
+    for (const auto& [oldSeamKey, mask] : store.seamPendingReceiverMasks) {
+        rekeyedReceiverMasks.emplace(rekeySeamKey(oldSeamKey), mask);
+    }
+    store.seamPendingReceiverMasks.swap(rekeyedReceiverMasks);
+
+    std::map<WorldSurfaceFlowTileKey, std::uint64_t> rekeyedLastKnownSubsteps;
+    for (const auto& [oldTileKey, completedSubstep] : store.tileLastKnownCompletedSubsteps) {
+        rekeyedLastKnownSubsteps.emplace(rekeyTileKey(oldTileKey), completedSubstep);
+    }
+    store.tileLastKnownCompletedSubsteps.swap(rekeyedLastKnownSubsteps);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

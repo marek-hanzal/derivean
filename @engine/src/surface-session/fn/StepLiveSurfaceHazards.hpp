@@ -40,11 +40,14 @@ template <class Controller, class EnsureSeismicSystem>
     if (target.relief == nullptr || !(*target.relief) || target.explorer == nullptr || !(deltaSeconds > 0.0)) {
         return result;
     }
-    if (runController.isBoundaryCandidateActive()) {
+    const auto liveCommitGuard = runController.tryAcquireLiveHistoryCommitGuard();
+    if (!liveCommitGuard) {
         result.deferredForBoundaryCandidate = true;
         return result;
     }
 
+    const auto previousCraterLedger = liveBolideSystem.craterLedger;
+    const auto previousTimestamp = liveBolideSystem.currentTimestamp;
     const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const glm::dvec3 observerDirectionUnit = surfaceExplorer::surfaceGroundDirection(*target.explorer, radiusMeters);
@@ -62,6 +65,8 @@ template <class Controller, class EnsureSeismicSystem>
         liveBolideSystem.forcedWatchEventIdentifier, nullptr, sampleTargetAtDirection);
     if (auto committed = surfaceBolides::commitLiveSurfaceBolideHistoryBatch(runController, liveBolideSystem, outcome);
         !committed) {
+        liveBolideSystem.craterLedger = previousCraterLedger;
+        liveBolideSystem.currentTimestamp = previousTimestamp;
         return std::unexpected(std::move(committed.error()));
     }
 
@@ -96,12 +101,14 @@ template <class Controller, class EnsureSeismicSystem>
         seismicMechanics::LiveSeismicSystem& seismicSystem = ensureLiveSeismicSystem();
         surfaceBolides::LiveSurfaceBolideStepOutcome fallbackBolideOutcome{};
         bool fallbackCraterLedgerChanged = false;
+        const auto preFallbackCraterLedger = liveBolideSystem.craterLedger;
         coupleBolideImpactsToSeismicsAndFlow(snapshot, outcome, target, &liveBolideSystem, seismicSystem,
                                              fallbackBolideOutcome, fallbackCraterLedgerChanged);
         if (!fallbackBolideOutcome.pendingHistoryEvents.empty()) {
             if (auto committedFallback = surfaceBolides::commitLiveSurfaceBolideHistoryBatch(
                     runController, liveBolideSystem, fallbackBolideOutcome);
                 !committedFallback) {
+                liveBolideSystem.craterLedger = preFallbackCraterLedger;
                 return std::unexpected(std::move(committedFallback.error()));
             }
         }
@@ -129,19 +136,25 @@ template <class Controller>
     if (target.relief == nullptr || !(*target.relief) || target.explorer == nullptr || !(deltaSeconds > 0.0)) {
         return result;
     }
-    if (runController.isBoundaryCandidateActive()) {
+    const auto liveCommitGuard = runController.tryAcquireLiveHistoryCommitGuard();
+    if (!liveCommitGuard) {
         result.deferredForBoundaryCandidate = true;
         return result;
     }
 
+    const auto previousSeismicLedger = liveSeismicSystem.seismicLedger;
+    const auto previousTimestamp = liveSeismicSystem.currentTimestamp;
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
     auto outcome = seismicMechanics::advanceLiveSeismicSystem(
         liveSeismicSystem, targetTimestamp, &snapshot, **target.relief, *target.explorer, atmosphericPressureScale);
     if (auto committed = seismicMechanics::commitLiveSeismicHistoryBatch(runController, liveSeismicSystem, outcome);
         !committed) {
+        liveSeismicSystem.seismicLedger = previousSeismicLedger;
+        liveSeismicSystem.currentTimestamp = previousTimestamp;
         return std::unexpected(std::move(committed.error()));
     }
+    const auto preFallbackSeismicLedger = liveSeismicSystem.seismicLedger;
     seismicMechanics::LiveSeismicStepOutcome fallbackOutcome{};
     applySeismicOutcomeToSurfaceAndFlow(target, &snapshot, &liveSeismicSystem, outcome, radiusMeters,
                                         result.seismicTerrainChanged, &fallbackOutcome);
@@ -149,6 +162,8 @@ template <class Controller>
         if (auto committedFallback =
                 seismicMechanics::commitLiveSeismicHistoryBatch(runController, liveSeismicSystem, fallbackOutcome);
             !committedFallback) {
+            liveSeismicSystem.seismicLedger = preFallbackSeismicLedger;
+            *target.relief = surfaceExplorer::attachLiveSeismicLedger(*target.relief, liveSeismicSystem.seismicLedger);
             return std::unexpected(std::move(committedFallback.error()));
         }
     }

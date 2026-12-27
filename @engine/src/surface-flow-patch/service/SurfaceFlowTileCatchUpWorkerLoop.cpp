@@ -103,20 +103,24 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
         }
 
         if (pendingBuildRequest) {
-            auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
-            auto prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
-                *pendingBuildRequest->snapshot, pendingBuildRequest->tileKey,
-                std::move(pendingBuildRequest->archivedDomain), pendingBuildRequest->targetSessionElapsedSeconds,
-                jobStopToken, utilityWorkQueueLease.workQueue(), &latestRequestedSessionSeconds_);
-            if (prepared && preparedDomainHasActiveMobileTile(*prepared)) {
-                const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
-                if ((latestTargetSeconds - readPreparedDomainElapsedSeconds(*prepared)) >
-                    (maximumPollSynchronousTopUpSeconds + 1.0e-6)) {
-                    auto toppedUp = advancePreparedSurfaceFlowDomainPrivately(
-                        *prepared, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
-                        &latestRequestedSessionSeconds_, &keepWarmScratchStore);
-                    if (!toppedUp) {
-                        prepared = std::unexpected(std::move(toppedUp.error()));
+            std::expected<PreparedSurfaceFlowDomain, std::string> prepared =
+                std::unexpected(std::string("Pending catch-up build uninitialized"));
+            {
+                const auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
+                prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
+                    *pendingBuildRequest->snapshot, pendingBuildRequest->tileKey,
+                    std::move(pendingBuildRequest->archivedDomain), pendingBuildRequest->targetSessionElapsedSeconds,
+                    jobStopToken, utilityWorkQueueLease.workQueue(), &latestRequestedSessionSeconds_);
+                if (prepared && preparedDomainHasActiveMobileTile(*prepared)) {
+                    const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
+                    if ((latestTargetSeconds - readPreparedDomainElapsedSeconds(*prepared)) >
+                        (maximumPollSynchronousTopUpSeconds + 1.0e-6)) {
+                        auto toppedUp = advancePreparedSurfaceFlowDomainPrivately(
+                            *prepared, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
+                            &latestRequestedSessionSeconds_, &keepWarmScratchStore);
+                        if (!toppedUp) {
+                            prepared = std::unexpected(std::move(toppedUp.error()));
+                        }
                     }
                 }
             }
@@ -142,11 +146,14 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
             }
             refreshAtomicsLocked();
         } else if (keepWarmEntry) {
-            auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
-            const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
-            auto advanced = advancePreparedSurfaceFlowDomainPrivately(
-                keepWarmEntry->domain, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
-                &latestRequestedSessionSeconds_, &keepWarmScratchStore);
+            std::expected<void, std::string> advanced{};
+            {
+                const auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
+                const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
+                advanced = advancePreparedSurfaceFlowDomainPrivately(
+                    keepWarmEntry->domain, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
+                    &latestRequestedSessionSeconds_, &keepWarmScratchStore);
+            }
 
             const std::lock_guard lock{mutex_};
             const WorldSurfaceFlowTileKey finalTileKey = activeDesiredTileKey_.value_or(keepWarmEntry->tileKey);

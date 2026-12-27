@@ -30,8 +30,14 @@ core::threading::ThreadQualityOfService selectDeepTimeWorkerQualityOfService() n
 #endif
 }
 
-bool isWorkerWakeablePhase(bool closing, Phase phase) noexcept {
-    return closing || phase == Phase::initializing || phase == Phase::running || phase == Phase::pauseRequested;
+bool isWorkerWakeablePhase(bool closing, Phase phase, std::size_t activeLiveCommitGuards) noexcept {
+    if (closing) {
+        return true;
+    }
+    if (activeLiveCommitGuards > 0U) {
+        return false;
+    }
+    return phase == Phase::initializing || phase == Phase::running || phase == Phase::pauseRequested;
 }
 
 bool isBoundaryCandidateActiveLocked(const RunControllerControlState& controlState, Phase currentPhase) noexcept {
@@ -145,13 +151,20 @@ void commitBoundarySuccessLocked(RunControllerControlState& controlState, Phase&
 }
 
 std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatchLocked(
-    RunControllerControlState& controlState, std::uint64_t currentRunIdentity, HistoryView& historyOut,
-    std::uint64_t expectedRunIdentity, const simulation::history::CausalEventBatch& eventBatch) {
+    RunControllerControlState& controlState, Phase currentPhase, std::uint64_t currentRunIdentity,
+    HistoryView& historyOut, std::uint64_t expectedRunIdentity,
+    const simulation::history::CausalEventBatch& eventBatch) {
     if (controlState.closing || !controlState.activeRunHistory || expectedRunIdentity == 0U ||
         currentRunIdentity != expectedRunIdentity) {
         return std::unexpected("Rejected stale live history event batch after planet run change");
     }
-    if (controlState.computing || controlState.activeRunHistory->ledger.hasActiveCandidate()) {
+    // While an active LiveHistoryCommitGuard holds worker exclusion, computing and hasActiveCandidate are guaranteed
+    // false even if another thread queues a future boundary step; unguarded callers must also see an idle phase.
+    const bool boundaryCandidateBlocked =
+        controlState.activeLiveCommitGuards > 0U
+            ? (controlState.computing || controlState.activeRunHistory->ledger.hasActiveCandidate())
+            : isBoundaryCandidateActiveLocked(controlState, currentPhase);
+    if (boundaryCandidateBlocked) {
         return std::unexpected("Cannot commit live history event batch while a planetary boundary candidate is active");
     }
     if (eventBatch.empty()) {

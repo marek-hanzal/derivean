@@ -32,4 +32,33 @@ namespace derivean::engine::liveSurfaceTime {
     return false;
 }
 
+// Computes the non-regressing snapshot-relative localElapsedSeconds offset when re-entering 3D surface mode so a small
+// Day-Time advance after local exploration never moves the effective surface clock backwards and wipes Day-Time scars.
+[[nodiscard]] inline double resolveReentryLocalElapsedSeconds(
+    bool sameRunIdentity, bool hasPriorEpochSnapshot, const ExactLiveSurfaceTimestamp& priorEpochSnapshotTimestamp,
+    bool hasPriorEffectiveTimestamp, const ExactLiveSurfaceTimestamp& priorEffectiveTimestamp,
+    double priorLocalElapsedSeconds, const ExactLiveSurfaceTimestamp& nextSnapshotTimestamp,
+    simulation::time::TimeMode nextTimeMode, bool matterRevisionChanged) noexcept {
+    if (!sameRunIdentity) {
+        return 0.0;
+    }
+    if (hasPriorEpochSnapshot && isGeologicalEpochJump(true, true, priorEpochSnapshotTimestamp, nextSnapshotTimestamp,
+                                                       nextTimeMode, matterRevisionChanged)) {
+        return 0.0;
+    }
+    if (!matterRevisionChanged) {
+        return (std::isfinite(priorLocalElapsedSeconds) && priorLocalElapsedSeconds > 0.0) ? priorLocalElapsedSeconds
+                                                                                           : 0.0;
+    }
+    if (nextTimeMode != simulation::time::TimeMode::DayTime || !hasPriorEffectiveTimestamp) {
+        return 0.0;
+    }
+    const double remainingOffsetSeconds =
+        liveSurfaceTimestampDifferenceSeconds(priorEffectiveTimestamp, nextSnapshotTimestamp);
+    if (!std::isfinite(remainingOffsetSeconds) || remainingOffsetSeconds <= 0.0) {
+        return 0.0;
+    }
+    return remainingOffsetSeconds;
+}
+
 } // namespace derivean::engine::liveSurfaceTime
