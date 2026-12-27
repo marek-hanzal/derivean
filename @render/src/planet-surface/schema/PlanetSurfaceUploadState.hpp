@@ -14,6 +14,7 @@ struct PlanetSurfaceUploadState {
     std::vector<SurfaceUploadedChunkSignature> pendingUploadedStaticEntrySignatures;
     std::vector<SurfaceUploadedChunkSignature> pendingUploadedDynamicEntrySignatures;
     std::vector<std::uint8_t> staticOpaqueRoofSuppressionMask;
+    std::vector<std::uint8_t> dynamicOpaqueRoofSuppressionMask;
     std::uint64_t lastUploadedStaticEpoch = 0U;
     std::uint64_t pendingUploadedStaticEpoch = 0U;
     bool hasUploadedStaticBuffer = false;

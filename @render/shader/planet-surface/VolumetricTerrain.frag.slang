@@ -3,15 +3,18 @@
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
+#include "planet-surface/SurfaceMagmaCrustShading.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms : register(b2, space3);
+ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b3, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
 #endif
 
@@ -122,16 +125,40 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     const float combinedIndirectOcclusion =
         saturate(matterShading.cavityAmbientOcclusion * min(bakedVolumetricOcclusion, screenSpaceOcclusion));
 
-    const float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
+    float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
         matterShading.albedoRgb, matterShading.perturbedNormalUnit, surfaceNormal, viewDirectionUnit,
         matterShading.resolvedOpticalChannels, matterShading.unresolvedNormalVariance, matterShading.snowCrystalSparkle,
         diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
         directMoonIrradianceOverPi, flashlightSample, matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
         matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
 
+    float resolvedEmissionTemperatureKelvin = input.opticalStrataAndTemperature.w;
+    if (magmaCrustUniforms.stateParameters.x > 0.5) {
+        const float moltenCrustPlateWeight =
+            saturate(max(input.moltenCrustParameters.x, input.moltenCrustParameters.y));
+        if (moltenCrustPlateWeight > 1.0e-3) {
+            const float4 volumetricThermalAndCrust = float4(
+                moltenCrustPlateWeight, input.opticalStrataAndTemperature.w, 0.0, input.opticalStrataAndTemperature.w);
+            const float horizontalFootprintMeters =
+                max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-4);
+            const MagmaCrustShadingResult magmaShading = evaluateMagmaCrustSurfaceShading(
+                magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray,
+                volumetricThermalAndCrust, max(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.0, 0.0, 0.0)),
+                chartPositionMeters, input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z),
+                uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, materialDerivativeX, materialDerivativeY,
+                surfaceNormal, radialUp, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi,
+                moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
+                uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+                uniforms.chartSouthWorldAndReserved.xyz, horizontalFootprintMeters, eyeDistanceMeters,
+                1.0 - bakedVolumetricOcclusion, screenSpaceOcclusion);
+            resolvedEmissionTemperatureKelvin = magmaShading.resolvedTemperatureKelvin;
+            reflectedRadiance = lerp(reflectedRadiance, magmaShading.reflectedRadianceRgb, magmaShading.blendWeight);
+        }
+    }
+
     return finalizeSurfaceFragmentDisplayOutput(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
         aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, uniforms, reflectedRadiance,
-        input.opticalStrataAndTemperature.w, surfacePointMeters, input.surfaceOffsetFromEyeMeters,
+        resolvedEmissionTemperatureKelvin, surfacePointMeters, input.surfaceOffsetFromEyeMeters,
         input.clipPosition.xy, planetRadiusMeters, atmospherePressureScale);
 }

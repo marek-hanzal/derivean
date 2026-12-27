@@ -1,6 +1,8 @@
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
@@ -67,7 +69,7 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricksFromColumnGrid
 VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, std::int32_t westMeters, std::int32_t northMeters, std::uint32_t brickEdgeMeters,
-    std::uint32_t& triangleHintInOut) noexcept {
+    std::uint32_t& triangleHintInOut, const surfaceExplorer::SurfaceRelief* liveRelief) noexcept {
     VolumetricHorizontalFootprintPlan plan{};
     if (brickEdgeMeters == 0U) {
         return plan;
@@ -93,10 +95,13 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     const double sculptingLevelOfDetailWeight = computeVolumetricLevelOfDetailSculptingWeight(brickEdgeMeters);
     std::array<VolumetricTerrainColumnContext, 5U> probeSamples{};
     bool allProbesAbyssalWater = true;
+    const bool includeDepositedVoxels =
+        brickEdgeMeters <= static_cast<std::uint32_t>(surfaceExplorer::smallestSurfaceChunkMeters);
     for (std::size_t probeIndex = 0U; probeIndex < probePoints.size(); ++probeIndex) {
         VolumetricTerrainColumnContext& sample = probeSamples[probeIndex];
         sample = sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoints[probeIndex],
-                                               triangleHintInOut, voxelSpacingMeters, sculptingLevelOfDetailWeight);
+                                               triangleHintInOut, voxelSpacingMeters, sculptingLevelOfDetailWeight,
+                                               nullptr, nullptr, liveRelief, includeDepositedVoxels);
         plan.hasWater = plan.hasWater || sample.hasWater;
         plan.hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
         allProbesAbyssalWater = allProbesAbyssalWater && sample.hasWater && !sample.consolidatedSeaIce &&
@@ -140,11 +145,16 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
         maximumOverhangMarginMeters = std::max(maximumOverhangMarginMeters, extents.overhangAndCryosphereMeters);
     }
 
-    // Pad conservatively for steep slopes and interior curvature between the 5 probe points so active bricks are
-    // never missed while O(1) vertical slab culling still discards empty air and deep solid slabs.
+    // Pad conservatively for steep slopes, interior curvature, and overlapping live crater/seismic/deposited edits so
+    // active vertical slabs are never missed while O(1) vertical slab culling discards empty air and deep solid slabs.
+    const double liveOverlayExpansionMeters = detail::computeVolumetricLiveOverlayVerticalExpansionMeters(
+        liveRelief, explorer, radiusMeters, {minimumEast - voxelSpacingMeters, minimumSouth - voxelSpacingMeters},
+        {maximumEast + voxelSpacingMeters, maximumSouth + voxelSpacingMeters});
     const double interiorReliefPadMeters = 0.14 * edgeDouble * std::min(maximumSlopeObserved, 1.5);
-    const double minimumEnvelopeMeters = minimumBedMeters - maximumUndercutMarginMeters - interiorReliefPadMeters;
-    const double maximumEnvelopeMeters = maximumBedMeters + maximumOverhangMarginMeters + interiorReliefPadMeters;
+    const double minimumEnvelopeMeters =
+        minimumBedMeters - maximumUndercutMarginMeters - interiorReliefPadMeters - liveOverlayExpansionMeters;
+    const double maximumEnvelopeMeters =
+        maximumBedMeters + maximumOverhangMarginMeters + interiorReliefPadMeters + liveOverlayExpansionMeters;
     plan.minimumSlabIndex = static_cast<std::int64_t>(std::floor(minimumEnvelopeMeters / edgeDouble));
     plan.maximumSlabIndex = static_cast<std::int64_t>(std::floor(maximumEnvelopeMeters / edgeDouble));
     plan.valid = plan.minimumSlabIndex <= plan.maximumSlabIndex;
@@ -153,7 +163,8 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
 
 std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const surfaceExplorer::SurfaceChunkStream& chunkStream, glm::dvec2 observerChartMeters) {
+    double radiusMeters, const surfaceExplorer::SurfaceChunkStream& chunkStream, glm::dvec2 observerChartMeters,
+    const surfaceExplorer::SurfaceRelief* liveRelief) {
     std::vector<VolumetricTerrainBrickKey> brickKeys;
     if (!planetary.grid || !(radiusMeters > 0.0) || chunkStream.chunks.empty()) {
         return brickKeys;
@@ -179,7 +190,7 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
 
         const VolumetricHorizontalFootprintPlan footprintPlan = evaluateVolumetricHorizontalFootprintPlan(
             explorer, planetary, radiusMeters, chunk.westMeters, chunk.northMeters,
-            static_cast<std::uint32_t>(chunk.edgeMeters), triangleHint);
+            static_cast<std::uint32_t>(chunk.edgeMeters), triangleHint, liveRelief);
         if (!footprintPlan.valid || footprintPlan.allProbesAbyssalWater) {
             continue;
         }

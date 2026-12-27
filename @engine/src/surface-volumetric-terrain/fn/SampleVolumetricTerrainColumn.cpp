@@ -8,6 +8,7 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 
 #include <algorithm>
@@ -22,7 +23,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut, double filterWidthMeters,
     double sculptingLevelOfDetailWeight, const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
-    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) noexcept {
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
+    const surfaceExplorer::SurfaceRelief* liveRelief, bool includeDepositedVoxels) noexcept {
     VolumetricTerrainColumnContext context{};
     context.chartPositionMeters = chartPositionMeters;
     context.planetSeed = planetary.planetSeed != 0U ? planetary.planetSeed : volumetricDefaultPlanetSeed;
@@ -210,6 +212,10 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         foldEnvelope, context.planetSeed);
     context.beddingDipOffsetMeters = structuralOffsets.beddingDipOffsetMeters;
     context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;
+    if (liveRelief != nullptr) {
+        static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
+            liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context));
+    }
     return context;
 }
 

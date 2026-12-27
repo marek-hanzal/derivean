@@ -4,6 +4,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
@@ -12,13 +13,16 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <optional>
 
 namespace derivean::engine::surfaceExplorer::detail {
 
 inline constexpr double nearFieldVolumetricMinimumRayDistanceMeters = 0.5;
-inline constexpr double nearFieldVolumetricMaximumRayDistanceMeters = 160.0;
-inline constexpr int nearFieldVolumetricMaximumRaySteps = 320;
+inline constexpr double nearFieldVolumetricMaximumRayDistanceMeters =
+    surfaceVolumetricTerrain::volumetricTerrainCutoffRadiusMeters;
+inline constexpr double nearFieldVolumetricFineRangeMeters = 160.0;
+inline constexpr int nearFieldVolumetricMaximumRaySteps = 480;
 inline constexpr int nearFieldVolumetricBisectionIterations = 6;
 
 struct NearFieldVolumetricAimHit {
@@ -32,7 +36,8 @@ struct NearFieldVolumetricAimHit {
 [[nodiscard]] inline std::optional<NearFieldVolumetricAimHit> resolveNearFieldVolumetricAimHit(
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, double radiusMeters, glm::dvec3 eyeRadialUnit,
     glm::dvec3 lookWorldUnit, double eyeElevationMeters, double nearStartDistanceMeters, double nearEndDistanceMeters,
-    bool* blockedWithoutValidLandingOut = nullptr) noexcept {
+    bool* blockedWithoutValidLandingOut = nullptr,
+    double reliefCeilingElevationMeters = std::numeric_limits<double>::infinity()) noexcept {
     if (blockedWithoutValidLandingOut != nullptr) {
         *blockedWithoutValidLandingOut = false;
     }
@@ -64,7 +69,7 @@ struct NearFieldVolumetricAimHit {
         };
         const glm::dvec3 chartPointMeters{chartPositionMeters.x, rayElevationMeters, chartPositionMeters.y};
         const surfaceVolumetricTerrain::VolumetricTerrainColumnContext column = sampleVolumetricColumnWithSlopeGradient(
-            explorer, planetary, radiusMeters, chartPositionMeters, triangleHint);
+            explorer, planetary, radiusMeters, chartPositionMeters, triangleHint, &relief);
         bool hitOpenWater = false;
         const double signedDistanceMeters =
             evaluateCombinedVolumetricAimSignedDistanceMeters(column, chartPointMeters, &hitOpenWater);
@@ -113,9 +118,14 @@ struct NearFieldVolumetricAimHit {
         if (currentDistanceMeters >= nearEndDistanceMeters) {
             break;
         }
+        if (radialProjection >= 0.0 && sample.chartPointMeters.y > reliefCeilingElevationMeters &&
+            sample.signedDistanceMeters > 64.0) {
+            break;
+        }
+        const double maximumLongStepMeters = currentDistanceMeters <= nearFieldVolumetricFineRangeMeters ? 8.0 : 24.0;
         const double stepMeters = sample.signedDistanceMeters <= 12.0
                                       ? std::clamp(0.35 * sample.signedDistanceMeters, 0.25, 2.0)
-                                      : std::clamp(0.45 * sample.signedDistanceMeters, 2.0, 8.0);
+                                      : std::clamp(0.45 * sample.signedDistanceMeters, 2.0, maximumLongStepMeters);
         previousDistanceMeters = currentDistanceMeters;
         currentDistanceMeters = std::min(nearEndDistanceMeters, currentDistanceMeters + stepMeters);
     }
@@ -149,7 +159,7 @@ struct NearFieldVolumetricAimHit {
         std::max({0.25, firstAirDistanceMeters, lowDistanceMeters - nearFieldVolumetricCliffBackoffMeters});
     const NearFieldVolumetricRaySample fallbackAirSample = evaluateRayPoint(safeAirDistanceMeters);
     const ResolvedVolumetricWalkLanding landing = resolveVolumetricAimWalkLanding(
-        explorer, planetary, radiusMeters, lookWorldUnit, hitSample, fallbackAirSample, triangleHint);
+        explorer, planetary, radiusMeters, lookWorldUnit, hitSample, fallbackAirSample, triangleHint, &relief);
     if (!landing.valid) {
         if (blockedWithoutValidLandingOut != nullptr) {
             *blockedWithoutValidLandingOut = true;

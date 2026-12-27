@@ -43,6 +43,7 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float packedTemperatureWord = octahedralNormalAndThermalAlbedo.z;
     const float packedAlbedoWord = octahedralNormalAndThermalAlbedo.w;
     const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
+    const float authoritativeMoltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedTemperatureWord);
     const float3 linearAlbedoRgb = unpackSurfaceMatteAlbedo(packedAlbedoWord);
     const float4 opticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
 
@@ -69,10 +70,11 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     float4 primarySurfaceWeights = float4(0.0, 0.0, 0.0, 0.0);
     float4 cryosphereAndSandWeights = float4(0.0, 0.0, 0.0, 0.0);
     float4 bedrockLithologyWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float moltenCrustWeight = 0.0;
     accumulateVolumetricMatterClassWeights(primaryMatterClass, 1.0 - secondaryMatterBlend, primarySurfaceWeights,
-                                           cryosphereAndSandWeights, bedrockLithologyWeights);
+                                           cryosphereAndSandWeights, bedrockLithologyWeights, moltenCrustWeight);
     accumulateVolumetricMatterClassWeights(secondaryMatterClass, secondaryMatterBlend, primarySurfaceWeights,
-                                           cryosphereAndSandWeights, bedrockLithologyWeights);
+                                           cryosphereAndSandWeights, bedrockLithologyWeights, moltenCrustWeight);
 
     VolumetricTerrainVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
@@ -86,5 +88,6 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.bedrockLithologyWeights = bedrockLithologyWeights;
     output.opticalStrataAndTemperature =
         float4(opticalChannels.x, opticalChannels.y, stratigraphicBandPhase, surfaceTemperatureKelvin);
+    output.moltenCrustParameters = float4(authoritativeMoltenPlateFlag, moltenCrustWeight, 0.0, 0.0);
     return output;
 }

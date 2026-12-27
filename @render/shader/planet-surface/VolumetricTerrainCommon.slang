@@ -25,6 +25,8 @@ struct VolumetricTerrainVertexOutput {
     float4 bedrockLithologyWeights : TEXCOORD7;
     // x: roughness [0.08..0.98], y: wetness [0..1], z: stratigraphicBandPhase [0..1], w: surfaceTemperatureKelvin.
     float4 opticalStrataAndTemperature : TEXCOORD8;
+    // x: authoritativeMoltenPlateFlag [0..1], y: moltenSilicateCrustWeight [0..1], zw: reserved.
+    float4 moltenCrustParameters : TEXCOORD9;
 };
 
 // Decodes a 3D chart-space unit normal from its float32 octahedral projection (Cigolle et al. 2014; docs/credits.md).
@@ -43,7 +45,7 @@ float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
 // adjacent vertices (e.g. snow rim over granite overhang or clay crack over shale) interpolate smoothly with zero seams.
 void accumulateVolumetricMatterClassWeights(uint matterClass, float weight, inout float4 primarySurfaceWeights,
                                             inout float4 cryosphereAndSandWeights,
-                                            inout float4 bedrockLithologyWeights) {
+                                            inout float4 bedrockLithologyWeights, inout float moltenCrustWeight) {
     if (weight <= 0.0) {
         return;
     }
@@ -77,5 +79,6 @@ void accumulateVolumetricMatterClassWeights(uint matterClass, float weight, inou
     } else {
         primarySurfaceWeights.x += weight;
         bedrockLithologyWeights.z += weight;
+        moltenCrustWeight += weight;
     }
 }

@@ -2,6 +2,7 @@
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
@@ -16,6 +17,7 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 // Convenience overload hoisting the horizontal column grid for the brick footprint before extracting the brick mesh.
 [[nodiscard]] VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const VolumetricTerrainBrickKey& key);
+    double radiusMeters, const VolumetricTerrainBrickKey& key,
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr);
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

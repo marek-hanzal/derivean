@@ -131,6 +131,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_SetGPUScissor(renderPass, &viewportRectangle);
     }
 
+    const PlanetSurfaceUniforms surfaceUniformsWithAmbientMoltenSkin =
+        withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief);
     if (hasSurfaceGeometry) {
         inputs.surfaceClipmap->bind(renderPass);
         inputs.volumetricCloudNoise->bind(renderPass, 3U);
@@ -156,19 +158,19 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                     useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
         const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
         SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
-                                     withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
                                      *inputs.staticGeometryBuffer);
-        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms, *inputs.dynamicGeometryBuffer);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
+                                     *inputs.dynamicGeometryBuffer);
     }
     if (hasVolumetricTerrain) {
         const AtmosphereLookupSamplingUniforms lookupUniforms =
             inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
                                                        : AtmosphereLookupSamplingUniforms{};
         inputs.volumetricTerrainRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
-            inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, cascadeShadowUniforms,
-            inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
+            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
+            inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, preparedFrame.magmaCrustUniforms,
+            cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
             inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
             useLinearHdrPipeline);
     }
@@ -188,11 +190,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         const std::array<WaterSurfaceDrawBatch, 2U> waterBatches{{
             {inputs.staticGeometryBuffer->storageBuffer, staticCounts.interiorWaterSurfaceChunkCount,
              staticCounts.interiorWaterSurfaceOffsetWords, staticCounts.shorelineWaterSurfaceChunkCount,
-             staticCounts.shorelineWaterSurfaceOffsetWords,
-             withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief)},
+             staticCounts.shorelineWaterSurfaceOffsetWords, surfaceUniformsWithAmbientMoltenSkin},
             {inputs.dynamicGeometryBuffer->storageBuffer, dynamicCounts.interiorWaterSurfaceChunkCount,
              dynamicCounts.interiorWaterSurfaceOffsetWords, dynamicCounts.shorelineWaterSurfaceChunkCount,
-             dynamicCounts.shorelineWaterSurfaceOffsetWords, surfaceUniforms},
+             dynamicCounts.shorelineWaterSurfaceOffsetWords, surfaceUniformsWithAmbientMoltenSkin},
         }};
         if (!inputs.waterSurfaceRenderer->drawPass(
                 inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,

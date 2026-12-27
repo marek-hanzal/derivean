@@ -3,6 +3,7 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
@@ -11,6 +12,7 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
+#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,6 +39,10 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
             maximumElevation += (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'200.0 : 0.0);
         } else if (planetary.hasSolidifiedBasaltCrust) {
             maximumElevation += 12.0;
+        }
+        if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
+            constexpr double volumetricMaximumOverhangAndSnowMarginMeters = 24.0;
+            maximumElevation += volumetricMaximumOverhangAndSnowMarginMeters;
         }
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
@@ -122,9 +128,17 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
     }
 
     const double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    double floorElevationMeters = supportElevationMeters;
+    if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
+        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
+        if (const auto footprintMaximumMeters = detail::evaluateVolumetricFootprintMaximumElevationMeters(
+                explorer, *relief, radiusMeters, explorer.chartMeters)) {
+            floorElevationMeters = std::max(floorElevationMeters, *footprintMaximumMeters);
+        }
+    }
     const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
     const double minimumFeetElevationMeters =
-        supportElevationMeters + std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
+        floorElevationMeters + std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
     const double maximumFeetElevationMeters = supportElevationMeters + safeMaximumAltitudeMeters;
     const double candidateFeetElevationMeters = feetElevationMeters + verticalVelocity * stepSeconds;
     const double resolvedFeetElevationMeters =

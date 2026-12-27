@@ -182,7 +182,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     if (dynamicUploadRequired) {
         captureCachedSurfaceEntrySignatures(geometryState_.resolvedDynamicEntries,
-                                            uploadState_.pendingUploadedDynamicEntrySignatures);
+                                            uploadState_.pendingUploadedDynamicEntrySignatures,
+                                            uploadState_.dynamicOpaqueRoofSuppressionMask);
         uploadState_.hasPendingDynamicUpload = true;
     }
     lastGpuEncodeMilliseconds_ =

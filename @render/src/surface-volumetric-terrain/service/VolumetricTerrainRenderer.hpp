@@ -3,6 +3,7 @@
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
@@ -66,16 +67,14 @@ class VolumetricTerrainRenderer {
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
 
-    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                    const PlanetSurfaceUniforms& surfaceUniforms,
-                    const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                    const CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                    const SurfaceLightingClipmap* surfaceClipmap,
-                    const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                    const AtmosphereLookupTextures* atmosphereLookupTextures,
-                    const SurfaceDetailTextures* surfaceDetailTextures,
-                    const CascadeShadowRenderer* cascadeShadowRenderer,
-                    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
+    void drawOpaque(
+        SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+        const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+        const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+        const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+        const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
+        const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+        bool useLinearHdrPipeline) const noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
@@ -132,8 +131,8 @@ class VolumetricTerrainRenderer {
     };
 
     void synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                  const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                  double planetRadiusMeters, std::uint64_t landingGeneration) noexcept;
+                                  const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
+                                  std::uint64_t landingGeneration) noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrDepthWritePipeline_ = nullptr;

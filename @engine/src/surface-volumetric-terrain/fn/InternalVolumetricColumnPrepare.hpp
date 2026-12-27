@@ -59,8 +59,10 @@ struct PreparedVolumetricColumn {
                                                           volumetricOpaqueSeabedMaximumDepthMeters,
                                                           column.waterDepthMeters))
             : 1.0;
-    prepared.sculptingWeight = std::clamp(
-        column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight * abyssalSculptSuppression, 0.0, 1.0);
+    const double liveEditSculptSuppression = column.overriddenByLiveSurfaceEdit ? 0.0 : 1.0;
+    prepared.sculptingWeight = std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight *
+                                              abyssalSculptSuppression * liveEditSculptSuppression,
+                                          0.0, 1.0);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;

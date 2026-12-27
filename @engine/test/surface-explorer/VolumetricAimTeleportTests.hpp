@@ -172,14 +172,42 @@ namespace derivean::engine::test {
         return false;
     }
 
-    // 4. Distant high-altitude aim (> 160 m) hands off cleanly to far-field raymarch.
+    // 4. Mid-range high-altitude aim (160 m < distance <= 1,536 m) resolves on the 3D volumetric isosurface,
+    //    and very-long-range aim (> 1,536 m) hands off cleanly to far-field raymarch.
     SurfaceExplorer highFlyer = baseExplorer;
     highFlyer.flying = true;
     highFlyer.altitudeMeters = 500.0;
     highFlyer.pitchRadians = -45.0 * degreesToRadians;
-    const auto farDestination = resolveSurfaceAimTeleport(highFlyer, &plateauRelief, testEarthRadiusMeters);
-    if (!farDestination || !(farDestination->rayHitDistanceMeters > 160.0)) {
-        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: far-field handoff beyond 160 m failed\n");
+    const auto midRangeDestination = resolveSurfaceAimTeleport(highFlyer, &plateauRelief, testEarthRadiusMeters);
+    if (!midRangeDestination || !(midRangeDestination->rayHitDistanceMeters > 160.0) ||
+        !(midRangeDestination->rayHitDistanceMeters <= volumetricTerrainCutoffRadiusMeters)) {
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: mid-range volumetric aim (160..1536 m) failed\n");
+        return false;
+    }
+    const SurfaceExplorer midRangeHitExplorer = relocateSurfaceAimExplorer(
+        highFlyer, midRangeDestination->unitDirection, testEarthRadiusMeters, &plateauRelief, false);
+    std::uint32_t midRangeHint = invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext midRangeColumn =
+        surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
+            midRangeHitExplorer, *plateauPlanetary, testEarthRadiusMeters, midRangeHitExplorer.chartMeters,
+            midRangeHint, &plateauRelief);
+    const double midRangeSignedDistanceMeters = evaluateVolumetricTerrainSignedDistanceMeters(
+        midRangeColumn, {midRangeHitExplorer.chartMeters.x, midRangeDestination->hitSurfaceElevationMeters,
+                         midRangeHitExplorer.chartMeters.y});
+    if (std::abs(midRangeSignedDistanceMeters) >= 0.05) {
+        std::fprintf(
+            stderr, "[FAIL] VolumetricAimTeleport: mid-range volumetric hit deviated from 3D isosurface (sdf=%.4f m)\n",
+            midRangeSignedDistanceMeters);
+        return false;
+    }
+
+    SurfaceExplorer veryHighFlyer = baseExplorer;
+    veryHighFlyer.flying = true;
+    veryHighFlyer.altitudeMeters = 1'400.0;
+    veryHighFlyer.pitchRadians = -45.0 * degreesToRadians;
+    const auto farDestination = resolveSurfaceAimTeleport(veryHighFlyer, &plateauRelief, testEarthRadiusMeters);
+    if (!farDestination || !(farDestination->rayHitDistanceMeters > volumetricTerrainCutoffRadiusMeters)) {
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: far-field handoff beyond 1536 m failed\n");
         return false;
     }
 

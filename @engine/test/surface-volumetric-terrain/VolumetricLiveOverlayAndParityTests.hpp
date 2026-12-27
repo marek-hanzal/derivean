@@ -1,0 +1,441 @@
+#pragma once
+
+#include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
+#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
+#include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SampleVolumetricAimColumn.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceSupport.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
+#include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <glm/geometric.hpp>
+#include <memory>
+#include <vector>
+
+namespace derivean::engine::test::volumetricParity {
+
+[[nodiscard]] inline bool verifyVolumetricCacheRevisionAndLiveOverlayMeshing() {
+    using namespace surfaceExplorer;
+    using namespace surfaceVolumetricTerrain;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    const auto plateauPlanetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                               .baseElevationMeters = 120.0,
+                                                                               .eastSlopeGradient = 0.0,
+                                                                               .soilThicknessMeters = 0.25f,
+                                                                           });
+    SurfaceRelief baseRelief{.planetaryCells = plateauPlanetary, .baseRevision = 1U, .revision = 1U};
+    const VolumetricTerrainCacheRevision baselineRevision = buildVolumetricTerrainCacheRevision(baseRelief, 1U);
+    if (baselineRevision.liveBolideLedgerRevision != 0U || baselineRevision.liveSeismicLedgerRevision != 0U ||
+        baselineRevision.localFlowPatchRevision != 0U) {
+        std::fprintf(stderr, "[FAIL] VolumetricParity: baseline cache revision had unexpected live overlay fields\n");
+        return false;
+    }
+
+    VolumetricTerrainBrickCache brickCache{64U};
+    const VolumetricTerrainBrickKey nearBrickKey{0, 120, 0, 4U, 0U};
+    const VolumetricTerrainBrickKey distantBrickKey{240, 120, 0, 4U, 0U};
+    static_cast<void>(brickCache.acquireBrickSynchronously(explorer, *plateauPlanetary, testEarthRadiusMeters,
+                                                           baselineRevision, nearBrickKey, &baseRelief));
+    static_cast<void>(brickCache.acquireBrickSynchronously(explorer, *plateauPlanetary, testEarthRadiusMeters,
+                                                           baselineRevision, distantBrickKey, &baseRelief));
+
+    // 1a. Live bolide crater bumps revision, selectively evicts overlapping brick, and excavates 3D column.
+    auto bolideLedger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+    bolideLedger->ledgerRevision = 1U;
+    const glm::dvec3 siteDirection = glm::normalize(
+        surfaceDirectionToWorld(explorer, {2.0 / testEarthRadiusMeters, 1.0, 2.0 / testEarthRadiusMeters}));
+    surfaceBolides::PersistentBolideCraterEdit craterEdit{};
+    craterEdit.crater.centerDirectionX = static_cast<float>(siteDirection.x);
+    craterEdit.crater.centerDirectionY = static_cast<float>(siteDirection.y);
+    craterEdit.crater.centerDirectionZ = static_cast<float>(siteDirection.z);
+    craterEdit.crater.rimRadiusMeters = 8.0f;
+    craterEdit.crater.excavationDepthMeters = 3.0f;
+    craterEdit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(craterEdit.crater);
+    craterEdit.planetRadiusMeters = testEarthRadiusMeters;
+    craterEdit.outerBoundingRadiusMeters = 18.0;
+    craterEdit.minimumNormalDot = std::cos(18.0 / testEarthRadiusMeters);
+    static_cast<void>(bolideLedger->craters.append(craterEdit));
+
+    SurfaceRelief bolideRelief{
+        .planetaryCells = plateauPlanetary, .liveBolideCraters = bolideLedger, .baseRevision = 1U, .revision = 2U};
+    const VolumetricTerrainCacheRevision craterRevision = buildVolumetricTerrainCacheRevision(bolideRelief, 1U);
+    bool fullCacheCleared = false;
+    const auto craterEvictedKeys = brickCache.synchronizeRevision(explorer, testEarthRadiusMeters, craterRevision,
+                                                                  &bolideRelief, &fullCacheCleared);
+    const bool craterEvictedNearOnly =
+        !fullCacheCleared && craterRevision != baselineRevision && craterRevision.liveBolideLedgerRevision == 1U &&
+        brickCache.findResidentBrick(nearBrickKey) == nullptr &&
+        brickCache.findResidentBrick(distantBrickKey) != nullptr && !craterEvictedKeys.empty();
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    const double dryElevationMeters =
+        sampleVolumetricTerrainColumn(explorer, *plateauPlanetary, testEarthRadiusMeters, {2.0, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &baseRelief, true)
+            .solidBedElevationMeters;
+    const double craterElevationMeters =
+        sampleVolumetricTerrainColumn(explorer, *plateauPlanetary, testEarthRadiusMeters, {2.0, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &bolideRelief, true)
+            .solidBedElevationMeters;
+    if (!craterEvictedNearOnly || !(craterElevationMeters < dryElevationMeters - 1.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: bolide crater revision/eviction failed (evictedNearOnly=%d "
+                     "dry=%.3f crater=%.3f)\n",
+                     static_cast<int>(craterEvictedNearOnly), dryElevationMeters, craterElevationMeters);
+        return false;
+    }
+
+    // 1b. Deposited bolide voxel bumps revision and raises Scale C LOD0 volumetric terrain cleanly.
+    surfaceBolides::ActiveBallisticEjectaVoxel depositedBoulder{};
+    depositedBoulder.chartUpUnit = explorer.up;
+    depositedBoulder.chartEastUnit = explorer.east;
+    depositedBoulder.chartSouthUnit = explorer.south;
+    depositedBoulder.targetBaseCellX = 7;
+    depositedBoulder.targetBaseCellY = 7;
+    depositedBoulder.targetSpanCells = 2U;
+    depositedBoulder.targetCellAddedHeightMeters = {1.5f, 1.5f, 1.5f, 1.5f};
+    depositedBoulder.initialTemperatureKelvin = 320.0f;
+    depositedBoulder.temperatureKelvin = 320.0f;
+    depositedBoulder.ambientTemperatureKelvin = 290.0f;
+    surfaceBolides::commitLandedBallisticEjectaIntoLedger(*bolideLedger, depositedBoulder, testEarthRadiusMeters);
+    bolideLedger->ledgerRevision = 2U;
+    const VolumetricTerrainCacheRevision depositedRevision = buildVolumetricTerrainCacheRevision(bolideRelief, 1U);
+    const double depositedElevationMeters =
+        sampleVolumetricTerrainColumn(explorer, *plateauPlanetary, testEarthRadiusMeters, {2.0, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &bolideRelief, true)
+            .solidBedElevationMeters;
+    if (depositedRevision == craterRevision || depositedRevision.liveBolideLedgerRevision != 2U ||
+        !(depositedElevationMeters > craterElevationMeters + 1.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: deposited voxel revision/elevation failed (rev=%llu crater=%.3f "
+                     "deposited=%.3f)\n",
+                     static_cast<unsigned long long>(depositedRevision.liveBolideLedgerRevision), craterElevationMeters,
+                     depositedElevationMeters);
+        return false;
+    }
+
+    // 1c. Live seismic fissure bumps revision, selectively evicts overlapping brick, and carves 3D column.
+    static_cast<void>(brickCache.acquireBrickSynchronously(explorer, *plateauPlanetary, testEarthRadiusMeters,
+                                                           depositedRevision, nearBrickKey, &bolideRelief));
+    auto seismicLedger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
+    seismicLedger->ledgerRevision = 1U;
+    seismicLedger->currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
+    seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
+    seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{.surfaceSkinTemperatureKelvin = 285.0};
+    seismicMechanics::PersistentSeismicFissureEdit fissureEdit = seismicMechanics::buildBrittleSeismicFissureEdit(
+        42U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, siteDirection, explorer.east,
+        testEarthRadiusMeters, 6.2, elasticProperties, dryMelt);
+    fissureEdit.halfLengthMeters = 14.0;
+    fissureEdit.maximumHalfWidthMeters = 1.25;
+    fissureEdit.maximumDepthMeters = 2.75;
+    fissureEdit.branchHalfLengthMeters = 0.0;
+    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+
+    SurfaceRelief seismicRelief{
+        .planetaryCells = plateauPlanetary, .liveSeismicEdits = seismicLedger, .baseRevision = 1U, .revision = 3U};
+    const VolumetricTerrainCacheRevision seismicRevision = buildVolumetricTerrainCacheRevision(seismicRelief, 1U);
+    bool seismicFullClear = false;
+    static_cast<void>(brickCache.synchronizeRevision(explorer, testEarthRadiusMeters, seismicRevision, &seismicRelief,
+                                                     &seismicFullClear));
+    const double seismicElevationMeters =
+        sampleVolumetricTerrainColumn(explorer, *plateauPlanetary, testEarthRadiusMeters, {2.0, 2.0}, hint, 0.25, 1.0,
+                                      nullptr, nullptr, &seismicRelief, true)
+            .solidBedElevationMeters;
+    if (seismicFullClear || seismicRevision.liveSeismicLedgerRevision != 1U ||
+        brickCache.findResidentBrick(nearBrickKey) != nullptr ||
+        brickCache.findResidentBrick(distantBrickKey) == nullptr ||
+        !(seismicElevationMeters < dryElevationMeters - 0.5)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: seismic revision/eviction failed (fullClear=%d dry=%.3f seismic=%.3f)\n",
+                     static_cast<int>(seismicFullClear), dryElevationMeters, seismicElevationMeters);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool verifySurfaceCollisionPatchTracksSeismicLedgerRevision() {
+    using namespace surfaceExplorer;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    auto nonVolumetricPlanetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                               .baseElevationMeters = 100.0,
+                                                                               .eastSlopeGradient = 0.0,
+                                                                           });
+    nonVolumetricPlanetary->processFields.valid = false; // Force 2.5D SurfaceCollisionPatch path.
+    SurfaceRelief relief{.planetaryCells = nonVolumetricPlanetary, .baseRevision = 10U, .revision = 10U};
+
+    SurfacePlayerCollision collision{};
+    explorer.flying = false;
+    explorer.chartMeters = {0.0, 0.0};
+    const double groundMeters = readSurfaceExplorerGroundElevationMeters(explorer, testEarthRadiusMeters, &relief);
+    const auto initialMove = collision.move(explorer, &relief, testEarthRadiusMeters, {0.0, groundMeters + 0.02, 0.0},
+                                            {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
+    const std::uint64_t rebuildsBeforeSeismic = collision.terrainRebuildCount();
+    if (collision.hasActiveVolumetricTerrainCollision() || !initialMove.onGround ||
+        std::abs(initialMove.feetMeters.y - groundMeters) > 0.15) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: 2.5D seismic control move failed (volumetric=%d onGround=%d y=%.3f "
+                     "ground=%.3f)\n",
+                     static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
+                     static_cast<int>(initialMove.onGround), initialMove.feetMeters.y, groundMeters);
+        return false;
+    }
+
+    // Add seismic fissure right beneath the player WITHOUT changing relief.baseRevision.
+    auto seismicLedger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
+    seismicLedger->ledgerRevision = 1U;
+    seismicLedger->currentTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{1'005, 0.0};
+    seismicMechanics::LocalCrustalElasticProperties elasticProperties{};
+    seismicMechanics::AuthoritativeMeltAvailabilitySample dryMelt{.surfaceSkinTemperatureKelvin = 285.0};
+    const glm::dvec3 centerUnit = surfaceGroundDirection(explorer, testEarthRadiusMeters);
+    seismicMechanics::PersistentSeismicFissureEdit fissureEdit = seismicMechanics::buildBrittleSeismicFissureEdit(
+        99U, liveSurfaceTime::ExactLiveSurfaceTimestamp{1'000, 0.0}, centerUnit, explorer.east, testEarthRadiusMeters,
+        6.2, elasticProperties, dryMelt);
+    fissureEdit.halfLengthMeters = 16.0;
+    fissureEdit.maximumHalfWidthMeters = 1.5;
+    fissureEdit.maximumDepthMeters = 2.75;
+    fissureEdit.branchHalfLengthMeters = 0.0;
+    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+
+    relief.liveSeismicEdits = seismicLedger;
+    relief.revision = 11U;
+    glm::dvec3 dropFeet{0.0, groundMeters + 0.02, 0.0};
+    double verticalSpeed = 0.0;
+    for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
+        const auto stepResult = collision.move(explorer, &relief, testEarthRadiusMeters, dropFeet, {0.0, 0.0, 0.0}, 0.0,
+                                               verticalSpeed, false, 9.81, 0.05);
+        dropFeet = stepResult.feetMeters;
+        verticalSpeed = stepResult.verticalMetersPerSecond;
+    }
+    const std::uint64_t rebuildsAfterSeismic = collision.terrainRebuildCount();
+    static_cast<void>(collision.move(explorer, &relief, testEarthRadiusMeters, dropFeet, {0.0, 0.0, 0.0}, 0.0, 0.0,
+                                     false, 9.81, 0.016));
+    const std::uint64_t rebuildsAfterSteadyStep = collision.terrainRebuildCount();
+    if (!(rebuildsAfterSeismic > rebuildsBeforeSeismic) || rebuildsAfterSteadyStep != rebuildsAfterSeismic ||
+        !(dropFeet.y < groundMeters - 0.4)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: 2.5D patch did not invalidate on LiveSeismicLedger::ledgerRevision "
+                     "(rebuilds=%llu->%llu->%llu dropY=%.3f)\n",
+                     static_cast<unsigned long long>(rebuildsBeforeSeismic),
+                     static_cast<unsigned long long>(rebuildsAfterSeismic),
+                     static_cast<unsigned long long>(rebuildsAfterSteadyStep), dropFeet.y);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool verifyVolumetricCoastalCliffAndWaterCollisionParity() {
+    using namespace surfaceExplorer;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    auto coastalPlanetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                         .baseElevationMeters = 0.0,
+                                                                         .eastSlopeGradient = 1.15,
+                                                                         .coarseSiliciclasticMeters = 200.0f,
+                                                                         .lithificationFraction = 0.90f,
+                                                                         .brittleDamage = 0.40f,
+                                                                     });
+    const std::size_t cellCount = coastalPlanetary->grid->totalCellCount;
+    const SurfaceRelief dryReferenceRelief{.planetaryCells = coastalPlanetary, .baseRevision = 1U, .revision = 1U};
+    const double shorelineSeaLevelMeters =
+        sampleSurfaceReliefElevationMeters(dryReferenceRelief, explorer.up, testEarthRadiusMeters);
+    coastalPlanetary->hasAuthoritativeSurfaceWater = true;
+    // Uniform water basin with sea level anchored to the interpolated solid bed at east = 0.0 m puts the exact
+    // shoreline at east = 0.0 m (dry 3D cliff for east > 0, submerged seabed plunging into liquid ocean for east < 0).
+    coastalPlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 80.0f);
+    coastalPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, shorelineSeaLevelMeters);
+    refreshPlanetarySurfaceReliefBounds(*coastalPlanetary);
+
+    auto makeWaterWaveSnapshot = [&](double waveOffsetMeters, std::uint64_t patchRevision) {
+        const double waterElevationMeters = shorelineSeaLevelMeters + waveOffsetMeters;
+        auto snapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+        snapshot->fluidKind = SurfaceFlowFluidKind::Water;
+        snapshot->centerDirectionUnit = explorer.up;
+        snapshot->eastAxisUnit = explorer.east;
+        snapshot->southAxisUnit = explorer.south;
+        snapshot->planetRadiusMeters = testEarthRadiusMeters;
+        snapshot->halfExtentMeters = 16.0;
+        snapshot->cellSpacingMeters = 2.0;
+        snapshot->edgeBlendMarginMeters = 2.0;
+        snapshot->minimumNormalDot = std::cos(32.0 / testEarthRadiusMeters);
+        snapshot->gridSideCells = 16U;
+        snapshot->patchRevision = patchRevision;
+        snapshot->hasActiveMobileFlow = true;
+        snapshot->minimumElevationMeters = shorelineSeaLevelMeters - 12.0;
+        snapshot->maximumElevationMeters = waterElevationMeters;
+        const std::size_t gridCells = 256U;
+        snapshot->surfaceElevationMeters.assign(gridCells, waterElevationMeters);
+        snapshot->temperatureKelvin.assign(gridCells, 286.0f);
+        snapshot->liquidMassFraction.assign(gridCells, 1.0f);
+        snapshot->mobileDepthMeters.assign(gridCells, 0.0f);
+        snapshot->matteAlbedoRgb.assign(gridCells, glm::vec3{0.02f, 0.05f, 0.09f});
+        snapshot->initialWaterMask.assign(gridCells, 0U);
+        for (std::size_t row = 0U; row < 16U; ++row) {
+            for (std::size_t column = 0U; column < 16U; ++column) {
+                const double localEast = -16.0 + (static_cast<double>(column) + 0.5) * 2.0;
+                if (localEast < 0.0) {
+                    snapshot->mobileDepthMeters[row * 16U + column] = static_cast<float>(12.0 + waveOffsetMeters);
+                    snapshot->initialWaterMask[row * 16U + column] = 1U;
+                }
+            }
+        }
+        return snapshot;
+    };
+
+    SurfaceRelief coastalRelief{
+        .planetaryCells = coastalPlanetary,
+        .localFlow = makeWaterWaveSnapshot(0.25, 1U),
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+
+    SurfacePlayerCollision collision{};
+    SurfaceExplorer cliffWalker = explorer;
+    cliffWalker.flying = false;
+    // Dry 3D coastal cliff ~2.3 m above sea level (< 3.5 m vertical proximity to water, inland of surf cells).
+    cliffWalker.chartMeters = {2.0, 0.0};
+    const double cliffGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(cliffWalker, testEarthRadiusMeters, &coastalRelief);
+    const auto cliffStep =
+        collision.move(cliffWalker, &coastalRelief, testEarthRadiusMeters, {2.0, cliffGroundMeters + 0.02, 0.0},
+                       {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
+    const std::uint64_t rebuildsOnDryCliff = collision.terrainRebuildCount();
+    coastalRelief.localFlow = makeWaterWaveSnapshot(0.40, 2U);
+    coastalRelief.revision = 2U;
+    static_cast<void>(collision.move(cliffWalker, &coastalRelief, testEarthRadiusMeters,
+                                     {2.0, cliffStep.feetMeters.y, 0.0}, {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.05));
+    if (!collision.hasActiveVolumetricTerrainCollision() || !cliffStep.onGround ||
+        collision.terrainRebuildCount() != rebuildsOnDryCliff) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: coastal cliff dropped 3D collision or rebuilt on dry waves "
+                     "(active=%d onGround=%d rebuilds=%llu->%llu cliffGround=%.3f seaLevel=%.3f)\n",
+                     static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
+                     static_cast<int>(cliffStep.onGround), static_cast<unsigned long long>(rebuildsOnDryCliff),
+                     static_cast<unsigned long long>(collision.terrainRebuildCount()), cliffGroundMeters,
+                     shorelineSeaLevelMeters);
+        return false;
+    }
+
+    // Over open water (seabed ~4.6 m below sea level, live liquid water surface at seaLevel + 0.40 m), volumetric
+    // cliffs stay active AND the companion water surface body supports the player at the liquid water surface.
+    SurfaceExplorer waterWalker = explorer;
+    waterWalker.flying = false;
+    waterWalker.chartMeters = {-4.0, 0.0};
+    const double expectedWaterSurfaceMeters = shorelineSeaLevelMeters + 0.40;
+    glm::dvec3 waterFeet{-4.0, expectedWaterSurfaceMeters + 0.15, 0.0};
+    double waterVerticalSpeed = 0.0;
+    SurfacePlayerCollisionResult lastWaterStep{};
+    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+        lastWaterStep = collision.move(waterWalker, &coastalRelief, testEarthRadiusMeters, waterFeet, {0.0, 0.0, 0.0},
+                                       0.0, waterVerticalSpeed, false, 9.81, 0.05);
+        waterFeet = lastWaterStep.feetMeters;
+        waterVerticalSpeed = lastWaterStep.verticalMetersPerSecond;
+    }
+    if (!collision.hasActiveVolumetricTerrainCollision() || !lastWaterStep.onGround ||
+        std::abs(waterFeet.y - expectedWaterSurfaceMeters) > 0.35) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: open water support mismatch (active=%d onGround=%d feetY=%.3f "
+                     "expected=%.3f)\n",
+                     static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
+                     static_cast<int>(lastWaterStep.onGround), waterFeet.y, expectedWaterSurfaceMeters);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool verifyVolumetricLandingAndFlightSupportParity() {
+    using namespace surfaceExplorer;
+    using namespace surfaceVolumetricTerrain;
+    using namespace volumetricFixtures;
+
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    const auto snowyPlanetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                             .baseElevationMeters = 120.0,
+                                                                             .eastSlopeGradient = 0.18,
+                                                                             .surfaceTemperatureKelvin = 248.0f,
+                                                                             .snowIceFraction = 0.96f,
+                                                                             .glacierFraction = 0.85f,
+                                                                         });
+    const SurfaceRelief snowyRelief{.planetaryCells = snowyPlanetary, .baseRevision = 1U, .revision = 1U};
+
+    SurfaceExplorer landedWalker = explorer;
+    landedWalker.flying = false;
+    landedWalker.chartMeters = {2.0, 2.0};
+    settleSurfaceLanding(landedWalker, testEarthRadiusMeters, snowyRelief);
+    const double landedFeetMeters =
+        readSurfaceExplorerGroundElevationMeters(landedWalker, testEarthRadiusMeters, &snowyRelief) +
+        landedWalker.altitudeMeters;
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    const auto landedColumn = surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
+        landedWalker, *snowyPlanetary, testEarthRadiusMeters, landedWalker.chartMeters, hint, &snowyRelief);
+    const double landedSignedDistanceMeters = evaluateVolumetricTerrainSignedDistanceMeters(
+        landedColumn, {landedWalker.chartMeters.x, landedFeetMeters, landedWalker.chartMeters.y});
+    if (!(landedFeetMeters > landedColumn.solidBedElevationMeters + 0.25) || landedSignedDistanceMeters < -0.02) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: snow/glacier settleSurfaceLanding clipped inside 3D surface "
+                     "(feet=%.3f bed=%.3f sdf=%.4f)\n",
+                     landedFeetMeters, landedColumn.solidBedElevationMeters, landedSignedDistanceMeters);
+        return false;
+    }
+
+    SurfacePlayerCollision collision{};
+    SurfaceExplorer descendingFlyer = landedWalker;
+    descendingFlyer.flying = true;
+    descendingFlyer.altitudeMeters = 2.0;
+    SurfaceMotion descendMotion{};
+    descendMotion.vertical = -1.0;
+    descendMotion.cruiseMetersPerSecond = 20.0;
+    for (int frameIndex = 0; frameIndex < 30; ++frameIndex) {
+        advanceSurfaceExplorer(collision, descendingFlyer, descendMotion, testEarthRadiusMeters, 9.81,
+                               maximumSurfaceAltitudeMeters, 1.0 / 30.0, &snowyRelief);
+    }
+    const double flyerFeetMeters =
+        readSurfaceExplorerGroundElevationMeters(descendingFlyer, testEarthRadiusMeters, &snowyRelief) +
+        descendingFlyer.altitudeMeters;
+    const double flyerSignedDistanceMeters = evaluateVolumetricTerrainSignedDistanceMeters(
+        landedColumn, {descendingFlyer.chartMeters.x, flyerFeetMeters, descendingFlyer.chartMeters.y});
+    if (!(flyerSignedDistanceMeters >= flightMinimumGroundClearanceMeters - 0.20)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricParity: FLY mode clipped into 3D snow/glacier surface (sdf=%.4f min=%.3f)\n",
+                     flyerSignedDistanceMeters, flightMinimumGroundClearanceMeters);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool checkVolumetricLiveOverlayAndParityContracts() {
+    bool allPassed = verifyVolumetricCacheRevisionAndLiveOverlayMeshing();
+    allPassed = verifySurfaceCollisionPatchTracksSeismicLedgerRevision() && allPassed;
+    allPassed = verifyVolumetricCoastalCliffAndWaterCollisionParity() && allPassed;
+    allPassed = verifyVolumetricLandingAndFlightSupportParity() && allPassed;
+    if (allPassed) {
+        std::printf("[volumetric-parity] PASS cacheRevision=ok depositedVoxel=ok seismic2dPatch=ok "
+                    "coastalCliffAndWater=ok snowLandingAndFly=ok\n");
+    }
+    return allPassed;
+}
+
+} // namespace derivean::engine::test::volumetricParity

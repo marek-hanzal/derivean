@@ -1,0 +1,250 @@
+#pragma once
+
+#include "math/fn/Smoothstep.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
+#include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceVolumetricTerrain::detail {
+
+inline constexpr std::uint8_t liveOverlayBitBolide = 1U << 0U;
+inline constexpr std::uint8_t liveOverlayBitSeismic = 1U << 1U;
+inline constexpr std::uint8_t liveOverlayBitMagmaFlow = 1U << 2U;
+
+struct VolumetricLiveOverlayFootprintOverlap {
+    bool touchesLiveBolideCraters = false;
+    bool touchesLiveSeismicEdits = false;
+    bool touchesLiveMagmaFlow = false;
+
+    [[nodiscard]] bool anyActive() const noexcept {
+        return touchesLiveBolideCraters || touchesLiveSeismicEdits || touchesLiveMagmaFlow;
+    }
+};
+
+[[nodiscard]] inline bool hasActiveNonWaterLocalSurfaceFlow(const surfaceExplorer::SurfaceRelief* liveRelief) noexcept {
+    return liveRelief != nullptr && liveRelief->localFlow &&
+           surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) &&
+           !liveRelief->localFlow->ambientOnly &&
+           liveRelief->localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water;
+}
+
+[[nodiscard]] inline VolumetricLiveOverlayFootprintOverlap detectVolumetricLiveOverlayFootprintOverlap(
+    const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) noexcept {
+    VolumetricLiveOverlayFootprintOverlap overlap{};
+    if (liveRelief == nullptr || !(radiusMeters > 0.0)) {
+        return overlap;
+    }
+    if (liveRelief->liveBolideCraters &&
+        surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get())) {
+        overlap.touchesLiveBolideCraters = surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+            *liveRelief->liveBolideCraters, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    }
+    if (liveRelief->liveSeismicEdits &&
+        seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get())) {
+        overlap.touchesLiveSeismicEdits = seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+            *liveRelief->liveSeismicEdits, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    }
+    if (hasActiveNonWaterLocalSurfaceFlow(liveRelief)) {
+        overlap.touchesLiveMagmaFlow = surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(
+            *liveRelief->localFlow, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    }
+    return overlap;
+}
+
+[[nodiscard]] inline std::uint8_t computeBrickLiveOverlayMask(const surfaceExplorer::SurfaceRelief* liveRelief,
+                                                              const surfaceExplorer::SurfaceExplorer& explorer,
+                                                              double radiusMeters,
+                                                              const VolumetricTerrainBrickKey& brickKey) noexcept {
+    if (liveRelief == nullptr || brickKey.brickEdgeMeters == 0U) {
+        return 0U;
+    }
+    const double edgeMeters = static_cast<double>(brickKey.brickEdgeMeters);
+    const double borderMeters =
+        (edgeMeters / static_cast<double>(volumetricBrickCellsPerSide)) *
+        static_cast<double>(volumetricColumnAnchorStrideVoxels * volumetricColumnAnchorBorderRings);
+    const VolumetricLiveOverlayFootprintOverlap overlap = detectVolumetricLiveOverlayFootprintOverlap(
+        liveRelief, explorer, radiusMeters,
+        {static_cast<double>(brickKey.originEastMeters) - borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) - borderMeters},
+        {static_cast<double>(brickKey.originEastMeters) + edgeMeters + borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) + edgeMeters + borderMeters});
+    return static_cast<std::uint8_t>((overlap.touchesLiveBolideCraters ? liveOverlayBitBolide : 0U) |
+                                     (overlap.touchesLiveSeismicEdits ? liveOverlayBitSeismic : 0U) |
+                                     (overlap.touchesLiveMagmaFlow ? liveOverlayBitMagmaFlow : 0U));
+}
+
+[[nodiscard]] inline double computeVolumetricLiveOverlayVerticalExpansionMeters(
+    const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) noexcept {
+    if (liveRelief == nullptr || !(radiusMeters > 0.0)) {
+        return 0.0;
+    }
+    double expansionMeters = 0.0;
+    if (liveRelief->liveBolideCraters &&
+        surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get())) {
+        expansionMeters = std::max(expansionMeters, surfaceBolides::computeLiveBolideCraterVerticalExpansionMeters(
+                                                        *liveRelief->liveBolideCraters, explorer, radiusMeters,
+                                                        minimumChartMeters, maximumChartMeters));
+    }
+    if (liveRelief->liveSeismicEdits &&
+        seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get())) {
+        expansionMeters = std::max(expansionMeters, seismicMechanics::computeLiveSeismicVerticalExpansionMeters(
+                                                        *liveRelief->liveSeismicEdits, explorer, radiusMeters,
+                                                        minimumChartMeters, maximumChartMeters));
+    }
+    if (hasActiveNonWaterLocalSurfaceFlow(liveRelief) &&
+        surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(*liveRelief->localFlow, explorer, radiusMeters,
+                                                            minimumChartMeters, maximumChartMeters)) {
+        expansionMeters = std::max(expansionMeters, 4.0 + liveRelief->localFlow->peakSolidifiedThicknessMeters);
+    }
+    return expansionMeters;
+}
+
+inline void finalizeLiveEditedVolumetricColumn(VolumetricTerrainColumnContext& contextInOut) noexcept {
+    contextInOut.overriddenByLiveSurfaceEdit = true;
+    contextInOut.hasAuthoritativeMoltenSurface = false;
+    contextInOut.hasWater = false;
+    contextInOut.consolidatedSeaIce = false;
+    contextInOut.waterDepthMeters = 0.0;
+    contextInOut.waterSurfaceElevationMeters = -1.0e6;
+    contextInOut.seabedWetnessFraction = 0.0f;
+    contextInOut.soilThicknessMeters = 0.0;
+    contextInOut.snowBlanketThicknessMeters = 0.0;
+    contextInOut.glacialBlueIceThicknessMeters = 0.0;
+    contextInOut.opticalProperties = surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
+        contextInOut.opticalProperties, 1.0f, contextInOut.surfaceTemperatureKelvin);
+    contextInOut.layerStack = surfaceExplorer::applyVolcanicOverlayToSurfaceMaterialLayerStack(
+        contextInOut.layerStack, contextInOut.matteAlbedoRgb, 1.0f, contextInOut.surfaceTemperatureKelvin);
+}
+
+// Applies active live surface modifiers (localized magma flow, bolide craters, deposited bolide voxels, seismic
+// fissures, rockfall carves, and deposited seismic talus) in canonical order onto an evaluated volumetric column.
+// Liquid water flows leave solidBedElevationMeters intact while refreshing waterSurfaceElevationMeters when active.
+inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::SurfaceRelief* liveRelief,
+                                                      glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
+                                                      bool includeDepositedVoxels,
+                                                      VolumetricTerrainColumnContext& contextInOut) noexcept {
+    if (liveRelief == nullptr) {
+        return false;
+    }
+    bool modified = false;
+
+    if (liveRelief->localFlow && surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) &&
+        !liveRelief->localFlow->ambientOnly) {
+        const auto& localFlow = *liveRelief->localFlow;
+        if (localFlow.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            surfaceExplorer::SurfaceMaterialSample sample{
+                .surfaceTemperatureKelvin = contextInOut.surfaceTemperatureKelvin,
+                .matteAlbedoRgb = contextInOut.matteAlbedoRgb,
+                .opticalProperties = contextInOut.opticalProperties,
+                .layerStack = contextInOut.layerStack,
+            };
+            double elevationMeters = contextInOut.solidBedElevationMeters;
+            float moltenPlateWeight = 0.0f;
+            float moltenBulkTemperatureKelvin = 0.0f;
+            if (surfaceExplorer::applyLocalSurfaceFlowOverlayToSurfaceSample(
+                    localFlow, surfaceDirectionUnit, filterWidthMeters, false, sample, elevationMeters,
+                    &moltenPlateWeight, &moltenBulkTemperatureKelvin)) {
+                contextInOut.solidBedElevationMeters = elevationMeters;
+                contextInOut.matteAlbedoRgb = sample.matteAlbedoRgb;
+                contextInOut.opticalProperties = sample.opticalProperties;
+                contextInOut.layerStack = sample.layerStack;
+                contextInOut.hasWater = false;
+                contextInOut.consolidatedSeaIce = false;
+                contextInOut.waterDepthMeters = 0.0;
+                contextInOut.waterSurfaceElevationMeters = -1.0e6;
+                contextInOut.soilThicknessMeters = 0.0;
+                contextInOut.snowBlanketThicknessMeters = 0.0;
+                contextInOut.glacialBlueIceThicknessMeters = 0.0;
+                const double flowActivity = std::clamp(static_cast<double>(moltenPlateWeight), 0.0, 1.0);
+                contextInOut.moltenSuppressionWeight =
+                    std::min(contextInOut.moltenSuppressionWeight,
+                             1.0 - simulation::math::evaluateSmoothStep(0.0, 0.45, flowActivity));
+                if (moltenPlateWeight > 0.5f) {
+                    contextInOut.hasAuthoritativeMoltenSurface = true;
+                    contextInOut.surfaceTemperatureKelvin =
+                        localFlow.useUniformAmbientShaderCooling
+                            ? sample.surfaceTemperatureKelvin
+                            : std::max(sample.surfaceTemperatureKelvin, moltenBulkTemperatureKelvin);
+                } else {
+                    contextInOut.surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
+                }
+                modified = true;
+            }
+        } else {
+            double blendedElevationMeters = contextInOut.solidBedElevationMeters;
+            double flowBlendWeight = 0.0;
+            double dynamicWaterDepthMeters = 0.0;
+            double appliedFreeboardMeters = 0.0;
+            double appliedDraftMeters = 0.0;
+            float blendedTemperatureKelvin = contextInOut.surfaceTemperatureKelvin;
+            float breakingFoamFraction = 0.0f;
+            float effectiveSeaIceBlend = 0.0f;
+            glm::vec3 blendedAlbedo = contextInOut.matteAlbedoRgb;
+            surfaceExplorer::OceanAndSeaIceSurfaceDecomposition ocean{
+                .solidBedElevationMeters = contextInOut.solidBedElevationMeters,
+                .effectiveWaterDepthMeters = contextInOut.waterDepthMeters,
+                .planetaryWaterDepthMeters = contextInOut.waterDepthMeters,
+                .waterSurfaceReferenceElevationMeters = contextInOut.waterSurfaceElevationMeters,
+                .seabedWetnessFraction = contextInOut.seabedWetnessFraction,
+                .dryBedAlbedoRgb = contextInOut.matteAlbedoRgb,
+                .hasWater = contextInOut.hasWater,
+                .hasNearbyWaterSurface = contextInOut.hasWater,
+            };
+            if (surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
+                    localFlow, ocean, surfaceDirectionUnit, contextInOut.solidBedElevationMeters,
+                    contextInOut.surfaceTemperatureKelvin, contextInOut.matteAlbedoRgb, blendedElevationMeters,
+                    blendedTemperatureKelvin, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight, nullptr,
+                    &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
+                    &appliedDraftMeters)) {
+                const double pureLiquidElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
+                const double clampedDepthMeters = surfaceExplorer::clampDynamicWaterDepthOverDryBedMeters(
+                    localFlow.fluidKind, ocean, dynamicWaterDepthMeters, contextInOut.solidBedElevationMeters,
+                    pureLiquidElevationMeters);
+                if (clampedDepthMeters > 1.0e-4 && std::isfinite(pureLiquidElevationMeters)) {
+                    contextInOut.hasWater = true;
+                    contextInOut.waterSurfaceElevationMeters = pureLiquidElevationMeters;
+                    contextInOut.waterDepthMeters =
+                        std::max(0.0, pureLiquidElevationMeters - contextInOut.solidBedElevationMeters);
+                }
+            }
+        }
+    }
+
+    if (liveRelief->liveBolideCraters &&
+        surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get()) &&
+        surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+            *liveRelief->liveBolideCraters, surfaceDirectionUnit, contextInOut.solidBedElevationMeters,
+            contextInOut.surfaceTemperatureKelvin, contextInOut.matteAlbedoRgb, includeDepositedVoxels)) {
+        finalizeLiveEditedVolumetricColumn(contextInOut);
+        modified = true;
+    }
+
+    if (liveRelief->liveSeismicEdits &&
+        seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get()) &&
+        seismicMechanics::applyLiveSeismicLedgerOverlay(
+            *liveRelief->liveSeismicEdits, surfaceDirectionUnit, contextInOut.solidBedElevationMeters,
+            contextInOut.surfaceTemperatureKelvin, contextInOut.matteAlbedoRgb, includeDepositedVoxels)) {
+        finalizeLiveEditedVolumetricColumn(contextInOut);
+        modified = true;
+    }
+
+    return modified;
+}
+
+} // namespace derivean::engine::surfaceVolumetricTerrain::detail

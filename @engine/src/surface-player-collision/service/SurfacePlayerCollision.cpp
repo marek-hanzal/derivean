@@ -6,6 +6,7 @@
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/RefreshSurfaceCollisionPatchBody.hpp"
 #include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
+#include "surface-player-collision/fn/RefreshVolumetricWaterSurfaceCollisionBody.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -26,8 +27,10 @@ struct SurfacePlayerCollision::Resources {
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
     JPH::BodyID terrainBody;
+    JPH::BodyID waterSurfaceBody;
     SurfaceCollisionPatchState patchState;
     VolumetricTerrainCollisionState volumetricState;
+    VolumetricWaterSurfaceCollisionState waterSurfaceState;
     std::uint64_t completedTerrainRebuildCount = 0U;
     bool invalidated = true;
 
@@ -41,11 +44,16 @@ struct SurfacePlayerCollision::Resources {
     }
 
     void removeTerrain() {
+        auto& bodies = world.GetBodyInterface();
         if (!terrainBody.IsInvalid()) {
-            auto& bodies = world.GetBodyInterface();
             bodies.RemoveBody(terrainBody);
             bodies.DestroyBody(terrainBody);
             terrainBody = JPH::BodyID{};
+        }
+        if (!waterSurfaceBody.IsInvalid()) {
+            bodies.RemoveBody(waterSurfaceBody);
+            bodies.DestroyBody(waterSurfaceBody);
+            waterSurfaceBody = JPH::BodyID{};
         }
     }
 };
@@ -59,6 +67,7 @@ void SurfacePlayerCollision::invalidateTerrain() noexcept {
     resources_->invalidated = true;
     resources_->patchState.valid = false;
     resources_->volumetricState.valid = false;
+    resources_->waterSurfaceState.valid = false;
     resources_->volumetricState.brickCache.invalidate();
     resources_->volumetricState.brickShapeCache.clear();
 }
@@ -66,6 +75,8 @@ void SurfacePlayerCollision::invalidateTerrain() noexcept {
 void SurfacePlayerCollision::deactivateVolumetricTerrainCollision() noexcept {
     deactivateVolumetricTerrainCollisionBody(resources_->volumetricState, resources_->world, resources_->terrainBody,
                                              resources_->invalidated);
+    deactivateVolumetricWaterSurfaceCollisionBody(resources_->waterSurfaceState, resources_->world,
+                                                  resources_->waterSurfaceBody);
 }
 
 bool SurfacePlayerCollision::hasActiveVolumetricTerrainCollision() const noexcept {
@@ -98,9 +109,16 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
     }
     if (shouldUseVolumetricTerrainCollision(explorer, relief, radiusMeters, feetMeters)) {
         resources.patchState.valid = false;
-        refreshVolumetricTerrainCollisionBody(resources.volumetricState, resources.world, resources.allocator,
-                                              resources.terrainBody, resources.completedTerrainRebuildCount,
-                                              resources.invalidated, explorer, *relief, radiusMeters, feetMeters);
+        const bool terrainRebuilt = refreshVolumetricTerrainCollisionBody(
+            resources.volumetricState, resources.world, resources.allocator, resources.terrainBody,
+            resources.invalidated, explorer, *relief, radiusMeters, feetMeters);
+        const bool waterSurfaceRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
+            resources.waterSurfaceState, resources.world, resources.waterSurfaceBody, explorer, *relief, radiusMeters,
+            feetMeters);
+        if (terrainRebuilt || waterSurfaceRebuilt) {
+            ++resources.completedTerrainRebuildCount;
+            resources.world.OptimizeBroadPhase();
+        }
     } else {
         deactivateVolumetricTerrainCollision();
         refreshSurfaceCollisionPatchBody(resources.patchState, resources.world, resources.allocator,

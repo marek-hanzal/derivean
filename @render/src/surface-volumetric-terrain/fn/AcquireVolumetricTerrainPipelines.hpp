@@ -20,7 +20,7 @@ inline constexpr device::ShaderLoadSpecification volumetricTerrainFragmentSpecif
     .resourcePath = "shader/planet-surface/VolumetricTerrain.frag",
     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
     .samplerCount = 12U,
-    .uniformBufferCount = 3U,
+    .uniformBufferCount = 4U,
 };
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainOpaquePipeline(

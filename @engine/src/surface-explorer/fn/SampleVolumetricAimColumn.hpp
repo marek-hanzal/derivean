@@ -2,8 +2,10 @@
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
@@ -17,11 +19,16 @@
 
 namespace derivean::engine::surfaceExplorer::detail {
 
-[[nodiscard]] inline double sampleSolidBedElevationForVolumetricSlopeMeters(const SurfaceExplorer& explorer,
-                                                                            const PlanetarySurfaceRelief& planetary,
-                                                                            double radiusMeters,
-                                                                            glm::dvec2 chartPositionMeters,
-                                                                            std::uint32_t& triangleHintInOut) noexcept {
+[[nodiscard]] inline double sampleSolidBedElevationForVolumetricSlopeMeters(
+    const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary, double radiusMeters,
+    glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut,
+    const SurfaceRelief* liveRelief = nullptr) noexcept {
+    if (liveRelief != nullptr && hasAnyActiveSurfaceReliefOverlay(*liveRelief)) {
+        return surfaceVolumetricTerrain::sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters,
+                                                                       chartPositionMeters, triangleHintInOut, 0.25,
+                                                                       1.0, nullptr, nullptr, liveRelief, true)
+            .solidBedElevationMeters;
+    }
     const glm::dvec2 angularOffset = chartPositionMeters / radiusMeters;
     const glm::dvec3 directionUnit =
         glm::normalize(surfaceDirectionToWorld(explorer, {angularOffset.x, 1.0, angularOffset.y}));
@@ -48,22 +55,24 @@ namespace derivean::engine::surfaceExplorer::detail {
 // talus, clay cracks, and snow shedding match the 3D brick mesher identically during single-ray queries.
 [[nodiscard]] inline surfaceVolumetricTerrain::VolumetricTerrainColumnContext sampleVolumetricColumnWithSlopeGradient(
     const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary, double radiusMeters,
-    glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut) noexcept {
-    auto column = surfaceVolumetricTerrain::sampleVolumetricTerrainColumn(
-        explorer, planetary, radiusMeters, chartPositionMeters, triangleHintInOut, 0.25, 1.0);
+    glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut,
+    const SurfaceRelief* liveRelief = nullptr) noexcept {
+    auto column = surfaceVolumetricTerrain::sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters,
+                                                                          chartPositionMeters, triangleHintInOut, 0.25,
+                                                                          1.0, nullptr, nullptr, liveRelief, true);
     constexpr double halfStepMeters = 0.5;
     const double eastPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
         explorer, planetary, radiusMeters, {chartPositionMeters.x + halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut);
+        triangleHintInOut, liveRelief);
     const double eastMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
         explorer, planetary, radiusMeters, {chartPositionMeters.x - halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut);
+        triangleHintInOut, liveRelief);
     const double southPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
         explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y + halfStepMeters},
-        triangleHintInOut);
+        triangleHintInOut, liveRelief);
     const double southMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
         explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y - halfStepMeters},
-        triangleHintInOut);
+        triangleHintInOut, liveRelief);
     column.macroGradientEast = eastPlusMeters - eastMinusMeters;
     column.macroGradientSouth = southPlusMeters - southMinusMeters;
     column.macroSlopeMagnitude =

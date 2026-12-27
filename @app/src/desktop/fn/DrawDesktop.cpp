@@ -6,6 +6,7 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <chrono>
 #include <utility>
@@ -100,9 +101,10 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
     if (drawPlanetGlobe) {
         if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
                                              scene.globeBuffers, cameraState, static_cast<float>(frame.aspectRatio),
-                                             meanTemperature, 1.0f, frame.spaceSky, marker, frame.surfaceMap.get(),
-                                             overlayMode, effectiveView.showGrid, vectorOverlayMode, false,
-                                             frame.viewport, drawWithHdrBloom, effectiveView.showContours)) {
+                                             meanTemperature, render::world::referenceSilicateThermalEmissivity,
+                                             frame.spaceSky, marker, frame.surfaceMap.get(), overlayMode,
+                                             effectiveView.showGrid, vectorOverlayMode, false, frame.viewport,
+                                             drawWithHdrBloom, effectiveView.showContours)) {
             return false;
         }
         return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
@@ -111,11 +113,11 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
 
     // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, PSI corona, Moon) behind HUD.
     const float fullAspect = height > 0U ? (static_cast<float>(width) / static_cast<float>(height)) : 1.6f;
-    if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers,
-                                         cameraState, fullAspect, 0.0f, 1.0f, frame.spaceSky, std::nullopt, nullptr,
-                                         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
-                                         engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithHdrBloom,
-                                         false)) {
+    if (!render::world::drawThermalGlobe(
+            commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers, cameraState, fullAspect,
+            0.0f, render::world::referenceSilicateThermalEmissivity, frame.spaceSky, std::nullopt, nullptr,
+            engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
+            engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithHdrBloom, false)) {
         return false;
     }
     return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(

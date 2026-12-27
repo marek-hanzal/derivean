@@ -159,9 +159,11 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
 
 VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const surfaceExplorer::SurfaceExplorer& explorer,
                                                            const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                                           double radiusMeters, const VolumetricTerrainBrickKey& key) {
-    const VolumetricTerrainColumnGrid columnGrid = sampleVolumetricTerrainColumnGrid(
-        explorer, planetary, radiusMeters, key.originEastMeters, key.originSouthMeters, key.brickEdgeMeters);
+                                                           double radiusMeters, const VolumetricTerrainBrickKey& key,
+                                                           const surfaceExplorer::SurfaceRelief* liveRelief) {
+    const VolumetricTerrainColumnGrid columnGrid =
+        sampleVolumetricTerrainColumnGrid(explorer, planetary, radiusMeters, key.originEastMeters,
+                                          key.originSouthMeters, key.brickEdgeMeters, liveRelief);
     return buildVolumetricTerrainBrickMesh(columnGrid, key);
 }
 

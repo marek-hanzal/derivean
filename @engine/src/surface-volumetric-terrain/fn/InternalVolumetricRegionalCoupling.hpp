@@ -140,7 +140,9 @@ struct VolumetricColumnVerticalExtents {
 [[nodiscard]] inline VolumetricColumnVerticalExtents computeVolumetricColumnVerticalExtentsMeters(
     const VolumetricTerrainColumnContext& column) noexcept {
     const double activeWeight =
-        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+        column.overriddenByLiveSurfaceEdit
+            ? 0.0
+            : std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
     if (activeWeight <= 1.0e-5) {
         return {};
     }

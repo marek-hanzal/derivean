@@ -1,9 +1,7 @@
 #pragma once
 
-#include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/fn/BuildVolumetricTerrainCollisionShape.hpp"
-#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -12,8 +10,9 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
 
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Jolt.h>
+
+#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -68,19 +67,6 @@ struct VolumetricTerrainCollisionState {
                                         feetMeters.z - volumetricCollisionOverlayProbeHalfExtentMeters};
     const glm::dvec2 maximumChartMeters{feetMeters.x + volumetricCollisionOverlayProbeHalfExtentMeters,
                                         feetMeters.z + volumetricCollisionOverlayProbeHalfExtentMeters};
-    const detail::DynamicCollisionOverlayOverlap overlap = detail::detectDynamicCollisionOverlayOverlap(
-        *relief, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
-    if (overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits) {
-        return false;
-    }
-    if (overlap.touchesLocalFlow) {
-        const LocalSurfaceFlowSnapshot* activeFlow =
-            (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) ? relief->localFlow.get()
-                                                                                        : nullptr;
-        if (doesLocalSurfaceFlowAffectSolidCollision(explorer, relief, activeFlow, radiusMeters, feetMeters)) {
-            return false;
-        }
-    }
     if (surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief->planetaryCells, radiusMeters,
                                                                      minimumChartMeters, maximumChartMeters, 0.25)) {
         return false;
@@ -129,11 +115,12 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
     return brickKeys;
 }
 
-inline void refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionState& state, JPH::PhysicsSystem& world,
-                                                  JPH::TempAllocator& allocator, JPH::BodyID& terrainBody,
-                                                  std::uint64_t& completedTerrainRebuildCount, bool& invalidated,
-                                                  const SurfaceExplorer& explorer, const SurfaceRelief& relief,
-                                                  double radiusMeters, glm::dvec3 feetMeters) {
+[[nodiscard]] inline bool refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionState& state,
+                                                                JPH::PhysicsSystem& world,
+                                                                JPH::TempAllocator& allocator, JPH::BodyID& terrainBody,
+                                                                bool& invalidated, const SurfaceExplorer& explorer,
+                                                                const SurfaceRelief& relief, double radiusMeters,
+                                                                glm::dvec3 feetMeters) {
     const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     const glm::ivec3 centerBrickCoordinates = computeVolumetricCollisionCenterBrick(feetMeters);
     const bool frameOrPlanetChanged = invalidated || !state.valid || state.planetaryCells != &planetary ||
@@ -144,24 +131,35 @@ inline void refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionStat
         state.brickShapeCache.clear();
     }
 
-    const surfaceVolumetricTerrain::VolumetricTerrainCacheRevision nextCacheRevision{
-        .sourceMatterRevision = planetary.sourceMatterRevision,
-        .sourceCrustalSurfaceRevision = planetary.sourceCrustalSurfaceRevision,
-        .chartReanchorEpoch = state.chartReanchorEpoch,
-    };
+    const surfaceVolumetricTerrain::VolumetricTerrainCacheRevision nextCacheRevision =
+        surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, state.chartReanchorEpoch);
     if (state.active && !frameOrPlanetChanged && state.centerBrickCoordinates == centerBrickCoordinates &&
         state.cacheRevision == nextCacheRevision) {
-        return;
+        return false;
     }
     if (state.cacheRevision != nextCacheRevision) {
-        state.brickShapeCache.clear();
+        bool fullCacheCleared = false;
+        const auto evictedKeys =
+            state.brickCache.synchronizeRevision(explorer, radiusMeters, nextCacheRevision, &relief, &fullCacheCleared);
+        if (fullCacheCleared) {
+            state.brickShapeCache.clear();
+        } else {
+            for (const auto& evictedKey : evictedKeys) {
+                state.brickShapeCache.erase(evictedKey);
+            }
+            if (state.active && !frameOrPlanetChanged && state.centerBrickCoordinates == centerBrickCoordinates &&
+                evictedKeys.empty()) {
+                state.cacheRevision = nextCacheRevision;
+                return false;
+            }
+        }
     }
 
     const std::vector<surfaceVolumetricTerrain::VolumetricTerrainBrickKey> requestedBrickKeys =
         collectVolumetricCollisionBrickKeys(centerBrickCoordinates);
-    const auto residentBricks =
-        state.brickCache.requestVisibleBricks(explorer, planetary, radiusMeters, nextCacheRevision, requestedBrickKeys,
-                                              nullptr, static_cast<std::uint32_t>(requestedBrickKeys.size()));
+    const auto residentBricks = state.brickCache.requestVisibleBricks(
+        explorer, planetary, radiusMeters, nextCacheRevision, requestedBrickKeys, nullptr,
+        static_cast<std::uint32_t>(requestedBrickKeys.size()), nullptr, &relief);
 
     constexpr double brickEdgeMeters = static_cast<double>(surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
     const glm::dvec3 bodyOriginMeters{
@@ -200,8 +198,7 @@ inline void refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionStat
     state.active = true;
     state.valid = true;
     invalidated = false;
-    ++completedTerrainRebuildCount;
-    world.OptimizeBroadPhase();
+    return true;
 }
 
 inline void deactivateVolumetricTerrainCollisionBody(VolumetricTerrainCollisionState& state, JPH::PhysicsSystem& world,

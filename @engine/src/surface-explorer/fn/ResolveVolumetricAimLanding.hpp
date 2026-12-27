@@ -5,6 +5,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,15 +43,17 @@ struct ResolvedVolumetricWalkLanding {
                                                               const PlanetarySurfaceRelief& planetary,
                                                               double radiusMeters,
                                                               const NearFieldVolumetricRaySample& hitSample,
-                                                              std::uint32_t& triangleHintInOut) noexcept {
+                                                              std::uint32_t& triangleHintInOut,
+                                                              const SurfaceRelief* liveRelief = nullptr) noexcept {
     if (hitSample.hitOpenWaterSurface) {
         return glm::dvec3{0.0, 1.0, 0.0};
     }
     const glm::dvec3 point = hitSample.chartPointMeters;
     constexpr double delta = nearFieldVolumetricNormalStepMeters;
     const auto sampleOffsetColumn = [&](double offsetEast, double offsetSouth) noexcept {
-        return sampleVolumetricColumnWithSlopeGradient(
-            explorer, planetary, radiusMeters, {point.x + offsetEast, point.z + offsetSouth}, triangleHintInOut);
+        return sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters,
+                                                       {point.x + offsetEast, point.z + offsetSouth}, triangleHintInOut,
+                                                       liveRelief);
     };
     const double distancePlusEast = surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(
         sampleOffsetColumn(delta, 0.0), {point.x + delta, point.y, point.z});
@@ -74,13 +77,14 @@ struct ResolvedVolumetricWalkLanding {
 [[nodiscard]] inline ResolvedVolumetricWalkLanding resolveVolumetricAimWalkLanding(
     const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary, double radiusMeters,
     glm::dvec3 lookWorldUnit, const NearFieldVolumetricRaySample& hitSample,
-    const NearFieldVolumetricRaySample& fallbackAirSample, std::uint32_t& triangleHintInOut) noexcept {
+    const NearFieldVolumetricRaySample& fallbackAirSample, std::uint32_t& triangleHintInOut,
+    const SurfaceRelief* liveRelief = nullptr) noexcept {
     const glm::dvec3 hitPoint = hitSample.chartPointMeters;
     const glm::dvec3 outwardNormal =
-        computeVolumetricAimHitNormal(explorer, planetary, radiusMeters, hitSample, triangleHintInOut);
+        computeVolumetricAimHitNormal(explorer, planetary, radiusMeters, hitSample, triangleHintInOut, liveRelief);
     const auto evaluatePointSignedDistance = [&](glm::dvec2 chartMeters, double elevationMeters) noexcept {
-        const auto column =
-            sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters, triangleHintInOut);
+        const auto column = sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters,
+                                                                    triangleHintInOut, liveRelief);
         return evaluateCombinedVolumetricAimSignedDistanceMeters(column,
                                                                  {chartMeters.x, elevationMeters, chartMeters.y});
     };
@@ -141,8 +145,8 @@ struct ResolvedVolumetricWalkLanding {
     }
 
     const auto hasFeetAndHeadClearance = [&](glm::dvec2 chartMeters, double feetElevationMeters) noexcept -> bool {
-        const auto column =
-            sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters, triangleHintInOut);
+        const auto column = sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters,
+                                                                    triangleHintInOut, liveRelief);
         const double playerHeight = static_cast<double>(surfacePlayerHeightMeters);
         const double bodyRadius = static_cast<double>(surfacePlayerRadiusMeters);
         if (!(evaluateCombinedVolumetricAimSignedDistanceMeters(

@@ -29,13 +29,16 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries,
                                          volumetricTerrainRenderer.coveredStaticChunkKeys(),
                                          uploadState.staticOpaqueRoofSuppressionMask);
+    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedDynamicEntries,
+                                         volumetricTerrainRenderer.coveredStaticChunkKeys(),
+                                         uploadState.dynamicOpaqueRoofSuppressionMask);
     evaluateSurfaceGeometryUploadRequirements(
         inputs.resolvedStaticEntries, inputs.resolvedDynamicEntries, inputs.staticTransitionsUpdated,
         inputs.dynamicChanged, inputs.currentStaticEpoch, uploadState.lastUploadedStaticEpoch,
         uploadState.hasUploadedStaticBuffer, uploadState.hasUploadedDynamicBuffer, uploadState.hasPendingDynamicUpload,
         dynamicGeometryBuffer.drawCounts, uploadState.lastUploadedStaticEntrySignatures,
         uploadState.lastUploadedDynamicEntrySignatures, staticUploadRequiredOut, dynamicUploadRequiredOut,
-        uploadState.staticOpaqueRoofSuppressionMask);
+        uploadState.staticOpaqueRoofSuppressionMask, uploadState.dynamicOpaqueRoofSuppressionMask);
     if (staticUploadRequiredOut) {
         uploadState.hasUploadedStaticBuffer = uploadState.hasPendingStaticUpload = false;
     }
@@ -66,7 +69,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (dynamicUploadRequiredOut) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, dynamicGeometryBuffer,
-                                                  inputs.resolvedDynamicEntries, uploadedBytes)) {
+                                                  inputs.resolvedDynamicEntries, uploadedBytes,
+                                                  uploadState.dynamicOpaqueRoofSuppressionMask)) {
             rollbackUploadedGeometry();
             return false;
         }

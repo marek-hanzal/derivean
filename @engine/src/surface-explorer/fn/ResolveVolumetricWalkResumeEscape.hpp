@@ -24,8 +24,8 @@ inline bool resolveVolumetricWalkResumeEscape(SurfaceExplorer& explorer, const S
     const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     const auto sampleSignedDistanceAt = [&](glm::dvec2 chartMeters, double elevationMeters) noexcept -> double {
-        const auto column =
-            sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters, triangleHint);
+        const auto column = sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters,
+                                                                    triangleHint, &relief);
         return surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(
             column, {chartMeters.x, elevationMeters, chartMeters.y});
     };

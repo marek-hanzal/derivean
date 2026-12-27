@@ -1,3 +1,5 @@
+// Cohesive single-owner renderer service (273 lines): owns GPU pipeline lifecycle, selective live-overlay cache
+// synchronization, arena upload orchestration, and depth/opaque draw dispatch for 3D volumetric terrain bricks.
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
@@ -10,11 +12,13 @@
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainDrawDispatch.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainGpuArenaOperations.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 
 #include <cstdint>
+#include <unordered_set>
 
 namespace derivean::render::world {
 
@@ -67,10 +71,11 @@ std::size_t VolumetricTerrainRenderer::allocatedGpuBytes() const noexcept {
            static_cast<std::size_t>(gpuArena_.indexCapacityCount) * sizeof(std::uint16_t);
 }
 
-void VolumetricTerrainRenderer::synchronizeFrameIdentity(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
-    std::uint64_t landingGeneration) noexcept {
+void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                         const engine::surfaceExplorer::SurfaceRelief& relief,
+                                                         double planetRadiusMeters,
+                                                         std::uint64_t landingGeneration) noexcept {
+    const auto& planetary = *relief.planetaryCells;
     const bool chartAxesChanged =
         activeFrameSignature_.initialized &&
         (activeFrameSignature_.chartUp != explorer.up || activeFrameSignature_.chartEast != explorer.east ||
@@ -79,12 +84,7 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(
         ++chartReanchorEpoch_;
     }
     const ActiveFrameSignature nextSignature{
-        .revision =
-            engine::surfaceVolumetricTerrain::VolumetricTerrainCacheRevision{
-                .sourceMatterRevision = planetary.sourceMatterRevision,
-                .sourceCrustalSurfaceRevision = planetary.sourceCrustalSurfaceRevision,
-                .chartReanchorEpoch = chartReanchorEpoch_,
-            },
+        .revision = engine::surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, chartReanchorEpoch_),
         .planetSeed = planetary.planetSeed,
         .sourceRunIdentity = planetary.sourceRunIdentity,
         .landingGeneration = landingGeneration,
@@ -93,13 +93,60 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(
         .planetRadiusMeters = planetRadiusMeters,
         .initialized = true,
     };
-    if (!activeFrameSignature_.initialized || !(nextSignature == activeFrameSignature_)) {
+    if (activeFrameSignature_.initialized && nextSignature == activeFrameSignature_) {
+        return;
+    }
+    const bool baseIdentityChanged =
+        !activeFrameSignature_.initialized ||
+        !activeFrameSignature_.revision.matchesBasePlanetaryRevision(nextSignature.revision) ||
+        activeFrameSignature_.planetSeed != nextSignature.planetSeed ||
+        activeFrameSignature_.sourceRunIdentity != nextSignature.sourceRunIdentity ||
+        activeFrameSignature_.landingGeneration != nextSignature.landingGeneration ||
+        activeFrameSignature_.chartUp != nextSignature.chartUp ||
+        activeFrameSignature_.chartEast != nextSignature.chartEast ||
+        activeFrameSignature_.planetRadiusMeters != nextSignature.planetRadiusMeters;
+    if (baseIdentityChanged) {
         brickCache_.invalidate();
         invalidateVolumetricTerrainGpuArenaResidentSlots(gpuArena_);
         chunkPlanCache_.clear();
         activeFrameSignature_ = nextSignature;
         initialWarmupCompleted_ = false;
+        return;
     }
+
+    bool fullCacheCleared = false;
+    const auto evictedBrickKeys = brickCache_.synchronizeRevision(explorer, planetRadiusMeters, nextSignature.revision,
+                                                                  &relief, &fullCacheCleared);
+    if (fullCacheCleared) {
+        invalidateVolumetricTerrainGpuArenaResidentSlots(gpuArena_);
+        chunkPlanCache_.clear();
+        initialWarmupCompleted_ = false;
+    } else {
+        std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> evictedChunkBounds;
+        evictedChunkBounds.reserve(evictedBrickKeys.size() * 2U + 1U);
+        for (const auto& evictedKey : evictedBrickKeys) {
+            gpuArena_.residentBricks.erase(evictedKey);
+            evictedChunkBounds.insert(SurfaceChunkBoundsKey{
+                .westMeters = evictedKey.originEastMeters,
+                .northMeters = evictedKey.originSouthMeters,
+                .edgeMeters = static_cast<std::int32_t>(evictedKey.brickEdgeMeters),
+            });
+        }
+        std::erase_if(chunkPlanCache_, [&](const auto& cacheEntry) noexcept {
+            const SurfaceChunkBoundsKey& bounds = cacheEntry.first;
+            if (evictedChunkBounds.contains(bounds)) {
+                return true;
+            }
+            const glm::dvec2 minimumChart{static_cast<double>(bounds.westMeters),
+                                          static_cast<double>(bounds.northMeters)};
+            const glm::dvec2 maximumChart{static_cast<double>(bounds.westMeters + bounds.edgeMeters),
+                                          static_cast<double>(bounds.northMeters + bounds.edgeMeters)};
+            return engine::surfaceVolumetricTerrain::detail::detectVolumetricLiveOverlayFootprintOverlap(
+                       &relief, explorer, planetRadiusMeters, minimumChart, maximumChart)
+                .anyActive();
+        });
+    }
+    activeFrameSignature_ = nextSignature;
 }
 
 bool VolumetricTerrainRenderer::prepareAndUploadFrame(
@@ -121,7 +168,7 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
 
     const auto& planetary = *relief->planetaryCells;
     ++frameCounter_;
-    synchronizeFrameIdentity(explorer, planetary, planetRadiusMeters, landingGeneration);
+    synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
 
     planVisibleVolumetricTerrainBricks(candidateStaticChunks, staticFallbackAncestors, explorer, *relief,
                                        planetRadiusMeters, explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
@@ -134,9 +181,9 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         allowProgressiveStreaming
             ? (initialWarmupCompleted_ ? volumetricSteadyBuildBudgetPerFrame : volumetricWarmupBuildBudgetPerFrame)
             : static_cast<std::uint32_t>(requestedBrickKeys_.size());
-    const auto visibleMeshes =
-        brickCache_.requestVisibleBricks(explorer, planetary, planetRadiusMeters, activeFrameSignature_.revision,
-                                         requestedBrickKeys_, workQueue, buildBudget, &remainingUnbuiltBrickCount_);
+    const auto visibleMeshes = brickCache_.requestVisibleBricks(
+        explorer, planetary, planetRadiusMeters, activeFrameSignature_.revision, requestedBrickKeys_, workQueue,
+        buildBudget, &remainingUnbuiltBrickCount_, relief);
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }
@@ -175,10 +222,11 @@ void VolumetricTerrainRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL
 void VolumetricTerrainRenderer::drawOpaque(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceUniforms& surfaceUniforms,
     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const CascadeShadowShaderUniforms& cascadeShadowUniforms, const SurfaceLightingClipmap* surfaceClipmap,
-    const VolumetricCloudNoiseTextures* volumetricCloudNoise, const AtmosphereLookupTextures* atmosphereLookupTextures,
-    const SurfaceDetailTextures* surfaceDetailTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
-    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
+    const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+    const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
+    const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+    bool useLinearHdrPipeline) const noexcept {
     if (activeCameraDrawableBricks_.empty()) {
         return;
     }
@@ -211,7 +259,8 @@ void VolumetricTerrainRenderer::drawOpaque(
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookupUniforms, sizeof(resolvedLookupUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
 
     detail::issueIndexedVolumetricBrickDraws(renderPass, commandBuffer, gpuArena_, surfaceUniforms,
                                              activeCameraDrawableBricks_, false, true);

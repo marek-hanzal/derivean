@@ -28,6 +28,7 @@ struct VolumetricTerrainColumnContext {
     surfaceExplorer::SurfaceProcessPointSample processPoint{};
     surfaceExplorer::detail::fluvial::SedimentaryStratigraphyContext stratigraphyContext{};
     bool hasAuthoritativeMoltenSurface = false;
+    bool overriddenByLiveSurfaceEdit = false;
     bool hasWater = false;
     bool consolidatedSeaIce = false;
     double waterSurfaceElevationMeters = -1.0e6;

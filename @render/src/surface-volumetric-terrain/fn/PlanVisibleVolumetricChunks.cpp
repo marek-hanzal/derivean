@@ -1,8 +1,6 @@
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
-#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -24,11 +22,12 @@ constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 4'096U;
 
 [[nodiscard]] VolumetricTerrainChunkPlanEntry evaluateStaticChunkPlanEntry(
     const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
     const SurfaceChunkBoundsKey& boundsKey, std::uint32_t& triangleHintInOut) noexcept {
     const auto plan = engine::surfaceVolumetricTerrain::evaluateVolumetricHorizontalFootprintPlan(
         explorer, planetary, planetRadiusMeters, boundsKey.westMeters, boundsKey.northMeters,
-        static_cast<std::uint32_t>(boundsKey.edgeMeters), triangleHintInOut);
+        static_cast<std::uint32_t>(boundsKey.edgeMeters), triangleHintInOut, &relief);
     return VolumetricTerrainChunkPlanEntry{
         .minimumSlabIndex = plan.minimumSlabIndex,
         .maximumSlabIndex = plan.maximumSlabIndex,
@@ -59,10 +58,6 @@ void planVisibleVolumetricTerrainBricks(
     }
 
     const auto& planetary = *relief.planetaryCells;
-    const bool hasLiveBolideCraters =
-        relief.liveBolideCraters && engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
-    const bool hasLiveSeismicEdits =
-        relief.liveSeismicEdits && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get());
     const auto maximumWaterBrickEdge = static_cast<std::int32_t>(maximumTranslucentWaterChunkMeters);
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
 
@@ -99,23 +94,12 @@ void planVisibleVolumetricTerrainBricks(
             continue;
         }
 
-        const glm::dvec2 minimumChart{minimumEast, minimumSouth};
-        const glm::dvec2 maximumChart{minimumEast + edgeDouble, minimumSouth + edgeDouble};
-        if ((hasLiveBolideCraters &&
-             engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
-                 *relief.liveBolideCraters, explorer, planetRadiusMeters, minimumChart, maximumChart)) ||
-            (hasLiveSeismicEdits &&
-             engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
-                 *relief.liveSeismicEdits, explorer, planetRadiusMeters, minimumChart, maximumChart))) {
-            continue;
-        }
-
         const SurfaceChunkBoundsKey boundsKey{westMeters, northMeters, edgeMeters};
         visitedBoundsKeys.insert(boundsKey);
         auto [iterator, inserted] = chunkPlanCacheInOut.try_emplace(boundsKey);
         if (inserted) {
             iterator->second =
-                evaluateStaticChunkPlanEntry(explorer, planetary, planetRadiusMeters, boundsKey, triangleHint);
+                evaluateStaticChunkPlanEntry(explorer, planetary, relief, planetRadiusMeters, boundsKey, triangleHint);
         }
         const VolumetricTerrainChunkPlanEntry& entry = iterator->second;
         if (!entry.valid || entry.hasConsolidatedSeaIce || entry.allProbesAbyssalWater ||

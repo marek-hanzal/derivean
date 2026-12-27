@@ -3,8 +3,9 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
 
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Jolt.h>
+
+#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>

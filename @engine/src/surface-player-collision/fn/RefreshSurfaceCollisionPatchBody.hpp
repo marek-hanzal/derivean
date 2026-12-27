@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
@@ -16,6 +17,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -36,18 +38,21 @@ struct SurfaceCollisionPatchState {
     std::uint64_t currentLocalFlowRevision = 0U;
     bool currentLocalFlowAffectsSolidCollision = false;
     std::uint64_t currentLiveBolideLedgerRevision = 0U;
+    std::uint64_t currentLiveSeismicLedgerRevision = 0U;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
     bool valid = false;
 
     void recordObservedRevisions(const SurfaceRelief* relief, std::uint64_t revision, std::uint64_t localFlowRevision,
-                                 bool localFlowAffectsSolidCollision, std::uint64_t bolideLedgerRevision) noexcept {
+                                 bool localFlowAffectsSolidCollision, std::uint64_t bolideLedgerRevision,
+                                 std::uint64_t seismicLedgerRevision) noexcept {
         currentRelief = relief;
         currentRevision = revision;
         currentLocalFlowRevision = localFlowRevision;
         currentLocalFlowAffectsSolidCollision = localFlowAffectsSolidCollision;
         currentLiveBolideLedgerRevision = bolideLedgerRevision;
+        currentLiveSeismicLedgerRevision = seismicLedgerRevision;
     }
 };
 
@@ -66,10 +71,17 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
          surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get()))
             ? relief->liveBolideCraters.get()
             : nullptr;
+    const seismicMechanics::LiveSeismicLedger* activeSeismicLedger =
+        (relief && relief->liveSeismicEdits &&
+         seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get()))
+            ? relief->liveSeismicEdits.get()
+            : nullptr;
     const auto baseRevision = relief ? relief->baseRevision : 0U;
     const auto revision = relief ? relief->revision : 0U;
     const auto localFlowRevision = activeFlow ? activeFlow->patchRevision : 0U;
     const auto bolideLedgerRevision = activeBolideLedger ? activeBolideLedger->ledgerRevision : 0U;
+    const auto seismicLedgerRevision =
+        activeSeismicLedger ? std::max<std::uint64_t>(activeSeismicLedger->ledgerRevision, 1U) : 0U;
     const bool localFlowAffectsSolidCollision =
         doesLocalSurfaceFlowAffectSolidCollision(explorer, relief, activeFlow, radiusMeters, feetMeters);
     const bool sameFrameAndBase = !invalidated && state.valid && baseRevision == state.currentBaseRevision &&
@@ -81,9 +93,11 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
                                   (localFlowRevision != state.currentLocalFlowRevision ||
                                    localFlowAffectsSolidCollision != state.currentLocalFlowAffectsSolidCollision);
     const bool bolideLedgerChanged = bolideLedgerRevision != state.currentLiveBolideLedgerRevision;
-    if (sameFrameAndBase && minimum == state.firstTile && !localFlowChanged && !bolideLedgerChanged) {
+    const bool seismicLedgerChanged = seismicLedgerRevision != state.currentLiveSeismicLedgerRevision;
+    if (sameFrameAndBase && minimum == state.firstTile && !localFlowChanged && !bolideLedgerChanged &&
+        !seismicLedgerChanged) {
         state.recordObservedRevisions(relief, revision, localFlowRevision, localFlowAffectsSolidCollision,
-                                      bolideLedgerRevision);
+                                      bolideLedgerRevision, seismicLedgerRevision);
         return;
     }
 
@@ -110,7 +124,13 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
                 (activeBolideLedger == nullptr ||
                  surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeBolideLedger, explorer, radiusMeters,
                                                                      tileMinimumMeters, tileMaximumMeters));
-            if (inPreviousWindow && !tileTouchedByFlowChange && !tileTouchedByBolideChange) {
+            const bool tileTouchedBySeismicChange =
+                seismicLedgerChanged &&
+                (activeSeismicLedger == nullptr ||
+                 seismicMechanics::chartBoundsOverlapLiveSeismicEdits(*activeSeismicLedger, explorer, radiusMeters,
+                                                                      tileMinimumMeters, tileMaximumMeters));
+            if (inPreviousWindow && !tileTouchedByFlowChange && !tileTouchedByBolideChange &&
+                !tileTouchedBySeismicChange) {
                 tile = state.patch.tiles[static_cast<std::size_t>(previous.y)][static_cast<std::size_t>(previous.x)];
             } else {
                 rebuildMask[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)] = true;
@@ -146,7 +166,7 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
 
     if (!anyTileRebuilt) {
         state.recordObservedRevisions(relief, revision, localFlowRevision, localFlowAffectsSolidCollision,
-                                      bolideLedgerRevision);
+                                      bolideLedgerRevision, seismicLedgerRevision);
         return;
     }
 
@@ -167,7 +187,7 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
     state.firstTile = minimum;
     state.currentBaseRevision = baseRevision;
     state.recordObservedRevisions(relief, revision, localFlowRevision, localFlowAffectsSolidCollision,
-                                  bolideLedgerRevision);
+                                  bolideLedgerRevision, seismicLedgerRevision);
     state.chartUp = explorer.up;
     state.chartEast = explorer.east;
     state.chartRadiusMeters = radiusMeters;

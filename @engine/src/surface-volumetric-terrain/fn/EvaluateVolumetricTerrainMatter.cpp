@@ -44,6 +44,17 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.secondaryMatterClass = bedrockClass;
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
 
+    if (column.overriddenByLiveSurfaceEdit) {
+        sample.primaryMatterClass = bedrockClass;
+        sample.secondaryMatterClass = bedrockClass;
+        sample.secondaryMatterBlend = 0.0f;
+        sample.mineralogyAlbedoRgb = column.matteAlbedoRgb;
+        sample.roughness = column.opticalProperties.roughness;
+        sample.wetness = 0.0f;
+        sample.authoritativeMoltenPlate = false;
+        return sample;
+    }
+
     if (column.hasAuthoritativeMoltenSurface || column.moltenSuppressionWeight < 0.5) {
         sample.primaryMatterClass = volumetricMatterMoltenSilicateCrust;
         sample.secondaryMatterClass = volumetricMatterMaficCrystalline;

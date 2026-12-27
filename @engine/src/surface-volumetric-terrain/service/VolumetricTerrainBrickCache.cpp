@@ -1,6 +1,9 @@
+// Cohesive single-owner LRU cache service (274 lines): owns thread-safe brick storage, selective live-overlay
+// revision eviction, and footprint-batched parallel Dual Contouring brick builds.
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
 
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
@@ -43,10 +46,22 @@ std::size_t VolumetricTerrainBrickCache::capacity() const noexcept {
     return maximumResidentBricks_;
 }
 
-std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(const VolumetricTerrainCacheRevision& cacheRevision,
-                                                                  const surfaceExplorer::SurfaceExplorer& explorer,
-                                                                  double radiusMeters) noexcept {
-    if (!activeFrame_.matches(cacheRevision, explorer, radiusMeters)) {
+std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
+    const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, const surfaceExplorer::SurfaceRelief* liveRelief,
+    std::vector<VolumetricTerrainBrickKey>* evictedKeysOut, bool* fullCacheClearedOut) {
+    if (fullCacheClearedOut != nullptr) {
+        *fullCacheClearedOut = false;
+    }
+    if (activeFrame_.matches(cacheRevision, explorer, radiusMeters)) {
+        return generationCounter_;
+    }
+
+    const bool baseOrFrameChanged = !activeFrame_.initialized ||
+                                    !activeFrame_.revision.matchesBasePlanetaryRevision(cacheRevision) ||
+                                    activeFrame_.chartUp != explorer.up || activeFrame_.chartEast != explorer.east ||
+                                    activeFrame_.radiusMeters != radiusMeters || liveRelief == nullptr;
+    if (baseOrFrameChanged) {
         indexMap_.clear();
         recencyList_.clear();
         activeFrame_ = FrameSignature{
@@ -57,14 +72,53 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(const Volumetr
             .initialized = true,
         };
         ++generationCounter_;
+        if (fullCacheClearedOut != nullptr) {
+            *fullCacheClearedOut = true;
+        }
+        return generationCounter_;
+    }
+
+    const std::uint8_t changedOverlayBits = static_cast<std::uint8_t>(
+        ((cacheRevision.liveBolideLedgerRevision != activeFrame_.revision.liveBolideLedgerRevision ||
+          cacheRevision.liveBolideThermalBucketRevision != activeFrame_.revision.liveBolideThermalBucketRevision)
+             ? detail::liveOverlayBitBolide
+             : 0U) |
+        ((cacheRevision.liveSeismicLedgerRevision != activeFrame_.revision.liveSeismicLedgerRevision ||
+          cacheRevision.liveSeismicThermalBucketRevision != activeFrame_.revision.liveSeismicThermalBucketRevision)
+             ? detail::liveOverlayBitSeismic
+             : 0U) |
+        (cacheRevision.localFlowPatchRevision != activeFrame_.revision.localFlowPatchRevision
+             ? detail::liveOverlayBitMagmaFlow
+             : 0U));
+
+    bool anyEvicted = false;
+    for (auto iterator = recencyList_.begin(); iterator != recencyList_.end();) {
+        const std::uint8_t currentOverlapMask =
+            detail::computeBrickLiveOverlayMask(liveRelief, explorer, radiusMeters, iterator->key);
+        if (((iterator->liveOverlayMask | currentOverlapMask) & changedOverlayBits) != 0U) {
+            if (evictedKeysOut != nullptr) {
+                evictedKeysOut->push_back(iterator->key);
+            }
+            indexMap_.erase(iterator->key);
+            iterator = recencyList_.erase(iterator);
+            anyEvicted = true;
+        } else {
+            ++iterator;
+        }
+    }
+    activeFrame_.revision = cacheRevision;
+    if (anyEvicted) {
+        ++generationCounter_;
     }
     return generationCounter_;
 }
 
 void VolumetricTerrainBrickCache::storeBrickLocked(const VolumetricTerrainBrickKey& brickKey,
-                                                   std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh) {
+                                                   std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh,
+                                                   std::uint8_t liveOverlayMask) {
     if (const auto iterator = indexMap_.find(brickKey); iterator != indexMap_.end()) {
         iterator->second->mesh = std::move(brickMesh);
+        iterator->second->liveOverlayMask = liveOverlayMask;
         recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
         return;
     }
@@ -72,8 +126,20 @@ void VolumetricTerrainBrickCache::storeBrickLocked(const VolumetricTerrainBrickK
         indexMap_.erase(recencyList_.back().key);
         recencyList_.pop_back();
     }
-    recencyList_.push_front(CacheSlot{.key = brickKey, .mesh = std::move(brickMesh)});
+    recencyList_.push_front(
+        CacheSlot{.key = brickKey, .mesh = std::move(brickMesh), .liveOverlayMask = liveOverlayMask});
     indexMap_.emplace(brickKey, recencyList_.begin());
+}
+
+std::vector<VolumetricTerrainBrickKey> VolumetricTerrainBrickCache::synchronizeRevision(
+    const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceRelief* liveRelief,
+    bool* fullCacheClearedOut) {
+    std::vector<VolumetricTerrainBrickKey> evictedKeys;
+    const std::lock_guard lock{mutex_};
+    static_cast<void>(
+        synchronizeFrameLocked(cacheRevision, explorer, radiusMeters, liveRelief, &evictedKeys, fullCacheClearedOut));
+    return evictedKeys;
 }
 
 std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::findResidentBrick(
@@ -85,12 +151,12 @@ std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::f
 
 std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::acquireBrickSynchronously(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, const VolumetricTerrainCacheRevision& cacheRevision,
-    const VolumetricTerrainBrickKey& brickKey) {
+    double radiusMeters, const VolumetricTerrainCacheRevision& cacheRevision, const VolumetricTerrainBrickKey& brickKey,
+    const surfaceExplorer::SurfaceRelief* liveRelief) {
     std::uint64_t observedGeneration = 0U;
     {
         const std::lock_guard lock{mutex_};
-        observedGeneration = synchronizeFrameLocked(cacheRevision, explorer, radiusMeters);
+        observedGeneration = synchronizeFrameLocked(cacheRevision, explorer, radiusMeters, liveRelief);
         if (const auto iterator = indexMap_.find(brickKey); iterator != indexMap_.end()) {
             recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
             return iterator->second->mesh;
@@ -98,11 +164,12 @@ std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::a
     }
 
     auto builtBrick = std::make_shared<VolumetricTerrainBrickMesh>(
-        buildVolumetricTerrainBrickMesh(explorer, planetary, radiusMeters, brickKey));
+        buildVolumetricTerrainBrickMesh(explorer, planetary, radiusMeters, brickKey, liveRelief));
+    const std::uint8_t overlayMask = detail::computeBrickLiveOverlayMask(liveRelief, explorer, radiusMeters, brickKey);
     {
         const std::lock_guard lock{mutex_};
         if (generationCounter_ == observedGeneration) {
-            storeBrickLocked(brickKey, builtBrick);
+            storeBrickLocked(brickKey, builtBrick, overlayMask);
         }
     }
     return builtBrick;
@@ -112,7 +179,8 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, const VolumetricTerrainCacheRevision& revision,
     std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
-    std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut) {
+    std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut,
+    const surfaceExplorer::SurfaceRelief* liveRelief) {
     std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> visibleBricks;
     visibleBricks.reserve(requestedKeys.size());
     std::vector<VolumetricTerrainBrickKey> bricksToBuild;
@@ -124,7 +192,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     std::size_t missingCount = 0U;
     {
         const std::lock_guard lock{mutex_};
-        observedGeneration = synchronizeFrameLocked(revision, explorer, radiusMeters);
+        observedGeneration = synchronizeFrameLocked(revision, explorer, radiusMeters, liveRelief);
         for (const VolumetricTerrainBrickKey& brickKey : requestedKeys) {
             if (!deduplicatedKeys.insert(brickKey).second) {
                 continue;
@@ -163,14 +231,18 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
         }
 
         std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> builtBricks(bricksToBuild.size());
+        std::vector<std::uint8_t> builtOverlayMasks(bricksToBuild.size(), 0U);
         const auto bakeFootprintBatch = [&](std::size_t batchIndex) {
             const HorizontalFootprintBatch& batch = batches[batchIndex];
             const VolumetricTerrainColumnGrid columnGrid =
                 sampleVolumetricTerrainColumnGrid(explorer, planetary, radiusMeters, batch.originEastMeters,
-                                                  batch.originSouthMeters, batch.brickEdgeMeters);
+                                                  batch.originSouthMeters, batch.brickEdgeMeters, liveRelief);
+            const std::uint8_t footprintOverlayMask = detail::computeBrickLiveOverlayMask(
+                liveRelief, explorer, radiusMeters, bricksToBuild[batch.outputIndices.front()]);
             for (const std::size_t outputSlot : batch.outputIndices) {
                 builtBricks[outputSlot] = std::make_shared<VolumetricTerrainBrickMesh>(
                     buildVolumetricTerrainBrickMesh(columnGrid, bricksToBuild[outputSlot]));
+                builtOverlayMasks[outputSlot] = footprintOverlayMask;
             }
         };
         if (workQueue != nullptr && batches.size() >= 2U) {
@@ -184,7 +256,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
         const std::lock_guard lock{mutex_};
         if (generationCounter_ == observedGeneration) {
             for (std::size_t buildIndex = 0U; buildIndex < bricksToBuild.size(); ++buildIndex) {
-                storeBrickLocked(bricksToBuild[buildIndex], builtBricks[buildIndex]);
+                storeBrickLocked(bricksToBuild[buildIndex], builtBricks[buildIndex], builtOverlayMasks[buildIndex]);
                 if (builtBricks[buildIndex] && builtBricks[buildIndex]->valid && !builtBricks[buildIndex]->empty) {
                     visibleBricks.push_back(builtBricks[buildIndex]);
                 }

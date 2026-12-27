@@ -166,7 +166,8 @@ inline void evaluateSurfaceGeometryUploadRequirements(
     SurfaceGeometryDrawCounts& dynamicDrawCounts,
     std::span<const SurfaceUploadedChunkSignature> lastUploadedStaticEntrySignatures,
     std::vector<SurfaceUploadedChunkSignature>& lastUploadedDynamicEntrySignatures, bool& staticUploadRequiredOut,
-    bool& dynamicUploadRequiredOut, std::span<const std::uint8_t> staticOpaqueRoofSuppressionMask = {}) noexcept {
+    bool& dynamicUploadRequiredOut, std::span<const std::uint8_t> staticOpaqueRoofSuppressionMask = {},
+    std::span<const std::uint8_t> dynamicOpaqueRoofSuppressionMask = {}) noexcept {
     if (resolvedDynamicEntries.empty()) {
         dynamicDrawCounts = {};
         hasUploadedDynamicBuffer = false;
@@ -176,7 +177,8 @@ inline void evaluateSurfaceGeometryUploadRequirements(
     } else {
         const bool dynamicUnchanged =
             hasUploadedDynamicBuffer && !dynamicChanged &&
-            cachedSurfaceEntrySignaturesMatch(resolvedDynamicEntries, lastUploadedDynamicEntrySignatures);
+            cachedSurfaceEntrySignaturesMatch(resolvedDynamicEntries, lastUploadedDynamicEntrySignatures,
+                                              dynamicOpaqueRoofSuppressionMask);
         dynamicUploadRequiredOut = !dynamicUnchanged;
     }
     const bool staticUnchanged =

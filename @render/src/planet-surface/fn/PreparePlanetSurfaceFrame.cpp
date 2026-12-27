@@ -67,9 +67,10 @@ void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visible
 }
 
 void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
-                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
+                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* /*activeFlow*/,
                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                            double radiusMeters, std::vector<glm::vec4>& volumetricCandidateChunksOut) {
+                                            double /*radiusMeters*/,
+                                            std::vector<glm::vec4>& volumetricCandidateChunksOut) {
     using namespace engine::surfaceVolumetricTerrain;
     volumetricCandidateChunksOut.clear();
     for (const engine::surfaceExplorer::SurfaceChunk& chunk : stream.chunks) {
@@ -89,9 +90,6 @@ void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::Surfa
             static_cast<unsigned>(chunk.coarseEdges) | (static_cast<unsigned>(chunk.fineEdges) << 4U);
         const glm::vec4 encodedChunk{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
                                      static_cast<float>(chunk.edgeMeters), static_cast<float>(encodedEdgeFlags)};
-        if (activeFlow != nullptr && chunkOverlapsActiveLocalFlow(encodedChunk, *activeFlow, explorer, radiusMeters)) {
-            continue;
-        }
         volumetricCandidateChunksOut.push_back(encodedChunk);
     }
 }

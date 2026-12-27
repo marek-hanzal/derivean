@@ -112,10 +112,19 @@ namespace derivean::engine::test::volumetricCollision {
     static_cast<void>(bolideLedger->craters.append(craterEdit));
     SurfaceRelief bolideRelief{
         .planetaryCells = gentlePlanetary, .liveBolideCraters = bolideLedger, .baseRevision = 3U, .revision = 3U};
-    static_cast<void>(collision.move(probeExplorer, &bolideRelief, testEarthRadiusMeters, probeFeet, {0.0, 0.0, 0.0},
-                                     0.0, 0.0, false, 9.81, 0.05));
-    if (collision.hasActiveVolumetricTerrainCollision()) {
-        std::fprintf(stderr, "[FAIL] VolumetricCollision: live bolide crater did not fall back to 2D patch\n");
+    const double craterGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(probeExplorer, testEarthRadiusMeters, &bolideRelief);
+    const auto bolideMove =
+        collision.move(probeExplorer, &bolideRelief, testEarthRadiusMeters,
+                       {probeExplorer.chartMeters.x, craterGroundMeters + 0.05, probeExplorer.chartMeters.y},
+                       {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
+    if (!collision.hasActiveVolumetricTerrainCollision() || !bolideMove.onGround ||
+        !(bolideMove.feetMeters.y < groundMeters - 1.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricCollision: live bolide crater failed to remain in 3D volumetric collision or "
+                     "excavate floor (active=%d onGround=%d craterFeet=%.3f dryGround=%.3f)\n",
+                     static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
+                     static_cast<int>(bolideMove.onGround), bolideMove.feetMeters.y, groundMeters);
         return false;
     }
 

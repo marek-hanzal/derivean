@@ -1,19 +1,16 @@
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 
-#include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/NearFieldVolumetricAimRaycast.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -96,34 +93,6 @@ struct RayMarchSample {
                                         std::min(startChart.y, endChart.y) - nearFieldOverlayPaddingMeters};
     const glm::dvec2 maximumChartMeters{std::max(startChart.x, endChart.x) + nearFieldOverlayPaddingMeters,
                                         std::max(startChart.y, endChart.y) + nearFieldOverlayPaddingMeters};
-
-    const detail::DynamicCollisionOverlayOverlap overlap = detail::detectDynamicCollisionOverlayOverlap(
-        relief, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
-    if (overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits) {
-        return false;
-    }
-    if (overlap.touchesLocalFlow) {
-        const LocalSurfaceFlowSnapshot* activeFlow =
-            (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ? relief.localFlow.get()
-                                                                                      : nullptr;
-        const glm::dvec2 midpointChart = 0.5 * (startChart + endChart);
-        std::uint32_t flowHint = invalidDelaunayTriangleHint;
-        const auto sampleChartSupportMeters = [&](glm::dvec2 chartMeters) noexcept -> double {
-            const glm::dvec3 directionUnit = glm::normalize(
-                surfaceDirectionToWorld(explorer, {chartMeters.x / radiusMeters, 1.0, chartMeters.y / radiusMeters}));
-            return sampleRaySupportElevationMeters(&relief, directionUnit, flowHint);
-        };
-        const std::array<glm::dvec3, 3U> flowProbePoints{{
-            {explorer.chartMeters.x, eyeElevationMeters - eyeHeightMeters, explorer.chartMeters.y},
-            {midpointChart.x, sampleChartSupportMeters(midpointChart), midpointChart.y},
-            {endChart.x, sampleChartSupportMeters(endChart), endChart.y},
-        }};
-        for (const glm::dvec3& probeMeters : flowProbePoints) {
-            if (doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, probeMeters)) {
-                return false;
-            }
-        }
-    }
     return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief.planetaryCells, radiusMeters,
                                                                          minimumChartMeters, maximumChartMeters, 0.25);
 }
@@ -166,7 +135,7 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
             bool blockedWithoutValidLanding = false;
             if (const auto volumetricHit = detail::resolveNearFieldVolumetricAimHit(
                     explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit, eyeElevationMeters,
-                    nearFieldStartMeters, nearFieldEndMeters, &blockedWithoutValidLanding)) {
+                    nearFieldStartMeters, nearFieldEndMeters, &blockedWithoutValidLanding, outerReliefMeters)) {
                 return finalizeVolumetricSurfaceAimTeleportDestination(
                     explorer, relief, radiusMeters, volumetricHit->hitDirectionUnit,
                     volumetricHit->walkTargetDirectionUnit, volumetricHit->hitSurfaceElevationMeters,

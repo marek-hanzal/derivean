@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
@@ -92,6 +93,11 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
                                                 const SurfaceRelief* relief) noexcept {
     if (relief == nullptr) {
         return 0.0;
+    }
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    if (const auto volumetricTopMeters = detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
+            explorer, *relief, radiusMeters, explorer.chartMeters, triangleHint)) {
+        return *volumetricTopMeters;
     }
     return detail::evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, *relief, explorer.chartMeters);
 }

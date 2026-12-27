@@ -2,6 +2,7 @@
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
@@ -37,17 +38,22 @@ class VolumetricTerrainBrickCache final {
     [[nodiscard]] std::shared_ptr<const VolumetricTerrainBrickMesh> findResidentBrick(
         const VolumetricTerrainBrickKey& brickKey) const;
 
+    [[nodiscard]] std::vector<VolumetricTerrainBrickKey> synchronizeRevision(
+        const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+        const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr,
+        bool* fullCacheClearedOut = nullptr);
+
     [[nodiscard]] std::shared_ptr<const VolumetricTerrainBrickMesh> acquireBrickSynchronously(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
         double radiusMeters, const VolumetricTerrainCacheRevision& cacheRevision,
-        const VolumetricTerrainBrickKey& brickKey);
+        const VolumetricTerrainBrickKey& brickKey, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr);
 
     [[nodiscard]] std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> requestVisibleBricks(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
         double radiusMeters, const VolumetricTerrainCacheRevision& revision,
         std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue = nullptr,
         std::uint32_t maximumBuildsPerCall = volumetricMaximumAsynchronousBuildsPerFrame,
-        std::size_t* remainingUnbuiltCountOut = nullptr);
+        std::size_t* remainingUnbuiltCountOut = nullptr, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr);
 
   private:
     struct FrameSignature {
@@ -68,15 +74,18 @@ class VolumetricTerrainBrickCache final {
     struct CacheSlot {
         VolumetricTerrainBrickKey key{};
         std::shared_ptr<const VolumetricTerrainBrickMesh> mesh;
+        std::uint8_t liveOverlayMask = 0U;
     };
 
     using SlotList = std::list<CacheSlot>;
 
     std::uint64_t synchronizeFrameLocked(const VolumetricTerrainCacheRevision& cacheRevision,
-                                         const surfaceExplorer::SurfaceExplorer& explorer,
-                                         double radiusMeters) noexcept;
+                                         const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                         const surfaceExplorer::SurfaceRelief* liveRelief,
+                                         std::vector<VolumetricTerrainBrickKey>* evictedKeysOut = nullptr,
+                                         bool* fullCacheClearedOut = nullptr);
     void storeBrickLocked(const VolumetricTerrainBrickKey& brickKey,
-                          std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh);
+                          std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh, std::uint8_t liveOverlayMask);
 
     std::size_t maximumResidentBricks_ = volumetricCacheMaximumResidentBricks;
     mutable std::mutex mutex_;
