@@ -1,3 +1,5 @@
+// Cohesive degree-2 atmospheric and magma-ocean lateral solar-heat redistribution evaluator (254 lines): owns
+// baroclinic atmospheric diffusivity, surface-accessible magma-ocean horizontal diffusivity, and zero-sum flux closure.
 #include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -12,6 +14,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -196,10 +199,15 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
                                                               stefanBoltzmannConstant * surfaceTemperatureKelvin *
                                                               surfaceTemperatureKelvin * surfaceTemperatureKelvin;
                 // Parallel degree-2 pathways add diffusivities directly: G_tot = 6 * (D_atm + D_magma) / R^2.
+                // Gate magma-ocean horizontal heat transport strictly on surface-accessible crustal melt so deep
+                // lower-crustal partial melt beneath a cool thick solid lid never flattens bare surface insolation.
+                const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    surfaceTemperatureKelvin, columns.surfaceLiquidFraction[columnIndex],
+                    columns.lithosphereThicknessMeters[columnIndex]);
                 const double combinedEfficiency = computeDegreeTwoRedistributionEfficiency(
                     atmosphericDiffusivityWattsPerKelvin +
                         computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
-                            columns.surfaceLiquidFraction[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+                            surfaceAccessibleLiquidFraction, columns.mantleTemperatureKelvin[columnIndex],
                             bulk.totalThicknessMeters, mantleDepthMeters, surfaceTemperatureKelvin,
                             columns.crustTemperatureKelvin[columnIndex], surfaceGravityMetersPerSecondSquared,
                             planetRadiusMeters, absorbedSolarFluxWattsPerSquareMeter, radiativeLinearizedConductance),

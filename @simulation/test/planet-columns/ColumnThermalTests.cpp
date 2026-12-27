@@ -1,4 +1,4 @@
-// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (1060 lines): verifies zero-sum
+// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (1091 lines): verifies zero-sum
 // lateral energy conservation, non-negative downwelling forcing, solid airless invariance, partial melt pool isolation,
 // uniform-insolation control invariance, surface-accessible fluid-lid gating and warm lower-crust fast path, 1T == 4T
 // bitwise parity, and elimination of the early magma-ocean polar mantle imprint and polar continent lock-in.
@@ -379,6 +379,37 @@ void checkSolidAirlessPartialMeltAndUniformBounds(int& failures, core::WorkQueue
         failures, solidCellsUntouched && maximumMoltenFluxMagnitude > 0.0 && partialRelativeZeroSum < 1.0e-12,
         "Partial airless impact melt pool leaves all solid cells at exact 0.0 and conserves exact zero-sum among "
         "molten cells (< 1e-12)");
+
+    // 3b. Airless planet with deep lower-crustal partial melt beneath a cool thick solid lid (250 K, 80 km): magma
+    //     ocean lateral solar transport stays exact 0.0 and bare latitude insolation contrast (> 30 K) is preserved.
+    auto deepLowerCrustMeltAirless = beforeAirless;
+    for (std::uint32_t columnIndex = 0U; columnIndex < deepLowerCrustMeltAirless.columnCount(); ++columnIndex) {
+        deepLowerCrustMeltAirless.surfaceTemperatureKelvin[columnIndex] = 250.0;
+        deepLowerCrustMeltAirless.lithosphereThicknessMeters[columnIndex] = 80'000.0;
+        deepLowerCrustMeltAirless.crustTemperatureKelvin[columnIndex] = 1500.0;
+        deepLowerCrustMeltAirless.surfaceLiquidFraction[columnIndex] = 0.60;
+    }
+    columnThermal::evaluateMagmaOceanLateralHeatFlux(
+        deepLowerCrustMeltAirless, false, mantleDepthMeters, solarConstant, 1.0, 0.0, 0.0, 0.08, 0.08, latitudeFactors,
+        {}, absorbedSolarScratch, efficiencyScratch, lateralHeatFlux, &workQueue);
+    bool allDeepLowerCrustMeltFluxZero = true;
+    for (const double flux : lateralHeatFlux) {
+        allDeepLowerCrustMeltFluxZero &= (flux == 0.0);
+    }
+    const auto evolvedDeepMeltAirless =
+        columnThermal::evolveColumnThermal(deepLowerCrustMeltAirless, equilibrationInterval, {}, &workQueue);
+    double minimumDeepMeltSurfaceKelvin = std::numeric_limits<double>::infinity();
+    double maximumDeepMeltSurfaceKelvin = -std::numeric_limits<double>::infinity();
+    for (const double temperatureKelvin : deepLowerCrustMeltAirless.surfaceTemperatureKelvin) {
+        minimumDeepMeltSurfaceKelvin = std::min(minimumDeepMeltSurfaceKelvin, temperatureKelvin);
+        maximumDeepMeltSurfaceKelvin = std::max(maximumDeepMeltSurfaceKelvin, temperatureKelvin);
+    }
+    requireSimulationCondition(
+        failures,
+        allDeepLowerCrustMeltFluxZero && evolvedDeepMeltAirless.has_value() &&
+            (maximumDeepMeltSurfaceKelvin - minimumDeepMeltSurfaceKelvin) > 30.0,
+        "Deep lower-crustal melt beneath a cool 80 km lid produces exact 0.0 magma-ocean lateral solar flux and "
+        "preserves > 30 K airless latitude insolation contrast");
 
     // 4. uniformInsolationControl == true -> exact 0.0 even with hot atmosphere and full global melt.
     planetColumns::PlanetParameters uniformParameters{};

@@ -294,7 +294,7 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
     const double mohoPressureGate = math::evaluateSmoothStep(archeanTtgMinimumMohoPressurePascals,
                                                              archeanTtgFullMohoPressurePascals, mohoPressurePascals);
     // Localize Archean TTG strictly to hot buoyant mantle-plume oceanic plateaus (T_m > T_mean + 25 K) or deep
-    // garnet-bearing tectonic/sagduction roots (P_Moho > 0.85 GPa; Moyen & Martin 2012; Rapp & Watson 1995; Bedard
+    // garnet-bearing tectonic/sagduction roots (P_Moho > 0.80 GPa; Moyen & Martin 2012; Rapp & Watson 1995; Bedard
     // 2006) so ambient Archean seafloor remains mafic basalt rather than painting the entire ocean into continent.
     const double plumeUpwellingGate = math::evaluateSmoothStep01(
         ((mantleTemperature - parameters.meanMantleTemperatureKelvin) - archeanTtgPlumeExcessThresholdKelvin) /

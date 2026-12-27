@@ -1,5 +1,5 @@
 // Cohesive Slice B1 terrestrial soil, continuous flora, UV-O3 gating, GEOCARB biotic weathering, canopy/snow-masking
-// Bond albedo, M-matrix stomatal ET recycling, surface-melt gating, and conservative tectonics/bolide checks (872
+// Bond albedo, M-matrix stomatal ET recycling, surface-melt gating, and conservative tectonics/bolide checks (911
 // lines).
 #pragma once
 
@@ -626,8 +626,8 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
             }
         }
         if (foundDryCells >= 2U) {
-            const auto configureDeepPartialMeltCell = [&](std::uint32_t cellIndex,
-                                                          double lithosphereThicknessMeters) noexcept {
+            const auto configureDeepPartialMeltCell = [&](std::uint32_t cellIndex, double lithosphereThicknessMeters,
+                                                          double targetLiquidFraction) noexcept {
                 const double cellArea = deepMeltPlanet->grid->cellAreasSquareMeters[cellIndex];
                 const double crustMass = deepMeltPlanet->basaltMassKilograms[cellIndex] +
                                          deepMeltPlanet->felsicMassKilograms[cellIndex] +
@@ -637,7 +637,7 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
                 const auto phase = planetColumns::computeCrustPhaseProperties(felsicFraction, ironFraction);
                 const double partialMeltTemperature =
                     phase.solidusTemperatureKelvin +
-                    0.30 * (phase.liquidusTemperatureKelvin - phase.solidusTemperatureKelvin);
+                    targetLiquidFraction * (phase.liquidusTemperatureKelvin - phase.solidusTemperatureKelvin);
                 const double specificEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                     partialMeltTemperature, felsicFraction, ironFraction);
                 const auto thermalState =
@@ -653,26 +653,65 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
                 deepMeltPlanet->crustCarbonateCarbonDioxideMassKilograms[cellIndex] = 2.0e14;
                 deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 1.0e14;
             };
-            configureDeepPartialMeltCell(thickContinentCell, 80'000.0);
-            configureDeepPartialMeltCell(thinMoltenCell, 1'500.0);
+            bool impactRefreshGatedProperly = true;
+            constexpr double distalShockHeatJoules = 1.0e14;
+            for (const double targetLiquidFraction : {0.30, 0.45}) {
+                configureDeepPartialMeltCell(thickContinentCell, 80'000.0, targetLiquidFraction);
+                configureDeepPartialMeltCell(thinMoltenCell, 1'500.0, targetLiquidFraction);
+                const double thickSoilBefore = deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell];
+                const double thickVegetationBefore = deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell];
+                const double thickReefBefore =
+                    deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell];
 
+                deepMeltPlanet->crustInternalEnergyJoules[thickContinentCell] += distalShockHeatJoules;
+                deepMeltPlanet->crustInternalEnergyJoules[thinMoltenCell] += distalShockHeatJoules;
+                columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thickContinentCell,
+                                                                    distalShockHeatJoules, 0.0);
+                columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thinMoltenCell,
+                                                                    distalShockHeatJoules, 0.0);
+                impactRefreshGatedProperly =
+                    impactRefreshGatedProperly && deepMeltPlanet->surfaceLiquidFraction[thickContinentCell] > 0.15 &&
+                    std::abs(deepMeltPlanet->surfaceTemperatureKelvin[thickContinentCell] - 290.0) < 1.0e-3 &&
+                    deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell] == thickSoilBefore &&
+                    deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell] == thickVegetationBefore &&
+                    deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell] ==
+                        thickReefBefore &&
+                    deepMeltPlanet->soilRegolithMassKilograms[thinMoltenCell] == 0.0 &&
+                    deepMeltPlanet->vegetationCarbonMassKilograms[thinMoltenCell] == 0.0 &&
+                    deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thinMoltenCell] == 0.0 &&
+                    (targetLiquidFraction < 0.40 || deepMeltPlanet->surfaceTemperatureKelvin[thinMoltenCell] > 700.0);
+            }
+
+            // Giant impact completely melting remaining solid upper crust above pre-existing deep partial melt
+            // (phi: 0.65 -> 1.0) on a cool 80 km continent still flashes T_surf > 800 K and sterilizes
+            // flora/soil/reefs.
+            configureDeepPartialMeltCell(thickContinentCell, 80'000.0, 0.65);
+            const double giantCrustMass = deepMeltPlanet->basaltMassKilograms[thickContinentCell] +
+                                          deepMeltPlanet->felsicMassKilograms[thickContinentCell] +
+                                          deepMeltPlanet->surfaceIronMassKilograms[thickContinentCell];
+            const double giantFelsicFraction = deepMeltPlanet->felsicMassKilograms[thickContinentCell] / giantCrustMass;
+            const double giantIronFraction =
+                deepMeltPlanet->surfaceIronMassKilograms[thickContinentCell] / giantCrustMass;
+            const auto giantPhase = planetColumns::computeCrustPhaseProperties(giantFelsicFraction, giantIronFraction);
+            const double fullyMoltenEnthalpy = giantCrustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                                                    giantPhase.liquidusTemperatureKelvin + 20.0,
+                                                                    giantFelsicFraction, giantIronFraction);
+            const double giantRemeltShockHeatJoules =
+                std::max(0.0, fullyMoltenEnthalpy - deepMeltPlanet->crustInternalEnergyJoules[thickContinentCell]);
+            deepMeltPlanet->crustInternalEnergyJoules[thickContinentCell] = fullyMoltenEnthalpy;
+            columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thickContinentCell,
+                                                                giantRemeltShockHeatJoules, 0.0);
+            impactRefreshGatedProperly =
+                impactRefreshGatedProperly && deepMeltPlanet->surfaceLiquidFraction[thickContinentCell] >= 0.999 &&
+                deepMeltPlanet->surfaceTemperatureKelvin[thickContinentCell] > 800.0 &&
+                deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell] == 0.0 &&
+                deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell] == 0.0 &&
+                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell] == 0.0;
+
+            configureDeepPartialMeltCell(thickContinentCell, 80'000.0, 0.30);
+            configureDeepPartialMeltCell(thinMoltenCell, 1'500.0, 0.30);
             const double thickSoilBefore = deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell];
             const double thickVegetationBefore = deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell];
-            const double thickReefBefore =
-                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell];
-
-            columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thickContinentCell, 0.0, 0.0);
-            columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thinMoltenCell, 0.0, 0.0);
-            const bool impactRefreshGatedProperly =
-                deepMeltPlanet->surfaceLiquidFraction[thickContinentCell] > 0.15 &&
-                deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell] == thickSoilBefore &&
-                deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell] == thickVegetationBefore &&
-                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell] == thickReefBefore &&
-                deepMeltPlanet->soilRegolithMassKilograms[thinMoltenCell] == 0.0 &&
-                deepMeltPlanet->vegetationCarbonMassKilograms[thinMoltenCell] == 0.0 &&
-                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thinMoltenCell] == 0.0;
-
-            configureDeepPartialMeltCell(thinMoltenCell, 1'500.0);
             const auto humidClimate = buildUniformHumidClimateContext(deepMeltPlanet->columnCount(), 4.0e-8, 2.2e-8);
             const columnBiosphere::BiosphereStepForcing deepMeltForcing{
                 .weatheredCarbonDioxideMassKilograms = 3.5e17,

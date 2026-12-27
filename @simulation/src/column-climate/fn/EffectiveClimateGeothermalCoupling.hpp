@@ -24,8 +24,9 @@ struct EffectiveClimateGeothermalCoupling {
 //   T_eff = (G_cap * T_c + G_mc * T_m) / (G_cap + G_mc).
 // Eliminates the thin-crust H_c -> 0 geothermal singularity (where bare k_c/(0.5*H_c) reached 0.5 W/(m^2*K) and
 // exported > 300 W/m^2 for 0.5 Myr out of excavated craters or subducted trenches) while collapsing identically to
-// steady-state Fourier lithospheric conduction (1 / (R_s + R_mc), T_m) as dt -> infinity and instantaneous G_s, T_c
-// as dt -> 0.
+// steady-state Fourier lithospheric conduction (1 / (R_s + R_mc), T_m) as dt -> +infinity and instantaneous G_s, T_c
+// as dt -> 0+. Passing thermalSubstepDurationSeconds <= 0.0 (or non-finite, including the default 0.0) acts as the
+// explicit sentinel selecting the steady-state dt -> +infinity Fourier limit (crustTransientConductance = 0.0).
 [[nodiscard]] inline EffectiveClimateGeothermalCoupling evaluateEffectiveClimateGeothermalCoupling(
     const planetColumns::ColumnCrustBulkProperties& bulk, double cellAreaSquareMeters, double thermalLidMeters,
     double crustConductivityWattsPerMeterKelvin, double crustTemperatureKelvin, double mantleTemperatureKelvin,

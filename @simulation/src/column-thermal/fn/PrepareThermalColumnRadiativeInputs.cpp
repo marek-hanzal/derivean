@@ -144,8 +144,9 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature, liquidFraction, lithosphereMeters)) {
             ++thinLidColumnCount;
         }
-        if (liquidFraction > 0.0 ||
-            columns.crustTemperatureKelvin[columnIndex] > planetColumns::basaltSolidusTemperatureKelvin ||
+        const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+            surfaceTemperature, liquidFraction, lithosphereMeters);
+        if (surfaceAccessibleLiquidFraction > 0.0 ||
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
             hasAnyMoltenSurfaceColumn = true;
         }

@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (7,106 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (7,248 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // newly fractured edge counting and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2
@@ -583,6 +583,61 @@ void checkSubResolutionCraterPlateCrackingAndSmoothSkinBlend(int& failures) {
         std::abs(stateHigh.surfaceTemperatureKelvin[probeCell] - stateLow.surfaceTemperatureKelvin[probeCell]);
     requireSimulationCondition(failures, skinJumpKelvin < 25.0,
                                "Post-impact skin temperature blend is C-infinity smooth across phi = 0.40 lock-up");
+
+    // 4. Exposed thin-lid smooth skin heating across phi = 0.399 vs 0.401, giant shock-melting skin flash on a cold
+    //    80 km continent, and surface-accessibility gating of crater viscous relaxation (deep lower-crustal melt
+    //    beneath a cool 285 K, 80 km continent keeps cold solid creep rather than collapsing viscosity by ~20 orders).
+    {
+        auto exposedLow = *state;
+        auto exposedHigh = *state;
+        exposedLow.lithosphereThicknessMeters[probeCell] = 1'500.0;
+        exposedHigh.lithosphereThicknessMeters[probeCell] = 1'500.0;
+        exposedLow.surfaceTemperatureKelvin[probeCell] = 300.0;
+        exposedHigh.surfaceTemperatureKelvin[probeCell] = 300.0;
+        exposedLow.crustInternalEnergyJoules[probeCell] =
+            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(lowerTemperatureKelvin, felsicFraction);
+        exposedHigh.crustInternalEnergyJoules[probeCell] =
+            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(upperTemperatureKelvin, felsicFraction);
+        columnImpacts::refreshColumnThermalStateAfterImpact(exposedLow, probeCell, 1.0e18, 0.0);
+        columnImpacts::refreshColumnThermalStateAfterImpact(exposedHigh, probeCell, 1.0e18, 0.0);
+        const double exposedSkinJumpKelvin =
+            std::abs(exposedHigh.surfaceTemperatureKelvin[probeCell] - exposedLow.surfaceTemperatureKelvin[probeCell]);
+
+        auto giantShockContinent = *state;
+        giantShockContinent.lithosphereThicknessMeters[probeCell] = 80'000.0;
+        giantShockContinent.surfaceTemperatureKelvin[probeCell] = 285.0;
+        const double coldEnthalpy =
+            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(600.0, felsicFraction);
+        const double moltenTemperatureKelvin =
+            phase.solidusTemperatureKelvin + 0.65 * (phase.liquidusTemperatureKelvin - phase.solidusTemperatureKelvin);
+        const double moltenEnthalpy =
+            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(moltenTemperatureKelvin, felsicFraction);
+        const double giantShockHeatJoules = moltenEnthalpy - coldEnthalpy;
+        giantShockContinent.crustInternalEnergyJoules[probeCell] = moltenEnthalpy;
+        columnImpacts::refreshColumnThermalStateAfterImpact(giantShockContinent, probeCell, giantShockHeatJoules, 0.0);
+
+        auto relaxationPlanet = *state;
+        configureColdSolidPlanetColumns(relaxationPlanet, 35'000.0, 0.0, 285.0, 80'000.0);
+        relaxationPlanet.crustTemperatureKelvin[probeCell] = 1150.0;
+        relaxationPlanet.surfaceLiquidFraction[probeCell] = 0.0;
+        constexpr double craterDiameterMeters = 20'000.0;
+        const double solidRatePerSecond = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+            relaxationPlanet, probeCell, craterDiameterMeters, gravity);
+        relaxationPlanet.surfaceLiquidFraction[probeCell] = 0.45;
+        const double deepMeltContinentRatePerSecond = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+            relaxationPlanet, probeCell, craterDiameterMeters, gravity);
+        relaxationPlanet.lithosphereThicknessMeters[probeCell] = 1'500.0;
+        const double exposedThinMoltenRatePerSecond = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+            relaxationPlanet, probeCell, craterDiameterMeters, gravity);
+        requireSimulationCondition(
+            failures,
+            exposedLow.surfaceTemperatureKelvin[probeCell] > 500.0 && exposedSkinJumpKelvin < 25.0 &&
+                giantShockContinent.surfaceTemperatureKelvin[probeCell] > 1000.0 && solidRatePerSecond > 0.0 &&
+                deepMeltContinentRatePerSecond == solidRatePerSecond &&
+                exposedThinMoltenRatePerSecond > 1.0e10 * deepMeltContinentRatePerSecond,
+            "Exposed thin-lid and giant shock melting heat smoothly while deep lower-crustal melt under a cool 80 km "
+            "continent preserves cold solid crater viscous relaxation");
+    }
 }
 
 void checkSecondOrderRungeKuttaSemiLagrangianRigidRotationAdvection(int& failures) {

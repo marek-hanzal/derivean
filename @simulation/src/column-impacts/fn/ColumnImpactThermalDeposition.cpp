@@ -58,11 +58,32 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
         columns.crustTemperatureKelvin[cellIndex] = std::max(inverted.temperatureKelvin, 1.0);
         columns.surfaceLiquidFraction[cellIndex] = inverted.liquidFraction;
         // C-infinity smooth Costa et al. (2009) melt-mobility blend raises surface skin temperature continuously
-        // toward crustal melt temperature only as the column remelts above lock-up, eliminating discontinuous cliffs
-        // at phi = 0.40 while keeping cold sub-solidus columns free of false Pratt thermal uplift.
+        // toward crustal melt temperature only from surface-accessible melt (thin/hot lid) or fresh shock-generated
+        // crustal melt (fraction of previously solid crust melted by this impact or direct shock-heated skin melt),
+        // so tiny distal shock heat never flashes pre-existing deep lower-crustal partial melt beneath a cool thick
+        // continental lithosphere onto the surface while giant crust-melting impacts still flash and sterilize it.
         if (crustShockHeatAddedJoules > 0.0) {
-            const double meltMobility = rheology::smoothMeltMobilityFactor(inverted.liquidFraction);
             const double currentSkin = columns.surfaceTemperatureKelvin[cellIndex];
+            double effectiveSkinMeltFraction = inverted.liquidFraction;
+            if (!planetColumns::isCrustMeltSurfaceAccessible(currentSkin,
+                                                             columns.lithosphereThicknessMeters[cellIndex])) {
+                const double shockSpecificEnthalpyDelta = crustShockHeatAddedJoules / totalCrustMass;
+                const double preShockSpecificEnthalpy = std::max(0.0, specificEnthalpy - shockSpecificEnthalpyDelta);
+                const double preShockLiquidFraction =
+                    planetColumns::invertCrustSpecificEnthalpy(preShockSpecificEnthalpy, felsicFraction, ironFraction)
+                        .liquidFraction;
+                const double newlyMeltedSolidFraction = std::clamp((inverted.liquidFraction - preShockLiquidFraction) /
+                                                                       std::max(1.0 - preShockLiquidFraction, 1.0e-6),
+                                                                   0.0, 1.0);
+                const double skinBaseEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                    std::max(currentSkin, 1.0), felsicFraction, ironFraction);
+                const double shockHeatedSkinMeltFraction =
+                    planetColumns::invertCrustSpecificEnthalpy(skinBaseEnthalpy + shockSpecificEnthalpyDelta,
+                                                               felsicFraction, ironFraction)
+                        .liquidFraction;
+                effectiveSkinMeltFraction = std::max(newlyMeltedSolidFraction, shockHeatedSkinMeltFraction);
+            }
+            const double meltMobility = rheology::smoothMeltMobilityFactor(effectiveSkinMeltFraction);
             const double targetSkin =
                 currentSkin + meltMobility * std::max(0.0, columns.crustTemperatureKelvin[cellIndex] - currentSkin);
             columns.surfaceTemperatureKelvin[cellIndex] = std::max(currentSkin, targetSkin);

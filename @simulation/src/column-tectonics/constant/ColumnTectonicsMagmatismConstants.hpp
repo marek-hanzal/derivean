@@ -37,8 +37,10 @@ inline constexpr double subductableOceanicVeneerThicknessLimitMeters = 2'500.0;
 inline constexpr double subductableOceanicVeneerTransitionWidthMeters = 1'000.0;
 // Downgoing oceanic horst-and-graben subduction-channel sediment capacity (~500 m; Hilde 1983; von Huene & Scholl
 // 1991; Clift & Vannucchi 2004): thin pelagic ooze (<= 500 m) is predominantly carried into the mantle, whereas thick
-// (> 1 km) trench turbidite aprons and immature island arcs are predominantly offscraped onto the overriding margin.
+// (> 1 km) trench turbidite aprons and immature island arcs are predominantly offscraped onto an overriding
+// continental backstop (full offscraping above 10 km overriding felsic crust).
 inline constexpr double subductionChannelSedimentCapacityMeters = 500.0;
+inline constexpr double fullContinentalBackstopOffscrapeFelsicThicknessMeters = 10'000.0;
 // Gabbro -> garnet-granulite -> dense eclogite density crossover (Ito & Kennedy 1971, AGU Monogr. 14:303-314; Jull &
 // Kelemen 2001, JGR 106(B4):6423-6446): mafic lower crust crosses mantle peridotite density at the plagioclase-out
 // eclogite boundary (~1.80-1.95 GPa, ~60-65 km crustal depth on Earth, matching docs/credits.md 1.85 GPa at 1,000 K)

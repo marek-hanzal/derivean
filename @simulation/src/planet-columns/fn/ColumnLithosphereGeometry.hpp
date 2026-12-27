@@ -94,7 +94,8 @@ namespace derivean::simulation::planetColumns {
 [[nodiscard]] inline double computeSurfaceAccessibleCrustMeltFraction(double surfaceTemperatureKelvin,
                                                                       double surfaceLiquidFraction,
                                                                       double lithosphereThicknessMeters) noexcept {
-    if (!std::isfinite(surfaceLiquidFraction) ||
+    if (!std::isfinite(surfaceTemperatureKelvin) || !std::isfinite(surfaceLiquidFraction) ||
+        !std::isfinite(lithosphereThicknessMeters) ||
         !isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters)) {
         return 0.0;
     }

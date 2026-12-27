@@ -1528,7 +1528,7 @@ void checkArcheanRidgeProtectionTrenchOffscrapingAndCratonKeelStability(int& fai
     }
 
     // 3. Archean cratonic shield (48 km total crust, P_Moho < 1.80 GPa) retains 100% of its 90 km cratonic keel, and
-    //    bottom-up delamination of fertile lower lithosphere on a 70 km orogen preserves an upper 25 km depleted keel
+    //    bottom-up delamination of fertile lower lithosphere on a 70 km orogen preserves an upper 15 km depleted keel
     //    whenever post-delamination H_L remains deeper than H_c + H_keel.
     {
         auto columns = planetEvolution::initializePlanetColumns(parameters);

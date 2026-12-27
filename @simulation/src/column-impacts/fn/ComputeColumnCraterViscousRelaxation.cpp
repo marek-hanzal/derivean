@@ -3,6 +3,7 @@
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -46,20 +47,21 @@ double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::Pl
                                                std::max(1.0 - 0.5 * conductiveCrustFraction, 0.5),
                    bulkCrustTemperatureKelvin, mantleTemperatureKelvin);
     const double crustFlowDepthMeters = std::min(flowDepthMeters, crustThicknessMeters);
-    double crustFlowTemperatureKelvin = skinTemperatureKelvin;
-    if (rawLithosphereThicknessMeters < crustThicknessMeters) {
-        const double lidDepthFraction = rawLithosphereThicknessMeters > 0.0
-                                            ? std::clamp(crustFlowDepthMeters / rawLithosphereThicknessMeters, 0.0, 1.0)
-                                            : 1.0;
-        crustFlowTemperatureKelvin =
-            skinTemperatureKelvin + lidDepthFraction * (interiorCrustTemperatureKelvin - skinTemperatureKelvin);
-    } else {
-        const double crustDepthFraction = std::clamp(crustFlowDepthMeters / crustThicknessMeters, 0.0, 1.0);
-        crustFlowTemperatureKelvin =
-            skinTemperatureKelvin + crustDepthFraction * (interiorCrustTemperatureKelvin - skinTemperatureKelvin);
-    }
+    const double depthFraction = [&]() noexcept {
+        if (rawLithosphereThicknessMeters < crustThicknessMeters) {
+            return rawLithosphereThicknessMeters > 0.0
+                       ? std::clamp(crustFlowDepthMeters / rawLithosphereThicknessMeters, 0.0, 1.0)
+                       : 1.0;
+        }
+        return std::clamp(crustFlowDepthMeters / crustThicknessMeters, 0.0, 1.0);
+    }();
+    const double crustFlowTemperatureKelvin =
+        skinTemperatureKelvin + depthFraction * (interiorCrustTemperatureKelvin - skinTemperatureKelvin);
     const double crustFlowPressurePascals = hostDensity * gravityMetersPerSecondSquared * crustFlowDepthMeters;
-    const double fluidMobility = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
+        columns.lithosphereThicknessMeters[cellIndex]);
+    const double fluidMobility = rheology::smoothMeltMobilityFactor(surfaceAccessibleLiquidFraction);
     const double crustViscosityPascalSeconds = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
         bulk.felsicMassFraction, bulk.ironMassFraction, crustFlowPressurePascals, crustFlowTemperatureKelvin,
         phase.solidusTemperatureKelvin, phase.liquidusTemperatureKelvin, fluidMobility);

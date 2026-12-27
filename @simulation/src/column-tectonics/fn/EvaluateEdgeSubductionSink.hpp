@@ -115,7 +115,8 @@ namespace derivean::simulation::columnTectonics::detail {
     const double baseSubductableVeneerFelsicMass =
         subductedArea * subductingFelsicMeters * felsicDensity * oceanicGuard;
     const double overridingBackstopWeight = math::evaluateSmoothStep(
-        subductableOceanicVeneerThicknessLimitMeters, 10'000.0, columns.felsicThicknessMeters[overridingCell]);
+        subductableOceanicVeneerThicknessLimitMeters, fullContinentalBackstopOffscrapeFelsicThicknessMeters,
+        columns.felsicThicknessMeters[overridingCell]);
     const double channelSubductionShare = subductingFelsicMeters > 0.0
                                               ? (subductionChannelSedimentCapacityMeters /
                                                  (subductingFelsicMeters + subductionChannelSedimentCapacityMeters))
