@@ -54,13 +54,11 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
                                              ThermalEvolutionContext& context, core::WorkQueue* workQueue,
                                              columnClimate::StepClimateTransferCache* stepClimateCache) {
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t edgeCount = columns.edgeCount();
     const auto oceanSignature =
         columnClimate::computeActiveOceanMaskSignature(columns, context.currentMeanSurfaceTemperatureKelvin);
     const double currentSurfacePressure = columns.atmosphere.surfacePressurePascals;
-    const bool canReuseWind =
-        columnClimate::canReuseCachedSurfaceWind(stepClimateCache, cellCount, edgeCount, oceanSignature,
-                                                 context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
+    const bool canReuseWind = columnClimate::canReuseCachedSurfaceWind(
+        stepClimateCache, columns, oceanSignature, context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
 
     if (canReuseWind) {
         context.surfaceWindField = stepClimateCache->surfaceWindField;
@@ -68,7 +66,7 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
         context.surfaceWindField =
             columnClimate::evaluateTwoDimensionalSurfaceWind(columns, evaluationSeconds, workQueue, true);
         if (stepClimateCache != nullptr) {
-            columnClimate::recordCachedSurfaceWind(*stepClimateCache, context.surfaceWindField, oceanSignature,
+            columnClimate::recordCachedSurfaceWind(*stepClimateCache, columns, context.surfaceWindField, oceanSignature,
                                                    context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
         }
     }

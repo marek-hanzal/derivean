@@ -19,6 +19,8 @@ namespace derivean::simulation::columnClimate {
 
 inline constexpr double stepClimateCacheTemperatureToleranceKelvin = 2.0;
 inline constexpr double stepClimateCacheRelativePressureTolerance = 0.02;
+inline constexpr double stepClimateCacheElevationToleranceMeters = 100.0;
+inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSquareMeter = 0.05;
 
 [[nodiscard]] inline bool isStepClimateTemperatureWithinTolerance(double currentTemperatureKelvin,
                                                                   double cachedTemperatureKelvin) noexcept {
@@ -117,13 +119,20 @@ inline constexpr double stepClimateCacheRelativePressureTolerance = 0.02;
 }
 
 [[nodiscard]] inline bool canReuseCachedSurfaceWind(const StepClimateTransferCache* stepClimateCache,
-                                                    std::uint32_t cellCount, std::size_t edgeCount,
+                                                    const planetColumns::PlanetColumns& columns,
                                                     const ActiveOceanMaskSignature& currentSignature,
                                                     double currentMeanSurfaceTemperatureKelvin,
                                                     double currentSurfacePressurePascals) noexcept {
-    if (stepClimateCache == nullptr || !stepClimateCache->hasSurfaceWindField ||
-        stepClimateCache->surfaceWindField.windSpeedTenMetersPerSecond.size() != cellCount ||
-        stepClimateCache->surfaceWindField.atmosphericEdgeFluxCubicMetersPerSecond.size() != edgeCount) {
+    if (stepClimateCache == nullptr || !columns.grid || !stepClimateCache->hasSurfaceWindField) {
+        return false;
+    }
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+    if (stepClimateCache->surfaceWindField.windSpeedTenMetersPerSecond.size() != cellCount ||
+        stepClimateCache->surfaceWindField.atmosphericEdgeFluxCubicMetersPerSecond.size() != edgeCount ||
+        stepClimateCache->windElevationMeters.size() != cellCount ||
+        stepClimateCache->windVegetationCarbonMassKilograms.size() != cellCount ||
+        stepClimateCache->windBiosphereEnabled != columns.parameters.enableBiosphere) {
         return false;
     }
     const std::uint32_t cachedActiveOceanCount = stepClimateCache->windOceanSignature.activeCellCount;
@@ -134,11 +143,33 @@ inline constexpr double stepClimateCacheRelativePressureTolerance = 0.02;
     const bool openOceanMatches =
         (currentSignature.openOceanCellCount == stepClimateCache->windOceanSignature.openOceanCellCount) &&
         (currentSignature.openOceanMaskHash == stepClimateCache->windOceanSignature.openOceanMaskHash);
-    return oceanCoverageMatches && openOceanMatches &&
-           isStepClimatePressureWithinTolerance(currentSurfacePressurePascals,
-                                                stepClimateCache->windSurfacePressurePascals) &&
-           isStepClimateTemperatureWithinTolerance(currentMeanSurfaceTemperatureKelvin,
-                                                   stepClimateCache->windMeanSurfaceTemperatureKelvin);
+    if (!oceanCoverageMatches || !openOceanMatches ||
+        !isStepClimatePressureWithinTolerance(currentSurfacePressurePascals,
+                                              stepClimateCache->windSurfacePressurePascals) ||
+        !isStepClimateTemperatureWithinTolerance(currentMeanSurfaceTemperatureKelvin,
+                                                 stepClimateCache->windMeanSurfaceTemperatureKelvin)) {
+        return false;
+    }
+    const auto& grid = *columns.grid;
+    const double* cachedElevation = stepClimateCache->windElevationMeters.data();
+    const double* cachedVegetationMass = stepClimateCache->windVegetationCarbonMassKilograms.data();
+    const bool biosphereEnabled = columns.parameters.enableBiosphere;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (std::abs(columns.elevationMeters[cellIndex] - cachedElevation[cellIndex]) >
+            stepClimateCacheElevationToleranceMeters) {
+            return false;
+        }
+        if (biosphereEnabled) {
+            const double maximumVegetationMassDelta =
+                stepClimateCacheVegetationDensityToleranceKilogramsPerSquareMeter *
+                std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+            if (std::abs(columns.vegetationCarbonMassKilograms[cellIndex] - cachedVegetationMass[cellIndex]) >
+                maximumVegetationMassDelta) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] inline bool canReuseCachedOceanCirculation(const StepClimateTransferCache* stepClimateCache,
@@ -160,10 +191,15 @@ inline constexpr double stepClimateCacheRelativePressureTolerance = 0.02;
 }
 
 inline void recordCachedSurfaceWind(StepClimateTransferCache& stepClimateCache,
+                                    const planetColumns::PlanetColumns& columns,
                                     const TwoDimensionalSurfaceWindField& windField,
                                     const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
                                     double surfacePressurePascals) {
     stepClimateCache.surfaceWindField = windField;
+    stepClimateCache.windElevationMeters.assign(columns.elevationMeters.begin(), columns.elevationMeters.end());
+    stepClimateCache.windVegetationCarbonMassKilograms.assign(columns.vegetationCarbonMassKilograms.begin(),
+                                                              columns.vegetationCarbonMassKilograms.end());
+    stepClimateCache.windBiosphereEnabled = columns.parameters.enableBiosphere;
     stepClimateCache.windMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
     stepClimateCache.windSurfacePressurePascals = surfacePressurePascals;
     stepClimateCache.windOceanSignature = oceanSignature;

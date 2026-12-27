@@ -16,6 +16,8 @@ struct StepClimateTransferCache {
     TwoDimensionalSurfaceWindField surfaceWindField{};
     PlanetaryOceanCirculationField oceanCirculationField{};
     std::vector<double> normalizedPrecipitationWeights{};
+    std::vector<double> windElevationMeters{};
+    std::vector<double> windVegetationCarbonMassKilograms{};
     ActiveOceanMaskSignature windOceanSignature{};
     ActiveOceanMaskSignature oceanSignature{};
     double windMeanSurfaceTemperatureKelvin = 0.0;
@@ -26,6 +28,7 @@ struct StepClimateTransferCache {
     std::uint64_t oceanWindGeneration = 0U;
     std::uint32_t precipitationSubBoilingCellCount = 0U;
     std::uint64_t precipitationSubBoilingMaskHash = 0U;
+    bool windBiosphereEnabled = false;
     bool hasSurfaceWindField = false;
     bool hasOceanCirculationField = false;
     bool hasNormalizedPrecipitationWeights = false;

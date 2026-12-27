@@ -2,6 +2,7 @@
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
@@ -15,8 +16,28 @@ class WorkQueue;
 
 namespace derivean::simulation::planetColumns {
 
-// Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic elevation (zero solid-angle mean).
+// Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic elevation (zero solid-angle mean), explicitly
+// resetting flexuralDeflectionMeters to 0.0 (use for t = 0 initialization or immediately before evolveColumnFlexure).
 void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+
+// Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic equilibrium elevation while preserving active
+// flexuralDeflectionMeters intact on top of the zero-mean unflexed equilibrium surface.
+void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+
+// Recomputes basaltThicknessMeters and felsicThicknessMeters from current crustal masses without disturbing committed
+// elevationMeters or flexuralDeflectionMeters.
+void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+
+// Refreshes crustal thicknesses and bedrock elevation through an optional caller-supplied hook (e.g. quasi-static
+// asthenospheric relaxation during short substeps), defaulting to flexure-preserving Airy + Pratt isostasy.
+inline void invokeBedrockElevationRefresh(PlanetColumns& columns, core::WorkQueue* workQueue,
+                                          const BedrockElevationRefreshHook* refreshHook = nullptr) noexcept {
+    if (refreshHook != nullptr && refreshHook->refreshFunction != nullptr) {
+        refreshHook->refreshFunction(columns, workQueue, refreshHook->context);
+    } else {
+        refreshColumnIsostasyPreservingFlexure(columns, workQueue);
+    }
+}
 
 // Unit-agnostic C-infinity smooth softplus excess above a threshold:
 //   softplus(x, s) = s * log(1 + exp(x / s)) with x = value - threshold and s = transitionScale,

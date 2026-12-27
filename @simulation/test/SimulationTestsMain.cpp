@@ -42,6 +42,8 @@ int runMaterialPropertiesTests();
 int runOceanWaveGpuFieldCoreTests();
 int runOceanWindWaveCoreTests();
 int runOceanWindWaveIntegrationTests();
+int runOperatorSplittingAndFlexureLifecycleCoreTests();
+int runOperatorSplittingAndFlexureLifecycleIntegrationTests();
 int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
 int runPlanetColumnsSecularTests();
@@ -105,6 +107,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "oceanWaveGpuField", .core = runOceanWaveGpuFieldCoreTests},
     {.name = "oceanWindWaves", .core = runOceanWindWaveCoreTests, .integration = runOceanWindWaveIntegrationTests},
+    {.name = "operatorSplittingAndFlexureLifecycle",
+     .core = runOperatorSplittingAndFlexureLifecycleCoreTests,
+     .integration = runOperatorSplittingAndFlexureLifecycleIntegrationTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},

@@ -6,6 +6,7 @@
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
@@ -13,6 +14,24 @@
 #include <utility>
 
 namespace derivean::simulation::planetEvolution::detail {
+namespace {
+
+struct QuasiStaticBedrockRefreshContext {
+    const QuasiStaticBedrockSnapshot* snapshot = nullptr;
+    double retentionFactor = 0.0;
+};
+
+void refreshBedrockElevationFromQuasiStaticContext(planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue,
+                                                   const void* rawContext) {
+    const auto* context = static_cast<const QuasiStaticBedrockRefreshContext*>(rawContext);
+    if (context != nullptr && context->snapshot != nullptr) {
+        refreshQuasiStaticBedrockElevation(columns, *context->snapshot, context->retentionFactor, workQueue);
+    } else {
+        planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
+    }
+}
+
+} // namespace
 
 std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
@@ -21,10 +40,27 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     const QuasiStaticBedrockSnapshot* quasiStaticBedrock, double quasiStaticBedrockRetentionFactor) {
     SubstepSurfaceEvolutionOutput output{};
     const double halfSubstepSeaIceDurationSeconds = 0.5 * substepInterval.durationSeconds.toDouble();
+    const QuasiStaticBedrockRefreshContext quasiStaticRefreshContext{
+        .snapshot = quasiStaticBedrock,
+        .retentionFactor = quasiStaticBedrockRetentionFactor,
+    };
+    const planetColumns::BedrockElevationRefreshHook quasiStaticRefreshHook{
+        .refreshFunction = &refreshBedrockElevationFromQuasiStaticContext,
+        .context = &quasiStaticRefreshContext,
+    };
+    const planetColumns::BedrockElevationRefreshHook* activeBedrockRefreshHook =
+        quasiStaticBedrock != nullptr ? &quasiStaticRefreshHook : nullptr;
 
     // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
+    // Re-level existing spatial oceans onto post-tectonics, post-flexure topography first so ocean Bond albedo and
+    // spatial marine carbonate / biogenic reef placement strictly match the updated coastline.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
     if (hasActiveAtmospherePath(columns)) {
+        if (auto releveled =
+                columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation, inputs.workQueue);
+            !releveled) {
+            return std::unexpected("Column hydrosphere (pre-atmosphere): " + releveled.error());
+        }
         auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(columns, substepInterval, volcanicForcing,
                                                                        inputs.cancellation, inputs.workQueue);
         if (!atmosphereStep) {
@@ -32,12 +68,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
         }
         substepWeatheredCarbonDioxideMassKilograms = atmosphereStep->weatheredCarbonDioxideMassKilograms;
         accumulateAtmosphereSummary(resultInOut.atmosphere, *atmosphereStep);
-        if (quasiStaticBedrock != nullptr) {
-            refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, quasiStaticBedrockRetentionFactor,
-                                               inputs.workQueue);
-        } else {
-            planetColumns::computeColumnIsostasy(columns, inputs.workQueue);
-        }
+        planetColumns::invokeBedrockElevationRefresh(columns, inputs.workQueue, activeBedrockRefreshHook);
     }
 
     // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so condensed
@@ -77,7 +108,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     if (inputs.enableSurfaceErosion) {
         auto erosion = columnErosion::evolveColumnSurfaceErosion(columns, substepInterval, erosionClimateContext,
                                                                  inputs.cancellation, inputs.workQueue,
-                                                                 &output.erosionResurfacing);
+                                                                 &output.erosionResurfacing, activeBedrockRefreshHook);
         if (!erosion) {
             return std::unexpected("Column surface erosion: " + erosion.error());
         }
@@ -86,11 +117,11 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     }
 
     // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion reading fresh post-atmosphere &
-    // post-biosphere surface pressure, air density, albedo, ocean water state, and refreshed isostatic elevation.
+    // post-biosphere surface pressure, air density, albedo, ocean water state, and refreshed flexed elevation.
     double substepAeolianTransportedMassKilograms = 0.0;
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
-        auto aeolian =
-            columnAeolian::evolveColumnAeolian(columns, substepInterval, inputs.cancellation, inputs.workQueue);
+        auto aeolian = columnAeolian::evolveColumnAeolian(columns, substepInterval, inputs.cancellation,
+                                                          inputs.workQueue, activeBedrockRefreshHook);
         if (!aeolian) {
             return std::unexpected("Column aeolian: " + aeolian.error());
         }
@@ -103,9 +134,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
 
     output.surfaceTransportedCrustMassKilograms =
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
-    if (quasiStaticBedrock != nullptr && output.surfaceTransportedCrustMassKilograms > 0.0) {
-        refreshQuasiStaticBedrockElevation(columns, *quasiStaticBedrock, quasiStaticBedrockRetentionFactor,
-                                           inputs.workQueue);
+    if (output.surfaceTransportedCrustMassKilograms > 0.0) {
+        planetColumns::invokeBedrockElevationRefresh(columns, inputs.workQueue, activeBedrockRefreshHook);
     }
     return output;
 }

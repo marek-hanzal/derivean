@@ -18,10 +18,9 @@
 
 namespace derivean::simulation::columnAeolian {
 
-std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetColumns::PlanetColumns& columns,
-                                                                         const time::PhysicalInterval& interval,
-                                                                         std::stop_token cancellation,
-                                                                         core::WorkQueue* workQueue) {
+std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
+    core::WorkQueue* workQueue, const planetColumns::BedrockElevationRefreshHook* bedrockRefreshHook) {
     ColumnAeolianStepSummary summary{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column aeolian evolution requires initialized PlanetColumns");
@@ -128,7 +127,7 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
         ++executedSubsteps;
 
         detail::gatherAeolianCellTransfers(columns, cellChunkSize, workspace, workQueue);
-        planetColumns::computeColumnIsostasy(columns, workQueue);
+        planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
     }
 
     summary.transportSubsteps = executedSubsteps;

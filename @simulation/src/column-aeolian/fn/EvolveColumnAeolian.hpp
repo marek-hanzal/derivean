@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-aeolian/schema/ColumnAeolianStepSummary.hpp"
+#include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
@@ -23,6 +24,7 @@ namespace derivean::simulation::columnAeolian {
 // invariance.
 [[nodiscard]] std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation = {},
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr,
+    const planetColumns::BedrockElevationRefreshHook* bedrockRefreshHook = nullptr);
 
 } // namespace derivean::simulation::columnAeolian

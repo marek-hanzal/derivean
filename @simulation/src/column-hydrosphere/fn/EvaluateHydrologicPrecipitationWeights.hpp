@@ -56,4 +56,10 @@ void distributeAtmosphericPrecipitationMass(
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
     columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double stepDurationSeconds = 0.0);
 
+// Finalizes terrestrial cryosphere fields (equilibriumSnowIceFraction, equilibriumGlacierFraction, and
+// snowfallMassBalanceMetersPerSecond) on HydrosphereErosionClimateContext against post-routeBasinFillSpillMerge
+// columns.waterMassKilograms and post-sea-ice surfaceTemperatureKelvin.
+void finalizeHydrosphereTerrestrialCryosphereContext(const planetColumns::PlanetColumns& columns,
+                                                     HydrosphereErosionClimateContext& erosionClimateContextInOut);
+
 } // namespace derivean::simulation::columnHydrosphere::detail

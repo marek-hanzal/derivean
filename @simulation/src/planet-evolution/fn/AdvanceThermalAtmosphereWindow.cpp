@@ -3,6 +3,7 @@
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
@@ -48,6 +49,7 @@ std::expected<void, std::string> applyBolideEventSpan(planetColumns::PlanetColum
     if (!impacts) {
         return std::unexpected("Column impacts: " + impacts.error());
     }
+    planetColumns::refreshColumnCrustalThicknesses(columns, inputs.workQueue);
     accumulateImpactSummary(impactSummaryInOut, *impacts);
     newlyCreatedArrivalTimesInOut.insert(newlyCreatedArrivalTimesInOut.end(),
                                          batchNewlyCreated.arrivalTimesSeconds.begin(),

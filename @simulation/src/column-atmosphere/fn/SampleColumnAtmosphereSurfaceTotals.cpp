@@ -1,7 +1,11 @@
+// Cohesive deterministic global surface column summary pass (260 lines): accumulates compensated mass, energy,
+// temperature, weathering, and snow-aware bare Bond albedo totals with exact 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
+#include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -225,6 +229,20 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
         std::clamp(globalTotals.weightedLiquidFraction / summary.totalSolidAngle, 0.0, 1.0);
     const double totalInsolationSolidAngle = std::max(globalTotals.insolationSolidAngle, 1.0e-12);
     summary.meanBareBondAlbedo = std::clamp(globalTotals.weightedAlbedo / totalInsolationSolidAngle, 0.0, 0.9);
+    const bool atmosphereActive =
+        columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+    const bool hasCondensedSurfaceWater =
+        summary.totalSpatialSurfaceWaterMassKilograms > 0.0 ||
+        (atmosphereActive && columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0);
+    if (atmosphereActive && !columns.parameters.uniformInsolationControl && hasCondensedSurfaceWater) {
+        const auto latitudeFactors = columnThermal::detail::acquireNormalizedLatitudeInsolationFactors(grid);
+        thread_local std::vector<double> terrestrialSnowCoverFraction;
+        summary.meanBareBondAlbedo =
+            std::clamp(columnClimate::evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
+                           columns, *latitudeFactors, true, summary.totalSpatialSurfaceWaterMassKilograms,
+                           terrestrialSnowCoverFraction, workQueue, nullptr, summary.meanSurfaceTemperatureKelvin),
+                       0.0, 0.9);
+    }
     summary.meanSurfaceThermalEmissivity =
         std::clamp(globalTotals.weightedEmissivity / summary.totalSolidAngle, 0.1, 1.0);
     summary.meanBasalHeatFluxWattsPerSquareMeter = globalTotals.weightedBasalHeatFlux / summary.totalSolidAngle;

@@ -127,7 +127,7 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
         const auto windOceanSignature =
             columnClimate::computeActiveOceanMaskSignature(columns, surfaceWindField.meanSurfaceTemperatureKelvin);
-        columnClimate::recordCachedSurfaceWind(*stepClimateCache, surfaceWindField, windOceanSignature,
+        columnClimate::recordCachedSurfaceWind(*stepClimateCache, columns, surfaceWindField, windOceanSignature,
                                                surfaceWindField.meanSurfaceTemperatureKelvin,
                                                columns.atmosphere.surfacePressurePascals);
     }

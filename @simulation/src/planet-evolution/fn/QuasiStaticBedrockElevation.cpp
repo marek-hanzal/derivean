@@ -98,12 +98,13 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double retention = std::clamp(priorBaselineRetentionFactor, 0.0, 1.0);
-    planetColumns::computeColumnIsostasy(columns, workQueue);
     if (!(retention > 1.0e-12) || !snapshot.captured || snapshot.unloadedBedrockElevationMeters.size() != cellCount ||
         snapshot.crustalAiryContributionMeters.size() != cellCount ||
         snapshot.flexuralDeflectionMeters.size() != cellCount) {
+        planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
         return;
     }
+    planetColumns::computeColumnIsostasy(columns, workQueue);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);

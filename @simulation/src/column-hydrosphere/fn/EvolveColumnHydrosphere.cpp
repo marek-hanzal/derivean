@@ -9,6 +9,7 @@
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -212,6 +213,9 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     const ColumnSeaIceEvaluationResult seaIce =
         evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue, oceanBasalHeatFluxWattsPerSquareMeter,
                              effectiveSeaIceDurationSeconds);
+    if (erosionClimateOut != nullptr && erosionClimateOut->valid) {
+        detail::finalizeHydrosphereTerrestrialCryosphereContext(columns, *erosionClimateOut);
+    }
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
         const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
         columnAtmosphere::refreshRadiativeAtmosphereState(

@@ -31,4 +31,12 @@ namespace derivean::simulation::columnHydrosphere {
     std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr,
     columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double seaIceDurationOverrideSeconds = -1.0);
 
+// Hydrostatically re-levels existing spatial surface water across sub-boiling basins onto fresh post-tectonics and
+// post-flexure topography (conserving 100% of spatial water mass, preserving flexuralDeflectionMeters, and clamping
+// stranded sea ice on newly emerged or shallowed columns with exact fusion latent heat closure) without running the
+// 2D atmospheric weather cycle or Stefan/Hibler sea-ice time integration.
+[[nodiscard]] std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::PlanetColumns& columns,
+                                                                               std::stop_token cancellation = {},
+                                                                               core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::columnHydrosphere

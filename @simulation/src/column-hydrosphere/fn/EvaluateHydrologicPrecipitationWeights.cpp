@@ -3,7 +3,6 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
-#include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -157,19 +156,6 @@ void distributeAtmosphericPrecipitationMass(
                                                         : (area / totalSubBoilingArea);
             const double grossRate = (recycledSteadyGrossVolumeRate * share) / area;
             erosionClimateOut->grossPrecipitationMetersPerSecond[cellIndex] = grossRate;
-            const bool subaerialSolidLand =
-                !(columns.waterMassKilograms[cellIndex] > 0.0) &&
-                columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
-            if (subaerialSolidLand) {
-                const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
-                const double potentialRate = potentialEvaporationMetersPerSecond[cellIndex];
-                const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
-                    surfaceTemperature, grossRate, potentialRate);
-                erosionClimateOut->equilibriumSnowIceFraction[cellIndex] = cryosphere.equilibriumSnowIceFraction;
-                erosionClimateOut->equilibriumGlacierFraction[cellIndex] = cryosphere.equilibriumGlacierFraction;
-                erosionClimateOut->snowfallMassBalanceMetersPerSecond[cellIndex] =
-                    cryosphere.netSnowfallMassBalanceMetersPerSecond;
-            }
         }
         erosionClimateOut->valid = true;
     }

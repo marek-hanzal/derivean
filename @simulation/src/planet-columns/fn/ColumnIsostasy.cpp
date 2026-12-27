@@ -12,12 +12,14 @@
 #include <vector>
 
 namespace derivean::simulation::planetColumns {
+namespace {
 
 // Exact Airy + Pratt local isostatic balance down to common compensation depth Z_c = isostaticCompensationDepthMeters
 // (Turcotte & Schubert 2014 Ch. 2 & Ch. 4; Jordan 1978; Schutt & Lesher 2006).
 // Intentional simplification: local Airy-Pratt column compensation replaces full 2D flexural plate bending
 // (D * nabla^4 w), which is exact at wavelengths >> flexural wavelength (~200-400 km, i.e. L5 column scale).
-void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* workQueue,
+                                   bool preserveFlexuralDeflection) noexcept {
     if (!columns.grid) {
         return;
     }
@@ -25,7 +27,11 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
     const std::uint32_t count = grid.totalCellCount;
     columns.basaltThicknessMeters.resize(count, 0.0);
     columns.felsicThicknessMeters.resize(count, 0.0);
-    columns.flexuralDeflectionMeters.assign(count, 0.0);
+    if (preserveFlexuralDeflection) {
+        columns.flexuralDeflectionMeters.resize(count, 0.0);
+    } else {
+        columns.flexuralDeflectionMeters.assign(count, 0.0);
+    }
     columns.elevationMeters.resize(count, 0.0);
     if (count == 0U) {
         return;
@@ -160,9 +166,56 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
     dispatchDeterministicChunks(count, chunkSize, workQueue,
                                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                                     for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                                        columns.elevationMeters[columnIndex] -= meanElevationMeters;
+                                        if (preserveFlexuralDeflection) {
+                                            columns.elevationMeters[columnIndex] =
+                                                (columns.elevationMeters[columnIndex] - meanElevationMeters) +
+                                                columns.flexuralDeflectionMeters[columnIndex];
+                                        } else {
+                                            columns.elevationMeters[columnIndex] -= meanElevationMeters;
+                                        }
                                     }
                                 });
+}
+
+} // namespace
+
+void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+    computeColumnIsostasyInternal(columns, workQueue, false);
+}
+
+void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+    computeColumnIsostasyInternal(columns, workQueue, true);
+}
+
+void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+    if (!columns.grid) {
+        return;
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t count = grid.totalCellCount;
+    columns.basaltThicknessMeters.resize(count, 0.0);
+    columns.felsicThicknessMeters.resize(count, 0.0);
+    if (count == 0U) {
+        return;
+    }
+    constexpr double inverseBasaltDensity = 1.0 / referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double inverseFelsicDensity = 1.0 / referenceFelsicDensityKilogramsPerCubicMeter;
+    const std::size_t chunkSize = chooseDeterministicColumnChunkSize(count);
+    const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == count;
+    const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
+    dispatchDeterministicChunks(
+        count, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                const double inverseArea = hasInverseAreas ? inverseAreas[columnIndex]
+                                                           : (grid.cellAreasSquareMeters[columnIndex] > 0.0
+                                                                  ? (1.0 / grid.cellAreasSquareMeters[columnIndex])
+                                                                  : 0.0);
+                columns.basaltThicknessMeters[columnIndex] =
+                    columns.basaltMassKilograms[columnIndex] * inverseArea * inverseBasaltDensity;
+                columns.felsicThicknessMeters[columnIndex] =
+                    columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
+            }
+        });
 }
 
 } // namespace derivean::simulation::planetColumns

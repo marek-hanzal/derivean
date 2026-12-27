@@ -55,7 +55,8 @@ void accumulateSurfaceResurfacingFromWorkspace(const world::voronoiSphere::Voron
 std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
     const columnHydrosphere::HydrosphereErosionClimateContext& climateContext, std::stop_token cancellation,
-    core::WorkQueue* workQueue, ColumnErosionSurfaceResurfacingOutput* surfaceResurfacingOut) {
+    core::WorkQueue* workQueue, ColumnErosionSurfaceResurfacingOutput* surfaceResurfacingOut,
+    const planetColumns::BedrockElevationRefreshHook* bedrockRefreshHook) {
     ColumnErosionStepSummary summary{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column surface erosion requires initialized PlanetColumns");
@@ -110,7 +111,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
                 accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
                                                           *surfaceResurfacingOut);
             }
-            planetColumns::computeColumnIsostasy(columns, workQueue);
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
         }
 
         if (cancellation.stop_requested()) {
@@ -127,7 +128,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
                 accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
                                                           *surfaceResurfacingOut);
             }
-            planetColumns::computeColumnIsostasy(columns, workQueue);
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
         }
     }
 
@@ -142,7 +143,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         summary.bioturbationTransportedSoilMassKilograms = bioturbation.transportedSoilMassKilograms;
         summary.activeBioturbationEdgeCount = bioturbation.activeEdgeCount;
         if (bioturbation.transportedSoilMassKilograms > 0.0) {
-            planetColumns::computeColumnIsostasy(columns, workQueue);
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
         }
     }
 
@@ -167,7 +168,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
                 accumulateSurfaceResurfacingFromWorkspace(grid, cellChunkSize, workspace, workQueue,
                                                           *surfaceResurfacingOut);
             }
-            planetColumns::computeColumnIsostasy(columns, workQueue);
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
         }
     }
 
