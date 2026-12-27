@@ -35,6 +35,10 @@ namespace derivean::engine::surfaceSession {
         (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
             : 0.0;
+    readings.surfaceLiquidMassFraction =
+        std::isfinite(surfaceSample.liquidMassFraction)
+            ? std::clamp(static_cast<double>(surfaceSample.liquidMassFraction), 0.0, 1.0)
+            : 0.0;
     const auto& ocean = surfaceSample.oceanSurfaceDecomposition;
     const bool hasLocalWater =
         ocean.hasWater && std::isfinite(ocean.effectiveWaterDepthMeters) && ocean.effectiveWaterDepthMeters > 0.0;

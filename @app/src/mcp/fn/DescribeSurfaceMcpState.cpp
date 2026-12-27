@@ -59,6 +59,7 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
                                      moon.directionUnit.coordinateZ};
         data["localElapsedSeconds"] = surface.localElapsedSeconds;
         data["surfaceSkinTemperatureKelvin"] = surface.surfaceSkinTemperatureKelvin;
+        data["surfaceLiquidMassFraction"] = surface.surfaceLiquidMassFraction;
         data["surfaceWaterDepthMeters"] = surface.surfaceWaterDepthMeters;
         data["surfaceSeaIceFraction"] = surface.surfaceSeaIceFraction;
         data["hasActiveSurfaceFlow"] = surface.hasActiveSurfaceFlow;

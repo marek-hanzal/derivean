@@ -2,6 +2,7 @@
 
 #include "column-tectonics/fn/EvaluateColumnDeformationField.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -137,7 +138,7 @@ struct BrittleFaultZoneSummary {
     }
     double totalLiquidFractionSum = 0.0;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        totalLiquidFractionSum += std::clamp(readColumnDouble(columns.surfaceLiquidFraction, columnIndex), 0.0, 1.0);
+        totalLiquidFractionSum += surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(columns, columnIndex);
     }
     const bool allowLocalizedVents =
         (totalLiquidFractionSum / static_cast<double>(count)) < maximumGlobalMoltenFractionForLocalizedVents;
@@ -147,8 +148,7 @@ struct BrittleFaultZoneSummary {
         const double felsicMeters =
             std::max(0.0, readColumnDouble(columns.felsicVolcanicEdificeThicknessMeters, columnIndex));
         const double totalEdificeMeters = maficMeters + felsicMeters;
-        const double liquidFraction =
-            std::clamp(readColumnDouble(columns.surfaceLiquidFraction, columnIndex), 0.0, 1.0);
+        const double liquidFraction = surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(columns, columnIndex);
         const double surfaceTemperatureKelvin = readColumnDouble(columns.surfaceTemperatureKelvin, columnIndex);
         const double heatFluxWattsPerSquareMeter =
             std::max(0.0, readColumnDouble(columns.surfaceHeatFluxWattsPerSquareMeter, columnIndex));
@@ -189,8 +189,7 @@ struct BrittleFaultZoneSummary {
     const auto& grid = *columns.grid;
     const auto deformation = simulation::columnTectonics::evaluateColumnDeformationField(columns);
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        const double liquidFraction =
-            std::clamp(readColumnDouble(columns.surfaceLiquidFraction, columnIndex), 0.0, 1.0);
+        const double liquidFraction = surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(columns, columnIndex);
         const double surfaceTemperatureKelvin = readColumnDouble(columns.surfaceTemperatureKelvin, columnIndex);
         if (liquidFraction >= faultMoltenLiquidFractionCeiling ||
             surfaceTemperatureKelvin >= faultMoltenTemperatureCeilingKelvin) {

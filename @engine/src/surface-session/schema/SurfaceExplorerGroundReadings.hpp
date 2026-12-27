@@ -6,6 +6,7 @@ namespace derivean::engine::surfaceSession {
 struct SurfaceExplorerGroundReadings {
     double groundElevationMeters = 0.0;
     double surfaceSkinTemperatureKelvin = 0.0;
+    double surfaceLiquidMassFraction = 0.0;
     double surfaceWaterDepthMeters = 0.0;
     double surfaceSeaIceFraction = 0.0;
 };

@@ -4,6 +4,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -39,8 +40,9 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
                                                                                    bulkCrust.ironMassFraction);
     const double areaSquareMeters =
         std::clamp(columns->grid->cellAreasSquareMeters[columnIndex], 1.0, maximumFissureMeltCatchmentAreaSquareMeters);
-    const double liquidFraction =
-        bulkCrust.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
+    const double liquidFraction = bulkCrust.totalMassKilograms > 0.0
+                                      ? surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex)
+                                      : 0.0;
     const double crustTemperatureKelvin = columns->crustTemperatureKelvin[columnIndex];
     const double felsicSilicateFraction = bulkCrust.felsicSilicateFraction;
     const double ironMassFraction = std::clamp(bulkCrust.ironMassFraction, 0.0, 1.0);

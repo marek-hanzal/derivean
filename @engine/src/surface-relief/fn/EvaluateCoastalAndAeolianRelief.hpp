@@ -27,6 +27,7 @@ struct CoastalAndAeolianReliefQuery {
     double significantWaveHeightMeters = 0.0;
     double wetDomainWeight = 1.0;
     double surfaceTemperatureKelvin = 288.0;
+    double lithosphereThicknessMeters = 0.0;
     double liquidMassFraction = 0.0;
     double snowIceCover = 0.0;
     double windEastMetersPerSecond = 0.0;

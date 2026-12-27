@@ -2,6 +2,7 @@
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "surface-relief/fn/InternalAeolianDunePhasor.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
@@ -187,11 +188,14 @@ CoastalAndAeolianLandformSample evaluateCoastalAndAeolianRelief(const CoastalAnd
                                (!query.hasNearbyWater || relativeElevation > aeolianSubaerialRamp.lowerEdge) &&
                                snowCover < aeolianSnowSuppressionRamp.upperEdge && (dunesPossible || yardangsPossible);
     if ((!coastalActive && !aeolianActive) || !std::isfinite(relativeElevation) ||
-        !std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.liquidMassFraction)) {
+        !std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.lithosphereThicknessMeters) ||
+        !std::isfinite(query.liquidMassFraction)) {
         return sample;
     }
+    const double effectiveLiquidFraction = evaluateEffectiveSurfaceLiquidFraction(
+        query.surfaceTemperatureKelvin, query.lithosphereThicknessMeters, query.liquidMassFraction);
     const double solidCrustWeight = (1.0 - quinticStep(moltenTemperatureRamp, query.surfaceTemperatureKelvin)) *
-                                    (1.0 - quinticStep(moltenLiquidFractionRamp, query.liquidMassFraction));
+                                    (1.0 - quinticStep(moltenLiquidFractionRamp, effectiveLiquidFraction));
     if (!(solidCrustWeight > 0.0)) {
         return sample;
     }

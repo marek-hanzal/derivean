@@ -4,6 +4,7 @@
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -29,18 +30,23 @@ namespace derivean::engine::regionalLandscape::detail {
     return std::isfinite(value) ? value : fallbackValue;
 }
 
-[[nodiscard]] inline double interpolateOptionalFloatOrDouble(
-    std::span<const float> floatSpan, const std::vector<double>& fallbackDoubleVector,
+[[nodiscard]] inline double interpolateSurfaceAccessibleLiquidFraction(
+    std::span<const float> cellLiquidMassFractions, const simulation::planetColumns::PlanetColumns& columns,
     const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights) noexcept {
-    if (vertexCellIndices[0U] < floatSpan.size() && vertexCellIndices[1U] < floatSpan.size() &&
-        vertexCellIndices[2U] < floatSpan.size()) {
-        const double value = barycentricWeights[0U] * static_cast<double>(floatSpan[vertexCellIndices[0U]]) +
-                             barycentricWeights[1U] * static_cast<double>(floatSpan[vertexCellIndices[1U]]) +
-                             barycentricWeights[2U] * static_cast<double>(floatSpan[vertexCellIndices[2U]]);
-        return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
+    const bool hasCellBuffer = vertexCellIndices[0U] < cellLiquidMassFractions.size() &&
+                               vertexCellIndices[1U] < cellLiquidMassFractions.size() &&
+                               vertexCellIndices[2U] < cellLiquidMassFractions.size();
+    double weightedSum = 0.0;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 3U; ++cornerIndex) {
+        const std::uint32_t cellIndex = vertexCellIndices[cornerIndex];
+        const double rawLiquidFraction =
+            hasCellBuffer
+                ? static_cast<double>(cellLiquidMassFractions[cellIndex])
+                : (cellIndex < columns.surfaceLiquidFraction.size() ? columns.surfaceLiquidFraction[cellIndex] : 0.0);
+        weightedSum += barycentricWeights[cornerIndex] * surfaceExplorer::evaluateColumnEffectiveSurfaceLiquidFraction(
+                                                             columns, cellIndex, rawLiquidFraction);
     }
-    return std::clamp(interpolateColumnDouble(fallbackDoubleVector, vertexCellIndices, barycentricWeights, 0.0), 0.0,
-                      1.0);
+    return std::isfinite(weightedSum) ? std::clamp(weightedSum, 0.0, 1.0) : 0.0;
 }
 
 // Fast 9x9 probe (< 0.02 ms) skipping deep abyssal ocean (> 600 m below water surface) and molten magma ocean tiles.
@@ -72,9 +78,8 @@ namespace derivean::engine::regionalLandscape::detail {
                 grid, core::Vector3Double{unitDirection.x, unitDirection.y, unitDirection.z}, hintTriangleIndex, false);
             const double temperatureKelvin = interpolateColumnDouble(
                 columns.surfaceTemperatureKelvin, location.vertexCellIndices, location.barycentricWeights, 288.0);
-            const double liquidFraction =
-                interpolateOptionalFloatOrDouble(context.cellLiquidMassFractions, columns.surfaceLiquidFraction,
-                                                 location.vertexCellIndices, location.barycentricWeights);
+            const double liquidFraction = interpolateSurfaceAccessibleLiquidFraction(
+                context.cellLiquidMassFractions, columns, location.vertexCellIndices, location.barycentricWeights);
             if (temperatureKelvin >= moltenTemperatureUpperKelvin || liquidFraction >= moltenLiquidUpperFraction) {
                 continue;
             }

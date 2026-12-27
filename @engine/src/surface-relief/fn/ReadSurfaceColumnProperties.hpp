@@ -4,6 +4,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -71,7 +72,7 @@ struct SurfaceColumnProperties {
     properties.densityKilogramsPerCubicMeter = bulk.bulkDensityKilogramsPerCubicMeter;
     properties.ironFraction = ironFraction;
     properties.liquidFraction =
-        bulk.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
+        bulk.totalMassKilograms > 0.0 ? readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex) : 0.0;
     properties.gravityMetersPerSecondSquared = columns->parameters.surfaceGravityMetersPerSecondSquared;
     properties.matteAlbedoRgb =
         computeCrustalMatteSurfaceAlbedoRgb(basaltAlbedo, felsicAlbedo, felsicFraction, ironFraction);

@@ -15,24 +15,26 @@ void populateLocatedMoltenSurfaceFields(const PlanetarySurfaceRelief& relief,
                                         const std::array<std::uint32_t, 3U>& vertices,
                                         const std::array<double, 3U>& weights,
                                         LocatedPlanetaryDelaunayTriangle& located) noexcept {
-    if (!relief.hasAuthoritativeMoltenSurface) {
-        return;
-    }
     const std::uint32_t firstVertexIndex = vertices[0U];
     const std::uint32_t secondVertexIndex = vertices[1U];
     const std::uint32_t thirdVertexIndex = vertices[2U];
     const double firstWeight = weights[0U];
     const double secondWeight = weights[1U];
     const double thirdWeight = weights[2U];
+    if (relief.cellLiquidMassFractions.size() == relief.cellElevationsMeters.size()) {
+        located.liquidMassFraction = static_cast<float>(
+            std::clamp(firstWeight * static_cast<double>(relief.cellLiquidMassFractions[firstVertexIndex]) +
+                           secondWeight * static_cast<double>(relief.cellLiquidMassFractions[secondVertexIndex]) +
+                           thirdWeight * static_cast<double>(relief.cellLiquidMassFractions[thirdVertexIndex]),
+                       0.0, 1.0));
+    }
+    if (!relief.hasAuthoritativeMoltenSurface) {
+        return;
+    }
     located.mobileFluidDepthMeters =
         static_cast<float>(firstWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[firstVertexIndex]) +
                            secondWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[secondVertexIndex]) +
                            thirdWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[thirdVertexIndex]));
-    located.liquidMassFraction = static_cast<float>(
-        std::clamp(firstWeight * static_cast<double>(relief.cellLiquidMassFractions[firstVertexIndex]) +
-                       secondWeight * static_cast<double>(relief.cellLiquidMassFractions[secondVertexIndex]) +
-                       thirdWeight * static_cast<double>(relief.cellLiquidMassFractions[thirdVertexIndex]),
-                   0.0, 1.0));
     located.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[firstVertexIndex] != 0U ||
                                    relief.cellHasNearbyMoltenFluid[secondVertexIndex] != 0U ||
                                    relief.cellHasNearbyMoltenFluid[thirdVertexIndex] != 0U;

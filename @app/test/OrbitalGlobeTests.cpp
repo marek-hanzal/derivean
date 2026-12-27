@@ -1,4 +1,4 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (1034 lines): verifies daylight/flat inspection,
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (1036 lines): verifies daylight/flat inspection,
 // volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, all 20 layers + 5 vectors,
 // Milestone 2 equiangular cubed-sphere LOD tile atlas convergence, transactional rollback, bake-worker invalidation,
 // adaptive Swisstopo contours on both 3D Globe and 2:1 Flat Map, and fast live-playback orbital map upgrade.
@@ -824,7 +824,9 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                             std::abs(static_cast<int>(firstRow[offset + 1]) - static_cast<int>(secondRow[offset + 1])) +
                             std::abs(static_cast<int>(firstRow[offset + 2]) - static_cast<int>(secondRow[offset + 2]));
                         maximumRgbDeltaOut = std::max(maximumRgbDeltaOut, deltaSum);
-                        if (deltaSum >= 12) {
+                        // Hermite-smoothed continental summits have subtle slope-gated Swisstopo contours (deltaSum
+                        // 8..21) while open ocean remains bit-exact 0.
+                        if (deltaSum >= 8) {
                             ++changedPixels;
                         }
                     }

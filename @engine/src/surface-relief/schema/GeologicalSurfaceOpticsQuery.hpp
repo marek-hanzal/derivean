@@ -17,6 +17,7 @@ struct GeologicalSurfaceOpticsQuery {
     double macroBaseElevationMeters = 0.0;
     double seaLevelElevationMeters = 0.0;
     double surfaceTemperatureKelvin = 288.0;
+    double lithosphereThicknessMeters = 0.0;
     double liquidMassFraction = 0.0;
     double filterWidthMeters = 0.25;
     double localSlopeMagnitudeOverride = -1.0;

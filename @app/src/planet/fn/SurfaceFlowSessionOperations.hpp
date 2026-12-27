@@ -40,6 +40,7 @@ inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, doub
         surface.relief.get(), surface.explorer, planetRadiusMeters);
     surface.groundElevationMeters = readings.groundElevationMeters;
     surface.surfaceSkinTemperatureKelvin = readings.surfaceSkinTemperatureKelvin;
+    surface.surfaceLiquidMassFraction = readings.surfaceLiquidMassFraction;
     surface.surfaceWaterDepthMeters = readings.surfaceWaterDepthMeters;
     surface.surfaceSeaIceFraction = readings.surfaceSeaIceFraction;
 }

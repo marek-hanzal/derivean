@@ -70,9 +70,12 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
                                                           ? frame.surface.surfaceSkinTemperatureKelvin
                                                           : frame.selection->temperatureKelvin;
+        const double displayedSurfaceLiquidFraction = frame.surface.relief != nullptr
+                                                          ? frame.surface.surfaceLiquidMassFraction
+                                                          : frame.selection->liquidMassFraction;
         materialSummary =
             std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
-                        frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
+                        frame.selection->ironMassFraction * 100.0, displayedSurfaceLiquidFraction * 100.0);
     }
     if (frame.surface.surfaceWaterDepthMeters >= 0.05) {
         materialSummary += std::format(" · {} water", formatDistance(frame.surface.surfaceWaterDepthMeters));

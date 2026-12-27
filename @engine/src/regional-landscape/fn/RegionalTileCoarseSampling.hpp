@@ -1,5 +1,5 @@
 // Cohesive regional-tile coarse macro sampling pass evaluating Airy uplift, runoff, intrusion/symmetry gates, and
-// cubic Hermite macro elevation on the 4x coarse grid (274 lines).
+// cubic Hermite macro elevation on the 4x coarse grid (273 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -148,9 +148,8 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                                                    location.barycentricWeights, radiusMeters);
             const double surfaceTemperatureKelvin = interpolateColumnDouble(
                 columns.surfaceTemperatureKelvin, location.vertexCellIndices, location.barycentricWeights, 288.0);
-            const double liquidFraction =
-                interpolateOptionalFloatOrDouble(context.cellLiquidMassFractions, columns.surfaceLiquidFraction,
-                                                 location.vertexCellIndices, location.barycentricWeights);
+            const double liquidFraction = interpolateSurfaceAccessibleLiquidFraction(
+                context.cellLiquidMassFractions, columns, location.vertexCellIndices, location.barycentricWeights);
             const double solidCrustMask =
                 (1.0 - regionalSmoothStep(moltenTemperatureLowerKelvin, moltenTemperatureUpperKelvin,
                                           surfaceTemperatureKelvin)) *

@@ -10,6 +10,7 @@
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/HydrousMaterialEquationOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -38,9 +39,11 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     const auto surfaceProperties = surfaceExplorer::readSurfaceColumnProperties(planetSnapshot, columnIndex);
     const auto bulkCrust = simulation::planetColumns::computeColumnCrustBulkProperties(*columns, columnIndex);
     const double crustThicknessMeters = std::max(1.0, bulkCrust.totalThicknessMeters);
-    const double bulkLiquidMassFraction =
-        bulkCrust.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
-    const double bulkLiquidMassKilograms = bulkCrust.totalMassKilograms * bulkLiquidMassFraction;
+    const double effectiveSurfaceLiquidFraction =
+        bulkCrust.totalMassKilograms > 0.0
+            ? surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex)
+            : 0.0;
+    const double surfaceLiquidMassKilograms = bulkCrust.totalMassKilograms * effectiveSurfaceLiquidFraction;
     const double felsicMassFraction = bulkCrust.felsicMassFraction;
     const double ironMassFraction = bulkCrust.ironMassFraction;
     const double basaltMassFraction = std::max(0.0, 1.0 - felsicMassFraction - ironMassFraction);
@@ -68,8 +71,8 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
         unfrozenLiquidWaterDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
     const double availableLiquidDepth = hasLiquidSurfaceWater
                                             ? availableWaterDepthMeters
-                                            : (bulkLiquidMassFraction > basalt.meltPercolationThreshold
-                                                   ? (bulkCrust.totalThicknessMeters * bulkLiquidMassFraction)
+                                            : (effectiveSurfaceLiquidFraction > basalt.meltPercolationThreshold
+                                                   ? (bulkCrust.totalThicknessMeters * effectiveSurfaceLiquidFraction)
                                                    : 0.0);
     const bool atmosphereActive = columns->parameters.enableAtmosphere &&
                                   std::isfinite(columns->atmosphere.surfacePressurePascals) &&
@@ -160,7 +163,7 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     columnData.pressurePascals = surfaceProperties.pressureGigapascals * 1.0e9;
     columnData.greenhouseBlanketingFactor = greenhouseBlanketingFactor;
     columnData.ironFraction = surfaceProperties.ironFraction;
-    columnData.liquidMassFraction = bulkLiquidMassFraction;
+    columnData.liquidMassFraction = effectiveSurfaceLiquidFraction;
     columnData.availableLiquidDepthMeters = availableLiquidDepth;
     columnData.shellThicknessMeters = crustThicknessMeters;
     columnData.gravityMetersPerSecondSquared = gravityMagnitude;
@@ -177,8 +180,8 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     auto& mixture = columnData.mixture;
     mixture.totalMassKilograms = bulkCrust.totalMassKilograms;
     mixture.totalVolumeCubicMeters = bulkCrust.totalVolumeCubicMeters;
-    mixture.liquidMassKilograms = bulkLiquidMassKilograms;
-    mixture.liquidVolumeCubicMeters = bulkCrust.totalVolumeCubicMeters * bulkLiquidMassFraction;
+    mixture.liquidMassKilograms = surfaceLiquidMassKilograms;
+    mixture.liquidVolumeCubicMeters = bulkCrust.totalVolumeCubicMeters * effectiveSurfaceLiquidFraction;
     mixture.densityKilogramsPerCubicMeter = bulkCrust.bulkDensityKilogramsPerCubicMeter;
     mixture.specificHeatCapacityJoulesPerKilogramKelvin = crustPhase.specificHeatJoulesPerKilogramKelvin;
     mixture.latentHeatOfFusionJoulesPerKilogram = crustPhase.latentHeatJoulesPerKilogram;

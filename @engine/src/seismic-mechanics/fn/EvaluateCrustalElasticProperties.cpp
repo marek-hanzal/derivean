@@ -3,6 +3,7 @@
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -106,8 +107,8 @@ LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planet
         cohesion = (1.0 - ironFraction) * silicateCohesion + ironFraction * iron.cohesionPascals;
         damage = std::clamp(columns->brittleDamage[surfaceCellIndex], 0.0, 1.0);
         strainRate = std::max(0.0, columns->strainRatePerSecond[surfaceCellIndex]);
-        isLiquid =
-            columns->surfaceLiquidFraction[surfaceCellIndex] > simulation::planetColumns::crustMeltPercolationThreshold;
+        isLiquid = surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, surfaceCellIndex) >
+                   simulation::planetColumns::crustMeltPercolationThreshold;
     }
     if (relief != nullptr && relief->planetaryCells != nullptr &&
         surfaceCellIndex < relief->planetaryCells->cellMatteAlbedoRgb.size()) {

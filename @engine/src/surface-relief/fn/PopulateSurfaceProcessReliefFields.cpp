@@ -1,3 +1,5 @@
+// Cohesive planetary surface process-field builder evaluating column deformation, wind, drainage, aeolian transport,
+// ocean circulation, multiscale landform eligibility, and per-column geological surface optics (255 lines).
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 
 #include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
@@ -15,6 +17,7 @@
 #include "surface-relief/fn/InternalSurfaceProcessTopography.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/PopulateColumnLithologyProcessFields.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
@@ -119,7 +122,8 @@ void populateSurfaceProcessReliefFields(
             allElevationAreaSum += area * bedElevationMeters;
         }
         const double temperatureKelvin = static_cast<double>(relief.cellSurfaceTemperaturesKelvin[index]);
-        const double liquidFraction = static_cast<double>(relief.cellLiquidMassFractions[index]);
+        const double liquidFraction = evaluateColumnEffectiveSurfaceLiquidFraction(
+            *columns, static_cast<std::uint32_t>(index), static_cast<double>(relief.cellLiquidMassFractions[index]));
         const double waterDepthMeters =
             index < relief.hydrosphere.cellWaterDepthMeters.size()
                 ? std::max(0.0, static_cast<double>(relief.hydrosphere.cellWaterDepthMeters[index]))
@@ -191,7 +195,11 @@ void populateSurfaceProcessReliefFields(
                                                             cellCount, columnIndex, adjacentWaterElevationMeters);
                 const auto& direction = grid.cellDirections[columnIndex];
                 const double temperatureKelvin = static_cast<double>(relief.cellSurfaceTemperaturesKelvin[columnIndex]);
-                const double liquidFraction = static_cast<double>(relief.cellLiquidMassFractions[columnIndex]);
+                const double liquidFraction = evaluateColumnEffectiveSurfaceLiquidFraction(
+                    *columns, columnIndex, static_cast<double>(relief.cellLiquidMassFractions[columnIndex]));
+                const double lithosphereThicknessMeters = columnIndex < columns->lithosphereThicknessMeters.size()
+                                                              ? columns->lithosphereThicknessMeters[columnIndex]
+                                                              : 0.0;
                 const GeologicalSurfaceOpticsSample optics =
                     evaluateGeologicalSurfaceOptics(GeologicalSurfaceOpticsQuery{
                         .surfaceDirectionUnit =
@@ -204,6 +212,7 @@ void populateSurfaceProcessReliefFields(
                                                        ? processFields.referenceBaseElevationMeters
                                                        : 0.0,
                         .surfaceTemperatureKelvin = temperatureKelvin,
+                        .lithosphereThicknessMeters = lithosphereThicknessMeters,
                         .liquidMassFraction = liquidFraction,
                         .filterWidthMeters = relief.characteristicCellSpacingMeters,
                         .hasAtmosphere = hasAtmosphere,

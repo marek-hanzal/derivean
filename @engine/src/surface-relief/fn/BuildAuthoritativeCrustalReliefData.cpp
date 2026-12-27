@@ -16,6 +16,7 @@
 #include "surface-relief/fn/PopulateHydrosphereWindWaveFields.hpp"
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -138,10 +139,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                     simulation::planetColumns::computeColumnCrustBulkProperties(columns, columnIndex);
                 const auto phase = simulation::planetColumns::computeCrustPhaseProperties(bulkCrust.felsicMassFraction,
                                                                                           bulkCrust.ironMassFraction);
-                const double bulkLiquidMassFraction =
-                    bulkCrust.totalMassKilograms > 0.0
-                        ? std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0)
-                        : 0.0;
+                const double effectiveSurfaceLiquidFraction =
+                    bulkCrust.totalMassKilograms > 0.0 ? readColumnEffectiveSurfaceLiquidFraction(columns, columnIndex)
+                                                       : 0.0;
 
                 relief.cellElevationsMeters[columnIndex] = elevation;
                 relief.cellColumns[columnIndex] = makeSurfaceVoxelColumn(elevation);
@@ -151,17 +151,17 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                 relief.cellPlasticDamages[columnIndex] = static_cast<float>(brittleDamage);
                 relief.cellMatteAlbedoRgb[columnIndex] = computeCrustalMatteSurfaceAlbedoRgb(
                     basaltAlbedo, felsicAlbedo, bulkCrust.felsicSilicateFraction, bulkCrust.ironMassFraction);
-                relief.cellLiquidMassFractions[columnIndex] = static_cast<float>(bulkLiquidMassFraction);
-                if (bulkLiquidMassFraction > 1.0e-5) {
+                relief.cellLiquidMassFractions[columnIndex] = static_cast<float>(effectiveSurfaceLiquidFraction);
+                if (effectiveSurfaceLiquidFraction > 1.0e-5) {
                     localAnyPartialMelt = 1U;
                 }
                 relief.cellSolidusTemperaturesKelvin[columnIndex] = static_cast<float>(phase.solidusTemperatureKelvin);
                 relief.cellLiquidusTemperaturesKelvin[columnIndex] =
                     static_cast<float>(phase.liquidusTemperatureKelvin);
 
-                if (bulkLiquidMassFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
+                if (effectiveSurfaceLiquidFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
                     relief.cellMobileFluidDepthMeters[columnIndex] = static_cast<float>(
-                        std::clamp(bulkCrust.totalThicknessMeters * bulkLiquidMassFraction, 0.0, 200.0));
+                        std::clamp(bulkCrust.totalThicknessMeters * effectiveSurfaceLiquidFraction, 0.0, 200.0));
                     relief.cellHasNearbyMoltenFluid[columnIndex] = 1U;
                     localAnyMolten = 1U;
                 }

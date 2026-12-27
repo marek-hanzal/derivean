@@ -9,6 +9,7 @@
 #include "planet-view/fn/InternalPlanetViewHelpers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -143,8 +144,10 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         const double felsicMass = columns->felsicMassKilograms[columnIndex];
         const double surfaceIronMass = columns->surfaceIronMassKilograms[columnIndex];
         const double crustMass = basaltMass + felsicMass + surfaceIronMass;
-        const double liquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         const bool isOuterSkin = reading.depthBelowSurfaceMeters <= 1.0e-3;
+        const double liquidFraction =
+            isOuterSkin ? surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex)
+                        : std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         reading.temperatureKelvin =
             isOuterSkin ? columns->surfaceTemperatureKelvin[columnIndex] : columns->crustTemperatureKelvin[columnIndex];
         const double totalVolume = crustProperties.totalVolumeCubicMeters;

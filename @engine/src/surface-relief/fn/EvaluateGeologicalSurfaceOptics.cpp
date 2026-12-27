@@ -9,6 +9,7 @@
 #include "surface-relief/fn/InternalGeologicalLithologyOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalMantleOptics.hpp"
 #include "surface-relief/fn/InternalGeologicalMineralNoise.hpp"
+#include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
@@ -19,9 +20,14 @@ namespace derivean::engine::surfaceExplorer {
 
 GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSurfaceOpticsQuery& query) noexcept {
     GeologicalSurfaceOpticsSample output{};
-    if (!std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.liquidMassFraction) ||
-        query.surfaceTemperatureKelvin > geologicalOpticsHotGuardUpperKelvin ||
-        query.liquidMassFraction > geologicalOpticsLiquidGuardUpperFraction) {
+    if (!std::isfinite(query.surfaceTemperatureKelvin) || !std::isfinite(query.lithosphereThicknessMeters) ||
+        !std::isfinite(query.liquidMassFraction)) {
+        return output;
+    }
+    const double effectiveLiquidFraction = evaluateEffectiveSurfaceLiquidFraction(
+        query.surfaceTemperatureKelvin, query.lithosphereThicknessMeters, query.liquidMassFraction);
+    if (query.surfaceTemperatureKelvin > geologicalOpticsHotGuardUpperKelvin ||
+        effectiveLiquidFraction > geologicalOpticsLiquidGuardUpperFraction) {
         return output;
     }
 
@@ -30,7 +36,7 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
                                                    geologicalOpticsHotGuardUpperKelvin, query.surfaceTemperatureKelvin);
     const double meltFade =
         1.0 - simulation::math::evaluateSmoothStep(geologicalOpticsLiquidGuardLowerFraction,
-                                                   geologicalOpticsLiquidGuardUpperFraction, query.liquidMassFraction);
+                                                   geologicalOpticsLiquidGuardUpperFraction, effectiveLiquidFraction);
     const double solidGeologyWeight = std::clamp(temperatureFade * meltFade, 0.0, 1.0);
     if (!(solidGeologyWeight > 1.0e-5)) {
         return output;

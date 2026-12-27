@@ -84,9 +84,11 @@ namespace {
                                                 static_cast<double>(sample.surfaceTemperatureKelvin));
         }
     }
+    if (cellIndex < relief.cellLiquidMassFractions.size()) {
+        sample.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
+    }
     if (relief.hasAuthoritativeMoltenSurface) {
         sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
-        sample.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
         sample.solidusTemperatureKelvin = relief.cellSolidusTemperaturesKelvin[cellIndex];
         sample.liquidusTemperatureKelvin = relief.cellLiquidusTemperaturesKelvin[cellIndex];
         sample.meltPercolationThreshold = static_cast<float>(simulation::planetColumns::crustMeltPercolationThreshold);
