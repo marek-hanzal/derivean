@@ -32,6 +32,13 @@ void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visible
                                               double radiusMeters, std::vector<glm::vec4>& staticChunksOut,
                                               std::vector<glm::vec4>& dynamicCandidatesOut);
 
+// Collects camera-independent 360-degree static surface chunks within volumetric cutoff radius, excluding chunks
+// overlapped by an active local surface flow patch.
+void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
+                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
+                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                            double radiusMeters, std::vector<glm::vec4>& volumetricCandidateChunksOut);
+
 // Evaluates frame timings, explorer view, visible surface chunks, adapted physical exposure, surface/sky uniforms,
 // and updates the 4-ring GPU lighting clipmap.
 [[nodiscard]] bool preparePlanetSurfaceFrame(

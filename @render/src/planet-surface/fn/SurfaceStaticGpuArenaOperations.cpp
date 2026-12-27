@@ -1,5 +1,6 @@
 #include "planet-surface/fn/SurfaceStaticGpuArenaOperations.hpp"
 
+#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaSlots.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaTransfer.hpp"
 #include "planet-surface/fn/SurfaceStaticGpuArenaTransient.hpp"
@@ -17,21 +18,11 @@ namespace {
 
 using namespace detail;
 
-[[nodiscard]] bool matchesLastUploadChunkSignatures(
-    const SurfaceStaticGpuArenaState& arenaState, std::span<const CachedSurfaceChunkGeometry* const> chunks) noexcept {
-    if (!arenaState.hasLastUploadRecord || arenaState.lastUploadChunkSignatures.size() != chunks.size()) {
-        return false;
-    }
-    for (std::size_t index = 0U; index < chunks.size(); ++index) {
-        const SurfaceUploadedChunkSignature currentSignature{
-            .geometryRevision = chunks[index]->geometryRevision,
-            .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*chunks[index]),
-        };
-        if (!(currentSignature == arenaState.lastUploadChunkSignatures[index])) {
-            return false;
-        }
-    }
-    return true;
+[[nodiscard]] bool matchesLastUploadChunkSignatures(const SurfaceStaticGpuArenaState& arenaState,
+                                                    std::span<const CachedSurfaceChunkGeometry* const> chunks,
+                                                    std::span<const std::uint8_t> suppressOpaqueRoofMask) noexcept {
+    return arenaState.hasLastUploadRecord &&
+           cachedSurfaceEntrySignaturesMatch(chunks, arenaState.lastUploadChunkSignatures, suppressOpaqueRoofMask);
 }
 
 void clearLastArenaUploadRecord(SurfaceStaticGpuArenaState& arenaState) noexcept {
@@ -42,14 +33,9 @@ void clearLastArenaUploadRecord(SurfaceStaticGpuArenaState& arenaState) noexcept
 }
 
 void recordLastUploadChunkSignatures(SurfaceStaticGpuArenaState& arenaState,
-                                     std::span<const CachedSurfaceChunkGeometry* const> chunks, bool wasFullRebuild) {
-    arenaState.lastUploadChunkSignatures.resize(chunks.size());
-    for (std::size_t index = 0U; index < chunks.size(); ++index) {
-        arenaState.lastUploadChunkSignatures[index] = SurfaceUploadedChunkSignature{
-            .geometryRevision = chunks[index]->geometryRevision,
-            .encodedEdgeFlags = readCachedSurfaceChunkEdgeFlags(*chunks[index]),
-        };
-    }
+                                     std::span<const CachedSurfaceChunkGeometry* const> chunks, bool wasFullRebuild,
+                                     std::span<const std::uint8_t> suppressOpaqueRoofMask) {
+    captureCachedSurfaceEntrySignatures(chunks, arenaState.lastUploadChunkSignatures, suppressOpaqueRoofMask);
     arenaState.lastUploadWasFullRebuild = wasFullRebuild;
     arenaState.hasLastUploadRecord = true;
 }
@@ -96,7 +82,8 @@ bool canUploadSurfaceChunksViaPersistentArena(std::span<const CachedSurfaceChunk
 bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commands,
                                            SurfaceGeometryGpuBuffer& buffer,
                                            std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                           std::size_t& uploadedBytesOut) {
+                                           std::size_t& uploadedBytesOut,
+                                           std::span<const std::uint8_t> suppressOpaqueRoofMask) {
     SurfaceStaticGpuArenaState& arenaState = buffer.arenaState;
     const auto failAndRequireFullRebuild = [&]() noexcept {
         resetSurfaceStaticArenaState(arenaState);
@@ -110,16 +97,16 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
     };
 
     if (buffer.storageBuffer != nullptr && !arenaState.requiresFullRebuild &&
-        matchesLastUploadChunkSignatures(arenaState, chunks)) {
+        matchesLastUploadChunkSignatures(arenaState, chunks, suppressOpaqueRoofMask)) {
         std::uint32_t transientWordCount = 0U;
         const SurfaceGeometryDrawCounts counts =
-            computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
-        const bool uploaded =
-            arenaState.lastUploadWasFullRebuild
-                ? stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts, uploadedBytesOut)
-                : stageAndUploadIncrementalArenaDelta(device, commands, buffer, chunks,
-                                                      arenaState.lastUploadDirtyChunkIndices, counts,
-                                                      transientWordCount, uploadedBytesOut);
+            computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount, suppressOpaqueRoofMask);
+        const bool uploaded = arenaState.lastUploadWasFullRebuild
+                                  ? stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts,
+                                                                    uploadedBytesOut, 0U, suppressOpaqueRoofMask)
+                                  : stageAndUploadIncrementalArenaDelta(
+                                        device, commands, buffer, chunks, arenaState.lastUploadDirtyChunkIndices,
+                                        counts, transientWordCount, uploadedBytesOut, suppressOpaqueRoofMask);
         if (!uploaded) {
             return failAndRequireFullRebuild();
         }
@@ -132,7 +119,7 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
 
     const std::uint64_t nextSequence = arenaState.uploadSequence + 1U;
     std::uint32_t transientWordCount = 0U;
-    static_cast<void>(computeArenaDrawCounts(chunks, 0U, transientWordCount));
+    static_cast<void>(computeArenaDrawCounts(chunks, 0U, transientWordCount, suppressOpaqueRoofMask));
 
     std::uint32_t totalArenaEligibleWords = 0U;
     std::uint32_t residentHitWords = 0U;
@@ -210,15 +197,15 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
             }
         }
         const SurfaceGeometryDrawCounts counts =
-            computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
+            computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount, suppressOpaqueRoofMask);
         if (!stageAndUploadFullArenaSnapshot(device, commands, buffer, chunks, counts, uploadedBytesOut,
-                                             requestedGrowthCapacityBytes)) {
+                                             requestedGrowthCapacityBytes, suppressOpaqueRoofMask)) {
             return failAndRequireFullRebuild();
         }
         arenaState.hasPendingArenaMutation = true;
         arenaState.hasPendingDirectUpload = false;
         arenaState.lastUploadDirtyChunkIndices.clear();
-        recordLastUploadChunkSignatures(arenaState, chunks, true);
+        recordLastUploadChunkSignatures(arenaState, chunks, true, suppressOpaqueRoofMask);
         return true;
     }
 
@@ -229,9 +216,9 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
         ++arenaState.totalAllocatedSlotCount;
     }
     const SurfaceGeometryDrawCounts counts =
-        computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount);
+        computeArenaDrawCounts(chunks, arenaState.arenaHighWaterWords, transientWordCount, suppressOpaqueRoofMask);
     if (!stageAndUploadIncrementalArenaDelta(device, commands, buffer, chunks, missingChunkIndices, counts,
-                                             transientWordCount, uploadedBytesOut)) {
+                                             transientWordCount, uploadedBytesOut, suppressOpaqueRoofMask)) {
         return failAndRequireFullRebuild();
     }
     if (!missingChunkIndices.empty() || reclaimedAnySlot) {
@@ -239,7 +226,7 @@ bool uploadSurfaceChunksViaPersistentArena(SDL_GPUDevice* device, SDL_GPUCommand
     }
     arenaState.hasPendingDirectUpload = false;
     arenaState.lastUploadDirtyChunkIndices = std::move(missingChunkIndices);
-    recordLastUploadChunkSignatures(arenaState, chunks, false);
+    recordLastUploadChunkSignatures(arenaState, chunks, false, suppressOpaqueRoofMask);
     return true;
 }
 

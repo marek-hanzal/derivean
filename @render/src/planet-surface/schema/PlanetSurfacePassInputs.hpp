@@ -16,6 +16,7 @@ class GraphicsDevice;
 namespace world {
 
 class AtmosphereLookupTextures;
+class CascadeShadowRenderer;
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
 class OceanWaveFieldTextures;
@@ -23,13 +24,13 @@ class PlanetSurfaceSkyRenderer;
 class PlanetWaterSurfaceRenderer;
 struct PlanetSurfaceDrawOptions;
 struct PlanetSurfacePreparedFrame;
-class RockFormationRenderer;
+class ScreenSpaceAmbientOcclusion;
 class SpaceSkyTextures;
-class SurfaceClutterRenderer;
 class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
+class VolumetricTerrainRenderer;
 
 // Non-owning frame inputs required to record the surface geometry, sky, volumetric plume, and HDR bloom passes.
 struct PlanetSurfacePassInputs {
@@ -51,10 +52,11 @@ struct PlanetSurfacePassInputs {
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const SurfaceDetailTextures* surfaceDetailTextures = nullptr;
     PlanetWaterSurfaceRenderer* waterSurfaceRenderer = nullptr;
-    const RockFormationRenderer* rockFormationRenderer = nullptr;
-    const SurfaceClutterRenderer* surfaceClutterRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
+    const VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
+    CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
+    ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

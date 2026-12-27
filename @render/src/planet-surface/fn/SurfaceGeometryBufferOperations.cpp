@@ -19,9 +19,10 @@ constexpr std::uint32_t transitionHeightfieldWithSkirtVertexCount = transitionVe
 constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
 
 [[nodiscard]] SurfaceGeometryDrawCounts computeDirectDrawCounts(
-    std::span<const CachedSurfaceChunkGeometry* const> chunks) noexcept {
+    std::span<const CachedSurfaceChunkGeometry* const> chunks,
+    std::span<const std::uint8_t> suppressOpaqueRoofMask) noexcept {
     SurfaceGeometryDrawCounts counts{};
-    const SurfaceGeometryWordTotals totals = tallySurfaceGeometryChunkRecords(chunks, counts);
+    const SurfaceGeometryWordTotals totals = tallySurfaceGeometryChunkRecords(chunks, counts, suppressOpaqueRoofMask);
     counts.uniformRoofOffsetWords = 0U;
     counts.transitionRoofOffsetWords = counts.uniformChunkCount * static_cast<std::uint32_t>(surfaceChunkDrawWords);
     counts.regularHeightfieldOffsetWords =
@@ -47,11 +48,12 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
 [[nodiscard]] bool uploadCachedSurfaceChunksDirectly(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commands,
                                                      SurfaceGeometryGpuBuffer& buffer,
                                                      std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                                     std::size_t& uploadedBytesOut) {
+                                                     std::size_t& uploadedBytesOut,
+                                                     std::span<const std::uint8_t> suppressOpaqueRoofMask) {
     buffer.arenaState = {};
     buffer.arenaState.requiresFullRebuild = true;
     buffer.arenaState.hasPendingDirectUpload = true;
-    const SurfaceGeometryDrawCounts counts = computeDirectDrawCounts(chunks);
+    const SurfaceGeometryDrawCounts counts = computeDirectDrawCounts(chunks, suppressOpaqueRoofMask);
     if (counts.totalWordCount == 0U) {
         buffer.drawCounts = counts;
         return true;
@@ -74,32 +76,37 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
         return failDirectUpload();
     }
     auto* writeCursor = static_cast<glm::vec4*>(mappedMemory);
-    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount);
-    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Transition, counts.transitionChunkCount);
+    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount,
+                                suppressOpaqueRoofMask);
+    copyUniformRoofChunksByKind(writeCursor, chunks, SurfaceChunkRoofKind::Transition, counts.transitionChunkCount,
+                                suppressOpaqueRoofMask);
     copyFilteredSurfaceChunkWordVectors(
         writeCursor, chunks, counts.regularHeightfieldChunkCount,
-        [](const CachedSurfaceChunkGeometry& entry) noexcept {
-            return isRegularIndexedHeightfieldChunk(entry);
+        [&](const CachedSurfaceChunkGeometry& entry, std::size_t chunkIndex) noexcept {
+            return isRegularIndexedHeightfieldChunk(entry, chunkIndex, suppressOpaqueRoofMask);
         },
         [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
             return entry.heightfieldRoofWords;
         });
     copyFilteredSurfaceChunkWordVectors(
         writeCursor, chunks, counts.transitionHeightfieldChunkCount,
-        [](const CachedSurfaceChunkGeometry& entry) noexcept {
-            return !entry.omitOpaqueRoofPass && entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
-                   !isRegularIndexedHeightfieldChunk(entry);
+        [&](const CachedSurfaceChunkGeometry& entry, std::size_t chunkIndex) noexcept {
+            return !isSurfaceChunkOpaqueRoofOmitted(entry, chunkIndex, suppressOpaqueRoofMask) &&
+                   entry.roofKind == SurfaceChunkRoofKind::Heightfield &&
+                   !isRegularIndexedHeightfieldChunk(entry, chunkIndex, suppressOpaqueRoofMask);
         },
         [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
             return entry.heightfieldRoofWords;
         });
-    copySurfaceChunkWordVectors(writeCursor, chunks, counts.gapCount,
-                                [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
-                                    return entry.gapWords;
-                                });
+    copySurfaceChunkWordVectors(
+        writeCursor, chunks, counts.gapCount,
+        [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+            return entry.gapWords;
+        },
+        suppressOpaqueRoofMask);
     copyFilteredSurfaceChunkWordVectors(
         writeCursor, chunks, counts.interiorWaterSurfaceChunkCount,
-        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+        [](const CachedSurfaceChunkGeometry& entry, std::size_t) noexcept {
             return !entry.waterSurfaceWords.empty() && !entry.waterSurfaceHasDryShorelineVertex;
         },
         [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
@@ -107,7 +114,7 @@ constexpr std::uint32_t arenaIndirectionPassFlag = 0x10U;
         });
     copyFilteredSurfaceChunkWordVectors(
         writeCursor, chunks, counts.shorelineWaterSurfaceChunkCount,
-        [](const CachedSurfaceChunkGeometry& entry) noexcept {
+        [](const CachedSurfaceChunkGeometry& entry, std::size_t) noexcept {
             return !entry.waterSurfaceWords.empty() && entry.waterSurfaceHasDryShorelineVertex;
         },
         [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
@@ -145,7 +152,8 @@ void releaseSurfaceGeometryGpuBuffer(SDL_GPUDevice* device, SurfaceGeometryGpuBu
 bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commands,
                                           SurfaceGeometryGpuBuffer& buffer,
                                           std::span<const CachedSurfaceChunkGeometry* const> chunks,
-                                          std::size_t& uploadedBytesOut) {
+                                          std::size_t& uploadedBytesOut,
+                                          std::span<const std::uint8_t> suppressOpaqueRoofMask) {
     uploadedBytesOut = 0U;
     if (chunks.empty()) {
         buffer.drawCounts = {};
@@ -156,9 +164,11 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
         return true;
     }
     if (canUploadSurfaceChunksViaPersistentArena(chunks)) {
-        return uploadSurfaceChunksViaPersistentArena(device, commands, buffer, chunks, uploadedBytesOut);
+        return uploadSurfaceChunksViaPersistentArena(device, commands, buffer, chunks, uploadedBytesOut,
+                                                     suppressOpaqueRoofMask);
     }
-    return uploadCachedSurfaceChunksDirectly(device, commands, buffer, chunks, uploadedBytesOut);
+    return uploadCachedSurfaceChunksDirectly(device, commands, buffer, chunks, uploadedBytesOut,
+                                             suppressOpaqueRoofMask);
 }
 
 void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, bool wasSubmitted) noexcept {
@@ -166,7 +176,8 @@ void finishSurfaceGeometryGpuBufferSubmission(SurfaceGeometryGpuBuffer& buffer, 
 }
 
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer) {
+                                  PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer,
+                                  bool pushFragmentUniforms) {
     const SurfaceGeometryDrawCounts& counts = buffer.drawCounts;
     if (counts.totalWordCount == 0U || buffer.storageBuffer == nullptr) {
         return;
@@ -177,7 +188,9 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &buffer.storageBuffer, 1U);
     const auto pushUniforms = [&] {
         SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-        SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+        if (pushFragmentUniforms) {
+            SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+        }
     };
     if (counts.gapCount != 0U) {
         uniforms.surfaceGrid.w = 1U;

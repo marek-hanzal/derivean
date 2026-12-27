@@ -291,7 +291,7 @@ struct AuditSite {
                                       std::min(biomass, 6.0) * 8.0 + sideLightBonus * 3.0;
             recordCandidate(4U, faultScore, uphillYaw);
         }
-        // 6. Warm snow-free lithified sandstone / karst rock formation province.
+        // 6. Warm snow-free lithified sandstone / karst outcrop province.
         if (dryLand && temperatureKelvin > 274.0 && snowIceCover < 0.05 && lithification > 0.25 &&
             (coarseMeters > 20.0 || carbonateMeters > 20.0)) {
             const double provinceScore = lithification * 18.0 + std::min(coarseMeters + carbonateMeters, 300.0) * 0.12 +
@@ -449,7 +449,7 @@ bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
                 scene.planet.enterLocalSurface(targetDirection, flying, altitudeMeters, site.yawRadians, pitchRadians)
                     .has_value();
             passed &= scene.planet.setSurfaceWaterRenderingVisible(waterVisible).has_value();
-            // Warm up progressive chunk & rock-formation streaming until fully converged.
+            // Warm up progressive chunk streaming until fully converged.
             for (int warmup = 0; warmup < 48; ++warmup) {
                 if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
                     passed = false;

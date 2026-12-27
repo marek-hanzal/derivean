@@ -1,75 +1,85 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
-#include "planet-surface/service/RockFormationRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
-#include "surface-clutter/service/SurfaceClutterRenderer.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 namespace derivean::render::world {
 
-bool uploadPlanetSurfaceFrameResources(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, bool staticUploadRequired, bool dynamicUploadRequired,
-    SurfaceGeometryGpuBuffer& staticGeometryBuffer, SurfaceGeometryGpuBuffer& dynamicGeometryBuffer,
-    std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries,
-    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
-    RockFormationRenderer& rockFormationRenderer, SurfaceClutterRenderer& surfaceClutterRenderer,
-    DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer, VolumetricPlumeRenderer& volumetricPlumeRenderer,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    double radiusMeters, float aspectRatio, const engine::surfaceExplorer::SurfaceRelief* relief,
-    core::WorkQueue* workQueue, const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut) {
+bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, bool& staticUploadRequiredOut,
+                                       bool& dynamicUploadRequiredOut, std::size_t& uploadedGeometryBytesOut) {
     uploadedGeometryBytesOut = 0U;
+    staticUploadRequiredOut = dynamicUploadRequiredOut = false;
+
+    PlanetSurfaceUploadState& uploadState = *inputs.uploadState;
+    SurfaceGeometryGpuBuffer& staticGeometryBuffer = *inputs.staticGeometryBuffer;
+    SurfaceGeometryGpuBuffer& dynamicGeometryBuffer = *inputs.dynamicGeometryBuffer;
+    VolumetricTerrainRenderer& volumetricTerrainRenderer = *inputs.volumetricTerrainRenderer;
+    DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
+    VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
+
+    if (!volumetricTerrainRenderer.prepareAndUploadFrame(
+            inputs.commandBuffer, inputs.volumetricCandidateChunks, inputs.staticFallbackAncestors, *inputs.explorer,
+            inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue,
+            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
+        return false;
+    }
+    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries,
+                                         volumetricTerrainRenderer.coveredStaticChunkKeys(),
+                                         uploadState.staticOpaqueRoofSuppressionMask);
+    evaluateSurfaceGeometryUploadRequirements(
+        inputs.resolvedStaticEntries, inputs.resolvedDynamicEntries, inputs.staticTransitionsUpdated,
+        inputs.dynamicChanged, inputs.currentStaticEpoch, uploadState.lastUploadedStaticEpoch,
+        uploadState.hasUploadedStaticBuffer, uploadState.hasUploadedDynamicBuffer, uploadState.hasPendingDynamicUpload,
+        dynamicGeometryBuffer.drawCounts, uploadState.lastUploadedStaticEntrySignatures,
+        uploadState.lastUploadedDynamicEntrySignatures, staticUploadRequiredOut, dynamicUploadRequiredOut,
+        uploadState.staticOpaqueRoofSuppressionMask);
+    if (staticUploadRequiredOut) {
+        uploadState.hasUploadedStaticBuffer = uploadState.hasPendingStaticUpload = false;
+    }
+    if (dynamicUploadRequiredOut) {
+        uploadState.hasUploadedDynamicBuffer = uploadState.hasPendingDynamicUpload = false;
+    }
+
     const auto rollbackUploadedGeometry = [&]() noexcept {
-        if (staticUploadRequired) {
+        if (staticUploadRequiredOut) {
             finishSurfaceGeometryGpuBufferSubmission(staticGeometryBuffer, false);
         }
-        if (dynamicUploadRequired) {
+        if (dynamicUploadRequiredOut) {
             finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
         }
-        rockFormationRenderer.finishSubmission(false);
-        surfaceClutterRenderer.finishSubmission(false);
+        volumetricTerrainRenderer.finishSubmission(false);
         dynamicVoxelRenderer.finishSubmission(false);
     };
-    if (staticUploadRequired) {
+    if (staticUploadRequiredOut) {
         std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, staticGeometryBuffer, resolvedStaticEntries,
-                                                  uploadedBytes)) {
+        if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, staticGeometryBuffer,
+                                                  inputs.resolvedStaticEntries, uploadedBytes,
+                                                  uploadState.staticOpaqueRoofSuppressionMask)) {
             rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
     }
-    if (dynamicUploadRequired) {
+    if (dynamicUploadRequiredOut) {
         std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, dynamicGeometryBuffer, resolvedDynamicEntries,
-                                                  uploadedBytes)) {
+        if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, dynamicGeometryBuffer,
+                                                  inputs.resolvedDynamicEntries, uploadedBytes)) {
             rollbackUploadedGeometry();
             return false;
         }
         uploadedGeometryBytesOut += uploadedBytes;
     }
-    if (!rockFormationRenderer.prepareAndUpload(commandBuffer, explorer, view, radiusMeters, aspectRatio, relief,
-                                                workQueue, options.allowProgressiveChunkStreaming,
-                                                uploadedGeometryBytesOut)) {
+    if (!dynamicVoxelRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
+                                              inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
+        !volumetricPlumeRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
+                                                 inputs.radiusMeters, inputs.drawOptions->volumetricPlumes)) {
         rollbackUploadedGeometry();
         return false;
     }
-    if (options.surfaceClutterVisible) {
-        if (!surfaceClutterRenderer.prepareAndUpload(commandBuffer, explorer, view, radiusMeters, relief, workQueue,
-                                                     options.allowProgressiveChunkStreaming,
-                                                     uploadedGeometryBytesOut)) {
-            rollbackUploadedGeometry();
-            return false;
-        }
-    } else {
-        surfaceClutterRenderer.clearActiveDraws();
-    }
-    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels) ||
-        !volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
-                                                 options.volumetricPlumes)) {
-        rollbackUploadedGeometry();
-        return false;
-    }
+    uploadedGeometryBytesOut += volumetricTerrainRenderer.lastUploadedGeometryBytes();
     return true;
 }
 

@@ -118,13 +118,6 @@ namespace derivean::application::ui {
             std::format("{} / {} / {}", formatPercent(attribution.glacialCirqueWallWeight),
                         formatPercent(attribution.glacialMoraineWeight),
                         formatPercent(std::max(attribution.volcanicConeWeight, attribution.volcanicCalderaWeight))));
-    if (attribution.sandstoneRockCityWeight > 0.01 || attribution.karstTowerWeight > 0.01 ||
-        attribution.seaCliffArchWeight > 0.01) {
-        driverRows += row("Formations (City / Karst / Arch)",
-                          std::format("{} / {} / {}", formatPercent(attribution.sandstoneRockCityWeight),
-                                      formatPercent(attribution.karstTowerWeight),
-                                      formatPercent(attribution.seaCliffArchWeight)));
-    }
 
     return group("Lithology", lithologyRows) + group("Climate & Water", climateRows) +
            group("Tectonics & Provenance", tectonicRows) + group("3D Surface Drivers", driverRows);

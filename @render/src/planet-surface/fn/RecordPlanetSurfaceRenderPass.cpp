@@ -1,8 +1,10 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+#include "planet-surface/fn/RecordSurfaceDepthAndOcclusionPasses.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
@@ -10,14 +12,14 @@
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
-#include "planet-surface/service/RockFormationRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-clutter/service/SurfaceClutterRenderer.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
+#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -64,23 +66,31 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const std::uint32_t skyViewportHeightPixels = hasCustomViewport
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
-    const bool hasTerrainGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
+    const bool hasSurfaceGeometry = inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
                                     inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
-    const bool hasRockFormations =
-        inputs.rockFormationRenderer != nullptr && inputs.rockFormationRenderer->visibleTileCount() != 0U;
-    const bool hasSurfaceClutter =
-        inputs.surfaceClutterRenderer != nullptr && inputs.surfaceClutterRenderer->drawBatchCount() != 0U;
-    const bool hasSurfaceGeometry = hasTerrainGeometry || hasRockFormations || hasSurfaceClutter;
+    const bool hasVolumetricTerrain =
+        inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks();
+    const bool hasAnyTerrainGeometry = hasSurfaceGeometry || hasVolumetricTerrain;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
-                                                    hasSurfaceGeometry)) {
+                                                    hasAnyTerrainGeometry)) {
         return false;
     }
     if (inputs.atmosphereLookupTextures != nullptr &&
         !inputs.atmosphereLookupTextures->prepareFrame(
             inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport, hasSurfaceGeometry)) {
+            resolvedDepthHeightPixels, options.viewport, hasAnyTerrainGeometry)) {
+        return false;
+    }
+
+    const bool hasDynamicVoxels =
+        inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+    CascadeShadowShaderUniforms cascadeShadowUniforms{};
+    if (!recordSurfaceShadowPrepassAndOcclusion(inputs, surfaceUniforms, resolvedDepthWidthPixels,
+                                                resolvedDepthHeightPixels, hasSurfaceGeometry, hasVolumetricTerrain,
+                                                hasDynamicVoxels, cascadeShadowUniforms)) {
         return false;
     }
 
@@ -95,8 +105,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
+    // Clear Pass-1 depth even after the GTAO depth prepass: Slang does not emit Metal [[position, invariant]], so
+    // cross-pipeline FMA differences at large chart offsets (±262 km) reject valid GREATER_OR_EQUAL fragments, while
+    // TBDR LOADOP_CLEAR avoids a DRAM depth tile load and preserves exact Pass-1 depth for water and sky compositing.
     SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = inputs.depthTarget,
+        .clear_depth = 0.0f,
         .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = (hasTranslucentWater || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
     };
@@ -131,34 +145,43 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         if (inputs.surfaceDetailTextures != nullptr) {
             inputs.surfaceDetailTextures->bind(renderPass, 10U);
         }
-        if (hasTerrainGeometry) {
-            SDL_BindGPUGraphicsPipeline(renderPass,
-                                        useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
-            const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
-            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-            drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
-                                         withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
-                                         *inputs.staticGeometryBuffer);
-            drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms,
-                                         *inputs.dynamicGeometryBuffer);
+        if (inputs.cascadeShadowRenderer != nullptr) {
+            inputs.cascadeShadowRenderer->bindShadowMap(renderPass, 12U);
         }
-        if (hasRockFormations) {
-            inputs.rockFormationRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
+        if (inputs.screenSpaceOcclusion != nullptr) {
+            inputs.screenSpaceOcclusion->bind(renderPass, 13U);
         }
-        if (hasSurfaceClutter) {
-            inputs.surfaceClutterRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms,
-                                                useLinearHdrPipeline);
-        }
+        SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+        SDL_BindGPUGraphicsPipeline(renderPass,
+                                    useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
+        const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
+        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
+                                     withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+                                     *inputs.staticGeometryBuffer);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms, *inputs.dynamicGeometryBuffer);
     }
-    if (inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
-        inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
+    if (hasVolumetricTerrain) {
+        const AtmosphereLookupSamplingUniforms lookupUniforms =
+            inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
+                                                       : AtmosphereLookupSamplingUniforms{};
+        inputs.volumetricTerrainRenderer->drawOpaque(
+            renderPass, inputs.commandBuffer, withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+            inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, cascadeShadowUniforms,
+            inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
+            inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
+            useLinearHdrPipeline);
+    }
+    if (hasDynamicVoxels) {
+        inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,
+                                          inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
+                                          useLinearHdrPipeline);
     }
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
                                           useLinearHdrPipeline);
     }
     SDL_EndGPURenderPass(renderPass);
-    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     if (hasTranslucentWater) {
         const auto& staticCounts = inputs.staticGeometryBuffer->drawCounts;
         const auto& dynamicCounts = inputs.dynamicGeometryBuffer->drawCounts;

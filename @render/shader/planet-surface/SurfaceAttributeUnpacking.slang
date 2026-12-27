@@ -74,21 +74,6 @@ bool unpackSurfaceChunkLayerRegimes(float packedWord, out uint lithologyFamilyOu
     return true;
 }
 
-// Decodes rock-formation/chunk geologicalStructure.zw bits [24..28] into chunkLayerRegimesAndIce.
-float4 unpackGeologicalLayerRegimesAndIce(float4 packedGeologicalStructure) {
-    const uint fabricBits = asuint(packedGeologicalStructure.z);
-    const uint coherenceDipBits = asuint(packedGeologicalStructure.w);
-    if ((fabricBits & 0x20000000u) == 0u || (coherenceDipBits & 0x20000000u) == 0u) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    const uint dominantLithologyFamily = min((fabricBits >> 24u) & 7u, 5u);
-    const float glacialBlueIceShare = float((fabricBits >> 27u) & 3u) * (1.0 / 3.0);
-    const uint soilRegime = min((coherenceDipBits >> 24u) & 7u, 6u);
-    const bool layeredSurfaceEnabled = ((coherenceDipBits >> 27u) & 1u) != 0u;
-    return float4(float(dominantLithologyFamily), float(soilRegime), 0.0,
-                  layeredSurfaceEnabled ? (1.0 + saturate(glacialBlueIceShare)) : 0.0);
-}
-
 // Decodes heightfield chunk melt-crust corner bulk temperatures from primaryAlbedos[291] (albedoTailWord.w).
 void unpackSurfaceChunkMagmaCrustHeader(float packedWord, out float4 cornerBulkTemperaturesKelvinOut,
                                         out bool headerValidOut) {

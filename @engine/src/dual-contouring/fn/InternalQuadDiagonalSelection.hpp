@@ -155,13 +155,19 @@ inline void emitOrientedDualQuad(const std::array<QuadCellEndpoint, 4>& rawEndpo
     }
 
     if (chooseFirstQuadDiagonal(positionsMeters, cellQuadrics)) {
-        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
-                                     {vertexIndices[0], vertexIndices[1], vertexIndices[2], vertexIndices[0],
-                                      vertexIndices[2], vertexIndices[3]});
+        sharedTriangleIndices.push_back(vertexIndices[0]);
+        sharedTriangleIndices.push_back(vertexIndices[1]);
+        sharedTriangleIndices.push_back(vertexIndices[2]);
+        sharedTriangleIndices.push_back(vertexIndices[0]);
+        sharedTriangleIndices.push_back(vertexIndices[2]);
+        sharedTriangleIndices.push_back(vertexIndices[3]);
     } else {
-        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
-                                     {vertexIndices[0], vertexIndices[1], vertexIndices[3], vertexIndices[1],
-                                      vertexIndices[2], vertexIndices[3]});
+        sharedTriangleIndices.push_back(vertexIndices[0]);
+        sharedTriangleIndices.push_back(vertexIndices[1]);
+        sharedTriangleIndices.push_back(vertexIndices[3]);
+        sharedTriangleIndices.push_back(vertexIndices[1]);
+        sharedTriangleIndices.push_back(vertexIndices[2]);
+        sharedTriangleIndices.push_back(vertexIndices[3]);
     }
     ++emittedQuadCount;
 }

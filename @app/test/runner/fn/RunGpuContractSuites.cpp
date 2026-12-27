@@ -35,9 +35,10 @@ constexpr GpuContractSuite suites[]{
     {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},
     {"volumetric-plume", "volumetricPlume", runDeviceContract<verifyVolumetricPlumeGpu>},
     {"atmosphere-optics", "atmosphereOptics", runDeviceContract<verifyAtmosphereOpticsGpu>},
-    {"rock-formations", "rockFormations", runDeviceContract<verifyRockFormationsGpu>},
-    {"surface-clutter", "surfaceClutter", runDeviceContract<verifySurfaceClutterGpu>},
     {"magma-ocean-crust", "magmaOceanCrust", runDeviceContract<verifyMagmaOceanCrustGpu>},
+    {"cascade-shadows-and-occlusion", "cascadeShadowsAndOcclusion",
+     runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
+    {"volumetric-terrain", "volumetricTerrain", runDeviceContract<verifyVolumetricTerrainGpu>},
 };
 
 } // namespace

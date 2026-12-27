@@ -8,6 +8,8 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,28 +30,69 @@ std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
                                              core::threading::ThreadQualityOfService::PerformanceCore);
 }
 
+namespace {
+
+[[nodiscard]] bool chunkOverlapsActiveLocalFlow(glm::vec4 chunk,
+                                                const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
+                                                const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                double radiusMeters) noexcept {
+    const double spacingMeters =
+        static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+    const double borderPaddingMeters = 2.0 * spacingMeters;
+    const glm::dvec2 minimum{static_cast<double>(chunk.x) - borderPaddingMeters,
+                             static_cast<double>(chunk.y) - borderPaddingMeters};
+    const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
+                             static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
+    return engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(activeFlow, explorer, radiusMeters, minimum,
+                                                                       maximum) &&
+           (activeFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            engine::surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(activeFlow, explorer, radiusMeters, minimum,
+                                                                         maximum));
+}
+
+} // namespace
+
 void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visibleChunks,
                                               const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
                                               const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                               double radiusMeters, std::vector<glm::vec4>& staticChunksOut,
                                               std::vector<glm::vec4>& dynamicCandidatesOut) {
     for (const glm::vec4 chunk : visibleChunks) {
-        const double spacingMeters =
-            static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
-        const double borderPaddingMeters = 2.0 * spacingMeters;
-        const glm::dvec2 minimum{static_cast<double>(chunk.x) - borderPaddingMeters,
-                                 static_cast<double>(chunk.y) - borderPaddingMeters};
-        const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
-                                 static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
-        if (engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(activeFlow, explorer, radiusMeters, minimum,
-                                                                        maximum) &&
-            (activeFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
-             engine::surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(activeFlow, explorer, radiusMeters, minimum,
-                                                                          maximum))) {
+        if (chunkOverlapsActiveLocalFlow(chunk, activeFlow, explorer, radiusMeters)) {
             dynamicCandidatesOut.push_back(chunk);
         } else {
             staticChunksOut.push_back(chunk);
         }
+    }
+}
+
+void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
+                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
+                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                            double radiusMeters, std::vector<glm::vec4>& volumetricCandidateChunksOut) {
+    using namespace engine::surfaceVolumetricTerrain;
+    volumetricCandidateChunksOut.clear();
+    for (const engine::surfaceExplorer::SurfaceChunk& chunk : stream.chunks) {
+        if (chunk.edgeMeters < static_cast<int>(volumetricMinimumBrickEdgeMeters) ||
+            chunk.edgeMeters > static_cast<int>(volumetricMaximumBrickEdgeMeters)) {
+            continue;
+        }
+        const double minimumEast = static_cast<double>(chunk.westMeters);
+        const double minimumSouth = static_cast<double>(chunk.northMeters);
+        const double edgeDouble = static_cast<double>(chunk.edgeMeters);
+        if (computeHorizontalChunkDistanceMeters(explorer.chartMeters, minimumEast, minimumEast + edgeDouble,
+                                                 minimumSouth,
+                                                 minimumSouth + edgeDouble) >= volumetricTerrainCutoffRadiusMeters) {
+            continue;
+        }
+        const unsigned encodedEdgeFlags =
+            static_cast<unsigned>(chunk.coarseEdges) | (static_cast<unsigned>(chunk.fineEdges) << 4U);
+        const glm::vec4 encodedChunk{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
+                                     static_cast<float>(chunk.edgeMeters), static_cast<float>(encodedEdgeFlags)};
+        if (activeFlow != nullptr && chunkOverlapsActiveLocalFlow(encodedChunk, *activeFlow, explorer, radiusMeters)) {
+            continue;
+        }
+        volumetricCandidateChunksOut.push_back(encodedChunk);
     }
 }
 
@@ -122,6 +165,9 @@ bool preparePlanetSurfaceFrame(
 
     preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
     preparedFrameOut.explorerView = explorerView;
+    preparedFrameOut.cameraViewUp = viewUp;
+    preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
+    preparedFrameOut.aspectRatio = aspectRatio;
     preparedFrameOut.surfaceUniforms = surfaceUniforms;
     preparedFrameOut.skyUniforms =
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,

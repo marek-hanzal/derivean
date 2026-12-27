@@ -3,7 +3,7 @@
 namespace derivean::engine::planetView {
 
 // Full causal point attribution explaining why a planetary surface point has its observed elevation, lithology,
-// hydrology, climate, optics, and 3D landform / rock-formation drivers directly from authoritative state.
+// hydrology, climate, optics, and 3D landform drivers directly from authoritative state.
 struct SurfaceCausalAttribution {
     // Elevation and tectonic structure.
     double macroElevationMeters = 0.0;
@@ -65,7 +65,7 @@ struct SurfaceCausalAttribution {
     double leafAreaIndex = 0.0;
     double canopyCoverFraction = 0.0;
 
-    // 3D surface reconstruction, optics, and rock-formation drivers.
+    // 3D surface reconstruction and optics drivers.
     double canyonWallExposure = 0.0;
     double seaCliffExposureWeight = 0.0;
     double duneSandWeight = 0.0;
@@ -81,9 +81,6 @@ struct SurfaceCausalAttribution {
     double surfaceWetness = 0.0;
     double snowIceCover = 0.0;
     double exposedBedrockStrata = 0.0;
-    double sandstoneRockCityWeight = 0.0;
-    double karstTowerWeight = 0.0;
-    double seaCliffArchWeight = 0.0;
 };
 
 } // namespace derivean::engine::planetView

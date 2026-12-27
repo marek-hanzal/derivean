@@ -1,0 +1,138 @@
+// 3-cascade parallel-split directional shadow map sampling (Zhang, Sun, Xu & Lun 2006) with normal-offset plus
+// slope-scaled depth bias, 8-tap interleaved-gradient-noise rotated Vogel-disk percentage-closer filtering
+// (Jimenez 2014), smooth inter-cascade transitions, and seamless far-field handoff into SurfaceLightingClipmap.
+#pragma once
+
+struct CascadeShadowShaderUniforms {
+    // Eye-relative chart-space (pointMeters - eyeMeters) to standard [0, 1] orthographic light clip-space matrices.
+    float4x4 lightViewProjectionMatrices[3];
+    // Per cascade: x = splitFarMeters, y = worldUnitsPerTexel, z = depthRangeMeters, w = normalOffsetScale.
+    float4 cascadeMetrics[3];
+    // x = shadowActiveFlag (> 0.5), y = activeLightSelector (0 = none, 1 = sun, 2 = moon),
+    // z = horizonBlendStartMeters (380 m), w = horizonBlendEndMeters (480 m).
+    float4 activeAndBlendParameters;
+    // xyz = camera forward unit vector in chart axes, w = inverseShadowMapResolution (1 / 2048).
+    float4 cameraForwardAndInverseResolution;
+    // x = inverseDoubleHalfWidth, y = inverseDoubleHalfHeight, z = screenOcclusionActiveFlag (> 0.5), w = 0.0.
+    float4 screenOcclusionCoordinateScaleAndActive;
+};
+
+float evaluateCascadeShadowGradientNoise(float2 screenPixelPosition) {
+    return frac(52.9829189 * frac(dot(screenPixelPosition, float2(0.06711056, 0.00583715))));
+}
+
+float sampleSingleCascadeVisibility(Sampler2DArray cascadeShadowDepthArray,
+                                    CascadeShadowShaderUniforms shadowUniforms, int cascadeIndex,
+                                    float3 surfaceOffsetFromEyeMeters, float3 surfaceNormalUnit,
+                                    float3 lightDirectionUnit, float2 screenPixelPosition, out bool insideBoundsOut) {
+    const float4 metrics = shadowUniforms.cascadeMetrics[cascadeIndex];
+    const float worldUnitsPerTexel = metrics.y;
+    const float depthRangeMeters = max(metrics.z, 1.0);
+    const float normalDotLight = clamp(dot(surfaceNormalUnit, lightDirectionUnit), 0.0, 1.0);
+    const float sineOfLightAngle = sqrt(max(1.0 - normalDotLight * normalDotLight, 0.0));
+
+    // Normal-offset bias eliminates grazing-slope shadow acne without detaching overhang/boulder contact bases.
+    const float normalOffsetMeters = worldUnitsPerTexel * (0.65 + 1.60 * sineOfLightAngle) * metrics.w;
+    const float depthBiasMeters =
+        worldUnitsPerTexel * min(0.45 + 0.85 * sineOfLightAngle / max(normalDotLight, 0.20), 3.5);
+    const float3 biasedEyeRelativePosition = surfaceOffsetFromEyeMeters + surfaceNormalUnit * normalOffsetMeters;
+    const float4 lightClip =
+        mul(shadowUniforms.lightViewProjectionMatrices[cascadeIndex], float4(biasedEyeRelativePosition, 1.0));
+    const float2 shadowTextureCoordinate = float2(0.5 * lightClip.x + 0.5, 0.5 - 0.5 * lightClip.y);
+    const float receiverDepth = lightClip.z - (depthBiasMeters / depthRangeMeters);
+
+    const float inverseResolution = shadowUniforms.cameraForwardAndInverseResolution.w;
+    const float edgeMargin = 2.5 * inverseResolution;
+    if (shadowTextureCoordinate.x < edgeMargin || shadowTextureCoordinate.x > 1.0 - edgeMargin ||
+        shadowTextureCoordinate.y < edgeMargin || shadowTextureCoordinate.y > 1.0 - edgeMargin ||
+        receiverDepth <= 0.0 || receiverDepth >= 1.0) {
+        insideBoundsOut = false;
+        return 1.0;
+    }
+    insideBoundsOut = true;
+
+    const float rotationAngleRadians = evaluateCascadeShadowGradientNoise(screenPixelPosition) * 6.2831853;
+    const float filterRadiusTextureSpace = 1.65 * inverseResolution;
+    const float cascadeLayer = float(cascadeIndex);
+    float visibleTapSum = 0.0;
+    [unroll]
+    for (int tapIndex = 0; tapIndex < 8; ++tapIndex) {
+        const float tapRadius = sqrt((float(tapIndex) + 0.5) * 0.125);
+        const float tapAngle = float(tapIndex) * 2.39996323 + rotationAngleRadians;
+        const float2 tapOffset = float2(cos(tapAngle), sin(tapAngle)) * (tapRadius * filterRadiusTextureSpace);
+        const float blockerDepth =
+            cascadeShadowDepthArray.SampleLevel(float3(shadowTextureCoordinate + tapOffset, cascadeLayer), 0.0).r;
+        visibleTapSum += (receiverDepth <= blockerDepth) ? 1.0 : 0.0;
+    }
+    return visibleTapSum * 0.125;
+}
+
+float evaluateCascadeShadowVisibility(Sampler2DArray cascadeShadowDepthArray,
+                                      CascadeShadowShaderUniforms shadowUniforms, float targetLightSelector,
+                                      float3 surfaceOffsetFromEyeMeters, float3 surfaceNormalUnit,
+                                      float3 lightDirectionUnit, float2 screenPixelPosition) {
+    if (shadowUniforms.activeAndBlendParameters.x <= 0.5 ||
+        abs(shadowUniforms.activeAndBlendParameters.y - targetLightSelector) > 0.25) {
+        return 1.0;
+    }
+    const float viewDepthMeters =
+        dot(surfaceOffsetFromEyeMeters, shadowUniforms.cameraForwardAndInverseResolution.xyz);
+    const float horizonBlendStartMeters = shadowUniforms.activeAndBlendParameters.z;
+    const float horizonBlendEndMeters = shadowUniforms.activeAndBlendParameters.w;
+    if (viewDepthMeters <= 0.0 || viewDepthMeters >= horizonBlendEndMeters) {
+        return 1.0;
+    }
+
+    const float splitZeroFarMeters = shadowUniforms.cascadeMetrics[0].x;
+    const float splitOneFarMeters = shadowUniforms.cascadeMetrics[1].x;
+    int primaryCascadeIndex = 2;
+    if (viewDepthMeters < splitZeroFarMeters) {
+        primaryCascadeIndex = 0;
+    } else if (viewDepthMeters < splitOneFarMeters) {
+        primaryCascadeIndex = 1;
+    }
+
+    bool primaryInside = false;
+    float resolvedVisibility = sampleSingleCascadeVisibility(
+        cascadeShadowDepthArray, shadowUniforms, primaryCascadeIndex, surfaceOffsetFromEyeMeters, surfaceNormalUnit,
+        lightDirectionUnit, screenPixelPosition, primaryInside);
+    if (!primaryInside) {
+        if (primaryCascadeIndex < 2) {
+            bool fallbackInside = false;
+            resolvedVisibility = sampleSingleCascadeVisibility(
+                cascadeShadowDepthArray, shadowUniforms, primaryCascadeIndex + 1, surfaceOffsetFromEyeMeters,
+                surfaceNormalUnit, lightDirectionUnit, screenPixelPosition, fallbackInside);
+            if (!fallbackInside) {
+                return 1.0;
+            }
+        } else {
+            return 1.0;
+        }
+    } else if (primaryCascadeIndex < 2) {
+        const float primarySplitFarMeters = shadowUniforms.cascadeMetrics[primaryCascadeIndex].x;
+        const float cascadeTransitionFactor =
+            smoothstep(0.85 * primarySplitFarMeters, primarySplitFarMeters, viewDepthMeters);
+        if (cascadeTransitionFactor > 1.0e-3) {
+            bool nextInside = false;
+            const float nextCascadeVisibility = sampleSingleCascadeVisibility(
+                cascadeShadowDepthArray, shadowUniforms, primaryCascadeIndex + 1, surfaceOffsetFromEyeMeters,
+                surfaceNormalUnit, lightDirectionUnit, screenPixelPosition, nextInside);
+            if (nextInside) {
+                resolvedVisibility = lerp(resolvedVisibility, nextCascadeVisibility, cascadeTransitionFactor);
+            }
+        }
+    }
+
+    const float farHorizonFade = smoothstep(horizonBlendStartMeters, horizonBlendEndMeters, viewDepthMeters);
+    return lerp(resolvedVisibility, 1.0, farHorizonFade);
+}
+
+float sampleScreenSpaceAmbientOcclusion(Sampler2D screenSpaceAmbientOcclusionTexture,
+                                        CascadeShadowShaderUniforms shadowUniforms, float2 screenPixelPosition) {
+    if (shadowUniforms.screenOcclusionCoordinateScaleAndActive.z <= 0.5) {
+        return 1.0;
+    }
+    const float2 sampleTextureCoordinate =
+        (screenPixelPosition + float2(0.5, 0.5)) * shadowUniforms.screenOcclusionCoordinateScaleAndActive.xy;
+    return saturate(screenSpaceAmbientOcclusionTexture.SampleLevel(sampleTextureCoordinate, 0.0).r);
+}

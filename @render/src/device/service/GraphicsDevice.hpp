@@ -62,6 +62,10 @@ class GraphicsDevice {
         return linearClampSampler_;
     }
 
+    SDL_GPUSampler* nearestClampSampler() const noexcept {
+        return nearestClampSampler_;
+    }
+
     std::uint32_t depthWidthPixels() const noexcept {
         return depthWidthPixels_;
     }
@@ -76,6 +80,7 @@ class GraphicsDevice {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUTexture* depthTexture_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
+    SDL_GPUSampler* nearestClampSampler_ = nullptr;
     std::uint32_t depthWidthPixels_ = 0;
     std::uint32_t depthHeightPixels_ = 0;
 

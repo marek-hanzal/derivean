@@ -18,7 +18,7 @@ float3 evaluateSolidTerrainReflectedRadiance(
     float3 directMoonIrradianceOverPi, float3 diffuseSkyAndBounceIrradiance,
     SurfaceFlashlightLightSample flashlightSample, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
     float3 baseSurfaceAlbedo, float mineralGrainScale, float waterWeight, float eyeDistanceMeters, float roofOcclusion,
-    bool layeredSurfaceEnabled, out float resolvedEmissionTemperatureKelvinOut
+    float screenSpaceAmbientOcclusion, bool layeredSurfaceEnabled, out float resolvedEmissionTemperatureKelvinOut
 ) {
     resolvedEmissionTemperatureKelvinOut = input.surfaceThermalAndMeltCrust.w;
     if (waterWeight >= 0.995) {
@@ -30,7 +30,7 @@ float3 evaluateSolidTerrainReflectedRadiance(
         materialDerivativeX, materialDerivativeY, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection,
         directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
         flashlightSample, chartEastWorld, chartUpWorld, chartSouthWorld, horizontalFootprintMeters, eyeDistanceMeters,
-        roofOcclusion);
+        roofOcclusion, screenSpaceAmbientOcclusion);
     resolvedEmissionTemperatureKelvinOut = magmaShading.resolvedTemperatureKelvin;
     if (magmaShading.blendWeight >= 0.99) {
         return magmaShading.reflectedRadianceRgb;
@@ -59,7 +59,7 @@ float3 evaluateSolidTerrainReflectedRadiance(
             layeredSurface.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirection,
             directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, flashlightSample,
             layeredSurface.cavityAmbientOcclusion,
-            saturate(layeredSurface.cavityAmbientOcclusion * (1.0 - 0.65 * roofOcclusion)),
+            saturate(layeredSurface.cavityAmbientOcclusion * (1.0 - 0.65 * roofOcclusion) * screenSpaceAmbientOcclusion),
             layeredSurface.directHeightMicroShadow, true, layeredSurface.vegetationVelvetWeight);
     } else {
         const float3 solidSurfaceAlbedo = resolveSolidSurfaceAlbedoWithMicroSnow(
@@ -68,7 +68,8 @@ float3 evaluateSolidTerrainReflectedRadiance(
             solidSurfaceAlbedo, microRelief.perturbedNormalUnit, solidMacroNormal, viewDirectionUnit,
             resolvedOpticalChannels, microRelief.unresolvedNormalVariance, microRelief.snowCrystalSparkle,
             diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
-            directMoonIrradianceOverPi, flashlightSample, 1.0, saturate(1.0 - 0.65 * roofOcclusion), 1.0, false, 0.0);
+            directMoonIrradianceOverPi, flashlightSample, 1.0,
+            saturate((1.0 - 0.65 * roofOcclusion) * screenSpaceAmbientOcclusion), 1.0, false, 0.0);
     }
     return magmaShading.blendWeight > 0.0
         ? lerp(solidRadiance, magmaShading.reflectedRadianceRgb, magmaShading.blendWeight)
