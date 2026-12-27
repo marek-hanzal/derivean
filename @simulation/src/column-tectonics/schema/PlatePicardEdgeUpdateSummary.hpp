@@ -9,6 +9,7 @@ struct PlatePicardEdgeUpdateSummary {
     double globalMaximumLogChange = 0.0;
     std::size_t shiftedEdgeCount = 0U;
     std::size_t topologyShiftedEdgeCount = 0U;
+    std::size_t topologyRupturedEdgeCount = 0U;
     double maximumTensileStressPascals = 0.0;
     bool stabilizationWeightsChanged = false;
 };

@@ -25,7 +25,7 @@ namespace derivean::simulation::columnMantle::detail {
 
 void evaluatePoloidalMantleVelocityAndTraction(
     planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
-    std::span<const double> smoothedPotentialKelvin, double stokesVelocityFactor,
+    std::span<const double> smoothedPotentialKelvin, double convectionDepthMeters,
     std::vector<core::Vector3Double>* mantleVelocityVectorsOutput, std::vector<double>& chunkMaximumVelocity,
     std::vector<double>& chunkMaximumTraction, ColumnMantleStepSummary* summaryOutput, core::WorkQueue* workQueue);
 

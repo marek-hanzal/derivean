@@ -1,6 +1,8 @@
+// Cohesive sub-decadal quasi-static secular plate kinematics and committed-flux evaluator (282 lines).
 #include "column-tectonics/fn/EvaluateSecularPlateKinematics.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
+#include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
@@ -9,7 +11,6 @@
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -20,9 +21,50 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::columnTectonics::detail {
+
+double computeCommittedPlateMaximumCellFluxRatePerSecond(
+    const planetColumns::PlanetColumns& columns,
+    const planetColumns::CompactColumnGridGeometry& compactGeometry) noexcept {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
+    double maximumFluxRate = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const core::Vector3Double velocitySelf = core::addVectors(
+            core::scaleVector(grid.cellEastTangents[cellIndex], columns.plateVelocityEastMetersPerSecond[cellIndex]),
+            core::scaleVector(grid.cellNorthTangents[cellIndex], columns.plateVelocityNorthMetersPerSecond[cellIndex]));
+        const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        double outflowAreaRate = 0.0;
+        double inflowAreaRate = 0.0;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const bool isFirst = (edge.firstCellIndex == cellIndex);
+            const std::uint32_t neighborCell = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+            const core::Vector3Double velocityNeighbor =
+                core::addVectors(core::scaleVector(grid.cellEastTangents[neighborCell],
+                                                   columns.plateVelocityEastMetersPerSecond[neighborCell]),
+                                 core::scaleVector(grid.cellNorthTangents[neighborCell],
+                                                   columns.plateVelocityNorthMetersPerSecond[neighborCell]));
+            const double edgeNormalVelocity =
+                0.5 * (core::computeDotProduct(velocitySelf,
+                                               isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond) -
+                       core::computeDotProduct(velocityNeighbor,
+                                               isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst));
+            const double fluxAreaRate = edgeNormalVelocity * edgeMetricsPointer[edgeIndex].edgeLengthMeters;
+            if (fluxAreaRate > 0.0) {
+                outflowAreaRate += fluxAreaRate;
+            } else if (fluxAreaRate < 0.0) {
+                inflowAreaRate += -fluxAreaRate;
+            }
+        }
+        maximumFluxRate = std::max(maximumFluxRate, std::max(outflowAreaRate, inflowAreaRate) * inverseArea);
+    }
+    return maximumFluxRate;
+}
 
 bool canUseQuasiStaticSecularPlateFlow(const planetColumns::PlanetColumns& columns, double durationSeconds) noexcept {
     if (!(durationSeconds > 0.0) || durationSeconds > quasiStaticSecularPlateVelocityThresholdSeconds) {
@@ -73,17 +115,32 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
     output.maximumPlateSpeedMetersPerSecond = 0.0;
     output.maximumCellFluxRatePerSecond = 0.0;
 
+    // Share the exact rheology environment and static yield evaluation with SolvePlateVelocity so sub-decadal steps
+    // enforce the same visco-plastic yield check across dt = 10 yr without unguarded sub-yield plastic damage.
+    thread_local PlateVelocityWorkspace secularRheologyWorkspace{};
+    secularRheologyWorkspace.cellSolidFraction.resize(cellCount);
+    secularRheologyWorkspace.cellBrittleThickness.resize(cellCount);
+    secularRheologyWorkspace.columnGravitationalPotentialEnergyStiffness.assign(cellCount, 0.0);
+
+    const PlateRheologyEnvironment environment =
+        computePlateRheologyEnvironment(columns, cellChunkSize, cellChunkCount, workQueue);
+    double* solidFractionData = secularRheologyWorkspace.cellSolidFraction.data();
+    double* brittleThicknessData = secularRheologyWorkspace.cellBrittleThickness.data();
     core::Vector3Double* plateVelocityVectorData = output.plateVelocity3dMetersPerSecond.data();
     const double* eastVelocityData = columns.plateVelocityEastMetersPerSecond.data();
     const double* northVelocityData = columns.plateVelocityNorthMetersPerSecond.data();
     planetColumns::DeterministicChunkBuffer<double> chunkMaximumSpeedBuffer(cellChunkCount, 0.0);
     double* chunkMaximumSpeed = chunkMaximumSpeedBuffer.data();
-
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumSpeed = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                solidFractionData[cellIndex] =
+                    1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+                brittleThicknessData[cellIndex] = columnFracture::computeBrittleLithosphereThicknessMeters(
+                    columns.lithosphereThicknessMeters[cellIndex], columns.surfaceTemperatureKelvin[cellIndex],
+                    columns.mantleTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex]);
                 const double eastSpeed = eastVelocityData[cellIndex];
                 const double northSpeed = northVelocityData[cellIndex];
                 plateVelocityVectorData[cellIndex] =
@@ -94,101 +151,101 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
             chunkMaximumSpeed[chunkIndex] = localMaximumSpeed;
         });
 
+    evaluateStaticPlateEdgeRheology(columns, environment.dryYieldStiffeningMultiplier,
+                                    environment.meanMantleTemperatureKelvin, edgeChunkSize, secularRheologyWorkspace,
+                                    workQueue);
+
     const auto strainRateGeometry = acquireStaticStrainRateGeometry(grid);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
-    const auto* edgeEndpoints = compactGeometry->edgeEndpoints.data();
-    const double* brittleDamageData = columns.brittleDamage.data();
-    const double* liquidFractionData = columns.surfaceLiquidFraction.data();
+    const auto* staticEdges = secularRheologyWorkspace.staticEdgeRheology.data();
     double* edgeYieldData = output.edgeYieldFraction.data();
-
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const auto endpoints = edgeEndpoints[edgeIndex];
                 edgeYieldData[edgeIndex] =
-                    std::clamp(planetColumns::evaluatePairEdgeDamage(brittleDamageData[endpoints.firstCellIndex],
-                                                                     brittleDamageData[endpoints.secondCellIndex]),
-                               0.0, columnFracture::maximumDamageValue);
+                    std::clamp(staticEdges[edgeIndex].seedDamage, 0.0, columnFracture::maximumDamageValue);
             }
         });
 
-    std::vector<double> intactCellVorticityPerSecond;
-    computeIntactWeightedCellVorticityPerSecond(grid, output.plateVelocity3dMetersPerSecond, output.edgeYieldFraction,
-                                                intactCellVorticityPerSecond, workQueue, strainRateGeometry.get());
+    computeIntactWeightedCellVelocityGradientsPerSecond(
+        grid, output.plateVelocity3dMetersPerSecond, output.edgeYieldFraction,
+        secularRheologyWorkspace.intactCellVelocityGradientsPerSecond, workQueue, strainRateGeometry.get());
 
     const auto* edgeShearEntries = strainRateGeometry->edgeShearEntries.data();
-    const double* vorticityData = intactCellVorticityPerSecond.data();
+    const auto* velocityGradientData = secularRheologyWorkspace.intactCellVelocityGradientsPerSecond.data();
     double* edgeNormalVelocityData = output.edgeNormalVelocityMetersPerSecond.data();
     double* edgeStrainRateData = output.edgeTectonicStrainRatePerSecond.data();
     double* edgePlasticStrainRateData = output.edgePlasticStrainRatePerSecond.data();
+    double* edgeEffectiveStressData = output.edgeEffectiveStressPascals.data();
     double* edgeRiftOpeningData = output.edgeRiftOpeningFactor.data();
-
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const auto& shearEntry = edgeShearEntries[edgeIndex];
+                const auto& staticEdge = staticEdges[edgeIndex];
                 const PlateEdgeKinematics kinematics =
-                    evaluatePlateEdgeKinematics(shearEntry, plateVelocityVectorData, vorticityData);
+                    evaluatePlateEdgeKinematics(shearEntry, plateVelocityVectorData, velocityGradientData);
+                const double strainRate = kinematics.strainRatePerSecond;
                 edgeNormalVelocityData[edgeIndex] =
                     0.5 * (kinematics.velocityFromFirstMetersPerSecond - kinematics.velocityFromSecondMetersPerSecond);
-                edgeStrainRateData[edgeIndex] = kinematics.strainRatePerSecond;
+                edgeStrainRateData[edgeIndex] = strainRate;
 
-                const double solidFirst =
-                    1.0 - rheology::smoothMeltMobilityFactor(liquidFractionData[shearEntry.firstCellIndex]);
-                const double solidSecond =
-                    1.0 - rheology::smoothMeltMobilityFactor(liquidFractionData[shearEntry.secondCellIndex]);
-                const double solidYieldGate = computeSolidYieldGate(0.5 * (solidFirst + solidSecond));
-                const double boundaryWeakness = edgeYieldData[edgeIndex];
-                edgePlasticStrainRateData[edgeIndex] =
-                    solidYieldGate * boundaryWeakness * kinematics.strainRatePerSecond;
-
-                const double edgeDivergence = std::max(0.0, -kinematics.edgeConvergenceMetersPerSecond);
-                if (edgeDivergence > 0.0 && boundaryWeakness > 0.1) {
-                    const double divergenceRatio =
-                        edgeDivergence / (edgeDivergence + activeCollisionVelocityScaleMetersPerSecond);
-                    edgeRiftOpeningData[edgeIndex] =
-                        std::clamp((boundaryWeakness * boundaryWeakness) * divergenceRatio, 0.0, 1.0);
-                } else {
-                    edgeRiftOpeningData[edgeIndex] = 0.0;
-                }
-            }
-        });
-
-    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
-    planetColumns::DeterministicChunkBuffer<double> chunkMaximumFluxBuffer(cellChunkCount, 0.0);
-    double* chunkMaximumFlux = chunkMaximumFluxBuffer.data();
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            double localMaximumFluxRate = 0.0;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-                double outflowAreaRate = 0.0;
-                double inflowAreaRate = 0.0;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    const double signedVelocity = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]) *
-                                                  edgeNormalVelocityData[edgeIndex];
-                    const double fluxAreaRate = signedVelocity * edgeMetricsPointer[edgeIndex].edgeLengthMeters;
-                    if (fluxAreaRate > 0.0) {
-                        outflowAreaRate += fluxAreaRate;
-                    } else if (fluxAreaRate < 0.0) {
-                        inflowAreaRate += -fluxAreaRate;
+                double effectiveViscosity = staticEdge.damagedViscosityPascalSeconds;
+                bool isActivelyYielding = false;
+                if (staticEdge.solidYieldGate > 0.0 && staticEdge.meanBrittleThicknessMeters > 1.0 &&
+                    strainRate > 1.0e-22) {
+                    const double damagedTrialStressPascals =
+                        staticEdge.damagedViscosityPascalSeconds * staticEdge.twoMeanSolid * strainRate;
+                    if (damagedTrialStressPascals > staticEdge.yieldStressPascals) {
+                        isActivelyYielding = true;
+                        const double yieldedViscosity = std::clamp(
+                            staticEdge.yieldStressPascals / (staticEdge.twoMeanSolid * strainRate),
+                            staticEdge.faultFloorViscosityPascalSeconds, staticEdge.damagedViscosityPascalSeconds);
+                        effectiveViscosity = (staticEdge.solidYieldGate >= 1.0)
+                                                 ? yieldedViscosity
+                                                 : std::clamp(std::exp(staticEdge.logDamagedViscosity +
+                                                                       staticEdge.solidYieldGate *
+                                                                           (std::log(std::max(yieldedViscosity, 1.0)) -
+                                                                            staticEdge.logDamagedViscosity)),
+                                                              staticEdge.faultFloorViscosityPascalSeconds,
+                                                              staticEdge.damagedViscosityPascalSeconds);
                     }
                 }
-                localMaximumFluxRate =
-                    std::max(localMaximumFluxRate, std::max(outflowAreaRate, inflowAreaRate) * inverseArea);
+                const double actualStressPascals = effectiveViscosity * staticEdge.twoMeanSolid * strainRate;
+                edgeEffectiveStressData[edgeIndex] = actualStressPascals;
+                const double yieldedRatio = 1.0 - effectiveViscosity * staticEdge.inverseIntactViscosity;
+                const double effectiveYield =
+                    std::clamp(std::max(staticEdge.seedDamage, yieldedRatio), 0.0, columnFracture::maximumDamageValue);
+                edgeYieldData[edgeIndex] = effectiveYield;
+
+                double plasticStrainRate = 0.0;
+                if (isActivelyYielding) {
+                    const double onsetRamp = std::clamp((actualStressPascals - 0.85 * staticEdge.yieldStressPascals) /
+                                                            std::max(0.15 * staticEdge.yieldStressPascals, 1.0),
+                                                        0.0, 1.0);
+                    const double plasticOnsetWeight = onsetRamp * onsetRamp * (3.0 - 2.0 * onsetRamp);
+                    if (plasticOnsetWeight > 0.0) {
+                        plasticStrainRate = staticEdge.solidYieldGate * plasticOnsetWeight * strainRate *
+                                            std::max(0.0, 1.0 - effectiveViscosity * staticEdge.inverseIntactViscosity);
+                    }
+                }
+                edgePlasticStrainRateData[edgeIndex] = plasticStrainRate;
+
+                const double edgeDivergence = std::max(0.0, -kinematics.edgeConvergenceMetersPerSecond);
+                const double divergenceRatio =
+                    edgeDivergence / (edgeDivergence + activeCollisionVelocityScaleMetersPerSecond);
+                edgeRiftOpeningData[edgeIndex] =
+                    (edgeDivergence > 0.0 && effectiveYield > 0.1)
+                        ? std::clamp((effectiveYield * effectiveYield) * divergenceRatio, 0.0, 1.0)
+                        : 0.0;
             }
-            chunkMaximumFlux[chunkIndex] = localMaximumFluxRate;
         });
 
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
         output.maximumPlateSpeedMetersPerSecond =
             std::max(output.maximumPlateSpeedMetersPerSecond, chunkMaximumSpeed[chunkIndex]);
-        output.maximumCellFluxRatePerSecond =
-            std::max(output.maximumCellFluxRatePerSecond, chunkMaximumFlux[chunkIndex]);
     }
+    output.maximumCellFluxRatePerSecond = computeCommittedPlateMaximumCellFluxRatePerSecond(columns, *compactGeometry);
 }
 
 void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& columns, double durationSeconds,

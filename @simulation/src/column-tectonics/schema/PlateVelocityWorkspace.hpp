@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-fracture/schema/MembraneSolverWorkspace.hpp"
+#include "column-tectonics/schema/CellVelocityGradient2D.hpp"
 #include "column-tectonics/schema/PicardPlateEdgeState.hpp"
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -13,7 +14,7 @@ namespace derivean::simulation::columnTectonics {
 // Thread-local heap capacity cache overwritten completely on every solveThinViscousSheetPlateVelocity call
 // (zero cross-run physical state leakage; packs per-edge rheology and Picard state into compact AoS streams).
 struct PlateVelocityWorkspace {
-    std::vector<double> columnPlumeGravitationalPotentialEnergy;
+    std::vector<double> columnPlumeThermalPressureSensitivity;
     std::vector<double> columnCrustAndLidGravitationalPotentialEnergy;
     std::vector<double> columnContinentalSupport;
     std::vector<double> columnGravitationalPotentialEnergyStiffness;
@@ -33,16 +34,20 @@ struct PlateVelocityWorkspace {
     std::vector<double> edgeNormalVelocityMetersPerSecond;
     std::vector<double> edgeRiftOpeningFactor;
     std::vector<double> edgeEffectiveStressPascals;
-    std::vector<double> intactCellVorticityPerSecond;
+    std::vector<CellVelocityGradient2D> intactCellVelocityGradientsPerSecond;
     std::vector<core::Vector3Double> previousPicardVelocity;
+    std::vector<core::Vector3Double> committedSlabPullForces;
     std::vector<core::Vector3Double> refreshedSlabPullForces;
     std::vector<double> refreshedSlabDragStiffness;
 
     std::vector<double> chunkMaximumLogViscosityChange;
     std::vector<std::uint32_t> chunkShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyShiftedEdgeCount;
+    std::vector<std::uint32_t> chunkTopologyRupturedEdgeCount;
     std::vector<std::uint8_t> chunkStabilizationWeightsChanged;
     std::vector<std::uint32_t> chunkDragChangedCellCount;
+    std::vector<double> chunkSlabForceDifferenceSquared;
+    std::vector<double> chunkSlabForceNormSquared;
     std::vector<double> chunkVelocityDifferenceSquared;
     std::vector<double> chunkVelocityNormSquared;
     std::vector<double> chunkMaximumTensileStress;

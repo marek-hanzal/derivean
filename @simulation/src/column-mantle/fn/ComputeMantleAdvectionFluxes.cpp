@@ -1,7 +1,6 @@
 #include "column-mantle/fn/MantleEnergyTransportSteps.hpp"
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -12,17 +11,20 @@
 
 namespace derivean::simulation::columnMantle::detail {
 
-void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetColumns& columns,
-                                                   std::span<const core::Vector3Double> mantleVelocityVectors,
-                                                   double durationSeconds, MantleAdvectionContext& context,
-                                                   MantleTransportWorkspace& workspace, core::WorkQueue* workQueue) {
+void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetColumns& columns,
+                                                    std::span<const core::Vector3Double> mantleVelocityVectors,
+                                                    double convectionDepthMeters, double durationSeconds,
+                                                    MantleAdvectionContext& context,
+                                                    MantleTransportWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
 
     workspace.edgeMantleFluxSquareMetersPerSecond.resize(edgeCount);
     workspace.edgePlateFluxSquareMetersPerSecond.resize(edgeCount);
-    workspace.edgeAdvectionMassRateKilogramsPerSecond.resize(edgeCount);
+    workspace.edgeMantleMassRateKilogramsPerSecond.resize(edgeCount);
+    workspace.edgePlateCouetteMassRateKilogramsPerSecond.resize(edgeCount);
+    workspace.edgeSlabReturnMassRateKilogramsPerSecond.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -39,21 +41,62 @@ void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetCo
                                                    edge.outwardTangentFromFirst) -
                            core::computeDotProduct(workspace.plateVelocityVectorsMetersPerSecond[second],
                                                    edge.outwardTangentFromSecond));
-                const double advectionNormalVelocity =
-                    mantleNormalVelocity + upperChannelCouettePlateEntrainmentFraction * plateNormalVelocity;
-                const double advectionAreaFlux = advectionNormalVelocity * edge.edgeLengthMeters;
-                const std::uint32_t donorCell = (advectionAreaFlux >= 0.0) ? first : second;
-                const double donorArea = std::max(grid.cellAreasSquareMeters[donorCell], 1.0);
+                const double mantleAreaFlux = mantleNormalVelocity * edge.edgeLengthMeters;
+                const double plateAreaFlux = plateNormalVelocity * edge.edgeLengthMeters;
+                const double plateCouetteAreaFlux = upperChannelCouettePlateEntrainmentFraction * plateAreaFlux;
 
-                workspace.edgeMantleFluxSquareMetersPerSecond[edgeIndex] = mantleNormalVelocity * edge.edgeLengthMeters;
-                workspace.edgePlateFluxSquareMetersPerSecond[edgeIndex] = plateNormalVelocity * edge.edgeLengthMeters;
+                workspace.edgeMantleFluxSquareMetersPerSecond[edgeIndex] = mantleAreaFlux;
+                workspace.edgePlateFluxSquareMetersPerSecond[edgeIndex] = plateAreaFlux;
+
                 const bool bothEndpointsHaveMantleMass =
                     (columns.mantleMassKilograms[first] > 0.0) && (columns.mantleMassKilograms[second] > 0.0);
-                workspace.edgeAdvectionMassRateKilogramsPerSecond[edgeIndex] =
-                    bothEndpointsHaveMantleMass
-                        ? (context.upperChannelEnergyFraction * (columns.mantleMassKilograms[donorCell] / donorArea) *
-                           advectionAreaFlux)
-                        : 0.0;
+                if (!bothEndpointsHaveMantleMass) {
+                    workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] = 0.0;
+                    workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] = 0.0;
+                    workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] = 0.0;
+                    continue;
+                }
+                const std::uint32_t mantleDonorCell = (mantleAreaFlux >= 0.0) ? first : second;
+                const double mantleDonorArea = std::max(grid.cellAreasSquareMeters[mantleDonorCell], 1.0);
+                workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] =
+                    context.upperChannelEnergyFraction *
+                    (columns.mantleMassKilograms[mantleDonorCell] / mantleDonorArea) * mantleAreaFlux;
+
+                const std::uint32_t plateDonorCell = (plateCouetteAreaFlux >= 0.0) ? first : second;
+                const double plateDonorArea = std::max(grid.cellAreasSquareMeters[plateDonorCell], 1.0);
+                workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] =
+                    context.upperChannelEnergyFraction *
+                    (columns.mantleMassKilograms[plateDonorCell] / plateDonorArea) * plateCouetteAreaFlux;
+
+                // Locally conservative plate-driven subducting slab return-flow mass rate: carries cold slab cooling
+                // into convergent trenches (div v_p < 0 with slabLoad > 0) and returns displaced heat along the feeding
+                // plate edges via exact divergence-theorem edge fluxes (exact 0.0 J where v_p == 0 or slabLoad == 0).
+                double slabReturnMassRate = 0.0;
+                if (plateAreaFlux != 0.0 && context.effectiveConvectionExcessKelvin > 0.0) {
+                    const std::uint32_t slabDownwindCell = (plateAreaFlux >= 0.0) ? second : first;
+                    const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[slabDownwindCell];
+                    if (slabLoad > 0.0) {
+                        const double felsicRatio =
+                            columns.felsicThicknessMeters[slabDownwindCell] / continentalBlanketingHalfThicknessMeters;
+                        const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
+                        const double lithosphereChannelRatio =
+                            std::clamp(columns.lithosphereThicknessMeters[slabDownwindCell] /
+                                           std::max(convectionDepthMeters, 1000.0),
+                                       0.01, 0.5);
+                        const double slabSubductionWeight = slabLoad / (slabLoad + 1.0e6);
+                        const double slabMeanDeficitKelvin =
+                            0.5 * std::max(0.0, columns.mantleTemperatureKelvin[slabDownwindCell] -
+                                                    columns.surfaceTemperatureKelvin[slabDownwindCell]);
+                        const double thermalContrastRatio = std::clamp(
+                            slabMeanDeficitKelvin / std::max(context.effectiveConvectionExcessKelvin, 10.0), 0.5, 6.0);
+                        const double downwindArea = std::max(grid.cellAreasSquareMeters[slabDownwindCell], 1.0);
+                        slabReturnMassRate = context.upperChannelEnergyFraction *
+                                             (columns.mantleMassKilograms[slabDownwindCell] / downwindArea) *
+                                             plateAreaFlux * lithosphereChannelRatio * slabSubductionWeight *
+                                             thermalContrastRatio * (1.0 - blanketingFactor);
+                    }
+                }
+                workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] = slabReturnMassRate;
             }
         });
 
@@ -77,12 +120,18 @@ void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetCo
                     const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]);
                     mantleFluxSum += sign * workspace.edgeMantleFluxSquareMetersPerSecond[edgeIndex];
                     plateFluxSum += sign * workspace.edgePlateFluxSquareMetersPerSecond[edgeIndex];
-                    const double signedMassRate = sign * workspace.edgeAdvectionMassRateKilogramsPerSecond[edgeIndex];
+                    const double combinedMassRate = workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] +
+                                                    workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex];
+                    const double signedMassRate = sign * combinedMassRate;
                     if (signedMassRate > 0.0) {
                         outgoingMassRate += signedMassRate;
                     } else {
                         incomingMassRate += -signedMassRate;
                     }
+                    const double slabRateMagnitude =
+                        std::abs(workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex]);
+                    outgoingMassRate += slabRateMagnitude;
+                    incomingMassRate += slabRateMagnitude;
                 }
                 workspace.cellMantleDivergencePerSecond[cellIndex] = mantleFluxSum * inverseArea;
                 workspace.cellPlateDivergencePerSecond[cellIndex] = plateFluxSum * inverseArea;
@@ -107,7 +156,6 @@ void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetCo
     context.substepCount = substepCount;
     context.substepDurationSeconds = substepDuration;
     context.hasHorizontalAdvection = (maximumAdvectiveRatePerSecond > 0.0);
-    context.downwellingMassSumKilograms = 0.0;
 
     if (!context.hasHorizontalAdvection) {
         return;
@@ -131,7 +179,9 @@ void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetCo
             });
     }
 
-    workspace.edgeMassExchangeKilograms.resize(edgeCount);
+    workspace.edgeMantleMassExchangeKilograms.resize(edgeCount);
+    workspace.edgeAdvectionMassExchangeKilograms.resize(edgeCount);
+    workspace.edgeSlabReturnMassExchangeKilograms.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -142,95 +192,15 @@ void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetCo
                     exchangeScale = std::min(workspace.cellAdvectionFluxScale[edge.firstCellIndex],
                                              workspace.cellAdvectionFluxScale[edge.secondCellIndex]);
                 }
-                workspace.edgeMassExchangeKilograms[edgeIndex] =
-                    workspace.edgeAdvectionMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
-            }
-        });
-
-    workspace.cellVerticalReturnMassKilograms.resize(cellCount);
-    workspace.chunkDownwellingMassSums.resize(context.cellChunkCount);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, context.cellChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localDownwellingMass{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-                double netHorizontalOutflowMass = 0.0;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]);
-                    netHorizontalOutflowMass += sign * workspace.edgeMassExchangeKilograms[edgeIndex];
-                }
-                workspace.cellVerticalReturnMassKilograms[cellIndex] = netHorizontalOutflowMass;
-                if (netHorizontalOutflowMass < 0.0) {
-                    world::accumulate(localDownwellingMass, -netHorizontalOutflowMass);
-                }
-            }
-            workspace.chunkDownwellingMassSums[chunkIndex] = world::combined(localDownwellingMass);
-        });
-    context.downwellingMassSumKilograms =
-        planetColumns::sumDeterministicChunkTotals(workspace.chunkDownwellingMassSums);
-}
-
-void applyMantleHorizontalAdvectionSubstep(planetColumns::PlanetColumns& columns, const MantleAdvectionContext& context,
-                                           MantleTransportWorkspace& workspace, core::WorkQueue* workQueue) {
-    const auto& grid = *columns.grid;
-    const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t edgeCount = columns.edgeCount();
-
-    double returnSpecificEnthalpyJoulesPerKilogram = context.meanSpecificEnthalpyJoulesPerKilogram;
-    if (context.downwellingMassSumKilograms > 0.0) {
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, context.cellChunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                world::CompensatedSum localDownwellingEnthalpyAnomaly{};
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    const double verticalReturnMass = workspace.cellVerticalReturnMassKilograms[cellIndex];
-                    if (verticalReturnMass < 0.0) {
-                        world::accumulate(localDownwellingEnthalpyAnomaly,
-                                          (-verticalReturnMass) *
-                                              (workspace.specificEnthalpyJoulesPerKilogram[cellIndex] -
-                                               context.meanSpecificEnthalpyJoulesPerKilogram));
-                    }
-                }
-                workspace.chunkDownwellingEnthalpyAnomalySums[chunkIndex] =
-                    world::combined(localDownwellingEnthalpyAnomaly);
-            });
-        returnSpecificEnthalpyJoulesPerKilogram =
-            context.meanSpecificEnthalpyJoulesPerKilogram +
-            (planetColumns::sumDeterministicChunkTotals(workspace.chunkDownwellingEnthalpyAnomalySums) /
-             context.downwellingMassSumKilograms);
-    }
-
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, context.edgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const auto& edge = grid.edges[edgeIndex];
-                const double massExchange = workspace.edgeMassExchangeKilograms[edgeIndex];
-                const std::uint32_t upwindCell = (massExchange >= 0.0) ? edge.firstCellIndex : edge.secondCellIndex;
-                workspace.edgeEnergyFluxJoules[edgeIndex] =
-                    massExchange *
-                    (workspace.specificEnthalpyJoulesPerKilogram[upwindCell] - returnSpecificEnthalpyJoulesPerKilogram);
-            }
-        });
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, context.cellChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                double energyDelta =
-                    gatherAntisymmetricCellEnergyDelta(grid, workspace.edgeEnergyFluxJoules, cellIndex);
-                const double verticalReturnMass = workspace.cellVerticalReturnMassKilograms[cellIndex];
-                if (verticalReturnMass < 0.0) {
-                    energyDelta -= (-verticalReturnMass) * (workspace.specificEnthalpyJoulesPerKilogram[cellIndex] -
-                                                            returnSpecificEnthalpyJoulesPerKilogram);
-                }
-                const double updatedEnergy = columns.mantleInternalEnergyJoules[cellIndex] + energyDelta;
-                columns.mantleInternalEnergyJoules[cellIndex] = updatedEnergy;
-                const double mantleMass = columns.mantleMassKilograms[cellIndex];
-                workspace.specificEnthalpyJoulesPerKilogram[cellIndex] =
-                    mantleMass > 0.0 ? (updatedEnergy / mantleMass) : 0.0;
+                const double mantleExchange =
+                    workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
+                const double plateCouetteExchange =
+                    workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
+                const double slabReturnExchange =
+                    workspace.edgeSlabReturnMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
+                workspace.edgeMantleMassExchangeKilograms[edgeIndex] = mantleExchange;
+                workspace.edgeAdvectionMassExchangeKilograms[edgeIndex] = mantleExchange + plateCouetteExchange;
+                workspace.edgeSlabReturnMassExchangeKilograms[edgeIndex] = slabReturnExchange;
             }
         });
 }

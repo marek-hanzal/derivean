@@ -17,11 +17,14 @@ struct MantleAdvectionContext {
     double meanMantleMassPerSquareMeter = 0.0;
     double effectiveConvectionExcessKelvin = 0.0;
     double upwellingReturnExcessKelvin = 0.0;
+    double upwellingDeltaSpecificEnthalpyJoulesPerKilogram = 0.0;
+    double downwellingTargetSpecificEnthalpyJoulesPerKilogram = 0.0;
+    double downwellingSoftFloorSpecificEnthalpyJoulesPerKilogram = 0.0;
+    double downwellingHardFloorSpecificEnthalpyJoulesPerKilogram = 0.0;
     double lateralDiffusivitySquareMetersPerSecond = 0.0;
     std::uint32_t substepCount = 1U;
     double substepDurationSeconds = 0.0;
     bool hasHorizontalAdvection = false;
-    double downwellingMassSumKilograms = 0.0;
 };
 
 } // namespace derivean::simulation::columnMantle

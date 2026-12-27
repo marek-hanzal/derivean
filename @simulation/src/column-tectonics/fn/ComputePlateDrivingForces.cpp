@@ -20,16 +20,11 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
-PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetColumns::PlanetColumns& columns,
-                                                                   std::size_t adaptiveCellChunkSize,
-                                                                   std::size_t cellChunkCount,
-                                                                   PlateVelocityWorkspace& workspace,
-                                                                   core::WorkQueue* workQueue, double elapsedSeconds) {
+PlateRheologyEnvironment computePlateRheologyEnvironment(const planetColumns::PlanetColumns& columns,
+                                                         std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
+                                                         core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-
-    // 1. Fuse solid-angle-weighted mean mantle temperature, planetary mean surface temperature, and total surface
-    //    water mass into one deterministic chunked pass (1T == NT bitwise identical, 2 fewer WorkQueue barriers).
     const bool enableAtmosphere = columns.parameters.enableAtmosphere;
     planetColumns::DeterministicChunkBuffer<double> chunkSolidAngleBuffer(cellChunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkMantleWeightedBuffer(cellChunkCount, 0.0);
@@ -79,10 +74,25 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
             : 0.0;
     const double planetaryHydrationFraction = planetColumns::computePlanetarySurfaceHydrationFraction(
         columns, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
-    const double dryYieldStiffeningMultiplier =
-        1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - planetaryHydrationFraction);
+    return PlateRheologyEnvironment{
+        .dryYieldStiffeningMultiplier = 1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - planetaryHydrationFraction),
+        .meanMantleTemperatureKelvin = referenceMantleTemperature,
+    };
+}
 
-    workspace.columnPlumeGravitationalPotentialEnergy.resize(cellCount);
+PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetColumns::PlanetColumns& columns,
+                                                                   std::size_t adaptiveCellChunkSize,
+                                                                   std::size_t cellChunkCount,
+                                                                   PlateVelocityWorkspace& workspace,
+                                                                   core::WorkQueue* workQueue, double elapsedSeconds) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const PlateRheologyEnvironment environment =
+        computePlateRheologyEnvironment(columns, adaptiveCellChunkSize, cellChunkCount, workQueue);
+    const double referenceMantleTemperature = environment.meanMantleTemperatureKelvin;
+    const double dryYieldStiffeningMultiplier = environment.dryYieldStiffeningMultiplier;
+
+    workspace.columnPlumeThermalPressureSensitivity.resize(cellCount);
     workspace.columnCrustAndLidGravitationalPotentialEnergy.resize(cellCount);
     workspace.columnContinentalSupport.resize(cellCount);
     workspace.columnGravitationalPotentialEnergyStiffness.resize(cellCount);
@@ -122,8 +132,8 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                             columns.surfaceLiquidFraction[columnIndex]);
                     const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
                         columns, columnIndex, referenceMantleTemperature, elapsedSeconds);
-                    workspace.columnPlumeGravitationalPotentialEnergy[columnIndex] =
-                        potentialComponents.plumeGpeNewtonsPerMeter;
+                    workspace.columnPlumeThermalPressureSensitivity[columnIndex] =
+                        potentialComponents.plumeThermalPressureSensitivityNewtonsPerMeterKelvin;
                     workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =
                         potentialComponents.crustAndLidGpeNewtonsPerMeter;
                     workspace.columnContinentalSupport[columnIndex] =
@@ -162,7 +172,8 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
     const std::uint32_t* incidentNeighbors = compactGeometry->cellIncidentNeighbors.data();
     const core::Vector3Double* halfLengthTangents = compactGeometry->cellGradientHalfLengthTangents.data();
     const double* solidFractionPointer = workspace.cellSolidFraction.data();
-    const double* plumePotentialPointer = workspace.columnPlumeGravitationalPotentialEnergy.data();
+    const double* plumeSensitivityPointer = workspace.columnPlumeThermalPressureSensitivity.data();
+    const double* mantleTemperaturePointer = columns.mantleTemperatureKelvin.data();
     const double* crustAndLidPotentialPointer = workspace.columnCrustAndLidGravitationalPotentialEnergy.data();
     const double* continentalSupportPointer = workspace.columnContinentalSupport.data();
     planetColumns::dispatchDeterministicChunks(
@@ -176,12 +187,14 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                                      core::scaleVector(north, columns.mantleVelocityNorthMetersPerSecond[cellIndex]));
                 core::Vector3Double force = core::scaleVector(mantleVelocity, workspace.cellDragStiffness[cellIndex]);
 
-                // Symmetric edge-mean solid fraction and exact pairwise antisymmetric Molnar & Lyon-Caen (1988)
-                // continental margin resistance guarantee exact local action-reaction across every edge, zero phantom
-                // +grad(F_support) forces, zero reversed ridge-into-continent push, and 100% un-damped oceanic ridge &
-                // mantle plume GPE driving forces.
+                // Symmetric edge-mean solid fraction, Leibniz-exact depth-integrated horizontal plume pressure-gradient
+                // force (-C_plume(H_L) * grad_s(T_m), including basal-slope hydrostatic traction +Delta P(H_L) grad H_L
+                // so spatially uniform T_m produces exact 0.0 N/m by Pascal's law), and exact pairwise antisymmetric
+                // Molnar & Lyon-Caen (1988) continental margin resistance guarantee exact local action-reaction across
+                // every edge, zero phantom backward ridge/plume compression, and 100% un-damped oceanic ridge push.
                 const double selfSolid = solidFractionPointer[cellIndex];
-                const double selfPlumePotential = plumePotentialPointer[cellIndex];
+                const double selfPlumeSensitivity = plumeSensitivityPointer[cellIndex];
+                const double selfMantleTemperature = mantleTemperaturePointer[cellIndex];
                 const double selfCrustAndLidPotential = crustAndLidPotentialPointer[cellIndex];
                 const double selfContinentalSupport = continentalSupportPointer[cellIndex];
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
@@ -192,7 +205,10 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                     if (!(edgeSolidWeight > 1.0e-4)) {
                         continue;
                     }
-                    const double plumeDelta = selfPlumePotential - plumePotentialPointer[neighborIndex];
+                    const double edgePlumeSensitivity =
+                        0.5 * (selfPlumeSensitivity + plumeSensitivityPointer[neighborIndex]);
+                    const double plumeDelta =
+                        edgePlumeSensitivity * (selfMantleTemperature - mantleTemperaturePointer[neighborIndex]);
                     const double crustAndLidDelta =
                         selfCrustAndLidPotential - crustAndLidPotentialPointer[neighborIndex];
                     double effectiveCrustAndLidDelta = crustAndLidDelta;

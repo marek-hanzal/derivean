@@ -1,9 +1,7 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
-#include "column-tectonics/fn/NoNetRotationProjection.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -12,59 +10,6 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics::detail {
-
-bool assembleRightHandSideWithSlabPull(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                       std::span<const core::Vector3Double> activeSlabPullForces,
-                                       std::span<const double> activeSlabDragStiffness,
-                                       bool detectSignificantDragChange, std::size_t adaptiveCellChunkSize,
-                                       std::size_t cellChunkCount, PlateVelocityWorkspace& workspace,
-                                       core::WorkQueue* workQueue) {
-    const std::uint32_t cellCount = grid.totalCellCount;
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, adaptiveCellChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            std::uint32_t localDragChangedCount = 0U;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                core::Vector3Double force = workspace.baseRightHandSideNoSlab[cellIndex];
-                const double solidWeight = workspace.cellSolidFraction[cellIndex];
-                double slabDrag = 0.0;
-                if (solidWeight > 1.0e-4) {
-                    if (cellIndex < activeSlabPullForces.size()) {
-                        force =
-                            core::addVectors(force, core::scaleVector(activeSlabPullForces[cellIndex], solidWeight));
-                    }
-                    if (cellIndex < activeSlabDragStiffness.size()) {
-                        slabDrag = solidWeight * activeSlabDragStiffness[cellIndex];
-                    }
-                }
-                const double nextTotalDrag = workspace.cellDragStiffness[cellIndex] + slabDrag;
-                if (detectSignificantDragChange) {
-                    const double previousTotalDrag = workspace.cellTotalDragStiffness[cellIndex];
-                    if (nextTotalDrag > 2.0 * previousTotalDrag || previousTotalDrag > 2.0 * nextTotalDrag) {
-                        ++localDragChangedCount;
-                    }
-                }
-                workspace.cellTotalDragStiffness[cellIndex] = nextTotalDrag;
-                const auto& normal = grid.cellDirections[cellIndex];
-                workspace.membraneWorkspace.rightHandSideNewtons[cellIndex] =
-                    core::subtractVectors(force, core::scaleVector(normal, core::computeDotProduct(force, normal)));
-            }
-            if (detectSignificantDragChange) {
-                workspace.chunkDragChangedCellCount[chunkIndex] = localDragChangedCount;
-            }
-        });
-    // Balance net global driving torque before PCG so asymmetric one-sided slab pull cannot spin S^2.
-    removeNetRigidRotationOnSphere(grid, workspace.cellTotalDragStiffness,
-                                   workspace.membraneWorkspace.rightHandSideNewtons, true, workQueue);
-    if (!detectSignificantDragChange) {
-        return false;
-    }
-    std::size_t totalDragChangedCells = 0U;
-    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        totalDragChangedCells += workspace.chunkDragChangedCellCount[chunkIndex];
-    }
-    return totalDragChangedCells * 400U > static_cast<std::size_t>(cellCount);
-}
 
 InitializedPlateVelocitySystem initializePlateVelocitySystem(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
@@ -90,6 +35,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
+    workspace.chunkTopologyRupturedEdgeCount.resize(edgeChunkCount);
     workspace.chunkStabilizationWeightsChanged.resize(edgeChunkCount);
     workspace.chunkVelocityDifferenceSquared.resize(cellChunkCount);
     workspace.chunkVelocityNormSquared.resize(cellChunkCount);
@@ -122,19 +68,20 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                     effectiveYieldPointer[edgeIndex] = staticEdges[edgeIndex].seedDamage;
                 }
             });
-        computeIntactWeightedCellVorticityPerSecond(
+        computeIntactWeightedCellVelocityGradientsPerSecond(
             grid, workspace.membraneWorkspace.displacementMeters, workspace.edgeEffectiveYieldFraction,
-            workspace.intactCellVorticityPerSecond, workQueue, &strainRateGeometry);
+            workspace.intactCellVelocityGradientsPerSecond, workQueue, &strainRateGeometry);
         const auto* edgeShearEntries = strainRateGeometry.edgeShearEntries.data();
         const auto* velocityData = workspace.membraneWorkspace.displacementMeters.data();
-        const double* vorticityData = workspace.intactCellVorticityPerSecond.data();
+        const auto* velocityGradientData = workspace.intactCellVelocityGradientsPerSecond.data();
         planetColumns::dispatchDeterministicChunks(
             edgeCount, adaptiveEdgeChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 std::uint32_t localTopologyShifted = 0U;
+                std::uint32_t localTopologyRuptured = 0U;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const PlateEdgeKinematics kinematics =
-                        evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, vorticityData);
+                        evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, velocityGradientData);
                     const double strainRate = kinematics.strainRatePerSecond;
                     const double normalStrainFraction =
                         (strainRate > 1.0e-30) ? std::clamp(kinematics.normalStrainRatePerSecond / strainRate, 0.0, 1.0)
@@ -170,8 +117,12 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                     const double previousTopologyLog = hasReusableHierarchy
                                                            ? edgeStates[edgeIndex].logViscosityAtLastTopologyBuild
                                                            : seededLogViscosity;
-                    if (hasReusableHierarchy && std::abs(seededLogViscosity - previousTopologyLog) > 0.75) {
+                    const double topologyLogDifference = std::abs(seededLogViscosity - previousTopologyLog);
+                    if (hasReusableHierarchy && topologyLogDifference > 0.75) {
                         ++localTopologyShifted;
+                        if (topologyLogDifference > 2.3) {
+                            ++localTopologyRuptured;
+                        }
                     }
                     const PicardPlateEdgeState initialState{
                         .effectiveViscosityPascalSeconds = seededViscosity,
@@ -196,16 +147,20 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                         staticEdge, initialState, effectiveYield, stabilizationDurationSeconds);
                 }
                 workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = localTopologyShifted;
+                workspace.chunkTopologyRupturedEdgeCount[chunkIndex] = localTopologyRuptured;
             });
         if (hasReusableHierarchy) {
             std::size_t totalTopologyShifted = 0U;
+            std::size_t totalTopologyRuptured = 0U;
             for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
                 totalTopologyShifted += workspace.chunkTopologyShiftedEdgeCount[chunkIndex];
+                totalTopologyRuptured += workspace.chunkTopologyRupturedEdgeCount[chunkIndex];
             }
-            if (totalTopologyShifted * 6U <= edgeCount) {
+            if (totalTopologyRuptured < 24U && totalTopologyShifted * 24U <= edgeCount) {
                 return InitializedPlateVelocitySystem{
                     .canReuseTopology = true,
                     .initialTopologyShiftedEdgeCount = totalTopologyShifted,
+                    .initialTopologyRupturedEdgeCount = totalTopologyRuptured,
                 };
             }
             workspace.membraneWorkspace.rigidPlateMultigridHierarchy.reset();

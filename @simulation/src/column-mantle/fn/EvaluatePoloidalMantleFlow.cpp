@@ -66,7 +66,7 @@ double computeStokesVelocityFactor(const planetColumns::PlanetColumns& columns, 
 
 void evaluatePoloidalMantleVelocityAndTraction(
     planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
-    std::span<const double> smoothedPotentialKelvin, double stokesVelocityFactor,
+    std::span<const double> smoothedPotentialKelvin, double convectionDepthMeters,
     std::vector<core::Vector3Double>* mantleVelocityVectorsOutput, std::vector<double>& chunkMaximumVelocity,
     std::vector<double>& chunkMaximumTraction, ColumnMantleStepSummary* summaryOutput, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
@@ -78,6 +78,14 @@ void evaluatePoloidalMantleVelocityAndTraction(
         chunkMaximumVelocity.assign(chunkCount, 0.0);
         chunkMaximumTraction.assign(chunkCount, 0.0);
     }
+
+    const double surfaceGravityMetersPerSecondSquared =
+        std::max(0.0, columns.parameters.surfaceGravityMetersPerSecondSquared);
+    const double stokesBuoyancyNumerator =
+        (planetColumns::referenceMantleDensityKilogramsPerCubicMeter * surfaceGravityMetersPerSecondSquared *
+         planetColumns::mantleThermalExpansionCoefficientPerKelvin * convectionDepthMeters * convectionDepthMeters *
+         convectionDepthMeters) /
+        stokesChannelFlowGeometricFactor;
 
     const std::uint32_t* incidentNeighbors = compactGeometry.cellIncidentNeighbors.data();
     const core::Vector3Double* halfLengthTangents = compactGeometry.cellGradientHalfLengthTangents.data();
@@ -109,8 +117,13 @@ void evaluatePoloidalMantleVelocityAndTraction(
                 gradient = core::subtractVectors(gradient,
                                                  core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
 
-                // Hot plumes (higher Phi_m) diverge outward down the gradient (-grad Phi_m).
-                const core::Vector3Double velocity = core::scaleVector(gradient, -stokesVelocityFactor);
+                // Hot plumes (higher Phi_m) diverge outward down the gradient (-grad Phi_m) with local temperature-
+                // dependent Ra^(2/3) effective channel viscosity (hot plumes soften locally, focusing upwellings while
+                // cold downwellings stiffen).
+                const double localEffectiveChannelViscosity =
+                    computeEffectiveChannelViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
+                const double localStokesVelocityFactor = stokesBuoyancyNumerator / localEffectiveChannelViscosity;
+                const core::Vector3Double velocity = core::scaleVector(gradient, -localStokesVelocityFactor);
                 if (mantleVelocityVectorsOutput != nullptr) {
                     (*mantleVelocityVectorsOutput)[cellIndex] = velocity;
                 }
@@ -125,8 +138,7 @@ void evaluatePoloidalMantleVelocityAndTraction(
                 localMaximumVelocity = std::max(localMaximumVelocity,
                                                 std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth));
 
-                const double localAsthenosphereViscosity =
-                    computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
+                const double localAsthenosphereViscosity = asthenosphereViscosityRatio * localEffectiveChannelViscosity;
                 const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
                 const double tractionEast =
                     tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);

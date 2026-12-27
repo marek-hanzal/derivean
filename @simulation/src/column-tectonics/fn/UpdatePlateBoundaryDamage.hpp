@@ -69,13 +69,11 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const auto lithosphereGeometry =
                     planetColumns::computeColumnLithosphereGeometry(columns, static_cast<std::uint32_t>(cellIndex));
                 const double keelThickness = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
-                // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (unified thermal lid
-                // H_L < 24 km) elevates the brittle root temperature so freshly accreted seafloor anneals into rigid
-                // oceanic plates, while intact early oceans (>= 24 km), mature slabs, and continental sutures keep
-                // exact zero boost. Baseline brittle root temperature tracks the conductive mid-lithosphere geotherm
-                // 0.5 * (T_surf + T_m) (~944 K on modern Earth 288 K / 1600 K), so hot 735 K Venusian crusts anneal
-                // rapidly (~0.2 Myr) while cold 100 K cryogenic crusts preserve ancient fractures over geological
-                // timescales.
+                // Baseline brittle shear-zone root temperature is bounded physically at the brittle-ductile transition
+                // isotherm T_BDT (873 K; Kohlstedt, Evans & Mackwell 1995), because brittle shear zones terminate at
+                // T_BDT rather than tracking 0.5 * (T_surf + T_m) into ductile asthenospheric temperatures during the
+                // hot Archean. Cold cryogenic crusts retain slower healing below T_BDT, while thin young ridges
+                // (unified thermal lid H_L < 24 km) anneal rapidly via shallow asthenosphere intrusion (hotRidgeWeight).
                 const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double hotRidgeFraction =
                     std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /
@@ -84,8 +82,9 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const double hotRidgeWeight = hotRidgeFraction * hotRidgeFraction * (3.0 - 2.0 * hotRidgeFraction);
                 const double clampedSurfaceTemperature =
                     std::clamp(columns.surfaceTemperatureKelvin[cellIndex], 50.0, mantleTemperature);
-                const double baselineRootTemperature =
-                    clampedSurfaceTemperature + 0.50 * std::max(0.0, mantleTemperature - clampedSurfaceTemperature);
+                const double baselineRootTemperature = std::min(
+                    columnFracture::brittleDuctileTransitionTemperatureKelvin,
+                    clampedSurfaceTemperature + 0.50 * std::max(0.0, mantleTemperature - clampedSurfaceTemperature));
                 const double shearZoneRootTemperature =
                     std::min(mantleTemperature,
                              baselineRootTemperature + hotRidgeAnnealingRootTemperatureWeight * hotRidgeWeight *

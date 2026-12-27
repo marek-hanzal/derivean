@@ -16,11 +16,12 @@ namespace derivean::simulation::columnTectonics {
 // 1998; Tackley 2000; Stadler et al. 2010; Mallard et al. 2016) solved self-consistently via warm-started Picard
 // iterations: intact oceanic lithosphere has viscosity eta_plate = 2e23 Pa*s (rising 16x to ~3.2e24 Pa*s inside mature
 // dry cratons via Lenardic et al. 2003), yielding continuously to eta_eff = (1/eta_visc + 2*eps_dot/sigma_y(D))^-1 down
-// to the resolution-invariant 1D Reuss plate-boundary shear-zone floor (W_sz = 22 km, eta_sz = 1e20 Pa*s; Bercovici &
-// Ricard 2012, 2014).
+// to the resolution-invariant 1D Reuss plate-boundary shear-zone floor (W_sz = 22 km, eta_sz = 1e19 Pa*s; Bercovici &
+// Ricard 2012, 2014; ~3,930x effective contrast at L6 so faults slipping at 10-15 cm/yr transmit < 4.5 MPa, keeping
+// mature lithospheric plate interiors genuinely rigid below intact yield ~14-16 MPa).
 inline constexpr double intactLithosphereViscosityPascalSeconds = 2.0e23;
 inline constexpr double faultShearZoneWidthMeters = 22'000.0;
-inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e20;
+inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e19;
 
 [[nodiscard]] inline double computeEdgeFaultViscosityRatio(double edgeCenterDistanceMeters) noexcept {
     const double clampedDistance = std::max(edgeCenterDistanceMeters, 1.0);
@@ -42,6 +43,9 @@ inline constexpr double slabPullTransmissionEfficiency = 0.08;
 // resists runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at ~4-8 cm/yr.
 inline constexpr double residualSlabHingeStabilityDragFactor = 0.50;
 inline constexpr double slabSuctionToSlabPullRatio = 0.22;
+inline constexpr double overridingLidBaseSlabSuctionCouplingFraction = 0.50;
+inline constexpr double minimumOverridingLidThicknessForSuctionMeters = 15'000.0;
+inline constexpr double matureOverridingLidThicknessForSuctionMeters = 45'000.0;
 inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 18'000.0;
 inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
@@ -179,9 +183,9 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 // Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with mesh-independent
 // fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 48 km
 // (canceling edge center distance d_e identically across L4..L7) and anneals thermally via Bercovici & Ricard (2014).
-inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 20U;
-inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.45e6;
-inline constexpr double tectonicEffectiveYieldSaturationPascals = 12.8e6;
+inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 24U;
+inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.9e6;
+inline constexpr double tectonicEffectiveYieldSaturationPascals = 19.0e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double cratonicYieldStiffeningFactor = 3.0;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
@@ -198,7 +202,7 @@ inline constexpr double backArcCratonStiffeningWeakeningFraction = 0.30;
 // Byerlee yield by up to 3.5x via planetColumns::computePlanetarySurfaceHydrationFraction.
 inline constexpr double dryLithosphereYieldStiffeningFactor = 2.5;
 inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
-inline constexpr double damageYieldWeakeningFraction = 0.80;
+inline constexpr double damageYieldWeakeningFraction = 0.85;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 300.0e6 * chronology::secondsPerJulianYear;
 // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (unified thermal lid H_L < 24 km, smoothly

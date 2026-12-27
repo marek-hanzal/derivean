@@ -98,6 +98,29 @@ std::shared_ptr<const StaticStrainRateGeometry> acquireStaticStrainRateGeometry(
             const double inverseTangentialScale = 1.0 / (edgeTangentLength * radiusMeters * chordLength);
             entry.scaledEdgeTangentUnit = core::scaleVector(edgeTangentRaw, inverseTangentialScale);
             entry.inverseChordMidpointLength = 1.0 / chordMidpointLength;
+
+            // Project unit edge normal (pointing first -> second) into each endpoint's local (East, North) frame.
+            const double rawFirstEast =
+                core::computeDotProduct(edge.outwardTangentFromFirst, grid.cellEastTangents[edge.firstCellIndex]);
+            const double rawFirstNorth =
+                core::computeDotProduct(edge.outwardTangentFromFirst, grid.cellNorthTangents[edge.firstCellIndex]);
+            const double firstNorm = std::hypot(rawFirstEast, rawFirstNorth);
+            const double firstNormalEast = (firstNorm > 1.0e-12) ? (rawFirstEast / firstNorm) : 1.0;
+            const double firstNormalNorth = (firstNorm > 1.0e-12) ? (rawFirstNorth / firstNorm) : 0.0;
+            entry.firstNormalEastSquared = firstNormalEast * firstNormalEast;
+            entry.firstNormalNorthSquared = firstNormalNorth * firstNormalNorth;
+            entry.firstNormalCrossProduct = firstNormalEast * firstNormalNorth;
+
+            const double rawSecondEast =
+                -core::computeDotProduct(edge.outwardTangentFromSecond, grid.cellEastTangents[edge.secondCellIndex]);
+            const double rawSecondNorth =
+                -core::computeDotProduct(edge.outwardTangentFromSecond, grid.cellNorthTangents[edge.secondCellIndex]);
+            const double secondNorm = std::hypot(rawSecondEast, rawSecondNorth);
+            const double secondNormalEast = (secondNorm > 1.0e-12) ? (rawSecondEast / secondNorm) : 1.0;
+            const double secondNormalNorth = (secondNorm > 1.0e-12) ? (rawSecondNorth / secondNorm) : 0.0;
+            entry.secondNormalEastSquared = secondNormalEast * secondNormalEast;
+            entry.secondNormalNorthSquared = secondNormalNorth * secondNormalNorth;
+            entry.secondNormalCrossProduct = secondNormalEast * secondNormalNorth;
             entry.isValid = 1U;
         }
 
@@ -108,12 +131,13 @@ std::shared_ptr<const StaticStrainRateGeometry> acquireStaticStrainRateGeometry(
 double computeKillingInvariantEdgeStrainRatePerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t edgeIndex,
     std::span<const core::Vector3Double> plateVelocityVectorsMetersPerSecond,
-    std::span<const double> intactCellVorticityPerSecond, double normalStrainRatePerSecond) noexcept {
+    std::span<const CellVelocityGradient2D> intactCellVelocityGradientsPerSecond, double normalStrainRatePerSecond) {
     const auto geometry = acquireStaticStrainRateGeometry(grid);
     const auto& edge = grid.edges[edgeIndex];
     return computeKillingInvariantEdgeStrainRateFast(geometry->edgeShearEntries[edgeIndex], edge.firstCellIndex,
                                                      edge.secondCellIndex, plateVelocityVectorsMetersPerSecond.data(),
-                                                     intactCellVorticityPerSecond.data(), normalStrainRatePerSecond);
+                                                     intactCellVelocityGradientsPerSecond.data(),
+                                                     normalStrainRatePerSecond);
 }
 
 } // namespace derivean::simulation::columnTectonics

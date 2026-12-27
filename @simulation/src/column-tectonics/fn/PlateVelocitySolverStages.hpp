@@ -41,9 +41,9 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
                                     edgeConvergenceMetersPerSecond);
 }
 
-[[nodiscard]] inline PlateEdgeKinematics evaluatePlateEdgeKinematics(const StaticEdgeShearEntry& shearEntry,
-                                                                     const core::Vector3Double* velocityData,
-                                                                     const double* vorticityData) noexcept {
+[[nodiscard]] inline PlateEdgeKinematics evaluatePlateEdgeKinematics(
+    const StaticEdgeShearEntry& shearEntry, const core::Vector3Double* velocityData,
+    const CellVelocityGradient2D* velocityGradientData) noexcept {
     const std::uint32_t firstCell = shearEntry.firstCellIndex;
     const std::uint32_t secondCell = shearEntry.secondCellIndex;
     const double velocityFromFirst =
@@ -53,7 +53,7 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
     const double edgeConvergence = velocityFromFirst + velocityFromSecond;
     const double normalStrainRate = std::abs(edgeConvergence) * shearEntry.inverseCenterDistanceMeters;
     const double strainRate = computeKillingInvariantEdgeStrainRateFast(shearEntry, firstCell, secondCell, velocityData,
-                                                                        vorticityData, normalStrainRate);
+                                                                        velocityGradientData, normalStrainRate);
     return PlateEdgeKinematics{
         .velocityFromFirstMetersPerSecond = velocityFromFirst,
         .velocityFromSecondMetersPerSecond = velocityFromSecond,
@@ -102,17 +102,31 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
            staticEdge.geometryFactor;
 }
 
+struct PlateRheologyEnvironment {
+    double dryYieldStiffeningMultiplier = 1.0;
+    double meanMantleTemperatureKelvin = 1600.0;
+};
+
+[[nodiscard]] PlateRheologyEnvironment computePlateRheologyEnvironment(const planetColumns::PlanetColumns& columns,
+                                                                       std::size_t adaptiveCellChunkSize,
+                                                                       std::size_t cellChunkCount,
+                                                                       core::WorkQueue* workQueue);
+
 [[nodiscard]] PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(
     const planetColumns::PlanetColumns& columns, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
-[[nodiscard]] bool assembleRightHandSideWithSlabPull(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                     std::span<const core::Vector3Double> activeSlabPullForces,
-                                                     std::span<const double> activeSlabDragStiffness,
-                                                     bool detectSignificantDragChange,
-                                                     std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
-                                                     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+struct SlabRightHandSideUpdate {
+    bool significantDragChange = false;
+    double relativeSlabForceChange = 0.0;
+};
+
+[[nodiscard]] SlabRightHandSideUpdate assembleRightHandSideWithSlabPull(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const core::Vector3Double> activeSlabPullForces,
+    std::span<const double> activeSlabDragStiffness, bool detectSignificantChange, double slabRelaxationWeight,
+    std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount, PlateVelocityWorkspace& workspace,
+    core::WorkQueue* workQueue);
 
 void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns, double dryYieldStiffeningMultiplier,
                                      double planetMeanMantleTemperatureKelvin, std::size_t adaptiveEdgeChunkSize,
@@ -121,6 +135,7 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
 struct InitializedPlateVelocitySystem {
     bool canReuseTopology = false;
     std::size_t initialTopologyShiftedEdgeCount = 0U;
+    std::size_t initialTopologyRupturedEdgeCount = 0U;
 };
 
 [[nodiscard]] InitializedPlateVelocitySystem initializePlateVelocitySystem(
@@ -137,9 +152,10 @@ struct InitializedPlateVelocitySystem {
 
 [[nodiscard]] double evaluateFinalPicardEdgeChunk(
     std::size_t beginEdge, std::size_t endEdge, const StaticEdgeShearEntry* edgeShearEntries,
-    const core::Vector3Double* velocityData, const double* vorticityData, const StaticPlateEdgeRheology* staticEdges,
-    const PicardPlateEdgeState* edgeStates, const double* effectiveYieldPointer, double stabilizationDurationSeconds,
-    PlateVelocityWorkspace& workspace, double& localMaximumLogChangeOut) noexcept;
+    const core::Vector3Double* velocityData, const CellVelocityGradient2D* velocityGradientData,
+    const StaticPlateEdgeRheology* staticEdges, const PicardPlateEdgeState* edgeStates,
+    const double* effectiveYieldPointer, double stabilizationDurationSeconds, PlateVelocityWorkspace& workspace,
+    double& localMaximumLogChangeOut) noexcept;
 
 [[nodiscard]] double clampProjectAndMeasurePicardVelocityChange(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,

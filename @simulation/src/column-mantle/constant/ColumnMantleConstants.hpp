@@ -25,11 +25,11 @@ inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.45;
 // (2 * integral_0^{1/2} v dxi) has the exact analytical geometric denominator 96.0 (factor 1/96).
 inline constexpr double stokesChannelFlowGeometricFactor = 96.0;
 
-// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.60 (~1,734 km on Earth; Hager &
-// O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
-// diffusivity floor below (alpha_lin = 0.14), peaks at Earth-like degree l = 2..4 whole-mantle convection so major
-// continents remain coherent 3,000-6,000 km blocks while strictly damping short-wavelength l >= 8 popcorn foam.
-inline constexpr double wholeMantleSmoothingDepthRatio = 0.60;
+// Channel-scale Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.42 (~1,214 km on Earth, matching
+// the convecting upper-mantle channel depth D_conv; Hager & O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010):
+// paired with the linear-stability eddy diffusivity floor below (alpha_lin = 0.22), grows Earth-like whole-mantle and
+// focused medium-scale plume modes l = 2..8 (peaking around l = 4..6) while strictly damping l >= 10 Benard foam.
+inline constexpr double wholeMantleSmoothingDepthRatio = 0.45;
 
 // Low-viscosity asthenospheric channel thickness and viscosity ratio relative to bulk convecting upper mantle
 // (Hager & O'Connell 1981; Forte & Mitrovica 2001; Richards et al. 2001: ~200 km asthenosphere at ~1.5e19-4e19 Pa*s,
@@ -56,29 +56,31 @@ inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond =
     (thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
      thermodynamics::forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin);
 inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
-inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.14;
+inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.25;
 
 // Broad upper-mantle convective thermal anomaly amplitude relative to CMB superadiabatic jump (Dalton, Langmuir & Gale
-// 2014, Science: ~+-100-140 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani
+// 2014, Science: ~+-100-150 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani
 // 1997; Lay, Hernlund & Buffett 2008). Drops smoothly to 0 K as a planetary core cools to the mantle adiabat, while
 // internally heated radiogenic/secular convection retains a surface-to-mantle boundary-layer thermal scale
 // (0.04 * max(0, T_m - T_s) ~= 50-56 K on Earth/Venus, 0 K when isothermal) for slab cooling, downwelling, and
-// continental blanketing plus gentle 0.25x internally-heated return warming.
-inline constexpr double coreBoundaryPlumeExcessFraction = 0.11;
+// local continental margin blanketing plus gentle 0.45x internally-heated return warming.
+inline constexpr double coreBoundaryPlumeExcessFraction = 0.13;
 inline constexpr double internalConvectionTemperatureScaleFraction = 0.04;
-inline constexpr double internalConvectionUpwellingReturnFraction = 0.25;
+inline constexpr double internalConvectionUpwellingReturnFraction = 0.45;
 
 // Upper-channel Couette entrainment fraction of surface plate velocity in the 670 km asthenospheric/upper-mantle layer
 // (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6): moving plates shear and advect upper-mantle thermal
 // anomalies laterally, injecting toroidal plate shear and breaking stationary circular Benard plume lock-in.
 inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 
-// Continental thermal blanketing & secular Wilson cycle insulation (Gurnis 1988; Coltice et al. 2007, Geology 35,
-// 391-394; Rolf, Coltice & Tackley 2012): insulating mature felsic continents suppress sub-continental downwelling and
-// accumulate ~85-110 K sub-supercontinent warming (1.65x effectiveConvectionExcessKelvin) over the physical ~360 Myr
-// Wilson-cycle residence timescale while conserving total mantle energy identically.
+// Local convective continental-margin thermal blanketing (Gurnis 1988; Coltice et al. 2007, Geology 35, 391-394;
+// Rolf, Coltice & Tackley 2012): conductive 1D lid insulation is owned locally by @simulation/src/column-thermal via
+// H_L + H_keel, while convective margin deflection redistributes blocked heat strictly locally across the peri-
+// continental convective boundary-layer exchange length (2.0 * D_conv ~= 2,300 km, decaying exponentially to ~1e-4
+// at the antipode with zero global Robin-Hood teleportation) via exact antisymmetric edge fluxes.
 inline constexpr double continentalBlanketingHalfThicknessMeters = 22'000.0;
-inline constexpr double continentalThermalBlanketingTimescaleSeconds = 360.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double continentalBlanketingExchangeDepthMultiplier = 2.0;
+inline constexpr double continentalThermalBlanketingTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double continentalThermalBlanketingExcessMultiplier = 1.65;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).

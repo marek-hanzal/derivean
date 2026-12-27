@@ -99,7 +99,7 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
         snapshot.felsicSilicateFraction[cellIndex] = static_cast<float>(std::clamp(felsicFraction, 0.0, 1.0));
     }
 
-    std::vector<double> intactCellVorticityPerSecond(cellCount, 0.0);
+    std::vector<CellVelocityGradient2D> intactCellVelocityGradientsPerSecond(cellCount);
     if (hasPlateVelocity) {
         std::vector<double> derivedEdgeDamage;
         if (anyPositiveBrittleDamage) {
@@ -111,8 +111,9 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
                     detail::sanitizeFiniteDouble(columns.brittleDamage[edge.secondCellIndex]));
             }
         }
-        computeIntactWeightedCellVorticityPerSecond(grid, plateVelocityVectorsMetersPerSecond, derivedEdgeDamage,
-                                                    intactCellVorticityPerSecond, nullptr, strainRateGeometry.get());
+        computeIntactWeightedCellVelocityGradientsPerSecond(grid, plateVelocityVectorsMetersPerSecond,
+                                                            derivedEdgeDamage, intactCellVelocityGradientsPerSecond,
+                                                            nullptr, strainRateGeometry.get());
     }
 
     std::vector<double> rawNematicOne(cellCount, 0.0);
@@ -164,7 +165,7 @@ ColumnDeformationFieldSnapshot evaluateColumnDeformationField(const planetColumn
                 const auto& edge = grid.edges[edgeIndex];
                 const double edgeTransformShear = computeKillingInvariantEdgeStrainRateFast(
                     edgeShearEntries[edgeIndex], edge.firstCellIndex, edge.secondCellIndex,
-                    plateVelocityVectorsMetersPerSecond.data(), intactCellVorticityPerSecond.data(), 0.0);
+                    plateVelocityVectorsMetersPerSecond.data(), intactCellVelocityGradientsPerSecond.data(), 0.0);
                 maximumIncidentTransformShear =
                     std::max(maximumIncidentTransformShear, detail::sanitizeFiniteDouble(edgeTransformShear));
             }

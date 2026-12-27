@@ -1,3 +1,4 @@
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (265 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -82,6 +83,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
     double remainingDurationSeconds = durationSeconds;
     double subcycleBeginSeconds = intervalBeginSeconds;
+    double predictedMaximumCellFluxRatePerSecond = 0.0;
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
         // 1. Refresh Archimedes negative-buoyancy slab loads; skip the redundant pre-Picard trench-force pass when a
@@ -105,12 +107,48 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         summary.maximumSlabPullLoadKilogramsPerSquareMeter =
             std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, subcycleMaximumSlabLoad);
 
-        // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame
-        //    using a bounded subcycle stabilization horizon <= 2 Myr (never inflating Kaus viscosity with 5-15 Myr
-        //    steps, while capping subcycleDurationSeconds <= stabilizationStepSeconds on every subcycle so theta >= 1
-        //    L-stability always holds without period-2 gravity-current ringing).
-        const double stabilizationStepSeconds =
-            std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds);
+        // Estimate CFL-bounded subcycle duration before solving so Kaus (2010) theta = 1.0 free-surface stabilization
+        // matches the actual subcycle duration (avoiding 6-7x over-damping when fast plates shrink the subcycle) while
+        // preserving subcycleDurationSeconds <= stabilizationStepSeconds for unconditional L-stability.
+        if (subcycle == 0U && hasCommittedPlateVelocity) {
+            predictedMaximumCellFluxRatePerSecond =
+                detail::computeCommittedPlateMaximumCellFluxRatePerSecond(columns, *compactGeometry);
+        }
+
+        const std::uint32_t remainingSubcyclesAfterCurrent = (maximumCoupledTectonicSubcycles - 1U) - subcycle;
+        const auto computeCflBoundedSubcycleDuration = [&](double maximumCellFluxRatePerSecond,
+                                                           double upperBoundSeconds) noexcept -> double {
+            double plannedDurationSeconds = std::min(remainingDurationSeconds, upperBoundSeconds);
+            const double predictedFluxDisplacement = maximumCellFluxRatePerSecond * remainingDurationSeconds;
+            if (remainingSubcyclesAfterCurrent > 0U &&
+                predictedFluxDisplacement > maximumVelocityRefreshFluxDisplacement) {
+                const double fluxLimitedDurationSeconds =
+                    maximumVelocityRefreshFluxDisplacement / std::max(maximumCellFluxRatePerSecond, 1.0e-30);
+                const double targetSubcycleDurationSeconds =
+                    std::min(plannedDurationSeconds, fluxLimitedDurationSeconds);
+                const std::uint32_t desiredSubcycleCount = static_cast<std::uint32_t>(
+                    std::clamp(std::ceil(remainingDurationSeconds / std::max(targetSubcycleDurationSeconds, 1.0)), 1.0,
+                               static_cast<double>(remainingSubcyclesAfterCurrent + 1U)));
+                const double evenSplitDurationSeconds =
+                    remainingDurationSeconds / static_cast<double>(desiredSubcycleCount);
+                const double tailStabilizationBudgetSeconds =
+                    static_cast<double>(remainingSubcyclesAfterCurrent) *
+                    (0.999999999999 * maximumKausStabilizationDurationSeconds);
+                const double minimumDurationToPreserveTailStabilitySeconds = std::min(
+                    plannedDurationSeconds, std::max(0.0, remainingDurationSeconds - tailStabilizationBudgetSeconds));
+                plannedDurationSeconds = std::clamp(
+                    evenSplitDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, plannedDurationSeconds);
+            }
+            return plannedDurationSeconds;
+        };
+
+        // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact zero-net-torque frame.
+        double stabilizationStepSeconds =
+            (predictedMaximumCellFluxRatePerSecond > 0.0)
+                ? std::min(std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds),
+                           1.10 * computeCflBoundedSubcycleDuration(predictedMaximumCellFluxRatePerSecond,
+                                                                    maximumKausStabilizationDurationSeconds))
+                : std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds);
         const std::span<const core::Vector3Double> initialSlabPullSpan =
             hasCommittedPlateVelocity ? std::span<const core::Vector3Double>{}
                                       : std::span<const core::Vector3Double>(slabPullForcesNewtons);
@@ -122,6 +160,24 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                                                workQueue, true, initialSlabDragSpan, subcycle > 0U,
                                                velocitySolveMidpointElapsedSeconds);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
+
+        // On cold starts without a prior velocity estimate, re-solve warm-started if fast plate speeds shrink the
+        // actual CFL subcycle below half of the initial stabilization horizon (eliminating Kaus over-damping).
+        double subcycleDurationSeconds =
+            computeCflBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond, stabilizationStepSeconds);
+        if (!hasCommittedPlateVelocity && subcycle == 0U && subcycleDurationSeconds < 0.50 * stabilizationStepSeconds &&
+            std::isfinite(velocityOutput.finalLinearRelativeResidual) &&
+            velocityOutput.finalLinearRelativeResidual <= 1.0e-2) {
+            stabilizationStepSeconds = subcycleDurationSeconds;
+            solveThinViscousSheetPlateVelocityInto(columns, initialSlabPullSpan, velocityOutput,
+                                                   stabilizationStepSeconds, workQueue, true, initialSlabDragSpan, true,
+                                                   subcycleBeginSeconds + 0.5 * stabilizationStepSeconds);
+            summary.velocitySolverIterations += velocityOutput.solverIterations;
+            subcycleDurationSeconds = computeCflBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond,
+                                                                        stabilizationStepSeconds);
+        }
+        predictedMaximumCellFluxRatePerSecond = velocityOutput.maximumCellFluxRatePerSecond;
+
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);
         summary.maximumTensileStressPascals =
@@ -168,29 +224,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                 std::max(summary.maximumTectonicStressPascals, chunkMaximumStress[chunkIndex]);
             summary.maximumStrainRatePerSecond =
                 std::max(summary.maximumStrainRatePerSecond, chunkMaximumStrainRate[chunkIndex]);
-        }
-
-        const double predictedFluxDisplacement = velocityOutput.maximumCellFluxRatePerSecond * remainingDurationSeconds;
-        const std::uint32_t remainingSubcyclesAfterCurrent = (maximumCoupledTectonicSubcycles - 1U) - subcycle;
-        const double maximumAllowedSubcycleSeconds = std::min(remainingDurationSeconds, stabilizationStepSeconds);
-        double subcycleDurationSeconds = maximumAllowedSubcycleSeconds;
-        if (remainingSubcyclesAfterCurrent > 0U && predictedFluxDisplacement > maximumVelocityRefreshFluxDisplacement) {
-            const double fluxLimitedDurationSeconds =
-                maximumVelocityRefreshFluxDisplacement / std::max(velocityOutput.maximumCellFluxRatePerSecond, 1.0e-30);
-            const double targetSubcycleDurationSeconds =
-                std::min(maximumAllowedSubcycleSeconds, fluxLimitedDurationSeconds);
-            const std::uint32_t desiredSubcycleCount = static_cast<std::uint32_t>(
-                std::clamp(std::ceil(remainingDurationSeconds / std::max(targetSubcycleDurationSeconds, 1.0)), 1.0,
-                           static_cast<double>(remainingSubcyclesAfterCurrent + 1U)));
-            const double evenSplitDurationSeconds =
-                remainingDurationSeconds / static_cast<double>(desiredSubcycleCount);
-            const double tailStabilizationBudgetSeconds = static_cast<double>(remainingSubcyclesAfterCurrent) *
-                                                          (0.999999999999 * maximumKausStabilizationDurationSeconds);
-            const double minimumDurationToPreserveTailStabilitySeconds =
-                std::min(maximumAllowedSubcycleSeconds,
-                         std::max(0.0, remainingDurationSeconds - tailStabilizationBudgetSeconds));
-            subcycleDurationSeconds = std::clamp(
-                evenSplitDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, maximumAllowedSubcycleSeconds);
         }
 
         // 3. Integrate nonlinear Zener-pinned plastic strain-weakening damage & thermal/cratonic healing ODE

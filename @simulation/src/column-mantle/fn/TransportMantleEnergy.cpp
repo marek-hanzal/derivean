@@ -119,13 +119,28 @@ namespace {
     const double wholeMantleStabilityDiffusivity =
         wholeMantleLinearStabilityDiffusivityFactor * stokesVelocityFactor * effectiveConvectionExcessKelvin;
 
+    const double upwellingReturnExcessKelvin =
+        std::max(bottomPlumeExcessKelvin, internalConvectionUpwellingReturnFraction * internalConvectionScaleKelvin);
+    const double upwellingTargetEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
+        enthalpyMeanMantleTemperatureKelvin + upwellingReturnExcessKelvin);
+    const double downwellingTargetEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
+        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - effectiveConvectionExcessKelvin));
+    const double downwellingSoftFloorEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
+        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 0.75 * effectiveConvectionExcessKelvin));
+    const double downwellingHardFloorEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
+        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 1.50 * effectiveConvectionExcessKelvin));
+
     context.totalMantleMassKilograms = totalMantleMass;
     context.meanSpecificEnthalpyJoulesPerKilogram = meanSpecificEnthalpyJoulesPerKilogram;
     context.enthalpyMeanMantleTemperatureKelvin = enthalpyMeanMantleTemperatureKelvin;
     context.meanMantleMassPerSquareMeter = totalMantleMass / totalSurfaceArea;
     context.effectiveConvectionExcessKelvin = effectiveConvectionExcessKelvin;
-    context.upwellingReturnExcessKelvin =
-        std::max(bottomPlumeExcessKelvin, internalConvectionUpwellingReturnFraction * internalConvectionScaleKelvin);
+    context.upwellingReturnExcessKelvin = upwellingReturnExcessKelvin;
+    context.upwellingDeltaSpecificEnthalpyJoulesPerKilogram =
+        std::max(0.0, upwellingTargetEnthalpy - meanSpecificEnthalpyJoulesPerKilogram);
+    context.downwellingTargetSpecificEnthalpyJoulesPerKilogram = downwellingTargetEnthalpy;
+    context.downwellingSoftFloorSpecificEnthalpyJoulesPerKilogram = downwellingSoftFloorEnthalpy;
+    context.downwellingHardFloorSpecificEnthalpyJoulesPerKilogram = downwellingHardFloorEnthalpy;
     context.lateralDiffusivitySquareMetersPerSecond =
         molecularMantleThermalDiffusivitySquareMetersPerSecond +
         std::max(convectiveMixingDiffusivity, wholeMantleStabilityDiffusivity);
@@ -145,34 +160,31 @@ void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         initializeMantleTransportContext(columns, mantleVelocityVectors, mantleDepthMeters, convectionDepthMeters,
                                          stokesVelocityFactor, transportWorkspace, workQueue);
 
-    detail::computeMantleAdvectionEdgeFluxesAndReturnMass(columns, mantleVelocityVectors, durationSeconds, context,
-                                                          transportWorkspace, workQueue);
+    detail::computeMantleAdvectionAndOverturningMassFluxes(columns, mantleVelocityVectors, convectionDepthMeters,
+                                                           durationSeconds, context, transportWorkspace, workQueue);
     summary.advectionSubsteps = context.substepCount;
 
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
     transportWorkspace.edgeEnergyFluxJoules.resize(edgeCount);
-    transportWorkspace.chunkDownwellingEnthalpyAnomalySums.resize(context.cellChunkCount);
-    transportWorkspace.cellRawSourceEnergyDeltaJoules.resize(cellCount);
-    transportWorkspace.chunkRawSourceEnergySums.resize(context.cellChunkCount);
-    transportWorkspace.chunkMaximumAbsoluteRawSource.resize(context.cellChunkCount);
-    transportWorkspace.chunkMinimumPositivityScale.resize(context.cellChunkCount);
 
     bool modifiedMantleEnergy = false;
-    // 1. Substepped strictly conservative upwind advection + local zero-mean vertical overturning & blanketing.
-    for (std::uint32_t substep = 0U; substep < context.substepCount; ++substep) {
-        if (context.hasHorizontalAdvection) {
-            detail::applyMantleHorizontalAdvectionSubstep(columns, context, transportWorkspace, workQueue);
-            modifiedMantleEnergy = true;
+    // 1. Substepped strictly local antisymmetric upwind advection + 2-layer superadiabatic poloidal overturning.
+    if (context.hasHorizontalAdvection) {
+        for (std::uint32_t substep = 0U; substep < context.substepCount; ++substep) {
+            detail::applyMantleAdvectionAndOverturningSubstep(columns, context, transportWorkspace, workQueue);
         }
-        if (context.effectiveConvectionExcessKelvin > 0.0 &&
-            detail::applyMantleOverturningSourceSubstep(columns, context, convectionDepthMeters, transportWorkspace,
-                                                        workQueue)) {
-            modifiedMantleEnergy = true;
-        }
+        modifiedMantleEnergy = true;
     }
 
-    // 2. Strictly conservative mass-weighted implicit lateral eddy diffusion committed via exact antisymmetric fluxes.
+    // 2. Strictly local conservative boundary-layer exchange (continental margin blanketing & convergent slab cooling)
+    //    committed via exact antisymmetric screened-Helmholtz edge fluxes with zero global Robin-Hood teleportation.
+    if (detail::applyLocalBoundaryLayerConservativeExchange(columns, context, convectionDepthMeters, durationSeconds,
+                                                            transportWorkspace, workQueue)) {
+        modifiedMantleEnergy = true;
+    }
+
+    // 3. Strictly conservative mass-weighted implicit lateral eddy diffusion committed via exact antisymmetric fluxes.
     const bool ranConservativeDiffusion = detail::applyMantleConservativeLateralDiffusion(
         columns, context, durationSeconds, transportWorkspace, workQueue);
     if (ranConservativeDiffusion) {

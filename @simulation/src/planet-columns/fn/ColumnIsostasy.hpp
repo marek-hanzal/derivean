@@ -94,6 +94,7 @@ struct ContinentalBrittleSupport {
 // 6.382; Artyushkov 1973; Fleitout & Froidevaux 1982; Jordan 1978).
 struct ColumnLithosphericGpeComponents {
     double plumeGpeNewtonsPerMeter = 0.0;
+    double plumeThermalPressureSensitivityNewtonsPerMeterKelvin = 0.0;
     double crustAndLidGpeNewtonsPerMeter = 0.0;
     double continentalSupportForceNewtonsPerMeter = 0.0;
 };

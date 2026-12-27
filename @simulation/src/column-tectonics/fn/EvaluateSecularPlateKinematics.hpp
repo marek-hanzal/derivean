@@ -13,6 +13,11 @@
 
 namespace derivean::simulation::columnTectonics::detail {
 
+// Evaluates the exact maximum per-cell advective area flux rate [1/s] from the committed plate velocity field.
+[[nodiscard]] double computeCommittedPlateMaximumCellFluxRatePerSecond(
+    const planetColumns::PlanetColumns& columns,
+    const planetColumns::CompactColumnGridGeometry& compactGeometry) noexcept;
+
 // Evaluates deterministic edge normal velocities, rift opening factors, plastic strain rates, and CFL flux rates
 // directly from the committed secular plate velocity field in O(N + E) without running a Picard velocity solve.
 void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns& columns,

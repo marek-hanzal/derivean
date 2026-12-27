@@ -14,43 +14,45 @@ double computeSignedFaceSubductionPolarity(double loadFirst, double loadSecond, 
                                            const core::Vector3Double& mantleVelocitySecond,
                                            const core::Vector3Double& outwardTangentFromFirst,
                                            const core::Vector3Double& outwardTangentFromSecond) noexcept {
-    const bool firstNegativelyBuoyant = loadFirst > 1.0;
-    const bool secondNegativelyBuoyant = loadSecond > 1.0;
-    if (!firstNegativelyBuoyant && !secondNegativelyBuoyant) {
+    // Strictly smooth (C-infinity), strictly antisymmetric subduction polarity in [-1, +1] with zero discontinuous
+    // branch flip across competing oceanic buoyancy loads:
+    //   - Buoyant plates (load <= 0) have eligibility 0 and can never subduct.
+    //   - When one side is dense and the other is buoyant, jointEligibility == 0 so buoyancy contrast alone selects
+    //     full one-sided subduction polarity without auxiliary elevation/mantle inversion.
+    //   - When both sides are negatively buoyant oceanic plates, buoyancy contrast, bathymetry step, and inward mantle
+    //     flow blend continuously through tanh without any hard threshold discontinuity.
+    constexpr double buoyancyEligibilityScaleKilogramsPerSquareMeter = 5.0e4;
+    constexpr double buoyancyContrastGain = 3.0;
+
+    const double clampedLoadFirst = std::max(0.0, loadFirst);
+    const double clampedLoadSecond = std::max(0.0, loadSecond);
+    if (!(clampedLoadFirst > 1.0) && !(clampedLoadSecond > 1.0)) {
         return 0.0;
     }
+
+    const double eligibilityFirst =
+        clampedLoadFirst / (clampedLoadFirst + buoyancyEligibilityScaleKilogramsPerSquareMeter);
+    const double eligibilitySecond =
+        clampedLoadSecond / (clampedLoadSecond + buoyancyEligibilityScaleKilogramsPerSquareMeter);
+    const double jointEligibility = eligibilityFirst * eligibilitySecond;
+    const double maximumLoad = std::max(clampedLoadFirst, clampedLoadSecond);
 
     const double firstMantleInward = core::computeDotProduct(mantleVelocityFirst, outwardTangentFromFirst);
     const double secondMantleInward = core::computeDotProduct(mantleVelocitySecond, outwardTangentFromSecond);
 
-    const auto oneSidedMagnitude = [&](double subductingLoad, double overridingLoad, double subductingElevation,
-                                       double overridingElevation, double subductingInward,
-                                       double overridingInward) noexcept -> double {
-        const double buoyancyAdvantage = std::max(0.0, subductingLoad - overridingLoad);
-        const double elevationAdvantage = std::max(0.0, overridingElevation - subductingElevation);
-        const double mantleAdvantage = std::max(0.0, subductingInward - overridingInward);
-        return std::clamp(buoyancyAdvantage / std::max(subductingLoad, 1.0) +
-                              elevationAdvantage / oceanicBathymetryContrastScaleMeters +
-                              mantleAdvantage / mantleConvergenceSymmetryVelocityMetersPerSecond,
-                          0.0, 1.0);
-    };
-
-    if (!secondNegativelyBuoyant || loadFirst > loadSecond + 1.0e5) {
-        return oneSidedMagnitude(loadFirst, loadSecond, elevationFirst, elevationSecond, firstMantleInward,
-                                 secondMantleInward);
-    }
-    if (!firstNegativelyBuoyant || loadSecond > loadFirst + 1.0e5) {
-        return -oneSidedMagnitude(loadSecond, loadFirst, elevationSecond, elevationFirst, secondMantleInward,
-                                  firstMantleInward);
-    }
-
-    // Both plates are dense oceanic lithosphere within 1e5 kg/m^2: resolve one signed winner deterministically.
-    const double maximumLoad = std::max(loadFirst, loadSecond);
     const double signedAdvantage =
-        (loadFirst - loadSecond) / std::max(maximumLoad, 1.0) +
-        (elevationSecond - elevationFirst) / oceanicBathymetryContrastScaleMeters +
-        (firstMantleInward - secondMantleInward) / mantleConvergenceSymmetryVelocityMetersPerSecond;
-    return std::clamp(signedAdvantage, -1.0, 1.0);
+        buoyancyContrastGain * ((clampedLoadFirst - clampedLoadSecond) / std::max(maximumLoad, 1.0)) +
+        jointEligibility *
+            ((elevationSecond - elevationFirst) / oceanicBathymetryContrastScaleMeters +
+             (firstMantleInward - secondMantleInward) / mantleConvergenceSymmetryVelocityMetersPerSecond);
+    const double rawPolarity = std::tanh(signedAdvantage);
+    if (rawPolarity > 0.0) {
+        return eligibilityFirst * rawPolarity;
+    }
+    if (rawPolarity < 0.0) {
+        return eligibilitySecond * rawPolarity;
+    }
+    return 0.0;
 }
 
 double projectAndClampTangentForce(core::Vector3Double& forceVector, const core::Vector3Double& surfaceNormal,

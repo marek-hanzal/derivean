@@ -26,18 +26,26 @@ namespace derivean::simulation::columnMantle::detail {
     return energyDelta;
 }
 
-void computeMantleAdvectionEdgeFluxesAndReturnMass(const planetColumns::PlanetColumns& columns,
-                                                   std::span<const core::Vector3Double> mantleVelocityVectors,
-                                                   double durationSeconds, MantleAdvectionContext& context,
-                                                   MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
+void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetColumns& columns,
+                                                    std::span<const core::Vector3Double> mantleVelocityVectors,
+                                                    double convectionDepthMeters, double durationSeconds,
+                                                    MantleAdvectionContext& context,
+                                                    MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
 
-void applyMantleHorizontalAdvectionSubstep(planetColumns::PlanetColumns& columns, const MantleAdvectionContext& context,
-                                           MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
+void commitPositivityLimitedAntisymmetricEdgeEnergyFluxes(planetColumns::PlanetColumns& columns,
+                                                          const MantleAdvectionContext& context,
+                                                          MantleTransportWorkspace& workspace,
+                                                          core::WorkQueue* workQueue);
 
-[[nodiscard]] bool applyMantleOverturningSourceSubstep(planetColumns::PlanetColumns& columns,
-                                                       const MantleAdvectionContext& context,
-                                                       double convectionDepthMeters,
-                                                       MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
+void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& columns,
+                                               const MantleAdvectionContext& context,
+                                               MantleTransportWorkspace& workspace, core::WorkQueue* workQueue);
+
+[[nodiscard]] bool applyLocalBoundaryLayerConservativeExchange(planetColumns::PlanetColumns& columns,
+                                                               const MantleAdvectionContext& context,
+                                                               double convectionDepthMeters, double durationSeconds,
+                                                               MantleTransportWorkspace& workspace,
+                                                               core::WorkQueue* workQueue);
 
 [[nodiscard]] bool applyMantleConservativeLateralDiffusion(planetColumns::PlanetColumns& columns,
                                                            const MantleAdvectionContext& context,

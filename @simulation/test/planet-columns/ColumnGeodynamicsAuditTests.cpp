@@ -197,6 +197,12 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
     }
     requireSimulationCondition(failures, maximumTemperatureBitwiseDifference == 0.0,
                                "Conservative mantle transport 1T == 4T exact bitwise parity");
+    if (currentTest.verbose && continentCount > 0U && trenchCount > 0U) {
+        std::printf("  [zero-CMB mantle] continentDelta=%+.3f K, trenchDelta=%+.3f K, maxVelocity=%.3e m/s\n",
+                    (continentMeanTemperature / continentCount) - baseMantleTemperature,
+                    (trenchMeanTemperature / trenchCount) - baseMantleTemperature,
+                    singleThreadResult->maximumMantleVelocityMetersPerSecond);
+    }
     requireSimulationCondition(
         failures,
         continentCount > 0U && trenchCount > 0U &&
@@ -1027,6 +1033,12 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
             *wetEarth, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
         const auto dryVelocity = columnTectonics::solveThinViscousSheetPlateVelocity(
             *dryVenus, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+        if (currentTest.verbose) {
+            std::printf("  [wetEarth vs dryVenus] wetMax=%.3e m/s dryMax=%.3e m/s ratio=%.2f\n",
+                        wetVelocity.maximumPlateSpeedMetersPerSecond, dryVelocity.maximumPlateSpeedMetersPerSecond,
+                        wetVelocity.maximumPlateSpeedMetersPerSecond /
+                            std::max(dryVelocity.maximumPlateSpeedMetersPerSecond, 1.0e-30));
+        }
         requireSimulationCondition(
             failures, wetVelocity.maximumPlateSpeedMetersPerSecond > 1.5 * dryVelocity.maximumPlateSpeedMetersPerSecond,
             "Dry supercritical Venus lithosphere resists yielding far more strongly than hydrated Earth lithosphere");
@@ -1213,6 +1225,12 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                 *wetEarth, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
             const auto frozenMarsSpeed = columnTectonics::solveThinViscousSheetPlateVelocity(
                 frozenMars, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+            if (currentTest.verbose) {
+                std::printf("  [wetEarth vs frozenMars] wetMax=%.3e m/s marsMax=%.3e m/s ratio=%.2f\n",
+                            wetSpeed.maximumPlateSpeedMetersPerSecond, frozenMarsSpeed.maximumPlateSpeedMetersPerSecond,
+                            wetSpeed.maximumPlateSpeedMetersPerSecond /
+                                std::max(frozenMarsSpeed.maximumPlateSpeedMetersPerSecond, 1.0e-30));
+            }
             requireSimulationCondition(
                 failures,
                 planetColumns::computePlanetarySurfaceHydrationFraction(frozenMars, 210.0) == 0.0 &&
@@ -1875,8 +1893,8 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
             reorganizationGrid, *strainRateGeometry, drivingPreparation.hasCommittedPlateVelocity, false,
             stepDurationSeconds, edgeChunkSize, cellChunkCount, edgeChunkCount, referenceWorkspace, &workQueue));
         static_cast<void>(columnTectonics::detail::assembleRightHandSideWithSlabPull(
-            reorganizationGrid, reorganizationSlabForces, {}, false, cellChunkSize, cellChunkCount, referenceWorkspace,
-            &workQueue));
+            reorganizationGrid, reorganizationSlabForces, {}, false, 1.0, cellChunkSize, cellChunkCount,
+            referenceWorkspace, &workQueue));
         double referenceMaximumLogViscosityChange = 0.0;
         double twentyPassMaximumLogViscosityChange = 0.0;
         std::vector<core::Vector3Double> twentyPassVelocity;

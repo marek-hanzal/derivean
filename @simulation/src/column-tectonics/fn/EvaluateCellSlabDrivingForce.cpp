@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -105,11 +106,20 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
                 drivingForces.subductingPullForce =
                     core::addVectors(drivingForces.subductingPullForce, core::scaleVector(tangent, slabForceNewtons));
             }
-        } else if (selfSubductionPolarity < 0.0 && slabSuctionToSlabPullRatio > 0.0 && loadNeighbor > 1.0 &&
-                   loadNeighbor > loadSelf) {
+        } else if (selfSubductionPolarity < 0.0 && slabSuctionToSlabPullRatio > 0.0 && loadNeighbor > 1.0) {
+            // Conrad & Lithgow-Bertelloni (2004, JGR 109 B10407) trench-rollback mantle-wedge slab suction acts on
+            // both continental margins and mature intra-oceanic overriding plates (H_f == 0, e.g. Mariana / Tonga /
+            // Philippine Sea arcs) while vanishing smoothly on uncoupled thin (< 15 km) newly accreted ridges.
             const double selfFelsicRatio = columns.felsicThicknessMeters[cellIndex] / 18'000.0;
-            const double overridingPlateCoupling =
+            const double felsicOverridingCoupling =
                 (selfFelsicRatio * selfFelsicRatio) / (1.0 + selfFelsicRatio * selfFelsicRatio);
+            const double lithosphericLidOverridingCoupling =
+                overridingLidBaseSlabSuctionCouplingFraction *
+                math::evaluateSmoothStep(minimumOverridingLidThicknessForSuctionMeters,
+                                         matureOverridingLidThicknessForSuctionMeters,
+                                         columns.lithosphereThicknessMeters[cellIndex]);
+            const double overridingPlateCoupling =
+                std::max(felsicOverridingCoupling, lithosphericLidOverridingCoupling);
             if (overridingPlateCoupling > 1.0e-3) {
                 const double suctionWeight =
                     overridingPlateCoupling * (damage * damage) * convergenceGate * (-selfSubductionPolarity);

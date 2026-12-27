@@ -82,28 +82,27 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
         return std::unexpected("Column mantle evolution cancelled");
     }
 
-    // 3. Evaluate closed-cell no-slip-lid (1/96) Ra^(2/3) poloidal mantle velocity v_m = -C_vel * grad_s(Phi_m).
-    const double stokesVelocityFactor =
+    // 3. Evaluate closed-cell no-slip-lid (1/96) Ra^(2/3) poloidal mantle velocity v_m = -C_vel(T_m) * grad_s(Phi_m).
+    const double referenceStokesVelocityFactor =
         detail::computeStokesVelocityFactor(columns, meanMantleTemperature, convectionDepthMeters);
 
     mantleVelocityVectors.resize(cellCount);
     detail::evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin,
-                                                      stokesVelocityFactor, &mantleVelocityVectors,
+                                                      convectionDepthMeters, &mantleVelocityVectors,
                                                       chunkMaximumVelocity, chunkMaximumTraction, nullptr, workQueue);
 
-    // 4. Strictly conservative lateral mantle energy advection, vertical overturning, and mass-weighted diffusion.
+    // 4. Strictly conservative local lateral advection, 2-layer overturning, margin blanketing, and diffusion.
     transportMantleThermalEnergy(columns, mantleVelocityVectors, mantleDepthMeters, convectionDepthMeters,
-                                 stokesVelocityFactor, durationSeconds, summary, workQueue);
+                                 referenceStokesVelocityFactor, durationSeconds, summary, workQueue);
 
     // 5. Refresh poloidal mantle velocity and basal traction from post-transport T_m using recomputed mean T_m.
-    const double postTransportMeanMantleTemperature = detail::computeMantleTemperatureMeanAndAnomaly(
-        columns, chunkSize, chunkCount, chunkWeightedTemperature, chunkSolidAngle, temperatureAnomalyKelvin, workQueue);
-    const double postTransportStokesVelocityFactor =
-        detail::computeStokesVelocityFactor(columns, postTransportMeanMantleTemperature, convectionDepthMeters);
+    static_cast<void>(detail::computeMantleTemperatureMeanAndAnomaly(columns, chunkSize, chunkCount,
+                                                                     chunkWeightedTemperature, chunkSolidAngle,
+                                                                     temperatureAnomalyKelvin, workQueue));
     static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(
         grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin, true, workQueue));
     detail::evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin,
-                                                      postTransportStokesVelocityFactor, nullptr, chunkMaximumVelocity,
+                                                      convectionDepthMeters, nullptr, chunkMaximumVelocity,
                                                       chunkMaximumTraction, &summary, workQueue);
     return summary;
 }

@@ -8,6 +8,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -18,64 +19,72 @@ double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::Vo
                                                   std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
                                                   bool measureRelativeVelocityChange, PlateVelocityWorkspace& workspace,
                                                   core::WorkQueue* workQueue) {
-    // Fused CFL speed clamp + exact area-weighted NNR angular momentum reduction (Pass 1) and NNR subtraction +
-    // Picard relative velocity change measurement (Pass 2): halves full-grid passes and WorkQueue barriers per Picard
-    // step while staying 100% bitwise identical to separate clamp + NNR + norm passes.
+    // Consistent drag-weighted zero-net-torque NNR projection (matching AssemblePlateVelocitySystem.cpp's pre-solve
+    // torque projection with cellTotalDragStiffness so committed velocities satisfy (K + C) v = f' with zero frame
+    // fight across Picard warm starts), followed by uniform emergency CFL speed scaling if needed (preserving exact
+    // zero net angular momentum, exact speed bound, and exact Killing invariance of rigid plate interiors).
     const std::uint32_t cellCount = grid.totalCellCount;
-    const auto cachedInertia = acquireCachedAreaRigidInertia(grid);
-    const double* cellAreas = grid.cellAreasSquareMeters.data();
+    const double* dragWeights = workspace.cellTotalDragStiffness.data();
     const auto* cellDirections = grid.cellDirections.data();
     auto* velocities = workspace.membraneWorkspace.displacementMeters.data();
 
-    planetColumns::DeterministicChunkBuffer<std::array<double, 3U>> chunkMomentsBuffer(cellChunkCount,
-                                                                                       std::array<double, 3U>{});
-    auto* chunkMoments = chunkMomentsBuffer.data();
+    planetColumns::DeterministicChunkBuffer<std::array<double, 9U>> chunkIntegralsBuffer(cellChunkCount,
+                                                                                         std::array<double, 9U>{});
+    auto* chunkIntegrals = chunkIntegralsBuffer.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            std::array<world::CompensatedSum, 3U> localSums{};
+            std::array<world::CompensatedSum, 9U> localSums{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                core::Vector3Double velocity = velocities[cellIndex];
-                const double speedSquared = core::computeDotProduct(velocity, velocity);
-                constexpr double maximumSpeedSquared =
-                    maximumNumericalPlateSpeedMetersPerSecond * maximumNumericalPlateSpeedMetersPerSecond;
-                if (speedSquared > maximumSpeedSquared) {
-                    velocity = core::scaleVector(velocity,
-                                                 maximumNumericalPlateSpeedMetersPerSecond / std::sqrt(speedSquared));
-                    velocities[cellIndex] = velocity;
+                const double weight = dragWeights[cellIndex];
+                if (!(weight > 0.0)) {
+                    continue;
                 }
-                const double weight = cellAreas[cellIndex];
-                if (weight > 0.0) {
-                    const core::Vector3Double cross = core::computeCrossProduct(cellDirections[cellIndex], velocity);
-                    world::accumulate(localSums[0U], weight * cross.coordinateX);
-                    world::accumulate(localSums[1U], weight * cross.coordinateY);
-                    world::accumulate(localSums[2U], weight * cross.coordinateZ);
-                }
+                const auto& normal = cellDirections[cellIndex];
+                world::accumulate(localSums[0U], weight * (1.0 - normal.coordinateX * normal.coordinateX));
+                world::accumulate(localSums[1U], -weight * normal.coordinateX * normal.coordinateY);
+                world::accumulate(localSums[2U], -weight * normal.coordinateX * normal.coordinateZ);
+                world::accumulate(localSums[3U], weight * (1.0 - normal.coordinateY * normal.coordinateY));
+                world::accumulate(localSums[4U], -weight * normal.coordinateY * normal.coordinateZ);
+                world::accumulate(localSums[5U], weight * (1.0 - normal.coordinateZ * normal.coordinateZ));
+
+                const core::Vector3Double cross = core::computeCrossProduct(normal, velocities[cellIndex]);
+                world::accumulate(localSums[6U], weight * cross.coordinateX);
+                world::accumulate(localSums[7U], weight * cross.coordinateY);
+                world::accumulate(localSums[8U], weight * cross.coordinateZ);
             }
-            chunkMoments[chunkIndex] = {world::combined(localSums[0U]), world::combined(localSums[1U]),
-                                        world::combined(localSums[2U])};
+            for (std::size_t component = 0U; component < 9U; ++component) {
+                chunkIntegrals[chunkIndex][component] = world::combined(localSums[component]);
+            }
         });
 
-    std::array<world::CompensatedSum, 3U> totalMoments{};
+    std::array<world::CompensatedSum, 9U> totalSums{};
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        world::accumulate(totalMoments[0U], chunkMoments[chunkIndex][0U]);
-        world::accumulate(totalMoments[1U], chunkMoments[chunkIndex][1U]);
-        world::accumulate(totalMoments[2U], chunkMoments[chunkIndex][2U]);
+        for (std::size_t component = 0U; component < 9U; ++component) {
+            world::accumulate(totalSums[component], chunkIntegrals[chunkIndex][component]);
+        }
     }
+    const std::array<double, 6U> inertiaUpperTriangle{
+        world::combined(totalSums[0U]), world::combined(totalSums[1U]), world::combined(totalSums[2U]),
+        world::combined(totalSums[3U]), world::combined(totalSums[4U]), world::combined(totalSums[5U]),
+    };
     const core::Vector3Double netAngularMomentum{
-        world::combined(totalMoments[0U]),
-        world::combined(totalMoments[1U]),
-        world::combined(totalMoments[2U]),
+        world::combined(totalSums[6U]),
+        world::combined(totalSums[7U]),
+        world::combined(totalSums[8U]),
     };
     const core::Vector3Double angularVelocity =
-        solveSymmetricRigidInertiaSystem(cachedInertia->inertiaUpperTriangle, netAngularMomentum);
+        solveSymmetricRigidInertiaSystem(inertiaUpperTriangle, netAngularMomentum);
 
+    planetColumns::DeterministicChunkBuffer<double> chunkMaximumSpeedSquaredBuffer(cellChunkCount, 0.0);
+    double* chunkMaximumSpeedSquared = chunkMaximumSpeedSquaredBuffer.data();
     auto* previousVelocities = workspace.previousPicardVelocity.data();
     double* chunkDifferenceSquared = workspace.chunkVelocityDifferenceSquared.data();
     double* chunkNormSquared = workspace.chunkVelocityNormSquared.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumSpeedSquared = 0.0;
             double localDifferenceSquared = 0.0;
             double localNormSquared = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
@@ -83,18 +92,59 @@ double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::Vo
                 const core::Vector3Double rigidMotion = core::computeCrossProduct(angularVelocity, normal);
                 const core::Vector3Double projected = core::subtractVectors(velocities[cellIndex], rigidMotion);
                 velocities[cellIndex] = projected;
+                localMaximumSpeedSquared =
+                    std::max(localMaximumSpeedSquared, core::computeDotProduct(projected, projected));
                 if (measureRelativeVelocityChange) {
                     const auto difference = core::subtractVectors(projected, previousVelocities[cellIndex]);
                     localDifferenceSquared += core::computeDotProduct(difference, difference);
                     localNormSquared += core::computeDotProduct(projected, projected);
-                    previousVelocities[cellIndex] = projected;
                 }
             }
+            chunkMaximumSpeedSquared[chunkIndex] = localMaximumSpeedSquared;
             if (measureRelativeVelocityChange) {
                 chunkDifferenceSquared[chunkIndex] = localDifferenceSquared;
                 chunkNormSquared[chunkIndex] = localNormSquared;
             }
         });
+
+    double globalMaximumSpeedSquared = 0.0;
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        globalMaximumSpeedSquared = std::max(globalMaximumSpeedSquared, chunkMaximumSpeedSquared[chunkIndex]);
+    }
+    constexpr double maximumSpeedSquared =
+        maximumNumericalPlateSpeedMetersPerSecond * maximumNumericalPlateSpeedMetersPerSecond;
+    if (globalMaximumSpeedSquared > maximumSpeedSquared) {
+        const double uniformSpeedScale =
+            maximumNumericalPlateSpeedMetersPerSecond / std::sqrt(globalMaximumSpeedSquared);
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, adaptiveCellChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                double localDifferenceSquared = 0.0;
+                double localNormSquared = 0.0;
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const core::Vector3Double scaled = core::scaleVector(velocities[cellIndex], uniformSpeedScale);
+                    velocities[cellIndex] = scaled;
+                    if (measureRelativeVelocityChange) {
+                        const auto difference = core::subtractVectors(scaled, previousVelocities[cellIndex]);
+                        localDifferenceSquared += core::computeDotProduct(difference, difference);
+                        localNormSquared += core::computeDotProduct(scaled, scaled);
+                        previousVelocities[cellIndex] = scaled;
+                    }
+                }
+                if (measureRelativeVelocityChange) {
+                    chunkDifferenceSquared[chunkIndex] = localDifferenceSquared;
+                    chunkNormSquared[chunkIndex] = localNormSquared;
+                }
+            });
+    } else if (measureRelativeVelocityChange) {
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, adaptiveCellChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    previousVelocities[cellIndex] = velocities[cellIndex];
+                }
+            });
+    }
 
     if (!measureRelativeVelocityChange) {
         return 0.0;

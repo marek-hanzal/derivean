@@ -96,13 +96,19 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
     const auto lidBalance =
         computeConductiveLidBalanceForCrustThicknesses(columns, columnIndex, basaltThickness, felsicThickness);
 
-    // Exact integral of Pratt lithospheric mantle thermal pressure anomaly Delta P(z) = rho_m g alpha (Z_c - z) *
+    // Exact depth-integrated Pratt lithospheric mantle thermal pressure anomaly Delta P(z) = rho_m g alpha (Z_c - z) *
     // (T_m - T_ref) across the load-bearing lithosphere [0, H_L] (with H_L = min(lithosphereThickness, Z_c)):
-    //   int_0^{H_L} Delta P(z) dz = rho_m * g * alpha * (T_m - T_ref) * (Z_c * H_L - 0.5 * H_L^2).
+    //   C_plume(H_L) = rho_m * g * alpha * (Z_c * H_L - 0.5 * H_L^2)  [N/(m*K)]
+    //   int_0^{H_L} Delta P(z) dz = C_plume(H_L) * (T_m - T_ref)      [N/m].
+    // By Leibniz's rule, the true horizontal pressure-gradient force over a sloping base z = H_L(x) includes the basal
+    // hydrostatic traction +Delta P(H_L) * grad_s(H_L), canceling grad_s(H_L) identically:
+    //   F_plume = -int_0^{H_L} grad_s(Delta P(z)) dz = -C_plume(H_L) * grad_s(T_m).
     const double lithosphereThickness = lidBalance.lithosphereThicknessMeters;
-    const double plumeLithospherePotential =
-        mantleDensity * gravity * thermalExpansionCoefficient * (mantleTemperature - referenceMantleTemperatureKelvin) *
+    const double plumeThermalPressureSensitivity =
+        mantleDensity * gravity * thermalExpansionCoefficient *
         (isostaticCompensationDepthMeters * lithosphereThickness - 0.5 * lithosphereThickness * lithosphereThickness);
+    const double plumeLithospherePotential =
+        plumeThermalPressureSensitivity * (mantleTemperature - referenceMantleTemperatureKelvin);
     const double crustAndLidPotential =
         computeColumnCrustalAndLidPotentialNewtonsPerMeter(columns, lidBalance, basaltThickness, felsicThickness);
     const double supportForce = felsicThickness > 1.0
@@ -111,6 +117,7 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
                                     : 0.0;
     return ColumnLithosphericGpeComponents{
         .plumeGpeNewtonsPerMeter = plumeLithospherePotential,
+        .plumeThermalPressureSensitivityNewtonsPerMeterKelvin = plumeThermalPressureSensitivity,
         .crustAndLidGpeNewtonsPerMeter = crustAndLidPotential,
         .continentalSupportForceNewtonsPerMeter = supportForce,
     };

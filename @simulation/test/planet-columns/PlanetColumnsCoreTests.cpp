@@ -1726,6 +1726,9 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     std::vector<double> rigidVorticity;
     columnTectonics::computeIntactWeightedCellVorticityPerSecond(grid, rigidVelocity, heterogeneousDamage,
                                                                  rigidVorticity);
+    std::vector<columnTectonics::CellVelocityGradient2D> rigidVelocityGradients;
+    columnTectonics::computeIntactWeightedCellVelocityGradientsPerSecond(grid, rigidVelocity, heterogeneousDamage,
+                                                                         rigidVelocityGradients);
     double maximumVorticityError = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double expectedSpin = core::computeDotProduct(angularVelocity, grid.cellDirections[cellIndex]);
@@ -1734,7 +1737,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     double maximumRigidEdgeStrain = 0.0;
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const double edgeStrain = columnTectonics::computeKillingInvariantEdgeStrainRatePerSecond(
-            grid, edgeIndex, rigidVelocity, rigidVorticity, 0.0);
+            grid, edgeIndex, rigidVelocity, rigidVelocityGradients, 0.0);
         maximumRigidEdgeStrain = std::max(maximumRigidEdgeStrain, edgeStrain);
     }
     requireSimulationCondition(
@@ -1757,9 +1760,9 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
                                     (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
         equatorialFaultDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
     }
-    std::vector<double> transformVorticity;
-    columnTectonics::computeIntactWeightedCellVorticityPerSecond(grid, transformVelocity, equatorialFaultDamage,
-                                                                 transformVorticity);
+    std::vector<columnTectonics::CellVelocityGradient2D> transformVelocityGradients;
+    columnTectonics::computeIntactWeightedCellVelocityGradientsPerSecond(grid, transformVelocity, equatorialFaultDamage,
+                                                                         transformVelocityGradients);
     double minimumFaultStrain = 1.0;
     double maximumInteriorStrain = 0.0;
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -1769,7 +1772,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
             core::computeDotProduct(transformVelocity[edge.secondCellIndex], edge.outwardTangentFromSecond);
         const double normalStrain = std::abs(normalVelocity) / std::max(edge.centerDistanceMeters, 1.0);
         const double edgeStrain = columnTectonics::computeKillingInvariantEdgeStrainRatePerSecond(
-            grid, edgeIndex, transformVelocity, transformVorticity, normalStrain);
+            grid, edgeIndex, transformVelocity, transformVelocityGradients, normalStrain);
         if (equatorialFaultDamage[edgeIndex] > 0.5) {
             minimumFaultStrain = std::min(minimumFaultStrain, edgeStrain);
         } else {
@@ -3007,6 +3010,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             std::abs(finalBalance.totalInternalEnergyJoules - initialBalance.totalInternalEnergyJoules) /
             std::max(std::abs(initialBalance.totalInternalEnergyJoules), 1.0);
         const double minimumRequiredCorrelation = (subdivisionLevel >= 5U) ? 0.60 : 0.40;
+        if (currentTest.verbose) {
+            std::printf("  [steep-arc dt=%.1f Myr L%u] minCorr=%.3f (req>%.2f) peakFelsic=%.1f m staleSlab=%u\n",
+                        stepMillionYears, subdivisionLevel, minimumVelocityCorrelation, minimumRequiredCorrelation,
+                        peakFelsicMeters, staleSlabForceColumns);
+        }
         requireSimulationCondition(
             failures,
             minimumVelocityCorrelation > minimumRequiredCorrelation && peakFelsicMeters < 46'000.0 &&

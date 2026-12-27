@@ -1,3 +1,4 @@
+// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (252 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -87,13 +88,13 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         detail::evaluateSlabPullForces(columns, workspace.refreshedSlabPullForces, seededMaximumSlabLoad, workQueue,
                                        workspace.edgeEffectiveYieldFraction, &workspace.refreshedSlabDragStiffness,
                                        false, workspace.membraneWorkspace.displacementMeters, nullptr);
-        (void)detail::assembleRightHandSideWithSlabPull(grid, workspace.refreshedSlabPullForces,
-                                                        workspace.refreshedSlabDragStiffness, false,
-                                                        adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
+        static_cast<void>(detail::assembleRightHandSideWithSlabPull(
+            grid, workspace.refreshedSlabPullForces, workspace.refreshedSlabDragStiffness, false, 1.0,
+            adaptiveCellChunkSize, cellChunkCount, workspace, workQueue));
     } else {
-        (void)detail::assembleRightHandSideWithSlabPull(grid, slabPullForcesNewtons,
-                                                        slabDragStiffnessNewtonsSecondsPerMeter, false,
-                                                        adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
+        static_cast<void>(detail::assembleRightHandSideWithSlabPull(
+            grid, slabPullForcesNewtons, slabDragStiffnessNewtonsSecondsPerMeter, false, 1.0, adaptiveCellChunkSize,
+            cellChunkCount, workspace, workQueue));
     }
 
     const std::uint32_t effectiveMaximumIterations =
@@ -113,10 +114,11 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     std::uint32_t consecutiveConvergedVelocityPasses = 0U;
     std::size_t shiftedEdgesSinceRebuild = 0U;
     std::size_t shiftedEdgesSinceTopologyBuild = initializedSystem.initialTopologyShiftedEdgeCount;
+    std::size_t rupturedEdgesSinceTopologyBuild = initializedSystem.initialTopologyRupturedEdgeCount;
     double finalLinearRelativeResidual = 0.0;
     double finalMaximumLogViscosityChange = 0.0;
     bool slabRefreshModifiedDrag = false;
-    bool completedLiveSlabRefresh = !enableLiveSlabRefresh;
+    bool slabPullConverged = !enableLiveSlabRefresh;
     double lastRelativeVelocityChange = useWarmSlabSeed ? 0.25 : 1.0;
     double maximumTensileStressPascals = 0.0;
     const std::uint32_t iterationCount = std::max(1U, viscoPlasticPicardIterationCount);
@@ -130,17 +132,17 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                                            maximumIntermediatePicardTolerance);
 
         // Separate cheap O(boundaryEdges) in-place Galerkin value refresh from full strength-aggregation topology
-        // rebuild: basal slab drag only modifies diagonal terms (never edge strength topology), and subcycle >= 1
-        // inside a single evolveColumnTectonics call reuses the cached topology whenever shifted edges stay below 1/6.
+        // rebuild while ensuring newly nucleated 24+ edge continental rifts split rigid aggregates promptly.
         const bool allowIntermediateTopologyRebuild =
             !enableLiveSlabRefresh || useWarmSlabSeed || (picardIteration != 1U);
-        const bool topologyShiftedEnough = (shiftedEdgesSinceTopologyBuild * 6U > edgeCount);
-        const bool topologyDegraded =
-            (shiftedEdgesSinceTopologyBuild * 16U > edgeCount) && (lastLinearSolverIterations >= 14U);
-        const bool shouldRebuildTopology =
-            ((picardIteration == 0U) && !initializedSystem.canReuseTopology) ||
-            (!isFinalPicardPass && allowIntermediateTopologyRebuild && (topologyShiftedEnough || topologyDegraded)) ||
-            (isFinalPicardPass && topologyShiftedEnough && (lastLinearSolverIterations >= 12U));
+        const bool topologyRupturedEnough = (rupturedEdgesSinceTopologyBuild >= 24U);
+        const bool topologyShiftedEnough = (shiftedEdgesSinceTopologyBuild * 24U > edgeCount);
+        const bool topologyDegraded = (shiftedEdgesSinceTopologyBuild >= 32U) && (lastLinearSolverIterations >= 14U);
+        const bool shouldRebuildTopology = ((picardIteration == 0U) && !initializedSystem.canReuseTopology) ||
+                                           (!isFinalPicardPass && allowIntermediateTopologyRebuild &&
+                                            (topologyRupturedEnough || topologyShiftedEnough || topologyDegraded)) ||
+                                           (isFinalPicardPass && (topologyRupturedEnough || topologyShiftedEnough) &&
+                                            (lastLinearSolverIterations >= 12U));
         const bool preconditionerDegraded =
             (shiftedEdgesSinceRebuild > 0U) &&
             (lastLinearSolverIterations >= std::max(10U, iterationsAfterLastRefresh + 4U));
@@ -178,48 +180,56 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         finalMaximumLogViscosityChange = edgeUpdate.globalMaximumLogChange;
         shiftedEdgesSinceRebuild = edgeUpdate.shiftedEdgeCount;
         shiftedEdgesSinceTopologyBuild = edgeUpdate.topologyShiftedEdgeCount;
+        rupturedEdgesSinceTopologyBuild = edgeUpdate.topologyRupturedEdgeCount;
 
         if (isFinalPicardPass) {
             maximumTensileStressPascals = edgeUpdate.maximumTensileStressPascals;
             break;
         }
 
-        // Engage newly yielded subduction trenches mid-Picard without mutating columns.plateVelocity* or
-        // columns.slabPull* prior to Picard convergence; refresh after pass 0 when warm-seeded or pass 1 when cold.
-        const bool triggerLiveSlabRefresh = enableLiveSlabRefresh && !completedLiveSlabRefresh &&
-                                            (useWarmSlabSeed ? (picardIteration == 0U) : (picardIteration == 1U));
-        if (triggerLiveSlabRefresh) {
-            completedLiveSlabRefresh = true;
+        // Dynamically refresh active subduction slab pull & hinge drag throughout nonlinear Picard iteration with
+        // damped fixed-point relaxation (preventing 2-cycle trench chatter while reaching the exact coupled fixed
+        // point rather than freezing after pass 0's inaccurate linear solve).
+        const bool eligibleForSlabRefresh =
+            enableLiveSlabRefresh && (useWarmSlabSeed ? (picardIteration >= 0U) : (picardIteration >= 1U));
+        const bool shouldRefreshSlabPull =
+            eligibleForSlabRefresh &&
+            (!slabPullConverged || relativeVelocityChange >= 2.0e-2 || edgeUpdate.globalMaximumLogChange >= 0.15);
+        if (shouldRefreshSlabPull) {
             double refreshedMaximumSlabLoad = 0.0;
             detail::evaluateSlabPullForces(columns, workspace.refreshedSlabPullForces, refreshedMaximumSlabLoad,
                                            workQueue, workspace.edgeEffectiveYieldFraction,
                                            &workspace.refreshedSlabDragStiffness, false,
                                            workspace.membraneWorkspace.displacementMeters, nullptr);
-            slabRefreshModifiedDrag = detail::assembleRightHandSideWithSlabPull(
+            const double slabRelaxationWeight = (picardIteration <= 1U) ? 1.0 : 0.65;
+            const detail::SlabRightHandSideUpdate slabUpdate = detail::assembleRightHandSideWithSlabPull(
                 grid, workspace.refreshedSlabPullForces, workspace.refreshedSlabDragStiffness, true,
-                adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
-            if (!useWarmSlabSeed || slabRefreshModifiedDrag) {
+                slabRelaxationWeight, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
+            slabRefreshModifiedDrag = slabUpdate.significantDragChange;
+            slabPullConverged = (!slabUpdate.significantDragChange && slabUpdate.relativeSlabForceChange <= 1.5e-2);
+            if (picardIteration <= 2U &&
+                (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 0.15)) {
                 resetPicardStepHistory(edgeCount, adaptiveEdgeChunkSize, workspace, linearSolverWorkQueue);
+                consecutiveConvergedVelocityPasses = 0U;
                 continue;
             }
         }
 
-        // Skip remaining intermediate passes only when the linear solve itself is tight (<= 5e-3, or <= 2e-3 on a
-        // zero-iteration warm-start hit) and either global log-viscosity converged (< 0.02) or two consecutive
-        // post-slab-refresh, post-Aitken tight passes kept velocity step below 0.45%.
+        // Skip remaining intermediate passes only when linear solve, slab-pull forcing, velocity step, AND boundary
+        // edge log-viscosities have all converged (never early-exit while boundary viscosities are still jumping).
         const bool linearPassTightEnough =
             (report.relativeResidual <= 5.0e-3) && (report.iterations > 0U || report.relativeResidual <= 2.0e-3);
-        if (completedLiveSlabRefresh && picardIteration >= aitkenStartIteration && linearPassTightEnough &&
+        if (slabPullConverged && picardIteration >= aitkenStartIteration && linearPassTightEnough &&
             relativeVelocityChange < 4.5e-3) {
             ++consecutiveConvergedVelocityPasses;
         } else {
             consecutiveConvergedVelocityPasses = 0U;
         }
         const bool nonlinearConverged =
-            !edgeUpdate.stabilizationWeightsChanged &&
-            ((edgeUpdate.globalMaximumLogChange < 0.02 && linearPassTightEnough) ||
-             (completedLiveSlabRefresh && linearPassTightEnough && consecutiveConvergedVelocityPasses >= 2U));
-        if (completedLiveSlabRefresh && nonlinearConverged && picardIteration + 2U < iterationCount) {
+            slabPullConverged && !edgeUpdate.stabilizationWeightsChanged && linearPassTightEnough &&
+            ((edgeUpdate.globalMaximumLogChange < 0.02 && relativeVelocityChange < 5.0e-3) ||
+             (consecutiveConvergedVelocityPasses >= 2U && edgeUpdate.globalMaximumLogChange < 0.08));
+        if (nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
         }
     }

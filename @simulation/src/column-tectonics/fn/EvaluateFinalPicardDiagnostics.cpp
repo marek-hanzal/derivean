@@ -12,7 +12,8 @@ namespace derivean::simulation::columnTectonics::detail {
 
 double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
                                     const StaticEdgeShearEntry* edgeShearEntries,
-                                    const core::Vector3Double* velocityData, const double* vorticityData,
+                                    const core::Vector3Double* velocityData,
+                                    const CellVelocityGradient2D* velocityGradientData,
                                     const StaticPlateEdgeRheology* staticEdges, const PicardPlateEdgeState* edgeStates,
                                     const double* effectiveYieldPointer, double stabilizationDurationSeconds,
                                     PlateVelocityWorkspace& workspace, double& localMaximumLogChangeOut) noexcept {
@@ -30,7 +31,7 @@ double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
 
         for (std::size_t edgeIndex = tileBegin; edgeIndex < tileEnd; ++edgeIndex) {
             const PlateEdgeKinematics kinematics =
-                evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, vorticityData);
+                evaluatePlateEdgeKinematics(edgeShearEntries[edgeIndex], velocityData, velocityGradientData);
             const auto& staticEdge = staticEdges[edgeIndex];
             const auto& edgeState = edgeStates[edgeIndex];
             const double strainRate = kinematics.strainRatePerSecond;
