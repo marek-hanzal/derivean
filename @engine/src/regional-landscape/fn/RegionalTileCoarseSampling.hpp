@@ -153,8 +153,8 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
             glm::dvec3 northUnit{0.0, 1.0, 0.0};
             surfaceExplorer::detail::computeSphericalEastNorthAxes(unitDirection, eastUnit, northUnit);
             const RegionalNodeClimateAndStructuralForcing forcing = evaluateNodeClimateAndStructuralForcing(
-                solveInputs, processSample, wetBasin, macroElevationMeters, solidCrustMask, glacierWeight,
-                lowstandDepth, hasWaterProcess, isDeepOceanOutlet);
+                processSample, wetBasin, macroElevationMeters, solidCrustMask, glacierWeight, lowstandDepth,
+                hasWaterProcess, isDeepOceanOutlet);
             const glm::dvec3 strikeRaw = static_cast<double>(processSample.principalStrikeEast) * eastUnit +
                                          static_cast<double>(processSample.principalStrikeNorth) * northUnit;
             const double strikeLength = glm::length(strikeRaw);

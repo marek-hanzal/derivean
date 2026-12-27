@@ -699,14 +699,17 @@ struct SyntheticRegionalPlanetFixture {
         meanSeamDifferenceMeters, percentileNinetyFiveSeamDifferenceMeters, meanBoundaryOffsetMeters,
         interiorReliefMeters, meanCoreDeltaMeters);
     // Physically justified seam & pillow bounds: mean cross-seam mismatch strictly below 15% of interior relief
-    // (< 45 m across the 9.8 km blend zone => < 0.26 deg slope) and boundary offset strictly below 5% of interior
-    // relief.
+    // (< 45 m across the 9.8 km blend zone => < 0.26 deg slope), p95 tail mismatch strictly below 180 m and 60% of
+    // interior relief (< 1.05 deg slope across the blend zone), and boundary offset strictly below 5% of relief.
     if (!(meanSeamDifferenceMeters < 45.0) || !(meanSeamDifferenceMeters < 0.15 * interiorReliefMeters) ||
+        !(percentileNinetyFiveSeamDifferenceMeters < 180.0) ||
+        !(percentileNinetyFiveSeamDifferenceMeters < 0.60 * interiorReliefMeters) ||
         !(meanBoundaryOffsetMeters < 20.0) || !(meanBoundaryOffsetMeters < 0.05 * interiorReliefMeters)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalLandscapeTests: tile-boundary pillow/seam mismatch "
-                     "(meanSeamDiff=%.1f m, boundaryVsInterior=%.1f m, interiorRelief=%.1f m)\n",
-                     meanSeamDifferenceMeters, meanBoundaryOffsetMeters, interiorReliefMeters);
+                     "(meanSeamDiff=%.1f m, p95SeamDiff=%.1f m, boundaryVsInterior=%.1f m, interiorRelief=%.1f m)\n",
+                     meanSeamDifferenceMeters, percentileNinetyFiveSeamDifferenceMeters, meanBoundaryOffsetMeters,
+                     interiorReliefMeters);
         return false;
     }
     // Column-mean mass consistency: causal local zero-mean redistribution keeps interior mean delta near 0 m while

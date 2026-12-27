@@ -78,20 +78,13 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
 }
 
 [[nodiscard]] inline RegionalNodeClimateAndStructuralForcing evaluateNodeClimateAndStructuralForcing(
-    const RegionalTileSolveInputs& solveInputs, const surfaceExplorer::SurfaceProcessPointSample& processSample,
+    const surfaceExplorer::SurfaceProcessPointSample& processSample,
     const surfaceExplorer::detail::ResolvedHydrosphereWetBasin& wetBasin, double macroElevationMeters,
     double solidCrustMask, double glacierWeight, double coastalLowstandDepthMeters, bool hasWaterProcess,
     bool isDeepOceanOutlet) noexcept {
     RegionalNodeClimateAndStructuralForcing forcing{};
     const double convergenceRate = std::max<double>(0.0, processSample.signedConvergencePerSecond);
     const double crustalThicknessMeters = std::max<double>(0.0, processSample.crustalThicknessMeters);
-    const double referenceBaseElevation =
-        std::isfinite(solveInputs.queryContext->processFields->referenceBaseElevationMeters)
-            ? solveInputs.queryContext->processFields->referenceBaseElevationMeters
-            : 0.0;
-    const double elevationAboveBase = wetBasin.valid
-                                          ? (macroElevationMeters - wetBasin.localWaterSurfaceElevationMeters)
-                                          : (macroElevationMeters - referenceBaseElevation);
     const double evaporiteSuppression =
         1.0 - 0.90 * std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0);
     // Willett & Brandon (2002, Geology 30:175-178) flux-steady-state orogenic rock uplift U = max(0, eps_conv) *
@@ -109,8 +102,9 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
         const double aridity = std::max<double>(0.0, processSample.budykoAridityIndex);
         const double budykoRunoffRatio =
             aridity < 20.0 ? (1.0 - 1.0 / std::sqrt(1.0 + 1.0 / std::max(aridity * aridity, 0.04))) : 0.0;
+        const double elevationAboveWater = macroElevationMeters - wetBasin.localWaterSurfaceElevationMeters;
         const double lowstandExposure =
-            wetBasin.valid ? regionalSmoothStep(-coastalLowstandDepthMeters - 30.0, 10.0, elevationAboveBase) : 1.0;
+            wetBasin.valid ? regionalSmoothStep(-coastalLowstandDepthMeters - 30.0, 10.0, elevationAboveWater) : 1.0;
         const double rawRunoff =
             (2.5 * precipitationRatio * budykoRunoffRatio + 0.55 * glacierWeight) * lowstandExposure;
         if (rawRunoff > 0.0) {
