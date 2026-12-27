@@ -29,7 +29,7 @@ inline constexpr double volumetricTerrainCutoffRadiusMeters = 512.0;
 
 // Pure deterministic observer-independent LOD sculpting weight: uniform 1.0 across all volumetric bricks (4..64 m) for
 // zero cross-LOD geometric steps, dropping cleanly to 0.0 beyond the 64 m volumetric range into the far heightfield.
-[[nodiscard]] constexpr double computeVolumetricLodSculptingWeight(std::uint32_t brickEdgeMeters) noexcept {
+[[nodiscard]] constexpr double computeVolumetricLevelOfDetailSculptingWeight(std::uint32_t brickEdgeMeters) noexcept {
     return brickEdgeMeters <= volumetricMaximumBrickEdgeMeters ? 1.0 : 0.0;
 }
 

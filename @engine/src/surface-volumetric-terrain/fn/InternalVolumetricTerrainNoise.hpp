@@ -97,9 +97,10 @@ struct SteppedQuinticTransition {
     return surfaceExplorer::detail::evaluateWorldQuinticGradientNoise(pointMeters / safeWavelength, 1.0, seedSalt);
 }
 
-[[nodiscard]] inline glm::dvec3 evaluatePlanetFixedWarpVector3DMeters(glm::dvec3 planetFixedMeters,
-                                                                      double wavelengthMeters, double amplitudeMeters,
-                                                                      std::uint64_t seed) noexcept {
+[[nodiscard]] inline glm::dvec3 evaluatePlanetFixedWarpVectorThreeDimensionalMeters(glm::dvec3 planetFixedMeters,
+                                                                                    double wavelengthMeters,
+                                                                                    double amplitudeMeters,
+                                                                                    std::uint64_t seed) noexcept {
     return amplitudeMeters *
            glm::dvec3{
                evaluateScaledVolumetricGradientNoise(planetFixedMeters, wavelengthMeters, seed ^ 0x6A09E667F3BCC908ULL),
@@ -110,16 +111,17 @@ struct SteppedQuinticTransition {
            };
 }
 
-[[nodiscard]] inline std::uint32_t hashVolumetricLattice3D(std::int64_t cellX, std::int64_t cellY, std::int64_t cellZ,
-                                                           std::uint64_t seed) noexcept {
+[[nodiscard]] inline std::uint32_t hashVolumetricLatticeThreeDimensional(std::int64_t cellX, std::int64_t cellY,
+                                                                         std::int64_t cellZ,
+                                                                         std::uint64_t seed) noexcept {
     return surfaceExplorer::detail::hashMineralNoiseLatticeCell(cellX, cellY, cellZ, seed);
 }
 
 // Chart-rebase-invariant 3D Voronoi cellular crack edge distance (secondDistance - firstDistance in meters) on a 3x3x3
 // planet-fixed neighbor lattice (Worley 1996; Jarzynski & Olano 2020; docs/credits.md).
-[[nodiscard]] inline double evaluateVoronoiCrackEdgeDistance3DMeters(glm::dvec3 planetFixedMeters,
-                                                                     double cellWavelengthMeters,
-                                                                     std::uint64_t seed) noexcept {
+[[nodiscard]] inline double evaluateVoronoiCrackEdgeDistanceThreeDimensionalMeters(glm::dvec3 planetFixedMeters,
+                                                                                   double cellWavelengthMeters,
+                                                                                   std::uint64_t seed) noexcept {
     const double safeWavelength = std::max(cellWavelengthMeters, 0.5);
     const glm::dvec3 scaledPoint = planetFixedMeters / safeWavelength;
     const auto baseCellX = static_cast<std::int64_t>(std::floor(scaledPoint.x));
@@ -140,15 +142,15 @@ struct SteppedQuinticTransition {
             for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
                 const std::int64_t cellX = baseCellX + offsetX;
                 const double jitterX = 0.14 + 0.72 *
-                                                  static_cast<double>(hashVolumetricLattice3D(
+                                                  static_cast<double>(hashVolumetricLatticeThreeDimensional(
                                                       cellX, cellY, cellZ, seed ^ 0x517CC1B727220A95ULL)) *
                                                   inverseUnitScale;
                 const double jitterY = 0.14 + 0.72 *
-                                                  static_cast<double>(hashVolumetricLattice3D(
+                                                  static_cast<double>(hashVolumetricLatticeThreeDimensional(
                                                       cellX, cellY, cellZ, seed ^ 0xD6E8FEB86659FD93ULL)) *
                                                   inverseUnitScale;
                 const double jitterZ = 0.14 + 0.72 *
-                                                  static_cast<double>(hashVolumetricLattice3D(
+                                                  static_cast<double>(hashVolumetricLatticeThreeDimensional(
                                                       cellX, cellY, cellZ, seed ^ 0xA0761D6478BD642FULL)) *
                                                   inverseUnitScale;
                 const glm::dvec3 candidateOffset{static_cast<double>(offsetX) + jitterX - localFraction.x,

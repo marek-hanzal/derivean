@@ -13,6 +13,7 @@
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -105,10 +106,22 @@ struct RayMarchSample {
         const LocalSurfaceFlowSnapshot* activeFlow =
             (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ? relief.localFlow.get()
                                                                                       : nullptr;
-        const glm::dvec3 feetMeters{explorer.chartMeters.x, eyeElevationMeters - eyeHeightMeters,
-                                    explorer.chartMeters.y};
-        if (doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters)) {
-            return false;
+        const glm::dvec2 midpointChart = 0.5 * (startChart + endChart);
+        std::uint32_t flowHint = invalidDelaunayTriangleHint;
+        const auto sampleChartSupportMeters = [&](glm::dvec2 chartMeters) noexcept -> double {
+            const glm::dvec3 directionUnit = glm::normalize(
+                surfaceDirectionToWorld(explorer, {chartMeters.x / radiusMeters, 1.0, chartMeters.y / radiusMeters}));
+            return sampleRaySupportElevationMeters(&relief, directionUnit, flowHint);
+        };
+        const std::array<glm::dvec3, 3U> flowProbePoints{{
+            {explorer.chartMeters.x, eyeElevationMeters - eyeHeightMeters, explorer.chartMeters.y},
+            {midpointChart.x, sampleChartSupportMeters(midpointChart), midpointChart.y},
+            {endChart.x, sampleChartSupportMeters(endChart), endChart.y},
+        }};
+        for (const glm::dvec3& probeMeters : flowProbePoints) {
+            if (doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, probeMeters)) {
+                return false;
+            }
         }
     }
     return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief.planetaryCells, radiusMeters,

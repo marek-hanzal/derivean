@@ -82,6 +82,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     }
 
     thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
+    thread_local std::array<double, horizontalCornerTotal> cornerStratigraphicOffsets;
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
         for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
@@ -90,6 +91,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             commonSeed = prepared.planetSeed;
             const HoistedColumnVerticalProjection projection = buildHoistedColumnVerticalProjection(prepared);
             columnProjections[slot] = projection;
+            cornerStratigraphicOffsets[slot] = projection.columnStratigraphicOffsetMeters;
             minimumStratigraphicCoordinate = std::min(minimumStratigraphicCoordinate,
                                                       minimumBrickY + projection.columnStratigraphicOffsetMeters - 0.5);
             maximumStratigraphicCoordinate = std::max(maximumStratigraphicCoordinate,
@@ -184,9 +186,9 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             baseColumnPointer = &mixedColumnStorage;
         }
         const PreparedVolumetricColumn& baseColumn = *baseColumnPointer;
-        const glm::dvec3 unitNormal =
-            evaluateVolumetricEdgeCrossingNormal(columnGrid, baseColumn, crossingMeters, startMeters, endMeters,
-                                                 startDistance, normalStepMeters, tablePointer);
+        const glm::dvec3 unitNormal = evaluateVolumetricEdgeCrossingNormal(
+            columnGrid, baseColumn, crossingMeters, startMeters, endMeters, startDistance, normalStepMeters,
+            tablePointer, cornerStratigraphicOffsets.data());
         return HermiteEdgeCrossing{.positionMeters = crossingMeters, .unitNormal = unitNormal, .valid = true};
     };
 

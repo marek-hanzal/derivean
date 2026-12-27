@@ -41,6 +41,8 @@ struct SyntheticVolumetricPlanetConfiguration {
     float snowIceFraction = 0.0f;
     float glacierFraction = 0.0f;
     float oxygenPartialPressurePascals = 21'000.0f;
+    float principalStrikeEast = 0.0f;
+    float principalStrikeNorth = 1.0f;
     bool hasActiveMultiscaleLandforms = false;
 };
 
@@ -106,8 +108,8 @@ struct SyntheticVolumetricPlanetConfiguration {
     fields.deformation.maximumIncidentEdgeDamage.assign(cellCount, configuration.brittleDamage);
     fields.deformation.signedConvergencePerSecond.assign(cellCount, 0.0f);
     fields.deformation.deviatoricShearRatePerSecond.assign(cellCount, 0.0f);
-    fields.deformation.principalStrikeEast.assign(cellCount, 0.0f);
-    fields.deformation.principalStrikeNorth.assign(cellCount, 1.0f);
+    fields.deformation.principalStrikeEast.assign(cellCount, configuration.principalStrikeEast);
+    fields.deformation.principalStrikeNorth.assign(cellCount, configuration.principalStrikeNorth);
     fields.deformation.scarpPolarityCrossStrike.assign(cellCount, 1.0f);
     fields.deformation.topographicGradientEast.assign(cellCount, static_cast<float>(configuration.eastSlopeGradient));
     fields.deformation.topographicGradientNorth.assign(cellCount, 0.0f);

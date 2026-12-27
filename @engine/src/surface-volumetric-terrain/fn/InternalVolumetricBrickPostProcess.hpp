@@ -3,6 +3,7 @@
 #include "dual-contouring/schema/HermiteSampledGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricBoundaryTargets.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
@@ -39,37 +40,6 @@ struct WeldedDirectedEdgeRecord {
     std::uint32_t firstSourceVertexIndex = 0U;
     std::uint32_t secondSourceVertexIndex = 0U;
 };
-
-// Samples the 2h-strided coarse odd-corner subgrid (corners 1, 3, 5, ..., 17 matching a 2x-coarser neighbor brick).
-[[nodiscard]] inline double sampleCoarseSubgridSignedDistanceMeters(
-    const dualContouring::HermiteSampledGrid& sampledGrid, glm::dvec3 pointChartMeters) noexcept {
-    const auto& specification = sampledGrid.specification;
-    const double coarseSpacing = 2.0 * specification.cellSpacingMeters;
-    const double inverseCoarse = 1.0 / coarseSpacing;
-    const glm::dvec3 coarseOrigin = specification.originMeters + glm::dvec3{specification.cellSpacingMeters};
-    constexpr std::uint32_t coarseCells = volumetricBrickCellsPerSide / 2U;
-    const glm::dvec3 coordinate = glm::clamp((pointChartMeters - coarseOrigin) * inverseCoarse, glm::dvec3{0.0},
-                                             glm::dvec3{static_cast<double>(coarseCells)});
-    const auto cellX = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(coordinate.x)), coarseCells - 1U);
-    const auto cellY = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(coordinate.y)), coarseCells - 1U);
-    const auto cellZ = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(coordinate.z)), coarseCells - 1U);
-    const glm::dvec3 fraction =
-        coordinate - glm::dvec3{static_cast<double>(cellX), static_cast<double>(cellY), static_cast<double>(cellZ)};
-    const auto readCoarseCorner = [&](std::uint32_t offsetX, std::uint32_t offsetY, std::uint32_t offsetZ) noexcept {
-        return sampledGrid.cornerSignedDistancesMeters[dualContouring::computeCornerLinearIndex(
-            specification, 1U + 2U * (cellX + offsetX), 1U + 2U * (cellY + offsetY), 1U + 2U * (cellZ + offsetZ))];
-    };
-    const auto mixScalar = [](double lowerValue, double upperValue, double weight) noexcept {
-        return lowerValue + weight * (upperValue - lowerValue);
-    };
-    const double lowerFace =
-        mixScalar(mixScalar(readCoarseCorner(0U, 0U, 0U), readCoarseCorner(1U, 0U, 0U), fraction.x),
-                  mixScalar(readCoarseCorner(0U, 1U, 0U), readCoarseCorner(1U, 1U, 0U), fraction.x), fraction.y);
-    const double upperFace =
-        mixScalar(mixScalar(readCoarseCorner(0U, 0U, 1U), readCoarseCorner(1U, 0U, 1U), fraction.x),
-                  mixScalar(readCoarseCorner(0U, 1U, 1U), readCoarseCorner(1U, 1U, 1U), fraction.x), fraction.y);
-    return mixScalar(lowerFace, upperFace, fraction.z);
-}
 
 // Welds crease-split vertices by canonical 1e-4 m quantization, projects all copies of each boundary vertex by one
 // shared averaged normal displacement so >= 48-degree creases never tear open, extrudes skirts strictly along true
@@ -141,23 +111,18 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         if (glm::dot(outwardDirection, outwardDirection) < 0.25f) {
             continue;
         }
-        double targetDistance = sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPositions[weldedIndex]);
         if (key.brickEdgeMeters >= volumetricMaximumBrickEdgeMeters && !columnGrid.cornerColumns.empty()) {
-            const auto sampleGridIndex = [&](double positionMeters, double originMeters) noexcept {
-                return static_cast<std::size_t>(
-                    std::clamp(std::lround((positionMeters - originMeters) / spacingMeters), 0L,
-                               static_cast<long>(volumetricBrickSampledCornersPerSide - 1U)));
-            };
-            const std::size_t gridX =
-                sampleGridIndex(weldedPositions[weldedIndex].x, sampledGrid.specification.originMeters.x);
-            const std::size_t gridZ =
-                sampleGridIndex(weldedPositions[weldedIndex].z, sampledGrid.specification.originMeters.z);
-            targetDistance =
-                weldedPositions[weldedIndex].y -
-                columnGrid.cornerColumns[gridZ * volumetricBrickSampledCornersPerSide + gridX].solidBedElevationMeters;
+            const VolumetricBedPlaneTarget bedTarget = sampleColumnGridBedPlaneDistanceAndNormal(
+                columnGrid, sampledGrid.specification, weldedPositions[weldedIndex]);
+            const double boundedOffset =
+                std::clamp(bedTarget.signedDistanceMeters, -0.55 * spacingMeters, 0.55 * spacingMeters);
+            weldedProjectionDisplacements[weldedIndex] = glm::vec3(-boundedOffset * bedTarget.unitNormal);
+        } else {
+            const double targetDistance =
+                sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPositions[weldedIndex]);
+            const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
+            weldedProjectionDisplacements[weldedIndex] = glm::vec3(-boundedOffset * weldedUnitNormals[weldedIndex]);
         }
-        const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
-        weldedProjectionDisplacements[weldedIndex] = glm::vec3(-boundedOffset * weldedUnitNormals[weldedIndex]);
     }
     for (std::size_t vertexIndex = 0U; vertexIndex < originalVertexCount; ++vertexIndex) {
         brickMesh.vertices[vertexIndex].positionChartMeters +=

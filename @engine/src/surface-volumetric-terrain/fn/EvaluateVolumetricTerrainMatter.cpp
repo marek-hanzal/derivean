@@ -64,18 +64,15 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
                           0.0, 1.0);
     };
 
-    const bool unsculptedCoarseLevelOfDetail = prepared.sculptingWeight <= 1.0e-6;
     const bool inGlacierVolume =
         column.consolidatedSeaIce ||
         (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15) ||
-        (column.glacialBlueIceThicknessMeters > 0.05 &&
-         (column.layerStack.glacialBlueIceFraction > 0.45f || unsculptedCoarseLevelOfDetail) &&
+        (column.glacialBlueIceThicknessMeters > 0.05 && column.layerStack.glacialBlueIceFraction > 0.45f &&
          pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15);
     if (inGlacierVolume) {
         const bool snowCappedGlacierTop =
             aboveSnowRepose &&
-            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f ||
-             (unsculptedCoarseLevelOfDetail && column.snowBlanketThicknessMeters > 0.03)) &&
+            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f) &&
             column.layerStack.glacialBlueIceFraction < 0.55f && layers.glacierCrevasseFraction < 0.20;
         if (snowCappedGlacierTop) {
             sample.primaryMatterClass = volumetricMatterSnowFirn;
@@ -100,8 +97,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const bool hasSnowBlanketMaterial =
         (layers.snowLayerThicknessMeters > 0.025 &&
          layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) ||
-        (column.snowBlanketThicknessMeters > 0.025 &&
-         (column.layerStack.snowBlanketFraction > 0.46f || unsculptedCoarseLevelOfDetail) &&
+        (column.snowBlanketThicknessMeters > 0.025 && column.layerStack.snowBlanketFraction > 0.46f &&
          pointChartMeters.y >= prepared.solidBedElevationMeters - 0.20);
     if (hasSnowBlanketMaterial && aboveSnowRepose) {
         sample.primaryMatterClass = volumetricMatterSnowFirn;

@@ -237,7 +237,7 @@ bool checkSurfaceVolumetricTerrain() {
     bool allPassed = checkTrueThreeDimensionalOverhangs();
     allPassed = checkSmoothClayHillAndLocalCracks() && allPassed;
     allPassed = checkSnowSheddingAndGlacierContinuity() && allPassed;
-    allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLodHandoff() && allPassed;
+    allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLevelOfDetailHandoff() && allPassed;
     allPassed = volumetricInvariance::checkChartRebaseInvariance() && allPassed;
     allPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() && allPassed;
     allPassed = volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation() && allPassed;

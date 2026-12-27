@@ -49,7 +49,7 @@ inline void computeVolumetricBrickCurvedBounds(const engine::surfaceVolumetricTe
         static_cast<double>(engine::surfaceVolumetricTerrain::volumetricBrickCellsPerSide);
     const double verticalPaddingMeters = std::max(0.25, 0.08 * static_cast<double>(key.brickEdgeMeters));
     const double horizontalPaddingMeters =
-        key.coarseEdgesMask != 0U ? std::max(0.25, 2.75 * voxelSpacingMeters) : verticalPaddingMeters;
+        key.coarseEdgesMask != 0U ? std::max(0.25, 4.5 * voxelSpacingMeters) : verticalPaddingMeters;
     const double lowerElevation = static_cast<double>(minimumElevationMeters) - verticalPaddingMeters;
     const double upperElevation = static_cast<double>(maximumElevationMeters) + verticalPaddingMeters;
 

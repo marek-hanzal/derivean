@@ -180,7 +180,7 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                                                   corner01.tectonicFoldWarpMeters, corner11.tectonicFoldWarpMeters);
     output.moltenSuppressionWeight = stencil.blend(corner00.moltenSuppressionWeight, corner10.moltenSuppressionWeight,
                                                    corner01.moltenSuppressionWeight, corner11.moltenSuppressionWeight);
-    output.sculptingLodWeight = columnGrid.sculptingLodWeight;
+    output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
     return output;
 }
 

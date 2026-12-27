@@ -52,7 +52,8 @@ struct PreparedVolumetricColumn {
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
-    prepared.sculptingWeight = std::clamp(column.sculptingLodWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+    prepared.sculptingWeight =
+        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
@@ -139,11 +140,11 @@ struct PreparedVolumetricColumn {
         if (crackIntensity > 1.0e-3) {
             const glm::dvec3 surfaceMeters = column.planetFixedSurfaceMeters;
             glm::dvec3 warpOffsetMeters =
-                evaluatePlanetFixedWarpVector3DMeters(surfaceMeters, 7.2, 1.15, prepared.planetSeed) +
-                evaluatePlanetFixedWarpVector3DMeters(surfaceMeters, 2.8, 0.35,
-                                                      prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
+                evaluatePlanetFixedWarpVectorThreeDimensionalMeters(surfaceMeters, 7.2, 1.15, prepared.planetSeed) +
+                evaluatePlanetFixedWarpVectorThreeDimensionalMeters(surfaceMeters, 2.8, 0.35,
+                                                                    prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
             warpOffsetMeters -= glm::dot(warpOffsetMeters, column.surfaceDirectionUnit) * column.surfaceDirectionUnit;
-            const double edgeDistanceMeters = evaluateVoronoiCrackEdgeDistance3DMeters(
+            const double edgeDistanceMeters = evaluateVoronoiCrackEdgeDistanceThreeDimensionalMeters(
                 surfaceMeters + warpOffsetMeters, volumetricClayCrackCellWavelengthMeters,
                 prepared.planetSeed ^ 0x61C8864680B583EBULL);
             const double crackHalfWidth = volumetricClayCrackHalfWidthMeters * (0.50 + 0.18 * crackIntensity);
@@ -168,9 +169,9 @@ struct PreparedVolumetricColumn {
         const double crevasseSlopeGate = simulation::math::evaluateSmoothStep(0.08, 0.35, horizontalSlope);
         if (crevasseSlopeGate > 1.0e-3) {
             const glm::dvec3 surfaceMeters = column.planetFixedSurfaceMeters;
-            const glm::dvec3 crevasseWarpMeters = evaluatePlanetFixedWarpVector3DMeters(
+            const glm::dvec3 crevasseWarpMeters = evaluatePlanetFixedWarpVectorThreeDimensionalMeters(
                 surfaceMeters, 11.0, 1.35, prepared.planetSeed ^ 0xA54FF53A5F1D36F1ULL);
-            const double crevasseEdgeMeters = evaluateVoronoiCrackEdgeDistance3DMeters(
+            const double crevasseEdgeMeters = evaluateVoronoiCrackEdgeDistanceThreeDimensionalMeters(
                 surfaceMeters + crevasseWarpMeters, 9.0, prepared.planetSeed ^ 0xA54FF53A5F1D36F1ULL);
             if (crevasseEdgeMeters < 0.72) {
                 const double crevasseProfile =

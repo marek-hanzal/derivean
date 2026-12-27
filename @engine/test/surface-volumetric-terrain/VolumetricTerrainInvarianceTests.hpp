@@ -23,7 +23,7 @@ namespace derivean::engine::test::volumetricInvariance {
 using namespace derivean::engine::surfaceVolumetricTerrain;
 using namespace derivean::engine::test::volumetricFixtures;
 
-[[nodiscard]] inline bool checkObserverInvarianceAndCoarseLodHandoff() {
+[[nodiscard]] inline bool checkObserverInvarianceAndCoarseLevelOfDetailHandoff() {
     const auto explorer = makeMidLatitudeVolumetricExplorer();
     const auto canyonPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
                                                                            .baseElevationMeters = 120.0,
@@ -34,8 +34,10 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                            .brittleDamage = 0.45f,
                                                                        });
 
-    if (computeVolumetricLodSculptingWeight(4U) != 1.0 || computeVolumetricLodSculptingWeight(32U) != 1.0 ||
-        computeVolumetricLodSculptingWeight(64U) != 1.0 || computeVolumetricLodSculptingWeight(128U) != 0.0) {
+    if (computeVolumetricLevelOfDetailSculptingWeight(4U) != 1.0 ||
+        computeVolumetricLevelOfDetailSculptingWeight(32U) != 1.0 ||
+        computeVolumetricLevelOfDetailSculptingWeight(64U) != 1.0 ||
+        computeVolumetricLevelOfDetailSculptingWeight(128U) != 0.0) {
         std::fprintf(stderr, "[FAIL] VolumetricInvariance: LOD sculpting weights incorrect\n");
         return false;
     }
@@ -61,11 +63,12 @@ using namespace derivean::engine::test::volumetricFixtures;
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
     const VolumetricTerrainColumnContext coarseColumn =
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {16.0, 16.0}, hint, 4.0,
-                                      computeVolumetricLodSculptingWeight(128U));
+                                      computeVolumetricLevelOfDetailSculptingWeight(128U));
     const double coarseBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         coarseColumn, {16.0, coarseColumn.solidBedElevationMeters, 16.0}));
 
-    // Verify snow, glacier, vegetation, soil, and talus continue shading on edge == 64 m (sculptingWeight == 0.0).
+    // Verify snow, glacier, vegetation, soil, and talus continue shading on edge == 64 m (sculpting == 1.0) vs
+    // far-field edge == 128 m (sculpting == 0.0 checked above).
     const auto checkCoarseMatterClass = [&](const SyntheticVolumetricPlanetConfiguration& configuration,
                                             std::uint8_t expectedClass, glm::dvec3 outwardNormal = {0.0, 1.0, 0.0},
                                             bool forceTalusLayer = false) noexcept -> bool {
@@ -73,7 +76,7 @@ using namespace derivean::engine::test::volumetricFixtures;
         std::uint32_t localHint = surfaceExplorer::invalidDelaunayTriangleHint;
         VolumetricTerrainColumnContext column =
             sampleVolumetricTerrainColumn(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, localHint, 4.0,
-                                          forceTalusLayer ? computeVolumetricLodSculptingWeight(64U) : 0.0);
+                                          computeVolumetricLevelOfDetailSculptingWeight(64U));
         if (forceTalusLayer) {
             column.macroGradientEast = 0.65;
             column.layerStack.talusScreeCoverFraction = 0.75f;
@@ -112,9 +115,9 @@ using namespace derivean::engine::test::volumetricFixtures;
     const bool coarseTalusMatched = checkCoarseMatterClass({.baseElevationMeters = 120.0, .eastSlopeGradient = 0.65},
                                                            volumetricMatterTalusScree, {0.0, 1.0, 0.0}, true);
 
-    const bool passed = bitwiseIdentical && coarseColumn.sculptingLodWeight == 0.0 && coarseBedErrorMeters < 1.0e-6 &&
-                        coarseSnowMatched && coarseGlacierMatched && coarseVegetationMatched && coarseSoilMatched &&
-                        coarseTalusMatched;
+    const bool passed = bitwiseIdentical && coarseColumn.sculptingLevelOfDetailWeight == 0.0 &&
+                        coarseBedErrorMeters < 1.0e-6 && coarseSnowMatched && coarseGlacierMatched &&
+                        coarseVegetationMatched && coarseSoilMatched && coarseTalusMatched;
     std::printf("[volumetric-terrain] observer-invariance-lod64 bitwise=%d bedErr=%.2e m "
                 "lod64Shade=(snow=%d,glacier=%d,veg=%d,soil=%d,talus=%d)\n",
                 bitwiseIdentical ? 1 : 0, coarseBedErrorMeters, coarseSnowMatched ? 1 : 0, coarseGlacierMatched ? 1 : 0,
@@ -192,13 +195,13 @@ using namespace derivean::engine::test::volumetricFixtures;
     };
 
     double maximumDeltaMeters = 0.0;
-    const bool canyonPassed = verifyPlanetRegime({.baseElevationMeters = 120.0,
-                                                  .eastSlopeGradient = 1.15,
-                                                  .coarseSiliciclasticMeters = 240.0f,
-                                                  .fineSiliciclasticMeters = 160.0f,
-                                                  .lithificationFraction = 0.90f,
-                                                  .brittleDamage = 0.45f},
-                                                 "canyon", maximumDeltaMeters);
+    const SyntheticVolumetricPlanetConfiguration canyonConfig{.baseElevationMeters = 120.0,
+                                                              .eastSlopeGradient = 1.15,
+                                                              .coarseSiliciclasticMeters = 240.0f,
+                                                              .fineSiliciclasticMeters = 160.0f,
+                                                              .lithificationFraction = 0.90f,
+                                                              .brittleDamage = 0.45f};
+    const bool canyonPassed = verifyPlanetRegime(canyonConfig, "canyon", maximumDeltaMeters);
     const bool clayPassed = verifyPlanetRegime({.baseElevationMeters = 120.0,
                                                 .eastSlopeGradient = 0.12,
                                                 .soilThicknessMeters = 1.25f,
@@ -211,9 +214,32 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                    .snowIceFraction = 0.90f,
                                                    .glacierFraction = 0.95f},
                                                   "glacier", maximumDeltaMeters);
-    const bool passed = canyonPassed && clayPassed && glacierPassed;
-    std::printf("[volumetric-terrain] chart-rebase-invariance (50 km + 37 deg) maxSignedDistanceDelta=%.3e m pass=%d\n",
-                maximumDeltaMeters, passed ? 1 : 0);
+    SyntheticVolumetricPlanetConfiguration rotatedStrikeConfig = canyonConfig;
+    rotatedStrikeConfig.principalStrikeEast = 1.0f;
+    rotatedStrikeConfig.principalStrikeNorth = 0.0f;
+    const auto baseStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfig);
+    const auto rotatedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, rotatedStrikeConfig);
+    const auto flippedStrikePlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfig);
+    flippedStrikePlanet->processFields.deformation.principalStrikeNorth.assign(
+        flippedStrikePlanet->grid->totalCellCount, -1.0f);
+    flippedStrikePlanet->processFields.deformation.scarpPolarityCrossStrike.assign(
+        flippedStrikePlanet->grid->totalCellCount, -1.0f);
+    std::uint32_t strikeHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const VolumetricTerrainColumnContext baseStrikeColumn = sampleVolumetricTerrainColumn(
+        firstExplorer, *baseStrikePlanet, testEarthRadiusMeters, {12.5, -7.25}, strikeHint, 0.25, 1.0);
+    const VolumetricTerrainColumnContext rotatedStrikeColumn = sampleVolumetricTerrainColumn(
+        firstExplorer, *rotatedStrikePlanet, testEarthRadiusMeters, {12.5, -7.25}, strikeHint, 0.25, 1.0);
+    const VolumetricTerrainColumnContext flippedStrikeColumn = sampleVolumetricTerrainColumn(
+        firstExplorer, *flippedStrikePlanet, testEarthRadiusMeters, {12.5, -7.25}, strikeHint, 0.25, 1.0);
+    const double strikeRotationDeltaMeters =
+        std::abs(baseStrikeColumn.beddingDipOffsetMeters - rotatedStrikeColumn.beddingDipOffsetMeters);
+    const double nematicFlipDeltaMeters =
+        std::abs(baseStrikeColumn.beddingDipOffsetMeters - flippedStrikeColumn.beddingDipOffsetMeters);
+    const bool strikeDrivenPassed = strikeRotationDeltaMeters > 0.1 && nematicFlipDeltaMeters < 1.0e-12;
+    const bool passed = canyonPassed && clayPassed && glacierPassed && strikeDrivenPassed;
+    std::printf("[volumetric-terrain] chart-rebase-invariance (50 km + 37 deg) maxSignedDistanceDelta=%.3e m "
+                "strikeRot90Delta=%.3f m flip180=%.2e m pass=%d\n",
+                maximumDeltaMeters, strikeRotationDeltaMeters, nematicFlipDeltaMeters, passed ? 1 : 0);
     return passed;
 }
 

@@ -41,13 +41,13 @@ constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 2'048U;
     double maximumBedMeters = -std::numeric_limits<double>::infinity();
     double maximumSlopeObserved = 0.0;
     const double voxelSpacingMeters = edgeDouble / static_cast<double>(volumetricBrickCellsPerSide);
-    const double sculptingLodWeight =
-        computeVolumetricLodSculptingWeight(static_cast<std::uint32_t>(boundsKey.edgeMeters));
+    const double sculptingLevelOfDetailWeight =
+        computeVolumetricLevelOfDetailSculptingWeight(static_cast<std::uint32_t>(boundsKey.edgeMeters));
     for (const double southCoordinate : southCoordinates) {
         for (const double eastCoordinate : eastCoordinates) {
             const VolumetricTerrainColumnContext sample = sampleVolumetricTerrainColumn(
                 explorer, planetary, planetRadiusMeters, {eastCoordinate, southCoordinate}, triangleHintInOut,
-                voxelSpacingMeters, sculptingLodWeight);
+                voxelSpacingMeters, sculptingLevelOfDetailWeight);
             entry.hasWater = entry.hasWater || sample.hasWater;
             entry.hasConsolidatedSeaIce = entry.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
             minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);

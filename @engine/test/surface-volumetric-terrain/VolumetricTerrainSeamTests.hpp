@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainPerimeterTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
@@ -196,11 +197,13 @@ using namespace derivean::engine::test::volumetricFixtures;
     const VolumetricTerrainBrickMesh upperRightMesh = buildVolumetricTerrainBrickMesh(
         explorer, *canyonPlanet, testEarthRadiusMeters, {4, upperElevationOrigin, 0, 4U, 0U});
 
-    auto leftBoundary = collectBrickOpenBoundaryVertices(lowerLeftMesh);
+    const auto lowerLeftBoundary = collectBrickOpenBoundaryVertices(lowerLeftMesh);
     const auto middleLeftBoundary = collectBrickOpenBoundaryVertices(middleLeftMesh);
+    auto leftBoundary = lowerLeftBoundary;
     leftBoundary.insert(leftBoundary.end(), middleLeftBoundary.begin(), middleLeftBoundary.end());
-    auto rightBoundary = collectBrickOpenBoundaryVertices(lowerRightMesh);
+    const auto lowerRightBoundary = collectBrickOpenBoundaryVertices(lowerRightMesh);
     const auto middleRightBoundary = collectBrickOpenBoundaryVertices(middleRightMesh);
+    auto rightBoundary = lowerRightBoundary;
     rightBoundary.insert(rightBoundary.end(), middleRightBoundary.begin(), middleRightBoundary.end());
     const auto upperRightBoundary = collectBrickOpenBoundaryVertices(upperRightMesh);
 
@@ -212,18 +215,28 @@ using namespace derivean::engine::test::volumetricFixtures;
             return std::abs(point.x - 4.0) < 0.30 && point.y > seamLowerY + 0.30 && point.y < seamUpperY - 0.30 &&
                    std::abs(point.y - seamMiddleY) > 0.30 && point.z > 0.30 && point.z < 3.70;
         });
-    const double verticalSeamY = static_cast<double>(upperElevationOrigin);
-    const auto [verticalCount, verticalGap] =
-        measureSeamGap(middleRightBoundary, upperRightBoundary, [verticalSeamY](const glm::dvec3& point) {
-            return std::abs(point.y - verticalSeamY) < 0.30 && point.x > 4.30 && point.x < 7.70 && point.z > 0.30 &&
+    const auto measureVerticalPlane = [&](const std::vector<glm::dvec3>& lowerPlane,
+                                          const std::vector<glm::dvec3>& upperPlane, double planeY, double minimumX,
+                                          double maximumX) {
+        return measureSeamGap(lowerPlane, upperPlane, [planeY, minimumX, maximumX](const glm::dvec3& point) {
+            return std::abs(point.y - planeY) < 0.30 && point.x > minimumX && point.x < maximumX && point.z > 0.30 &&
                    point.z < 3.70;
         });
+    };
+    const auto [leftVerticalCount, leftVerticalGap] =
+        measureVerticalPlane(lowerLeftBoundary, middleLeftBoundary, seamMiddleY, 0.30, 3.70);
+    const auto [lowerRightVerticalCount, lowerRightVerticalGap] =
+        measureVerticalPlane(lowerRightBoundary, middleRightBoundary, seamMiddleY, 4.30, 7.70);
+    const auto [upperRightVerticalCount, upperRightVerticalGap] =
+        measureVerticalPlane(middleRightBoundary, upperRightBoundary, seamUpperY, 4.30, 7.70);
+    const std::uint32_t verticalCount = leftVerticalCount + lowerRightVerticalCount + upperRightVerticalCount;
+    const double verticalGap = std::max({leftVerticalGap, lowerRightVerticalGap, upperRightVerticalGap});
 
     const bool passed = horizontalCount >= 8U && horizontalGap < 1.0e-4 && verticalCount >= 8U && verticalGap < 1.0e-4;
     std::printf(
         "[volumetric-terrain] brick-seams seamY=%.2f horiz=(%u verts, gap=%.3e m) vert=(%u verts, gap=%.3e m)\n",
         seamCenter.solidBedElevationMeters, horizontalCount, horizontalGap, verticalCount, verticalGap);
-    return passed && checkCreasedCliffCoarseEdgeSkirts();
+    return passed && checkCreasedCliffCoarseEdgeSkirts() && volumetricPerimeter::checkCoarsePerimeterBedProjection();
 }
 
 } // namespace derivean::engine::test::volumetricSeams

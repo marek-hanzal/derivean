@@ -5,11 +5,14 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
@@ -17,12 +20,12 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut, double filterWidthMeters,
-    double sculptingLodWeight, const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
+    double sculptingLevelOfDetailWeight, const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) noexcept {
     VolumetricTerrainColumnContext context{};
     context.chartPositionMeters = chartPositionMeters;
     context.planetSeed = planetary.planetSeed != 0U ? planetary.planetSeed : volumetricDefaultPlanetSeed;
-    context.sculptingLodWeight = std::clamp(sculptingLodWeight, 0.0, 1.0);
+    context.sculptingLevelOfDetailWeight = std::clamp(sculptingLevelOfDetailWeight, 0.0, 1.0);
     if (!planetary.grid || !(radiusMeters > 0.0)) {
         return context;
     }
@@ -36,8 +39,21 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
         planetary, directionUnit, triangleHintInOut, false, singleTriangleRegion);
     if (located.cachedProcessCorners != nullptr) {
+        const auto& directions = planetary.grid->cellDirections;
+        std::array<glm::dvec3, 3U> cornerDirections{};
+        bool allDirectionsValid = true;
+        for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
+            const std::uint32_t cellIndex = located.vertexCellIndices[cornerSlot];
+            if (cellIndex >= directions.size()) {
+                allDirectionsValid = false;
+                break;
+            }
+            cornerDirections[cornerSlot] = {directions[cellIndex].coordinateX, directions[cellIndex].coordinateY,
+                                            directions[cellIndex].coordinateZ};
+        }
         context.processPoint = surfaceExplorer::interpolateSurfaceProcessCornerSamples(
-            *located.cachedProcessCorners, located.barycentricWeights, true);
+            *located.cachedProcessCorners, located.barycentricWeights, true,
+            allDirectionsValid ? &cornerDirections : nullptr, allDirectionsValid ? &directionUnit : nullptr);
     } else if (planetary.processFields.valid &&
                planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
         context.processPoint = surfaceExplorer::interpolateSurfaceProcessPoint(
@@ -154,11 +170,31 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (0.66 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 64.0, context.planetSeed ^ 0xA3C59AC31122ULL) +
          0.34 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 22.0, context.planetSeed ^ 0x5D1E7F293344ULL));
 
-    constexpr double dipWavelengthMeters = 140.0;
-    const double dipAmplitudeMeters = 0.48 * dipWavelengthMeters * std::tan(context.beddingDipRadians);
-    context.beddingDipOffsetMeters = dipAmplitudeMeters * detail::evaluateScaledVolumetricGradientNoise(
-                                                              context.planetFixedSurfaceMeters, dipWavelengthMeters,
-                                                              context.planetSeed ^ 0xD1B54A32D192ED03ULL);
+    glm::dvec3 sphereEast{};
+    glm::dvec3 sphereNorth{};
+    surfaceExplorer::detail::computeSphericalEastNorthAxes(directionUnit, sphereEast, sphereNorth);
+    const double rawStrikeEast = static_cast<double>(context.processPoint.principalStrikeEast);
+    const double rawStrikeNorth = static_cast<double>(context.processPoint.principalStrikeNorth);
+    const double rawStrikeLength = std::hypot(rawStrikeEast, rawStrikeNorth);
+    const glm::dvec3 worldStrikeUnit =
+        (std::isfinite(rawStrikeLength) && rawStrikeLength > 1.0e-8)
+            ? ((rawStrikeEast * sphereEast + rawStrikeNorth * sphereNorth) / rawStrikeLength)
+            : sphereEast;
+    const double polarStrikeGate =
+        simulation::math::evaluateSmoothStep(0.05, 0.20, std::hypot(directionUnit.x, directionUnit.z));
+    constexpr double dipWavelengthMeters = 110.0;
+    const double dipAmplitudeMeters = 0.55 * dipWavelengthMeters * std::tan(context.beddingDipRadians);
+    const glm::dvec3 strikeSpanMeters = worldStrikeUnit * (42.0 * polarStrikeGate);
+    const double noiseCenter = detail::evaluateScaledVolumetricGradientNoise(
+        context.planetFixedSurfaceMeters, dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
+    const double noisePlusStrike =
+        detail::evaluateScaledVolumetricGradientNoise(context.planetFixedSurfaceMeters + strikeSpanMeters,
+                                                      dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
+    const double noiseMinusStrike =
+        detail::evaluateScaledVolumetricGradientNoise(context.planetFixedSurfaceMeters - strikeSpanMeters,
+                                                      dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
+    context.beddingDipOffsetMeters =
+        dipAmplitudeMeters * (0.40 * noiseCenter + 0.30 * (noisePlusStrike + noiseMinusStrike));
     return context;
 }
 

@@ -143,15 +143,23 @@ struct ResolvedVolumetricWalkLanding {
     const auto hasFeetAndHeadClearance = [&](glm::dvec2 chartMeters, double feetElevationMeters) noexcept -> bool {
         const auto column =
             sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters, triangleHintInOut);
-        const double feetDistance = evaluateCombinedVolumetricAimSignedDistanceMeters(
-            column, {chartMeters.x, feetElevationMeters, chartMeters.y});
-        if (!(feetDistance > 0.0)) {
+        const double playerHeight = static_cast<double>(surfacePlayerHeightMeters);
+        const double bodyRadius = static_cast<double>(surfacePlayerRadiusMeters);
+        if (!(evaluateCombinedVolumetricAimSignedDistanceMeters(
+                  column, {chartMeters.x, feetElevationMeters, chartMeters.y}) > 0.0) ||
+            !(evaluateCombinedVolumetricAimSignedDistanceMeters(
+                  column, {chartMeters.x, feetElevationMeters + playerHeight, chartMeters.y}) > 0.0)) {
             return false;
         }
-        const double headDistance = evaluateCombinedVolumetricAimSignedDistanceMeters(
-            column,
-            {chartMeters.x, feetElevationMeters + static_cast<double>(surfacePlayerHeightMeters), chartMeters.y});
-        return headDistance > 0.0;
+        constexpr std::array<double, 4U> interiorFractions{0.22, 0.42, 0.62, 0.80};
+        for (const double heightFraction : interiorFractions) {
+            const double probeElevationMeters = feetElevationMeters + heightFraction * playerHeight;
+            if (!(evaluateCombinedVolumetricAimSignedDistanceMeters(
+                      column, {chartMeters.x, probeElevationMeters, chartMeters.y}) > bodyRadius)) {
+                return false;
+            }
+        }
+        return true;
     };
 
     bool validLanding = hasFeetAndHeadClearance(targetChartMeters, targetFeetElevationMeters);

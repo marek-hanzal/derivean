@@ -39,7 +39,7 @@ struct VolumetricTerrainColumnContext {
     double brittleDamage = 0.0;
     double rockResistanceScale = 0.5;
     double tectonicFoldWarpMeters = 0.0;
-    double sculptingLodWeight = 1.0;
+    double sculptingLevelOfDetailWeight = 1.0;
     double moltenSuppressionWeight = 1.0;
     std::uint64_t planetSeed = 0U;
 };

@@ -38,13 +38,13 @@ using namespace derivean::engine::test::volumetricFixtures;
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
     const VolumetricTerrainColumnContext nearColumn =
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {20.0, 0.0}, hint, 0.25,
-                                      computeVolumetricLodSculptingWeight(4U));
+                                      computeVolumetricLevelOfDetailSculptingWeight(4U));
     const VolumetricTerrainColumnContext midColumn =
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {448.0, 0.0}, hint, 4.0,
-                                      computeVolumetricLodSculptingWeight(64U));
+                                      computeVolumetricLevelOfDetailSculptingWeight(64U));
     const VolumetricTerrainColumnContext cutoffColumn =
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {512.0, 0.0}, hint, 8.0,
-                                      computeVolumetricLodSculptingWeight(128U));
+                                      computeVolumetricLevelOfDetailSculptingWeight(128U));
 
     const double cutoffErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         cutoffColumn, {512.0, cutoffColumn.solidBedElevationMeters, 0.0}));
@@ -66,14 +66,16 @@ using namespace derivean::engine::test::volumetricFixtures;
     const VolumetricTerrainMatterSample magmaMatter =
         evaluateVolumetricTerrainMatter(magmaColumn, {4.0, magmaColumn.solidBedElevationMeters, 2.0}, {0.0, 1.0, 0.0});
 
-    const bool passed = nearColumn.sculptingLodWeight == 1.0 && midColumn.sculptingLodWeight == 1.0 &&
-                        cutoffColumn.sculptingLodWeight == 0.0 && cutoffErrorMeters < 1.0e-6 &&
+    const bool passed = nearColumn.sculptingLevelOfDetailWeight == 1.0 &&
+                        midColumn.sculptingLevelOfDetailWeight == 1.0 &&
+                        cutoffColumn.sculptingLevelOfDetailWeight == 0.0 && cutoffErrorMeters < 1.0e-6 &&
                         magmaDisplacementMeters < 1.0e-6 && magmaMatter.authoritativeMoltenPlate &&
                         magmaMatter.primaryMatterClass == volumetricMatterMoltenSilicateCrust;
     std::printf("[volumetric-terrain] lod-taper-and-magma weight=(%.3f,%.3f,%.3f) cutoffErr=%.2e m magmaErr=%.2e m "
                 "moltenPlate=%d\n",
-                nearColumn.sculptingLodWeight, midColumn.sculptingLodWeight, cutoffColumn.sculptingLodWeight,
-                cutoffErrorMeters, magmaDisplacementMeters, magmaMatter.authoritativeMoltenPlate ? 1 : 0);
+                nearColumn.sculptingLevelOfDetailWeight, midColumn.sculptingLevelOfDetailWeight,
+                cutoffColumn.sculptingLevelOfDetailWeight, cutoffErrorMeters, magmaDisplacementMeters,
+                magmaMatter.authoritativeMoltenPlate ? 1 : 0);
     return passed;
 }
 
@@ -155,7 +157,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     core::WorkQueue workerQueue{2U};
     VolumetricTerrainBrickCache cache{64U};
     VolumetricTerrainCacheRevision revision{1U, 1U, 1U};
-    std::uint32_t remainingUnbuilt = 0U;
+    std::size_t remainingUnbuilt = 0U;
     const std::size_t requestedCount = std::min<std::size_t>(collisionBricks.size(), 12U);
     const auto firstFrame =
         cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, revision,

@@ -23,7 +23,7 @@ struct VolumetricTerrainColumnGrid {
     double anchorSpacingMeters = 1.0;
     std::uint32_t anchorCountPerSide = volumetricColumnAnchorCountPerSide;
     std::uint32_t cornerCountPerSide = volumetricBrickSampledCornersPerSide;
-    double sculptingLodWeight = 1.0;
+    double sculptingLevelOfDetailWeight = 1.0;
     glm::dvec3 chartEastUnit{1.0, 0.0, 0.0};
     glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
     std::vector<VolumetricTerrainColumnContext> anchorColumns;

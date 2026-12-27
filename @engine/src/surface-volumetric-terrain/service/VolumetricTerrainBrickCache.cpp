@@ -112,7 +112,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, const VolumetricTerrainCacheRevision& revision,
     std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
-    std::uint32_t maximumBuildsPerCall, std::uint32_t* remainingUnbuiltCountOut) {
+    std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut) {
     std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> visibleBricks;
     visibleBricks.reserve(requestedKeys.size());
     std::vector<VolumetricTerrainBrickKey> bricksToBuild;
@@ -194,7 +194,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
 
     if (remainingUnbuiltCountOut != nullptr) {
         const std::size_t remaining = missingCount > bricksToBuild.size() ? (missingCount - bricksToBuild.size()) : 0U;
-        *remainingUnbuiltCountOut = static_cast<std::uint32_t>(remaining);
+        *remainingUnbuiltCountOut = remaining;
     }
     return visibleBricks;
 }

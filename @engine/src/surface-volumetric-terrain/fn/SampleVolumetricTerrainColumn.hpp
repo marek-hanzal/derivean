@@ -17,7 +17,7 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 [[nodiscard]] VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut,
-    double filterWidthMeters = 0.25, double sculptingLodWeight = 1.0,
+    double filterWidthMeters = 0.25, double sculptingLevelOfDetailWeight = 1.0,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr) noexcept;
 

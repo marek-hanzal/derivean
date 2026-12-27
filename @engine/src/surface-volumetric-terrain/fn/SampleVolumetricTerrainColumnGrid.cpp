@@ -13,7 +13,8 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 namespace {
 
 [[nodiscard]] double computeColumnUndercutExtentMeters(const VolumetricTerrainColumnContext& column) noexcept {
-    const double activeWeight = std::clamp(column.sculptingLodWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+    const double activeWeight =
+        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
     if (activeWeight <= 1.0e-5) {
         return 0.35;
     }
@@ -27,7 +28,8 @@ namespace {
 
 [[nodiscard]] double computeColumnOverhangAndCryosphereExtentMeters(
     const VolumetricTerrainColumnContext& column) noexcept {
-    const double activeWeight = std::clamp(column.sculptingLodWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+    const double activeWeight =
+        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
     if (activeWeight <= 1.0e-5) {
         return 0.35;
     }
@@ -51,7 +53,7 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         return columnGrid;
     }
 
-    const double sculptingLodWeight = computeVolumetricLodSculptingWeight(brickEdgeMeters);
+    const double sculptingLevelOfDetailWeight = computeVolumetricLevelOfDetailSculptingWeight(brickEdgeMeters);
     columnGrid.originEastMeters = originEastMeters;
     columnGrid.originSouthMeters = originSouthMeters;
     columnGrid.brickEdgeMeters = brickEdgeMeters;
@@ -61,7 +63,7 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         columnGrid.voxelSpacingMeters * static_cast<double>(volumetricColumnAnchorStrideVoxels);
     columnGrid.anchorCountPerSide = volumetricColumnAnchorCountPerSide;
     columnGrid.cornerCountPerSide = volumetricBrickSampledCornersPerSide;
-    columnGrid.sculptingLodWeight = sculptingLodWeight;
+    columnGrid.sculptingLevelOfDetailWeight = sculptingLevelOfDetailWeight;
     columnGrid.chartEastUnit = explorer.east;
     columnGrid.chartSouthUnit = explorer.south;
 
@@ -92,9 +94,10 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             const double chartEastMeters =
                 columnGrid.anchorOriginChartMeters.x + static_cast<double>(anchorX) * columnGrid.anchorSpacingMeters;
             const std::size_t slot = static_cast<std::size_t>(anchorZ) * columnGrid.anchorCountPerSide + anchorX;
-            columnGrid.anchorColumns[slot] = sampleVolumetricTerrainColumn(
-                explorer, planetary, radiusMeters, {chartEastMeters, chartSouthMeters}, triangleHint,
-                columnGrid.voxelSpacingMeters, sculptingLodWeight, singleTrianglePointer, regionalCratersPointer);
+            columnGrid.anchorColumns[slot] =
+                sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, {chartEastMeters, chartSouthMeters},
+                                              triangleHint, columnGrid.voxelSpacingMeters, sculptingLevelOfDetailWeight,
+                                              singleTrianglePointer, regionalCratersPointer);
         }
     }
 

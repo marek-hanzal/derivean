@@ -151,8 +151,8 @@ struct OverhangColumnProbe {
     OverhangColumnProbe bestProbe{};
     double bestScore = -1.0e9;
     double largestObservedCavityMeters = 0.0;
-    for (std::int32_t originSouth : {-12, -8, -4, 0, 4, 8, 12}) {
-        for (std::int32_t originEast : {-16, -12, -8, -4, 0, 4, 8, 12, 16, 20}) {
+    for (std::int32_t originSouth : {-20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20}) {
+        for (std::int32_t originEast : {-32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32}) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
                 explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U);
             for (int localSouth = 1; localSouth <= 7; ++localSouth) {
