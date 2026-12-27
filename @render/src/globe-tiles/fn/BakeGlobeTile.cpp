@@ -1,3 +1,5 @@
+// Cohesive cubed-sphere globe-tile baker evaluating authoritative multiscale relief, geological optics, craters,
+// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (258 lines).
 #include "globe-tiles/fn/BakeGlobeTile.hpp"
 
 #include "globe-tiles/constant/GlobeTileSettings.hpp"
@@ -128,12 +130,27 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
         }
         if (oceanDecomposition.hasWater) {
             dryLandMask = 0.0f;
-            const double effectiveSeaIceCover =
+            const double effectiveSeaIceCover = std::clamp(
                 static_cast<double>(oceanDecomposition.seaIceConcentrationFraction) * (1.0 - resolvedFloeWeight) +
-                static_cast<double>(oceanDecomposition.seaIceBlendWeight) * resolvedFloeWeight;
-            liquidWaterMask = static_cast<float>(std::clamp(1.0 - effectiveSeaIceCover, 0.0, 1.0));
+                    static_cast<double>(oceanDecomposition.seaIceBlendWeight) * resolvedFloeWeight,
+                0.0, 1.0);
+            liquidWaterMask = static_cast<float>(1.0 - effectiveSeaIceCover);
             surfaceElevationMeters = oceanDecomposition.waterSurfaceReferenceElevationMeters +
                                      resolvedFloeWeight * oceanDecomposition.seaIceFreeboardDeltaMeters;
+            // Orbital globe and 2:1 flat-map tiles do not run the 3D surface Fresnel sky-dome pass, so match
+            // BuildPlanetSurfaceMap's orbital water reflectance (Earth ~0.06 open-ocean Bond albedo) to prevent a
+            // brightness snap when baked LOD 0 tiles replace the Voronoi fallback.
+            if (resolvedFloeWeight > 1.0e-4 && oceanDecomposition.seaIceBlendWeight > 1.0e-4) {
+                const glm::vec3 orbitalLiquidWaterAlbedo = engine::surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(
+                    oceanDecomposition.dryBedAlbedoRgb, oceanDecomposition.effectiveWaterDepthMeters, 0.0,
+                    skinTemperatureKelvin);
+                matteAlbedoRgb = glm::mix(orbitalLiquidWaterAlbedo, oceanDecomposition.seaIceSurfaceAlbedoRgb,
+                                          static_cast<float>(effectiveSeaIceCover));
+            } else {
+                matteAlbedoRgb = engine::surfaceExplorer::evaluateOrbitalWaterAndIceAlbedoRgb(
+                    oceanDecomposition.dryBedAlbedoRgb, oceanDecomposition.effectiveWaterDepthMeters,
+                    effectiveSeaIceCover, skinTemperatureKelvin);
+            }
         } else {
             surfaceElevationMeters = elevationMeters;
         }
